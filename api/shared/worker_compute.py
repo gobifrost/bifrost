@@ -25,6 +25,8 @@ APP_BUNDLE_CAPABILITY = ("app.bundle", 1)
 APP_BUNDLE_CAPABILITY_NAME = "app.bundle.v1"
 AGENT_COMPUTE_CAPABILITY = ("agent.loop", 1)
 AGENT_COMPUTE_CAPABILITY_NAME = "agent.loop.v1"
+# Shared by the physical supervisor and the agent child at their IPC boundary.
+MAX_AGENT_COMPUTE_FRAME_BYTES = 8 * 1024 * 1024
 SUMMARY_COMPUTE_CAPABILITY = ("summary.compute", 1)
 SUMMARY_COMPUTE_CAPABILITY_NAME = "summary.compute.v1"
 AUDIT_ARCHIVE_CAPABILITY = ("audit.archive", 1)

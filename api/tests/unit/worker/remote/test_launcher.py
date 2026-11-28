@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -21,6 +23,19 @@ from src.worker.remote.app_compile import (
 from src.worker.remote.file_operation import NamedFileOperationStages
 from src.worker.remote.launcher import Launcher
 from src.worker.remote.protocol import ControlEnvelope, MAX_FRAME_BYTES, fragment
+
+
+def test_importing_launcher_does_not_load_agent_child_runtime() -> None:
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+import src.worker.remote.launcher
+
+assert 'src.worker.remote.agent_compute' not in sys.modules
+"""],
+        check=True,
+        timeout=30,
+    )
 
 
 @pytest.mark.asyncio

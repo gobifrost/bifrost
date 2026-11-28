@@ -24,11 +24,11 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import RunUsage
 
 from shared.agent_model_compute import RemoteModel, deserialize_run_usage, serialize_run_usage
+from shared.worker_compute import MAX_AGENT_COMPUTE_FRAME_BYTES
 from src.services.agent_runtime.compute import AgentRuntimePlan, build_agent_runtime
 from src.services.agent_runtime.errors import AgentRunCancelled
 from src.services.agent_runtime.toolset import ToolEvent
 
-MAX_AGENT_COMPUTE_FRAME_BYTES = 8 * 1024 * 1024
 MAX_PENDING_AGENT_COMPUTE_RPCS = 128
 MAX_QUEUED_AGENT_COMPUTE_REPLIES = 128
 _INIT_FIELDS = frozenset({

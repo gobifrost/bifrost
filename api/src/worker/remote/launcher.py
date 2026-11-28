@@ -32,10 +32,10 @@ from src.worker.remote.app_compile import (
 )
 from shared.worker_compute import (
     AGENT_COMPUTE_CAPABILITY,
+    MAX_AGENT_COMPUTE_FRAME_BYTES,
     SUMMARY_COMPUTE_CAPABILITY,
     COMPUTE_CAPABILITIES,
 )
-from src.worker.remote.agent_compute import MAX_AGENT_COMPUTE_FRAME_BYTES
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
 from src.worker.remote.file_operation import NamedFileOperationStages
