@@ -1029,10 +1029,18 @@ async def _plan_capacity_launches(
                 predicted_largest = largest[provider] or sizing[provider].largest_budget_bytes
                 if request.bytes > predicted_largest and provider not in unknown:
                     continue
-                limit = sizing[provider].pod_limit_bytes(request.bytes)
-                calibration_probe = limit is None
+                # Measure one standard worker before trusting this provider's
+                # estimated baseline. An unmeasured size cannot hold a dispatch
+                # reservation: its actual budget may require a replacement.
+                if not known_limits[provider]:
+                    limit = sizing[provider].standard_limit_bytes
+                elif request.bytes > standard[provider] and largest[provider] is None:
+                    limit = sizing[provider].largest_limit_bytes
+                else:
+                    limit = sizing[provider].pod_limit_bytes(request.bytes)
                 if limit is None:
                     limit = sizing[provider].largest_limit_bytes
+                calibration_probe = limit not in known_limits[provider]
                 if limit in blocked_limits[provider] or cold_busy[provider]:
                     continue
                 worker_id = provider._reserve(

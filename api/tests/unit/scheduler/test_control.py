@@ -409,17 +409,18 @@ async def test_kubernetes_loops_follow_the_job_permission_not_a_flag(
 ) -> None:
     from src.jobs.schedulers import kubernetes_jobs
     from src.services import kubernetes_control
-    from src.services.worker_pool import controller
+    from src.services.worker_pool import coordinator, external_controller
 
     async def idle(stop_event: asyncio.Event, *_args: object) -> None:
         await stop_event.wait()
 
     monkeypatch.setattr(kubernetes_jobs, "kubernetes_build_loop", idle)
-    monkeypatch.setattr(controller, "worker_pool_loop", idle)
+    monkeypatch.setattr(coordinator, "hybrid_worker_pool_loop", idle)
+    monkeypatch.setattr(external_controller, "external_worker_pool_loop", idle)
 
     always = {"control-leadership", "work-dispatch-reconciler"}
-    loops = always | {"worker-pool-controller", "kubernetes-build-controller"}
-    for permitted, expected in ((False, always), (True, loops)):
+    loops = always | {"hybrid-worker-pool-controller", "kubernetes-build-controller"}
+    for permitted, expected in ((False, always | {"external-worker-pool-controller"}), (True, loops)):
         monkeypatch.setattr(
             kubernetes_control, "may_manage_jobs", AsyncMock(return_value=permitted)
         )

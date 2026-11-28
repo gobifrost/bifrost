@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 
+from shared.worker_compute import WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES
 from src.models.orm.execution_workers import ExecutionWorker
 from src.models.orm.organizations import Organization
 from src.models.orm.services import ServiceAttempt, ServiceDefinition
@@ -221,7 +222,7 @@ async def test_launched_jobs_advertise_all_execution_handlers(db) -> None:
         assert worker.supported_handlers == [
             "workflow.execute", "agent.run", "agent.summarize", "agent.summarize_backfill",
         ]
-        assert worker.supported_compute == []
+        assert worker.supported_compute == list(WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES)
 
 
 async def test_waiting_agent_work_with_no_free_worker_launches_one(db) -> None:

@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 180,  # Includes solution git sources.
         "manifest": 16,
         "mcp": 101,  # Includes inline Execute Code.
-        "rest": 761,  # Includes seven App frame sign-in and settings routes.
+        "rest": 764,  # Includes three Cloudflare capacity Settings routes.
         "sdk": 21,
     }
     for surface, rows in inventory["uncataloged"].items():
@@ -189,3 +189,19 @@ def test_operation_reference_marks_scopes_that_only_widen() -> None:
         "| `agents.readwrite` (not for your own private agents) |"
     )
     assert rows["tables.list"].endswith("| `tables.read` |")
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/admin/worker-capacity/cloudflare"),
+    ("POST", "/api/admin/worker-capacity/cloudflare"),
+    ("PUT", "/api/admin/worker-capacity/cloudflare/rules"),
+])
+def test_cloudflare_settings_have_explicit_surface_disposition(method, path):
+    inventory = build_operation_inventory(app, REPO_ROOT)
+    row = next(row for row in inventory["uncataloged"]["rest"]
+               if row["method"] == method and row["path"] == path)
+    assert row["status"] == "intentionally_unsupported"
+    assert row["reason"] == (
+        "Cloudflare capacity setup and overflow rules are platform Settings operations "
+        "without dedicated CLI, SDK, MCP, or manifest surfaces."
+    )
