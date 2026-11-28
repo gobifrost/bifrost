@@ -40,6 +40,22 @@ class PreflightTests(unittest.TestCase):
                                              text=True, env=dict(os.environ))
             self.assertEqual(result.splitlines(), ["1", "1", "client", "smoke"])
 
+    def test_api_candidate_runs_the_supplied_digest_and_checks_its_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_bin = Path(directory)
+            docker = fake_bin / "docker"
+            docker.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n')
+            docker.chmod(0o755)
+            environment = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+            image = "registry.example/bifrost@sha256:123"
+            command = ["bash", "scripts/ci-check.sh", "api-candidate", image, "2.0.1"]
+            result = subprocess.check_output(command, cwd=ROOT, text=True, env=environment)
+            args = result.splitlines()
+            self.assertEqual(args[:8], ["run", "--rm", "--env", "EXPECTED_VERSION=2.0.1",
+                                        "--entrypoint", "python", image, "-c"])
+            self.assertIn("from src.main import app", args[8])
+            self.assertIn("get_version() == os.environ['EXPECTED_VERSION']", args[8])
+
     def test_browser_image_selection_keeps_normal_local_builds(self):
         source = (ROOT / "test.sh").read_text()
         start = source.split("start_test_client() {", 1)[1].split("\n}", 1)[0]

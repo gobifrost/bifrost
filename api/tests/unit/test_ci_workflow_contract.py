@@ -268,9 +268,7 @@ def test_dev_artifact_is_built_on_merge_candidate_and_promoted_without_rebuild()
     candidate_source = "\n".join(
         step.get("run", "") for step in candidate_steps
     )
-    assert "docker run --rm" in candidate_source
-    assert "from src.main import app" in candidate_source
-    assert "get_version() == os.environ['EXPECTED_VERSION']" in candidate_source
+    assert 'scripts/ci-check.sh api-candidate "ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}" "$EXPECTED_VERSION"' in candidate_source
     for candidate in (api_candidate, client_candidate):
         candidate_steps = candidate["steps"]
         assert any(step.get("name", "").startswith("Sign ") for step in candidate_steps)
