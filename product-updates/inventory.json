@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "912ab7486ddd9e0140671301d29fbfb907aa4925",
-  "collected_at": "2026-11-27T00:18:54Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...912ab7486ddd9e0140671301d29fbfb907aa4925",
+  "target_ref": "354092cd9c7d7455aabc7120a59fc78fec73c466",
+  "collected_at": "2026-11-28T15:53:06Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...354092cd9c7d7455aabc7120a59fc78fec73c466",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -3567,6 +3567,104 @@
       "subject": "Add sign-in for Bifrost Apps embedded on approved sites (#1494)",
       "prs": [
         1494
+      ]
+    },
+    {
+      "sha": "0b5e6b20062afb2aac8f73a542c7d1d5b8ae21fa",
+      "subject": "Ship approved Product Updates in the first dev build (#1495)",
+      "prs": [
+        1495
+      ]
+    },
+    {
+      "sha": "cfcdb3204f6374f729f649fdf4f691b1da6fd064",
+      "subject": "fix(cli): distinguish refresh outages from login failures (#1498)",
+      "prs": [
+        1498
+      ]
+    },
+    {
+      "sha": "0f8564b1df72e080cbf49ebf8ef2ce8189490a50",
+      "subject": "fix(cli): fail device login promptly during platform outages (#1500)",
+      "prs": [
+        1500
+      ]
+    },
+    {
+      "sha": "38473807eb4cec57ae7629c88e96c808adf7ef9a",
+      "subject": "fix(execution): fence setup-failure terminal writes (#1497)",
+      "prs": [
+        1497
+      ]
+    },
+    {
+      "sha": "6a7608b72f109aba1ddfe870380a64908e71c3c3",
+      "subject": "Add Durable Workflow Shortcuts to Integrations and Simplify the Header (#1499)",
+      "prs": [
+        1499
+      ]
+    },
+    {
+      "sha": "9c7e0413a279f995b463a0ab5bad6292590fb7e0",
+      "subject": "fix(conversion): flag unresolved dataclass callable fields (#1496)",
+      "prs": [
+        1496
+      ]
+    },
+    {
+      "sha": "81ef2e40fbcb5f33aacbaf5dc82fe11cddaf33c7",
+      "subject": "feat(telemetry): add organization, install and trigger to workflow run spans (#1483)",
+      "prs": [
+        1483
+      ]
+    },
+    {
+      "sha": "bfc94662be9dcc3a2e4892448da4010af5e39f24",
+      "subject": "fix(conversion): surface remaining unresolved callable fields (#1502)",
+      "prs": [
+        1502
+      ]
+    },
+    {
+      "sha": "80fe179be60c9125e92cfcf61dc793ab33dbf2d5",
+      "subject": "fix(execution): retain printed output and fence setup writes (#1503)",
+      "prs": [
+        1503
+      ]
+    },
+    {
+      "sha": "0ab708cac71bc7a8eccd3202fd5d842ef25d6132",
+      "subject": "feat(integrations): add host-managed Workload Identity (#1505)",
+      "prs": [
+        1505
+      ]
+    },
+    {
+      "sha": "82f1f7c342a210f1aecf9b64d4aded749d8d8836",
+      "subject": "Add named integration instances and explicit authentication modes (#1504)",
+      "prs": [
+        1504
+      ]
+    },
+    {
+      "sha": "ed6814a5bbde4cc292dfd9d50fc1044d794ba024",
+      "subject": "fix(workflows): approve declared Solution permission requests (#1501)",
+      "prs": [
+        1501
+      ]
+    },
+    {
+      "sha": "4c6380944c2a8cdfbb2a46aac8143a35edf59ba8",
+      "subject": "Show execution worker instances in Diagnostics (#1506)",
+      "prs": [
+        1506
+      ]
+    },
+    {
+      "sha": "354092cd9c7d7455aabc7120a59fc78fec73c466",
+      "subject": "Add identity-bound workload identity federation (#1507)",
+      "prs": [
+        1507
       ]
     }
   ],
@@ -10179,6 +10277,19 @@
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1481"
     },
     {
+      "number": 1483,
+      "title": "feat(telemetry): add organization, install and trigger to workflow run spans",
+      "url": "https://github.com/gobifrost/bifrost/pull/1483",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T08:35:58Z",
+      "merge_commit": "81ef2e40fbcb5f33aacbaf5dc82fe11cddaf33c7",
+      "body": "## Problem and Result\n\nPart of #1482. This narrows Thomas\u2019s original proposal so operators can group and diagnose workflow runs by organization, Solution install, and trigger source.\n\n- `bifrost.organization.id` carries the organization UUID for scoped runs.\n- `bifrost.solution.install.id` carries the install UUID for Solution workflows.\n- `bifrost.trigger` carries the source classified by the execution worker. Event dispatches include their source type regardless of whether the producer exports telemetry. An older event dispatch without its source type is labeled `event`.\n\nThese attributes appear on `workflow.run` spans. Workflow names and Solution slugs are deferred. The patch keeps the existing authorization, workflow lookup, and run lifecycle.\n\n## Verification\n\n78 focused tests passed, including the webhook delivery end-to-end case. The new unit coverage checks event dispatch and worker classification with telemetry disabled, and verifies the exported attributes with an in-memory span exporter.\n\n```sh\n./test.sh tests/unit/services/events/test_processor_delivery.py tests/unit/services/execution/test_async_executor.py tests/unit/jobs/consumers/test_workflow_execution_lineage.py tests/unit/test_run_lineage.py tests/unit/test_telemetry.py tests/unit/test_telemetry_fork.py tests/unit/test_telemetry_disabled.py tests/e2e/api/test_events.py::TestEventDelivery::test_webhook_queues_byte_exact_trusted_raw_body -v --durations=0\n./test.sh quality api\n```\n\n## Review and Product Updates\n\nThis touches `api/src/services/events/processor.py` and `api/src/services/execution/async_executor.py`, which require manual merge review. The Product Updates disposition is `omit` for this operator-only diagnostic change.\n\nCo-authored-by: Thomas <87775189+MTG-Thomas@users.noreply.github.com>",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1483"
+    },
+    {
       "number": 1484,
       "title": "chore(deps): bump the python-minor-and-patch group with 3 updates",
       "url": "https://github.com/gobifrost/bifrost/pull/1484",
@@ -10277,6 +10388,175 @@
           "evidence_ref": "https://github.com/gobifrost/bifrost/issues/1493"
         }
       ]
+    },
+    {
+      "number": 1495,
+      "title": "Ship approved Product Updates in the first dev build",
+      "url": "https://github.com/gobifrost/bifrost/pull/1495",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T01:29:00Z",
+      "merge_commit": "0b5e6b20062afb2aac8f73a542c7d1d5b8ae21fa",
+      "body": "## Summary\n- Include approved Product Updates from the verified merge group in the exact candidate images promoted to dev. Retain them in later candidates using verified main merge history.\n- Refresh the frozen inventory through #1494 and preserve the approved summary and sdc53 reporter credit. Keep versioned release preparation on the frozen inventory.\n- Align the authoring guide and release instructions with first-build inclusion.\n\n## Verification\n- Product Updates Python tests, Node queue and Dependabot tests, Ruff, workflow pin checks, frozen inventory validation, and diff checks passed.\n- A local candidate replay against main history includes the exact approved #1494 summary and reporter credit. The protected merge queue is the end-to-end CI gate.\n\n## Contribution Basis and Tracking\nMaintainer-requested follow-through on #1493 and #1494. The feature already merged; this change activates the approved summary and addresses the recurring release workflow gap.\n\n## Product Updates\nOmit a separate announcement for the internal CI and inventory change. #1494 retains its existing approved Other disposition.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1495"
+    },
+    {
+      "number": 1496,
+      "title": "fix(conversion): flag unresolved dataclass callable fields",
+      "url": "https://github.com/gobifrost/bifrost/pull/1496",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T07:37:32Z",
+      "merge_commit": "9c7e0413a279f995b463a0ab5bad6292590fb7e0",
+      "body": "## Product Updates\n\n- [x] Omit \u2014 routine repair to an existing permission analysis path.\n\n## Summary\n\nWorkflow permission analysis now reports an unresolved callable field when a reachable helper invokes it through a parameter annotated with the local class and static analysis cannot resolve the receiver. The regression covers a frozen dataclass with a nullable callable, a registry comprehension, and dispatch through `asyncio.gather`.\n\nThis touches the Declared Permissions analyzer. The new diagnostic uses the existing unknown-review flow so an incomplete proposal is visible before approval.\n\n## Verification\n\n- `./test.sh tests/unit/test_workflow_conversion_analysis.py tests/unit/test_workflow_conversion_sdk.py tests/unit/test_workflow_conversion_service.py tests/unit/test_workflow_conversion_contracts.py -q` \u2014 265 passed.\n- `./test.sh quality api` \u2014 Pyright and Ruff passed.\n- Local verification is scoped to the analyzer and its consumers. The patch changes no browser code or API contract.\n\n## Contribution Basis And Tracking\n\nReported during production use of Declared Permissions and independently reproduced. This change addresses item 3.\n\nPart of #1480",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1496"
+    },
+    {
+      "number": 1497,
+      "title": "fix(execution): fence setup-failure terminal writes",
+      "url": "https://github.com/gobifrost/bifrost/pull/1497",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T06:37:25Z",
+      "merge_commit": "38473807eb4cec57ae7629c88e96c808adf7ef9a",
+      "body": "Part of #1414.\n\nA setup exception on current main can mark an execution Failed even when another executor owns it, then publish stale execution/history updates and a synchronous result. Pass the worker incarnation to the existing terminal-write fence and return when the write is refused, matching the normal completion paths.\n\nThis is maintainer-requested Nov 27 intake work, limited to execution ownership. It restores the ownership hunk from Thomas Bray's withdrawn draft #1398; his contribution is credited in the commit. #1398 remains closed/draft and its runtime dependency/review holds are not lifted. Printed-output retention is outside this PR, so #1414 remains open.\n\nSensitive: execution ownership and terminal state transitions (execution-engine review category). Manual review / Jack decision required; do not queue or deploy. Existing SQL fencing preserves worker claims and current status checks. No DTO, tenancy, SDK, CLI, MCP, or manifest contract changes.\n\nVerification:\n- `./test.sh tests/unit/jobs/consumers/test_workflow_execution_lineage.py -v` \u2014 15 passed.\n- `./test.sh tests/unit/jobs/consumers/test_workflow_execution_lineage.py tests/unit/jobs/consumers/test_workflow_execution_session.py tests/unit/services/worker_pool/test_worker_pool.py -k 'setup_failure or fenced or executor_holding or lost_worker' -v` \u2014 8 passed, including real PostgreSQL owner refusal/acceptance for Failed and Success.\n- `./test.sh quality api` \u2014 pyright 0 errors; Ruff passed.\n- `git diff --check` passed.\n\nFull backend, frontend, browser, and pre-pr suites were not run. No UI or API contract changed.\n\nProduct Updates: omit \u2014 routine execution ownership repair; no new feature or breaking contract.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1497"
+    },
+    {
+      "number": 1498,
+      "title": "fix(cli): distinguish refresh outages from login failures",
+      "url": "https://github.com/gobifrost/bifrost/pull/1498",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T03:36:59Z",
+      "merge_commit": "cfcdb3204f6374f729f649fdf4f691b1da6fd064",
+      "body": "## Product Updates\n\n- [x] Omit \u2014 routine CLI bug fix restoring correct outage reporting; no new feature or breaking change.\n\n## Summary\n\nWhen refreshing stored credentials during a platform outage, the CLI now reports that the platform is unavailable, keeps the credentials, and tells the operator to retry. HTTP 5xx, connection failures, and timeouts use the existing server-error exit code 3 instead of starting interactive login. JSON entity commands emit `server_unavailable` with a retry hint.\n\nCarries Thomas Bray's patch from #1492 onto current main with his Git authorship preserved and Co-authored-by credit on the follow-up. Repairs the swallowed 5xx exception and covers the legacy push/sync/pull/watch/git/api handlers as well as the shared entity-command formatter. Existing 4xx login behavior and refresh rotation/rejection coordination are preserved.\n\nSensitive path: shared SDK/CLI credential refresh. This changes error propagation only; it does not change token validation, credential scope, permissions, or API response contracts.\n\nValidation:\n\n```bash\n./test.sh tests/unit/test_cli_refresh_unavailable.py tests/unit/test_bifrost_client_credentials.py tests/unit/test_cli_json_errors.py tests/unit/sdk/test_refreshing_transport.py tests/unit/test_dto_flags.py tests/unit/test_contract_version.py tests/unit/test_skill_appendix_fresh.py -q\n./test.sh quality api\n```\n\nThe focused suite covers credential preservation, no interactive login during outages, human and JSON retry output, exit code 3, recovery after transient failures, genuine 401 rejection, SDK refresh transports, DTO/CLI contract parity, and generated appendix freshness.\n\nThe browser/dev-stack check is omitted because this is a CLI-only repair exercised through command handlers with isolated credentials and deterministic HTTP responses. Full backend, browser, and client suites were not run locally; the merge queue supplies the full integration gate.\n\n## Contribution Basis And Tracking\n\nMaintainer-requested repair of Thomas Bray's observed `bifrost push` failure during the approximately 40-second platform outage reported in #1491.\n\nPart of #1491. This completes the misleading outage/login reporting repair for stored credentials. The interactive login hang remains separate, so #1491 stays open. Thomas's draft #1492 is left untouched.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1498"
+    },
+    {
+      "number": 1499,
+      "title": "Add Durable Workflow Shortcuts to Integrations and Simplify the Header",
+      "url": "https://github.com/gobifrost/bifrost/pull/1499",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T07:07:54Z",
+      "merge_commit": "6a7608b72f109aba1ddfe870380a64908e71c3c3",
+      "body": "## Summary\n\nIntegrations can own labeled workflow shortcuts with persistent pins. Save Changes stores them through the integration API; reloads retain labels, order, and pins. Buttons stay on one line, with excess pins in the all-workflows menu and pinned entries first. Launch and watch reuse authorized workflow execution and the History drawer; unavailable workflows remain disabled.\n\nSecondary header controls move into the account menu under Appearance, Help, and Workspace Tools. Navigation, Search, Notifications, and Account remain visible, preserving permissions, shortcuts, assistant downloads, and editor focus restoration.\n\n## Contribution Basis And Tracking\n\nMaintainer-requested durable implementation and merge, continuing the reviewed integration-owned design and screenshots in the existing owner. Fixes #1347.\n\n## Compatibility And Sensitive Paths\n\nAdds a JSONB integration-definition column with an empty-list default. REST/CLI/MCP fields are additive; unrelated integration updates preserve links. Manifests retain them, and Solution/workspace imports remap workflow IDs without clobbering configured integrations. Linking grants no execution authority. Sensitive paths: migration, contracts, manifest import, and Solution reference remapping.\n\n## Validation\n\n- Focused API/authorization/DTO/manifest checks passed; the intentional additive fingerprint update was followed by 21 passing contract/import/Solution checks.\n- Seven CLI/MCP/generated-reference checks passed, including real create/clear requests.\n- Focused React tests passed for save failure/cancel, unavailable references, permissions, overflow, launch, and menu interactions.\n- Production Playwright save/reload/run and assistant plugin download passed; a final production run also passed the editor-search journey through the account menu.\n- Client TypeScript and lint passed; API pyright and ruff passed. Full suites were not run locally; CI unit/E2E checks passed on the prior candidate. The branch now contains current main, with the integration-link CLI create/clear path reverified (2 passed); the native merge queue remains the final full-suite gate.\n\n## Product Updates\n\n- [x] Highlight \u2014 approved canonical entry `645884cd-9dfe-4c02-b63c-45defdaad1c1`; exact copy approved by Jack in the maintainer conversation.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1499"
+    },
+    {
+      "number": 1500,
+      "title": "fix(cli): fail device login promptly during platform outages",
+      "url": "https://github.com/gobifrost/bifrost/pull/1500",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T04:25:58Z",
+      "merge_commit": "0f8564b1df72e080cbf49ebf8ef2ce8189490a50",
+      "body": "## Product Updates\n\n- [x] Omit \u2014 routine CLI bug fix restoring prompt, correct outage reporting during device login; no new feature or breaking change.\n\n## Summary\n\nDevice-code login now reports platform outages through the same `server_unavailable` error and exit code 3 introduced for credential refresh in #1498. Both explicit `bifrost login` and automatic sign-in from CLI commands stop on a 5xx or transport failure during device-code issuance or token polling. Each device-login request has a five-second HTTPX timeout. Existing credentials and the directory's `.env` remain intact; genuine 4xx rejection, pending authorization, slow-down, and rate-limit behavior are preserved.\n\nReported by **Thomas Bray (@MTG-Thomas)** in #1491.\n\nSensitive path: CLI/SDK device authorization and credential handling. This changes request timeout and error propagation; token validation, credential scope, permissions, and API contracts are unchanged.\n\nValidation:\n\n```bash\n./test.sh tests/unit/test_cli_device_unavailable.py tests/unit/test_cli_login_ephemeral.py tests/unit/test_device_login_prompt.py tests/unit/test_cli_refresh_unavailable.py tests/unit/test_bifrost_client_credentials.py tests/unit/test_contract_version.py tests/unit/test_skill_appendix_fresh.py -q\n./test.sh quality api\n```\n\nThe focused run passed all 142 tests. API pyright and ruff passed.\n\nAlso exercised the real CLI in a TTY inside Docker with fresh, isolated HOME/APPDATA, a null keyring backend, and local stub servers. On current main, 503 and refused connections exited promptly but incorrectly with code 1; accepted requests that never answered remained blocked at eight seconds. After this fix, 503/refused connections exit with code 3 in under one second, and stalled issuance/poll requests exit with code 3 in about six seconds including startup. No real credentials were accessed.\n\nThe browser/dev-stack check is omitted because this is a CLI-only repair verified with actual command processes and isolated local HTTP servers. Full backend, browser, and client suites were not run locally; the merge queue supplies the full integration gate.\n\n## Contribution Basis And Tracking\n\nMaintainer-requested completion of Thomas Bray's observed CLI outage bug, within Jack's explicit approval to fix and merge #1491. Reuses the existing outage exception and CLI formatter rather than creating a second error contract.\n\nFixes #1491. #1498 completed the stored-credential refresh facet; this completes device-code login outage handling.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1500"
+    },
+    {
+      "number": 1501,
+      "title": "fix(workflows): approve declared Solution permission requests",
+      "url": "https://github.com/gobifrost/bifrost/pull/1501",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-28T01:27:35Z",
+      "merge_commit": "ed6814a5bbde4cc292dfd9d50fc1044d794ba024",
+      "body": "## Product Updates\n- [x] Omit \u2014 repairs the existing Solution permission-request approval flow and its status display; no new permission model or announcement.\n\n## Summary\nSolution workflows with a pending declaration were treated as already converted, so admins could not select them in the review UI. Applying through the API also replaced the manifest request with analyzer suggestions, which could differ and lose approval on the next deployment.\n\nReview now shows the installed Solution's exact requested mode and permissions. Apply approves that declaration without replacing its grants or digest, and workflow Access shows Pending, Approved, or Declined. Managed workflows expose View Settings to reach this panel while Save remains disabled. Analyzer suggestions remain separate. Existing Platform Admin reauthorization, Solution locking, review fingerprints, and organization reach are preserved.\n\n**Sensitive path: permissions and Solution consent. Manual review required; do not merge automatically.**\n\n## Contribution Basis And Tracking\nPart of #1220. This is maintainer-requested repair of the declared-request approval/status path, based on [Thomas's actual deployment report](https://github.com/gobifrost/bifrost/issues/1220#issuecomment-6889488733). Thomas confirmed scheduled runs work after API approval and identified the UI selection and analyzer/manifest mismatch. His reproduction and design contribution are credited with a Co-authored-by trailer.\n\nThis PR does not redesign run identities, expand permissions, or change analyzer accuracy.\n\n## Validation\n- `./test.sh tests/unit/test_solution_declared_approval.py tests/unit/test_workflow_conversion_service.py tests/unit/test_workflow_permissions_service.py tests/unit/test_workflow_conversion_contracts.py tests/unit/test_contract_version.py tests/unit/test_dto_flags.py -q --durations=10` \u2014 118 passed.\n- `./test.sh tests/e2e/platform/test_workflow_conversion.py tests/e2e/platform/test_solution_permission_runtime.py tests/e2e/platform/test_solution_deploy_permission_requests.py tests/e2e/platform/test_workflow_permissions_data.py tests/e2e/api/test_workflow_access_panel.py -q --durations=0` \u2014 45 passed.\n- `./test.sh quality api` \u2014 passed.\n- API types regenerated against the isolated running debug stack; `npm run tsc` and `npm run lint` passed.\n- `PATH=/home/jack/.nvm/versions/node/v26.12.1/bin:$PATH ./test.sh client unit src/components/workflows/WorkflowListSurface.test.tsx src/components/workflows/WorkflowEditDialog.test.tsx src/components/workflows/WorkflowAccessPanel.test.tsx src/pages/WorkflowConversion.test.tsx` \u2014 68 passed.\n- `./test.sh client e2e --screenshots e2e/workflow-conversion.admin.spec.ts --grep WORKFLOW-CONVERSION-02` \u2014 passed, including live deployment, exact-request approval, reopening Approved status, and desktop/phone light/dark captures. The existing standalone conversion journey also passed in the preceding full-spec run.\n- Final client typecheck and scoped lint passed after the read-only navigation repair.\n\nThe existing backend conversion journey retains two PlatformJobs (analyze and apply) and one worker execution; no additional full backend jobs were added. Its new checks distinguish declared grants from analyzer suggestions, refuse non-admin approval, preserve unchanged-deploy consent, and revoke effective grants when the declaration changes. Changed-review and permission-mode cases remain lower-level tests. The new browser journey uses one deploy to create real install-scoped consent, then the analyze/apply jobs to verify browser/server approval and status. No retries were used. Full suites were not run locally; CI provides broader coverage.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1501"
+    },
+    {
+      "number": 1502,
+      "title": "fix(conversion): surface remaining unresolved callable fields",
+      "url": "https://github.com/gobifrost/bifrost/pull/1502",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T13:11:09Z",
+      "merge_commit": "bfc94662be9dcc3a2e4892448da4010af5e39f24",
+      "body": "## Product Updates\n\n- [x] Omit. This is a routine repair to existing workflow permission proposals.\n\n## Summary\n\nA proposal can miss a required permission when a workflow calls a dataclass field whose callback target cannot be determined. Extend the existing call-site diagnostic to three verified paths:\n\n- A helper parameter annotated with a class imported from another module.\n- A parameter on a class method.\n- A direct call through `self` when the callable target is unresolved.\n\nThis touches the Declared Permissions analyzer. Known callback targets still contribute their SDK calls. An unresolved target requires review through the existing unknowns flow. Analyzer version 30 refreshes prior analysis results.\n\n## Verification\n\n- `./test.sh tests/unit/test_workflow_conversion_analysis.py tests/unit/test_workflow_conversion_sdk.py tests/unit/test_workflow_conversion_service.py tests/unit/test_workflow_conversion_contracts.py -q` passed all 268 tests, including the three regressions.\n- `./test.sh quality api` passed Pyright and Ruff.\n- Local verification focused on the backend analyzer and its consumers.\n\n## Contribution Basis And Tracking\n\nMaintainer-authorized follow-up to #1496. These paths were independently reproduced while reviewing the original permission analyzer report from production use.\n\nPart of #1480",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1502"
+    },
+    {
+      "number": 1503,
+      "title": "fix(execution): retain printed output and fence setup writes",
+      "url": "https://github.com/gobifrost/bifrost/pull/1503",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T17:54:29Z",
+      "merge_commit": "80fe179be60c9125e92cfcf61dc793ab33dbf2d5",
+      "body": "Fixes #1414.\n\nWorkflow stdout and stderr were captured in memory and discarded. Flush the captured lines through the existing runtime log transport after a workflow exits, whether it succeeds or fails. Use the execution's registered secrets and runtime header redaction before sending or retaining any line.\n\n#1497 fenced unexpected setup failures. This completes the setup paths on current main. Preparing the execution row, recording a missing workflow, and handing back a run after memory admission fails now check the current claim. Missing-workflow notifications require a successful terminal write. A refused prepare exits before routing or announcing the run.\n\nThis is the maintainer-requested continuation of #1414. The output repair credits Thomas Bray's earlier work in #1398. This PR uses the transport already on main and has no dependency on the withdrawn launcher seams. Sensitive paths include execution ownership, process dispatch, and log redaction. Manual review required.\n\nVerification:\n- `./test.sh tests/unit/engine/test_engine_token_redaction.py tests/unit/jobs/consumers/test_workflow_execution_lineage.py tests/unit/jobs/consumers/test_workflow_execution_session.py tests/unit/repositories/test_execution_create.py tests/unit/services/worker_pool/test_worker_pool.py tests/e2e/api/test_executions.py -k 'not test_executions or test_get_execution_logs_endpoint' -v` \u2014 171 passed, including the live logs endpoint, redaction on success/failure, foreign and terminal claims, and stale handback in both lanes.\n- `./test.sh quality api` and `git diff --check` passed.\n- Full backend, frontend, browser, and merge-queue suites were not run locally.\n\nProduct Updates disposition: omit. This restores expected logging and worker ownership behavior.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1503"
+    },
+    {
+      "number": 1504,
+      "title": "Add named integration instances and explicit authentication modes",
+      "url": "https://github.com/gobifrost/bifrost/pull/1504",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-28T00:09:54Z",
+      "merge_commit": "82f1f7c342a210f1aecf9b64d4aded749d8d8836",
+      "body": "An integration can now hold separate connections for accounts such as AWS PBXs and delegated accounts. Its original connection is the fixed **Default**; existing workflows keep using it unless they explicitly select a named instance.\n\n## Behavior\n\n- Add, select, rename, and delete named instances from the integration page. Each has independent credentials, OAuth configuration, defaults, entity-list provider, and organization mappings.\n- Share the integration definition, config schema, logo, setup instructions, and workflow links. Existing IDs and stored values remain in place; new instances start empty.\n- Select a connection with `await integrations.get(\"AWS\", instance=\"pbxs\")`. A missing selector fails unless the caller explicitly requests `on_missing=\"default\"`; credential, permission, and OAuth errors do not trigger fallback.\n- Choose OAuth or API Key / Custom Credentials. Config-based integrations no longer display an OAuth setup warning.\n- Round-trip instance identity and shared-schema references through git manifests and the existing JSON archive UI. CLI/MCP management and worker SDK transport use the same contracts.\n\n## Review And Validation\n\nIndependent source review covered instance isolation, auth-mode persistence, explicit-null updates, shared logos, reserved Default identity, and archive ownership. The reported findings are fixed and covered by focused tests.\n\nPassed focused backend model/repository/SDK tests, REST instance and OAuth isolation tests, migration upgrade/downgrade rehearsal, manifest/archive round trips, CLI lifecycle, MCP parity, access/catalog enforcement, DTO/CLI contracts, and generated-reference checks. API Pyright/Ruff and client TSC/lint pass. Focused component/service tests and the Playwright create/select/map/reload/default/delete journey pass.\n\nRepresentative final commands:\n\n```bash\n./test.sh quality api\n./test.sh tests/e2e/platform/test_integration_instances.py -q\n./test.sh client e2e e2e/integration-instances.admin.spec.ts\n./test.sh tests/unit/test_skill_appendix_fresh.py -q\npython3 scripts/check_skill_mirrors.py\n(cd client && npm run tsc)\n(cd client && npm run lint)\n```\n\nThe complete backend, Vitest, and Playwright suites were not run locally.\n\n## Rollout And Rollback\n\nComplete the application-process upgrade before creating named instances; old binaries do not understand their grouping. The migration preserves the existing Default connection and refuses downgrade while named-instance records exist, including soft-deleted records, to prevent silent data loss.\n\n## Product Updates\n\n- [x] Other \u2014 new feature; the canonical disposition contains draft summary copy pending exact-text approval. No announcement is approved by this PR's creation.\n\n## Contribution Basis And Tracking\n\nMaintainer-invited work for the reported multiple-account use case. The approved first version uses a page selector and explicit workflow instance selection.\n\nFixes #1443.\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1504"
+    },
+    {
+      "number": 1505,
+      "title": "feat(integrations): add host-managed Workload Identity",
+      "url": "https://github.com/gobifrost/bifrost/pull/1505",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-27T23:02:38Z",
+      "merge_commit": "0ab708cac71bc7a8eccd3202fd5d842ef25d6132",
+      "body": "## Summary\n\nIntegrations can now declare **Workload Identity** when a workflow's provider SDK authenticates using an identity supplied by its execution host. The editor accepts optional public client and tenant IDs, shows the approved explanation and **SDK Managed** status, and hides OAuth token controls.\n\n`integrations.get()` returns those hints in ordinary configuration (organization mapping values take precedence) with `oauth=None`. Bifrost does not acquire, cache or renew credentials for this mode. The provider SDK and host deployment own authentication and resource permissions.\n\nToken acquisition endpoints and the refresh scheduler reject/exclude this mode even with stale OAuth rows. Switching an existing connection removes its OAuth credentials and refuses to disrupt tokens shared with MCP. Existing OAuth payloads and incremental shell editing remain supported. Identity configuration survives manifest round trips; tenant IDs remain outside portable Solution templates.\n\n## Contribution Basis And Tracking\n\nCloses #1167 within the maintainer-requested **host-only, SDK-managed** scope. Original proposal/discussion: @MTG-Thomas. This implements the selected configuration option, without an issuer, cross-cloud federation, certificate path or token broker.\n\nHost identity remains ambient authority: selecting this mode does not isolate organizations or grant resource permissions. Workflows must use their provider SDK; a workflow expecting a Bifrost OAuth bearer token needs adaptation before switching.\n\n## Validation\n\n- 97 focused backend tests: real API/DB mode changes, shared-token refusal, plain SDK configuration, manifest round trips, OAuth contracts and DTO/contract tripwires.\n- 35 affected component tests and the new Workload Identity browser happy path.\n- Generated TypeScript from the live test API; client type/lint and Docker API pyright/Ruff checks passed.\n- Private review covered secret/token lifecycle, authorization reach, MCP consumers, mode transitions and portability. No remaining findings. No cloud resources provisioned for this build.\n- Broader suites remain for CI. No merge or queue requested.\n\n## Product Updates\n\n- [x] Highlight \u2014 `9ab8d4a1-1167-4c5b-8e6f-4ec6cce99276`.\n- [ ] Other\n- [ ] Omit\n\nThe approved canonical entry and `product-updates/dispositions/pr-1505.json` are included with verified PR source and author metadata.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1505"
+    },
+    {
+      "number": 1506,
+      "title": "Show execution worker instances in Diagnostics",
+      "url": "https://github.com/gobifrost/bifrost/pull/1506",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-28T03:54:46Z",
+      "merge_commit": "4c6380944c2a8cdfbb2a46aac8143a35edf59ba8",
+      "body": "## Product Updates\n\n- [x] Other \u2014 a new read-only worker inventory in Diagnostics. Maintainer review of the release summary is pending.\n\n## Summary\n\nDiagnostics \u2192 Workers shows active and retained stopped worker instances, including their build, type, state, recorded stop reason, and external provider resource ID. Operators can filter by type and page through results. The inventory uses the existing global platform read permission.\n\nVerified the API and permission boundary, access-list and DTO contracts, focused Vitest and Playwright tests, and API/client lint and type checks. The isolated preview used running static workers and a seeded stopped external worker.\n\n## Contribution Basis And Tracking\n\nMaintainer requested the implementation after reviewing the prototype.\n\nFixes #1339",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1506"
+    },
+    {
+      "number": 1507,
+      "title": "Add identity-bound workload identity federation",
+      "url": "https://github.com/gobifrost/bifrost/pull/1507",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-28T15:17:51Z",
+      "merge_commit": "354092cd9c7d7455aabc7120a59fc78fec73c466",
+      "body": "## Summary\n\nWorkloads can authenticate to Bifrost without a stored Bifrost password, client secret, or refresh token. Administrator-configured federated credentials belong to existing non-human Identities; OAuth 2.0 Token Exchange (RFC 8693) issues short-lived access tokens governed by those Identities' current roles and organization access.\n\nThe existing `/token` endpoint, Authlib verification stack, shared token minter, and API/MCP/WebSocket authorization paths are reused. Trust requires an exact issuer, audience, subject, assertion type, and every configured claim. Edits, disablement, deletion, and authority changes invalidate issued credentials. Workload credentials cannot enroll human MFA/passkeys, approve personal app connections, use human refresh, or become browser impersonation traffic.\n\nGitHub Actions, Azure managed identities, and explicit assertion files/stdin use thin CLI acquisition helpers. The Identity page provides credential management.\n\nFixes #1311.\n\n## Validation\n\n- Focused authorization/minter/epoch, JWT, CLI/storage, API administration, MCP, browser-human boundaries, and contract checks passed across targeted runs.\n- 59 focused client tests passed; the live Playwright administration journey passed, including desktop and phone captures.\n- API pyright and ruff passed; client type checking and lint passed.\n- Disposable schema rehearsals preserved an existing Identity from both published v2.0.0 and the prior head, with no intermediate application boot or federation backfill.\n- Real GitHub Actions and Azure ACI managed identity each installed the current API-matched CLI, authenticated as the same restricted Identity, called the API, received no refresh token, and were denied an admin write. A real GitHub job on an untrusted branch was rejected.\n- One 80-case local run completed all assertions successfully but its owner returned SIGTERM/143 during cleanup; containers were removed. That is retained as a runner limitation, not a clean command receipt. Required CI must pass before merge.\n- Full local suites were not run; the protected merge queue remains the complete-suite gate.\n\n## Upgrade and operation\n\nThe migration adds an empty trust table. Deploy all serving API replicas before enabling federation and use an API-matched CLI. Old/new fleets fail closed on workload requests. Image rollback preserves the table but disables workload authentication; schema downgrade deletes trust mappings. Existing human-auth cutover restrictions still apply.\n\nSee `docs/runbooks/workload-identity-federation.md`.\n\n## Contribution Basis And Tracking\n\nJack authorized completing this shared platform capability and qualifying it in his GitHub/Azure environments. Original idea and design proposal: @MTG-Thomas in #1311. Upstream implementation: Jack Musick. No contributor fork writes.\n\n## Product Updates\n\n- [x] Highlight \u2014 canonical entry and setup prompt approved by Jack and recorded, including Thomas's idea credit and Jack's implementation credit.\n- [ ] Other\n- [ ] Omit\n\nNo merge has been authorized or queued.\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1507"
     }
   ]
 }
