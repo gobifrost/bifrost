@@ -11,6 +11,7 @@ import pytest
 
 from shared.app_build_compute import MAX_INPUT_TRANSFER_BYTES
 from shared.worker_transfer import FileTransferManifest
+from src.services.execution.requirements_setup_result import RequirementsInstallResult
 from src.worker.remote.identity import LauncherIdentity
 from src.worker.remote.app_compile import (
     APP_COMPILE_OPERATION,
@@ -103,6 +104,35 @@ async def test_startup_requirements_cross_bounded_control_frames_without_backend
     await launcher.hello({})
     assert launcher.requirements_content == content
     assert launcher._last_command_sequence == len(frames)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requirements", [None, ""])
+async def test_launcher_with_no_requirements_starts_the_workflow_template(requirements):
+    identity = LauncherIdentity(
+        launcher_id=uuid4(),
+        incarnation_id=uuid4(),
+        job_uid=None,
+        pod_uid=None,
+        hostname="external",
+        form="external",
+        resource_uid="resource-1",
+    )
+    launcher = Launcher(AsyncMock(), identity=identity, secret="resource-control-key")
+    launcher.requirements_content = requirements
+    launcher.helper = AsyncMock()
+    launcher.template = Mock()
+    launcher.agent_compute_template = Mock()
+    launcher.monitor = AsyncMock()
+
+    await launcher.start()
+
+    launcher.helper.assert_not_awaited()
+    launcher.template.start.assert_called_once_with()
+    launcher.agent_compute_template.start.assert_called_once_with()
+    assert launcher.requirements == RequirementsInstallResult().to_json_dict()
+    assert launcher._monitor_task is not None
+    await launcher._monitor_task
 
 
 @pytest.mark.asyncio

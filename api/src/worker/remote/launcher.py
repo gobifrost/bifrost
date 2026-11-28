@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 from shared.version import get_version
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
 from src.services.execution.memory_monitor import effective_memory_sample, memory_pressure_ratio
+from src.services.execution.requirements_setup_result import RequirementsInstallResult
 from src.services.execution.template_process import TemplateProcess
 from src.worker.remote.app_compile import (
     APP_COMPILE_OPERATION,
@@ -425,20 +426,19 @@ class Launcher:
             asyncio.create_task(self.socket.close(code=1011, reason="Launcher supervision failed"))
 
     async def start(self) -> None:
-        if self.compute_only:
-            from src.services.execution.requirements_setup_result import RequirementsInstallResult
-
+        if self.compute_only or not self.requirements_content:
             self.requirements = RequirementsInstallResult().to_json_dict()
+        else:
+            # Package setup must finish before the workflow template imports them.
+            self.requirements = await self.helper(
+                "src.services.execution.requirements_setup_helper",
+                input_payload={"content": self.requirements_content},
+            )
+        if self.compute_only:
             current, _limit = effective_memory_sample()
             self.baseline_bytes = current
             self._monitor_task = self.task(self.monitor())
             return
-        # This existing helper owns requirements IO and exits before ready.
-        result = await self.helper(
-            "src.services.execution.requirements_setup_helper",
-            input_payload={"content": self.requirements_content},
-        )
-        self.requirements = result
         startup = [asyncio.to_thread(self.template.start)]
         if self.agent_template is not None:
             startup.append(asyncio.to_thread(self.agent_template.start))
