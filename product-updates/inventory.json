@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "354092cd9c7d7455aabc7120a59fc78fec73c466",
-  "collected_at": "2026-11-28T15:53:06Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...354092cd9c7d7455aabc7120a59fc78fec73c466",
+  "target_ref": "7994a477a30bbc2e79928044b3a8a7d55f577eea",
+  "collected_at": "2026-11-28T18:34:36Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...7994a477a30bbc2e79928044b3a8a7d55f577eea",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -3665,6 +3665,13 @@
       "subject": "Add identity-bound workload identity federation (#1507)",
       "prs": [
         1507
+      ]
+    },
+    {
+      "sha": "7994a477a30bbc2e79928044b3a8a7d55f577eea",
+      "subject": "Restore pinned integration workflow shortcuts (#1509)",
+      "prs": [
+        1509
       ]
     }
   ],
@@ -10557,6 +10564,19 @@
       "merge_commit": "354092cd9c7d7455aabc7120a59fc78fec73c466",
       "body": "## Summary\n\nWorkloads can authenticate to Bifrost without a stored Bifrost password, client secret, or refresh token. Administrator-configured federated credentials belong to existing non-human Identities; OAuth 2.0 Token Exchange (RFC 8693) issues short-lived access tokens governed by those Identities' current roles and organization access.\n\nThe existing `/token` endpoint, Authlib verification stack, shared token minter, and API/MCP/WebSocket authorization paths are reused. Trust requires an exact issuer, audience, subject, assertion type, and every configured claim. Edits, disablement, deletion, and authority changes invalidate issued credentials. Workload credentials cannot enroll human MFA/passkeys, approve personal app connections, use human refresh, or become browser impersonation traffic.\n\nGitHub Actions, Azure managed identities, and explicit assertion files/stdin use thin CLI acquisition helpers. The Identity page provides credential management.\n\nFixes #1311.\n\n## Validation\n\n- Focused authorization/minter/epoch, JWT, CLI/storage, API administration, MCP, browser-human boundaries, and contract checks passed across targeted runs.\n- 59 focused client tests passed; the live Playwright administration journey passed, including desktop and phone captures.\n- API pyright and ruff passed; client type checking and lint passed.\n- Disposable schema rehearsals preserved an existing Identity from both published v2.0.0 and the prior head, with no intermediate application boot or federation backfill.\n- Real GitHub Actions and Azure ACI managed identity each installed the current API-matched CLI, authenticated as the same restricted Identity, called the API, received no refresh token, and were denied an admin write. A real GitHub job on an untrusted branch was rejected.\n- One 80-case local run completed all assertions successfully but its owner returned SIGTERM/143 during cleanup; containers were removed. That is retained as a runner limitation, not a clean command receipt. Required CI must pass before merge.\n- Full local suites were not run; the protected merge queue remains the complete-suite gate.\n\n## Upgrade and operation\n\nThe migration adds an empty trust table. Deploy all serving API replicas before enabling federation and use an API-matched CLI. Old/new fleets fail closed on workload requests. Image rollback preserves the table but disables workload authentication; schema downgrade deletes trust mappings. Existing human-auth cutover restrictions still apply.\n\nSee `docs/runbooks/workload-identity-federation.md`.\n\n## Contribution Basis And Tracking\n\nJack authorized completing this shared platform capability and qualifying it in his GitHub/Azure environments. Original idea and design proposal: @MTG-Thomas in #1311. Upstream implementation: Jack Musick. No contributor fork writes.\n\n## Product Updates\n\n- [x] Highlight \u2014 canonical entry and setup prompt approved by Jack and recorded, including Thomas's idea credit and Jack's implementation credit.\n- [ ] Other\n- [ ] Omit\n\nNo merge has been authorized or queued.\n",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1507"
+    },
+    {
+      "number": 1509,
+      "title": "Restore pinned integration workflow shortcuts",
+      "url": "https://github.com/gobifrost/bifrost/pull/1509",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-11-28T18:33:37Z",
+      "merge_commit": "7994a477a30bbc2e79928044b3a8a7d55f577eea",
+      "body": "## Summary\n\n- Give the workflow toolbar the available header space so pinned actions remain visible on wide displays. Reserve room for the connection status and use the existing Workflows menu to reach actions on narrow displays.\n- Update the integration browser journeys to use the configuration status control, action menu, and explicit OAuth mode introduced with named instances.\n\n## Verification\n\nDiagnosed all five integration failures in the [full browser run](https://github.com/gobifrost/bifrost/actions/runs/46164145064). The four affected control journeys passed locally with the updated selectors. The final two-spec Playwright run passed integration instances and the shortcut journey across desktop and phone. The three focused component suites passed all 18 tests. `npm run tsc`, `npm run lint`, and `git diff --check` passed. Full local suites were outside this verification run.\n\n## Product Updates\n\nOmit the separate announcement for restoring existing workflow shortcuts and updating browser fixtures.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1509"
     }
   ]
 }

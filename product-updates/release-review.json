@@ -1,5 +1,5 @@
 {
-  "target_ref": "354092cd9c7d7455aabc7120a59fc78fec73c466",
+  "target_ref": "7994a477a30bbc2e79928044b3a8a7d55f577eea",
   "review": {
     "status": "approved",
     "evidence": [
@@ -8,7 +8,11 @@
       "https://github.com/gobifrost/bifrost/actions/runs/46156858436",
       "https://github.com/gobifrost/bifrost/actions/runs/46159113776",
       "https://github.com/gobifrost/public-docs/pull/16",
-      "docs/releases/evidence/2.1.0-direct-upgrade.json"
+      "docs/releases/evidence/2.1.0-direct-upgrade.json",
+      "https://github.com/gobifrost/bifrost/pull/1509",
+      "The only additional commit restores the integration header layout and updates browser coverage. There are no API, worker, migration, dependency, or client proxy changes since the direct image upgrade rehearsal.",
+      "https://github.com/gobifrost/bifrost/actions/runs/46174037477",
+      "https://github.com/gobifrost/bifrost/actions/runs/46176519404"
     ]
   },
   "security": {
