@@ -333,18 +333,11 @@ class AgentRunConsumer:
                         )
                     return
 
-                result = await db.execute(
-                    select(Agent)
-                    .options(
-                        selectinload(Agent.tools),
-                        selectinload(Agent.delegated_agents),
-                        selectinload(Agent.roles),
-                    )
-                    .where(Agent.id == UUID(agent_id))
-                )
-                agent = result.scalar_one_or_none()
-                if agent is None:
-                    logger.error(f"Agent run {run_id}: agent {agent_id} not found")
+                # The claim already joined the run's Agent. The executor
+                # reloads its capability catalog when it reauthorizes.
+                agent = agent_run.agent
+                if agent is None or agent.id != UUID(agent_id):
+                    logger.error("Agent run %s: agent %s does not match the claimed run", run_id, agent_id)
                     agent_run.status = "failed"
                     agent_run.error = "Agent no longer exists"
                     agent_run.completed_at = datetime.now(timezone.utc)
