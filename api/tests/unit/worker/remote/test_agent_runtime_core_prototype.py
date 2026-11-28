@@ -17,6 +17,7 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from shared.agent_model_compute import deserialize_model_response, serialize_model_request, serve_model_request
 
@@ -99,6 +100,44 @@ ON CONFLICT (run_id, operation_id) DO NOTHING
 RETURNING operation_id
 """)
 
+RELEASE_OUTCOME = text(f"""
+WITH {OWNER}, {ATTEMPT},
+current_epoch AS MATERIALIZED (
+    SELECT v.version FROM authz_versions v, current_attempt
+    WHERE v.subject_kind = 'global'
+      AND v.subject_id = '00000000-0000-0000-0000-000000000000'
+      AND v.version = :epoch FOR SHARE OF v
+)
+SELECT o.response FROM agent_operation_probe o, current_attempt, current_epoch, current_owner
+WHERE o.run_id = current_attempt.id AND o.operation_id = :operation
+  AND o.request_digest = :request_digest AND o.response IS NOT NULL
+  AND current_owner.remote_owner_lease_expires_at > clock_timestamp()
+""")
+
+TAKE_OVER = text(f"""
+WITH {OWNER},
+locked_run AS MATERIALIZED (
+    SELECT r.id FROM agent_runs r JOIN current_owner ON true
+    WHERE r.id = :run AND r.status = 'running'
+      AND EXISTS (
+          SELECT 1 FROM execution_worker_claims c
+          WHERE c.family = 'agent_run' AND c.subject_id = r.id
+            AND c.worker_id = current_owner.id
+      )
+    FOR UPDATE OF r
+), retired AS (
+    UPDATE agent_attempt_probe a SET active = false
+    FROM locked_run, current_owner
+    WHERE a.run_id = locked_run.id AND a.active AND a.worker_id = current_owner.id
+      AND a.owner_generation < :generation
+      AND current_owner.remote_owner_lease_expires_at > clock_timestamp()
+    RETURNING a.run_id, a.worker_id, a.generation, a.envelope_digest
+)
+INSERT INTO agent_attempt_probe (id, run_id, worker_id, generation, owner_generation, envelope_digest)
+SELECT :attempt, run_id, worker_id, generation + 1, :generation, envelope_digest FROM retired
+RETURNING id
+""")
+
 # Evidence written by the API that made the provider call is independent of
 # the worker's authority to advance the run.
 RECORD_MODEL_OUTCOME = text("""
@@ -110,7 +149,6 @@ WITH recorded AS (
 )
 INSERT INTO ai_usage (agent_run_id, receipt_id, provider, model, input_tokens, output_tokens)
 SELECT run_id, operation_id, 'fixture', 'single-turn', :input_tokens, :output_tokens FROM recorded
-ON CONFLICT ON CONSTRAINT uq_ai_usage_receipt_id DO NOTHING
 RETURNING receipt_id
 """)
 
@@ -245,6 +283,37 @@ async def test_stale_authority_epoch_cannot_obtain_model_permit(prototype) -> No
     assert await execute(PERMIT, worker) is None
 
 
+async def test_concurrent_model_admission_reserves_one_provider_call(prototype) -> None:
+    execute, (worker, _), _ = prototype
+    assert await execute(CLAIM, worker) is not None
+    permits = await asyncio.gather(*(execute(PERMIT, worker) for _ in range(2)))
+    assert sum(permit is not None for permit in permits) == 1
+
+
+async def test_usage_conflict_rolls_back_the_outcome(prototype) -> None:
+    execute, (worker, _), run_id = prototype
+    assert await execute(CLAIM, worker) is not None
+    assert await execute(PERMIT, worker) is not None
+    await execute(text("""
+        INSERT INTO ai_usage (agent_run_id, receipt_id, provider, model, input_tokens, output_tokens)
+        VALUES (:run, :operation, 'fixture', 'conflicting-outcome', 1, 1)
+    """), worker)
+
+    with pytest.raises(IntegrityError):
+        await execute(RECORD_MODEL_OUTCOME, {
+            **worker, "response": b"result", "input_tokens": 3, "output_tokens": 2,
+        })
+
+    assert await execute(RELEASE_OUTCOME, worker) is None
+    assert await execute(FINISH, worker) is None
+    accounted = await execute(text("""
+        SELECT count(*) AS records, sum(input_tokens + output_tokens) AS tokens
+        FROM ai_usage WHERE agent_run_id = :run
+    """), {"run": run_id})
+    assert accounted is not None
+    assert (accounted.records, accounted.tokens) == (1, 2)
+
+
 async def test_model_receipt_records_known_usage_after_owner_loss(prototype) -> None:
     execute, (worker, _), run_id = prototype
     assert await execute(CLAIM, worker) is not None
@@ -271,6 +340,19 @@ async def test_model_receipt_records_known_usage_after_owner_loss(prototype) -> 
     assert await execute(RECORD_MODEL_OUTCOME, outcome) is not None
     assert await execute(RECORD_MODEL_OUTCOME, outcome) is None
     assert await execute(FINISH, worker) is None
+    assert await execute(RELEASE_OUTCOME, operation) is None
+    replacement = {
+        **operation, "generation": 2, "attempt_generation": 2, "attempt": uuid4(),
+    }
+    assert await execute(TAKE_OVER, replacement) is not None
+    assert await execute(TAKE_OVER, replacement) is None
+    assert await execute(PERMIT, replacement) is None
+    assert await execute(RELEASE_OUTCOME, {**replacement, "request_digest": "other"}) is None
+    recovered = await execute(RELEASE_OUTCOME, replacement)
+    assert recovered is not None
+    assert deserialize_model_response(recovered.response).text == "done"
+    await execute(text("SELECT authz_epoch_bump_once()"), {})
+    assert await execute(RELEASE_OUTCOME, replacement) is None
     accounted = await execute(text("""
         SELECT count(*) AS records, sum(input_tokens + output_tokens) AS tokens
         FROM ai_usage WHERE agent_run_id = :run
