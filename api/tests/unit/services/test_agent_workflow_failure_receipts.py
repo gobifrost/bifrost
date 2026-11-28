@@ -91,9 +91,10 @@ async def test_autonomous_failure_returns_receipt_without_repeating_workflow():
             new=AsyncMock(return_value=(caller, agent)),
         ),
         patch(
-            "src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool",
-            new=dispatch,
-        ),
+            "src.services.execution.autonomous_agent_executor.prepare_agent_workflow_tool",
+            new=AsyncMock(return_value={"workflow_id": str(workflow_id)}),
+        ) as prepare,
+        patch("src.services.execution.service.execute_tool", new=dispatch),
     ):
         result = await executor._execute_tool(
             ToolCallRequest(id="finish-call", name="finish", arguments={}), agent
@@ -102,7 +103,7 @@ async def test_autonomous_failure_returns_receipt_without_repeating_workflow():
     receipt = json.loads(result.removeprefix("Error: "))
     assert receipt == workflow_failure_receipt(response)
     assert dispatch.await_count == 1
-    assert dispatch.await_args.kwargs["caller"] is caller
+    assert prepare.await_args.args[1] is caller
     assert executor._last_workflow_execution_id == response.execution_id
     assert executor._last_workflow_execution_is_error is True
 
@@ -131,7 +132,11 @@ async def test_chat_workflow_failure_retains_the_actual_execution_receipt(report
     dispatch = AsyncMock(return_value=response)
     with (
         patch("src.services.agent_executor.authorize_agent_execution", new=AsyncMock(return_value=(caller, agent))),
-        patch("src.services.agent_executor.execute_agent_workflow_tool", new=dispatch),
+        patch(
+            "src.services.agent_executor.prepare_agent_workflow_tool",
+            new=AsyncMock(return_value={"workflow_id": str(workflow_id)}),
+        ) as prepare,
+        patch("src.services.execution.service.execute_tool", new=dispatch),
     ):
         result = await executor._execute_tool(
             ToolCallRequest(id="finish-call", name="finish", arguments={}),
@@ -142,4 +147,4 @@ async def test_chat_workflow_failure_retains_the_actual_execution_receipt(report
     assert result.result == response.result
     assert result.metadata == workflow_failure_receipt(response)
     dispatch.assert_awaited_once()
-    assert dispatch.await_args.kwargs["caller"] is caller
+    assert prepare.await_args.args[1] is caller

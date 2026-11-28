@@ -289,7 +289,17 @@ def authorized_agent_runtime(mock_agent):
             capabilities=lambda *_: [],
         )
 
+    async def prepare_tool(_db, caller, agent, workflow_id, parameters, **kwargs):
+        return dict(
+            agent_id=agent.id, workflow_id=workflow_id, parameters=parameters,
+            user_id=str(caller.principal.user_id), **kwargs,
+        )
+
     with (
+        patch(
+            "src.services.execution.autonomous_agent_executor.prepare_agent_workflow_tool",
+            new=AsyncMock(side_effect=prepare_tool),
+        ),
         patch(
             "src.services.execution.autonomous_agent_executor.build_agent_composition",
             new=AsyncMock(side_effect=fixed_composition),
@@ -581,7 +591,7 @@ class TestAutonomousAgentExecutor:
         )
 
         with patch(
-            "src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool",
+            "src.services.execution.service.execute_tool",
             new_callable=AsyncMock,
             return_value=MagicMock(
                 execution_id=str(uuid4()), status=ExecutionStatus.SUCCESS, result={"ok": True}
@@ -595,7 +605,7 @@ class TestAutonomousAgentExecutor:
         assert result == '{"ok": true}'
         launch.assert_awaited_once_with(
             agent_id=mock_agent.id, workflow_id=workflow_id, parameters={"value": 1},
-            caller=caller, artifact_workspace_id=None,
+            user_id=str(caller.principal.user_id), artifact_workspace_id=None,
         )
 
 
@@ -1387,7 +1397,7 @@ class TestAutonomousAgentExecutor:
         mock_create_model.return_value = LegacyMockModel(mock_llm)
 
         # Mock the workflow tool execution (imported inside _execute_tool)
-        with patch("src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool") as mock_exec_tool:
+        with patch("src.services.execution.service.execute_tool") as mock_exec_tool:
             mock_exec_tool.return_value = WorkflowExecutionResponse(
                 execution_id=workflow_execution_id,
                 status=ExecutionStatus.SUCCESS,
@@ -1473,7 +1483,7 @@ class TestAutonomousAgentExecutor:
         )
         mock_create_model.return_value = LegacyMockModel(mock_llm)
 
-        with patch("src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool") as mock_exec_tool:
+        with patch("src.services.execution.service.execute_tool") as mock_exec_tool:
             mock_exec_tool.return_value = WorkflowExecutionResponse(
                 execution_id=workflow_execution_id,
                 status=workflow_status,
@@ -1514,7 +1524,7 @@ class TestAutonomousAgentExecutor:
         ))
         mock_create_model.return_value = LegacyMockModel(mock_llm)
 
-        with patch("src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool") as mock_exec_tool:
+        with patch("src.services.execution.service.execute_tool") as mock_exec_tool:
             mock_exec_tool.return_value = MagicMock(result="ok", status=MagicMock(value="completed"))
 
             executor = AutonomousAgentExecutor(mock_session)
@@ -1645,7 +1655,7 @@ class TestAutonomousAgentExecutor:
         ])
         mock_create_model.return_value = LegacyMockModel(mock_llm)
 
-        with patch("src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool") as mock_exec_tool:
+        with patch("src.services.execution.service.execute_tool") as mock_exec_tool:
             mock_exec_tool.side_effect = RuntimeError("Tool crashed")
 
             executor = AutonomousAgentExecutor(mock_session)
@@ -2253,7 +2263,7 @@ class TestAutonomousAgentExecutor:
 
         mock_redis.get = mock_get
 
-        with patch("src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool") as mock_exec_tool:
+        with patch("src.services.execution.service.execute_tool") as mock_exec_tool:
             mock_exec_tool.return_value = MagicMock(result="ok", status=MagicMock(value="completed"))
 
             executor = AutonomousAgentExecutor(mock_session, redis_client=mock_redis)
@@ -2366,7 +2376,7 @@ class TestRunAsActingUser:
         run_id = str(uuid4())
 
         with patch(
-            "src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool",
+            "src.services.execution.service.execute_tool",
             new_callable=AsyncMock,
             return_value=MagicMock(
                 execution_id=str(uuid4()), status=ExecutionStatus.SUCCESS, result={"ok": True}
@@ -2378,7 +2388,7 @@ class TestRunAsActingUser:
             )
 
         launch.assert_awaited_once_with(
-            agent_id=mock_agent.id, workflow_id=workflow_id, parameters={}, caller=caller,
+            agent_id=mock_agent.id, workflow_id=workflow_id, parameters={}, user_id=str(caller.principal.user_id),
             artifact_workspace_id=run_id,
         )
 

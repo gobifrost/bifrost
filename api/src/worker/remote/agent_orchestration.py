@@ -17,15 +17,21 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic_ai.usage import RunUsage
-from sqlalchemy import func, select
+from sqlalchemy import literal, select
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from src.core.database import get_db_context
 from src.jobs.consumers.agent_run import AgentRunConsumer
 from src.models.orm.agent_runs import AgentRun
-from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerClaim
+from src.models.orm.execution_workers import ExecutionWorkerClaim
 from src.services.agent_runtime.compute import AgentRuntimePlan, BuiltAgentRuntime
 from src.services.agent_runtime.empty_output import EmptyOutputCircuitBreaker
-from src.services.authorization.agent_runtime import AgentRunCaller, authorize_agent_run_continuation
+from src.services.authorization.agent_runtime import (
+    AgentRunCaller,
+    AgentRunClaimLost,
+    authorize_agent_run_continuation,
+)
 from src.services.authorization.authz import AuthorityStateMissing
 from src.services.authorization.tokens import TokenSubjectUnavailable
 from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY
@@ -40,6 +46,7 @@ from src.worker.remote.agent_route import RemoteAgentConsumer
 from src.worker.remote.fencing import (
     LeaseRef,
     RemoteOwnerLost,
+    lock_remote_owner_deadline,
     remote_owner_context,
     require_remote_owner,
 )
@@ -71,20 +78,31 @@ def _lease_ref(bridge: Any) -> LeaseRef:
     return ref
 
 
-async def _remaining_owner_seconds(db: Any, ref: LeaseRef) -> float:
-    reading_at = time.monotonic()
-    seconds = await db.scalar(
-        select(
-            func.extract(
-                "epoch",
-                ExecutionWorker.remote_owner_lease_expires_at - func.clock_timestamp(),
-            )
-        ).where(ExecutionWorker.id == ref.lease.worker_id)
+def _claimed_running_root(
+    run_id: UUID, root_run_id: UUID, worker_id: UUID,
+) -> ColumnElement[bool]:
+    lineage = select(
+        AgentRun.id, AgentRun.parent_run_id, literal(0).label("depth"),
+    ).where(AgentRun.id == run_id, AgentRun.status == "running").cte(
+        "running_agent_lineage", recursive=True,
     )
-    remaining = float(seconds or 0) - (time.monotonic() - reading_at)
-    if remaining <= 0:
-        raise RemoteOwnerLost("Agent compute remote worker owner lease expired")
-    return remaining
+    parent = aliased(AgentRun)
+    lineage = lineage.union_all(
+        select(parent.id, parent.parent_run_id, lineage.c.depth + 1)
+        .join(lineage, lineage.c.parent_run_id == parent.id)
+        .where(parent.status == "running", lineage.c.depth < MAX_DELEGATION_DEPTH)
+    )
+    return (
+        select(ExecutionWorkerClaim.id)
+        .join(lineage, lineage.c.id == ExecutionWorkerClaim.subject_id)
+        .where(
+            lineage.c.id == root_run_id,
+            lineage.c.parent_run_id.is_(None),
+            ExecutionWorkerClaim.worker_id == worker_id,
+            ExecutionWorkerClaim.family == AGENT_RUN_FAMILY,
+        )
+        .exists()
+    )
 
 
 async def _running_lineage(db: Any, run_id: UUID) -> list[AgentRun]:
@@ -114,7 +132,7 @@ async def _has_root_claim(db: Any, ref: LeaseRef, run_id: UUID) -> bool:
 @asynccontextmanager
 async def _authorized_run(
     bridge: Any, *, root_run_id: UUID, run_caller: AgentRunCaller,
-) -> AsyncIterator[tuple[Any, LeaseRef]]:
+) -> AsyncIterator[float]:
     """Bind live run and worker checks to the current caller authority epoch."""
     stale = None
     # Refresh once if a committed permissions change invalidates the snapshot.
@@ -128,18 +146,23 @@ async def _authorized_run(
         ref = _lease_ref(bridge)
         with remote_owner_context(ref):
             async with get_db_context() as db:
-                await require_remote_owner(db)
-                lineage = await _running_lineage(db, run_caller.run_id)
-                if lineage[-1].id != root_run_id:
-                    raise RemoteOwnerLost("Agent compute run does not belong to its claimed root")
-                if not await _has_root_claim(db, ref, root_run_id):
-                    raise RemoteOwnerLost("Agent compute root run is no longer claimed by this worker")
+                lease = ref.lease
+                deadline = await lock_remote_owner_deadline(db, lease)
+                # Start this read after acquiring the owner lock so its snapshot
+                # includes any claim or lineage changes committed while waiting.
                 try:
-                    authorized = await authorize_agent_run_continuation(db, snapshot)
+                    authorized = await authorize_agent_run_continuation(
+                        db, snapshot,
+                        root_claim=_claimed_running_root(run_caller.run_id, root_run_id, lease.worker_id),
+                    )
+                except AgentRunClaimLost as exc:
+                    raise RemoteOwnerLost(str(exc)) from exc
                 except AuthorityStateMissing as exc:
                     raise RemoteOwnerLost("Agent compute runtime authority is unavailable") from exc
                 if authorized:
-                    yield db, ref
+                    if time.monotonic() >= deadline:
+                        raise RemoteOwnerLost("Agent compute remote worker owner lease expired")
+                    yield deadline
                     return
         stale = snapshot
     raise RemoteOwnerLost("Agent compute runtime authority changed during refresh")
@@ -152,8 +175,8 @@ async def _owner_send_authorization(bridge: Any) -> AsyncIterator[None]:
     ref = _lease_ref(bridge)
     with remote_owner_context(ref):
         async with get_db_context() as db:
-            await require_remote_owner(db)
-            async with asyncio.timeout(await _remaining_owner_seconds(db, ref)):
+            deadline = await lock_remote_owner_deadline(db, ref.lease)
+            async with asyncio.timeout(deadline - time.monotonic()):
                 yield
 
 
@@ -167,8 +190,8 @@ async def _run_send_authorization(
         async with _owner_send_authorization(bridge):
             yield
         return
-    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller) as (db, ref):
-        async with asyncio.timeout(await _remaining_owner_seconds(db, ref)):
+    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller) as deadline:
+        async with asyncio.timeout(deadline - time.monotonic()):
             yield
 
 

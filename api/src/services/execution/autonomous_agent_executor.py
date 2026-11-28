@@ -49,7 +49,7 @@ from src.services.execution.agent_helpers import (
     resolve_agent_tools,
 )
 from src.services.execution.agent_workflow_tools import (
-    execute_agent_workflow_tool,
+    prepare_agent_workflow_tool,
     workflow_failure_receipt,
 )
 from src.services.agent_runtime.budgets import (
@@ -935,18 +935,28 @@ class AutonomousAgentExecutor:
         """Execute a tool call, mirroring AgentExecutor's dispatch logic."""
         if self._caller is None:
             raise ToolError("Agent run caller is unavailable")
-        try:
-            async with self._session_factory() as db:
-                self._caller, agent = await authorize_agent_execution(
-                    db, self._caller, agent.id
-                )
-        except AgentRuntimeAuthorizationError as exc:
-            raise ToolError(str(exc)) from exc
+        from src.services.execution.service import execute_tool
 
         active_workflow_ids = (
             self._tool_workflow_id_map if workflow_ids is None else workflow_ids
         )
-        route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
+        dispatch = None
+        try:
+            async with self._session_factory() as db:
+                caller, agent = await authorize_agent_execution(db, self._caller, agent.id)
+                self._caller = caller
+                route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
+                if route is not None and route.source == "workflow" and route.source_id is not None:
+                    dispatch = await prepare_agent_workflow_tool(
+                        db, caller, agent, route.source_id, tool_call.arguments or {},
+                        artifact_workspace_id=(
+                            self._ancestor_run_ids[0]
+                            if self._ancestor_run_ids
+                            else self._current_run_id or None
+                        ),
+                    )
+        except AgentRuntimeAuthorizationError as exc:
+            raise ToolError(str(exc)) from exc
 
         # Knowledge search
         if route is not None and route.source == "knowledge" and agent.knowledge_sources:
@@ -982,24 +992,9 @@ class AutonomousAgentExecutor:
                 remote_tool_name=route.remote_tool_name,
             )
 
-        # Workflow tools
-        if route is None or route.source != "workflow" or route.source_id is None:
+        if dispatch is None:
             raise ToolError(f"Unknown tool: {tool_call.name}")
-        workflow_id = route.source_id
-
-        if self._caller is None:
-            raise ToolError("Agent run caller is unavailable")
-        response = await execute_agent_workflow_tool(
-            agent_id=agent.id,
-            workflow_id=workflow_id,
-            parameters=tool_call.arguments or {},
-            caller=self._caller,
-            artifact_workspace_id=(
-                self._ancestor_run_ids[0]
-                if self._ancestor_run_ids
-                else self._current_run_id or None
-            ),
-        )
+        response = await execute_tool(**dispatch)
         self._last_workflow_execution_id = response.execution_id
         self._last_workflow_execution_is_error = response.status.value != "Success"
 

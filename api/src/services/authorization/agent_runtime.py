@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy import Select, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.orm import load_only, selectinload
 
 from shared.scope_resolver import UNSET, RequestedScope, shared_read_organization
@@ -37,6 +38,10 @@ from src.services.authorization.tokens import (
 
 class AgentRuntimeAuthorizationError(CallerUnavailable):
     """The original caller may no longer execute the requested Agent."""
+
+
+class AgentRunClaimLost(AgentRuntimeAuthorizationError):
+    """The claimed run or its running lineage is no longer available."""
 
 
 def selected_organization(caller: Caller) -> UUID | None:
@@ -186,26 +191,30 @@ class AgentRunCaller:
 
 async def authorize_agent_run_continuation(
     db: AsyncSession, snapshot: AgentCallerSnapshot,
+    *, root_claim: ColumnElement[bool] | None = None,
 ) -> bool:
     """Check fresh run and Agent policy. False means only the epoch changed."""
-    row = (
-        await db.execute(
-            select(
-                AgentRun.trigger_type,
-                AgentRun.agent_id,
-                Agent,
-                authority_epoch_statement().scalar_subquery().label("epoch"),
-            )
-            .outerjoin(Agent, and_(Agent.id == AgentRun.agent_id, Agent.is_active.is_(True)))
-            .where(AgentRun.id == snapshot.run_id, AgentRun.status == "running")
-            .options(load_only(
-                Agent.id, Agent.organization_id, Agent.access_level, Agent.owner_user_id,
-                raiseload=True,
-            ))
-            .execution_options(populate_existing=True)
+    statement = (
+        select(
+            AgentRun.trigger_type,
+            AgentRun.agent_id,
+            Agent,
+            authority_epoch_statement().scalar_subquery().label("epoch"),
         )
-    ).one_or_none()
+        .outerjoin(Agent, and_(Agent.id == AgentRun.agent_id, Agent.is_active.is_(True)))
+        .where(AgentRun.id == snapshot.run_id, AgentRun.status == "running")
+        .options(load_only(
+            Agent.id, Agent.organization_id, Agent.access_level, Agent.owner_user_id,
+            raiseload=True,
+        ))
+        .execution_options(populate_existing=True)
+    )
+    if root_claim is not None:
+        statement = statement.where(root_claim)
+    row = (await db.execute(statement)).one_or_none()
     if row is None:
+        if root_claim is not None:
+            raise AgentRunClaimLost("Agent compute has no running claimed lineage")
         raise AgentRuntimeAuthorizationError("Agent compute run is no longer running")
     trigger, agent_id, agent, epoch = row
     if epoch is None:
