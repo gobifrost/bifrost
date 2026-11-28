@@ -15,21 +15,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import FileIndex
 from src.services.file_storage import FileStorageService
+from src.services.repo_storage import RepoStorage
 from tests.fixtures.large_module_generator import generate_large_module
 
 
 @pytest_asyncio.fixture
 async def clean_test_modules(db_session: AsyncSession):
-    """Clean up test module files before and after each test."""
-    await db_session.execute(
-        delete(FileIndex).where(FileIndex.path.like("modules/test_mem_%"))
-    )
-    await db_session.commit()
-    yield
-    await db_session.execute(
-        delete(FileIndex).where(FileIndex.path.like("modules/test_mem_%"))
-    )
-    await db_session.commit()
+    """Own both the file index and the durable source objects written here."""
+    paths = [f"modules/test_mem_{index}.py" for index in (1, 2, 3)]
+    storage = RepoStorage()
+
+    async def cleanup():
+        for path in paths:
+            await storage.delete(path)
+        await db_session.execute(delete(FileIndex).where(FileIndex.path.in_(paths)))
+        await db_session.commit()
+        assert not set(paths).intersection(await storage.list("modules/test_mem_"))
+
+    await cleanup()
+    try:
+        yield
+    finally:
+        await cleanup()
 
 
 class TestLargeFileMemory:
