@@ -44,7 +44,7 @@ locked_run AS MATERIALIZED (
     WHERE r.id = :run AND r.status = 'queued'
     FOR UPDATE OF r SKIP LOCKED
 ), locked_dispatch AS MATERIALIZED (
-    SELECT d.id, d.subject_id, d.payload FROM work_dispatches d
+    SELECT d.id, d.subject_id, to_jsonb(d) AS snapshot FROM work_dispatches d
     JOIN locked_run r ON r.id = d.subject_id
     WHERE d.family = 'agent_run' AND d.handler = 'agent.run' AND d.handler_version = 1
       AND d.assigned_worker_id IS NULL
@@ -53,8 +53,13 @@ locked_run AS MATERIALIZED (
     UPDATE agent_runs r SET status = 'running', started_at = clock_timestamp()
     FROM locked_dispatch d WHERE r.id = d.subject_id RETURNING r.id
 ), attempt AS (
-    INSERT INTO agent_attempt_probe (id, run_id, worker_id, generation, owner_generation, envelope_digest)
-    SELECT :attempt, started.id, current_owner.id, 1, :generation, :digest FROM started, current_owner
+    INSERT INTO agent_attempt_probe (
+        id, run_id, worker_id, generation, owner_generation, envelope_digest, dispatch_snapshot, claim_id
+    )
+    SELECT :attempt, started.id, current_owner.id,
+        1 + COALESCE((SELECT max(generation) FROM agent_attempt_probe WHERE run_id = started.id), 0),
+        :generation, :digest, locked_dispatch.snapshot, :attempt
+    FROM started, current_owner, locked_dispatch
     RETURNING id, run_id, worker_id
 ), claim AS (
     INSERT INTO execution_worker_claims (id, worker_id, family, subject_id)
@@ -69,17 +74,48 @@ SELECT attempt.id, attempt.run_id, consumed.payload FROM attempt, consumed
 
 ATTEMPT = """
 locked_run AS MATERIALIZED (
-    SELECT r.id FROM agent_runs r JOIN current_owner ON true
+    SELECT r.id, a.claim_id FROM agent_runs r JOIN current_owner ON true
     JOIN agent_attempt_probe a ON a.run_id = r.id
     WHERE r.id = :run AND r.status = 'running'
       AND a.id = :attempt AND a.generation = :attempt_generation
       AND a.owner_generation = :generation AND a.worker_id = current_owner.id AND a.active
     FOR UPDATE OF r
 ), current_attempt AS MATERIALIZED (
-    SELECT locked_run.id FROM locked_run, current_owner
+    SELECT locked_run.id, locked_run.claim_id FROM locked_run, current_owner
     WHERE current_owner.remote_owner_lease_expires_at > clock_timestamp()
 )
 """
+
+# The permit updates the same attempt row. An absence check on the effect
+# table could read a snapshot taken before a concurrent permit committed.
+RELEASE_UNSTARTED = text(f"""
+WITH {OWNER}, {ATTEMPT},
+locked_claim AS MATERIALIZED (
+    SELECT c.id FROM execution_worker_claims c, current_attempt, current_owner
+    WHERE c.id = current_attempt.claim_id AND c.subject_id = current_attempt.id
+      AND c.worker_id = current_owner.id AND c.family = 'agent_run'
+    FOR UPDATE OF c
+),
+retired AS (
+    UPDATE agent_attempt_probe a SET active = false
+    FROM current_attempt, current_owner, locked_claim
+    WHERE a.id = :attempt AND a.run_id = current_attempt.id
+      AND a.active AND NOT a.effect_admitted
+      AND current_owner.remote_owner_lease_expires_at > clock_timestamp()
+    RETURNING a.run_id, a.dispatch_snapshot
+), released AS (
+    DELETE FROM execution_worker_claims c USING retired, locked_claim
+    WHERE c.id = locked_claim.id AND c.subject_id = retired.run_id
+    RETURNING c.subject_id
+), requeued AS (
+    UPDATE agent_runs r SET status = 'queued', started_at = NULL
+    FROM released WHERE r.id = released.subject_id RETURNING r.id
+)
+INSERT INTO work_dispatches
+SELECT snapshot.* FROM retired JOIN requeued ON requeued.id = retired.run_id
+CROSS JOIN LATERAL jsonb_populate_record(NULL::work_dispatches, retired.dispatch_snapshot) snapshot
+RETURNING id
+""")
 
 # A duplicate cannot acquire a new permit even with the same request bytes.
 # The gateway must read the retained receipt and reconcile an uncertain outcome.
@@ -91,13 +127,17 @@ current_epoch AS MATERIALIZED (
       AND v.subject_id = '00000000-0000-0000-0000-000000000000'
       AND v.version = :epoch
     FOR SHARE OF v
+), admitted AS (
+    INSERT INTO agent_operation_probe (run_id, attempt_id, operation_id, request_digest)
+    SELECT current_attempt.id, :attempt, :operation, :request_digest
+    FROM current_attempt, current_epoch, current_owner
+    WHERE current_owner.remote_owner_lease_expires_at > clock_timestamp()
+    ON CONFLICT (run_id, operation_id) DO NOTHING
+    RETURNING attempt_id, operation_id
 )
-INSERT INTO agent_operation_probe (run_id, attempt_id, operation_id, request_digest)
-SELECT current_attempt.id, :attempt, :operation, :request_digest
-FROM current_attempt, current_epoch, current_owner
-WHERE current_owner.remote_owner_lease_expires_at > clock_timestamp()
-ON CONFLICT (run_id, operation_id) DO NOTHING
-RETURNING operation_id
+UPDATE agent_attempt_probe a SET effect_admitted = true
+FROM admitted WHERE a.id = admitted.attempt_id
+RETURNING admitted.operation_id
 """)
 
 RELEASE_OUTCOME = text(f"""
@@ -131,10 +171,16 @@ locked_run AS MATERIALIZED (
     WHERE a.run_id = locked_run.id AND a.active AND a.worker_id = current_owner.id
       AND a.owner_generation < :generation
       AND current_owner.remote_owner_lease_expires_at > clock_timestamp()
-    RETURNING a.run_id, a.worker_id, a.generation, a.envelope_digest
+    RETURNING a.run_id, a.worker_id, a.generation, a.envelope_digest, a.dispatch_snapshot,
+        a.effect_admitted, a.claim_id
 )
-INSERT INTO agent_attempt_probe (id, run_id, worker_id, generation, owner_generation, envelope_digest)
-SELECT :attempt, run_id, worker_id, generation + 1, :generation, envelope_digest FROM retired
+INSERT INTO agent_attempt_probe (
+    id, run_id, worker_id, generation, owner_generation, envelope_digest, dispatch_snapshot,
+    effect_admitted, claim_id
+)
+SELECT :attempt, run_id, worker_id, generation + 1, :generation, envelope_digest,
+    dispatch_snapshot, effect_admitted, claim_id
+FROM retired
 RETURNING id
 """)
 
@@ -157,6 +203,11 @@ WITH {OWNER}, {ATTEMPT},
 finished AS (
     UPDATE agent_runs r SET status = 'completed', completed_at = clock_timestamp()
     FROM current_attempt WHERE r.id = current_attempt.id
+      AND EXISTS (
+        SELECT 1 FROM agent_operation_probe o
+        JOIN ai_usage u ON u.agent_run_id = o.run_id AND u.receipt_id = o.operation_id
+        WHERE o.run_id = r.id AND o.operation_id = :operation AND o.response IS NOT NULL
+      )
       AND NOT EXISTS (
         SELECT 1 FROM agent_operation_probe o WHERE o.run_id = r.id AND o.response IS NULL
       )
@@ -178,7 +229,10 @@ async def prototype(async_session_factory):
                 id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES agent_runs(id),
                 worker_id uuid NOT NULL, generation integer NOT NULL,
                 owner_generation bigint NOT NULL,
-                envelope_digest text NOT NULL, active boolean NOT NULL DEFAULT true,
+                envelope_digest text NOT NULL, dispatch_snapshot jsonb NOT NULL,
+                active boolean NOT NULL DEFAULT true,
+                effect_admitted boolean NOT NULL DEFAULT false,
+                claim_id uuid NOT NULL,
                 UNIQUE (run_id, generation)
             )
         """))
@@ -244,6 +298,54 @@ async def test_concurrent_claims_produce_one_attempt_and_one_envelope(prototype)
     assert await execute(CLAIM, winner) is None
 
 
+async def test_unstarted_release_restores_dispatch_without_replaying_admitted_operation(prototype) -> None:
+    execute, (first, second), _ = prototype
+    inspect_dispatch = text("SELECT to_jsonb(d) AS snapshot FROM work_dispatches d WHERE subject_id = :run")
+    original = await execute(inspect_dispatch, first)
+    assert original is not None
+    assert await execute(CLAIM, first) is not None
+    assert await execute(RELEASE_UNSTARTED, first) is not None
+    assert await execute(inspect_dispatch, first) == original
+    assert await execute(PERMIT, first) is None
+
+    replacement = {**second, "attempt_generation": 2}
+    assert await execute(CLAIM, replacement) is not None
+    assert await execute(PERMIT, replacement) is not None
+    assert await execute(RELEASE_UNSTARTED, replacement) is None
+    assert await execute(inspect_dispatch, replacement) is None
+
+
+async def test_release_waiting_on_model_admission_cannot_requeue(prototype, async_session_factory) -> None:
+    execute, (worker, _), run_id = prototype
+    assert await execute(CLAIM, worker) is not None
+
+    async with (
+        async_session_factory() as admitting,
+        async_session_factory() as releasing,
+        async_session_factory() as observer,
+    ):
+        blocker = await admitting.scalar(text("SELECT pg_backend_pid()"))
+        waiter = await releasing.scalar(text("SELECT pg_backend_pid()"))
+        assert (await admitting.execute(PERMIT, worker)).one_or_none() is not None
+        release = asyncio.create_task(releasing.execute(RELEASE_UNSTARTED, worker))
+        try:
+            async with asyncio.timeout(5):
+                while not await observer.scalar(text("""
+                    SELECT CAST(:blocker AS integer) = ANY(pg_blocking_pids(CAST(:waiter AS integer)))
+                """), {"blocker": blocker, "waiter": waiter}):
+                    assert not release.done(), "Release did not wait for the model admission"
+                await admitting.commit()
+                assert (await release).one_or_none() is None
+                await releasing.commit()
+        finally:
+            if not release.done():
+                release.cancel()
+            await asyncio.gather(release, return_exceptions=True)
+
+    status = await execute(text("SELECT status FROM agent_runs WHERE id = :run"), {"run": run_id})
+    assert status is not None and status.status == "running"
+
+
 async def test_cancel_fences_new_operations_and_duplicate_permits(prototype) -> None:
     execute, (worker, _), run_id = prototype
     assert await execute(CLAIM, worker) is not None
@@ -271,6 +373,13 @@ async def test_superseded_worker_cannot_admit_or_finish(prototype) -> None:
 async def test_current_attempt_finishes_once(prototype) -> None:
     execute, (worker, _), _ = prototype
     assert await execute(CLAIM, worker) is not None
+    assert await execute(FINISH, worker) is None
+    assert await execute(PERMIT, worker) is not None
+    assert await execute(FINISH, worker) is None
+    assert await execute(RECORD_MODEL_OUTCOME, {
+        **worker, "response": b"result", "input_tokens": 3, "output_tokens": 2,
+    }) is not None
+    assert await execute(FINISH, {**worker, "operation": uuid4()}) is None
     assert await execute(FINISH, worker) is not None
     assert await execute(FINISH, worker) is None
     assert await execute(PERMIT, worker) is None
