@@ -8,7 +8,7 @@ import hashlib
 import json
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 from copy import copy
 from typing import Any
 
@@ -27,10 +27,12 @@ from pydantic_ai.usage import RequestUsage, RunUsage
 from pydantic_core import to_json
 
 from shared.agent_model_compute import (
+    MAX_MODEL_STREAM_BATCH_FRAMES,
     deserialize_model_response,
     deserialize_model_stream_frame,
     deserialize_run_usage,
     serialize_model_profile,
+    serialize_model_stream_batch,
     serialize_run_usage,
     serve_model_count_tokens,
     serve_model_request,
@@ -49,6 +51,8 @@ from src.worker.remote.compute_stage_host import (
 
 _USER_CONTENT = TypeAdapter(UserContent)
 _REQUEST_USAGE = TypeAdapter(RequestUsage)
+# Leave headroom inside the unchanged 8MiB control-frame bound for base64 and bindings.
+_MODEL_STREAM_BATCH_BYTES = 4 * 1024 * 1024
 
 
 def _wire_bytes(value: Any, *, label: str) -> bytes:
@@ -246,30 +250,54 @@ class RemoteAgentRuntime(ComputeStageHost):
         stream: bool,
         _payload_hash: str = "",
     ) -> AsyncIterator[dict[str, Any]]:
-        if op == "model_stream":
-                sequence = 0
-                request = _wire_bytes(
-                    payload.get("payload_b64"), label="model stream payload"
-                )
-                await self._preflight(request)
-                await self.authorize_rpc()
-                async for wire_frame in serve_model_stream(
-                    self.trusted_model,
-                    self.trusted_model_settings,
-                    request,
-                ):
-                    await self._consume_model_stream_frame(wire_frame)
-                    frame = {
-                        "sequence": sequence,
-                        "payload_b64": base64.b64encode(wire_frame).decode(),
-                        "final": False,
-                    }
-                    yield frame
-                    sequence += 1
-                frame = {"sequence": sequence, "final": True}
-                yield frame
-        else:
+        if op != "model_stream":
             yield {"result": await self._rpc_result(op, payload)}
+            return
+        request = _wire_bytes(payload.get("payload_b64"), label="model stream payload")
+        await self._preflight(request)
+        await self.authorize_rpc()
+        sequence = 0
+        pending: list[bytes] = []
+        pending_bytes = 0
+
+        def reply() -> dict[str, Any]:
+            return {
+                "sequence": sequence,
+                "payload_b64": base64.b64encode(serialize_model_stream_batch(pending)).decode(),
+                "final": False,
+            }
+
+        async with aclosing(serve_model_stream(
+            self.trusted_model, self.trusted_model_settings, request,
+        )) as provider:
+            while True:
+                try:
+                    wire_frame = await anext(provider)
+                except StopAsyncIteration:
+                    break
+                except Exception:
+                    # Preserve already-received partial events before the base
+                    # appends the sequenced terminal failure receipt.
+                    if pending:
+                        yield reply()
+                        sequence += 1
+                    raise
+                await self._consume_model_stream_frame(wire_frame)
+                if pending and pending_bytes + len(wire_frame) > _MODEL_STREAM_BATCH_BYTES:
+                    yield reply()
+                    sequence += 1
+                    pending, pending_bytes = [], 0
+                pending.append(wire_frame)
+                pending_bytes += len(wire_frame)
+                if (len(pending) == MAX_MODEL_STREAM_BATCH_FRAMES
+                        or pending_bytes >= _MODEL_STREAM_BATCH_BYTES):
+                    yield reply()
+                    sequence += 1
+                    pending, pending_bytes = [], 0
+        if pending:
+            yield reply()
+            sequence += 1
+        yield {"sequence": sequence, "final": True}
 
     async def _rpc_result(self, op: str, payload: dict[str, Any]) -> Any:
         if op == "model_request":

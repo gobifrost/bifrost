@@ -12,7 +12,7 @@ import importlib
 import json
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -39,6 +39,7 @@ WIRE_VERSION = 1
 """Version of this intentionally small, in-process-neutral RPC wire."""
 
 MAX_WIRE_BYTES = 8 * 1024 * 1024
+MAX_MODEL_STREAM_BATCH_FRAMES = 64
 MAX_MESSAGES = 2_048
 MAX_TOOLS = 512
 
@@ -610,7 +611,12 @@ def _serialize_stream_final(response: ModelResponse) -> bytes:
 def deserialize_model_stream_frame(
     payload: bytes,
 ) -> tuple[str, ModelResponseStreamEvent | ModelResponse]:
-    envelope = _load_json(payload)
+    return _deserialize_stream_envelope(_load_json(payload))
+
+
+def _deserialize_stream_envelope(
+    envelope: Any,
+) -> tuple[str, ModelResponseStreamEvent | ModelResponse]:
     if not isinstance(envelope, dict) or envelope.get("version") != WIRE_VERSION:
         raise ModelWireError("unsupported model stream wire version")
     kind = envelope.get("kind")
@@ -619,6 +625,34 @@ def deserialize_model_stream_frame(
     if kind == "stream-final" and set(envelope) == {"version", "kind", "response"}:
         return kind, _validate_json_value(_MODEL_RESPONSE, envelope["response"])
     raise ModelWireError("invalid model stream frame")
+
+
+def serialize_model_stream_batch(frames: Sequence[bytes]) -> bytes:
+    """Pack ordered, existing model events without changing their semantics."""
+    if not 1 <= len(frames) <= MAX_MODEL_STREAM_BATCH_FRAMES:
+        raise ModelWireError("model stream batch exceeds its frame bound")
+    envelopes = [_load_json(frame) for frame in frames]
+    for envelope in envelopes:
+        _deserialize_stream_envelope(envelope)
+    if len(frames) == 1:
+        return frames[0]
+    return _dump_json({"version": WIRE_VERSION, "kind": "stream-batch", "frames": envelopes})
+
+
+def deserialize_model_stream_frames(
+    payload: bytes,
+) -> list[tuple[str, ModelResponseStreamEvent | ModelResponse]]:
+    envelope = _load_json(payload)
+    if isinstance(envelope, dict) and envelope.get("kind") == "stream-batch":
+        if (set(envelope) != {"version", "kind", "frames"}
+                or envelope["version"] != WIRE_VERSION
+                or not isinstance(envelope["frames"], list)
+                or not 1 <= len(envelope["frames"]) <= MAX_MODEL_STREAM_BATCH_FRAMES):
+            raise ModelWireError("invalid model stream batch")
+        # Validate the entire bounded batch before yielding any event. Nested
+        # batches are not single envelopes and are rejected here, without recursion.
+        return [_deserialize_stream_envelope(frame) for frame in envelope["frames"]]
+    return [_deserialize_stream_envelope(envelope)]
 
 
 async def serve_model_request(
@@ -669,7 +703,7 @@ async def serve_model_stream(
     payload: bytes,
     *,
     run_context: RunContext[object] | None = None,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Stream real PydanticAI events and one terminal response from the trusted model.
 
     ``run_context`` belongs to the API adapter.  It intentionally never crosses
@@ -715,29 +749,29 @@ class _RemoteStreamedResponse(StreamedResponse):
 
     async def _get_event_iterator(self) -> AsyncIterator[ModelResponseStreamEvent]:
         async for payload in self._source:
-            kind, frame = deserialize_model_stream_frame(payload)
-            if kind == "stream-event":
-                assert not isinstance(frame, ModelResponse)
-                self._parts_manager.apply_event(frame)
-                if isinstance(frame, FinalResultEvent):
-                    self.final_result_event = frame
-                if self._first_chunk_monotonic is None:
-                    self._first_chunk_monotonic = time.perf_counter()
-                yield frame
-                continue
-            assert isinstance(frame, ModelResponse)
-            if self._final_response is not None:
-                raise ModelWireError("model stream has more than one final response")
-            self._final_response = frame
-            self._usage = frame.usage
-            self._usage_received = True
-            self.provider_response_id = frame.provider_response_id
-            self.provider_details = frame.provider_details
-            self.canonical_system = frame.canonical_system
-            self.finish_reason = frame.finish_reason
-            self.state = frame.state
-            self.metadata = frame.metadata
-            self.failed_attempts = frame.failed_attempts
+            for kind, frame in deserialize_model_stream_frames(payload):
+                if self._final_response is not None:
+                    raise ModelWireError("model stream emitted data after its final response")
+                if kind == "stream-event":
+                    assert not isinstance(frame, ModelResponse)
+                    self._parts_manager.apply_event(frame)
+                    if isinstance(frame, FinalResultEvent):
+                        self.final_result_event = frame
+                    if self._first_chunk_monotonic is None:
+                        self._first_chunk_monotonic = time.perf_counter()
+                    yield frame
+                    continue
+                assert isinstance(frame, ModelResponse)
+                self._final_response = frame
+                self._usage = frame.usage
+                self._usage_received = True
+                self.provider_response_id = frame.provider_response_id
+                self.provider_details = frame.provider_details
+                self.canonical_system = frame.canonical_system
+                self.finish_reason = frame.finish_reason
+                self.state = frame.state
+                self.metadata = frame.metadata
+                self.failed_attempts = frame.failed_attempts
         if self._final_response is None:
             raise ModelWireError("model stream ended without a final response")
         self._finished = True

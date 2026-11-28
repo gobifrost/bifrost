@@ -631,7 +631,7 @@ async def test_model_text_streams_once_from_api_without_token_callback_journal_e
             await asyncio.gather(producer, return_exceptions=True)
     assert "".join(text) == "part-" * 200
     assert len(host._receipts) == 1
-    assert len(bridge.replies) >= 200
+    assert len(bridge.replies) <= 8, "Model fragments must not require one remote ACK each"
     delivered = len(bridge.replies)
     await host.handle_rpc(requests[0])
     assert len(bridge.replies) == 2 * delivered

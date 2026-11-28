@@ -21,11 +21,12 @@ from pydantic_ai.messages import (
     PartStartEvent,
     TextPart,
     ThinkingPart,
+    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
 from pydantic_ai.models import DeferredCapabilityEntry, ModelRequestParameters
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.profiles import DEFAULT_PROFILE
 from pydantic_ai.settings import ModelSettings
@@ -37,6 +38,7 @@ from src.services.agent_runtime.empty_output import (
     EmptyOutputCircuitBreaker,
 )
 from shared.agent_model_compute import (
+    MAX_MODEL_STREAM_BATCH_FRAMES,
     MAX_TOOLS,
     MAX_WIRE_BYTES,
     ModelWireError,
@@ -45,10 +47,12 @@ from shared.agent_model_compute import (
     deserialize_model_profile,
     deserialize_model_request,
     deserialize_model_response,
+    deserialize_model_stream_frames,
     serve_model_count_tokens,
     serve_model_request,
     serve_model_stream,
     serialize_model_profile,
+    serialize_model_stream_batch,
     serialize_model_request,
     serialize_model_response,
 )
@@ -292,7 +296,8 @@ async def test_remote_request_round_trips_multimodal_messages_and_deferred_tools
 
 
 @pytest.mark.asyncio
-async def test_remote_stream_replays_actual_deltas_and_final_usage() -> None:
+@pytest.mark.parametrize("batched", [False, True])
+async def test_remote_stream_replays_actual_deltas_and_final_usage(batched: bool) -> None:
     """Streaming never reconstructs text or tool ids from a completed response."""
 
     async def stream_response(
@@ -306,10 +311,18 @@ async def test_remote_stream_replays_actual_deltas_and_final_usage() -> None:
         stream_function=stream_response,
         model_name="function-stream-model",
     )
+    async def source(payload: bytes) -> AsyncIterator[bytes]:
+        frames = [frame async for frame in serve_model_stream(api_model, None, payload)]
+        if batched:
+            yield serialize_model_stream_batch(frames)
+        else:
+            for frame in frames:
+                yield frame
+
     remote = RemoteModel(
         model_name="function-stream-model",
         request=lambda payload: serve_model_request(api_model, None, payload),
-        request_stream=lambda payload: serve_model_stream(api_model, None, payload),
+        request_stream=source,
         count_tokens=lambda payload: serve_model_count_tokens(api_model, None, payload),
         profile_payload=serialize_model_profile(api_model.profile),
     )
@@ -482,3 +495,61 @@ def test_native_run_usage_round_trips_decimal_cost_before_ledger_arithmetic():
     restored.incr(RunUsage(input_tokens=2, cost=Decimal("0.000000000001")))
     assert restored.cost == Decimal("0.000123456790")
     assert restored.input_tokens == 13
+
+
+@pytest.mark.asyncio
+async def test_batched_model_stream_preserves_fragmented_tool_id_and_arguments() -> None:
+    async def tool_stream(_messages, _info):
+        yield {0: DeltaToolCall(name="visible_tool", json_args='{"name":"first', tool_call_id="original-call")}
+        yield {0: DeltaToolCall(json_args=' second"}')}
+
+    api_model = FunctionModel(stream_function=tool_stream, model_name="tool-stream")
+    async def source(payload: bytes) -> AsyncIterator[bytes]:
+        frames = [frame async for frame in serve_model_stream(api_model, None, payload)]
+        yield serialize_model_stream_batch(frames)
+
+    remote = RemoteModel(
+        model_name="tool-stream",
+        request=lambda payload: serve_model_request(api_model, None, payload),
+        request_stream=source,
+        count_tokens=lambda payload: serve_model_count_tokens(api_model, None, payload),
+        profile_payload=serialize_model_profile(api_model.profile),
+    )
+    async with remote.request_stream(_request(), None, _parameters()) as stream:
+        events = [event async for event in stream]
+        response = stream.get()
+    calls = [part for part in response.parts if isinstance(part, ToolCallPart)]
+    assert len(calls) == 1
+    assert calls[0].tool_call_id == "original-call"
+    assert calls[0].tool_name == "visible_tool"
+    assert calls[0].args_as_dict() == {"name": "first second"}
+    assert any(isinstance(event, PartDeltaEvent) for event in events)
+    assert stream.usage == response.usage
+
+
+@pytest.mark.parametrize("shape", ["empty", "too-many", "nested", "wrong-kind"])
+def test_model_stream_batch_rejects_unbounded_or_nested_envelopes(shape: str) -> None:
+    frame = {"version": 1, "kind": "stream-event", "event": {
+        "event_kind": "part_start", "index": 0, "part": {"part_kind": "text", "content": "safe"},
+    }}
+    batch = {"version": 1, "kind": "stream-batch", "frames": [frame, frame]}
+    if shape == "empty":
+        batch["frames"] = []
+    elif shape == "too-many":
+        batch["frames"] = [frame] * (MAX_MODEL_STREAM_BATCH_FRAMES + 1)
+    elif shape == "nested":
+        batch["frames"] = [dict(batch)]
+    else:
+        batch["frames"] = [{"version": 1, "kind": "request"}]
+    with pytest.raises(ModelWireError):
+        deserialize_model_stream_frames(json.dumps(batch).encode())
+
+
+def test_model_stream_batch_preserves_the_existing_wire_byte_limit() -> None:
+    frame = json.dumps({"version": 1, "kind": "stream-event", "event": {
+        "event_kind": "part_start", "index": 0,
+        "part": {"part_kind": "text", "content": "x" * (MAX_WIRE_BYTES // 2)},
+    }}).encode()
+    assert len(frame) < MAX_WIRE_BYTES
+    with pytest.raises(ModelWireError, match="byte maximum"):
+        serialize_model_stream_batch([frame, frame])
