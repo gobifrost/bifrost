@@ -1,0 +1,279 @@
+"""Private PostgreSQL prototype for one durable agent attempt.
+
+Uses the existing run, dispatch and worker tables. The experimental tables
+are confined to the disposable test database. No API route selects this path.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RequestUsage
+from sqlalchemy import text
+
+from shared.agent_model_compute import deserialize_model_response, serialize_model_request, serve_model_request
+
+from src.models.orm.agent_runs import AgentRun
+from src.models.orm.execution_workers import ExecutionWorker
+from src.services.execution.agent_run_dispatch import stage_agent_run
+
+OWNER = """
+owner AS MATERIALIZED (
+    SELECT id, remote_owner_lease_expires_at FROM execution_workers
+    WHERE id = :worker AND remote_owner_id = :owner
+      AND remote_launcher_id = :launcher AND remote_session_generation = :generation
+      AND state = 'ready'
+    FOR UPDATE
+), current_owner AS MATERIALIZED (
+    SELECT id, remote_owner_lease_expires_at FROM owner
+    WHERE remote_owner_lease_expires_at > clock_timestamp()
+)
+"""
+CLAIM = text(f"""
+WITH {OWNER},
+locked_run AS MATERIALIZED (
+    SELECT r.id FROM agent_runs r JOIN current_owner ON true
+    WHERE r.id = :run AND r.status = 'queued'
+    FOR UPDATE OF r SKIP LOCKED
+), locked_dispatch AS MATERIALIZED (
+    SELECT d.id, d.subject_id, d.payload FROM work_dispatches d
+    JOIN locked_run r ON r.id = d.subject_id
+    WHERE d.family = 'agent_run' AND d.handler = 'agent.run' AND d.handler_version = 1
+      AND d.assigned_worker_id IS NULL
+    FOR UPDATE OF d SKIP LOCKED
+), started AS (
+    UPDATE agent_runs r SET status = 'running', started_at = clock_timestamp()
+    FROM locked_dispatch d WHERE r.id = d.subject_id RETURNING r.id
+), attempt AS (
+    INSERT INTO agent_attempt_probe (id, run_id, worker_id, generation, owner_generation, envelope_digest)
+    SELECT :attempt, started.id, current_owner.id, 1, :generation, :digest FROM started, current_owner
+    RETURNING id, run_id, worker_id
+), claim AS (
+    INSERT INTO execution_worker_claims (id, worker_id, family, subject_id)
+    SELECT id, worker_id, 'agent_run', run_id FROM attempt RETURNING id
+), consumed AS (
+    DELETE FROM work_dispatches d USING started, claim
+    WHERE d.id = (SELECT id FROM locked_dispatch)
+    RETURNING d.payload
+)
+SELECT attempt.id, attempt.run_id, consumed.payload FROM attempt, consumed
+""")
+
+ATTEMPT = """
+locked_run AS MATERIALIZED (
+    SELECT r.id FROM agent_runs r JOIN current_owner ON true
+    JOIN agent_attempt_probe a ON a.run_id = r.id
+    WHERE r.id = :run AND r.status = 'running'
+      AND a.id = :attempt AND a.generation = :attempt_generation
+      AND a.owner_generation = :generation AND a.worker_id = current_owner.id AND a.active
+    FOR UPDATE OF r
+), current_attempt AS MATERIALIZED (
+    SELECT locked_run.id FROM locked_run, current_owner
+    WHERE current_owner.remote_owner_lease_expires_at > clock_timestamp()
+)
+"""
+
+# A duplicate cannot acquire a new permit even with the same request bytes.
+# The gateway must read the retained receipt and reconcile an uncertain outcome.
+PERMIT = text(f"""
+WITH {OWNER}, {ATTEMPT},
+current_epoch AS MATERIALIZED (
+    SELECT v.version FROM authz_versions v, current_attempt
+    WHERE v.subject_kind = 'global'
+      AND v.subject_id = '00000000-0000-0000-0000-000000000000'
+      AND v.version = :epoch
+    FOR SHARE OF v
+)
+INSERT INTO agent_operation_probe (run_id, attempt_id, operation_id, request_digest)
+SELECT current_attempt.id, :attempt, :operation, :request_digest
+FROM current_attempt, current_epoch, current_owner
+WHERE current_owner.remote_owner_lease_expires_at > clock_timestamp()
+ON CONFLICT (run_id, operation_id) DO NOTHING
+RETURNING operation_id
+""")
+
+# Evidence written by the API that made the provider call is independent of
+# the worker's authority to advance the run.
+RECORD_MODEL_OUTCOME = text("""
+WITH recorded AS (
+    UPDATE agent_operation_probe SET response = :response
+    WHERE run_id = :run AND attempt_id = :attempt AND operation_id = :operation
+      AND request_digest = :request_digest AND response IS NULL
+    RETURNING run_id, operation_id
+)
+INSERT INTO ai_usage (agent_run_id, receipt_id, provider, model, input_tokens, output_tokens)
+SELECT run_id, operation_id, 'fixture', 'single-turn', :input_tokens, :output_tokens FROM recorded
+ON CONFLICT ON CONSTRAINT uq_ai_usage_receipt_id DO NOTHING
+RETURNING receipt_id
+""")
+
+FINISH = text(f"""
+WITH {OWNER}, {ATTEMPT},
+finished AS (
+    UPDATE agent_runs r SET status = 'completed', completed_at = clock_timestamp()
+    FROM current_attempt WHERE r.id = current_attempt.id
+      AND NOT EXISTS (
+        SELECT 1 FROM agent_operation_probe o WHERE o.run_id = r.id AND o.response IS NULL
+      )
+    RETURNING r.id
+)
+UPDATE agent_attempt_probe a SET active = false FROM finished
+WHERE a.run_id = finished.id AND a.id = :attempt
+RETURNING a.id
+""")
+
+
+@pytest.fixture
+async def prototype(async_session_factory):
+    run_id = uuid4()
+    worker_keys = []
+    async with async_session_factory() as db:
+        await db.execute(text("""
+            CREATE TABLE agent_attempt_probe (
+                id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES agent_runs(id),
+                worker_id uuid NOT NULL, generation integer NOT NULL,
+                owner_generation bigint NOT NULL,
+                envelope_digest text NOT NULL, active boolean NOT NULL DEFAULT true,
+                UNIQUE (run_id, generation)
+            )
+        """))
+        await db.execute(text("""
+            CREATE UNIQUE INDEX agent_attempt_probe_active ON agent_attempt_probe (run_id) WHERE active
+        """))
+        await db.execute(text("""
+            CREATE TABLE agent_operation_probe (
+                run_id uuid NOT NULL REFERENCES agent_runs(id),
+                attempt_id uuid NOT NULL REFERENCES agent_attempt_probe(id),
+                operation_id uuid NOT NULL, request_digest text NOT NULL, response bytea,
+                PRIMARY KEY (run_id, operation_id)
+            )
+        """))
+        db.add(AgentRun(id=run_id, trigger_type="manual", status="queued"))
+        await db.flush()
+        stage_agent_run(db, run_id=run_id, context={"fixture": True}, message={"run_id": str(run_id)})
+        epoch = await db.scalar(text("SELECT version FROM authz_versions WHERE subject_kind = 'global'"))
+        assert epoch is not None
+        for _ in range(2):
+            worker, owner, launcher, attempt = (uuid4() for _ in range(4))
+            db.add(ExecutionWorker(
+                id=worker, form="static", state="ready", remote_owner_id=owner,
+                remote_launcher_id=launcher, remote_session_generation=1,
+                remote_owner_lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+            ))
+            worker_keys.append({
+                "worker": worker, "owner": owner, "launcher": launcher, "generation": 1,
+                "run": run_id, "attempt": attempt, "attempt_generation": 1,
+                "digest": "fixture-envelope", "operation": uuid4(), "request_digest": "fixture-request",
+                "epoch": epoch,
+            })
+        await db.commit()
+
+    async def execute(statement, keys: dict[str, Any]):
+        async with async_session_factory() as db:
+            result = await db.execute(statement, keys)
+            row = result.one_or_none() if result.returns_rows else None
+            await db.commit()
+            return row
+
+    try:
+        yield execute, worker_keys, run_id
+    finally:
+        async with async_session_factory() as db:
+            await db.execute(text("DROP TABLE agent_operation_probe"))
+            await db.execute(text("DROP TABLE agent_attempt_probe"))
+            await db.execute(text("DELETE FROM execution_worker_claims WHERE subject_id = :run"), {"run": run_id})
+            await db.execute(text("DELETE FROM work_dispatches WHERE subject_id = :run"), {"run": run_id})
+            await db.execute(text("DELETE FROM ai_usage WHERE agent_run_id = :run"), {"run": run_id})
+            await db.execute(text("DELETE FROM agent_runs WHERE id = :run"), {"run": run_id})
+            for keys in worker_keys:
+                await db.execute(text("DELETE FROM execution_workers WHERE id = :worker"), keys)
+            await db.commit()
+
+
+async def test_concurrent_claims_produce_one_attempt_and_one_envelope(prototype) -> None:
+    execute, workers, _ = prototype
+    claims = await asyncio.gather(*(execute(CLAIM, keys) for keys in workers))
+    [claimed] = [row for row in claims if row is not None]
+    assert claimed.payload == {"fixture": True}
+    winner = next(keys for keys in workers if keys["attempt"] == claimed.id)
+    assert await execute(CLAIM, winner) is None
+
+
+async def test_cancel_fences_new_operations_and_duplicate_permits(prototype) -> None:
+    execute, (worker, _), run_id = prototype
+    assert await execute(CLAIM, worker) is not None
+    assert await execute(PERMIT, worker) is not None
+    assert await execute(PERMIT, worker) is None
+    await execute(text("UPDATE agent_runs SET status = 'cancelling' WHERE id = :run"), {"run": run_id})
+    assert await execute(PERMIT, {**worker, "operation": uuid4()}) is None
+    assert await execute(FINISH, worker) is None
+
+
+async def test_superseded_worker_cannot_admit_or_finish(prototype) -> None:
+    execute, (worker, _), _ = prototype
+    assert await execute(CLAIM, worker) is not None
+    await execute(text("""
+        UPDATE execution_workers SET remote_session_generation = 2 WHERE id = :worker
+    """), worker)
+    assert await execute(PERMIT, worker) is None
+    assert await execute(FINISH, worker) is None
+
+    replacement = {**worker, "generation": 2}
+    assert await execute(PERMIT, replacement) is None
+    assert await execute(FINISH, replacement) is None
+
+
+async def test_current_attempt_finishes_once(prototype) -> None:
+    execute, (worker, _), _ = prototype
+    assert await execute(CLAIM, worker) is not None
+    assert await execute(FINISH, worker) is not None
+    assert await execute(FINISH, worker) is None
+    assert await execute(PERMIT, worker) is None
+
+
+async def test_stale_authority_epoch_cannot_obtain_model_permit(prototype) -> None:
+    execute, (worker, _), _ = prototype
+    assert await execute(CLAIM, worker) is not None
+    await execute(text("SELECT authz_epoch_bump_once()"), {})
+    assert await execute(PERMIT, worker) is None
+
+
+async def test_model_receipt_records_known_usage_after_owner_loss(prototype) -> None:
+    execute, (worker, _), run_id = prototype
+    assert await execute(CLAIM, worker) is not None
+    request = serialize_model_request(
+        [ModelRequest(parts=[UserPromptPart("go")])], ModelRequestParameters()
+    )
+    operation = {**worker, "request_digest": sha256(request).hexdigest()}
+    assert await execute(PERMIT, operation) is not None
+    assert await execute(FINISH, worker) is None, "a prepared effect needs an outcome"
+
+    model = FunctionModel(lambda _messages, _info: ModelResponse(
+        parts=[TextPart("done")],
+        usage=RequestUsage(input_tokens=3, output_tokens=2),
+    ))
+    response = await serve_model_request(model, None, request)
+    usage = deserialize_model_response(response).usage
+    await execute(text("""
+        UPDATE execution_workers SET remote_session_generation = 2 WHERE id = :worker
+    """), worker)
+    outcome = {
+        **operation, "response": response,
+        "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+    }
+    assert await execute(RECORD_MODEL_OUTCOME, outcome) is not None
+    assert await execute(RECORD_MODEL_OUTCOME, outcome) is None
+    assert await execute(FINISH, worker) is None
+    accounted = await execute(text("""
+        SELECT count(*) AS records, sum(input_tokens + output_tokens) AS tokens
+        FROM ai_usage WHERE agent_run_id = :run
+    """), {"run": run_id})
+    assert accounted is not None
+    assert (accounted.records, accounted.tokens) == (1, 5)
