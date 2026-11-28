@@ -63,7 +63,7 @@ def _caller(organization_id):
 
 @pytest.fixture(autouse=True)
 def _authorize_agent(mock_agent):
-    async def authorize(_db, caller, agent_id):
+    async def authorize(_db, caller, agent_id, **_kwargs):
         assert agent_id == mock_agent.id
         return caller, mock_agent
 

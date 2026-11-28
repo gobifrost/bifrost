@@ -943,7 +943,7 @@ class AutonomousAgentExecutor:
         dispatch = None
         try:
             async with self._session_factory() as db:
-                caller, agent = await authorize_agent_execution(db, self._caller, agent.id)
+                caller, agent = await authorize_agent_execution(db, self._caller, agent.id, load_catalog=False)
                 self._caller = caller
                 route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
                 if route is not None and route.source == "workflow" and route.source_id is not None:

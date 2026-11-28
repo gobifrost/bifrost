@@ -255,7 +255,7 @@ def authorized_agent_runtime(mock_agent):
     covered by test_agent_runtime_authorization's database-backed cases.
     """
 
-    async def authorize(_session, caller, agent_id):
+    async def authorize(_session, caller, agent_id, **_kwargs):
         assert agent_id == mock_agent.id
         return caller, mock_agent
 

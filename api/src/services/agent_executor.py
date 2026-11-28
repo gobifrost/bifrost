@@ -1590,7 +1590,9 @@ class AgentExecutor:
         if agent is not None:
             try:
                 async with self._db() as session:
-                    caller, agent = await authorize_agent_execution(session, caller, agent.id)
+                    caller, agent = await authorize_agent_execution(
+                        session, caller, agent.id, load_catalog=False,
+                    )
                     if tool_call.name not in BUILTIN_ARTIFACT_TOOL_NAMES:
                         route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
                         if route is not None and route.source == "workflow" and route.source_id is not None:

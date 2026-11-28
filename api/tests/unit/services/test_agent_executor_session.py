@@ -109,7 +109,7 @@ def _caller(organization_id):
 
 @pytest.fixture(autouse=True)
 def _authorize_agent(monkeypatch):
-    async def authorize(_db, caller, agent_id):
+    async def authorize(_db, caller, agent_id, **_kwargs):
         return caller, _AGENTS[agent_id]
 
     monkeypatch.setattr(

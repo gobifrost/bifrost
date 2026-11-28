@@ -1,8 +1,9 @@
 """Current-authority admission for running an Agent.
 
-An Agent is both a resource and an executable capability.  Each entry point validates the current caller and active Agent before
-spending model credit or dispatching a native tool.  The original user in ``Caller.ctx`` decides
-reach and permissions; the principal remains the effect actor.
+An Agent is both a resource and an executable capability. Each entry point
+validates the current caller and active Agent before spending model credit or
+dispatching a native tool. The original user in ``Caller.ctx`` decides reach and
+permissions; the principal remains the effect actor.
 """
 
 from __future__ import annotations
@@ -60,14 +61,15 @@ async def authorize_agent_execution(
     agent_id: UUID,
     *,
     selected_organization_id: RequestedScope = UNSET,
+    load_catalog: bool = True,
 ) -> tuple[Caller, Agent]:
     """Refresh and authorize an active Agent at its actual resource boundary."""
     statement = _active_agent_statement(agent_id).options(
-        selectinload(Agent.roles),
-        selectinload(Agent.tools),
         selectinload(Agent.delegated_agents),
         selectinload(Agent.mcp_connections),
     )
+    if load_catalog:
+        statement = statement.options(selectinload(Agent.roles), selectinload(Agent.tools))
     snapshot = _matching_agent_tool_snapshot(caller)
     if snapshot is not None:
         # Check after crossing into the callback. Cancellation or a grant

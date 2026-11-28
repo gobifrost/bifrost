@@ -491,7 +491,7 @@ async def test_agent_continuation_rechecks_sharing_and_original_caller_revocatio
 
 @pytest.mark.asyncio
 async def test_physical_tool_reuses_only_current_facts_for_its_own_running_subject(async_engine):
-    from sqlalchemy import delete
+    from sqlalchemy import delete, inspect
 
     from src.models.orm.agents import AgentRole
     from src.models.orm.users import RolePermission
@@ -519,10 +519,12 @@ async def test_physical_tool_reuses_only_current_facts_for_its_own_running_subje
             agent_runtime.agent_tool_caller_snapshot(snapshot),
             patch.object(agent_runtime, "refresh_caller", wraps=agent_runtime.refresh_caller) as refresh,
         ):
-            reused, _ = await agent_runtime.authorize_agent_execution(
-                world.session, snapshot.caller, agent.id,
+            reused, authorized_agent = await agent_runtime.authorize_agent_execution(
+                world.session, snapshot.caller, agent.id, load_catalog=False,
             )
             assert reused is snapshot.caller
+            assert {"tools", "roles"} <= inspect(authorized_agent).unloaded
+            assert not {"delegated_agents", "mcp_connections"} & inspect(authorized_agent).unloaded
             refresh.assert_not_awaited()
 
             other_refreshed, _ = await agent_runtime.authorize_agent_execution(
