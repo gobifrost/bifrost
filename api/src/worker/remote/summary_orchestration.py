@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from src.models.orm.agent_runs import AgentRun
 from src.services.agent_runtime.summary_compute_execution import summary_compute_execution, summary_compute_receipt
 from src.services.execution.summary_dispatch import SummaryOwnershipLost, fail_remote_summary, summary_owner_session
 from src.worker.remote.compute_stage_host import AgentComputeBinding, RemoteAgentRuntimeError
-from src.worker.remote.fencing import RemoteOwnerLost, remote_owner_context
+from src.worker.remote.fencing import RemoteOwnerLost, lock_remote_owner_deadline, remote_owner_context
 from src.worker.remote.summary_compute_host import RemoteSummaryRuntime
 from src.worker.remote.agent_route import DEADLINE_GRACE_SECONDS, run_timeout_seconds
 
@@ -24,7 +25,7 @@ from src.worker.remote.agent_route import DEADLINE_GRACE_SECONDS, run_timeout_se
 async def _summary_authorization(
     bridge: Any, run_id: UUID, claim_id: UUID,
 ) -> AsyncIterator[None]:
-    from src.worker.remote.agent_orchestration import _lease_ref, _remaining_owner_seconds
+    from src.worker.remote.agent_orchestration import _lease_ref
 
     ref = _lease_ref(bridge)
     with remote_owner_context(ref):
@@ -32,7 +33,8 @@ async def _summary_authorization(
             run = await db.get(AgentRun, run_id)
             if run is None or run.status != "completed" or run.summary_status != "generating":
                 raise SummaryOwnershipLost("Summary attempt is no longer generating")
-            async with asyncio.timeout(await _remaining_owner_seconds(db, ref)):
+            deadline = await lock_remote_owner_deadline(db, ref.lease)
+            async with asyncio.timeout(deadline - time.monotonic()):
                 yield
 
 
