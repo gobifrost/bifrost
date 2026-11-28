@@ -32,11 +32,7 @@ from src.services.authorization.enforce import (
     require_named_permission,
     user_reach,
 )
-from src.services.authorization.tokens import (
-    RuntimeSubject,
-    load_runtime_claim_snapshot,
-    principal_from_claims,
-)
+from src.services.authorization.runtime_auth import load_agent_run_principal_snapshot
 
 
 class AgentRuntimeAuthorizationError(CallerUnavailable):
@@ -239,12 +235,11 @@ class AgentRunCaller:
         """Load or refresh outside any worker-owner transaction."""
         async with self._lock:
             if self._snapshot is None or self._snapshot is stale:
-                claims, _ = await load_runtime_claim_snapshot(RuntimeSubject("agent_run", self.run_id))
-                principal = principal_from_claims(claims)
+                principal, epoch = await load_agent_run_principal_snapshot(self.run_id)
                 assert principal.runtime_authority is not None
                 self._snapshot = AgentCallerSnapshot(
                     self.run_id,
-                    int(claims.av),
+                    epoch,
                     Caller(principal, principal.runtime_authority.run_user.ctx),
                 )
             return self._snapshot

@@ -34,7 +34,7 @@ from src.services.authorization.agent_runtime import (
     authorize_agent_run_continuation,
 )
 from src.services.authorization.authz import AuthorityStateMissing
-from src.services.authorization.tokens import TokenSubjectUnavailable
+from src.services.authorization.runtime import RuntimeIdentityError
 from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY
 from src.services.execution.agent_run_service import announce_ended_agent_run
 from src.services.execution.autonomous_agent_executor import MAX_DELEGATION_DEPTH
@@ -141,7 +141,7 @@ async def _authorized_run(
     for _ in range(2):
         try:
             snapshot = await run_caller.snapshot(stale)
-        except (AuthorityStateMissing, TokenSubjectUnavailable) as exc:
+        except (AuthorityStateMissing, RuntimeIdentityError) as exc:
             raise RemoteOwnerLost("Agent compute runtime authority is unavailable") from exc
 
         ref = _lease_ref(bridge)

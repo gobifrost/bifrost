@@ -435,8 +435,9 @@ async def test_agent_continuation_reuses_claims_and_reads_live_agent_in_one_stat
 
 @pytest.mark.asyncio
 async def test_agent_continuation_rechecks_sharing_and_original_caller_revocation(async_engine):
-    from sqlalchemy import delete
+    from sqlalchemy import delete, event
 
+    from src.core.database import get_engine
     from src.models.orm.agents import AgentRole
     from src.models.orm.users import RolePermission
     from src.services.authorization.agent_runtime import (
@@ -445,6 +446,7 @@ async def test_agent_continuation_rechecks_sharing_and_original_caller_revocatio
         authorize_agent_run_continuation,
     )
     from src.services.authorization.authz import read_epoch
+    from src.services.authorization.tokens import RuntimeSubject, load_runtime_claim_snapshot, principal_from_claims
     from tests.unit.authorization.committed_runs import committed_world
 
     async with committed_world(async_engine) as world:
@@ -461,8 +463,29 @@ async def test_agent_continuation_rechecks_sharing_and_original_caller_revocatio
         run = await world.agent_run(run_user=user, actor=actor, organization=target, agent=agent)
         await world.session.commit()
 
+        statements = 0
+
+        def count(*_args):
+            nonlocal statements
+            statements += 1
+
         run_caller = AgentRunCaller(run.id)
-        snapshot = await run_caller.snapshot()
+        caller_engine = get_engine().sync_engine
+        event.listen(caller_engine, "before_cursor_execute", count)
+        try:
+            snapshot = await run_caller.snapshot()
+            snapshot_statements = statements
+            statements = 0
+            claims, _ = await load_runtime_claim_snapshot(RuntimeSubject("agent_run", run.id))
+            claim_statements = statements
+        finally:
+            event.remove(caller_engine, "before_cursor_execute", count)
+
+        assert 0 < snapshot_statements < claim_statements
+        assert snapshot.epoch == int(claims.av)
+        via_claims = principal_from_claims(claims)
+        assert snapshot.caller.principal.role_ids == via_claims.role_ids
+        assert snapshot.caller.principal.runtime_authority == via_claims.runtime_authority
         assert snapshot.caller.principal.user_id == actor.id
         assert snapshot.caller.ctx is not None and snapshot.caller.ctx.user_id == user.id
         assert await authorize_agent_run_continuation(world.session, snapshot)
