@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, false, select, text
+from sqlalchemy import ColumnElement, Select, and_, false, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_context
@@ -143,9 +143,14 @@ def _global_epoch_row() -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     )
 
 
+def authority_epoch_statement() -> Select[tuple[int]]:
+    """Select the primary authority epoch, alone or with live runtime facts."""
+    return select(AuthzVersion.version).where(*_global_epoch_row())
+
+
 async def read_epoch(db: AsyncSession) -> int:
     """The current global epoch, read in the caller's transaction."""
-    epoch = (await db.execute(select(AuthzVersion.version).where(*_global_epoch_row()))).scalar_one_or_none()
+    epoch = (await db.execute(authority_epoch_statement())).scalar_one_or_none()
     if epoch is None:
         raise AuthorityStateMissing("The global authority epoch row is missing.")
     return epoch

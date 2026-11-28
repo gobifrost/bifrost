@@ -96,29 +96,81 @@ def test_builder_uses_root_for_chat_and_plan_runtime_for_autonomous_stages():
 
 
 @pytest.mark.asyncio
-async def test_rpc_authorization_refuses_revoked_agent_before_provider_work(monkeypatch):
+@pytest.mark.parametrize("stale_twice", [False, True])
+async def test_rpc_authorization_refreshes_only_outside_owner_transaction(monkeypatch, stale_twice):
     bridge = _Bridge()
-    root, agent = uuid4(), uuid4()
-    run = SimpleNamespace(
-        id=root, status="running", parent_run_id=None, agent_id=agent, trigger_type="event"
-    )
+    root = uuid4()
+    run = SimpleNamespace(id=root, status="running", parent_run_id=None)
     db = SimpleNamespace(get=AsyncMock(return_value=run), scalar=AsyncMock(return_value=uuid4()))
+    in_transaction = False
+
+    @asynccontextmanager
+    async def database():
+        nonlocal in_transaction
+        assert not in_transaction
+        in_transaction = True
+        try:
+            yield db
+        finally:
+            in_transaction = False
+
+    stale, fresh = object(), object()
+
+    async def snapshot(previous):
+        assert not in_transaction
+        return stale if previous is None else fresh
+
+    run_caller = SimpleNamespace(run_id=root, snapshot=AsyncMock(side_effect=snapshot))
+    fence = AsyncMock()
+    authorize = AsyncMock(side_effect=[False, not stale_twice])
+    monkeypatch.setattr(orchestration, "get_db_context", database)
+    monkeypatch.setattr(orchestration, "require_remote_owner", fence)
+    monkeypatch.setattr(orchestration, "authorize_agent_run_continuation", authorize)
+
+    if stale_twice:
+        with pytest.raises(RemoteOwnerLost, match="changed during refresh"):
+            await orchestration._authorize_rpc(bridge, root_run_id=root, run_caller=run_caller)
+    else:
+        await orchestration._authorize_rpc(bridge, root_run_id=root, run_caller=run_caller)
+    assert [call.args for call in authorize.await_args_list] == [(db, stale), (db, fresh)]
+    assert fence.await_count == 2
+    assert db.scalar.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["owner", "ancestor", "claim", "epoch", "agent"])
+async def test_rpc_denies_before_performing_a_callback(monkeypatch, denial):
+    from src.services.authorization.agent_runtime import AgentRuntimeAuthorizationError
+    from src.services.authorization.authz import AuthorityStateMissing
+
+    bridge = _Bridge()
+    root, child = uuid4(), uuid4()
+    runs = [
+        SimpleNamespace(id=child, status="running", parent_run_id=root),
+        SimpleNamespace(id=root, status="cancelling" if denial == "ancestor" else "running", parent_run_id=None),
+    ]
+    db = SimpleNamespace(get=AsyncMock(side_effect=runs), scalar=AsyncMock(return_value=None if denial == "claim" else uuid4()))
 
     @asynccontextmanager
     async def database():
         yield db
 
+    failure = {
+        "epoch": AuthorityStateMissing("Missing epoch"),
+        "agent": AgentRuntimeAuthorizationError("Agent no longer available"),
+    }.get(denial)
+    run_caller = SimpleNamespace(run_id=child, snapshot=AsyncMock(return_value=object()))
+    fence = AsyncMock(side_effect=RemoteOwnerLost("Worker ownership was lost") if denial == "owner" else None)
+    authorize = AsyncMock(side_effect=failure)
     monkeypatch.setattr(orchestration, "get_db_context", database)
-    monkeypatch.setattr(orchestration, "require_remote_owner", AsyncMock())
-    revoked = AsyncMock(side_effect=RemoteOwnerLost("agent permission revoked"))
-    monkeypatch.setattr(orchestration, "authorize_agent_run_continuation", revoked)
+    monkeypatch.setattr(orchestration, "require_remote_owner", fence)
+    monkeypatch.setattr(orchestration, "authorize_agent_run_continuation", authorize)
 
-    with pytest.raises(RemoteOwnerLost, match="revoked"):
-        await orchestration._authorize_rpc(
-            bridge, root_run_id=root, active_run_id=root
-        )
-
-    revoked.assert_awaited_once_with(db, root)
+    error = AgentRuntimeAuthorizationError if denial == "agent" else RemoteOwnerLost
+    with pytest.raises(error):
+        await orchestration._authorize_rpc(bridge, root_run_id=root, run_caller=run_caller)
+    assert run_caller.snapshot.await_count == 1
+    assert authorize.await_count == int(failure is not None)
 
 
 @pytest.mark.asyncio

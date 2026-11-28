@@ -25,7 +25,9 @@ from src.models.orm.agent_runs import AgentRun
 from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerClaim
 from src.services.agent_runtime.compute import AgentRuntimePlan, BuiltAgentRuntime
 from src.services.agent_runtime.empty_output import EmptyOutputCircuitBreaker
-from src.services.authorization.agent_runtime import authorize_agent_run_continuation
+from src.services.authorization.agent_runtime import AgentRunCaller, authorize_agent_run_continuation
+from src.services.authorization.authz import AuthorityStateMissing
+from src.services.authorization.tokens import TokenSubjectUnavailable
 from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY
 from src.services.execution.agent_run_service import announce_ended_agent_run
 from src.services.execution.autonomous_agent_executor import MAX_DELEGATION_DEPTH
@@ -85,47 +87,62 @@ async def _remaining_owner_seconds(db: Any, ref: LeaseRef) -> float:
     return remaining
 
 
-async def _authorized_lineage(
-    db: Any,
-    *,
-    ref: LeaseRef,
-    root_run_id: UUID,
-    active_run_id: UUID,
-    authorize_caller: bool,
-) -> tuple[UUID, ...]:
-    """Validate the current runtime and return child-to-root run identities."""
-
-    await require_remote_owner(db)
-    lineage: list[UUID] = []
-    current_id = active_run_id
+async def _running_lineage(db: Any, run_id: UUID) -> list[AgentRun]:
+    lineage: list[AgentRun] = []
     while True:
-        run = await db.get(AgentRun, current_id)
+        run = await db.get(AgentRun, run_id)
         if run is None or run.status != "running":
             raise RemoteOwnerLost("Agent compute run is no longer running")
-        lineage.append(run.id)
+        lineage.append(run)
         if run.parent_run_id is None:
-            break
+            return lineage
         if len(lineage) > MAX_DELEGATION_DEPTH:
             raise RemoteOwnerLost("Agent compute delegation depth is invalid")
-        current_id = run.parent_run_id
+        run_id = run.parent_run_id
 
-    if lineage[-1] != root_run_id:
-        raise RemoteOwnerLost("Agent compute run does not belong to its claimed root")
-    claim = await db.scalar(
+
+async def _has_root_claim(db: Any, ref: LeaseRef, run_id: UUID) -> bool:
+    return await db.scalar(
         select(ExecutionWorkerClaim.id).where(
             ExecutionWorkerClaim.worker_id == ref.lease.worker_id,
             ExecutionWorkerClaim.family == AGENT_RUN_FAMILY,
-            ExecutionWorkerClaim.subject_id == root_run_id,
+            ExecutionWorkerClaim.subject_id == run_id,
         )
-    )
-    if claim is None:
-        raise RemoteOwnerLost("Agent compute root run is no longer claimed by this worker")
+    ) is not None
 
-    if authorize_caller:
-        caller = await authorize_agent_run_continuation(db, active_run_id)
-        if caller is None:
-            raise RemoteOwnerLost("Agent compute runtime authority is unavailable")
-    return tuple(lineage)
+
+@asynccontextmanager
+async def _authorized_run(
+    bridge: Any, *, root_run_id: UUID, run_caller: AgentRunCaller,
+) -> AsyncIterator[tuple[Any, LeaseRef]]:
+    """Bind live run and worker checks to the current caller authority epoch."""
+    stale = None
+    # Refresh once if a committed permissions change invalidates the snapshot.
+    # Close the fenced transaction before taking a second database connection.
+    for _ in range(2):
+        try:
+            snapshot = await run_caller.snapshot(stale)
+        except (AuthorityStateMissing, TokenSubjectUnavailable) as exc:
+            raise RemoteOwnerLost("Agent compute runtime authority is unavailable") from exc
+
+        ref = _lease_ref(bridge)
+        with remote_owner_context(ref):
+            async with get_db_context() as db:
+                await require_remote_owner(db)
+                lineage = await _running_lineage(db, run_caller.run_id)
+                if lineage[-1].id != root_run_id:
+                    raise RemoteOwnerLost("Agent compute run does not belong to its claimed root")
+                if not await _has_root_claim(db, ref, root_run_id):
+                    raise RemoteOwnerLost("Agent compute root run is no longer claimed by this worker")
+                try:
+                    authorized = await authorize_agent_run_continuation(db, snapshot)
+                except AuthorityStateMissing as exc:
+                    raise RemoteOwnerLost("Agent compute runtime authority is unavailable") from exc
+                if authorized:
+                    yield db, ref
+                    return
+        stale = snapshot
+    raise RemoteOwnerLost("Agent compute runtime authority changed during refresh")
 
 
 @asynccontextmanager
@@ -142,7 +159,7 @@ async def _owner_send_authorization(bridge: Any) -> AsyncIterator[None]:
 
 @asynccontextmanager
 async def _run_send_authorization(
-    bridge: Any, *, root_run_id: UUID, active_run_id: UUID, cleanup: bool
+    bridge: Any, *, root_run_id: UUID, run_caller: AgentRunCaller, cleanup: bool,
 ) -> AsyncIterator[None]:
     """Fence a stage command and revalidate the active run before its send."""
 
@@ -150,35 +167,18 @@ async def _run_send_authorization(
         async with _owner_send_authorization(bridge):
             yield
         return
-    ref = _lease_ref(bridge)
-    with remote_owner_context(ref):
-        async with get_db_context() as db:
-            await _authorized_lineage(
-                db,
-                ref=ref,
-                root_run_id=root_run_id,
-                active_run_id=active_run_id,
-                authorize_caller=True,
-            )
-            async with asyncio.timeout(await _remaining_owner_seconds(db, ref)):
-                yield
+    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller) as (db, ref):
+        async with asyncio.timeout(await _remaining_owner_seconds(db, ref)):
+            yield
 
 
 async def _authorize_rpc(
-    bridge: Any, *, root_run_id: UUID, active_run_id: UUID
+    bridge: Any, *, root_run_id: UUID, run_caller: AgentRunCaller,
 ) -> None:
     """Reauthorize before a model/provider/effect operation, then close DB."""
 
-    ref = _lease_ref(bridge)
-    with remote_owner_context(ref):
-        async with get_db_context() as db:
-            await _authorized_lineage(
-                db,
-                ref=ref,
-                root_run_id=root_run_id,
-                active_run_id=active_run_id,
-                authorize_caller=True,
-            )
+    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller):
+        pass
 
 
 async def _unsupported_capability_load(capability_id: str) -> None:
@@ -197,6 +197,7 @@ class ApiAgentRuntimeBuilder:
     memory_request_bytes: int
     runtimes: set[RemoteAgentRuntime]
     active_run_ids: set[UUID]
+    run_callers: dict[UUID, AgentRunCaller]
 
     def __init__(
         self,
@@ -214,6 +215,7 @@ class ApiAgentRuntimeBuilder:
         self.memory_request_bytes = memory_request_bytes
         self.runtimes = set()
         self.active_run_ids = set()
+        self.run_callers = {}
 
     def __call__(self, plan: AgentRuntimePlan, **callbacks: Any) -> BuiltAgentRuntime:
         """Create exactly one immutable physical stage for this runtime plan."""
@@ -252,13 +254,17 @@ class ApiAgentRuntimeBuilder:
             dispatch_id=str(self.dispatch_id),
         )
 
+        run_caller = self.run_callers.get(active_run_id)
+        if run_caller is None:
+            run_caller = self.run_callers[active_run_id] = AgentRunCaller(active_run_id)
+
         @asynccontextmanager
         async def authorize_send() -> AsyncIterator[None]:
             runtime = runtime_ref[0]
             async with _run_send_authorization(
                 self.bridge,
                 root_run_id=self.root_run_id,
-                active_run_id=active_run_id,
+                run_caller=run_caller,
                 cleanup=runtime.release_requested,
             ):
                 yield
@@ -278,7 +284,7 @@ class ApiAgentRuntimeBuilder:
             authorize_rpc=lambda: _authorize_rpc(
                 self.bridge,
                 root_run_id=self.root_run_id,
-                active_run_id=active_run_id,
+                run_caller=run_caller,
             ),
             authorize_send=authorize_send,
             memory_request_bytes=self.memory_request_bytes,
@@ -479,29 +485,13 @@ async def _claimed_orphan_lineage(
                 await require_remote_owner(db)
             except RemoteOwnerLost:
                 return None
-            # Recompute the bounded parent walk for an untracked physical
-            # child, then verify the canonical worker claim.
-            lineage_ids: list[UUID] = []
-            current = root_candidate
-            while True:
-                run = await db.get(AgentRun, current)
-                if run is None or run.status != "running":
-                    return None
-                lineage_ids.append(run.id)
-                if run.parent_run_id is None:
-                    break
-                if len(lineage_ids) > MAX_DELEGATION_DEPTH:
-                    return None
-                current = run.parent_run_id
-            root = lineage_ids[-1]
-            claim = await db.scalar(
-                select(ExecutionWorkerClaim.id).where(
-                    ExecutionWorkerClaim.worker_id == ref.lease.worker_id,
-                    ExecutionWorkerClaim.family == AGENT_RUN_FAMILY,
-                    ExecutionWorkerClaim.subject_id == root,
-                )
-            )
-            return tuple(lineage_ids) if claim is not None else None
+            try:
+                lineage = await _running_lineage(db, root_candidate)
+            except RemoteOwnerLost:
+                return None
+            if not await _has_root_claim(db, ref, lineage[-1].id):
+                return None
+            return tuple(run.id for run in lineage)
 
 
 async def reconcile_agent_computes(bridge: Any) -> None:

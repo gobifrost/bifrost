@@ -16,7 +16,7 @@ from src.services.authorization.context import (
     BoundaryKind,
     RoleGrant,
 )
-from src.services.authorization.enforce import Caller
+from src.services.authorization.enforce import Caller, PermissionDenied
 
 
 @pytest.mark.asyncio
@@ -277,9 +277,8 @@ async def test_reauthorization_reloads_native_tool_binding_after_external_revoca
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("boundary", ["definition", "continuation"])
 async def test_typed_agent_run_reauthorization_uses_original_current_foreign_grants(
-    db_session, boundary,
+    db_session,
 ):
     """Revoking the original user's foreign Agent grants blocks the live run."""
     from sqlalchemy import delete, inspect
@@ -297,7 +296,6 @@ async def test_typed_agent_run_reauthorization_uses_original_current_foreign_gra
     from src.services.authorization.agent_runtime import (
         AgentRuntimeAuthorizationError,
         authorize_agent_execution,
-        authorize_agent_run_continuation,
     )
     from src.services.authorization.enforce import load_caller
     from src.services.authorization.runtime_auth import load_runtime_principal
@@ -369,91 +367,123 @@ async def test_typed_agent_run_reauthorization_uses_original_current_foreign_gra
     assert caller.principal.user_id == actor.id
     assert caller.ctx is not None and caller.ctx.user_id == original.id
 
-    async def authorize():
-        if boundary == "definition":
-            _, authorized_agent = await authorize_agent_execution(db_session, caller, agent.id)
-            assert authorized_agent.id == agent.id
-        else:
-            authorized = await authorize_agent_run_continuation(db_session, run.id)
-            assert authorized is not None and authorized.ctx is not None
-            assert authorized.principal.user_id == actor.id
-            assert authorized.ctx.user_id == original.id
-
     db_session.expire(agent, ["tools", "delegated_agents", "mcp_connections", "roles"])
-    await authorize()
-    graph = {"tools", "delegated_agents", "mcp_connections"}
-    if boundary == "continuation":
-        assert graph <= inspect(agent).unloaded
-    else:
-        assert not graph.intersection(inspect(agent).unloaded)
-    assert "roles" not in inspect(agent).unloaded
+    _, authorized = await authorize_agent_execution(db_session, caller, agent.id)
+    assert authorized.id == agent.id
+    assert not {"tools", "delegated_agents", "mcp_connections", "roles"}.intersection(
+        inspect(authorized).unloaded
+    )
 
     await db_session.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
     await db_session.flush()
-
     with pytest.raises(AgentRuntimeAuthorizationError):
-        await authorize()
+        await authorize_agent_execution(db_session, caller, agent.id)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("revoked_permission", [None, "chat.execute", "ai.execute"])
-async def test_agentless_continuation_reloads_authority_for_each_boundary(
-    monkeypatch, revoked_permission,
-):
-    from src.services.authorization import agent_runtime as auth
+async def test_agent_continuation_reuses_claims_and_reads_live_agent_in_one_statement(async_engine):
+    from sqlalchemy import event, inspect
 
-    home, run_id = uuid4(), uuid4()
-    user_id = uuid4()
-    permissions = {"chat.execute", "ai.execute"}
-    current = _caller(
-        original_user_id=user_id, home=home,
-        permissions=frozenset(permissions), boundary=home,
+    from src.services.authorization.agent_runtime import (
+        AgentRunCaller,
+        AgentRuntimeAuthorizationError,
+        authorize_agent_run_continuation,
     )
-    after = _caller(
-        original_user_id=user_id, home=home,
-        permissions=frozenset(permissions - {revoked_permission}), boundary=home,
-    )
-    run = SimpleNamespace(status="running", trigger_type="chat", agent_id=None)
-    db = SimpleNamespace(get=AsyncMock(return_value=run))
-    principal = object()
-    principal_load = AsyncMock(return_value=principal)
-    caller_load = AsyncMock(side_effect=[current, after])
-    monkeypatch.setattr(auth, "load_runtime_principal", principal_load)
-    monkeypatch.setattr(auth, "load_caller", caller_load)
+    from src.services.authorization.authz import read_epoch
+    from tests.unit.authorization.committed_runs import committed_world
 
-    assert await auth.authorize_agent_run_continuation(db, run_id) is current
-    if revoked_permission is None:
-        assert await auth.authorize_agent_run_continuation(db, run_id) is after
-    else:
-        with pytest.raises(auth.AgentRuntimeAuthorizationError):
-            await auth.authorize_agent_run_continuation(db, run_id)
-    assert principal_load.await_count == 2
-    assert caller_load.await_count == 2
-    principal_load.assert_awaited_with(
-        db, {"credential_kind": "agent_run", "sub": str(run_id)},
-    )
-    db.get.assert_awaited_with(auth.AgentRun, run_id, populate_existing=True)
+    async with committed_world(async_engine) as world:
+        org = await world.organization()
+        user = await world.person(org)
+        await world.platform_admin(user)
+        agent = await world.agent(org)
+        run = await world.agent_run(run_user=user, actor=user, organization=org, agent=agent)
+        await world.session.commit()
+
+        run_caller = AgentRunCaller(run.id)
+        snapshot = await run_caller.snapshot()
+        assert await run_caller.snapshot() is snapshot
+
+        statements = 0
+
+        def count(*_args):
+            nonlocal statements
+            statements += 1
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", count)
+        try:
+            assert await authorize_agent_run_continuation(world.session, snapshot)
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", count)
+        assert statements == 1
+        assert {"tools", "delegated_agents", "mcp_connections"} <= inspect(agent).unloaded
+
+        agent.is_active = False
+        await world.session.commit()
+        assert await read_epoch(world.session) == snapshot.epoch
+        with pytest.raises(AgentRuntimeAuthorizationError, match="no longer available"):
+            await authorize_agent_run_continuation(world.session, snapshot)
+
+        # A cancelling run is still live for SDK cleanup. The agent's control
+        # channel must refuse new effects and sends regardless of that token.
+        run.status = "cancelling"
+        await world.session.commit()
+        with pytest.raises(AgentRuntimeAuthorizationError, match="no longer running"):
+            await authorize_agent_run_continuation(world.session, snapshot)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unavailable", ["run", "terminal", "principal", "caller"])
-async def test_continuation_fails_closed_when_current_authority_is_unavailable(
-    monkeypatch, unavailable,
-):
-    from src.services.authorization import agent_runtime as auth
+async def test_agent_continuation_rechecks_sharing_and_original_caller_revocation(async_engine):
+    from sqlalchemy import delete
 
-    run = None if unavailable == "run" else SimpleNamespace(
-        status="completed" if unavailable == "terminal" else "running",
-        trigger_type="chat", agent_id=None,
+    from src.models.orm.agents import AgentRole
+    from src.models.orm.users import RolePermission
+    from src.services.authorization.agent_runtime import (
+        AgentRunCaller,
+        AgentRuntimeAuthorizationError,
+        authorize_agent_run_continuation,
     )
-    db = SimpleNamespace(get=AsyncMock(return_value=run))
-    principal_load = AsyncMock(return_value=None if unavailable == "principal" else object())
-    caller_load = AsyncMock(return_value=SimpleNamespace(ctx=None))
-    monkeypatch.setattr(auth, "load_runtime_principal", principal_load)
-    monkeypatch.setattr(auth, "load_caller", caller_load)
+    from src.services.authorization.authz import read_epoch
+    from tests.unit.authorization.committed_runs import committed_world
 
-    assert await auth.authorize_agent_run_continuation(db, uuid4()) is None
-    if unavailable in {"run", "terminal"}:
-        principal_load.assert_not_awaited()
-    if unavailable != "caller":
-        caller_load.assert_not_awaited()
+    async with committed_world(async_engine) as world:
+        home, target, actor_home = [await world.organization() for _ in range(3)]
+        user = await world.person(home)
+        actor = await world.person(actor_home)
+        await world.platform_admin(actor)
+        caller_chat = await world.role("chat.execute")
+        caller_agent = await world.role("agents.readbasic", "agents.execute")
+        await world.assign(user, caller_chat.id, ("organization", home.id))
+        await world.assign(user, caller_agent.id, ("organization", target.id))
+        agent = await world.agent(target)
+        world.session.add(AgentRole(agent_id=agent.id, role_id=caller_agent.id, assigned_by="authority-test"))
+        run = await world.agent_run(run_user=user, actor=actor, organization=target, agent=agent)
+        await world.session.commit()
+
+        run_caller = AgentRunCaller(run.id)
+        snapshot = await run_caller.snapshot()
+        assert snapshot.caller.principal.user_id == actor.id
+        assert snapshot.caller.ctx is not None and snapshot.caller.ctx.user_id == user.id
+        assert await authorize_agent_run_continuation(world.session, snapshot)
+
+        await world.session.execute(delete(AgentRole).where(AgentRole.agent_id == agent.id))
+        await world.session.commit()
+        assert await read_epoch(world.session) == snapshot.epoch
+        with pytest.raises(AgentRuntimeAuthorizationError, match="no longer available"):
+            await authorize_agent_run_continuation(world.session, snapshot)
+
+        world.session.add(AgentRole(agent_id=agent.id, role_id=caller_agent.id, assigned_by="authority-test"))
+        await world.session.execute(
+            delete(RolePermission).where(
+                RolePermission.role_id == caller_agent.id,
+                RolePermission.permission == "agents.execute",
+            )
+        )
+        await world.session.commit()
+        assert not await authorize_agent_run_continuation(world.session, snapshot)
+        refreshed = await run_caller.snapshot(stale=snapshot)
+        assert refreshed.epoch != snapshot.epoch
+        with pytest.raises(AgentRuntimeAuthorizationError) as denied:
+            await authorize_agent_run_continuation(world.session, refreshed)
+        assert isinstance(denied.value.__cause__, PermissionDenied)
+        assert denied.value.__cause__.permission == "agents.execute"

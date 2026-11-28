@@ -8,25 +8,31 @@ reach and permissions; the principal remains the effect actor.
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from shared.scope_resolver import UNSET, RequestedScope, shared_read_organization
 from src.models.orm.agent_runs import AgentRun
 from src.models.orm.agents import Agent
 from src.services.agent_write_policy import can_read_agent
+from src.services.authorization.authz import AuthorityStateMissing, authority_epoch_statement
 from src.services.authorization.callers import CallerUnavailable, refresh_caller
 from src.services.authorization.enforce import (
     Caller,
     PermissionDenied,
-    load_caller,
     require_named_permission,
     user_reach,
 )
-from src.services.authorization.runtime_auth import load_runtime_principal
+from src.services.authorization.tokens import (
+    RuntimeSubject,
+    load_runtime_claim_snapshot,
+    principal_from_claims,
+)
 
 
 class AgentRuntimeAuthorizationError(CallerUnavailable):
@@ -56,6 +62,7 @@ async def authorize_agent_execution(
         await db.execute(
             _active_agent_statement(agent_id)
             .options(
+                selectinload(Agent.roles),
                 selectinload(Agent.tools),
                 selectinload(Agent.delegated_agents),
                 selectinload(Agent.mcp_connections),
@@ -70,7 +77,6 @@ async def authorize_agent_execution(
 def _active_agent_statement(agent_id: UUID) -> Select[tuple[Agent]]:
     return (
         select(Agent)
-        .options(selectinload(Agent.roles))
         .execution_options(populate_existing=True)
         .where(Agent.id == agent_id, Agent.is_active.is_(True))
     )
@@ -148,32 +154,72 @@ def _require_chat(caller: Caller) -> None:
         raise AgentRuntimeAuthorizationError(str(exc)) from exc
 
 
-async def authorize_agent_run_continuation(
-    db: AsyncSession, run_id: UUID,
-) -> Caller | None:
-    """Reload current authority once for this effect or send boundary.
+@dataclass(frozen=True)
+class AgentCallerSnapshot:
+    run_id: UUID
+    epoch: int
+    caller: Caller
 
-    This does not construct a runtime definition. It keeps current Agent
-    visibility, roles and execution permissions without hydrating its entire
-    tool/delegation/MCP graph for each status read or streamed reply frame.
-    No authority survives into the next boundary.
-    """
-    run = await db.get(AgentRun, run_id, populate_existing=True)
-    if run is None or run.status != "running":
-        return None
-    principal = await load_runtime_principal(
-        db, {"credential_kind": "agent_run", "sub": str(run_id)}
-    )
-    if principal is None:
-        return None
-    caller = await load_caller(db, principal)
-    if caller.ctx is None:
-        return None
-    if run.trigger_type == "chat":
+
+class AgentRunCaller:
+    """One API-owned run's caller facts, usable only after live epoch validation."""
+
+    def __init__(self, run_id: UUID) -> None:
+        self.run_id = run_id
+        self._snapshot: AgentCallerSnapshot | None = None
+        self._lock = asyncio.Lock()
+
+    async def snapshot(self, stale: AgentCallerSnapshot | None = None) -> AgentCallerSnapshot:
+        """Load or refresh outside any worker-owner transaction."""
+        async with self._lock:
+            if self._snapshot is None or self._snapshot is stale:
+                claims, _ = await load_runtime_claim_snapshot(RuntimeSubject("agent_run", self.run_id))
+                principal = principal_from_claims(claims)
+                assert principal.runtime_authority is not None
+                self._snapshot = AgentCallerSnapshot(
+                    self.run_id,
+                    int(claims.av),
+                    Caller(principal, principal.runtime_authority.run_user.ctx),
+                )
+            return self._snapshot
+
+
+async def authorize_agent_run_continuation(
+    db: AsyncSession, snapshot: AgentCallerSnapshot,
+) -> bool:
+    """Check fresh run and Agent policy. False means only the epoch changed."""
+    row = (
+        await db.execute(
+            select(
+                AgentRun.trigger_type,
+                AgentRun.agent_id,
+                Agent,
+                authority_epoch_statement().scalar_subquery().label("epoch"),
+            )
+            .outerjoin(Agent, and_(Agent.id == AgentRun.agent_id, Agent.is_active.is_(True)))
+            .where(AgentRun.id == snapshot.run_id, AgentRun.status == "running")
+            .options(load_only(
+                Agent.id, Agent.organization_id, Agent.access_level, Agent.owner_user_id,
+                raiseload=True,
+            ))
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        raise AgentRuntimeAuthorizationError("Agent compute run is no longer running")
+    trigger, agent_id, agent, epoch = row
+    if epoch is None:
+        raise AuthorityStateMissing("The global authority epoch row is missing.")
+    if epoch != snapshot.epoch:
+        return False
+
+    caller = snapshot.caller
+    if trigger == "chat":
         _require_chat(caller)
-    if run.agent_id is None:
+    if agent_id is None:
         _require_agentless_ai(caller)
     else:
-        agent = (await db.execute(_active_agent_statement(run.agent_id))).scalar_one_or_none()
+        # Agent activity, ownership and access rules are read live with the
+        # epoch. They may change without invalidating the caller's claims.
         await _authorize_current_agent(db, caller, agent)
-    return caller
+    return True
