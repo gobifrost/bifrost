@@ -606,7 +606,15 @@ class PoolWorker:
             raise
         in_flight = self._tasks[claim.handler]
         in_flight.add(task)
-        task.add_done_callback(in_flight.discard)
+
+        def release_slot(done: asyncio.Task[None]) -> None:
+            in_flight.discard(done)
+            if claim.handler != "workflow.execute":
+                # Agent and summary consumers return after releasing capacity.
+                # Workflow dispatch returns while its child is still running.
+                self._wake.set()
+
+        task.add_done_callback(release_slot)
         self._remember_started(str(claim.subject_id), str(claim.dispatch_id))
 
     async def _run_claim(self, claim: PoolClaim) -> None:

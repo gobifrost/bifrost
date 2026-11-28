@@ -943,6 +943,40 @@ async def test_a_lost_executor_s_agent_runs_end_and_their_callers_hear(db, monke
             await session.commit()
 
 
+async def test_finished_agent_wakes_claims_after_releasing_its_slot() -> None:
+    from src.worker.admission import Admission
+    from src.worker.pool_main import PoolWorker
+
+    admission = Admission(
+        budget_bytes=512 * MIB, under_pressure=lambda: False,
+        running_workflow_ids=set, workflow_growth=dict,
+    )
+    worker = PoolWorker(admission=admission)
+    can_finish = asyncio.Event()
+    worker._agent_consumer = SimpleNamespace(process_message=lambda _: can_finish.wait())
+    claim = claims.PoolClaim(
+        dispatch_id=uuid4(), handler="agent.run", message={},
+        subject_id=uuid4(), memory_request_bytes=32 * MIB,
+        queued_at=datetime.now(timezone.utc),
+    )
+    worker._reserve_claim(claim)
+    worker._start(claim)
+    task = next(iter(worker._tasks["agent.run"]))
+
+    try:
+        assert admission.held_bytes() == 32 * MIB
+        assert not worker._wake.is_set()
+        can_finish.set()
+        async with asyncio.timeout(5):
+            await task
+            await worker._wake.wait()
+    finally:
+        can_finish.set()
+        await task
+    assert worker.active_handler_counts()["agent.run"] == 0
+    assert admission.held_bytes() == 0
+
+
 async def test_a_requeued_agent_run_claimed_twice_executes_once(db, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """release_unstarted_claims can hand back a dispatch whose child has not
     started yet, and a second worker claims it: both children deliver the
