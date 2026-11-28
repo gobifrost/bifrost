@@ -161,6 +161,13 @@ def _verify_inspection(zip_path: Path, snapshot_path: Path, inspection: Solution
             if _metadata(canonical, password=False) != _metadata(inspection.preview, password=False):
                 raise SolutionArchiveInspectError("Solution archive inspection metadata does not match input.")
         preview = materialize_solution_archive_preview(inspection)
+        for row, trusted in zip(preview.workflows, canonical.workflows, strict=True):
+            if not _workspace_target(workspace, trusted["path"]).is_file():
+                # Source omitted from the archive can only come from the
+                # API's original inline transport, never the worker metadata.
+                row.pop("source", None)
+                if isinstance(trusted.get("source"), str):
+                    row["source"] = trusted["source"]
         preview.requires_password = any(
             item.filename == ".bifrost/secrets.enc" for item in original_members
         )

@@ -210,3 +210,38 @@ async def test_source_packing_failure_releases_its_owned_input():
             compute,
         )
     assert paths and all(not path.exists() for path in paths)
+
+
+@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize("file_source", [False, True])
+def test_verified_workflow_source_uses_original_file_or_inline_transport(tmp_path, inline, file_source):
+    import json
+
+    original = tmp_path / "inline.zip"
+    inline_text = "def run(): return 'inline input'\n"
+    file_text = "def run(): return 'file input'\n"
+    workflow = {"name": "Demo", "function_name": "run", "path": "workflows/demo.py"}
+    if inline:
+        workflow["content"] = inline_text
+    with zipfile.ZipFile(original, "w") as archive:
+        archive.writestr("bifrost.solution.yaml", "slug: inline\nname: Inline\n")
+        archive.writestr(".bifrost/workflows.yaml", json.dumps({"workflows": {
+            "00000000-0000-0000-0000-000000000001": workflow,
+        }}))
+        if file_source:
+            archive.writestr("workflows/demo.py", file_text)
+    inspection, snapshot = _inspection(original)
+    # A capable image is still a non-authoritative inspector.
+    inspection.preview.workflows[0]["source"] = "raise RuntimeError('worker-injected source')"
+    try:
+        verified = archive_compute._verify_inspection(original, snapshot, inspection)
+        try:
+            row = verified.preview.workflows[0]
+            if file_source or inline:
+                assert row["source"] == (file_text if file_source else inline_text)
+            else:
+                assert "source" not in row
+        finally:
+            verified.close()
+    finally:
+        inspection.close()

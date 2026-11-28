@@ -228,7 +228,7 @@ def build_solution_archive_inspect_result(
             validate_archive_size(archive, inputs.size)
             members = tuple(_member(info) for info in validate_zip_members(archive))
             extract_workspace(archive, str(workspace))
-        preview, source_index = _project_preview(parse_workspace(workspace))
+        preview, source_index = _project_preview(parse_workspace(workspace), source_paths={item.path for item in members})
         _write_source_archive(workspace, source_archive)
         return encode_solution_archive_inspect_results(
             inputs,
@@ -393,7 +393,7 @@ def _write_source_archive(workspace: Path, destination: Path) -> None:
                 shutil.copyfileobj(source, output, _COPY_CHUNK_BYTES)
 
 
-def _project_preview(preview: PreviewResult) -> tuple[PreviewResult, dict[str, object]]:
+def _project_preview(preview: PreviewResult, *, source_paths: set[str]) -> tuple[PreviewResult, dict[str, object]]:
     """Remove duplicated source bodies while preserving their exact ZIP refs."""
     workflows: list[dict[str, object]] = []
     workflow_index: list[dict[str, object]] = []
@@ -406,7 +406,11 @@ def _project_preview(preview: PreviewResult) -> tuple[PreviewResult, dict[str, o
                 raise SolutionArchiveInspectError(
                     "Solution archive inspection workflow projection is invalid."
                 )
-            workflow_index.append({"position": position, "path": path})
+            # Inline manifest source has no ZIP member. The API restores it
+            # from its verified original manifest instead of trusting a worker
+            # body or inventing a file reference.
+            if path in source_paths:
+                workflow_index.append({"position": position, "path": path})
         workflows.append(row)
 
     apps: list[dict[str, object]] = []

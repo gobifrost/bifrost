@@ -116,7 +116,8 @@ def test_projection_keeps_large_app_source_in_file_backed_result(tmp_path: Path)
                     "logo_b64": None,
                 }
             ]
-        )
+        ),
+        source_paths={"apps/demo/index.tsx"},
     )
     assert "src_files" not in preview.apps[0]
 
