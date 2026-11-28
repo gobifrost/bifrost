@@ -1,0 +1,12 @@
+{
+  "key": "pr:1511",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Prepare the 2.1.0 package manifests and publish the approved Product Updates for the frozen release candidate.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1511"
+    ]
+  }
+}
