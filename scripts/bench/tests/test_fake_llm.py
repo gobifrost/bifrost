@@ -19,6 +19,17 @@ class DecideTest(unittest.TestCase):
         message = fake_llm.decide({"messages": [{"role": "user", "content": "hi"}]})
         self.assertEqual(message["content"], "bench complete")
 
+    def test_summary_request_answers_with_structured_result(self) -> None:
+        message = fake_llm.decide({
+            "messages": [
+                {"role": "system", "content": "You summarize what an AI agent did on a single run."},
+                {"role": "user", "content": "{}"},
+            ],
+        })
+        summary = json.loads(message["content"])
+        self.assertEqual(summary["answered"], "The benchmark run completed.")
+        self.assertEqual(summary["confidence"], 1.0)
+
     def test_calls_each_bench_tool_once(self) -> None:
         message = fake_llm.decide({
             "messages": [{"role": "user", "content": "go"}],
