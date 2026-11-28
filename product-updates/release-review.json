@@ -7,7 +7,8 @@
       "Verified all 132 merged PRs in the v2.0.0-to-candidate interval. The cumulative inventory retains 523 commits and 523 merged PRs.",
       "https://github.com/gobifrost/bifrost/actions/runs/46156858436",
       "https://github.com/gobifrost/bifrost/actions/runs/46159113776",
-      "https://github.com/gobifrost/public-docs/pull/16"
+      "https://github.com/gobifrost/public-docs/pull/16",
+      "docs/releases/evidence/2.1.0-direct-upgrade.json"
     ]
   },
   "security": {
@@ -67,7 +68,8 @@
       "https://github.com/gobifrost/bifrost/pull/1442",
       "https://github.com/gobifrost/bifrost/pull/1504",
       "https://github.com/gobifrost/bifrost/pull/1447",
-      "https://github.com/gobifrost/bifrost/pull/1368"
+      "https://github.com/gobifrost/bifrost/pull/1368",
+      "Jack chose the 2.1.0 minor release with the documented upgrade action for custom emitters of reserved built-in topics."
     ],
     "summary": "### Action required for custom event emitters\n\nBifrost reserves its built-in event topics for platform emitters. Before upgrading, move any custom workflow or API calls that emit a built-in topic to a topic you own. Update the subscriptions that listen to those custom events. Workflows can continue subscribing to Bifrost’s built-in events. Calls that emit a reserved topic now receive HTTP 400.\n\n### Integration configuration\n\nThe upgrade retains your existing integration connection as **Default**. Finish upgrading all application processes before adding named instances. Database downgrade is blocked once a named instance has been created, including after you delete it.\n\nIntegration config writes now enforce the field’s declared type. Update any workflow that writes an incompatible value through `integrations.upsert_mapping`. To change a stored field away from **Secret**, supply a replacement value.\n\n### Provider organization\n\nThe upgrade stops if the database contains a provider flag on an organization other than Bifrost’s canonical provider organization. Resolve the inconsistent record before retrying the upgrade."
   }

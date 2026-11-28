@@ -1,0 +1,27 @@
+{
+  "scope": "Disposable single-API 2.0.0 direct upgrade with synthetic integration data and one queued workflow. The stored secret decrypted on both API images. The fixture's worker received the same masked value before and after the upgrade.",
+  "source": "ghcr.io/gobifrost/bifrost-api@sha256:abc28359d5c007eb43dc7354f9154f14643eed0edc94deba15ee80a4cfbb9b28",
+  "target": "ghcr.io/gobifrost/bifrost-api@sha256:43bed4907a0f2de5df48a9b3900488264b32673e70b0644ae6d194679e631d97",
+  "target_source": "354092cd9c7d7455aabc7120a59fc78fec73c466",
+  "target_client": "ghcr.io/gobifrost/bifrost-client@sha256:1a4ec9ab80c9d1910ad5d556904063185babd4d711863cc2087705ba4a3b831c",
+  "source_revision": "20261107_running_run_lineage",
+  "target_revision": "20261128_federated_credentials",
+  "fresh_sign_in": true,
+  "original_default_and_mapping": true,
+  "client_proxy": true,
+  "source_credential_decrypts": true,
+  "target_credential_decrypts": true,
+  "source_worker_result": {
+    "secret_masked": true,
+    "secret_matches": false,
+    "secret_missing": false
+  },
+  "target_worker_result": {
+    "secret_masked": true,
+    "secret_matches": false,
+    "secret_missing": false
+  },
+  "queued_workflow_completed_once": true,
+  "passed": true,
+  "cleanup_completed": true
+}
