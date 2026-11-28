@@ -129,6 +129,14 @@ class RemoteAgentRuntime(ComputeStageHost):
         self._event_ready = asyncio.Event()
         self._count_cache: OrderedDict[str, RequestUsage] = OrderedDict()
 
+    async def abandon(self) -> None:
+        await super().abandon()
+        self._count_cache.clear()
+        while not self._events.empty():
+            _event, acknowledgement = self._events.get_nowait()
+            if not acknowledgement.done():
+                acknowledgement.cancel()
+
     async def run(
         self,
         user_prompt: UserContent,

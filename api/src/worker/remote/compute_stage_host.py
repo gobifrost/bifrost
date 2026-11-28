@@ -275,12 +275,7 @@ class ComputeStageHost(ABC):
         await asyncio.gather(*self._inflight.values(), return_exceptions=True)
         self._inflight.clear()
         self._receipts.clear()
-        self._count_cache.clear()
         self._journal_bytes = 0
-        while not self._events.empty():
-            _event, acknowledgement = self._events.get_nowait()
-            if not acknowledgement.done():
-                acknowledgement.cancel()
         getattr(self.bridge, "agent_compute_runtimes", {}).pop(
             self.binding.stage_id, None
         )
@@ -315,13 +310,16 @@ class ComputeStageHost(ABC):
         if self._terminal is not None:
             return self._terminal
         while True:
+            # The start reply already supplies the current state. The launcher
+            # wakes us when it retains a result, and reconciliation wakes us
+            # after a reconnect if that notification was missed.
+            await self.state_changed.wait()
             self.state_changed.clear()
             status = await self._status()
             terminal = status.get("terminal")
             if isinstance(terminal, dict):
                 self._terminal = terminal
                 return terminal
-            await self.state_changed.wait()
 
     async def _send(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         return await self.bridge.request(

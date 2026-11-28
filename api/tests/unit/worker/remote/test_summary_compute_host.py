@@ -22,6 +22,22 @@ async def _permit():
 
 
 @pytest.mark.asyncio
+async def test_owner_loss_unregisters_summary_without_contacting_worker():
+    bridge = SimpleNamespace(agent_compute_runtimes={}, request=AsyncMock())
+    binding = AgentComputeBinding(*(str(uuid4()) for _ in range(4)))
+    runtime = RemoteSummaryRuntime(
+        SummaryComputeInput("Fixture", "Summarize this run.", {}, {}, "api-summary-model"),
+        AsyncMock(), bridge, binding, claim_id=uuid4(),
+        authorize_rpc=AsyncMock(), authorize_send=_permit, memory_request_bytes=1024,
+    )
+
+    await runtime.abandon()
+
+    assert not bridge.agent_compute_runtimes
+    bridge.request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_summary_api_callback_and_real_compute_child_share_one_completion():
     launcher = Launcher(
         AsyncMock(), identity=LauncherIdentity(

@@ -7,6 +7,7 @@ import base64
 import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 from decimal import Decimal
 
@@ -31,6 +32,8 @@ from src.worker.remote.agent_compute_host import (
     RemoteAgentRuntimeError,
     RuntimeComputeResultEvent,
 )
+from src.worker.remote.host import Bridge as ControlBridge
+from src.worker.remote.ownership import RemoteOwnerLease
 
 
 @asynccontextmanager
@@ -464,15 +467,22 @@ async def test_state_notification_wakes_only_its_bound_stage():
     bridge.request = request
     for host in (first, second):
         host._input_sha256 = "a" * 64
-    tasks = [asyncio.create_task(host._wait_terminal()) for host in (first, second)]
+    watching: asyncio.Queue[str] = asyncio.Queue()
+
+    async def watch(host):
+        watching.put_nowait(host.binding.stage_id)
+        return await host._wait_terminal()
+
+    tasks = [asyncio.create_task(watch(host)) for host in (first, second)]
     try:
         async with asyncio.timeout(5):
-            for queue in observed.values():
-                await queue.get()
+            # A healthy running stage needs no initial status read.
+            assert {await watching.get(), await watching.get()} == set(observed)
+            assert not calls
             first.handle_state({"event": "agent_compute_state", **first._bound_binding()})
             await observed[first.binding.stage_id].get()
-            assert calls[first.binding.stage_id] == 2
-            assert calls[second.binding.stage_id] == 1
+            assert calls[first.binding.stage_id] == 1
+            assert calls[second.binding.stage_id] == 0
             # Both notifications remain pending independently.
             for host in (first, second):
                 terminal[host.binding.stage_id] = {"ok": True}
@@ -482,6 +492,32 @@ async def test_state_notification_wakes_only_its_bound_stage():
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_wakes_waiter_when_terminal_notification_was_lost():
+    model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("done")]))
+    runtime_plan = plan()
+    binding = binding_for(runtime_plan, model)
+    transport = Bridge(binding)
+    socket = AsyncMock()
+    lease = RemoteOwnerLease(uuid4(), uuid4(), uuid4(), 1)
+    bridge = ControlBridge(
+        socket, {"current": 1, "limit": 2, "hostname": "worker", "requirements": {}}, lease,
+    )
+    bridge.request = transport.request
+    bridge.reconciliation_ready.set()
+    host = runtime(runtime_plan, bridge, binding, model)
+    await host._start("go", [])
+
+    bridge.disconnect(socket)
+    transport.status.update(state="terminal", terminal={"ok": True})
+    bridge.replace_socket(AsyncMock(), replace(lease, session_generation=2))
+    await bridge.reconciliation_complete()
+
+    async with asyncio.timeout(5):
+        assert await host._wait_terminal() == {"ok": True}
+    assert transport.calls == ["agent_compute_start", "agent_compute_status"]
 
 
 @pytest.mark.asyncio
