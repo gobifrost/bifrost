@@ -48,7 +48,7 @@ class FakeLease:
 
 
 def _settings() -> SimpleNamespace:
-    return SimpleNamespace()
+    return SimpleNamespace(worker_capacity_url=None, worker_capacity_token=None)
 
 
 def _control(lease: FakeLease, **kwargs) -> ControlPlane:
