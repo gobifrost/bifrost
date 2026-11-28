@@ -367,6 +367,18 @@ async def test_workspace_reimport_runs_real_handler_and_indexes_seeded_source(
             attempt = await db.get(PlatformJob, job_id)
             assert attempt.executor_worker_id is not None
             assert attempt.executor_compute_capability == "app.preview.compile.v1"
+            # Measure the real admitted attempt, rather than writing the test
+            # runner's working set onto a hand-claimed row.
+            assert attempt.memory_start_bytes is not None
+            assert attempt.memory_peak_bytes is not None
+            assert 0 <= attempt.memory_start_bytes <= attempt.memory_peak_bytes
+            assert attempt.started_at is not None and attempt.completed_at is not None
+            print(
+                f"[workspace.reimport] elapsed_s={(attempt.completed_at - attempt.started_at).total_seconds():.3f} "
+                f"worker_memory_start_bytes={attempt.memory_start_bytes} "
+                f"worker_memory_peak_bytes={attempt.memory_peak_bytes}",
+                flush=True,
+            )
         preview = await AppStorageService().read_file(str(app_id), "preview", "pages/index.tsx")
         assert preview is not None and b"Reimport Preview" in preview
         assert b"<div>" not in preview

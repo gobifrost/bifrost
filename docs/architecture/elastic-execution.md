@@ -37,11 +37,14 @@ and exactly how to extend it.
 - **Measured evidence decides membership.** A job type becomes build class
   only after a recorded cgroup working-set measurement justifies it:
   - App deploy / SDK rebuild: ~614 MiB peak observed live in Kind.
-  - `workspace.reimport`: ~21 MiB delta over a small seeded workspace
-    (3 workflows + 1 app + table + form, 2 s wall;
-    `api/tests/e2e/platform/test_workspace_reimport_memory.py`).
-    Verdict: stays local. No compile step exists in its path, and cost
-    scales with workspace size, not with a build spike.
+  - `workspace.reimport`: the historical in-process probe reported a
+    ~21 MiB delta over a small workspace in 2 s. Those measurements do not
+    qualify the current compute path. Import and publication remain in the
+    API; App preview compilation runs through shared worker compute.
+    `api/tests/e2e/platform/test_thin_platform_jobs_misc.py::test_workspace_reimport_runs_real_handler_and_indexes_seeded_source`
+    verifies a normally admitted job, its compiled preview, executor
+    attribution and recorded worker memory. API load and build-class
+    eligibility still require measurements of the current runtime.
 
 ## Concepts (the knobs)
 
@@ -88,11 +91,13 @@ and exactly how to extend it.
 
 Do these in order; do not skip measurement.
 
-1. **Measure first.** Add or reuse an e2e memory test following
-   `test_workspace_reimport_memory.py`: seed representative data, run to
-   terminal state, assert success + recorded `memory_start/peak_bytes`,
-   log entity count, wall time, and peak-minus-start MiB. Record the
-   numbers in this document's evidence table below.
+1. **Measure first.** Reuse a real admitted-job test such as the reimport
+   case in `test_thin_platform_jobs_misc.py`: seed representative data,
+   enqueue through the canonical path, observe terminal success and record
+   actual attempt `memory_start/peak_bytes`, wall time and executor
+   attribution. Measure API load separately when work spans the API and a
+   worker; never substitute the test process's memory. Record the numbers
+   in this document's evidence table below.
 2. **Set the policy.** `execution_class="build"`,
    `max_concurrency=1` (no exceptions — the convention test enforces it),
    keep `max_attempts=1` until retry-through-
