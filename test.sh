@@ -90,8 +90,10 @@ mkdir -p "$LOG_DIR/solution-repo-fixtures"
 # Keep replica-local Git caches separate, but reachable by isolation fixtures.
 mkdir -p "$LOG_DIR/solution-repo-fixtures/git-checkouts/worker"
 mkdir -p "$LOG_DIR/solution-repo-fixtures/git-checkouts/scheduler"
-mkdir -p "$SCRIPT_DIR/client/playwright-results"
-chmod 777 "$SCRIPT_DIR/client/playwright-results" 2>/dev/null || true
+BIFROST_PLAYWRIGHT_RESULTS_DIR="${BIFROST_PLAYWRIGHT_RESULTS_DIR:-$SCRIPT_DIR/client/playwright-results}"
+export BIFROST_PLAYWRIGHT_RESULTS_DIR
+mkdir -p "$BIFROST_PLAYWRIGHT_RESULTS_DIR"
+chmod 777 "$BIFROST_PLAYWRIGHT_RESULTS_DIR" 2>/dev/null || true
 export LOG_DIR
 
 if [ "${BIFROST_CI_FIXTURES:-0}" = "1" ]; then

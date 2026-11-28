@@ -10,7 +10,6 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -78,13 +77,15 @@ class Preflight:
         self.lock = Lock()
         self.interrupted = False
 
-    def run(self, command: list[str], directory: Path, log, *, low_priority=False):
+    def run(self, command: list[str], directory: Path, log, *, low_priority=False,
+            environment: dict[str, str] | None = None):
         if low_priority:
             command = ["nice", "-n", "8", *command]
         with self.lock:
             if self.interrupted:
                 raise InterruptedError
-            process = subprocess.Popen(command, cwd=directory, env=self.environment, stdout=log,
+            process = subprocess.Popen(command, cwd=directory,
+                                       env=self.environment | (environment or {}), stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
             self.active.add(process)
         try:
@@ -143,7 +144,9 @@ class Preflight:
                 command.extend(["--build-arg", build_arg])
             self.run([*command, context], directory, log, low_priority=True)
         self.run([CI, "api-candidate", f"bifrost-test-api-candidate:{self.tag}", version], directory, log)
-        self.run([CI, "browser"], directory, log)
+        self.run([CI, "browser"], directory, log, environment={
+            "BIFROST_PLAYWRIGHT_RESULTS_DIR": str(self.log_dir / "playwright-results"),
+        })
 
     def job(self, job: str, directory: Path) -> bool:
         started = time.monotonic()
@@ -219,9 +222,6 @@ class Preflight:
                                                     stderr=subprocess.STDOUT).returncode
                             if status:
                                 print(f"{job} stack cleanup exited {status}. See {log.name}.", flush=True)
-                browser_results = scratch / "browser/client/playwright-results"
-                if browser_results.is_dir():
-                    shutil.copytree(browser_results, self.log_dir / "playwright-results")
                 for directory in directories.values():
                     subprocess.run(["git", "worktree", "remove", "--force", directory],
                                    check=True, stdout=log, stderr=subprocess.STDOUT)

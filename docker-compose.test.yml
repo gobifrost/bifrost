@@ -581,7 +581,7 @@ services:
       - ./client/tsconfig.json:/app/tsconfig.json:ro
       - ./client/tsconfig.app.json:/app/tsconfig.app.json:ro
       - ./client/tsconfig.node.json:/app/tsconfig.node.json:ro
-      - ./client/playwright-results:/app/playwright-results
+      - ${BIFROST_PLAYWRIGHT_RESULTS_DIR:-./client/playwright-results}:/app/playwright-results
     depends_on:
       client:
         condition: service_healthy
