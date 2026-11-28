@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import delete
 
 import shared.sdk_video as sdk_video
 import src.services.platform_jobs as platform_jobs
@@ -257,17 +258,24 @@ async def test_local_status_rejects_non_video_jobs(db_session) -> None:
         status="queued",
         phase="Queued",
     )
-    db_session.add(other)
-    await db_session.commit()
+    try:
+        db_session.add(other)
+        await db_session.commit()
 
-    with pytest.raises(sdk_video.SdkVideoJobError) as exc:
-        await sdk_video.get_sdk_video_job_status(db_session, _caller(owner), other.id)
-    assert exc.value.status_code == 404
+        with pytest.raises(sdk_video.SdkVideoJobError) as exc:
+            await sdk_video.get_sdk_video_job_status(db_session, _caller(owner), other.id)
+        assert exc.value.status_code == 404
 
-    video, _ = await sdk_video.enqueue_sdk_video_job(db_session, _caller(owner), spec=_spec())
-    await db_session.commit()
-    seen = await sdk_video.get_sdk_video_job_status(db_session, _caller(owner), video.id)
-    assert seen.id == video.id
+        video, _ = await sdk_video.enqueue_sdk_video_job(db_session, _caller(owner), spec=_spec())
+        await db_session.commit()
+        seen = await sdk_video.get_sdk_video_job_status(db_session, _caller(owner), video.id)
+        assert seen.id == video.id
+    finally:
+        await db_session.rollback()
+        await db_session.execute(delete(PlatformJob).where(
+            PlatformJob.requested_by_user_id == str(owner.user_id)
+        ))
+        await db_session.commit()
 
 
 def test_status_readers_require_a_caller() -> None:
