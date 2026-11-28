@@ -95,98 +95,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+        with:
+          fetch-depth: 0
+
       - name: Check GitHub Action pins
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 api/scripts/check_github_action_pins.py --verify-versions
-
-      - name: Check E2E shard allocation
-        run: python3 -m unittest scripts.test_e2e_shard
-
-      - name: Check release upgrade rehearsal safety
-        run: python3 -m unittest scripts.test_stable_2_upgrade_rehearsal scripts.test_stable_2_upgrade_population
-
-      - name: Check stack lifecycle and ownership
-        run: |
-          python3 -m unittest scripts.test_stack_lifecycle scripts.test_memory_sampler
-          bash scripts/lib/test_stack_lock_test.sh
-
-      - name: Check Rewst extraction helper offline
-        run: |
-          python3 scripts/sync_rewst_migration_client.py --check
-          python3 -B -m unittest scripts.test_rewst_extraction
-          PYTHONPATH=examples/rewst-migration python3 -B -m unittest discover -s examples/rewst-migration/tests
-
-      # Codex skill mirrors (plugins/bifrost/skills/, .codex/skills/) are
-      # generated from the canonical .claude/skills/ source. Regenerate and fail
-      # if the committed mirrors drift. NOTE: ci.yml paths-ignore skips CI for
-      # plugin/skill-only/.md-only PRs (they route to ci-noop.yml), so this gate fires
-      # when non-ignored source changes — which is when a mirror regen is most
-      # likely needed anyway.
-      - name: Codex skill mirrors in sync
-        run: |
-          python3 scripts/check_skill_mirrors.py
+        run: scripts/ci-check.sh pins
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
-
-      # Create .venv at the repo root so pyrightconfig.json's
-      # `venvPath: ..` + `venv: .venv` resolves the same way locally and in CI.
-      # Install the dev closure from its hash-pinned lock file (Scorecard
-      # Pinned-Dependencies): requirements-dev.lock pins the runtime closure
-      # plus the dev-only group (pytest, debugpy, ...) from pyproject.toml's
-      # [project.optional-dependencies]. The production image installs
-      # requirements.lock (runtime closure) only (issue #1379). Pyright is
-      # installed from its own hash-pinned lock because --require-hashes
-      # forbids unpinned packages and pyright targets a different Python
-      # minor (3.12 here vs 3.15 in production) so it can't share either lock.
-      #
-      # We deliberately do NOT `pip install --upgrade pip` — actions/setup-python
-      # already ships a current pip into the venv and any explicit upgrade
-      # would be flagged by Scorecard as an unpinned install.
-      - name: Install Python deps into .venv
-        run: |
-          python -m venv .venv
-          ./.venv/bin/pip install --require-hashes -r requirements-dev.lock
-          ./.venv/bin/pip install --require-hashes -r requirements-pyright.lock
-
-      - name: Ruff
-        working-directory: api
-        run: ../.venv/bin/ruff check .
-
-      - name: Pyright
-        working-directory: api
-        run: ../.venv/bin/pyright
+          python-version: "3.12.16"
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: "26.13.1"
           cache: npm
           cache-dependency-path: client/package-lock.json
 
-      - name: Dependabot automation contracts
-        run: node --test scripts/test_dependabot_product_updates.cjs scripts/test_dependabot_alert_lookup.cjs
+      - name: Changed dependency advisories
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: scripts/ci-check.sh advisories "$BASE_SHA"
 
-      - name: Install client deps
-        working-directory: client
-        run: npm ci
-
-      - name: Check Rewst pilot app helpers
-        working-directory: examples/rewst-migration/apps/rewst-migration
-        run: |
-          npm ci --ignore-scripts
-          npm test
-
-      - name: TypeScript
-        working-directory: client
-        run: npm run tsc
-
-      - name: ESLint
-        working-directory: client
-        run: npm run lint
+      - name: Run portable lint and type checks
+        run: scripts/ci-check.sh lint
 
   # =============================================================================
   # Client Unit Tests (Vitest) - Fast, runs on host Node — no Docker needed.
@@ -204,17 +140,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: "26.13.1"
           cache: npm
           cache-dependency-path: client/package-lock.json
 
-      - name: Install client deps
-        working-directory: client
-        run: npm ci
-
       - name: Vitest
-        working-directory: client
-        run: npm test
+        run: scripts/ci-check.sh client-unit
 
   # =============================================================================
   # Dev Artifact Candidates - build both images for the exact merge candidate.
@@ -324,12 +255,7 @@ jobs:
       - name: Exercise the exact API candidate artifact
         env:
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          docker run --rm \
-            -e EXPECTED_VERSION \
-            --entrypoint python \
-            "ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}" \
-            -c "import os; from shared.version import get_version; from src.main import app; assert app is not None; assert get_version() == os.environ['EXPECTED_VERSION']"
+        run: scripts/ci-check.sh api-candidate "ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}" "$EXPECTED_VERSION"
 
       - name: Sign API candidate digest
         uses: ./.github/actions/sign-image
@@ -481,9 +407,7 @@ jobs:
       - name: Run critical browser smoke
         env:
           BIFROST_SKIP_BUILD: "1"
-        run: |
-          chmod +x test.sh
-          ./test.sh client smoke
+        run: scripts/ci-check.sh browser
 
       - name: Export stack logs and tear down
         if: always()
@@ -534,15 +458,13 @@ jobs:
       - name: Run unit tests
         env:
           BIFROST_SKIP_BUILD: "1"
-        run: |
-          chmod +x test.sh
-          ./test.sh unit
+        run: scripts/ci-check.sh unit
 
   # =============================================================================
   # E2E Tests - Sharded across 3 parallel runners. Each shard boots its own
   # isolated test stack (no xdist, no shared services between shards).
-  # scripts/e2e_shard.py deterministically assigns larger source files first
-  # to the shard with the least assigned source, with no maintained timing map.
+  # scripts/e2e_shard.py assigns whole files using the generated timing snapshot.
+  # Local preflight uses the same snapshot and the same job entry point.
   #
   # The complete suite intentionally runs on merge_group rather than ordinary
   # pull_request events. The merge queue's synthetic ref is the exact candidate
@@ -586,15 +508,16 @@ jobs:
       - name: Run E2E tests (shard ${{ matrix.shard }}/3)
         env:
           BIFROST_SKIP_BUILD: "1"
-        run: |
-          chmod +x test.sh
-          mapfile -t shard_files < <(python3 scripts/e2e_shard.py --shard-id ${{ matrix.shard }} --total 3)
-          if [ ${#shard_files[@]} -eq 0 ]; then
-            echo "ERROR: shard ${{ matrix.shard }} resolved to zero files" >&2
-            exit 1
-          fi
-          echo "Shard ${{ matrix.shard }}/3: ${#shard_files[@]} files"
-          ./test.sh "${shard_files[@]}" -v --durations=50
+          SHARD: ${{ matrix.shard }}
+        run: scripts/ci-check.sh e2e-shard "$SHARD" 3
+
+      - name: Upload E2E timing report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-timing-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: /tmp/bifrost-bifrost-test-*/test-results.xml
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Show API errors after E2E failure
         if: failure()
@@ -633,17 +556,7 @@ jobs:
       - name: Run Azure object-storage contract
         env:
           BIFROST_SKIP_BUILD: "1"
-          BIFROST_TEST_OBJECT_STORAGE_PROVIDER: azure_blob
-          BIFROST_TEST_AZURITE: "1"
-          BIFROST_TEST_AZURE_BLOB_RESET: "1"
-          BIFROST_AZURE_BLOB_ACCOUNT_URL: http://azurite:10000/bifrostcontract
-          BIFROST_AZURE_BLOB_ACCOUNT_NAME: bifrostcontract
-          BIFROST_AZURE_BLOB_CONTAINER: bifrost-test
-          BIFROST_AZURE_BLOB_AUTH: account_key
-          BIFROST_AZURE_BLOB_ACCOUNT_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
-        run: |
-          chmod +x test.sh
-          ./test.sh tests/e2e/platform/test_object_storage.py -v --durations=0
+        run: scripts/ci-check.sh azure
 
       - name: Show API errors after Azure object-storage failure
         if: failure()

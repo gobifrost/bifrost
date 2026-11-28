@@ -56,7 +56,7 @@ and compare its cost with an existing full-path test.
 
 Every stateful test command owns its per-worktree Docker stack. It boots the stack before testing and removes containers, networks, volumes, and its per-worktree image tag on success, failure, `INT`, `TERM`, or `HUP`; Docker's shared build cache remains reusable. Do not boot or reset a test stack first: `./test.sh stack up` and `./test.sh stack reset` are intentionally unavailable. `./test.sh stack status` and `./test.sh stack down` remain diagnostics/manual cleanup for a failed or interrupted command.
 
-`./test.sh ci`, `./test.sh pre-pr`, and `./test.sh pr-preflight` share one stack across their internal stages, then tear it down once at command end. Each worktree still has isolated Compose names, so commands in different worktrees do not conflict.
+The legacy `./test.sh ci` command shares one stack across its suites. Preflight runs each job from its own temporary checkout of the same commit.
 
 `./test.sh quality api` uses one-off resources only and does not boot the full stack.
 
@@ -70,7 +70,7 @@ Every stateful test command owns its per-worktree Docker stack. It boots the sta
 - Full product browser suite → `./test.sh client nightly`
 - Documentation screenshot capture → `./test.sh client docs`
 - All available suites (manual broad run) → `./test.sh all` (backend) + `./test.sh client unit` + `./test.sh client e2e`
-- Optional full local reproduction of the merge gate (diagnostics, risky changes) → `./test.sh pre-pr`
+- Committed candidate before PR → `./test.sh pr-preflight` (alias `./test.sh pre-pr`)
 
 Stateful commands begin from their own clean stack. Run the relevant command again after changing migrations; it rebuilds the template database as part of startup.
 
@@ -89,9 +89,11 @@ Verify the authoring rules above are satisfied for any new code.
 
 ### 4. Before opening or queueing a PR: clean candidate + merge queue
 
-Commit the exact candidate on a worktree that contains current `origin/main`. The focused verification from section 3 is the local requirement — it must be green for the changed surface. The merge queue is the authoritative complete-suite gate: it runs the full backend E2E, complete Vitest, and zero-retry browser smoke on the exact synthetic `main + queued PRs` candidate, plus the boundaries a workstation cannot reproduce (synthetic merge ref, registry push, signing, attestation).
+Commit the candidate in a clean worktree containing current `origin/main`. Once focused checks pass, run `./test.sh pr-preflight` before opening or marking ready a PR that uses the full CI workflow. Use the printed log directory to diagnose any failed job. Rerun preflight when behavior, dependencies, or CI checks change.
 
-`./test.sh pre-pr` remains an optional full local reproduction of that gate. Use it to diagnose a queue failure or rehearse an unusually risky change; it is not a PR prerequisite and does not need rerunning after every commit, amend, rebase, or merge.
+Preflight runs the shared CI commands for lint and types, backend and client unit tests, three E2E shards, Azurite, and the production image smoke checks. It also scans the candidate for changed npm and PyPI advisories and uses the pinned GitHub CodeQL configuration for Python, JavaScript/TypeScript, and Actions. The local CodeQL gate reports findings on changed lines. GitHub adds PR diff processing, native Windows coverage, merge-group construction, signing, and registry publication.
+
+Preflight needs x86-64 Linux, Docker, Python 3, Git, curl, and zstd. The first run downloads tools and builds images. Later runs reuse Docker, package, and CodeQL bundle caches. Use `--jobs 2` on a shared or smaller host. Preflight prints the final commit, per-job wall times and diagnostic paths.
 
 If the queue finds a failure, reproduce it locally, fix the cause under "Known failures outside the scoped run" below, and re-queue — never retry-until-green.
 

@@ -1803,8 +1803,16 @@ class TestEngineLocalArtifactsFallback:
     """A failed artifact socket request never replays over the network API."""
 
     @pytest.mark.asyncio
-    async def test_artifact_local_failure_does_not_fall_back_to_network(self):
+    async def test_artifact_local_failure_does_not_fall_back_to_network(self, monkeypatch):
+        import bifrost.client as client_module
         from bifrost.artifacts import artifacts
+
+        monkeypatch.setattr(client_module, "SDK_RETRY_BACKOFF_SECONDS", ())
+
+        def forbid_network(_client):
+            pytest.fail("Artifact request fell back to the network transport")
+
+        monkeypatch.setattr(BifrostClient, "_get_async_client", forbid_network)
 
         missing_socket = os.path.join(
             "/tmp", f"bifrost-missing-{uuid4().hex}.sock"

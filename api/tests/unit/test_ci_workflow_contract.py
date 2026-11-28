@@ -140,7 +140,7 @@ def test_critical_browser_smoke_strengthens_only_exact_candidate_events() -> Non
     assert smoke["needs"] == ["build-dev-client-candidate"]
 
     run_steps = [step.get("run", "") for step in smoke["steps"]]
-    assert any("./test.sh client smoke" in step for step in run_steps)
+    assert "scripts/ci-check.sh browser" in run_steps
 
     client_build = next(
         step for step in smoke["steps"]
@@ -189,7 +189,7 @@ def test_ci_jobs_use_command_owned_stacks() -> None:
     for job in selected:
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         assert "./test.sh stack up" not in commands
-        assert "./test.sh" in commands
+        assert "./test.sh" in commands or "scripts/ci-check.sh" in commands
         assert all(
             "BIFROST_TEST_USE_CLEAN_BOOT" not in step.get("env", {})
             for step in job["steps"]
@@ -219,19 +219,8 @@ def test_azure_object_storage_lane_exercises_only_the_provider_neutral_contract(
         step for step in azure["steps"]
         if step.get("name") == "Run Azure object-storage contract"
     )
-    assert run["env"] == {
-        "BIFROST_SKIP_BUILD": "1",
-        "BIFROST_TEST_OBJECT_STORAGE_PROVIDER": "azure_blob",
-        "BIFROST_TEST_AZURITE": "1",
-        "BIFROST_TEST_AZURE_BLOB_RESET": "1",
-        "BIFROST_AZURE_BLOB_ACCOUNT_URL": "http://azurite:10000/bifrostcontract",
-        "BIFROST_AZURE_BLOB_ACCOUNT_NAME": "bifrostcontract",
-        "BIFROST_AZURE_BLOB_CONTAINER": "bifrost-test",
-        "BIFROST_AZURE_BLOB_AUTH": "account_key",
-        "BIFROST_AZURE_BLOB_ACCOUNT_KEY": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
-    }
-    assert "./test.sh tests/e2e/platform/test_object_storage.py -v --durations=0" in run["run"]
-    assert "./test.sh e2e" not in run["run"]
+    assert run["env"] == {"BIFROST_SKIP_BUILD": "1"}
+    assert run["run"] == "scripts/ci-check.sh azure"
 
     gate = jobs["test-e2e-gate"]
     assert "test-azure-object-storage" in gate["needs"]

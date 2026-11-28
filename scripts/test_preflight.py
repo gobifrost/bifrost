@@ -1,0 +1,48 @@
+"""Exercise portable job dispatch without starting Docker."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from scripts.pr_preflight import JOBS, job_order, preflight_lock
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class PreflightTests(unittest.TestCase):
+    def test_job_order_covers_every_portable_lane_once(self):
+        self.assertCountEqual(job_order(), JOBS)
+        self.assertEqual(job_order()[0], "codeql-python")
+
+    def test_local_lock_excludes_another_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with preflight_lock(cache):
+                with self.assertRaisesRegex(ValueError, "Another local preflight"):
+                    with preflight_lock(cache):
+                        self.fail("Second preflight acquired the lock")
+            with preflight_lock(cache):
+                pass
+
+    def test_shared_ci_browser_selects_the_supplied_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            shutil.copyfile(ROOT / "scripts/ci-check.sh", root / "scripts/ci-check.sh")
+            (root / "test.sh").write_text(
+                '#!/usr/bin/env bash\nprintf "%s\\n" "$BIFROST_TEST_USE_CLIENT_IMAGE" "$BIFROST_CI_FIXTURES" "$@"\n'
+            )
+            (root / "test.sh").chmod(0o755)
+            result = subprocess.check_output(["bash", "scripts/ci-check.sh", "browser"], cwd=root,
+                                             text=True, env=dict(os.environ))
+            self.assertEqual(result.splitlines(), ["1", "1", "client", "smoke"])
+
+    def test_browser_image_selection_keeps_normal_local_builds(self):
+        source = (ROOT / "test.sh").read_text()
+        start = source.split("start_test_client() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('BIFROST_TEST_USE_CLIENT_IMAGE:-0', start)
+        self.assertIn('docker image inspect "bifrost-test-client-e2e:$BIFROST_TEST_IMAGE_TAG"', start)
+        self.assertIn('docker compose -f "$COMPOSE_FILE" build client', start)
