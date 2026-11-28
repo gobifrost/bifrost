@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager, nullcontext, suppress
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager, suppress
 import fcntl
 from hashlib import sha256
 import json
@@ -14,7 +14,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
-from threading import Lock, Semaphore
+from threading import Lock
 import time
 
 from scripts.e2e_shard import collect_test_files, file_weights, split, TIMINGS
@@ -26,6 +26,11 @@ CI = "scripts/ci-check.sh"
 
 def uses_stack(job: str) -> bool:
     return job.startswith("e2e-") or job in {"unit", "azure", "browser"}
+
+
+def next_job(pending: list[str], active: list[str]) -> str | None:
+    stacks_in_use = sum(map(uses_stack, active))
+    return next((job for job in pending if stacks_in_use < 3 or not uses_stack(job)), None)
 
 
 def git(*args: str) -> str:
@@ -69,7 +74,6 @@ class Preflight:
         }
         self.environment.update(BIFROST_TEST_IMAGE_TAG=self.tag, BIFROST_SKIP_BUILD="1",
                                 BIFROST_CI_FIXTURES="1")
-        self.stacks = Semaphore(3)
         self.active: set[subprocess.Popen] = set()
         self.lock = Lock()
         self.interrupted = False
@@ -145,9 +149,8 @@ class Preflight:
         started = time.monotonic()
         path = self.log_dir / f"{job}.log"
         print(f"Starting {job} ({path})", flush=True)
-        stack = self.stacks if uses_stack(job) else nullcontext()
         try:
-            with stack, path.open("w") as log:
+            with path.open("w") as log:
                 if job.startswith("e2e-"):
                     self.run([CI, "e2e-shard", job.removeprefix("e2e-"), "3"], directory, log)
                 elif job.startswith("codeql-"):
@@ -172,6 +175,30 @@ class Preflight:
         print(f"{status:4} {job:<28} {elapsed:7.1f}s  {path}", flush=True)
         return success
 
+    def run_jobs(self, directories: dict[str, Path], limit: int) -> bool:
+        pending = list(directories)
+        active = {}
+        passed = True
+        pool = ThreadPoolExecutor(max_workers=limit)
+        try:
+            while pending or active:
+                while len(active) < limit:
+                    job = next_job(pending, list(active.values()))
+                    if job is None:
+                        break
+                    pending.remove(job)
+                    active[pool.submit(self.job, job, directories[job])] = job
+                done, _ = wait(active, return_when=FIRST_COMPLETED)
+                for future in done:
+                    del active[future]
+                    passed = future.result() and passed
+            return passed
+        except BaseException:
+            self.stop()
+            raise
+        finally:
+            pool.shutdown(cancel_futures=True)
+
     def execute(self, scratch: Path, jobs: int) -> bool:
         directories = {}
         with (self.log_dir / "worktrees.log").open("w") as log:
@@ -181,16 +208,7 @@ class Preflight:
                     self.run(["git", "worktree", "add", "--quiet", "--detach",
                               str(directory), self.head], Path.cwd(), log)
                     directories[job] = directory
-                pool = ThreadPoolExecutor(max_workers=jobs)
-                futures = [pool.submit(self.job, job, directory)
-                           for job, directory in directories.items()]
-                try:
-                    return all([future.result() for future in as_completed(futures)])
-                except BaseException:
-                    self.stop()
-                    raise
-                finally:
-                    pool.shutdown(cancel_futures=True)
+                return self.run_jobs(directories, jobs)
             finally:
                 if self.interrupted:
                     # Finish Compose cleanup while each job's checkout still exists.

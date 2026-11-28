@@ -1804,10 +1804,9 @@ class TestEngineLocalArtifactsFallback:
 
     @pytest.mark.asyncio
     async def test_artifact_local_failure_does_not_fall_back_to_network(self, monkeypatch):
-        import bifrost.client as client_module
         from bifrost.artifacts import artifacts
 
-        monkeypatch.setattr(client_module, "SDK_RETRY_BACKOFF_SECONDS", ())
+        monkeypatch.setattr("bifrost.client.SDK_RETRY_BACKOFF_SECONDS", ())
 
         def forbid_network(_client):
             pytest.fail("Artifact request fell back to the network transport")

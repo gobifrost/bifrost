@@ -2,12 +2,13 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-from scripts.pr_preflight import JOBS, job_order, preflight_lock
+from scripts.pr_preflight import JOBS, job_order, next_job, preflight_lock
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,6 +17,22 @@ class PreflightTests(unittest.TestCase):
     def test_job_order_covers_every_portable_lane_once(self):
         self.assertCountEqual(job_order(), JOBS)
         self.assertEqual(job_order()[0], "codeql-python")
+
+    def test_busy_test_stacks_leave_a_slot_for_non_stack_work(self):
+        active = ["e2e-1", "e2e-2", "e2e-3"]
+        pending = ["unit", "lint", "browser"]
+        self.assertEqual(next_job(pending, active), "lint")
+        self.assertEqual(next_job(pending, active[:2]), "unit")
+        self.assertIsNone(next_job(["unit", "browser"], active))
+
+    def test_portable_toolchain_versions_match_hosted_lint(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        lint_job = workflow.split("\n  lint:", 1)[1].split("\n  test-client-unit:", 1)[0]
+        dockerfile = (ROOT / "scripts/preflight.Dockerfile").read_text()
+        for language in ("python", "node"):
+            version = re.search(rf'{language}-version: "(\d+\.\d+\.\d+)"', lint_job)
+            self.assertIsNotNone(version)
+            self.assertIn(f"FROM {language}:{version.group(1)}-bookworm", dockerfile)
 
     def test_local_lock_excludes_another_preflight(self):
         with tempfile.TemporaryDirectory() as directory:
