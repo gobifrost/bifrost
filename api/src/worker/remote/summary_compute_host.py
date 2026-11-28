@@ -32,8 +32,9 @@ class RemoteSummaryRuntime(ComputeStageHost):
         authorize_send: Callable[[], AbstractAsyncContextManager[None]],
         memory_request_bytes: int,
     ) -> None:
-        super().__init__(bridge, binding, authorize_rpc=authorize_rpc,
+        super().__init__(bridge, binding,
                          authorize_send=authorize_send, memory_request_bytes=memory_request_bytes)
+        self.authorize_rpc = authorize_rpc
         self.summary_input = summary_input
         self.claim_id = claim_id
         self._complete = complete

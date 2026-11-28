@@ -28,6 +28,7 @@ from src.models.orm.execution_workers import ExecutionWorkerClaim
 from src.services.agent_runtime.compute import AgentRuntimePlan, BuiltAgentRuntime
 from src.services.agent_runtime.empty_output import EmptyOutputCircuitBreaker
 from src.services.authorization.agent_runtime import (
+    AgentCallerSnapshot,
     AgentRunCaller,
     AgentRunClaimLost,
     authorize_agent_run_continuation,
@@ -132,7 +133,7 @@ async def _has_root_claim(db: Any, ref: LeaseRef, run_id: UUID) -> bool:
 @asynccontextmanager
 async def _authorized_run(
     bridge: Any, *, root_run_id: UUID, run_caller: AgentRunCaller,
-) -> AsyncIterator[float]:
+) -> AsyncIterator[tuple[float, AgentCallerSnapshot]]:
     """Bind live run and worker checks to the current caller authority epoch."""
     stale = None
     # Refresh once if a committed permissions change invalidates the snapshot.
@@ -162,7 +163,7 @@ async def _authorized_run(
                 if authorized:
                     if time.monotonic() >= deadline:
                         raise RemoteOwnerLost("Agent compute remote worker owner lease expired")
-                    yield deadline
+                    yield deadline, snapshot
                     return
         stale = snapshot
     raise RemoteOwnerLost("Agent compute runtime authority changed during refresh")
@@ -190,18 +191,20 @@ async def _run_send_authorization(
         async with _owner_send_authorization(bridge):
             yield
         return
-    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller) as deadline:
+    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller) as (deadline, _snapshot):
         async with asyncio.timeout(deadline - time.monotonic()):
             yield
 
 
 async def _authorize_rpc(
     bridge: Any, *, root_run_id: UUID, run_caller: AgentRunCaller,
-) -> None:
+) -> AgentCallerSnapshot:
     """Reauthorize before a model/provider/effect operation, then close DB."""
 
-    async with _authorized_run(bridge, root_run_id=root_run_id, run_caller=run_caller):
-        pass
+    async with _authorized_run(
+        bridge, root_run_id=root_run_id, run_caller=run_caller,
+    ) as (_deadline, snapshot):
+        return snapshot
 
 
 async def _unsupported_capability_load(capability_id: str) -> None:

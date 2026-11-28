@@ -487,3 +487,63 @@ async def test_agent_continuation_rechecks_sharing_and_original_caller_revocatio
             await authorize_agent_run_continuation(world.session, refreshed)
         assert isinstance(denied.value.__cause__, PermissionDenied)
         assert denied.value.__cause__.permission == "agents.execute"
+
+
+@pytest.mark.asyncio
+async def test_physical_tool_reuses_only_current_facts_for_its_own_running_subject(async_engine):
+    from sqlalchemy import delete
+
+    from src.models.orm.agents import AgentRole
+    from src.models.orm.users import RolePermission
+    from src.services.authorization import agent_runtime
+    from src.services.authorization.authz import read_epoch
+    from tests.unit.authorization.committed_runs import committed_world
+
+    async with committed_world(async_engine) as world:
+        home, target = [await world.organization() for _ in range(2)]
+        original = await world.person(home)
+        actor = await world.person(target)
+        await world.platform_admin(actor)
+        role = await world.role("agents.readbasic", "agents.execute")
+        await world.assign(original, role.id, ("organization", target.id))
+        agent = await world.agent(target)
+        world.session.add(AgentRole(agent_id=agent.id, role_id=role.id, assigned_by="authority-test"))
+        run = await world.agent_run(run_user=original, actor=actor, organization=target, agent=agent)
+        other = await world.agent_run(run_user=actor, actor=actor, organization=target, agent=agent)
+        await world.session.commit()
+
+        snapshot = await agent_runtime.AgentRunCaller(run.id).snapshot()
+        other_caller = (await agent_runtime.AgentRunCaller(other.id).snapshot()).caller
+
+        with (
+            agent_runtime.agent_tool_caller_snapshot(snapshot),
+            patch.object(agent_runtime, "refresh_caller", wraps=agent_runtime.refresh_caller) as refresh,
+        ):
+            reused, _ = await agent_runtime.authorize_agent_execution(
+                world.session, snapshot.caller, agent.id,
+            )
+            assert reused is snapshot.caller
+            refresh.assert_not_awaited()
+
+            other_refreshed, _ = await agent_runtime.authorize_agent_execution(
+                world.session, other_caller, agent.id,
+            )
+            assert other_refreshed.principal.user_id == actor.id
+            refresh.assert_awaited_once_with(world.session, other_caller)
+
+            await world.session.execute(delete(RolePermission).where(
+                RolePermission.role_id == role.id,
+                RolePermission.permission == "agents.execute",
+            ))
+            await world.session.commit()
+            assert await read_epoch(world.session) != snapshot.epoch
+            with pytest.raises(agent_runtime.AgentRuntimeAuthorizationError) as denied:
+                await agent_runtime.authorize_agent_execution(world.session, snapshot.caller, agent.id)
+            assert isinstance(denied.value.__cause__, PermissionDenied)
+            assert refresh.await_count == 2
+
+            run.status = "cancelling"
+            await world.session.commit()
+            with pytest.raises(agent_runtime.AgentRuntimeAuthorizationError, match="no longer running"):
+                await agent_runtime.authorize_agent_execution(world.session, snapshot.caller, agent.id)
+            assert refresh.await_count == 2

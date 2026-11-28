@@ -7,7 +7,7 @@ import hashlib
 import json
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict, dataclass
 from typing import Any, cast
@@ -98,7 +98,6 @@ class ComputeStageHost(ABC):
 
     def __init__(
         self, bridge: Any, binding: AgentComputeBinding | Mapping[str, Any], *,
-        authorize_rpc: Callable[[], Awaitable[None]],
         authorize_send: Callable[[], AbstractAsyncContextManager[None]],
         memory_request_bytes: int,
     ) -> None:
@@ -107,7 +106,7 @@ class ComputeStageHost(ABC):
         self.bridge = bridge
         self.binding = AgentComputeBinding.from_value(binding)
         self._api_context = contextvars.copy_context()
-        self.authorize_rpc, self.authorize_send = authorize_rpc, authorize_send
+        self.authorize_send = authorize_send
         self.memory_request_bytes = memory_request_bytes
         self._receipts: OrderedDict[str, _Receipt] = OrderedDict()
         self._inflight: dict[str, asyncio.Task[None]] = {}

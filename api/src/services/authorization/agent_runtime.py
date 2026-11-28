@@ -1,14 +1,16 @@
 """Current-authority admission for running an Agent.
 
-An Agent is both a resource and an executable capability.  Every entry point
-therefore reloads the caller and the active Agent before spending model credit
-or dispatching a native tool.  The original user in ``Caller.ctx`` decides
+An Agent is both a resource and an executable capability.  Each entry point validates the current caller and active Agent before
+spending model credit or dispatching a native tool.  The original user in ``Caller.ctx`` decides
 reach and permissions; the principal remains the effect actor.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -60,22 +62,40 @@ async def authorize_agent_execution(
     selected_organization_id: RequestedScope = UNSET,
 ) -> tuple[Caller, Agent]:
     """Refresh and authorize an active Agent at its actual resource boundary."""
+    statement = _active_agent_statement(agent_id).options(
+        selectinload(Agent.roles),
+        selectinload(Agent.tools),
+        selectinload(Agent.delegated_agents),
+        selectinload(Agent.mcp_connections),
+    )
+    snapshot = _matching_agent_tool_snapshot(caller)
+    if snapshot is not None:
+        # Check after crossing into the callback. Cancellation or a grant
+        # change may have committed since the worker guard released its lock.
+        row = (
+            await db.execute(statement.add_columns(
+                select(AgentRun.status).where(AgentRun.id == snapshot.run_id).scalar_subquery(),
+                authority_epoch_statement().scalar_subquery(),
+            ))
+        ).one_or_none()
+        if row is None:
+            raise AgentRuntimeAuthorizationError("Agent is no longer available")
+        agent, status, epoch = row
+        if status != "running":
+            raise AgentRuntimeAuthorizationError("Agent compute run is no longer running")
+        if epoch is None:
+            raise AuthorityStateMissing("The global authority epoch row is missing.")
+        if epoch == snapshot.epoch:
+            return snapshot.caller, await _authorize_current_agent(
+                db, snapshot.caller, agent, selected_organization_id=selected_organization_id,
+            )
+
     refreshed = await refresh_caller(db, caller)
     if refreshed.ctx is None:
         raise AgentRuntimeAuthorizationError("Agent caller is unavailable")
-    agent = (
-        await db.execute(
-            _active_agent_statement(agent_id)
-            .options(
-                selectinload(Agent.roles),
-                selectinload(Agent.tools),
-                selectinload(Agent.delegated_agents),
-                selectinload(Agent.mcp_connections),
-            )
-        )
-    ).scalar_one_or_none()
+    agent = (await db.execute(statement)).scalar_one_or_none()
     return refreshed, await _authorize_current_agent(
-        db, refreshed, agent, selected_organization_id=selected_organization_id
+        db, refreshed, agent, selected_organization_id=selected_organization_id,
     )
 
 
@@ -164,6 +184,35 @@ class AgentCallerSnapshot:
     run_id: UUID
     epoch: int
     caller: Caller
+
+
+_tool_caller_snapshot: ContextVar[AgentCallerSnapshot | None] = ContextVar(
+    "agent_tool_caller_snapshot", default=None,
+)
+
+
+@contextmanager
+def agent_tool_caller_snapshot(snapshot: AgentCallerSnapshot | None) -> Iterator[None]:
+    """Reuse API-verified caller facts within a single physical tool callback."""
+    token = _tool_caller_snapshot.set(snapshot)
+    try:
+        yield
+    finally:
+        _tool_caller_snapshot.reset(token)
+
+
+def _matching_agent_tool_snapshot(caller: Caller) -> AgentCallerSnapshot | None:
+    snapshot = _tool_caller_snapshot.get()
+    runtime = caller.principal.runtime_authority
+    if (
+        snapshot is not None
+        and not caller.principal.embed
+        and runtime is not None
+        and runtime.kind == "agent_run"
+        and runtime.credential_id == snapshot.run_id
+    ):
+        return snapshot
+    return None
 
 
 class AgentRunCaller:
