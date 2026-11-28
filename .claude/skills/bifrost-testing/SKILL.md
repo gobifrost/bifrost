@@ -70,7 +70,7 @@ The legacy `./test.sh ci` command shares one stack across its suites. Preflight 
 - Full product browser suite → `./test.sh client nightly`
 - Documentation screenshot capture → `./test.sh client docs`
 - All available suites (manual broad run) → `./test.sh all` (backend) + `./test.sh client unit` + `./test.sh client e2e`
-- Committed candidate before PR → `./test.sh pr-preflight` (alias `./test.sh pre-pr`)
+- Portable CI and security check of a committed PR candidate → `./test.sh pr-preflight` (alias `./test.sh pre-pr`)
 
 Stateful commands begin from their own clean stack. Run the relevant command again after changing migrations; it rebuilds the template database as part of startup.
 
@@ -89,9 +89,9 @@ Verify the authoring rules above are satisfied for any new code.
 
 ### 4. Before opening or queueing a PR: clean candidate + merge queue
 
-Commit the candidate in a clean worktree containing current `origin/main`. Once focused checks pass, run `./test.sh pr-preflight` before opening or marking ready a PR that uses the full CI workflow. Use the printed log directory to diagnose any failed job. Rerun preflight when behavior, dependencies, or CI checks change.
+Commit the candidate in a clean worktree containing current `origin/main`. Focused checks must be green for the changed surface. To catch portable CI and security failures before opening or marking ready a PR, run `./test.sh pr-preflight` on that candidate. Use the printed log directory to diagnose failures. A green preflight applies to the tested behavior, dependency versions, and check configuration.
 
-Preflight runs the shared CI commands for lint and types, backend and client unit tests, three E2E shards, Azurite, and the production image smoke checks. It also scans the candidate for changed npm and PyPI advisories and uses the pinned GitHub CodeQL configuration for Python, JavaScript/TypeScript, and Actions. The local CodeQL gate reports findings on changed lines. GitHub adds PR diff processing, native Windows coverage, merge-group construction, signing, and registry publication.
+Preflight runs the shared CI commands for lint and types, backend and client unit tests, three E2E shards, Azurite, and the production image smoke checks. It also scans the candidate for changed npm and PyPI advisories and uses the pinned GitHub CodeQL configuration for Python, JavaScript/TypeScript, and Actions. The local CodeQL gate reports findings on changed lines. GitHub adds PR diff processing, native Windows coverage, secret-scanning push protection, merge-group construction, signing, and registry publication. Update the version and checksum in `.github/codeql/bundle.sh` together when upgrading CodeQL.
 
 Preflight needs x86-64 Linux, Docker, Python 3, Git, curl, and zstd. The first run downloads tools and builds images. Later runs reuse Docker, package, and CodeQL bundle caches. Use `--jobs 2` on a shared or smaller host. Preflight prints the final commit, per-job wall times and diagnostic paths.
 
