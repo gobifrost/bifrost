@@ -567,7 +567,7 @@ async def test_confirmed_start_uses_its_status_and_uncertain_start_reads_back(lo
 
     assert host._started
     assert bridge.calls.count("agent_compute_start") == 1
-    assert bridge.calls.count("agent_compute_status") == (2 if lost_reply else 1)
+    assert bridge.calls == ["agent_compute_start"] + (["agent_compute_status"] if lost_reply else [])
 
 
 @pytest.mark.asyncio
@@ -586,7 +586,7 @@ async def test_invalid_confirmed_start_reply_fails_without_status_fallback():
     with pytest.raises(RemoteAgentRuntimeError, match="binding changed"):
         await host._start("go", [])
     assert not host._started
-    assert bridge.calls == ["agent_compute_status", "agent_compute_start"]
+    assert bridge.calls == ["agent_compute_start"]
 
 
 @pytest.mark.asyncio

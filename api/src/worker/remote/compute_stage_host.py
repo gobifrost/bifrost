@@ -158,8 +158,10 @@ class ComputeStageHost(ABC):
             raise RemoteAgentRuntimeError("Agent compute initialization fields are invalid")
         self._input_sha256 = hashlib.sha256(_json_bytes(immutable, label="initialization")).hexdigest()
         init = {**self.binding.to_dict(), **immutable, "input_sha256": self._input_sha256}
-        status = await self._status()
-        while status["state"] == "unknown":
+        # Start returns the status of the immutable binding, including any
+        # retained attempt. Read it separately only if the outcome is unknown.
+        await self._ready()
+        while True:
             try:
                 self._start_attempted = True
                 status = await self._send("agent_compute_start", {**init, "memory_request_bytes": self.memory_request_bytes})
@@ -168,6 +170,8 @@ class ComputeStageHost(ABC):
                 # Read back an uncertain start. A confirmed, bound start reply
                 # already carries the retained status; it needs no second RPC.
                 status = await self._status()
+            if status["state"] != "unknown":
+                break
         if status["state"] not in {"starting", "running", "terminal"}:
             raise RemoteAgentRuntimeError("Agent compute stage has an invalid state")
         self._started = True
