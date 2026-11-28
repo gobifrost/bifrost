@@ -1,0 +1,12 @@
+{
+  "key": "pr:1510",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal CI, test harness, and contributor workflow maintenance.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1510"
+    ]
+  }
+}

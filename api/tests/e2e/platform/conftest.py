@@ -154,7 +154,16 @@ def deploy_solution(e2e_client, solution_id, headers, body):
 
 
 @pytest.fixture
-def cli_client(e2e_api_url, platform_admin, monkeypatch):
+async def cli_tokens(platform_admin):
+    """Issue a durable CLI session independent of the REST fixture."""
+    from shared.human_sessions import issue_human_session
+
+    assert platform_admin.user_id is not None
+    return await issue_human_session(platform_admin.user_id)
+
+
+@pytest.fixture
+def cli_client(e2e_api_url, cli_tokens, monkeypatch):
     """Bind the CLI to an independent, real human credential family.
 
     CLI commands use the production client refresh path, which resolves a
@@ -165,28 +174,12 @@ def cli_client(e2e_api_url, platform_admin, monkeypatch):
     """
     from bifrost import client as bifrost_client_module
     from bifrost.client import BifrostClient
-    from tests.e2e.fixtures.setup import _login_user
-    from tests.e2e.fixtures.users import E2EUser
-
-    cli_user = E2EUser(
-        email=platform_admin.email,
-        password=platform_admin.password,
-        name=platform_admin.name,
-        user_id=platform_admin.user_id,
-        totp_secret=platform_admin.totp_secret,
-        organization_id=platform_admin.organization_id,
-        is_superuser=platform_admin.is_superuser,
-    )
-    _login_user(cli_user)
-    assert cli_user.access_token is not None
-    assert cli_user.refresh_token is not None
-
     monkeypatch.setenv("BIFROST_API_URL", e2e_api_url)
-    monkeypatch.setenv("BIFROST_ACCESS_TOKEN", cli_user.access_token)
-    monkeypatch.setenv("BIFROST_REFRESH_TOKEN", cli_user.refresh_token)
+    monkeypatch.setenv("BIFROST_ACCESS_TOKEN", cli_tokens.access_token)
+    monkeypatch.setenv("BIFROST_REFRESH_TOKEN", cli_tokens.refresh_token)
     bifrost_client_module._reset_refresh_coordinators_for_tests()
 
-    client = BifrostClient(e2e_api_url, cli_user.access_token)
+    client = BifrostClient(e2e_api_url, cli_tokens.access_token)
     previous = getattr(bifrost_client_module._thread_local, "bifrost_client", None)
     bifrost_client_module._thread_local.bifrost_client = client
     try:

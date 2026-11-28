@@ -113,10 +113,11 @@ def _create_topic_source(e2e_client, headers, topic: str, workflow_id: str) -> d
 
 
 def _delete_source(e2e_client, headers, source: dict) -> None:
-    e2e_client.delete(f"/api/events/sources/{source['id']}", headers=headers)
+    response = e2e_client.delete(f"/api/events/sources/{source['id']}", headers=headers)
+    assert response.status_code == 204, response.text
 
 
-def _wait_for_successful_delivery(e2e_client, headers, source: dict, predicate):
+def _wait_for_delivery(e2e_client, headers, source: dict, predicate, *, status="success"):
     def find_delivery():
         events_resp = e2e_client.get(
             f"/api/events/sources/{source['id']}/events",
@@ -134,43 +135,13 @@ def _wait_for_successful_delivery(e2e_client, headers, source: dict, predicate):
             )
             if deliveries_resp.status_code != 200:
                 return None
-            deliveries = deliveries_resp.json()["items"]
-            successful = [d for d in deliveries if d["status"] == "success"]
-            if successful:
-                return {"event": event, "delivery": successful[0]}
+            for delivery in deliveries_resp.json()["items"]:
+                if delivery["status"] == status:
+                    return {"event": event, "delivery": delivery}
         return None
 
     result = poll_until(find_delivery, max_wait=20.0, interval=0.5)
-    assert result is not None, f"No successful delivery for {source['event_type']}"
-    return result
-
-
-def _wait_for_failed_delivery(e2e_client, headers, source: dict, predicate):
-    def find_delivery():
-        events_resp = e2e_client.get(
-            f"/api/events/sources/{source['id']}/events",
-            headers=headers,
-        )
-        if events_resp.status_code != 200:
-            return None
-
-        for event in events_resp.json()["items"]:
-            if not predicate(event):
-                continue
-            deliveries_resp = e2e_client.get(
-                f"/api/events/{event['id']}/deliveries",
-                headers=headers,
-            )
-            if deliveries_resp.status_code != 200:
-                return None
-            deliveries = deliveries_resp.json()["items"]
-            failed = [d for d in deliveries if d["status"] == "failed"]
-            if failed:
-                return {"event": event, "delivery": failed[0]}
-        return None
-
-    result = poll_until(find_delivery, max_wait=20.0, interval=0.5)
-    assert result is not None, f"No failed delivery for {source['event_type']}"
+    assert result is not None, f"No {status} delivery for {source['event_type']}"
     return result
 
 
@@ -206,11 +177,22 @@ class TestBuiltInWorkflowEvents:
             assert execution["status"] == "Success"
             execution_id = execution["execution_id"]
 
-            delivered = _wait_for_successful_delivery(
+            delivered = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 completed_source,
                 lambda event: event["data"]["execution"]["id"] == execution_id,
+            )
+            # The subscriber commits its result before emitting its own completion.
+            # Wait for the self-delivery guard to finish writing before deleting the source.
+            subscriber_execution_id = delivered["delivery"]["execution_id"]
+            assert subscriber_execution_id
+            _wait_for_delivery(
+                e2e_client,
+                platform_admin.headers,
+                completed_source,
+                lambda event: event["data"]["execution"]["id"] == subscriber_execution_id,
+                status="skipped",
             )
             body = delivered["event"]["data"]
             assert body["workflow"]["id"] == successful_workflow["id"]
@@ -248,13 +230,13 @@ class TestBuiltInWorkflowEvents:
             assert execution["status"] == "Failed"
             execution_id = execution["execution_id"]
 
-            failed = _wait_for_successful_delivery(
+            failed = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 failed_source,
                 lambda event: event["data"]["execution"]["id"] == execution_id,
             )
-            exhausted = _wait_for_successful_delivery(
+            exhausted = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 exhausted_source,
@@ -294,14 +276,15 @@ class TestBuiltInWorkflowEvents:
             assert emit_resp.status_code == 200, emit_resp.text
             emitted_id = emit_resp.json()["event_id"]
 
-            _wait_for_failed_delivery(
+            _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 trigger_source,
                 lambda event: event["id"] == emitted_id,
+                status="failed",
             )
 
-            result = _wait_for_successful_delivery(
+            result = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 delivery_source,
@@ -414,7 +397,7 @@ class TestBuiltInIntegrationEvents:
             )
             await db_session.commit()
 
-            connected = _wait_for_successful_delivery(
+            connected = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 connected_source,
@@ -450,13 +433,13 @@ class TestBuiltInIntegrationEvents:
             assert exc_info.value.status_code == 502
             await db_session.commit()
 
-            _wait_for_successful_delivery(
+            _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 failed_source,
                 lambda event: event["data"]["connection"]["id"] == str(mapping.id),
             )
-            _wait_for_successful_delivery(
+            _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 reauth_source,
@@ -488,7 +471,7 @@ class TestBuiltInIntegrationEvents:
             )
             await db_session.commit()
 
-            recovered = _wait_for_successful_delivery(
+            recovered = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 recovered_source,
@@ -502,7 +485,7 @@ class TestBuiltInIntegrationEvents:
             )
             assert disconnect_resp.status_code == 204, disconnect_resp.text
 
-            disconnected = _wait_for_successful_delivery(
+            disconnected = _wait_for_delivery(
                 e2e_client,
                 platform_admin.headers,
                 disconnected_source,
