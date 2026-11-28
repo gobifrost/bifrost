@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 import fcntl
 from hashlib import sha256
 import json
@@ -22,6 +22,10 @@ from scripts.e2e_shard import collect_test_files, file_weights, split, TIMINGS
 JOBS = ("e2e-1", "e2e-2", "e2e-3", "unit", "codeql-python", "lint",
         "browser", "client-unit", "codeql-javascript-typescript", "azure", "codeql-actions")
 CI = "scripts/ci-check.sh"
+
+
+def uses_stack(job: str) -> bool:
+    return job.startswith("e2e-") or job in {"unit", "azure", "browser"}
 
 
 def git(*args: str) -> str:
@@ -63,7 +67,8 @@ class Preflight:
             key: value for key, value in os.environ.items()
             if not key.startswith(("BIFROST_", "COMPOSE_", "VITEST_"))
         }
-        self.environment.update(BIFROST_TEST_IMAGE_TAG=self.tag, BIFROST_SKIP_BUILD="1")
+        self.environment.update(BIFROST_TEST_IMAGE_TAG=self.tag, BIFROST_SKIP_BUILD="1",
+                                BIFROST_CI_FIXTURES="1")
         self.stacks = Semaphore(3)
         self.active: set[subprocess.Popen] = set()
         self.lock = Lock()
@@ -82,7 +87,8 @@ class Preflight:
             if status := process.wait():
                 raise subprocess.CalledProcessError(status, command)
         except KeyboardInterrupt:
-            os.killpg(process.pid, signal.SIGTERM)
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
             process.wait()
             raise
         finally:
@@ -93,10 +99,8 @@ class Preflight:
         self.interrupted = True
         with self.lock:
             for process in self.active:
-                try:
+                with suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
 
     def tooling(self, directory: Path, command: list[str], log):
         self.run(["docker", "run", "--rm",
@@ -141,7 +145,7 @@ class Preflight:
         started = time.monotonic()
         path = self.log_dir / f"{job}.log"
         print(f"Starting {job} ({path})", flush=True)
-        stack = self.stacks if job.startswith("e2e-") or job in {"unit", "azure", "browser"} else nullcontext()
+        stack = self.stacks if uses_stack(job) else nullcontext()
         try:
             with stack, path.open("w") as log:
                 if job.startswith("e2e-"):
@@ -182,11 +186,21 @@ class Preflight:
                            for job, directory in directories.items()]
                 try:
                     return all([future.result() for future in as_completed(futures)])
+                except BaseException:
+                    self.stop()
+                    raise
                 finally:
-                    if any(not future.done() for future in futures):
-                        self.stop()
                     pool.shutdown(cancel_futures=True)
             finally:
+                if self.interrupted:
+                    # Finish Compose cleanup while each job's checkout still exists.
+                    for job, directory in directories.items():
+                        if uses_stack(job):
+                            status = subprocess.run(["./test.sh", "stack", "down"], cwd=directory,
+                                                    env=self.environment, stdout=log,
+                                                    stderr=subprocess.STDOUT).returncode
+                            if status:
+                                print(f"{job} stack cleanup exited {status}. See {log.name}.", flush=True)
                 browser_results = scratch / "browser/client/playwright-results"
                 if browser_results.is_dir():
                     shutil.copytree(browser_results, self.log_dir / "playwright-results")

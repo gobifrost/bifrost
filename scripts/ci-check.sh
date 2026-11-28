@@ -29,13 +29,15 @@ case "${1:-}" in
         (cd client && npm ci && npm test)
         ;;
     unit)
-        BIFROST_CI_FIXTURES=1 ./test.sh unit
+        export BIFROST_CI_FIXTURES=1
+        exec ./test.sh unit
         ;;
     e2e-shard)
         files=$(python3 scripts/e2e_shard.py --shard-id "${2:?shard number required}" --total "${3:?shard count required}")
         test -n "$files"
         mapfile -t shard_files <<< "$files"
-        BIFROST_CI_FIXTURES=1 ./test.sh "${shard_files[@]}" -v --durations=50
+        export BIFROST_CI_FIXTURES=1
+        exec ./test.sh "${shard_files[@]}" -v --durations=50
         ;;
     azure)
         export BIFROST_CI_FIXTURES=1
@@ -46,10 +48,11 @@ case "${1:-}" in
         export BIFROST_AZURE_BLOB_AUTH=account_key
         # Public Azurite fixture key. This account exists only in the test stack.
         export BIFROST_AZURE_BLOB_ACCOUNT_KEY=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
-        ./test.sh tests/e2e/platform/test_object_storage.py -v --durations=0
+        exec ./test.sh tests/e2e/platform/test_object_storage.py -v --durations=0
         ;;
     browser)
-        BIFROST_CI_FIXTURES=1 BIFROST_TEST_USE_CLIENT_IMAGE=1 ./test.sh client smoke
+        export BIFROST_CI_FIXTURES=1 BIFROST_TEST_USE_CLIENT_IMAGE=1
+        exec ./test.sh client smoke
         ;;
     api-candidate)
         docker run --rm --env "EXPECTED_VERSION=${3:?candidate version required}" \
