@@ -241,7 +241,7 @@ class ApiAgentRuntimeBuilder:
         self.memory_request_bytes = memory_request_bytes
         self.runtimes = set()
         self.active_run_ids = set()
-        self.run_callers = {}
+        self.run_callers = {self.root_run_id: AgentRunCaller(self.root_run_id)}
 
     def __call__(self, plan: AgentRuntimePlan, **callbacks: Any) -> BuiltAgentRuntime:
         """Create exactly one immutable physical stage for this runtime plan."""
@@ -402,7 +402,7 @@ class ApiComputeAgentConsumer(RemoteAgentConsumer):
             from src.services.agent_runtime.compute_execution import agent_compute_execution
 
             try:
-                with agent_compute_execution(builder):
+                with agent_compute_execution(builder, root_caller=builder.run_callers[run_id]):
                     await self._canonical.process_message(body)
             finally:
                 await builder.release_all()

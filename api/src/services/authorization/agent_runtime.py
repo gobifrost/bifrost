@@ -62,6 +62,7 @@ async def authorize_agent_execution(
     *,
     selected_organization_id: RequestedScope = UNSET,
     load_catalog: bool = True,
+    admitted_caller: AgentCallerSnapshot | None = None,
 ) -> tuple[Caller, Agent]:
     """Refresh and authorize an active Agent at its actual resource boundary."""
     statement = _active_agent_statement(agent_id).options(
@@ -70,13 +71,16 @@ async def authorize_agent_execution(
     )
     if load_catalog:
         statement = statement.options(selectinload(Agent.roles), selectinload(Agent.tools))
-    snapshot = _matching_agent_tool_snapshot(caller)
+    snapshot = _matching_agent_snapshot(caller, admitted_caller)
     if snapshot is not None:
-        # Check after crossing into the callback. Cancellation or a grant
-        # change may have committed since the worker guard released its lock.
+        # A check at admission or a worker guard does not cover a later
+        # cancellation or grant change.
+        live_run = select(AgentRun.status).where(AgentRun.id == snapshot.run_id)
+        if admitted_caller is not None:
+            live_run = live_run.where(AgentRun.agent_id == agent_id)
         row = (
             await db.execute(statement.add_columns(
-                select(AgentRun.status).where(AgentRun.id == snapshot.run_id).scalar_subquery(),
+                live_run.scalar_subquery(),
                 authority_epoch_statement().scalar_subquery(),
             ))
         ).one_or_none()
@@ -203,8 +207,12 @@ def agent_tool_caller_snapshot(snapshot: AgentCallerSnapshot | None) -> Iterator
         _tool_caller_snapshot.reset(token)
 
 
-def _matching_agent_tool_snapshot(caller: Caller) -> AgentCallerSnapshot | None:
-    snapshot = _tool_caller_snapshot.get()
+def _matching_agent_snapshot(
+    caller: Caller, admitted_caller: AgentCallerSnapshot | None,
+) -> AgentCallerSnapshot | None:
+    snapshot = admitted_caller if admitted_caller is not None else _tool_caller_snapshot.get()
+    if admitted_caller is not None and admitted_caller.caller is not caller:
+        raise AgentRuntimeAuthorizationError("Agent compute caller does not match its admission")
     runtime = caller.principal.runtime_authority
     if (
         snapshot is not None
@@ -214,6 +222,8 @@ def _matching_agent_tool_snapshot(caller: Caller) -> AgentCallerSnapshot | None:
         and runtime.credential_id == snapshot.run_id
     ):
         return snapshot
+    if admitted_caller is not None:
+        raise AgentRuntimeAuthorizationError("Agent compute caller does not match its run")
     return None
 
 

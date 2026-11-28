@@ -1189,6 +1189,7 @@ def _recording_executor(runs: list[dict[str, Any]]):
             output_schema=None,
             run_id=None,
             caller,
+            admitted_caller=None,
             _shared_usage=None,
             _shared_budget=None,
             run_user_id,
@@ -1196,6 +1197,7 @@ def _recording_executor(runs: list[dict[str, Any]]):
             acting=None,
             agent_execution_mode=None,
         ):
+            assert admitted_caller is None
             runs.append(
                 {
                     "caller": caller,
@@ -1512,6 +1514,7 @@ def _run_meeting_an_outage(
         output_schema=None,
         run_id=None,
         caller,
+        admitted_caller=None,
         _shared_usage=None,
         _shared_budget=None,
         run_user_id,
@@ -1519,6 +1522,7 @@ def _run_meeting_an_outage(
         acting=None,
         agent_execution_mode=None,
     ):
+        assert admitted_caller is None
         self._buffer_ai_usage(
             agent=agent,
             run_id=run_id,

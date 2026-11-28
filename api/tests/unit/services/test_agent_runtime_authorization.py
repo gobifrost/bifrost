@@ -1,5 +1,6 @@
 """Focused policy tests for Agent and AgentRun authorization."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -490,7 +491,10 @@ async def test_agent_continuation_rechecks_sharing_and_original_caller_revocatio
 
 
 @pytest.mark.asyncio
-async def test_physical_tool_reuses_only_current_facts_for_its_own_running_subject(async_engine):
+@pytest.mark.parametrize("admission", [False, True], ids=["tool", "admission"])
+async def test_physical_agent_reuses_only_current_facts_for_its_own_running_subject(
+    async_engine, admission,
+):
     from sqlalchemy import delete, inspect
 
     from src.models.orm.agents import AgentRole
@@ -514,18 +518,32 @@ async def test_physical_tool_reuses_only_current_facts_for_its_own_running_subje
 
         snapshot = await agent_runtime.AgentRunCaller(run.id).snapshot()
         other_caller = (await agent_runtime.AgentRunCaller(other.id).snapshot()).caller
+        admission_args = {"admitted_caller": snapshot} if admission else {}
+        tool_scope = nullcontext() if admission else agent_runtime.agent_tool_caller_snapshot(snapshot)
 
         with (
-            agent_runtime.agent_tool_caller_snapshot(snapshot),
+            tool_scope,
             patch.object(agent_runtime, "refresh_caller", wraps=agent_runtime.refresh_caller) as refresh,
         ):
             reused, authorized_agent = await agent_runtime.authorize_agent_execution(
-                world.session, snapshot.caller, agent.id, load_catalog=False,
+                world.session, snapshot.caller, agent.id, load_catalog=False, **admission_args,
             )
             assert reused is snapshot.caller
             assert {"tools", "roles"} <= inspect(authorized_agent).unloaded
             assert not {"delegated_agents", "mcp_connections"} & inspect(authorized_agent).unloaded
             refresh.assert_not_awaited()
+
+            if admission:
+                with pytest.raises(agent_runtime.AgentRuntimeAuthorizationError, match="does not match"):
+                    await agent_runtime.authorize_agent_execution(
+                        world.session, other_caller, agent.id, **admission_args,
+                    )
+                another_agent = await world.agent(target)
+                with pytest.raises(agent_runtime.AgentRuntimeAuthorizationError, match="no longer running"):
+                    await agent_runtime.authorize_agent_execution(
+                        world.session, snapshot.caller, another_agent.id, **admission_args,
+                    )
+                refresh.assert_not_awaited()
 
             other_refreshed, _ = await agent_runtime.authorize_agent_execution(
                 world.session, other_caller, agent.id,
@@ -540,12 +558,16 @@ async def test_physical_tool_reuses_only_current_facts_for_its_own_running_subje
             await world.session.commit()
             assert await read_epoch(world.session) != snapshot.epoch
             with pytest.raises(agent_runtime.AgentRuntimeAuthorizationError) as denied:
-                await agent_runtime.authorize_agent_execution(world.session, snapshot.caller, agent.id)
+                await agent_runtime.authorize_agent_execution(
+                    world.session, snapshot.caller, agent.id, **admission_args,
+                )
             assert isinstance(denied.value.__cause__, PermissionDenied)
             assert refresh.await_count == 2
 
             run.status = "cancelling"
             await world.session.commit()
             with pytest.raises(agent_runtime.AgentRuntimeAuthorizationError, match="no longer running"):
-                await agent_runtime.authorize_agent_execution(world.session, snapshot.caller, agent.id)
+                await agent_runtime.authorize_agent_execution(
+                    world.session, snapshot.caller, agent.id, **admission_args,
+                )
             assert refresh.await_count == 2

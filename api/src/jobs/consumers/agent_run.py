@@ -386,16 +386,24 @@ class AgentRunConsumer:
                 agent_run.budget_max_tokens = agent.max_token_budget
                 agent_run.started_at = datetime.now(timezone.utc)
                 await db.commit()
-                runtime_principal = await load_runtime_principal(
-                    db,
-                    {
-                        "credential_kind": "agent_run",
-                        "sub": str(agent_run.id),
-                    },
-                )
-                if runtime_principal is None:
-                    raise ValueError("Agent run runtime authority is unavailable")
-                runtime_caller = await load_caller(db, runtime_principal)
+                from src.services.agent_runtime.compute_execution import agent_compute_root_caller
+
+                compute_caller = agent_compute_root_caller(agent_run.id)
+                admitted_caller = None
+                if compute_caller is not None:
+                    admitted_caller = await compute_caller.snapshot()
+                    runtime_caller = admitted_caller.caller
+                else:
+                    runtime_principal = await load_runtime_principal(
+                        db,
+                        {
+                            "credential_kind": "agent_run",
+                            "sub": str(agent_run.id),
+                        },
+                    )
+                    if runtime_principal is None:
+                        raise ValueError("Agent run runtime authority is unavailable")
+                    runtime_caller = await load_caller(db, runtime_principal)
                 if runtime_caller.ctx is None:
                     raise ValueError("Agent run caller is unavailable")
 
@@ -424,6 +432,7 @@ class AgentRunConsumer:
                     output_schema=context.get("output_schema"),
                     run_id=run_id,
                     caller=runtime_caller,
+                    admitted_caller=admitted_caller,
                     run_user_id=agent_run.run_user_id,
                     run_as=run_as,
                     acting=acting,

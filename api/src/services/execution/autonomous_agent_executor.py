@@ -34,6 +34,7 @@ from src.models.orm.agents import Agent, AgentDelegation
 from src.models.orm.agent_runs import AgentRun, AgentRunStep
 from src.services.authorization.enforce import Caller, load_caller
 from src.services.authorization.agent_runtime import (
+    AgentCallerSnapshot,
     AgentRuntimeAuthorizationError,
     authorize_agent_execution,
 )
@@ -407,6 +408,7 @@ class AutonomousAgentExecutor:
         output_schema: dict | None = None,
         run_id: str | None = None,
         caller: Caller,
+        admitted_caller: AgentCallerSnapshot | None = None,
         _shared_usage: RunUsage | None = None,
         _shared_budget: AgentRunBudget | None = None,
         run_user_id: UUID | None,
@@ -444,8 +446,12 @@ class AutonomousAgentExecutor:
         self._finalized_delegation_outcomes = []
 
         try:
+            if admitted_caller is not None and str(admitted_caller.run_id) != run_id:
+                raise AgentRuntimeAuthorizationError("Agent compute admission does not match the run")
             async with self._session_factory() as db:
-                caller, agent = await authorize_agent_execution(db, caller, agent.id)
+                caller, agent = await authorize_agent_execution(
+                    db, caller, agent.id, admitted_caller=admitted_caller,
+                )
         except AgentRuntimeAuthorizationError as exc:
             return {
                 "output": None,

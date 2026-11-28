@@ -273,8 +273,14 @@ async def test_consumer_runs_canonical_handler_under_builder_and_keeps_legacy_ro
 
     class Canonical:
         async def process_message(self, body):
-            from src.services.agent_runtime.compute_execution import build_agent_runtime
+            from src.services.agent_runtime.compute_execution import (
+                agent_compute_root_caller,
+                build_agent_runtime,
+            )
 
+            assert agent_compute_root_caller(root) is consumer.active[root].builder.run_callers[root]
+            with pytest.raises(ValueError, match="does not match"):
+                agent_compute_root_caller(uuid4())
             model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("done")]))
             observed["runtime"] = build_agent_runtime(
                 _plan(surface="autonomous", runtime_id=UUID(body["run_id"])),
