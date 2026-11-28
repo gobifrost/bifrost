@@ -1,7 +1,9 @@
 {
   "key": "pr:1485",
-  "classification": "omit",
-  "entry_ids": [],
+  "classification": "highlight",
+  "entry_ids": [
+    "e7a2af34-6d33-48a9-bd3e-3e60b1ddf9f5"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
@@ -10,10 +12,10 @@
       "https://github.com/ossf/scorecard/releases/tag/v5.7.0",
       "https://github.com/github/codeql-action/releases/tag/v4.39.4",
       "https://github.com/actions/create-github-app-token/releases/tag/v3.4.0",
-      "Reviewed all three action pins against their upstream release tags. Scorecard carries upstream security fixes for the repository scanner, and the token action retains the existing private-key inputs and repository-scoped permissions. The diff changes repository automation only."
+      "Reviewed all three action pins against their upstream release tags. Scorecard carries upstream security fixes for the repository scanner, and the token action retains the existing private-key inputs and repository-scoped permissions. The diff changes repository automation only.",
+      "Jack approved the exact release-review draft wording and authorized publication after verification in the release conversation on 2026-11-28."
     ]
   },
-  "reason": "Internal GitHub Actions maintenance for code scanning, Scorecard, and Dependabot token issuance. Customers have no upgrade steps.",
   "security_review": {
     "status": "required",
     "review_ref": "https://github.com/gobifrost/bifrost/pull/1485"

@@ -1,14 +1,16 @@
 {
   "key": "pr:1314",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Jack explicitly requested no Product Update for this scoped repair batch.",
+  "classification": "highlight",
+  "entry_ids": [
+    "03c0c21a-93fe-47be-b2db-728aedb93d24"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1314",
       "https://github.com/gobifrost/bifrost/issues/1196",
-      "Native Jack instruction: No product update. PR-only wording approved in strong native request async:call_ccd38f5b30b14d5da5451618fc2637e6, resolved 2026-11-10T17:26:46.890Z. Implementation and protected delivery retain the separately verified narrowed-batch grant."
+      "Native Jack instruction: No product update. PR-only wording approved in strong native request async:call_ccd38f5b30b14d5da5451618fc2637e6, resolved 2026-11-10T17:26:46.890Z. Implementation and protected delivery retain the separately verified narrowed-batch grant.",
+      "Jack approved the exact release-review draft wording and authorized publication after verification in the release conversation on 2026-11-28."
     ]
   },
   "security_review": {

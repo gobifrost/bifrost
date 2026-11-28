@@ -3,12 +3,12 @@
   "classification": "other",
   "entry_ids": [],
   "category": "fix",
-  "summary": "Signed webhooks can reuse a retained event when their configured delivery ID is repeated.",
+  "summary": "Set a delivery ID header on a signed webhook source to reuse the original event and workflow runs on redelivery while the event remains in history.",
   "review": {
-    "status": "draft",
+    "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1285",
-      "Pending maintainer review of this opt-in redelivery correction and its announcement."
+      "Jack approved the exact release-review draft wording and authorized publication after verification in the release conversation on 2026-11-28."
     ]
   }
 }

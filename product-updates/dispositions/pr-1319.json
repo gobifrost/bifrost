@@ -1,15 +1,16 @@
 {
   "key": "pr:1319",
-  "classification": "other",
-  "entry_ids": [],
-  "category": "hardening",
-  "summary": "Workflow recovery verifies stored source, and form startup respects Solution access to shared workflows.",
+  "classification": "highlight",
+  "entry_ids": [
+    "03c0c21a-93fe-47be-b2db-728aedb93d24"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1319",
       "https://github.com/gobifrost/bifrost/issues/1195",
-      "Native Jack Approve This Wording response to the exact recovery/startup PR title, body and release sentence in this owner conversation on November 10, 2026. Code repair and protected merge separately authorized."
+      "Native Jack Approve This Wording response to the exact recovery/startup PR title, body and release sentence in this owner conversation on November 10, 2026. Code repair and protected merge separately authorized.",
+      "Jack approved the exact release-review draft wording and authorized publication after verification in the release conversation on 2026-11-28."
     ]
   },
   "security_review": {

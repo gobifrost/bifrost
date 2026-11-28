@@ -1,15 +1,16 @@
 {
   "key": "pr:1316",
-  "classification": "other",
-  "entry_ids": [],
-  "category": "fix",
-  "summary": "Deleting workflow source now requires workflow deactivation and index cleanup to succeed.",
+  "classification": "highlight",
+  "entry_ids": [
+    "03c0c21a-93fe-47be-b2db-728aedb93d24"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1316",
       "https://github.com/gobifrost/bifrost/issues/1195",
-      "Native Jack response Approve This Wording to the exact PR title/body and release sentence displayed in this conversation on November 10, 2026. Fix and protected merge were separately authorized for the deletion portion only."
+      "Native Jack response Approve This Wording to the exact PR title/body and release sentence displayed in this conversation on November 10, 2026. Fix and protected merge were separately authorized for the deletion portion only.",
+      "Jack approved the exact release-review draft wording and authorized publication after verification in the release conversation on 2026-11-28."
     ]
   },
   "security_review": {
