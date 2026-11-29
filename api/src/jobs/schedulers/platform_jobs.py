@@ -34,6 +34,7 @@ from src.services.platform_jobs import (
     clear_platform_job_executor_attribution,
     set_platform_job_executor_attribution,
 )
+from src.services.worker_pool.placement import allows_platform_claim
 from src.services.worker_pool.sizing import JobSizing
 
 LEASE_DURATION = timedelta(seconds=30)
@@ -237,6 +238,12 @@ async def claim_platform_job(
             raise ValueError("An external isolated platform-job claim needs the executor's free budget")
     elif job_id is not None or expected_attempt is not None:
         raise ValueError("Only an external isolated platform-job claim may select an exact job")
+    placement = (
+        [allows_platform_claim(
+            executor_worker_id, PlatformJob.job_type, PlatformJob.memory_required_bytes,
+        )]
+        if backend == "local" and executor_worker_id is not None else []
+    )
     updated: list[PlatformJob] = []
     async with get_db_context() as db:
         from src.worker.remote.fencing import current_remote_lease_ref, fence_remote_owner
@@ -260,6 +267,7 @@ async def claim_platform_job(
                             PlatformJob.execution_backend == backend,
                             PlatformJob.status == "queued",
                             PlatformJob.available_at <= _now(),
+                            *placement,
                             *([] if job_types is None else [PlatformJob.job_type.in_(job_types)]),
                         )
                         .order_by(PlatformJob.priority.desc(), PlatformJob.created_at.asc())
@@ -282,6 +290,7 @@ async def claim_platform_job(
                         PlatformJob.execution_backend == backend,
                         PlatformJob.status == "queued",
                         PlatformJob.available_at <= _now(),
+                        *placement,
                         *([] if job_types is None else [PlatformJob.job_type.in_(job_types)]),
                         *exact_attempt,
                     )

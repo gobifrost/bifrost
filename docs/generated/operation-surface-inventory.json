@@ -11424,7 +11424,7 @@
     "cli": 180,
     "manifest": 16,
     "mcp": 101,
-    "rest": 764,
+    "rest": 765,
     "sdk": 21
   },
   "schema_version": 1,
@@ -12741,21 +12741,28 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/admin/worker-capacity/cloudflare",
-        "reason": "Cloudflare capacity setup and overflow rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
         "status": "intentionally_unsupported"
       },
       {
         "method": "POST",
         "operation_id": "",
         "path": "/api/admin/worker-capacity/cloudflare",
-        "reason": "Cloudflare capacity setup and overflow rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "status": "intentionally_unsupported"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/admin/worker-capacity/cloudflare/oauth/authorize",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
         "status": "intentionally_unsupported"
       },
       {
         "method": "PUT",
         "operation_id": "",
         "path": "/api/admin/worker-capacity/cloudflare/rules",
-        "reason": "Cloudflare capacity setup and overflow rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
         "status": "intentionally_unsupported"
       },
       {

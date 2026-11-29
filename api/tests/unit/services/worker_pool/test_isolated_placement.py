@@ -17,6 +17,8 @@ from src.services.worker_pool.connection import CapacityConnection
     (True, CloudflareCapacityRules(), EXTERNAL_ISOLATED_BACKEND),
     (True, CloudflareCapacityRules(prefer_kubernetes=True), "kubernetes"),
     (True, CloudflareCapacityRules(app_builds=False), "kubernetes"),
+    (True, CloudflareCapacityRules(app_build_placement="prefer_cloudflare", prefer_kubernetes=True), EXTERNAL_ISOLATED_BACKEND),
+    (True, CloudflareCapacityRules(app_build_placement="require_cloudflare", app_builds=False), EXTERNAL_ISOLATED_BACKEND),
     (False, CloudflareCapacityRules(app_builds=False, prefer_kubernetes=True), EXTERNAL_ISOLATED_BACKEND),
 ])
 async def test_new_isolated_capacity_uses_existing_overflow_preference(
@@ -47,4 +49,7 @@ async def test_isolation_without_cloud_configuration_retains_kubernetes(monkeypa
         ),
     ))
     monkeypatch.setattr("src.services.worker_pool.connection.load_capacity_provider_connection", AsyncMock(return_value=None))
-    assert await decide_execution_backend(SimpleNamespace(), APPLICATION_DEPLOY_DEFINITION) == "kubernetes"
+    result = await decide_execution_backend(
+        SimpleNamespace(scalar=AsyncMock(return_value=None)), APPLICATION_DEPLOY_DEFINITION,
+    )
+    assert result == "kubernetes"

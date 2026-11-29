@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	getCloudflareCapacity: vi.fn(),
+	authorizeCloudflareOAuth: vi.fn(),
 	connectCloudflareCapacity: vi.fn(),
 	updateCloudflareCapacityRules: vi.fn(),
 	onPlatformJobUpdate: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/services/workerCapacity", () => ({
+	authorizeCloudflareOAuth: mocks.authorizeCloudflareOAuth,
 	getCloudflareCapacity: (...args: unknown[]) =>
 		mocks.getCloudflareCapacity(...args),
 	connectCloudflareCapacity: (...args: unknown[]) =>
@@ -113,6 +115,26 @@ describe("CloudflareCapacitySettings", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent(
 			"Cloudflare could not verify the API key.",
 		);
+	});
+
+	it("submits a returned Cloudflare authorization once and removes it from the URL", async () => {
+		const previous = window.location.href;
+		window.history.replaceState(null, "", "/settings/kubernetes-executions?code=fixture-code&state=fixture-state");
+		mocks.connectCloudflareCapacity.mockResolvedValue({
+			job_id: "oauth-job",
+			connection: { ...unconfigured, configured: true, status: "provisioning", oauth_available: true },
+		});
+		try {
+			const view = renderSettings();
+			await waitFor(() => expect(mocks.connectCloudflareCapacity).toHaveBeenCalledOnce());
+			expect(mocks.connectCloudflareCapacity).toHaveBeenCalledWith({
+				oauth_code: "fixture-code", oauth_state: "fixture-state",
+			});
+			expect(window.location.search).toBe("");
+			view.unmount();
+		} finally {
+			window.history.replaceState(null, "", previous);
+		}
 	});
 
 	it("shows an account picker only when Cloudflare requires a selection", async () => {

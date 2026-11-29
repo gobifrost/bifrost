@@ -872,6 +872,7 @@ class PoolWorker:
         pool = self._workflow_consumer._pool
         self._service_claim_loop = ServiceClaimLoop(
             worker_id=pool.worker_id,
+            incarnation_id=self.incarnation_id,
             pool=pool,
             claim_interval_seconds=self.settings.service_claim_interval_seconds,
             beat_interval_seconds=self.settings.service_heartbeat_interval_seconds,

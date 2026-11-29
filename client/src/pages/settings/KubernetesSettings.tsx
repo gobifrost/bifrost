@@ -45,7 +45,7 @@ const SCALING_FIELDS: { name: ScalingField; label: string; help: string }[] = [
 	{
 		name: "warm_workers",
 		label: "Warm Workers",
-		help: "Normal workers kept running while there is no work, so new runs avoid worker startup delay.",
+		help: "Bifrost-managed workers kept warm within the managed limit. Kubernetes Jobs supply this minimum when configured. Otherwise, the connected cloud provider supplies it.",
 	},
 	{
 		name: "reserved_fast_path_workers",
@@ -55,7 +55,7 @@ const SCALING_FIELDS: { name: ScalingField; label: string; help: string }[] = [
 	{
 		name: "max_workers",
 		label: "Max Workers",
-		help: "The most managed workers that run at once across providers, including the Fast Path reservation. Leave room for Normal work.",
+		help: "The most workers Bifrost can manage across providers, including the Fast Path reservation. Deployment replicas use a separate limit.",
 	},
 	{
 		name: "worker_memory_mib",

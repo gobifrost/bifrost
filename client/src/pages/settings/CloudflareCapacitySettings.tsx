@@ -26,6 +26,7 @@ import { SettingsToggleRow } from "@/components/shared/SettingsToggleRow";
 import { observePlatformJob } from "@/services/platformJobs";
 import { webSocketService, type PlatformJobUpdate } from "@/services/websocket";
 import {
+	authorizeCloudflareOAuth,
 	connectCloudflareCapacity,
 	getCloudflareCapacity,
 	updateCloudflareCapacityRules,
@@ -47,6 +48,10 @@ const DEFAULT_RULES: CloudflareCapacityRules = {
 	app_builds: true,
 	other_jobs: true,
 	prefer_kubernetes: false,
+	workflow_placement: "automatic",
+	agent_placement: "automatic",
+	app_build_placement: "automatic",
+	other_job_placement: "automatic",
 };
 
 function maxWorkersValue(value: string): number | null {
@@ -86,14 +91,21 @@ function isTerminalJob(job: PlatformJobUpdate) {
 
 export function useCloudflareCapacitySettings() {
 	const mounted = useRef(true);
+	const handledOAuthCallback = useRef(false);
 	const [capacity, setCapacity] = useState<CloudflareCapacityStatus | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [apiKey, setApiKey] = useState("");
 	const [maxWorkers, setMaxWorkers] = useState("2");
 	const [accountId, setAccountId] = useState("");
-	const [submitting, setSubmitting] = useState(false);
-	const [submitError, setSubmitError] = useState<string | null>(null);
+	const [submitting, setSubmitting] = useState(() => {
+		const query = new URLSearchParams(window.location.search);
+		return Boolean(query.get("code") && query.get("state") && !query.has("error"));
+	});
+	const [submitError, setSubmitError] = useState<string | null>(() => {
+		const query = new URLSearchParams(window.location.search);
+		return query.has("state") && query.has("error") ? "Cloudflare sign-in was not completed." : null;
+	});
 	const [jobId, setJobId] = useState<string | null>(null);
 	const [progress, setProgress] = useState<string | null>(null);
 	const [rules, setRules] = useState<CloudflareCapacityRules>(DEFAULT_RULES);
@@ -194,17 +206,10 @@ export function useCloudflareCapacitySettings() {
 		(!initialConnection || apiKey.trim().length > 0) &&
 		(!selectedAccountRequired || accountId.length > 0);
 
-	const submit = async (action: "connect" | "replace") => {
-		if (!capacity || !canConnect) return;
-		setSubmitting(true);
-		setSubmitError(null);
-		const request: CloudflareCapacityConnectRequest = {
-			max_workers: workerLimit!,
-		};
-		if (apiKey.trim()) request.api_key = apiKey.trim();
-		if (selectedAccountRequired) request.account_id = accountId;
-		try {
-			const accepted = await connectCloudflareCapacity(request);
+	const startSetup = useCallback((
+		request: CloudflareCapacityConnectRequest, action: "connect" | "replace",
+	) => connectCloudflareCapacity(request).then(
+		(accepted) => {
 			if (!mounted.current) return;
 			setCapacity(accepted.connection);
 			setRules(accepted.connection.rules ?? DEFAULT_RULES);
@@ -216,7 +221,8 @@ export function useCloudflareCapacitySettings() {
 					: "Cloudflare setup started",
 				{ description: "Progress is available in Notifications." },
 			);
-		} catch (error) {
+		},
+		(error: unknown) => {
 			if (mounted.current) {
 				setSubmitError(
 					error instanceof Error
@@ -224,13 +230,53 @@ export function useCloudflareCapacitySettings() {
 						: "Could not start Cloudflare setup.",
 				);
 			}
-		} finally {
-			// Credentials are write-only and never survive an attempted request.
+		},
+	).finally(() => {
+		// Credentials are write-only and never survive an attempted request.
+		if (mounted.current) {
+			setApiKey("");
+			setSubmitting(false);
+		}
+	}), []);
+
+	useEffect(() => {
+		if (handledOAuthCallback.current) return;
+		const url = new URL(window.location.href);
+		const code = url.searchParams.get("code");
+		const state = url.searchParams.get("state");
+		const error = url.searchParams.get("error");
+		if (!state || (!code && !error)) return;
+		handledOAuthCallback.current = true;
+		for (const key of ["code", "state", "error", "error_description"]) url.searchParams.delete(key);
+		window.history.replaceState(window.history.state, "", url);
+		if (!error && code) {
+			void startSetup({ oauth_code: code, oauth_state: state }, "connect");
+		}
+	}, [startSetup]);
+
+	const beginOAuth = async () => {
+		if (workerLimit === null || busy) return;
+		setSubmitting(true);
+		setSubmitError(null);
+		try {
+			const url = await authorizeCloudflareOAuth(workerLimit);
+			window.location.assign(url);
+		} catch (error) {
 			if (mounted.current) {
-				setApiKey("");
+				setSubmitError(error instanceof Error ? error.message : "Could not start Cloudflare sign-in.");
 				setSubmitting(false);
 			}
 		}
+	};
+
+	const submit = async (action: "connect" | "replace") => {
+		if (!capacity || !canConnect) return;
+		const request: CloudflareCapacityConnectRequest = { max_workers: workerLimit! };
+		if (apiKey.trim()) request.api_key = apiKey.trim();
+		if (selectedAccountRequired) request.account_id = accountId;
+		setSubmitting(true);
+		setSubmitError(null);
+		await startSetup(request, action);
 	};
 
 	const saveRules = async () => {
@@ -267,10 +313,10 @@ export function useCloudflareCapacitySettings() {
 					? "Update Workers"
 					: "Connect Cloudflare";
 	const rulesDirty = capacity
-		? Object.keys(DEFAULT_RULES).some(
+		? (Object.keys(DEFAULT_RULES) as (keyof CloudflareCapacityRules)[]).some(
 				(key) =>
-					rules[key as keyof CloudflareCapacityRules] !==
-					(capacity.rules ?? DEFAULT_RULES)[key as keyof CloudflareCapacityRules],
+					(rules[key] ?? DEFAULT_RULES[key]) !==
+					(capacity.rules?.[key] ?? DEFAULT_RULES[key]),
 			)
 		: false;
 	const rulesDisabled = !capacity?.configured || savingRules || submitting;
@@ -279,7 +325,7 @@ export function useCloudflareCapacitySettings() {
 		capacity, loading, loadError, apiKey, setApiKey, maxWorkers, setMaxWorkers,
 		accountId, setAccountId, submitting, submitError, progress, rules, setRules,
 		savingRules, rulesError, loadCapacity, selectedAccountRequired, workerLimit,
-		initialConnection, busy, canConnect, submit, saveRules, presentation,
+		initialConnection, busy, canConnect, submit, beginOAuth, saveRules, presentation,
 		memoryLimit, actionLabel, rulesDirty, rulesDisabled,
 	};
 }
@@ -291,7 +337,7 @@ export function CloudflareCapacitySettings({ state }: { state: CloudflareSetting
 		capacity, loading, loadError, apiKey, setApiKey, maxWorkers, setMaxWorkers,
 		accountId, setAccountId, submitting, submitError, progress, loadCapacity,
 		selectedAccountRequired, workerLimit, initialConnection, busy, canConnect,
-		submit, presentation, memoryLimit, actionLabel,
+		submit, beginOAuth, presentation, memoryLimit, actionLabel,
 	} = state;
 
 	return (
@@ -303,7 +349,7 @@ export function CloudflareCapacitySettings({ state }: { state: CloudflareSetting
 					{presentation && <Badge variant={presentation.variant}>{presentation.label}</Badge>}
 				</div>
 				<CardDescription>
-					Connect Cloudflare Containers and manage the worker limit and API key.
+					Connect Cloudflare Containers and manage the worker limit.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-5">
@@ -389,6 +435,16 @@ export function CloudflareCapacitySettings({ state }: { state: CloudflareSetting
 							</div>
 						)}
 
+						{capacity.oauth_available && (
+							<Button
+								type="button"
+								disabled={busy || workerLimit === null}
+								onClick={() => void beginOAuth()}
+							>
+								Sign In With Cloudflare
+							</Button>
+						)}
+
 						{initialConnection && (
 							<div className="space-y-5 border-t pt-5">
 								<div className="space-y-2">
@@ -463,28 +519,64 @@ export function CloudflareCapacitySettings({ state }: { state: CloudflareSetting
 	);
 }
 
+const PLACEMENT_FIELDS = [
+	{ field: "workflow_placement", label: "Workflows and Services Placement" },
+	{ field: "agent_placement", label: "Agents and Summaries Placement" },
+	{ field: "app_build_placement", label: "Compatible App Builds Placement" },
+	{ field: "other_job_placement", label: "Other Compatible Jobs Placement" },
+] as const;
+
 export function CloudflarePlacementSettings({ state }: { state: CloudflareSettingsState }) {
 	const {
-		rules, setRules, rulesError, rulesDisabled, rulesDirty, savingRules, saveRules,
+		capacity, rules, setRules, rulesError, rulesDisabled, rulesDirty, savingRules, saveRules,
 	} = state;
 
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle>Cloudflare Start Rules</CardTitle>
+				<CardTitle>Cloudflare Placement</CardTitle>
 				<CardDescription>
-					Choose which Normal jobs can start cloud workers when local capacity is unavailable.
-					Fast Path stays local.
+					Set where Normal work runs. Fast Path stays local.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-4">
-				<div className="space-y-2">
+				<div className="grid gap-4 sm:grid-cols-2">
+					{PLACEMENT_FIELDS.map(({ field, label }) => (
+						<div className="space-y-2" key={field}>
+							<Label htmlFor={field}>{label}</Label>
+							<Select
+								value={rules[field] ?? "automatic"}
+								disabled={rulesDisabled || !capacity?.active}
+								onValueChange={(value) => {
+									if (value === "automatic" || value === "prefer_cloudflare" || value === "require_cloudflare") {
+										setRules((previous) => ({ ...previous, [field]: value }));
+									}
+								}}
+							>
+								<SelectTrigger id={field} className="min-h-11 w-full">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="automatic">Automatic</SelectItem>
+									<SelectItem value="prefer_cloudflare">Prefer Cloudflare</SelectItem>
+									<SelectItem value="require_cloudflare">Require Cloudflare</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+					))}
+				</div>
+				<p className="text-sm text-muted-foreground">
+					Prefer Cloudflare uses ready Cloudflare capacity first. Require Cloudflare holds
+					work in the queue until compatible Cloudflare capacity is available.
+				</p>
+				<div className="space-y-2 border-t pt-4">
+					<h3 className="font-medium">Automatic Start Rules</h3>
 					<SettingsToggleRow
 						id="cloudflare-workflow-rules"
 						label="Run Workflows and Services"
 						description="Start supported Normal workflow and service work on Cloudflare when local workers are unavailable."
 						checked={rules.workflows}
-						disabled={rulesDisabled}
+						disabled={rulesDisabled || (rules.workflow_placement ?? "automatic") !== "automatic"}
 						onChange={(workflows) => setRules((current) => ({ ...current, workflows }))}
 					/>
 					<SettingsToggleRow
@@ -492,7 +584,7 @@ export function CloudflarePlacementSettings({ state }: { state: CloudflareSettin
 						label="Run Agents and Summaries"
 						description="Start supported Normal agents and summaries on Cloudflare when local workers are unavailable."
 						checked={rules.agents}
-						disabled={rulesDisabled}
+						disabled={rulesDisabled || (rules.agent_placement ?? "automatic") !== "automatic"}
 						onChange={(agents) => setRules((current) => ({ ...current, agents }))}
 					/>
 					<SettingsToggleRow
@@ -500,7 +592,7 @@ export function CloudflarePlacementSettings({ state }: { state: CloudflareSettin
 						label="Run App Builds"
 						description="Start compatible App deployments and SDK updates on Cloudflare, including isolated builds that fit the worker profile."
 						checked={rules.app_builds}
-						disabled={rulesDisabled}
+						disabled={rulesDisabled || (rules.app_build_placement ?? "automatic") !== "automatic"}
 						onChange={(app_builds) => setRules((current) => ({ ...current, app_builds }))}
 					/>
 					<SettingsToggleRow
@@ -508,7 +600,7 @@ export function CloudflarePlacementSettings({ state }: { state: CloudflareSettin
 						label="Run Other Jobs"
 						description="Start other supported Normal jobs on Cloudflare when local workers are unavailable."
 						checked={rules.other_jobs}
-						disabled={rulesDisabled}
+						disabled={rulesDisabled || (rules.other_job_placement ?? "automatic") !== "automatic"}
 						onChange={(other_jobs) => setRules((current) => ({ ...current, other_jobs }))}
 					/>
 					<SettingsToggleRow
@@ -521,7 +613,7 @@ export function CloudflarePlacementSettings({ state }: { state: CloudflareSettin
 					/>
 				</div>
 				<p className="text-sm text-muted-foreground">
-					With no local worker or Kubernetes capacity, Cloudflare handles all supported Normal work. A running Cloudflare worker can finish any supported Normal work.
+					In Automatic mode, the start rules apply when local capacity is unavailable. With Cloudflare as the only provider, all compatible Normal work can start cloud workers.
 				</p>
 				{rulesError && <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{rulesError}</p>}
 				<Button type="button" variant="outline" className="min-h-11" disabled={rulesDisabled || !rulesDirty} onClick={() => void saveRules()}>

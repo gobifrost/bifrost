@@ -364,8 +364,11 @@ class WorkerCapacityResource(BaseModel):
     out_of_memory: bool = Field(default=False, strict=True)
 
 
+CloudflarePlacement = Literal["automatic", "prefer_cloudflare", "require_cloudflare"]
+
+
 class CloudflareCapacityRules(BaseModel):
-    """Triggers for starting capacity; admitted workers retain their capabilities."""
+    """Start rules and Normal execution placement policies."""
 
     model_config = ConfigDict(extra="forbid")
     workflows: bool = True
@@ -373,6 +376,10 @@ class CloudflareCapacityRules(BaseModel):
     app_builds: bool = True
     other_jobs: bool = True
     prefer_kubernetes: bool = False
+    workflow_placement: CloudflarePlacement = "automatic"
+    agent_placement: CloudflarePlacement = "automatic"
+    app_build_placement: CloudflarePlacement = "automatic"
+    other_job_placement: CloudflarePlacement = "automatic"
 
 
 class CloudflareCapacityAccount(BaseModel):
@@ -384,9 +391,15 @@ class CloudflareCapacityConnectRequest(BaseModel):
     """Write-only credential and setup choices; never returned by the API."""
 
     api_key: SecretStr | None = Field(default=None, min_length=1, max_length=512)
+    oauth_code: SecretStr | None = Field(default=None, min_length=1, max_length=4096)
+    oauth_state: str | None = Field(default=None, min_length=1, max_length=4096, repr=False)
     account_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     bifrost_api_origin: str | None = Field(default=None, max_length=2048)
     max_workers: int | None = Field(default=None, ge=1, le=50)
+
+
+class CloudflareOAuthAuthorization(BaseModel):
+    authorization_url: str
 
 
 class CloudflareCapacityStatus(BaseModel):
@@ -394,6 +407,7 @@ class CloudflareCapacityStatus(BaseModel):
 
     configured: bool = False
     active: bool = False
+    oauth_available: bool = False
     status: Literal["unconfigured", "provisioning", "account_selection_required", "ready", "failed"] = "unconfigured"
     account_id: str | None = None
     accounts: list[CloudflareCapacityAccount] = Field(default_factory=list)

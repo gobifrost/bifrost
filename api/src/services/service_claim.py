@@ -90,6 +90,7 @@ class ServiceClaimLoop:
     # Set on every pool wake-up; None ticks every claim interval regardless.
     wake: asyncio.Event | None = None
     sweep_seconds: float = SERVICE_SWEEP_SECONDS
+    incarnation_id: UUID | None = None
 
     _owned: dict[str, OwnedAttempt] = field(default_factory=dict)
     _running: bool = False
@@ -581,6 +582,7 @@ class ServiceClaimLoop:
                     db,
                     worker_id=self.worker_id,
                     fits_bytes=fits_bytes,
+                    incarnation_id=self.incarnation_id,
                     lease_ttl_seconds=self.lease_ttl_seconds,
                 )
                 if attempt is None:

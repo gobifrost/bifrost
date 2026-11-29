@@ -34,10 +34,13 @@ def test_worker_capacity_access_list_requires_global_platform_permissions() -> N
     )
     get_entry = entry_for_operation("GET /api/admin/worker-capacity/cloudflare")
     post_entry = entry_for_operation("POST /api/admin/worker-capacity/cloudflare")
+    oauth_entry = entry_for_operation("POST /api/admin/worker-capacity/cloudflare/oauth/authorize")
 
     assert (get_entry.permission, post_entry.permission) == ("platform.read", "platform.readwrite")
     assert not decide(context, get_entry, GLOBAL).allowed
     assert not decide(context, post_entry, GLOBAL).allowed
+    assert oauth_entry.permission == "platform.readwrite"
+    assert not decide(context, oauth_entry, GLOBAL).allowed
 
 
 @pytest.mark.asyncio

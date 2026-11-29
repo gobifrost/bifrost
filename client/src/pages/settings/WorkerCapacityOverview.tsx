@@ -15,9 +15,9 @@ import { webSocketService } from "@/services/websocket";
 import { usePools, type WorkerFormCapacity } from "@/services/workers";
 
 const FORMS: Array<{ form: WorkerFormCapacity["form"]; label: string }> = [
-	{ form: "static", label: "Local" },
-	{ form: "job", label: "Kubernetes" },
-	{ form: "external", label: "External" },
+	{ form: "static", label: "Deployment Workers" },
+	{ form: "job", label: "Bifrost-Managed Kubernetes" },
+	{ form: "external", label: "Bifrost-Managed Cloud Workers" },
 ];
 
 function capacityForForm(
@@ -70,7 +70,7 @@ export function WorkerCapacityOverview() {
 					</Button>
 				</div>
 				<CardDescription>
-					Canonical managed-worker capacity from the latest worker query.
+					Deployment workers, including Kubernetes Deployment replicas, have their own replica settings.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-5">
@@ -90,14 +90,14 @@ export function WorkerCapacityOverview() {
 					<>
 						<div className="grid gap-4 sm:grid-cols-2">
 							<div>
-								<p className="text-sm text-muted-foreground">Managed Workers</p>
+								<p className="text-sm text-muted-foreground">Bifrost-Managed Workers</p>
 								<p className="mt-1 text-lg font-semibold tabular-nums">
 									{overview.managed_in_use} / {overview.global_managed_limit}
 								</p>
 							</div>
 							{overview.cloudflare_profile_limit != null && (
 								<div>
-									<p className="text-sm text-muted-foreground">Cloudflare Profile Bound</p>
+									<p className="text-sm text-muted-foreground">Cloudflare Worker Limit</p>
 									<p className="mt-1 text-lg font-semibold tabular-nums">
 										{overview.cloudflare_profile_limit}
 									</p>

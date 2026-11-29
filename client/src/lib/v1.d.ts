@@ -6105,6 +6105,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/worker-capacity/cloudflare/oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorize Cloudflare Oauth */
+        post: operations["authorize_cloudflare_oauth_api_admin_worker_capacity_cloudflare_oauth_authorize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/worker-capacity/cloudflare/rules": {
         parameters: {
             query?: never;
@@ -16479,6 +16496,10 @@ export interface components {
         CloudflareCapacityConnectRequest: {
             /** Api Key */
             api_key?: string | null;
+            /** Oauth Code */
+            oauth_code?: string | null;
+            /** Oauth State */
+            oauth_state?: string | null;
             /** Account Id */
             account_id?: string | null;
             /** Bifrost Api Origin */
@@ -16488,7 +16509,7 @@ export interface components {
         };
         /**
          * CloudflareCapacityRules
-         * @description Triggers for starting capacity; admitted workers retain their capabilities.
+         * @description Start rules and Normal execution placement policies.
          */
         CloudflareCapacityRules: {
             /**
@@ -16516,6 +16537,30 @@ export interface components {
              * @default false
              */
             prefer_kubernetes: boolean;
+            /**
+             * Workflow Placement
+             * @default automatic
+             * @enum {string}
+             */
+            workflow_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            /**
+             * Agent Placement
+             * @default automatic
+             * @enum {string}
+             */
+            agent_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            /**
+             * App Build Placement
+             * @default automatic
+             * @enum {string}
+             */
+            app_build_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            /**
+             * Other Job Placement
+             * @default automatic
+             * @enum {string}
+             */
+            other_job_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
         };
         /**
          * CloudflareCapacityStatus
@@ -16532,6 +16577,11 @@ export interface components {
              * @default false
              */
             active: boolean;
+            /**
+             * Oauth Available
+             * @default false
+             */
+            oauth_available: boolean;
             /**
              * Status
              * @default unconfigured
@@ -16559,6 +16609,11 @@ export interface components {
             /** Error */
             error?: string | null;
             rules?: components["schemas"]["CloudflareCapacityRules"];
+        };
+        /** CloudflareOAuthAuthorization */
+        CloudflareOAuthAuthorization: {
+            /** Authorization Url */
+            authorization_url: string;
         };
         /**
          * CommitHistoryResponse
@@ -44449,6 +44504,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudflareCapacityConnectAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    authorize_cloudflare_oauth_api_admin_worker_capacity_cloudflare_oauth_authorize_post: {
+        parameters: {
+            query?: {
+                max_workers?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareOAuthAuthorization"];
                 };
             };
             /** @description Validation Error */

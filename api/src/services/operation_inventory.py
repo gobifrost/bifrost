@@ -118,11 +118,12 @@ def _rest_disposition(method: str, path: str) -> dict[str, str]:
     if (method, path) in {
         ("GET", "/api/admin/worker-capacity/cloudflare"),
         ("POST", "/api/admin/worker-capacity/cloudflare"),
+        ("POST", "/api/admin/worker-capacity/cloudflare/oauth/authorize"),
         ("PUT", "/api/admin/worker-capacity/cloudflare/rules"),
     }:
         return {
             "status": OperationSurfaceStatus.INTENTIONALLY_UNSUPPORTED.value,
-            "reason": "Cloudflare capacity setup and overflow rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+            "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
         }
     if path.startswith("/api/scim/v2/{identity_provider_id}/"):
         return {

@@ -23,7 +23,7 @@ WORKER_CONTAINER_ENV; this candidate rejects them.
 
 The template does not declare job types. The matching image registers its
 capabilities through authenticated worker hello; the provider reports only
-hardware and build. Settings rules choose which work may trigger overflow.
+hardware and build. Settings control placement for compatible Normal work.
 Workflows, agents, summaries and the current platform-job catalog use shared
 API-owned orchestration and API-only compute stages. Maintenance and control
 handlers that need no physical compute stay in the API; they need no worker.
@@ -60,15 +60,18 @@ workers, and fences enrollment. This Worker never sees job payloads.
 5. **Provider Ready** confirms the provider configuration; submit a supported
    Normal job to verify the first physical worker. Use the capacity overview
    and Diagnostics to distinguish Starting, Ready, Lost, and cleanup pending.
-6. Set the Cloudflare start categories. Ready local capacity is reused first;
-   selected work can start Cloudflare before adding Kubernetes workers unless
-   **Let Kubernetes Scale First** is enabled. With no local or Kubernetes capacity,
-   Cloudflare handles all supported Normal work. Fast Path stays local.
+6. In **Job Placement**, choose **Automatic**, **Prefer Cloudflare**, or
+   **Require Cloudflare** for each supported category. Automatic reuses available
+   capacity, then applies the start rules. Prefer Cloudflare gives a ready cloud
+   worker first choice and allows local capacity when a compatible cloud worker
+   is unavailable. Require Cloudflare keeps queued work on this provider.
+   Fast Path stays local.
 
-Onboarding requests a fixed 4 GiB profile per worker. Its provider maximum and the
-global managed-worker limit both apply; Kubernetes memory settings do not resize
-Cloudflare. Start categories control provisioning, not affinity: an existing
-Cloudflare worker may execute any supported Normal work.
+Onboarding requests a fixed 4 GiB profile per worker. Its provider maximum and
+the global Bifrost-managed worker limit both apply. Kubernetes Deployment
+replicas appear as **Deployment Workers** and do not count toward the managed
+limit. The **Warm Workers** setting targets Kubernetes Jobs when Kubernetes is
+configured, or cloud workers when Cloudflare is the managed provider.
 
 Unpublished builds need a deployment-owned `BIFROST_WORKER_CAPACITY_IMAGE`
 reference pinned by digest. Its embedded version must exactly match the API.
@@ -78,6 +81,22 @@ configuration and the stored connection cannot be active together.
 Running App deployment cancellation remains unavailable by its existing job
 policy. API process loss stops untracked compute and settles the fenced claim;
 it does not restore agent or App orchestration into a replacement API process.
+
+## Sign In With Cloudflare
+
+For a self-hosted installation, register a server-side OAuth client in
+Cloudflare with Authorization Code, refresh tokens, and
+`client_secret_basic`. Register the installation's `BIFROST_PUBLIC_URL`
+followed by `/settings/kubernetes-executions` as its redirect URL.
+Allow `account-settings.read`, `workers-scripts.write`, and `containers.write`.
+Deploy the API with `BIFROST_CLOUDFLARE_OAUTH_CLIENT_ID` and
+`BIFROST_CLOUDFLARE_OAUTH_CLIENT_SECRET` in its secret configuration.
+
+An administrator can then choose **Sign In With Cloudflare** under **Providers
+& Costs** and approve the intended account in Cloudflare. Bifrost uses PKCE
+and a single-use state bound to the initiating browser session. It stores the
+grant encrypted and refreshes it during provider setup or updates. You can
+reconnect from the page if the Cloudflare grant is revoked or expires.
 
 ## Manual Provider Deployment
 
@@ -185,8 +204,8 @@ shadowing the image's own build.
 The provider profile has no job-type list. `WORKER_VERSION` remains the
 version-matched image identity for admission; after launch the worker hello
 automatically registers the image's actual capabilities. Upgrade and deploy
-the Worker and its pinned image together. UI overflow rules decide which jobs
-may use this capacity; they are not provider configuration.
+the Worker and its pinned image together. Bifrost's placement rules decide which
+jobs may use this capacity.
 
 Fresh deployments use Cloudflare's `durable_object` scheduling policy. The
 Worker selects the prepared `ctx.container.images.worker` handle and

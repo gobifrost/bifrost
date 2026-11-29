@@ -1778,11 +1778,10 @@ def test_agent_work_fits_only_free_budgets_of_workers_that_claim_agent_runs() ->
     assert plan(workflow, platform_job) == controller.LaunchPlan(standard=0, sized=[])
 
 
-async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
+async def _calibrate_sized_job(db, requested: int) -> int:
     from src.services.memory_requests import JOB_BASELINE_ESTIMATE_BYTES, sized_job_limit_bytes
 
-    requested = 3 * GIB
-    largest_limit = 8192 * MIB
+    largest_limit = POLICY.largest_worker_mib * MIB
     threshold = SETTINGS.memory_pressure_threshold
     sized_limit = sized_job_limit_bytes(requested, threshold, JOB_BASELINE_ESTIMATE_BYTES, largest_limit)
     assert sized_limit is not None
@@ -1797,7 +1796,16 @@ async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
             await session.commit()
         await _report_budget(sample.id, int(limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES)
         await claims.retire_worker(sample.id, runs_handled=0)
+    return sized_limit
 
+
+async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
+    from src.services.memory_requests import JOB_BASELINE_ESTIMATE_BYTES
+
+    requested = 3 * GIB
+    largest_limit = POLICY.largest_worker_mib * MIB
+    threshold = SETTINGS.memory_pressure_threshold
+    sized_limit = await _calibrate_sized_job(db, requested)
     execution_id = await _accept_pool_run()
     await _set_request(db.sessions, execution_id, requested)
     cluster = FakeCluster()

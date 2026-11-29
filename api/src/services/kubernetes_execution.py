@@ -576,11 +576,19 @@ async def decide_execution_backend(
         from src.models.orm.execution_workers import ExecutionWorker
         from src.services.kubernetes_control import may_manage_jobs
         from src.services.worker_pool.connection import load_capacity_provider_connection
+        from src.services.worker_pool.demand import EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES
+        from src.services.worker_pool.placement import load_placement_rules, placement_for
         from src.services.worker_pool.sizing import LIVE_STATES
         from shared.worker_compute import WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES
 
         settings = get_settings()
         connection = await load_capacity_provider_connection(db, settings)
+        rules = connection.rules if connection is not None else await load_placement_rules(db)
+        mode = placement_for(
+            rules, None, definition.job_type, cloud_compute_jobs=EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES,
+        )
+        if mode == "require_cloudflare":
+            return EXTERNAL_ISOLATED_BACKEND
         metadata = get_platform_job_metadata(definition.job_type)
         if (connection is not None and metadata is not None
                 and metadata.compute_capability is not None
@@ -593,7 +601,7 @@ async def decide_execution_backend(
             ))
             # A new isolated Kubernetes pod is scale-out, not an already
             # available local worker. Use the retained provider preference.
-            if not local_path or (connection.rules.app_builds and not connection.rules.prefer_kubernetes):
+            if mode == "prefer_cloudflare" or not local_path or (rules.app_builds and not rules.prefer_kubernetes):
                 return EXTERNAL_ISOLATED_BACKEND
         return "kubernetes"
     return "local"

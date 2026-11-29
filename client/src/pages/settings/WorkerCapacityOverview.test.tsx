@@ -50,13 +50,13 @@ describe("WorkerCapacityOverview", () => {
 
 	it("shows canonical managed capacity and per-form readiness", () => {
 		render(<WorkerCapacityOverview />);
-		expect(screen.getByText("Managed Workers")).toBeVisible();
+		expect(screen.getByText("Bifrost-Managed Workers")).toBeVisible();
 		expect(screen.getByText("3 / 8")).toBeVisible();
-		expect(screen.getByText("Cloudflare Profile Bound")).toBeVisible();
+		expect(screen.getByText("Cloudflare Worker Limit")).toBeVisible();
 		expect(screen.getByText("4")).toBeVisible();
-		expect(screen.getByText("Local")).toBeVisible();
-		expect(screen.getByText("Kubernetes")).toBeVisible();
-		expect(screen.getByText("External")).toBeVisible();
+		expect(screen.getByText("Deployment Workers")).toBeVisible();
+		expect(screen.getByText("Bifrost-Managed Kubernetes")).toBeVisible();
+		expect(screen.getByText("Bifrost-Managed Cloud Workers")).toBeVisible();
 		expect(screen.getByRole("status")).toHaveTextContent(
 			"2 resources are pending cleanup; removal is not yet confirmed.",
 		);

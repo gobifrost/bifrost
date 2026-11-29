@@ -65,7 +65,8 @@ from src.services.work_dispatch import (
     wait_for_next_pass,
 )
 from src.services.worker_pool.claims import CAPACITY_LOCK, REMOTE_WORKER_HANDLER_NAMES
-from src.services.worker_pool.demand import pending_capacity_platform_job_ids
+from src.services.worker_pool.placement import AGENT_HANDLERS, load_placement_rules, placement_for
+from src.services.worker_pool.demand import EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES, pending_capacity_platform_job_ids
 from src.services.worker_pool.manifest import (
     SAFE_TO_EVICT,
     WorkerJobSpec,
@@ -665,6 +666,8 @@ async def _plan_capacity_launches(
             )
 
         kubernetes = next((provider for provider in ordered if provider.worker_form == "job"), None)
+        external = next((provider for provider in ordered if provider.worker_form == "external"), None)
+        placement_rules = getattr(external, "rules", None) or await load_placement_rules(db)
         local_path_present = kubernetes is not None or any(
             worker.form not in MANAGED_WORKER_FORMS for worker in workers
         )
@@ -685,7 +688,7 @@ async def _plan_capacity_launches(
                 return True
             if request.handler == "workflow.execute":
                 return rules.workflows
-            if request.handler in {"agent.run", "agent.summarize", "agent.summarize_backfill"}:
+            if request.handler in AGENT_HANDLERS:
                 return rules.agents
             if job_type is None or request.compute_capability is None:
                 return False
@@ -693,16 +696,27 @@ async def _plan_capacity_launches(
                 return rules.app_builds
             return rules.other_jobs
 
+        def placement(request: Request, job_type: str | None = None) -> str:
+            return placement_for(
+                placement_rules, request.handler, job_type,
+                cloud_compute_jobs=EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES,
+            )
+
         def reservation_providers(
             request: Request, job_type: str | None,
         ) -> tuple[WorkerCapacityController, ...]:
+            mode = placement(request, job_type)
             candidates = tuple(
                 provider
                 for provider in ordered
                 if accepts(provider, request, job_type)
-                and cloudflare_start_selected(provider, request, job_type)
+                and (mode != "automatic" or cloudflare_start_selected(provider, request, job_type))
             )
             cloudflare = tuple(provider for provider in candidates if provider.worker_form == "external")
+            if mode == "require_cloudflare":
+                return cloudflare
+            if mode == "prefer_cloudflare":
+                return cloudflare + tuple(provider for provider in candidates if provider.worker_form != "external")
             if not cloudflare or any(
                 getattr(getattr(provider, "rules", None), "prefer_kubernetes", False)
                 for provider in cloudflare
@@ -750,7 +764,10 @@ async def _plan_capacity_launches(
                 continue
             held = 0
             held_request = dispatch_requests.get(worker.reserved_for_dispatch_id)
-            if held_request is not None:
+            if held_request is not None and (
+                worker.form == "external"
+                or placement(held_request) != "require_cloudflare"
+            ):
                 covered.add(held_request.id)
                 held = held_request.bytes
                 if held_request.handler in handler_slots:
@@ -1005,8 +1022,17 @@ async def _plan_capacity_launches(
                     break
                 continue
             placed = False
-            for index, bin in enumerate(bins):
+            mode = placement(request, job_type)
+            indices = range(len(bins))
+            if mode == "prefer_cloudflare":
+                ordered_bins = sorted(indices, key=lambda index: bin_owners[index] is not external)
+            else:
+                ordered_bins = list(indices)
+            for index in ordered_bins:
+                bin = bins[index]
                 owner = bin_owners[index]
+                if mode == "require_cloudflare" and (external is None or owner is not external):
+                    continue
                 if job_type is not None and owner is not None and job_type not in owner._planner_platform_job_types():
                     continue
                 if (rooms[index] >= request.bytes and bin.takes(request)
@@ -1099,7 +1125,7 @@ async def _plan_capacity_launches(
                     continue
                 if not any(
                     request.bytes > worker.memory_budget_bytes
-                    and accepts(owner, request, job_type)
+                    and owner in reservation_providers(request, job_type)
                     for request, job_type, _dispatch_id in unplaced
                 ):
                     continue

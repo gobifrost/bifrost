@@ -6,6 +6,7 @@ import hashlib
 import json
 import secrets
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -38,12 +39,20 @@ class CapacityConnection:
 
 
 @dataclass(frozen=True)
+class CloudflareOAuthGrant:
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
 class CloudflareConnection:
     generation: UUID
     scope: str
     metadata: dict[str, Any] = field(repr=False)
     api_key: str = field(repr=False)
     capacity_token: str = field(repr=False)
+    oauth_grant: CloudflareOAuthGrant | None = field(default=None, repr=False)
 
 
 _METADATA_UPDATE_FIELDS = frozenset({
@@ -133,9 +142,16 @@ def _decode(row: SystemConfig) -> CloudflareConnection:
                 or not isinstance(token, str) or not isinstance(scope, str) or not scope):
             raise ValueError
         ExternalCapacityClient.check_configuration("https://capacity.invalid", token)
+        grant = None
+        if (credentials := secret.get("oauth")) is not None:
+            expires_at = datetime.fromisoformat(credentials["expires_at"])
+            refresh_token = credentials["refresh_token"]
+            if expires_at.tzinfo is None or not isinstance(refresh_token, str) or not refresh_token:
+                raise ValueError
+            grant = CloudflareOAuthGrant(api_key, refresh_token, expires_at)
     except Exception:
         raise CapacityConnectionError("Stored Cloudflare capacity connection is invalid") from None
-    return CloudflareConnection(generation, scope, metadata, api_key, token)
+    return CloudflareConnection(generation, scope, metadata, api_key, token, grant)
 
 
 async def load_cloudflare_connection(db: AsyncSession) -> CloudflareConnection | None:
@@ -143,15 +159,42 @@ async def load_cloudflare_connection(db: AsyncSession) -> CloudflareConnection |
     return _decode(row) if row is not None else None
 
 
+def _encrypt_credentials(
+    api_key: str, capacity_token: str, oauth_grant: CloudflareOAuthGrant | None,
+) -> bytes:
+    credentials: dict[str, Any] = {"version": 1, "api_key": api_key, "capacity_token": capacity_token}
+    if oauth_grant is not None:
+        credentials["oauth"] = {
+            "refresh_token": oauth_grant.refresh_token,
+            "expires_at": oauth_grant.expires_at.isoformat(),
+        }
+    return encrypt_secret(json.dumps(credentials)).encode("ascii")
+
+
+async def update_cloudflare_oauth_grant(
+    db: AsyncSession, generation: UUID, grant: CloudflareOAuthGrant,
+) -> None:
+    """Replace credentials for the same connection under its existing lock."""
+    row = await _row(db)
+    if row is None:
+        raise CapacityConnectionError("Cloudflare connection changed during authorization")
+    current = _decode(row)
+    if current.generation != generation or current.oauth_grant is None:
+        raise CapacityConnectionError("Cloudflare connection changed during authorization")
+    row.value_bytes = _encrypt_credentials(grant.access_token, current.capacity_token, grant)
+    await db.flush()
+
+
 async def stage_cloudflare_api_key(
-    db: AsyncSession, api_key: str, *, updated_by: str,
+    db: AsyncSession, api_key: str, *, updated_by: str, oauth_grant: CloudflareOAuthGrant | None = None,
 ) -> CloudflareConnection:
     """Stage a key under the caller's enqueue transaction; retain control identity.
 
     A failed replacement key does not alter an existing endpoint or its worker
     authentication. The provisioning job must activate its exact generation.
     """
-    if not api_key or len(api_key) > 512 or not api_key.isascii() or any(c.isspace() for c in api_key):
+    max_token_size = 8192 if oauth_grant is not None else 512
+    if not api_key or len(api_key) > max_token_size or not api_key.isascii() or any(c.isspace() for c in api_key):
         raise CapacityConnectionError("A valid Cloudflare API token is required")
     await lock_connection(db)
     if await _active_apply_exists(db):
@@ -167,9 +210,7 @@ async def stage_cloudflare_api_key(
         row = SystemConfig(category=CATEGORY, key=KEY, organization_id=None, created_by=updated_by)
         db.add(row)
     row.value_json = metadata
-    row.value_bytes = encrypt_secret(json.dumps({
-        "version": 1, "api_key": api_key, "capacity_token": token,
-    })).encode("ascii")
+    row.value_bytes = _encrypt_credentials(api_key, token, oauth_grant)
     row.updated_by = updated_by
     await db.flush()
     return _decode(row)

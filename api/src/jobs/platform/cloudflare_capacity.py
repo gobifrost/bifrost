@@ -22,6 +22,7 @@ from src.services.worker_pool.cloudflare_deploy import (
     CloudflareProvisioningError, CloudflareProvisioningUncertain,
 )
 from src.services.worker_pool.cloudflare_image import CloudflareImageCopier, CloudflareImageError
+from src.services.worker_pool.cloudflare_oauth import renew_cloudflare_grant
 from src.services.worker_pool.connection import (
     CapacityConnectionError, activate_cloudflare_connection,
     load_cloudflare_connection, update_cloudflare_connection_metadata,
@@ -55,11 +56,23 @@ async def run_cloudflare_capacity_apply(
 
     try:
         settings = get_settings()
+
+        async def provider_token() -> CloudflareApiToken:
+            nonlocal connection
+            assert connection is not None
+            if connection.oauth_grant is not None:
+                async with get_db_context() as db:
+                    if not await context.authorize_effect(db):
+                        raise PlatformJobCancelled
+                    connection = await renew_cloudflare_grant(db, settings, connection)
+                    await db.commit()
+            return CloudflareApiToken(connection.api_key)
+
         await context.report("Checking Cloudflare account access", percent=5)
         async with httpx.AsyncClient() as http:
             adapter = CloudflareDeploymentAdapter(http, CLOUDFLARE_WORKER_ARTIFACT_DIRECTORY, checkpoint=checkpoint)
             accounts = [CloudflareCapacityAccount.model_validate({"id": item.get("id"), "name": item.get("name")})
-                        for item in await adapter.list_accounts(CloudflareApiToken(connection.api_key))]
+                        for item in await adapter.list_accounts(await provider_token())]
             if not accounts:
                 raise CapacityConnectionError("The API token cannot access any Cloudflare accounts")
             account_id = connection.metadata.get("requested_account_id") or connection.metadata.get("account_id")
@@ -84,7 +97,7 @@ async def run_cloudflare_capacity_apply(
                 CloudflareImageCopier().copy,
                 source=settings.worker_capacity_image, expected_version=get_version(),
                 account_id=account_id, repository="bifrost-" + connection.scope.split(":")[-1],
-                api_token=connection.api_key,
+                api_token=(await provider_token()).value,
             )
             receipt.update(account_id=account_id, registry_image=image.reference,
                            image_digest=image.digest, worker_version=image.worker_version)
@@ -101,7 +114,7 @@ async def run_cloudflare_capacity_apply(
             )
             await context.report("Provisioning Cloudflare workers", percent=40)
             deployed = await adapter.reconcile(
-                spec, api_token=CloudflareApiToken(connection.api_key),
+                spec, api_token=await provider_token(),
                 capacity_token=CapacityToken(connection.capacity_token),
             )
             await context.report("Verifying the worker provider", percent=90)

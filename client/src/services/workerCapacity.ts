@@ -28,6 +28,16 @@ export async function getCloudflareCapacity(): Promise<CloudflareCapacityStatus>
 	return data;
 }
 
+export async function authorizeCloudflareOAuth(maxWorkers: number): Promise<string> {
+	const { data, error } = await apiClient.POST(
+		"/api/admin/worker-capacity/cloudflare/oauth/authorize",
+		{ params: { query: { max_workers: maxWorkers } } },
+	);
+	if (error) throw responseError(error, "Could not start Cloudflare sign-in.");
+	if (!data) throw new Error("Cloudflare sign-in did not return an authorization URL.");
+	return data.authorization_url;
+}
+
 export async function connectCloudflareCapacity(
 	request: CloudflareCapacityConnectRequest,
 ): Promise<CloudflareCapacityConnectAccepted> {

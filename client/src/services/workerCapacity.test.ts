@@ -6,6 +6,7 @@ vi.mock("@/lib/api-client", () => ({
 
 import { apiClient } from "@/lib/api-client";
 import {
+	authorizeCloudflareOAuth,
 	connectCloudflareCapacity,
 	getCloudflareCapacity,
 	updateCloudflareCapacityRules,
@@ -36,6 +37,17 @@ describe("worker capacity service", () => {
 		await expect(getCloudflareCapacity()).resolves.toEqual(status);
 		expect(mockGet).toHaveBeenCalledWith(
 			"/api/admin/worker-capacity/cloudflare",
+		);
+	});
+
+	it("starts Cloudflare sign-in with the selected worker limit", async () => {
+		mockPost.mockResolvedValue({
+			data: { authorization_url: "https://dash.cloudflare.com/oauth2/auth?state=fixture" },
+		});
+		await expect(authorizeCloudflareOAuth(3)).resolves.toContain("dash.cloudflare.com");
+		expect(mockPost).toHaveBeenCalledWith(
+			"/api/admin/worker-capacity/cloudflare/oauth/authorize",
+			{ params: { query: { max_workers: 3 } } },
 		);
 	});
 
@@ -95,6 +107,10 @@ describe("worker capacity service", () => {
 				app_builds: true,
 				other_jobs: true,
 				prefer_kubernetes: true,
+				workflow_placement: "automatic" as const,
+				agent_placement: "automatic" as const,
+				app_build_placement: "automatic" as const,
+				other_job_placement: "automatic" as const,
 			},
 		};
 		mockPut.mockResolvedValue({ data: status, error: undefined });

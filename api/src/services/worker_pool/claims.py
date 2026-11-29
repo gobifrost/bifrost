@@ -15,6 +15,7 @@ from src.core.database import get_db_context, get_liveness_db_context
 from src.models.orm.execution_workers import MANAGED_WORKER_FORMS, ExecutionWorker, ExecutionWorkerClaim
 from src.models.orm.work_dispatches import WorkDispatch
 from src.services.kubernetes_execution import load_kubernetes_policy
+from src.services.worker_pool.placement import allows_execution_claim
 from src.worker.remote.fencing import fence_remote_owner
 from src.worker.remote.protocol import EXECUTION_HANDLERS
 
@@ -228,6 +229,10 @@ async def claim_next(
             dispatch.assigned_worker_id.is_(None),
             dispatch.execution_lane == worker_lane,
             tuple_(dispatch.handler, dispatch.handler_version).in_(pairs),
+            allows_execution_claim(
+                incarnation_id, dispatch.handler, dispatch.memory_request_bytes,
+                execution_lane=dispatch.execution_lane, dispatch_id=dispatch.id,
+            ),
         )
 
     reserved_for = (
