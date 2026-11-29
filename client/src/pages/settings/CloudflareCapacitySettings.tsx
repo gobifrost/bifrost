@@ -48,13 +48,6 @@ const DEFAULT_RULES: CloudflareCapacityRules = {
 	prefer_kubernetes: false,
 };
 
-function initialPublicOrigin() {
-	if (typeof window === "undefined" || window.location.protocol !== "https:") {
-		return "";
-	}
-	return window.location.origin;
-}
-
 function maxWorkersValue(value: string): number | null {
 	const parsed = Number(value);
 	return Number.isInteger(parsed) && parsed >= 1 && parsed <= 50
@@ -96,7 +89,6 @@ export function CloudflareCapacitySettings() {
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [apiKey, setApiKey] = useState("");
-	const [publicOrigin, setPublicOrigin] = useState(initialPublicOrigin);
 	const [maxWorkers, setMaxWorkers] = useState("2");
 	const [accountId, setAccountId] = useState("");
 	const [submitting, setSubmitting] = useState(false);
@@ -194,12 +186,10 @@ export function CloudflareCapacitySettings() {
 		(capacity.accounts?.length ?? 0) > 1;
 	const workerLimit = maxWorkersValue(maxWorkers);
 	const initialConnection = capacity?.status === "unconfigured";
-	const publicOriginValid = !initialConnection || /^https:\/\/.+/.test(publicOrigin.trim());
 	const busy = loading || submitting || capacity?.status === "provisioning";
 	const canConnect =
 		!busy &&
 		workerLimit !== null &&
-		publicOriginValid &&
 		(!initialConnection || apiKey.trim().length > 0) &&
 		(!selectedAccountRequired || accountId.length > 0);
 
@@ -212,7 +202,6 @@ export function CloudflareCapacitySettings() {
 		};
 		if (apiKey.trim()) request.api_key = apiKey.trim();
 		if (selectedAccountRequired) request.account_id = accountId;
-		if (publicOrigin.trim()) request.bifrost_api_origin = publicOrigin.trim();
 		try {
 			const accepted = await connectCloudflareCapacity(request);
 			if (!mounted.current) return;
@@ -396,25 +385,6 @@ export function CloudflareCapacitySettings() {
 									/>
 									<p className="text-sm text-muted-foreground">
 										This key is write-only and is cleared after each setup attempt.
-									</p>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="cloudflare-public-origin">Bifrost Public API URL</Label>
-									<Input
-										id="cloudflare-public-origin"
-										type="url"
-										inputMode="url"
-										placeholder="https://bifrost.example.com"
-										className="min-h-11"
-										value={publicOrigin}
-										disabled={busy}
-										aria-invalid={!publicOriginValid || undefined}
-										onChange={(event) => setPublicOrigin(event.target.value)}
-									/>
-									<p className="text-sm text-muted-foreground">
-										{publicOrigin
-											? "Cloudflare needs a public HTTPS URL that it can reach."
-											: "This installation is not using HTTPS. Enter a public HTTPS API URL before connecting."}
 									</p>
 								</div>
 							</div>

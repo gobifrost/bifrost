@@ -46,7 +46,7 @@ workers, and fences enrollment. This Worker never sees job payloads.
 
 1. Set the installation's deployment-owned `BIFROST_PUBLIC_URL` to its public
    HTTPS origin. Cloudflare containers need HTTPS and WebSocket access to it.
-   The setup API rejects an alternative control origin.
+   Bifrost reads this value directly from the deployment during setup.
 2. Open **Settings → Workers → Scaling & Isolation → Cloudflare Workers**.
    Enter a Cloudflare API token with account access to deploy Worker scripts,
    manage Containers, and obtain registry push/pull credentials. See

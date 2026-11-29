@@ -13,7 +13,6 @@ const NOW = "2026-11-14T12:00:00Z";
 const JOB_ID = "11111111-1111-1111-1111-111111111111";
 const NOTIFICATION_ID = "22222222-2222-2222-2222-222222222222";
 const FAKE_API_KEY = "cloudflare-test-key-not-a-secret";
-const PUBLIC_ORIGIN = "https://bifrost.example.test";
 
 type CloudflareCapacityStatus =
 	components["schemas"]["CloudflareCapacityStatus"];
@@ -132,7 +131,6 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 			const request = route.request().postDataJSON() as CloudflareCapacityConnectRequest;
 			expect(request).toEqual({
 				api_key: FAKE_API_KEY,
-				bifrost_api_origin: PUBLIC_ORIGIN,
 				max_workers: 2,
 			});
 			const connection = cloudflareStatus({
@@ -182,7 +180,6 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 	const apiKey = page.getByLabel("Cloudflare API Key");
 	await expect(apiKey).toBeVisible();
 	await apiKey.fill(FAKE_API_KEY);
-	await page.getByLabel("Bifrost Public API URL").fill(PUBLIC_ORIGIN);
 
 	const [connected] = await Promise.all([
 		page.waitForResponse(

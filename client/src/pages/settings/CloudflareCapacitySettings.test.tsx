@@ -90,14 +90,10 @@ describe("CloudflareCapacitySettings", () => {
 		renderSettings();
 		const key = await screen.findByLabelText("Cloudflare API Key");
 		await user.type(key, "write-only-secret");
-		await user.type(
-			screen.getByLabelText("Bifrost Public API URL"),
-			"https://bifrost.example.com",
-		);
 		await user.click(screen.getByRole("button", { name: "Connect Cloudflare" }));
 
 		await waitFor(() => expect(mocks.connectCloudflareCapacity).toHaveBeenCalledWith(
-			expect.objectContaining({ api_key: "write-only-secret", max_workers: 2 }),
+			{ api_key: "write-only-secret", max_workers: 2 },
 		));
 		await waitFor(() => expect(key).toHaveValue(""));
 		expect(screen.getByRole("alert")).toHaveTextContent(
