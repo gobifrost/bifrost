@@ -158,71 +158,51 @@ class ExecutionRepository(BaseRepository[Execution]):
 
         if not await fence_remote_owner(self.session):
             return None
+        values: dict[str, Any] = {
+            "workflow_name": workflow_name,
+            "workflow_id": parsed_workflow_id,
+            "parameters": parameters,
+            "executed_by": parsed_user_id,
+            "executed_by_name": user_name,
+            "organization_id": parsed_org_id,
+            "form_id": parsed_form_id,
+            "api_key_id": parsed_api_key_id,
+            "execution_model": execution_model,
+            "started_at": datetime.now(timezone.utc),
+            "execution_origin": provenance.origin,
+            "agent_id": provenance.agent_id,
+            "credential_version": credential_version,
+        }
+        if lineage is not None:
+            values.update(lineage_columns(lineage))
+        if impersonation_provenance is not None:
+            values.update(pending_durable_impersonation(impersonation_provenance).columns())
+
         if owner_worker_id is not None:
-            # A claimed dispatch already has a row. Lock the matching row
-            # through the metadata write so recovery cannot end it in between.
+            # A claimed run already has a row. The conditional UPDATE locks it
+            # and preserves its current state, including concurrent cancellation.
             existing = await self.session.scalar(
-                select(Execution)
+                update(Execution)
                 .where(Execution.id == UUID(execution_id), *owned_workflow_run_predicates(owner_worker_id))
-                .with_for_update()
+                .values(**values)
+                .returning(Execution)
+                .execution_options(populate_existing=True)
             )
-            if existing is None:
-                return None
-        else:
-            existing = (
-                await self.session.get(Execution, UUID(execution_id))
-                if check_existing
-                else None
-            )
-        if existing is not None:
-            existing.workflow_name = workflow_name
-            existing.workflow_id = parsed_workflow_id
-            if owner_worker_id is None:
-                existing.status = status
-            existing.parameters = parameters
-            existing.executed_by = parsed_user_id
-            existing.executed_by_name = user_name
-            existing.organization_id = parsed_org_id
-            existing.form_id = parsed_form_id
-            existing.api_key_id = parsed_api_key_id
-            existing.execution_model = execution_model
-            existing.started_at = datetime.now(timezone.utc)
-            existing.execution_origin = provenance.origin
-            existing.agent_id = provenance.agent_id
-            existing.credential_version = credential_version
-            if lineage is not None:
-                for column, value in lineage_columns(lineage).items():
-                    setattr(existing, column, value)
-            if impersonation_provenance is not None:
-                for column, value in pending_durable_impersonation(impersonation_provenance).columns().items():
-                    setattr(existing, column, value)
-            await self.session.flush()
-            await self.session.refresh(existing)
-            logger.info(
-                f"Updated pre-existing execution record: {execution_id} "
-                f"(status={status.value})"
-            )
+            if existing is not None:
+                logger.info("Updated pre-existing execution record: %s (status=%s)", execution_id, status.value)
             return existing
 
-        execution = Execution(
-            id=UUID(execution_id),
-            workflow_name=workflow_name,
-            workflow_id=parsed_workflow_id,
-            status=status,
-            parameters=parameters,
-            executed_by=parsed_user_id,
-            executed_by_name=user_name,
-            organization_id=parsed_org_id,
-            form_id=parsed_form_id,
-            api_key_id=parsed_api_key_id,
-            execution_model=execution_model,
-            started_at=datetime.now(timezone.utc),
-            execution_origin=provenance.origin,
-            agent_id=provenance.agent_id,
-            credential_version=credential_version,
-            **lineage_columns(lineage),
-            **pending_durable_impersonation(impersonation_provenance).columns(),
-        )
+        existing = await self.session.get(Execution, UUID(execution_id)) if check_existing else None
+        if existing is not None:
+            existing.status = status
+            for column, value in values.items():
+                setattr(existing, column, value)
+            await self.session.flush()
+            await self.session.refresh(existing)
+            logger.info("Updated pre-existing execution record: %s (status=%s)", execution_id, status.value)
+            return existing
+
+        execution = Execution(id=UUID(execution_id), status=status, **values)
 
         self.session.add(execution)
         await self.session.flush()
