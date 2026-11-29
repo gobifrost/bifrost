@@ -40,7 +40,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 # Stage 2: Runtime
 # =============================================================================
 # Python security patch: interpreter denylist and patched bundled pip.
-FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS runtime-base
 
 WORKDIR /app
 ARG BIFROST_VERSION=unknown
@@ -86,6 +86,9 @@ RUN python /tmp/prune_retired_ca.py && rm /tmp/prune_retired_ca.py
 # Sync/Projects/buildfrost/backend-ask.md).
 RUN printf '#!/bin/sh\nexec python -m bifrost "$@"\n' > /usr/local/bin/bifrost \
     && chmod +x /usr/local/bin/bifrost
+
+# Assemble application files and generated artifacts before the final copy.
+FROM runtime-base AS app-build
 
 # Copy application code (paths relative to root context)
 COPY api/src/ /app/src/
@@ -166,9 +169,12 @@ RUN mkdir -p /app/artifacts/app-sdk \
     && node /app/src/services/sdk_package/build_sdk.js hosted \
       /app/src/services/sdk_package/sdk_src /app/artifacts/app-sdk/hosted-v1.js
 
-# Create non-root user
-RUN useradd -m -u 1000 bifrost && \
-    chown -R bifrost:bifrost /app
+FROM runtime-base
+
+# Copy ownership with the artifacts so changing it does not ship a second
+# copy of the application, compiled bytecode, and Node dependencies.
+RUN useradd -m -u 1000 bifrost && chown bifrost:bifrost /app
+COPY --from=app-build --chown=bifrost:bifrost /app/ /app/
 
 # Create directories for workspace and temp
 RUN mkdir -p /workspace /tmp/bifrost && \
