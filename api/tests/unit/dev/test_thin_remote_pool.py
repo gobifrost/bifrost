@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -297,22 +298,48 @@ async def test_remote_dispatch_survives_an_active_lease_write_failure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_worker_registration_uses_the_remote_package_inventory() -> None:
+async def test_worker_registration_does_not_wait_for_remote_package_inventory() -> None:
     transport = _Transport()
     transport.inventory = [{"name": "remote-wheel", "version": "1.2.3"}]
     pool = ThinRemoteProcessPool(transport, worker_id="thin-worker")
     redis_client = AsyncMock()
+    inventory_started = asyncio.Event()
+    inventory_release = asyncio.Event()
+    request = transport.request
 
-    with patch.object(pool, "_get_redis", new=AsyncMock(return_value=redis_client)):
-        await pool._register_worker()
+    async def hold_inventory(action: str, payload: dict) -> dict:
+        if action == "package_tool":
+            inventory_started.set()
+            await inventory_release.wait()
+        return await request(action, payload)
 
-    assert transport.requests == [("package_tool", {"operation": "inventory"})]
-    mapping = redis_client.hset.await_args.kwargs["mapping"]
-    assert mapping["hostname"] == transport.hostname
-    assert json.loads(mapping["packages"]) == transport.inventory
-    redis_client.expire.assert_awaited_once_with(
-        "bifrost:pool:thin-worker", pool.registration_ttl_seconds
-    )
+    with (
+        patch.object(transport, "request", new=hold_inventory),
+        patch.object(pool, "_get_redis", new=AsyncMock(return_value=redis_client)),
+        patch.object(pool, "_heartbeat_loop", new_callable=AsyncMock),
+        patch.object(pool, "_lease_refresh_loop", new_callable=AsyncMock),
+        patch.object(pool, "_cancel_listener_loop", new_callable=AsyncMock),
+        patch.object(pool, "_command_listener_loop", new_callable=AsyncMock),
+        patch.object(pool, "_unregister_worker", new_callable=AsyncMock),
+    ):
+        try:
+            await pool.start()
+            await inventory_started.wait()
+            mapping = redis_client.hset.await_args_list[0].kwargs["mapping"]
+            assert mapping["hostname"] == transport.hostname
+            assert "packages" not in mapping
+            redis_client.expire.assert_awaited_once_with(
+                "bifrost:pool:thin-worker", pool.registration_ttl_seconds
+            )
+            assert pool._package_inventory_task is not None
+            assert not pool._package_inventory_task.done()
+            inventory_release.set()
+            await pool._package_inventory_task
+            key, field, value = redis_client.hset.await_args.args
+            assert (key, field) == ("bifrost:pool:thin-worker", "packages")
+            assert json.loads(value) == transport.inventory
+        finally:
+            await pool.stop()
 
 
 @pytest.mark.asyncio

@@ -104,6 +104,8 @@ class ThinRemoteProcessPool(ProcessPoolManager):
         self._remote_memory_current = -1
         self._remote_memory_limit = -1
         self._lease_refresh_task: asyncio.Task[None] | None = None
+        self._package_inventory_task: asyncio.Task[None] | None = None
+        self._package_inventory_lock = asyncio.Lock()
         self._result_locks: dict[str, asyncio.Lock] = {}
 
     async def reconcile_inventory(self, inventory: dict[str, Any]) -> dict[str, Any]:
@@ -365,6 +367,10 @@ class ThinRemoteProcessPool(ProcessPoolManager):
                 },
             ),
         )
+        if self.workflow_packages:
+            self._package_inventory_task = asyncio.create_task(
+                self.update_packages(), name="thin-remote-pool-package-inventory"
+            )
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_loop(), name="thin-remote-pool-heartbeat"
         )
@@ -391,10 +397,9 @@ class ThinRemoteProcessPool(ProcessPoolManager):
         return [package for package in packages if isinstance(package, dict)]
 
     async def _register_worker(self) -> None:
-        """Register canonical pool fields using the launcher's package set."""
+        """Register the worker independently of its diagnostic package inventory."""
         redis_client = await self._get_redis()
         redis_key = f"bifrost:pool:{self.worker_id}"
-        packages = await self._remote_packages()
         await cast(
             Awaitable[int],
             redis_client.hset(
@@ -403,7 +408,6 @@ class ThinRemoteProcessPool(ProcessPoolManager):
                     "started_at": datetime.now(timezone.utc).isoformat(),
                     "status": "online",
                     "hostname": self.transport.hostname,
-                    "packages": json.dumps(packages),
                 },
             ),
         )
@@ -411,21 +415,24 @@ class ThinRemoteProcessPool(ProcessPoolManager):
 
     async def update_packages(self) -> None:
         """Refresh Redis from the package owner after a remote install."""
-        if not self._started:
-            return
-        try:
-            redis_client = await self._get_redis()
-            packages = await self._remote_packages()
-            await cast(
-                Awaitable[int],
-                redis_client.hset(
-                    f"bifrost:pool:{self.worker_id}",
-                    "packages",
-                    json.dumps(packages),
-                ),
-            )
-        except Exception:
-            logger.exception("Could not update thin remote package inventory")
+        async with self._package_inventory_lock:
+            if not self._started or self._shutdown:
+                return
+            try:
+                packages = await self._remote_packages()
+                if self._shutdown:
+                    return
+                redis_client = await self._get_redis()
+                await cast(
+                    Awaitable[int],
+                    redis_client.hset(
+                        f"bifrost:pool:{self.worker_id}",
+                        "packages",
+                        json.dumps(packages),
+                    ),
+                )
+            except Exception:
+                logger.exception("Could not update thin remote package inventory")
 
     async def stop(self) -> None:
         """Stop accepting work and ask the launcher to terminate owned routes."""
@@ -435,6 +442,7 @@ class ThinRemoteProcessPool(ProcessPoolManager):
         tasks = [
             self._heartbeat_task,
             self._lease_refresh_task,
+            self._package_inventory_task,
             self._cancel_task,
             self._command_task,
         ]
