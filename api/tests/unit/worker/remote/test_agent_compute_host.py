@@ -581,7 +581,8 @@ async def test_leaving_stream_context_cancels_and_joins_terminal_watcher(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_pushed_terminal_requires_live_authorization():
+@pytest.mark.parametrize("reject_on_exit", [False, True])
+async def test_pushed_terminal_requires_live_authorization(reject_on_exit):
     model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("unused")]))
     runtime_plan = plan()
     bridge = Bridge(binding_for(runtime_plan, model))
@@ -590,8 +591,9 @@ async def test_pushed_terminal_requires_live_authorization():
 
     @asynccontextmanager
     async def refuse():
+        if reject_on_exit:
+            yield
         raise PermissionError("revoked")
-        yield
 
     host.authorize_send = refuse
     host.handle_state({
@@ -599,6 +601,7 @@ async def test_pushed_terminal_requires_live_authorization():
     })
     with pytest.raises(PermissionError, match="revoked"):
         await host._wait_terminal()
+    assert host._terminal is None
     assert bridge.calls == ["agent_compute_start"]
 
 

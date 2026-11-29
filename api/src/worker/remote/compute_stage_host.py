@@ -327,7 +327,8 @@ class ComputeStageHost(ABC):
                 # The result remains worker-provided data. Apply the same
                 # live run and owner fence as the status request it replaces.
                 async with self.authorize_send():
-                    self._terminal = notified
+                    pass
+                self._terminal = notified
                 return notified
             status = await self._status()
             terminal = status.get("terminal")
