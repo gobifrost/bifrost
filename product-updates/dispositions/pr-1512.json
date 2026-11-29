@@ -1,0 +1,10 @@
+{
+  "key": "pr:1512",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine bug fix that restores tool calls on affected DeepSeek deployments.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1512"]
+  }
+}
