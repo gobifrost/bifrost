@@ -479,7 +479,7 @@ test("start launches once and holds the container open", async () => {
     assert.equal(response.status, 200);
     assert.equal(calls.start, 1);
     assert.equal(calls.options.image, ctx.container.images.worker);
-    assert.equal(calls.options.instance, "standard-1");
+    assert.deepEqual(calls.options.instance, { vcpu: 1, memoryMib: 4096, diskMb: 8000 });
     // Without this the container is stopped as soon as the DO goes idle.
     assert.deepEqual(calls.holds, [inactivityTimeoutMs(3600)]);
     assert.equal(calls.monitors, 1);

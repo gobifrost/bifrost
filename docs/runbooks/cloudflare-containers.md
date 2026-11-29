@@ -209,8 +209,8 @@ jobs may use this capacity.
 
 Fresh deployments use Cloudflare's `durable_object` scheduling policy. The
 Worker selects the prepared `ctx.container.images.worker` handle and
-`instance: "standard-1"` at start, preserving the qualified 4 GiB memory and
-8 GB disk tier. `MEMORY_LIMIT_BYTES` advertises memory; it does not choose
+`instance: { vcpu: 1, memoryMib: 4096, diskMb: 8000 }` at start for 1 vCPU,
+4 GiB RAM, and 8 GB disk. `MEMORY_LIMIT_BYTES` advertises memory; it does not choose
 hardware. ScopeRegistry retains the worker-count bound because this policy
 has no application-level `max_instances`.
 

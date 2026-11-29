@@ -7,8 +7,8 @@ import { CloudflareCostEstimate } from "./CloudflareCostEstimate";
 describe("CloudflareCostEstimate", () => {
 	it("uses the published rates for a 730-hour worker and a fleet at the limit", () => {
 		render(<CloudflareCostEstimate maxWorkers={2} />);
-		expect(screen.getByText("$27.75–$54.03 / month")).toBeVisible();
-		expect(screen.getByText("$55.50–$108.06 / month")).toBeVisible();
+		expect(screen.getByText("$27.75–$80.31 / month")).toBeVisible();
+		expect(screen.getByText("$55.50–$160.62 / month")).toBeVisible();
 	});
 
 	it("updates for scale-to-zero and handles incomplete input", async () => {

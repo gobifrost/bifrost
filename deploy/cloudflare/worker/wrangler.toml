@@ -35,7 +35,7 @@ class_name = "WorkerContainer"
 class_name = "WorkerContainer"
 scheduling_policy = "durable_object"
 # Wrangler prepares this managed-registry image before publishing the Worker.
-# WorkerContainer selects standard-1 (4 GiB) explicitly at start. ScopeRegistry
+# WorkerContainer selects 1 vCPU, 4 GiB RAM, and 8 GB disk at start. ScopeRegistry
 # owns admission and retains uncertain launches against MAX_WORKERS.
 [containers.images.worker]
 image = "registry.cloudflare.com/CHANGEME/bifrost-worker@sha256:CHANGEME"

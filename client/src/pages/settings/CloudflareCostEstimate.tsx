@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 // Public Workers Paid overage rates for Cloudflare Containers, verified 2026-11-28.
 const PRICING_URL = "https://developers.cloudflare.com/containers/platform/pricing/";
 const BILLING_URL = "https://dash.cloudflare.com/?to=/:account/billing";
-const STANDARD_WORKER = { vcpu: 0.5, memoryGiB: 4, diskGB: 8 };
+const STANDARD_WORKER = { vcpu: 1, memoryGiB: 4, diskGB: 8 };
 const STANDARD_MEMORY_BYTES = STANDARD_WORKER.memoryGiB * 1024 ** 3;
 const USD_PER_RESOURCE_SECOND = { vcpu: 0.000020, memoryGiB: 0.0000025, diskGB: 0.00000007 };
 const HOURS_PER_MONTH = 730;
@@ -40,7 +40,7 @@ export function CloudflareCostEstimate({
 			<div className="space-y-1">
 				<h3 id="cloudflare-cost-heading" className="font-medium">Estimated Container Cost</h3>
 				<p className="text-sm text-muted-foreground">
-					Standard worker · 0.5 vCPU · 4 GiB RAM · 8 GB disk
+					New provider deployments · {STANDARD_WORKER.vcpu} vCPU · {STANDARD_WORKER.memoryGiB} GiB RAM · {STANDARD_WORKER.diskGB} GB disk
 				</p>
 			</div>
 			{supported ? (

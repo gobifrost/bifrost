@@ -392,7 +392,7 @@ export class WorkerContainer {
                     stage = "container_start";
                     this.container.start({
                         image: this.container.images.worker,
-                        instance: "standard-1",
+                        instance: { vcpu: 1, memoryMib: 4096, diskMb: 8000 },
                         env: body.env ?? {},
                         entrypoint: body.entrypoint ?? [],
                         enableInternet: true,
