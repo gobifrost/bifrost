@@ -287,7 +287,7 @@ async def _report_budget(worker_id: UUID, budget: int, *, pressured: bool = Fals
 async def _static_executor(hostname: str, *, execution_lane: str = "normal") -> UUID:
     """A static executor whose pool is up, with a measured 1 GiB budget."""
     worker_id = await claims.register_static_worker(hostname=hostname, execution_lane=execution_lane)
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     return worker_id
 
 
@@ -382,8 +382,8 @@ async def test_fast_path_dispatch_requires_lane_aware_fast_path_worker(db) -> No
     fast = await claims.register_static_worker(
         hostname="fast", supported_handlers=["workflow.execute"], execution_lane="fast_path"
     )
-    assert await claims.mark_static_ready(normal, memory_budget_bytes=GIB)
-    assert await claims.mark_static_ready(fast, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(normal, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(fast, memory_budget_bytes=GIB)
 
     assert await claims.claim_next(
         normal, (("workflow.execute", 1),), fits_bytes=GIB, budget_bytes=GIB
@@ -461,9 +461,9 @@ async def test_a_static_executor_offers_nothing_until_its_pool_is_up(db) -> None
     await controller.WorkerPoolController(cluster, SETTINGS, SPEC).reconcile()  # type: ignore[arg-type]
     assert len(cluster.created) == 1
 
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     assert await _claim(worker_id) is not None
-    assert not await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)  # once only
+    assert not await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)  # once only
 
 
 async def test_a_static_executor_that_dies_while_starting_is_lost(db) -> None:
@@ -711,7 +711,7 @@ async def test_silent_worker_is_lost_and_its_unstarted_work_released(db, monkeyp
         hostname="api-agent", supported_handlers=["agent.run"]
     )
     wake = AsyncMock()
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     claim = await _claim(worker_id)
     assert claim is not None and claim.handler == "agent.run"
 
@@ -753,7 +753,7 @@ async def test_api_agent_capacity_cannot_claim_oversized_agent_work_but_remote_w
     api_worker = await claims.register_static_worker(
         hostname="api-agent", supported_handlers=["agent.run"]
     )
-    assert await claims.mark_static_ready(api_worker, memory_budget_bytes=16 * MIB)
+    assert await claims.mark_executor_ready(api_worker, memory_budget_bytes=16 * MIB)
 
     assert await claims.claim_next(
         api_worker,
@@ -766,7 +766,7 @@ async def test_api_agent_capacity_cannot_claim_oversized_agent_work_but_remote_w
     remote_worker = await claims.register_static_worker(
         hostname="remote", supported_handlers=["workflow.execute"]
     )
-    assert await claims.mark_static_ready(remote_worker, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(remote_worker, memory_budget_bytes=GIB)
     workflow = await _claim(remote_worker)
 
     assert workflow is not None
@@ -1545,7 +1545,7 @@ async def test_stale_remote_owner_cannot_ready_a_starting_worker(db) -> None:
         )
     )
     with remote_owner_context(stale):
-        assert not await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+        assert not await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
 
     async with db.sessions() as session:
         worker = await session.get(ExecutionWorker, worker_id)

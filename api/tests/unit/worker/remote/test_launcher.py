@@ -163,13 +163,33 @@ async def test_external_startup_uses_explicit_inputs_and_only_supported_runtimes
     )
     launcher = Launcher(AsyncMock(), identity=identity, secret="resource-control-key")
     launcher.requirements_content = "example-package==1\n"
-    launcher.helper = AsyncMock(return_value={"requirements_total": 1})
+    requirements_release = asyncio.Event()
+    agent_warmed = asyncio.Event()
+
+    async def install(*args, **kwargs):
+        await requirements_release.wait()
+        return {"requirements_total": 1}
+
+    launcher.helper = AsyncMock(side_effect=install)
+    start_agent = launcher.start_agent_compute_template
+
+    async def warm_agent():
+        await start_agent()
+        agent_warmed.set()
+
+    launcher.start_agent_compute_template = warm_agent
     launcher.template = Mock()
     launcher.agent_compute_template = Mock()
     launcher.monitor = AsyncMock()
     assert launcher.agent_template is None
-    assert all(handler == "workflow.execute" for handler, _version in launcher.handlers)
-    await launcher.start()
+    assert not launcher._agent_compute_template_ready
+    startup = asyncio.create_task(launcher.start())
+    try:
+        await agent_warmed.wait()
+        launcher.template.start.assert_not_called()
+    finally:
+        requirements_release.set()
+        await startup
     assert ("agent.run", 1) in launcher.handlers
     assert ("agent.summarize", 1) in launcher.handlers
     assert ("agent.summarize_backfill", 1) in launcher.handlers

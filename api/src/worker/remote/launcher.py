@@ -292,12 +292,14 @@ class Launcher:
         self.on_stop = on_stop or (lambda: None)
         self.requirements: dict[str, Any] = {}
         self.requirements_content: str | None = None
-        # External launchers begin with scoped workflows. Agent runs become
-        # eligible only after their credential-free compute template is warm.
+        # Hello describes image support. For a version-matched external
+        # launcher the API opens claims only after inventory and setup.
         self.compute_only = os.environ.get("BIFROST_WORKER_COMPUTE_ONLY") == "1"
         self.handlers = () if self.compute_only else tuple(
             pair for pair in EXECUTION_HANDLERS
-            if identity.form != "external" or pair[0] == "workflow.execute"
+            if identity.form != "external" or pair[0] in (
+                "workflow.execute", "agent.run", "agent.summarize", "agent.summarize_backfill",
+            )
         )
         self.pending_terminal: dict[str, dict[str, Any]] = {}
         self.pending_terminal_inventory: dict[str, dict[str, Any]] = {}
@@ -305,7 +307,7 @@ class Launcher:
         # Started with the launcher and kept, like the workflow template.
         self.agent_template = (
             TemplateProcess(profile="agent")
-            if any(pair[0].startswith("agent.") for pair in self.handlers) else None
+            if identity.form != "external" and any(pair[0].startswith("agent.") for pair in self.handlers) else None
         )
         # The pure compute template intentionally has none of the legacy
         # agent consumer's database or provider authority. It is started
@@ -429,42 +431,41 @@ class Launcher:
             logger.error("Launcher supervision failed", exc_info=task.exception())
             asyncio.create_task(self.socket.close(code=1011, reason="Launcher supervision failed"))
 
-    async def start(self) -> None:
-        if self.compute_only or not self.requirements_content:
-            self.requirements = RequirementsInstallResult().to_json_dict()
-        else:
+    async def _start_workflow_template(self) -> None:
+        if self.requirements_content:
             # Package setup must finish before the workflow template imports them.
             self.requirements = await self.helper(
                 "src.services.execution.requirements_setup_helper",
                 input_payload={"content": self.requirements_content},
             )
+        else:
+            self.requirements = RequirementsInstallResult().to_json_dict()
+        await asyncio.to_thread(self.template.start)
+
+    async def start(self) -> None:
         if self.compute_only:
-            current, _limit = effective_memory_sample()
-            self.baseline_bytes = current
-            self._monitor_task = self.task(self.monitor())
-            return
-        startup = [asyncio.to_thread(self.template.start)]
-        if self.agent_template is not None:
-            startup.append(asyncio.to_thread(self.agent_template.start))
-        if not self._agent_compute_template_ready:
-            startup.append(self.start_agent_compute_template())
-        await asyncio.gather(*startup)
-        current, limit = effective_memory_sample()
+            self.requirements = RequirementsInstallResult().to_json_dict()
+        else:
+            startup = [self._start_workflow_template()]
+            if self.agent_template is not None:
+                startup.append(asyncio.to_thread(self.agent_template.start))
+            if not self._agent_compute_template_ready:
+                startup.append(self.start_agent_compute_template())
+            outcomes = await asyncio.gather(*startup, return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, BaseException):
+                    raise outcome
+        current, _limit = effective_memory_sample()
         self.baseline_bytes = current
         self._monitor_task = self.task(self.monitor())
 
     async def start_agent_compute_template(self) -> None:
-        """Make the pure compute path real before it is advertised."""
+        """Warm the pure compute path before accepting Agent work."""
         async with self._agent_compute_template_lock:
             if self._agent_compute_template_ready:
                 return
             await asyncio.to_thread(self.agent_compute_template.start)
             self._agent_compute_template_ready = True
-            if self.identity.form == "external":
-                self.handlers = tuple(
-                    pair for pair in EXECUTION_HANDLERS
-                    if pair[0] in ("workflow.execute", "agent.run", "agent.summarize", "agent.summarize_backfill")
-                )
 
     async def hello(self, requirements: dict[str, Any]) -> None:
         """Authenticate each new WebSocket; the physical process stays alive."""
@@ -510,6 +511,7 @@ class Launcher:
                 for capability in COMPUTE_CAPABILITIES
                 if capability not in (AGENT_COMPUTE_CAPABILITY, SUMMARY_COMPUTE_CAPABILITY)
                 or self._agent_compute_template_ready
+                or (self.identity.form == "external" and not self.compute_only)
             ],
             "summary_claim_protocol": SUMMARY_CLAIM_PROTOCOL,
         }, separators=(",", ":")))
@@ -1574,9 +1576,10 @@ async def _run_launcher(
                             # A lost welcome may follow a committed enrollment.
                             # Keep the physical identity's monotonic hello sequence.
                             candidate.socket = socket
-                        # ``agent.loop.v1`` is advertised only after the
-                        # physical pure-compute template is genuinely ready.
-                        if not candidate.compute_only:
+                        # Older local control hosts expect the Agent template
+                        # before Hello. Version-matched cloud workers enroll
+                        # first and warm both profiles together before inventory.
+                        if not candidate.compute_only and identity.form != "external":
                             # Both profiles preload platform dependencies; the
                             # legacy agent profile does not consume workspace
                             # requirements. Warm it alongside pure compute so

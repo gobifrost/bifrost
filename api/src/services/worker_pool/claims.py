@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, bindparam, exists, func, insert, literal, select, text, tuple_, update
+from sqlalchemy import DateTime, bindparam, case, exists, func, insert, literal, select, text, tuple_, update
 from sqlalchemy.orm import aliased
 
 from src.core.database import get_db_context, get_liveness_db_context
@@ -94,7 +94,7 @@ async def admit_external_worker(
     incarnation_id: UUID, *, resource_uid: str, launcher_id: UUID, version: str | None, hostname: str,
     actual_handlers: list[str], actual_compute: list[str],
 ) -> UUID | None:
-    """Bind the first physical process to a prepared external incarnation."""
+    """Bind an authenticated launcher. It remains starting through runtime setup."""
     async with get_db_context() as db:
         if not await fence_remote_owner(db, for_update=True):
             return None
@@ -112,8 +112,8 @@ async def admit_external_worker(
                 ExecutionWorker.supported_compute.contained_by(actual_compute),
             )
             .values(
-                state="ready", remote_launcher_id=launcher_id, version=version, hostname=hostname,
-                ready_at=_now(), heartbeat_at=func.now(), last_claim_at=_now(),
+                remote_launcher_id=launcher_id, version=version, hostname=hostname,
+                heartbeat_at=func.now(),
             )
             .returning(ExecutionWorker.id)
         )
@@ -130,7 +130,7 @@ async def register_static_worker(
     """A long-running executor joins the pool as ``starting``.
 
     Its pool can take a minute or more to start, so it offers no capacity
-    (and claims nothing) until ``mark_static_ready`` reports its measured
+    (and claims nothing) until ``mark_executor_ready`` reports its measured
     budget. A remote physical launcher may supply its immutable incarnation
     UUID; this always creates a new row and never adopts or overwrites one.
     ``version`` is the executor's reported build; missing reports stay unknown.
@@ -155,20 +155,23 @@ async def register_static_worker(
     return worker_id
 
 
-async def mark_static_ready(incarnation_id: UUID, *, memory_budget_bytes: int) -> bool:
-    """``starting → ready`` with the budget measured once the pool is up."""
+async def mark_executor_ready(
+    incarnation_id: UUID, *, memory_budget_bytes: int, allow_adopted: bool = False,
+) -> bool:
+    """Open claims with the measured budget, also after fenced owner adoption."""
     now = _now()
     async with get_db_context() as db:
+    eligible_states = ("starting", "ready", "draining") if allow_adopted else ("starting",)
         if not await fence_remote_owner(db, for_update=True):
             return False
         ready = await db.scalar(
             update(ExecutionWorker)
-            .where(ExecutionWorker.id == incarnation_id, ExecutionWorker.state == "starting")
+            .where(ExecutionWorker.id == incarnation_id, ExecutionWorker.state.in_(eligible_states))
             .values(
-                state="ready",
+                state=case((ExecutionWorker.state == "starting", "ready"), else_=ExecutionWorker.state),
                 memory_budget_bytes=memory_budget_bytes,
-                ready_at=now,
-                last_claim_at=now,
+                ready_at=func.coalesce(ExecutionWorker.ready_at, now),
+                last_claim_at=func.coalesce(ExecutionWorker.last_claim_at, now),
             )
             .returning(ExecutionWorker.id)
         )
@@ -497,7 +500,7 @@ __all__ = [
     "SUPPORTED_HANDLERS",
     "admit_worker",
     "register_static_worker",
-    "mark_static_ready",
+    "mark_executor_ready",
     "begin_drain",
     "begin_idle_drain",
     "claim_next",

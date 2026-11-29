@@ -40,6 +40,7 @@ from src.services.worker_pool.claims import (
     PoolClaim,
     admit_external_worker,
     admit_worker,
+    mark_executor_ready,
     register_static_worker,
     report_worker_handlers,
 )
@@ -615,7 +616,9 @@ class ApiExecutor(PoolWorker):
     """One admitted remote worker: workflows, agent runs, services and
     platform jobs, each in a launcher child."""
 
-    def __init__(self, bridge: Bridge, incarnation_id: UUID, *, remote_static: bool = False) -> None:
+    def __init__(
+        self, bridge: Bridge, incarnation_id: UUID, *, remote_static: bool = False, external_worker: bool = False,
+    ) -> None:
         def ready() -> None:
             notification = asyncio.create_task(bridge.request("ready", {}))
             notification.add_done_callback(_observe_task)
@@ -629,6 +632,7 @@ class ApiExecutor(PoolWorker):
         )
         self.incarnation_id = incarnation_id
         self.bridge = bridge
+        self._external_worker = external_worker
         self._reconcile_lock = asyncio.Lock()
         self._reconciled_generation = 0
         self._admission_prepared = False
@@ -813,6 +817,12 @@ class ApiExecutor(PoolWorker):
         assert snapshot is not None
         await super()._prepare_admission()
         await self._apply_reconciled_snapshot(snapshot)
+        if self._external_worker:
+            assert self.budget is not None
+            if not await mark_executor_ready(
+                self.incarnation_id, memory_budget_bytes=self.budget.budget_bytes, allow_adopted=True,
+            ):
+                raise ConnectionError("External launcher lost admission during startup")
         await self.bridge.reconciliation_complete()
         self._admission_prepared = True
 
@@ -1375,7 +1385,7 @@ class RemoteControlHost:
                         select(ExecutionWorker.id).where(
                             ExecutionWorker.id == hello.incarnation_id,
                             ExecutionWorker.form == "external",
-                            ExecutionWorker.state.in_(("ready", "draining")),
+                            ExecutionWorker.state.in_(("starting", "ready", "draining")),
                             ExecutionWorker.capacity_resource_uid == hello.resource_uid,
                             ExecutionWorker.remote_launcher_id == hello.launcher_id,
                             ExecutionWorker.version.is_not(None),
@@ -1432,7 +1442,9 @@ class RemoteControlHost:
             await self._welcome(socket, existing.bridge, lease)
             return existing, FragmentAssembler()
         bridge = Bridge(socket, bootstrap, lease, isolated_job=isolated_job)
-        worker = ApiExecutor(bridge, lease.worker_id, remote_static=hello.form == "static")
+        worker = ApiExecutor(
+            bridge, lease.worker_id, remote_static=hello.form == "static", external_worker=hello.form == "external",
+        )
         await self._welcome(socket, bridge, lease)
         session = RemoteSession(
             bridge, worker, lease, owned_until=acquiring_at + DEFAULT_OWNER_LEASE_SECONDS

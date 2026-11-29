@@ -71,7 +71,7 @@ from src.services.worker_pool.claims import (
     begin_idle_drain,
     claim_next,
     heartbeat_worker,
-    mark_static_ready,
+    mark_executor_ready,
     register_static_worker,
     retire_worker,
 )
@@ -366,7 +366,7 @@ class PoolWorker:
             assert self.budget is not None
             # Not ready if it was declared lost while starting: the claim
             # loop then claims nothing and the heartbeat stops it.
-            await mark_static_ready(
+            await mark_executor_ready(
                 self.incarnation_id, memory_budget_bytes=self.budget.budget_bytes
             )
         background = [

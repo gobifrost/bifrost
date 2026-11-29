@@ -336,6 +336,14 @@ async def test_external_admission_binds_only_the_first_process(db, capacity):
         assert worker.remote_launcher_id == launcher_id
         assert worker.version == "test-worker"
         assert worker.hostname == "physical-worker"
+        assert worker.state == "starting"
+        assert worker.ready_at is None
+    assert await claims.claim_next(worker_id, fits_bytes=GIB, budget_bytes=GIB) is None
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
+    async with db.context() as session:
+        worker = await session.get(ExecutionWorker, worker_id)
+        assert worker.state == "ready"
+        assert worker.ready_at is not None
 
 
 async def test_provider_build_change_is_rejected_before_it_relabels_a_reservation(db, capacity):
@@ -398,6 +406,7 @@ async def test_api_build_rollout_rotates_an_admitted_external_worker(db, capacit
         worker_id, resource_uid=uid, launcher_id=uuid4(), version="test-worker", hostname="old-build",
         actual_handlers=ACTUAL_HANDLERS, actual_compute=ACTUAL_COMPUTE,
     )
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     # A live API/image build supersedes the previously admitted worker build.
     from src.services.worker_pool.controller import LiveControllers
 
@@ -442,7 +451,7 @@ async def test_provider_capacity_is_independent_from_the_global_worker_ceiling(d
     assert worker.memory_limit_bytes == capacity.provider.profile.memory_limit_bytes
 
 
-async def test_provider_failure_never_ends_a_fresh_heartbeat_as_silent(db, capacity):
+async def test_authenticated_startup_uses_heartbeat_after_provider_deadline(db, capacity):
     await _accept_pool_run()
     [worker_id] = await capacity.pool.launch_for_demand(capacity.policy)
     await capacity.pool.reconcile_worker(worker_id, capacity.policy)
@@ -451,9 +460,12 @@ async def test_provider_failure_never_ends_a_fresh_heartbeat_as_silent(db, capac
         worker_id, resource_uid=uid, launcher_id=uuid4(), version="test-worker", hostname="physical-worker",
         actual_handlers=ACTUAL_HANDLERS, actual_compute=ACTUAL_COMPUTE,
     )
+    async with db.context() as session:
+        worker = await session.get(ExecutionWorker, worker_id)
+        worker.created_at -= timedelta(seconds=SETTINGS.pool_start_timeout_seconds + 1)
     await capacity.pool.reconcile_worker(worker_id, capacity.policy)
     async with db.context() as session:
-        assert (await session.get(ExecutionWorker, worker_id)).state == "ready"
+        assert (await session.get(ExecutionWorker, worker_id)).state == "starting"
 
 
 async def test_starting_worker_tolerates_eventual_provider_visibility(db, capacity):
@@ -522,6 +534,7 @@ async def test_lost_provider_resource_fences_its_running_work_before_cleanup(db,
         worker_id, resource_uid=resource["resource_uid"], launcher_id=uuid4(), version="test-worker", hostname="physical-worker",
         actual_handlers=ACTUAL_HANDLERS, actual_compute=ACTUAL_COMPUTE,
     )
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     await claims.heartbeat_worker(
         worker_id, active_runs=0, runs_handled=0, package_generation=0,
         memory_pressured=False, memory_budget_bytes=GIB, memory_reserved_bytes=0,
@@ -752,6 +765,7 @@ async def test_fixed_size_provider_measures_one_cold_worker_before_admission(db,
         version=capacity.provider.profile.worker_version, hostname="cold-provider-worker",
         actual_handlers=ACTUAL_HANDLERS, actual_compute=ACTUAL_COMPUTE,
     ) is not None
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=512 * MIB)
     await _report_budget(worker_id, 512 * MIB)
     await capacity.pool.reconcile()
     async with db.context() as session:
@@ -816,6 +830,7 @@ async def test_fixed_external_profile_calibrates_only_its_declared_limit_before_
         version=capacity.provider.profile.worker_version, hostname="calibrated-provider-worker",
         actual_handlers=ACTUAL_HANDLERS, actual_compute=ACTUAL_COMPUTE,
     ) is not None
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     await _report_budget(worker_id, GIB)
 
     launched = await plan_capacity_launches(replace(capacity.policy, warm_workers=0), (capacity.pool,))

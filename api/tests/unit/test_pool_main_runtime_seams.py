@@ -72,7 +72,7 @@ async def test_an_api_hosted_worker_owns_its_runtime_and_consumers(monkeypatch, 
     monkeypatch.setattr(package_install, "PackageInstallConsumer", MustUseFactory)
     monkeypatch.setattr(agent_run, "AgentRunConsumer", object)
     monkeypatch.setattr(pool_main, "current_package_generation", AsyncMock(return_value=0))
-    monkeypatch.setattr(pool_main, "mark_static_ready", AsyncMock(return_value=True))
+    monkeypatch.setattr(pool_main, "mark_executor_ready", AsyncMock(return_value=True))
     monkeypatch.setattr(pool_main, "retire_worker", AsyncMock())
     monkeypatch.setattr(pool_main, "remove_scheduler_replica", AsyncMock())
     monkeypatch.setattr(pool_main, "replica_heartbeat_loop", AsyncMock())

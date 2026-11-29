@@ -1060,6 +1060,7 @@ async def test_each_lane_reconciles_inventory_before_opening_claims(lane) -> Non
     executor.execution_lane = lane
     executor.admission = object()
     executor._admission_prepared = False
+    executor._external_worker = False
     executor.bridge = SimpleNamespace(admission=None, reconciliation_complete=AsyncMock(), isolated_job=None)
     executor._reconcile_transport_inventory = AsyncMock(return_value={})
     executor._apply_reconciled_snapshot = AsyncMock()

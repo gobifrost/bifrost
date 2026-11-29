@@ -890,6 +890,9 @@ class TemplateProcess:
                 if name != "BIFROST_WORKER_CONTROL_HEADERS"
             }
             if self.profile == "agent_compute":
+                # The workspace may install into the user site while the
+                # credential-free Agent template loads built-in dependencies.
+                child_env["PYTHONNOUSERSITE"] = "1"
                 for name in tuple(child_env):
                     if (
                         name in {

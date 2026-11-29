@@ -160,6 +160,7 @@ class ExternalWorkerPoolController(WorkerCapacityController):
             state, uid, limit = worker.state, worker.capacity_resource_uid, worker.memory_limit_bytes
             version = worker.version
             created_at = worker.created_at
+            authenticated = worker.remote_launcher_id is not None
             deleted_at = worker.capacity_resource_deleted_at
         if state == "reserved" and version != self.profile.worker_version:
             # A provider rollout cannot relabel an already reserved incarnation.
@@ -235,8 +236,9 @@ class ExternalWorkerPoolController(WorkerCapacityController):
         if state not in ("starting", "ready", "draining"):
             return
         reason = None
+        awaiting_launcher = state == "starting" and not authenticated
         if resource is None or resource.state in ("deleted", "stopped"):
-            if resource is None and state == "starting":
+            if resource is None and awaiting_launcher:
                 if _now() - created_at >= timedelta(seconds=self.settings.pool_start_timeout_seconds):
                     reason = "start_timeout"
                 elif _now() - created_at < timedelta(
@@ -250,7 +252,7 @@ class ExternalWorkerPoolController(WorkerCapacityController):
                     reason = "provider_resource_stopped"
             else:
                 reason = "provider_resource_stopped"
-        elif state == "starting":
+        elif awaiting_launcher:
             if _now() - created_at >= timedelta(seconds=self.settings.pool_start_timeout_seconds):
                 reason = "start_timeout"
             elif resource.state == "prepared":
@@ -315,7 +317,7 @@ class ExternalWorkerPoolController(WorkerCapacityController):
                 ExecutionWorker.id == worker_id, silent_executor(),
             )):
                 return
-            if reason == "start_timeout" and worker.state != "starting":
+            if reason == "start_timeout" and (worker.state != "starting" or worker.remote_launcher_id is not None):
                 return
             self._lose(worker, "out_of_memory" if out_of_memory else reason, _now())
             if worker.isolated_platform_job_id is not None:

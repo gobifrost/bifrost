@@ -134,7 +134,7 @@ async def _executor(db, name: str, handlers: list[str], budget: int) -> UUID:
     worker_id = await claims.register_static_worker(
         hostname=name, supported_handlers=handlers,
     )
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=budget)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=budget)
     assert await claims.heartbeat_worker(
         worker_id, active_runs=0, runs_handled=0, package_generation=0,
         memory_pressured=False, memory_budget_bytes=budget, memory_reserved_bytes=0,
@@ -192,7 +192,7 @@ async def test_unreported_summary_occupancy_does_not_cover_demand(db) -> None:
     worker_id = await claims.register_static_worker(
         hostname="unreported", supported_handlers=["workflow.execute", "agent.summarize"],
     )
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     await _dispatch(db, "agent.summarize", 16 * MIB)
     pool = controller.WorkerPoolController(FakeCluster(), SETTINGS, SPEC)  # type: ignore[arg-type]
 
