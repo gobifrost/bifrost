@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import ColumnElement, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.enums import ExecutionStatus
@@ -37,20 +37,14 @@ async def cancel_unstarted_runs_for_deleted_user(session: AsyncSession, user_id:
     return len(result.scalars().all())
 
 
-async def claim_pending_run_for_dispatch(session: AsyncSession, execution_id: UUID) -> bool:
-    """Atomically claim a promoted run before the worker routes it.
-
-    A false result means cancellation or another terminal transition won the
-    race, so the worker must discard its queued message without changing the
-    durable row.
-    """
-    claimed = await session.scalar(
+def pending_run_claim_statement(
+    execution_id: UUID | ColumnElement[UUID],
+    started_at: datetime | ColumnElement[datetime],
+):
+    """Transition a pending run without overwriting a concurrent cancellation."""
+    return (
         update(Execution)
-        .where(Execution.id == execution_id)
-        .where(Execution.status == ExecutionStatus.PENDING)
-        .values(status=ExecutionStatus.RUNNING, started_at=datetime.now(timezone.utc))
+        .where(Execution.id == execution_id, Execution.status == ExecutionStatus.PENDING)
+        .values(status=ExecutionStatus.RUNNING, started_at=started_at)
         .returning(Execution.id)
     )
-    return claimed is not None
-
-

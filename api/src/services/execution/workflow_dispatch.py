@@ -13,22 +13,23 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import DateTime, Uuid, bindparam, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.run_cancellation import claim_pending_run_for_dispatch
+from shared.run_cancellation import pending_run_claim_statement
 from shared.run_lineage import lineage_columns
 from src.core.database import get_db_context
 from src.core.redis_client import PendingExecution, get_redis_client
 from src.models.enums import ExecutionStatus
 from src.models.orm.execution_workers import ExecutionWorkerClaim
 from src.models.orm.executions import Execution
+from src.models.orm.work_dispatches import WorkDispatch
 from src.models.orm.workflows import Workflow
 from src.repositories.executions import owned_workflow_run_predicates
 from src.services.durable_impersonation import pending_durable_impersonation
 from src.services.memory_requests import workflow_request_bytes
 from shared.execution_lanes import resolve_admitted_execution_lane
-from src.services.work_dispatch import WAKE_WORKFLOW, hand_off, stage_dispatch, take_dispatch_payload
+from src.services.work_dispatch import WAKE_WORKFLOW, hand_off, stage_dispatch
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +180,24 @@ async def hand_off_workflow_run(accepted: AcceptedRun) -> None:
     await hand_off(FAMILY)
 
 
+# The pool already holds the queue row lock. Claim the execution and consume
+# the queued payload in one round trip, including when cancellation won.
+_claimed_run = pending_run_claim_statement(
+    bindparam("execution_id", type_=Uuid()),
+    bindparam("started_at", type_=DateTime(timezone=True)),
+).cte("claimed_run")
+_consumed_dispatch = (
+    delete(WorkDispatch)
+    .where(WorkDispatch.id == bindparam("dispatch_id", type_=Uuid()))
+    .returning(WorkDispatch.payload)
+    .cte("consumed_dispatch")
+)
+_CLAIM_WORKFLOW_DISPATCH = select(
+    select(_claimed_run.c.id).exists(),
+    select(_consumed_dispatch.c.payload).scalar_subquery(),
+)
+
+
 async def claim_workflow_dispatch(
     db: AsyncSession,
     *,
@@ -186,8 +205,15 @@ async def claim_workflow_dispatch(
     execution_id: UUID,
 ) -> PendingExecution | None:
     """Claim a dispatched run; None when cancellation or another delivery won."""
-    claimed = await claim_pending_run_for_dispatch(db, execution_id)
-    payload = await take_dispatch_payload(db, dispatch_id)
+    result = await db.execute(
+        _CLAIM_WORKFLOW_DISPATCH,
+        {
+            "execution_id": execution_id,
+            "dispatch_id": dispatch_id,
+            "started_at": datetime.now(timezone.utc),
+        },
+    )
+    claimed, payload = result.one()
     if not claimed:
         return None
     if payload is None:

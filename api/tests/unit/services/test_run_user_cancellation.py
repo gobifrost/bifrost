@@ -78,7 +78,7 @@ async def test_cancels_every_unstarted_run_for_the_deleted_user(db_session):
 
 @pytest.mark.asyncio
 async def test_cancelled_queued_run_cannot_be_claimed_for_dispatch(db_session):
-    from shared.run_cancellation import claim_pending_run_for_dispatch
+    from shared.run_cancellation import pending_run_claim_statement
 
     execution = Execution(
         workflow_name="already-cancelled",
@@ -88,7 +88,9 @@ async def test_cancelled_queued_run_cannot_be_claimed_for_dispatch(db_session):
     db_session.add(execution)
     await db_session.flush()
 
-    assert await claim_pending_run_for_dispatch(db_session, execution.id) is False
+    assert await db_session.scalar(
+        pending_run_claim_statement(execution.id, datetime.now(timezone.utc))
+    ) is None
     await db_session.refresh(execution)
     assert execution.status is ExecutionStatus.CANCELLED
 
