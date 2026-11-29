@@ -1781,8 +1781,25 @@ def test_agent_work_fits_only_free_budgets_of_workers_that_claim_agent_runs() ->
 async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
     from src.services.memory_requests import JOB_BASELINE_ESTIMATE_BYTES, sized_job_limit_bytes
 
+    requested = 3 * GIB
+    largest_limit = 8192 * MIB
+    threshold = SETTINGS.memory_pressure_threshold
+    sized_limit = sized_job_limit_bytes(requested, threshold, JOB_BASELINE_ESTIMATE_BYTES, largest_limit)
+    assert sized_limit is not None
+    # The controller reserves only calibrated sizes. Historical samples
+    # represent a provider that has already observed these limits.
+    for limit in (POLICY.worker_memory_mib * MIB, sized_limit, largest_limit):
+        sample = await _job_worker(db.sessions, state="ready")
+        async with db.sessions() as session:
+            await session.execute(
+                update(ExecutionWorker).where(ExecutionWorker.id == sample.id).values(memory_limit_bytes=limit)
+            )
+            await session.commit()
+        await _report_budget(sample.id, int(limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES)
+        await claims.retire_worker(sample.id, runs_handled=0)
+
     execution_id = await _accept_pool_run()
-    await _set_request(db.sessions, execution_id, 3 * GIB)
+    await _set_request(db.sessions, execution_id, requested)
     cluster = FakeCluster()
     pool = controller.WorkerPoolController(cluster, SETTINGS, SPEC)  # type: ignore[arg-type]
 
@@ -1796,17 +1813,18 @@ async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
         )
     assert worker.resource_class == "sized"
     assert worker.reserved_for_dispatch_id == dispatch_id
-    assert worker.memory_limit_bytes == sized_job_limit_bytes(
-        3 * GIB, 0.85, JOB_BASELINE_ESTIMATE_BYTES, 8192 * MIB
-    )
-    # The pre-launch baseline is code-owned, so the exact dispatch can reserve
-    # a sized worker before its first telemetry sample exists.
+    assert worker.memory_limit_bytes == sized_limit
+    # Historical calibration lets the new worker reserve this dispatch
+    # before its own first telemetry sample.
     await pool.reconcile()
     async with get_redis() as redis:
-        assert await redis.get(LAUNCHABLE_KEY) == ""
+        assert await redis.get(LAUNCHABLE_KEY) == str(
+            int(largest_limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES
+        )
     await _admit(db.sessions, worker_id, pool_up=False)
-    await _report_budget(worker_id, 4 * GIB)
-    assert await _claim(worker_id, fits=4 * GIB, budget=4 * GIB) is not None
+    sized_budget = int(sized_limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES
+    await _report_budget(worker_id, sized_budget)
+    assert await _claim(worker_id, fits=sized_budget, budget=sized_budget) is not None
 
 
 async def test_a_job_worker_counts_its_expected_budget_until_it_reports_one(db) -> None:

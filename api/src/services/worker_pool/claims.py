@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import exists, func, select, text, tuple_, update
+from sqlalchemy import DateTime, bindparam, exists, func, insert, literal, select, text, tuple_, update
+from sqlalchemy.orm import aliased
 
 from src.core.database import get_db_context, get_liveness_db_context
 from src.models.orm.execution_workers import MANAGED_WORKER_FORMS, ExecutionWorker, ExecutionWorkerClaim
@@ -216,12 +217,19 @@ async def claim_next(
     the transaction fails.
     """
     pairs = [pair for pair in handlers if pair in SUPPORTED_HANDLERS]
-    unassigned = (
-        WorkDispatch.assigned_worker_id.is_(None),
-        WorkDispatch.execution_lane == select(ExecutionWorker.execution_lane)
-        .where(ExecutionWorker.id == incarnation_id).scalar_subquery(),
-        tuple_(WorkDispatch.handler, WorkDispatch.handler_version).in_(pairs),
+    worker_lane = (
+        select(ExecutionWorker.execution_lane)
+        .where(ExecutionWorker.id == incarnation_id)
+        .scalar_subquery()
     )
+
+    def unassigned(dispatch):
+        return (
+            dispatch.assigned_worker_id.is_(None),
+            dispatch.execution_lane == worker_lane,
+            tuple_(dispatch.handler, dispatch.handler_version).in_(pairs),
+        )
+
     reserved_for = (
         select(ExecutionWorker.reserved_for_dispatch_id)
         .where(ExecutionWorker.id == incarnation_id)
@@ -234,7 +242,7 @@ async def claim_next(
     candidate = (
         select(WorkDispatch.id, WorkDispatch.created_at)
         .where(
-            *unassigned,
+            *unassigned(WorkDispatch),
             worker_supports_handler,
             (WorkDispatch.memory_request_bytes <= fits_bytes)
             | (
@@ -247,12 +255,53 @@ async def claim_next(
             WorkDispatch.created_at.asc(),
         )
         .limit(1)
-        .with_for_update(skip_locked=True)
+        .with_for_update(of=WorkDispatch, skip_locked=True)
+        .cte("claim_candidate")
+        .prefix_with("MATERIALIZED")
     )
     ready = exists().where(
         ExecutionWorker.id == incarnation_id,
         ExecutionWorker.state == "ready",
         ExecutionWorker.supported_handlers.op("?")(WorkDispatch.handler),
+    )
+    older = aliased(WorkDispatch)
+    blocked = (
+        select(1)
+        .where(
+            *unassigned(older),
+            older.created_at < candidate.c.created_at,
+            older.created_at < bindparam("starved_before", type_=DateTime(timezone=True)),
+            older.memory_request_bytes > fits_bytes,
+            older.memory_request_bytes <= budget_bytes,
+        )
+        .correlate(candidate)
+        .exists()
+    )
+    # Pick and assign from the same queue snapshot. The dependent insert uses
+    # the returned row, so a blocked or unavailable candidate has no claim.
+    assigned = (
+        update(WorkDispatch)
+        .where(WorkDispatch.id == candidate.c.id, ready, ~blocked)
+        .values(assigned_worker_id=incarnation_id)
+        .returning(
+            WorkDispatch.id.label("dispatch_id"),
+            WorkDispatch.handler.label("handler"),
+            WorkDispatch.message.label("message"),
+            WorkDispatch.family.label("dispatch_family"),
+            WorkDispatch.subject_id.label("subject"),
+            WorkDispatch.memory_request_bytes.label("memory_request_bytes"),
+            WorkDispatch.created_at.label("queued_at"),
+        )
+        .cte("assigned_dispatch")
+    )
+    claim_id = uuid4()
+    recorded = (
+        insert(ExecutionWorkerClaim)
+        .from_select(
+            ["id", "worker_id", "family", "subject_id"],
+            select(literal(claim_id), literal(incarnation_id), assigned.c.dispatch_family, assigned.c.subject),
+        )
+        .cte("recorded_claim")
     )
     claim: PoolClaim | None = None
     reserved = False
@@ -260,49 +309,14 @@ async def claim_next(
         async with get_db_context() as db:
             if not await fence_remote_owner(db, for_update=True):
                 return None
-            picked = (await db.execute(candidate)).one_or_none()
-            if picked is None:
-                return None
-            blocked = await db.scalar(
-                select(
-                    exists().where(
-                        *unassigned,
-                        WorkDispatch.created_at < picked.created_at,
-                        WorkDispatch.created_at < _now() - HEAD_OF_LINE_WAIT,
-                        WorkDispatch.memory_request_bytes > fits_bytes,
-                        WorkDispatch.memory_request_bytes <= budget_bytes,
-                    )
-                )
-            )
-            if blocked:
-                return None
             row = (
                 await db.execute(
-                    update(WorkDispatch)
-                    .where(WorkDispatch.id == picked.id, ready)
-                    .values(assigned_worker_id=incarnation_id)
-                    .returning(
-                        WorkDispatch.id.label("dispatch_id"),
-                        WorkDispatch.handler.label("handler"),
-                        WorkDispatch.message.label("message"),
-                        WorkDispatch.family.label("dispatch_family"),
-                        WorkDispatch.subject_id.label("subject"),
-                        WorkDispatch.memory_request_bytes.label("memory_request_bytes"),
-                        WorkDispatch.created_at.label("queued_at"),
-                    )
+                    select(assigned).add_cte(recorded),
+                    {"starved_before": _now() - HEAD_OF_LINE_WAIT},
                 )
             ).one_or_none()
             if row is None:
                 return None
-            claim_id = uuid4()
-            db.add(
-                ExecutionWorkerClaim(
-                    id=claim_id,
-                    worker_id=incarnation_id,
-                    family=row.dispatch_family,
-                    subject_id=row.subject,
-                )
-            )
             claimed = None
             if row.handler == "workflow.execute":
                 from src.services.execution.workflow_dispatch import claim_workflow_dispatch
