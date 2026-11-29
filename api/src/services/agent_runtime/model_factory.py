@@ -314,6 +314,15 @@ def create_agent_model(config: LLMConfig, *, model: str | None = None) -> Model:
             # OpenCode Go likewise serves most of its curated coding models
             # through Chat Completions; its Grok/GPT Luna/Muse Spark entries
             # use the Responses API instead.
+            #
+            # DeepSeek also gets no per-tool ``strict`` flags. Pydantic AI
+            # marks a function tool strict when its schema happens to be
+            # strict-compatible, so an agent's tools arrive as a mix, and
+            # DeepSeek deployments (Microsoft Foundry's DeepSeek-V4-Pro and
+            # DeepSeek-V4.1-Flash-1017, verified 2026-11-28) reject the whole
+            # request: "Cannot use strict tool with non-strict tool in the
+            # same request". Arguments are validated against the schema on
+            # our side either way.
             if deepseek_direct:
                 from pydantic_ai.profiles import ModelProfile
 
@@ -321,7 +330,8 @@ def create_agent_model(config: LLMConfig, *, model: str | None = None) -> Model:
                     model_name,
                     provider=provider,
                     profile=ModelProfile(
-                        openai_chat_supports_max_completion_tokens=False
+                        openai_chat_supports_max_completion_tokens=False,
+                        openai_supports_strict_tool_definition=False,
                     ),
                 )
             return OpenAIChatModel(model_name, provider=provider)
