@@ -284,6 +284,7 @@ class Launcher:
         self.secret = secret
         self._authenticated_control = authenticated_control
         self.session_generation = 0
+        self._send_compute_terminal = False
         self._sequence = 0
         self._last_command_sequence = 0
         self._hello_sequence = 0
@@ -369,29 +370,32 @@ class Launcher:
 
     async def send(self, payload: dict[str, Any]) -> None:
         async with self._send_lock:
-            if self.session_generation < 1:
-                raise ConnectionError("launcher has no fenced API session")
-            envelope = ControlEnvelope(
-                session_generation=self.session_generation,
-                sequence=self._sequence + 1,
-                kind="event",
-                payload=payload,
-            )
-            sent = 0
-            for frame in fragment(envelope):
-                raw = frame.to_json()
-                try:
-                    await self.socket.send(raw)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    # Background task logging must not recover credentials
-                    # echoed in a transport exception or WebSocket close reason.
-                    raise ConnectionError("remote control transport is unavailable") from (
-                        None if self._authenticated_control else exc
-                    )
-                sent += 1
-            self._sequence += sent
+            await self._send_event_locked(payload)
+
+    async def _send_event_locked(self, payload: dict[str, Any]) -> None:
+        if self.session_generation < 1:
+            raise ConnectionError("launcher has no fenced API session")
+        envelope = ControlEnvelope(
+            session_generation=self.session_generation,
+            sequence=self._sequence + 1,
+            kind="event",
+            payload=payload,
+        )
+        sent = 0
+        for frame in fragment(envelope):
+            raw = frame.to_json()
+            try:
+                await self.socket.send(raw)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # Background task logging must not recover credentials
+                # echoed in a transport exception or WebSocket close reason.
+                raise ConnectionError("remote control transport is unavailable") from (
+                    None if self._authenticated_control else exc
+                )
+            sent += 1
+        self._sequence += sent
 
     async def send_terminal(
         self, payload: dict[str, Any], *, inventory: dict[str, Any]
@@ -515,6 +519,7 @@ class Launcher:
         if (self.identity.form == "external" or self.compute_only) and welcome.get("api_version") != get_version():
             raise RuntimeError("External worker build must match the connected API build")
         self.session_generation = welcome["session_generation"]
+        self._send_compute_terminal = welcome.get("agent_compute_terminal_event") is True
         self._sequence = 0
         self._last_command_sequence = 0
 
@@ -1066,9 +1071,13 @@ class Launcher:
             })
 
     async def send_agent_compute_state(self, stage: AgentComputeStage) -> None:
-        """Wake the API to read the retained terminal state by exact binding."""
+        """Deliver the retained result to the current API session."""
         with contextlib.suppress(ConnectionError):
-            await self.send({"event": "agent_compute_state", **_agent_compute_binding_dict(stage.binding)})
+            async with self._send_lock:
+                payload: dict[str, Any] = {"event": "agent_compute_state", **_agent_compute_binding_dict(stage.binding)}
+                if self._send_compute_terminal and stage.terminal is not None:
+                    payload["terminal"] = stage.terminal
+                await self._send_event_locked(payload)
 
     async def resend_agent_compute_rpcs(self) -> None:
         """Replay unresolved child callbacks once after a new inventory frame."""

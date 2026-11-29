@@ -90,6 +90,7 @@ async def test_summary_api_callback_and_real_compute_child_share_one_completion(
             raise AssertionError(event["event"])
 
     launcher.send = receive
+    launcher._send_event_locked = receive
     try:
         await launcher.start_agent_compute_template()
         assert launcher.agent_template is None

@@ -118,6 +118,7 @@ class ComputeStageHost(ABC):
         self.release_requested = False
         self._input_sha256: str | None = None
         self._terminal: dict[str, Any] | None = None
+        self._notified_terminal: dict[str, Any] | None = None
         self._run_lock = asyncio.Lock()
         self.state_changed = asyncio.Event()
         runtimes = getattr(bridge, "agent_compute_runtimes", None)
@@ -224,18 +225,24 @@ class ComputeStageHost(ABC):
         await asyncio.shield(task)
 
     def handle_state(self, event: Mapping[str, Any]) -> None:
-        """Wake terminal waiters after an exact bound state notification."""
+        """Retain a result from the exact bound stage, or wake for readback."""
 
         expected = {"event", *self._bound_binding()}
         if (
             not isinstance(event, Mapping)
-            or set(event) != expected
+            or set(event) - {"terminal"} != expected
+            or ("terminal" in event and not isinstance(event["terminal"], dict))
             or event.get("event") != "agent_compute_state"
             or any(
                 event.get(key) != value for key, value in self._bound_binding().items()
             )
         ):
             raise RemoteAgentRuntimeError("Agent compute state notification is invalid")
+        if "terminal" in event:
+            terminal = event["terminal"]
+            if self._notified_terminal is not None and terminal != self._notified_terminal:
+                raise RemoteAgentRuntimeError("Agent compute terminal result changed")
+            self._notified_terminal = terminal
         self.state_changed.set()
 
     async def release(self) -> None:
@@ -315,6 +322,13 @@ class ComputeStageHost(ABC):
             # after a reconnect if that notification was missed.
             await self.state_changed.wait()
             self.state_changed.clear()
+            if (notified := self._notified_terminal) is not None:
+                await self._ready()
+                # The result remains worker-provided data. Apply the same
+                # live run and owner fence as the status request it replaces.
+                async with self.authorize_send():
+                    self._terminal = notified
+                return notified
             status = await self._status()
             terminal = status.get("terminal")
             if isinstance(terminal, dict):

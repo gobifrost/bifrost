@@ -323,7 +323,8 @@ async def test_chat_event_ack_waits_for_consumer_advance_then_returns_terminal_r
 
 
 @pytest.mark.asyncio
-async def test_api_host_completes_against_real_launcher_and_compute_child(monkeypatch):
+@pytest.mark.parametrize("push_terminal", [False, True])
+async def test_api_host_completes_against_real_launcher_and_compute_child(monkeypatch, push_terminal):
     """Exercise the shared wire lifecycle instead of a mocked stage machine."""
     from unittest.mock import AsyncMock
 
@@ -347,12 +348,14 @@ async def test_api_host_completes_against_real_launcher_and_compute_child(monkey
         ),
         secret="test-control-secret",
     )
+    launcher._send_compute_terminal = push_terminal
     launcher.pressure_threshold = 0.9
     launcher.dangerous_memory_ratio = 0.95
 
     class PhysicalBridge(Bridge):
         async def request(self, action, payload, *, authorization):
             async with authorization:
+                self.calls.append(action)
                 if action == "agent_compute_status":
                     return launcher.agent_compute_status(payload)
                 if action == "agent_compute_start":
@@ -376,11 +379,13 @@ async def test_api_host_completes_against_real_launcher_and_compute_child(monkey
             raise AssertionError(event["event"])
 
     monkeypatch.setattr(launcher, "send", receive)
+    monkeypatch.setattr(launcher, "_send_event_locked", receive)
     try:
         await launcher.start_agent_compute_template()
         async with asyncio.timeout(30):
             result = await proxy.run("go")
         assert result.output == "real compute completed"
+        assert bridge.calls.count("agent_compute_status") == (0 if push_terminal else 1)
         assert usage.input_tokens == 3
         assert usage.output_tokens == 2
         assert usage.cost == Decimal("0.0003")
@@ -573,6 +578,28 @@ async def test_leaving_stream_context_cancels_and_joins_terminal_watcher(monkeyp
             await entered.wait()
         assert exited.is_set()
         assert not host._run_lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_pushed_terminal_requires_live_authorization():
+    model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("unused")]))
+    runtime_plan = plan()
+    bridge = Bridge(binding_for(runtime_plan, model))
+    host = runtime(runtime_plan, bridge, bridge.binding, model)
+    await host._start("go", [])
+
+    @asynccontextmanager
+    async def refuse():
+        raise PermissionError("revoked")
+        yield
+
+    host.authorize_send = refuse
+    host.handle_state({
+        "event": "agent_compute_state", **host._bound_binding(), "terminal": {"ok": True},
+    })
+    with pytest.raises(PermissionError, match="revoked"):
+        await host._wait_terminal()
+    assert bridge.calls == ["agent_compute_start"]
 
 
 @pytest.mark.asyncio

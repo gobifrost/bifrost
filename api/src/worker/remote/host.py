@@ -1212,6 +1212,7 @@ class RemoteControlHost:
             await socket.send_text(json.dumps({
                 "event": "welcome", "session_generation": lease.session_generation,
                 "api_version": get_version(),
+                "agent_compute_terminal_event": True,
             }))
             startup = ControlEnvelope(
                 session_generation=lease.session_generation, sequence=bridge._sequence + 1,
