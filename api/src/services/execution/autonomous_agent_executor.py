@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 
 import redis.asyncio as aioredis
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -897,20 +898,23 @@ class AutonomousAgentExecutor:
     async def _flush_rows(
         self, session: AsyncSession, steps: list[dict[str, Any]], usages: list[dict[str, Any]],
     ) -> None:
-        if steps:
-            for step_data in steps:
-                step = AgentRunStep(
-                    id=UUID(step_data["id"]),
-                    run_id=UUID(step_data["run_id"]),
-                    step_number=step_data["step_number"],
-                    type=step_data["type"],
-                    content=step_data.get("content"),
-                    tokens_used=step_data.get("tokens_used"),
-                    duration_ms=step_data.get("duration_ms"),
-                )
-                session.add(step)
+        for step in steps:
+            session.add(AgentRunStep(**self._step_values(step)))
+        await self._flush_usage(session, usages)
 
-        # Flush AI usage from this executor
+    @staticmethod
+    def _step_values(step: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": UUID(step["id"]),
+            "run_id": UUID(step["run_id"]),
+            "step_number": step["step_number"],
+            "type": step["type"],
+            "content": step.get("content"),
+            "tokens_used": step.get("tokens_used"),
+            "duration_ms": step.get("duration_ms"),
+        }
+
+    async def _flush_usage(self, session: AsyncSession, usages: list[dict[str, Any]]) -> None:
         if usages and self.redis_client:
             from src.services.ai_usage_service import record_ai_usage
 
@@ -1754,10 +1758,21 @@ class AutonomousAgentExecutor:
             return
         first_id = UUID(steps[0]["id"])
 
+        statement = (
+            insert(AgentRunStep)
+            .values([self._step_values(step) for step in steps])
+            .on_conflict_do_nothing(index_elements=[AgentRunStep.id])
+            .returning(AgentRunStep.id)
+        )
+
         async def persist(db: AsyncSession) -> None:
-            if await db.scalar(select(AgentRunStep.id).where(AgentRunStep.id == first_id)):
+            inserted = (await db.scalars(statement)).all()
+            if not inserted:
+                # The whole evidence batch committed, but its reply was lost.
                 return
-            await self._flush_rows(db, steps, usages)
+            if len(inserted) != len(steps):
+                raise RuntimeError("Agent compute evidence batch overlaps an existing checkpoint")
+            await self._flush_usage(db, usages)
             await db.commit()
 
         async def checkpoint() -> None:
