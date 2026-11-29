@@ -20,6 +20,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import { CloudflareCostEstimate } from "./CloudflareCostEstimate";
 import { SettingsLoadError } from "@/components/shared/SettingsLoadError";
 import { SettingsToggleRow } from "@/components/shared/SettingsToggleRow";
 import { observePlatformJob } from "@/services/platformJobs";
@@ -83,7 +84,7 @@ function isTerminalJob(job: PlatformJobUpdate) {
 	return TERMINAL_JOB_STATUSES.has(job.status);
 }
 
-export function CloudflareCapacitySettings() {
+export function useCloudflareCapacitySettings() {
 	const mounted = useRef(true);
 	const [capacity, setCapacity] = useState<CloudflareCapacityStatus | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -274,6 +275,25 @@ export function CloudflareCapacitySettings() {
 		: false;
 	const rulesDisabled = !capacity?.configured || savingRules || submitting;
 
+	return {
+		capacity, loading, loadError, apiKey, setApiKey, maxWorkers, setMaxWorkers,
+		accountId, setAccountId, submitting, submitError, progress, rules, setRules,
+		savingRules, rulesError, loadCapacity, selectedAccountRequired, workerLimit,
+		initialConnection, busy, canConnect, submit, saveRules, presentation,
+		memoryLimit, actionLabel, rulesDirty, rulesDisabled,
+	};
+}
+
+type CloudflareSettingsState = ReturnType<typeof useCloudflareCapacitySettings>;
+
+export function CloudflareCapacitySettings({ state }: { state: CloudflareSettingsState }) {
+	const {
+		capacity, loading, loadError, apiKey, setApiKey, maxWorkers, setMaxWorkers,
+		accountId, setAccountId, submitting, submitError, progress, loadCapacity,
+		selectedAccountRequired, workerLimit, initialConnection, busy, canConnect,
+		submit, presentation, memoryLimit, actionLabel,
+	} = state;
+
 	return (
 		<Card>
 			<CardHeader>
@@ -283,8 +303,7 @@ export function CloudflareCapacitySettings() {
 					{presentation && <Badge variant={presentation.variant}>{presentation.label}</Badge>}
 				</div>
 				<CardDescription>
-					Connect Cloudflare as an additional worker provider for this Bifrost
-					installation.
+					Connect Cloudflare Containers and manage the worker limit and API key.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-5">
@@ -414,65 +433,6 @@ export function CloudflareCapacitySettings() {
 							</>
 						)}
 
-						<section className="space-y-4 border-t pt-5" aria-labelledby="cloudflare-start-rules">
-							<div className="space-y-1">
-								<h3 id="cloudflare-start-rules" className="font-medium">Cloudflare Start Rules</h3>
-								<p className="text-sm text-muted-foreground">
-									Choose which Normal work can start Cloudflare capacity. Available local workers are always reused first, and Fast Path stays local.
-								</p>
-							</div>
-							<div className="space-y-2">
-								<SettingsToggleRow
-									id="cloudflare-workflow-rules"
-									label="Run Workflows and Services"
-									description="Start supported Normal workflow and service work on Cloudflare when local workers are unavailable."
-									checked={rules.workflows}
-									disabled={rulesDisabled}
-									onChange={(workflows) => setRules((current) => ({ ...current, workflows }))}
-								/>
-								<SettingsToggleRow
-									id="cloudflare-agent-rules"
-									label="Run Agents and Summaries"
-									description="Start supported Normal agents and summaries on Cloudflare when local workers are unavailable."
-									checked={rules.agents}
-									disabled={rulesDisabled}
-									onChange={(agents) => setRules((current) => ({ ...current, agents }))}
-								/>
-								<SettingsToggleRow
-									id="cloudflare-app-build-rules"
-									label="Run App Builds"
-									description="Start compatible Normal independent App deployments and SDK updates on Cloudflare. High-memory work stays on other capacity."
-									checked={rules.app_builds}
-									disabled={rulesDisabled}
-									onChange={(app_builds) => setRules((current) => ({ ...current, app_builds }))}
-								/>
-								<SettingsToggleRow
-									id="cloudflare-other-job-rules"
-									label="Run Other Jobs"
-									description="Start other supported Normal jobs on Cloudflare when local workers are unavailable."
-									checked={rules.other_jobs}
-									disabled={rulesDisabled}
-									onChange={(other_jobs) => setRules((current) => ({ ...current, other_jobs }))}
-								/>
-								<SettingsToggleRow
-									id="cloudflare-prefer-kubernetes"
-									label="Let Kubernetes Scale First"
-									description="Let Kubernetes add worker capacity before Cloudflare starts selected Normal work."
-									checked={rules.prefer_kubernetes}
-									disabled={rulesDisabled}
-									onChange={(prefer_kubernetes) => setRules((current) => ({ ...current, prefer_kubernetes }))}
-								/>
-							</div>
-							<p className="text-sm text-muted-foreground">
-								With no local worker or Kubernetes capacity, Cloudflare handles all supported Normal work. A running Cloudflare worker can finish any supported Normal work.
-							</p>
-							{rulesError && <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{rulesError}</p>}
-							<Button type="button" variant="outline" className="min-h-11" disabled={rulesDisabled || !rulesDirty} onClick={() => void saveRules()}>
-								{savingRules && <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin motion-reduce:animate-none" />}
-								Save Cloudflare Rules
-							</Button>
-						</section>
-
 						{capacity.status !== "provisioning" && (
 							<div className="flex flex-wrap items-center gap-3 border-t pt-5">
 								<Button type="button" className="min-h-11" disabled={!canConnect} onClick={() => void submit("connect")}>
@@ -492,6 +452,82 @@ export function CloudflareCapacitySettings() {
 						)}
 					</>
 				)}
+				{capacity && !loading && (
+					<CloudflareCostEstimate
+						maxWorkers={workerLimit}
+						memoryLimitBytes={capacity.memory_limit_bytes}
+					/>
+				)}
+			</CardContent>
+		</Card>
+	);
+}
+
+export function CloudflarePlacementSettings({ state }: { state: CloudflareSettingsState }) {
+	const {
+		rules, setRules, rulesError, rulesDisabled, rulesDirty, savingRules, saveRules,
+	} = state;
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Cloudflare Start Rules</CardTitle>
+				<CardDescription>
+					Choose which Normal jobs can start cloud workers when local capacity is unavailable.
+					Fast Path stays local.
+				</CardDescription>
+			</CardHeader>
+			<CardContent className="space-y-4">
+				<div className="space-y-2">
+					<SettingsToggleRow
+						id="cloudflare-workflow-rules"
+						label="Run Workflows and Services"
+						description="Start supported Normal workflow and service work on Cloudflare when local workers are unavailable."
+						checked={rules.workflows}
+						disabled={rulesDisabled}
+						onChange={(workflows) => setRules((current) => ({ ...current, workflows }))}
+					/>
+					<SettingsToggleRow
+						id="cloudflare-agent-rules"
+						label="Run Agents and Summaries"
+						description="Start supported Normal agents and summaries on Cloudflare when local workers are unavailable."
+						checked={rules.agents}
+						disabled={rulesDisabled}
+						onChange={(agents) => setRules((current) => ({ ...current, agents }))}
+					/>
+					<SettingsToggleRow
+						id="cloudflare-app-build-rules"
+						label="Run App Builds"
+						description="Start compatible App deployments and SDK updates on Cloudflare, including isolated builds that fit the worker profile."
+						checked={rules.app_builds}
+						disabled={rulesDisabled}
+						onChange={(app_builds) => setRules((current) => ({ ...current, app_builds }))}
+					/>
+					<SettingsToggleRow
+						id="cloudflare-other-job-rules"
+						label="Run Other Jobs"
+						description="Start other supported Normal jobs on Cloudflare when local workers are unavailable."
+						checked={rules.other_jobs}
+						disabled={rulesDisabled}
+						onChange={(other_jobs) => setRules((current) => ({ ...current, other_jobs }))}
+					/>
+					<SettingsToggleRow
+						id="cloudflare-prefer-kubernetes"
+						label="Let Kubernetes Scale First"
+						description="Let Kubernetes add worker capacity before Cloudflare starts selected Normal work."
+						checked={rules.prefer_kubernetes}
+						disabled={rulesDisabled}
+						onChange={(prefer_kubernetes) => setRules((current) => ({ ...current, prefer_kubernetes }))}
+					/>
+				</div>
+				<p className="text-sm text-muted-foreground">
+					With no local worker or Kubernetes capacity, Cloudflare handles all supported Normal work. A running Cloudflare worker can finish any supported Normal work.
+				</p>
+				{rulesError && <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{rulesError}</p>}
+				<Button type="button" variant="outline" className="min-h-11" disabled={rulesDisabled || !rulesDirty} onClick={() => void saveRules()}>
+					{savingRules && <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin motion-reduce:animate-none" />}
+					Save Cloudflare Rules
+				</Button>
 			</CardContent>
 		</Card>
 	);

@@ -14,7 +14,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SettingsToggleRow } from "@/components/shared/SettingsToggleRow";
 import { SettingsLoadError } from "@/components/shared/SettingsLoadError";
-import { CloudflareCapacitySettings } from "./CloudflareCapacitySettings";
+import {
+	CloudflareCapacitySettings,
+	CloudflarePlacementSettings,
+	useCloudflareCapacitySettings,
+} from "./CloudflareCapacitySettings";
 import { WorkerCapacityOverview } from "./WorkerCapacityOverview";
 import { formatDateShort } from "@/lib/utils";
 import {
@@ -309,7 +313,9 @@ function ConcurrencyInput({
 }
 
 export function KubernetesSettings() {
+	const cloudflare = useCloudflareCapacitySettings();
 	const [kubernetesAvailable, setKubernetesAvailable] = useState(false);
+	const isolationAvailable = kubernetesAvailable || cloudflare.capacity?.active === true;
 	const [settings, setSettings] =
 		useState<KubernetesExecutionSettings | null>(null);
 	const [draft, setDraft] = useState<ScalingDraft | null>(null);
@@ -481,13 +487,13 @@ export function KubernetesSettings() {
 	};
 
 	const toggleIsolation = async (enabled: boolean) => {
-		if (busy || !kubernetesAvailable) return;
+		if (busy || !isolationAvailable) return;
 		const result = await savePolicy(
 			"isolation",
 			{ isolated_jobs_enabled: enabled },
 			[],
 			enabled
-				? "Build jobs will run in isolated pods"
+				? "Selected build jobs will use dedicated workers"
 				: "Build jobs will run on workers",
 		);
 		if (result instanceof KubernetesRequestError) {
@@ -535,7 +541,7 @@ export function KubernetesSettings() {
 	};
 
 	const handleToggle = (job: KubernetesExecutionJobType, next: boolean) => {
-		if (!kubernetesAvailable) return;
+		if (!isolationAvailable) return;
 		return saveJobType(
 			job,
 			{ enabled: next },
@@ -574,8 +580,12 @@ export function KubernetesSettings() {
 					without a restart.
 				</p>
 			</div>
-			<CloudflareCapacitySettings />
-			<WorkerCapacityOverview />
+			<nav aria-label="Worker Settings Sections" className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+				<a className="text-primary underline underline-offset-4" href="#worker-capacity">Capacity</a>
+				<a className="text-primary underline underline-offset-4" href="#job-placement">Job Placement</a>
+				<a className="text-primary underline underline-offset-4" href="#worker-providers">Providers &amp; Costs</a>
+			</nav>
+			<div id="worker-capacity"><WorkerCapacityOverview /></div>
 
 			{loadError && (
 				<SettingsLoadError name="worker settings" onRetry={retry} />
@@ -600,7 +610,7 @@ export function KubernetesSettings() {
 				<CardHeader>
 					<div className="flex items-center gap-2">
 						<Boxes aria-hidden="true" className="h-5 w-5" />
-						<CardTitle>Scaling</CardTitle>
+						<CardTitle>Worker Pool Limits</CardTitle>
 					</div>
 					<CardDescription>
 						Workers start as work arrives and stop when idle, within
@@ -690,138 +700,141 @@ export function KubernetesSettings() {
 				</CardContent>
 			</Card>
 
-			<Card>
-				<CardHeader>
-					<div className="flex items-center gap-2">
-						<Boxes aria-hidden="true" className="h-5 w-5" />
-						<CardTitle>Isolated Jobs</CardTitle>
-					</div>
-					<CardDescription>
-						Run build jobs in their own Kubernetes pod. Without
-						isolation, they run on workers, and the pool scales up
-						to make room.
-					</CardDescription>
-				</CardHeader>
-				{settings && (
-					<CardContent className="space-y-6">
-						{!kubernetesAvailable && (
-							<p
-								role="status"
-								className="text-sm text-muted-foreground"
-							>
-								Kubernetes isolation is unavailable in this
-								deployment. Worker scaling and job concurrency
-								remain configurable.
-							</p>
-						)}
-						<div className="space-y-2">
-							<SettingsToggleRow
-								id="k8s-isolated-jobs"
-								label="Isolate Build Jobs"
-								description="When turned off, queued jobs move to a worker and pods already running finish."
-								checked={settings.policy.isolated_jobs_enabled}
-								disabled={busy || !kubernetesAvailable}
-								busy={
-									saving === "isolation"
-										? "saving"
-										: undefined
-								}
-								onChange={(value) =>
-									void toggleIsolation(value)
-								}
-							/>
-							<ProvenanceNote
-								provenance={provenance}
-								field="isolated_jobs_enabled"
-							/>
+			<section className="space-y-4" aria-labelledby="job-placement">
+				<h3 id="job-placement" className="text-lg font-semibold">Job Placement</h3>
+				<CloudflarePlacementSettings state={cloudflare} />
+				<Card>
+					<CardHeader>
+						<div className="flex items-center gap-2">
+							<Boxes aria-hidden="true" className="h-5 w-5" />
+							<CardTitle>Isolated Jobs</CardTitle>
 						</div>
-
-						<NumberField
-							id="k8s-max_isolated_pods"
-							label="Max Isolated Pods"
-							help="The most isolated pods that run at once."
-							value={podsDraft}
-							error={podsError ?? undefined}
-							disabled={busy || !kubernetesAvailable}
-							provenance={provenance}
-							field="max_isolated_pods"
-							onChange={(value) => {
-								setPodsDraft(value);
-								edit("max_isolated_pods");
-								setPodsError(null);
-							}}
-							onEnter={() => void saveMaxPods()}
-							action={
-								<Button
-									type="button"
-									variant="outline"
-									className="min-h-11"
-									disabled={
-										busy ||
-										!kubernetesAvailable ||
-										!podsDirty
-									}
-									onClick={() => void saveMaxPods()}
+						<CardDescription>
+							Give selected jobs a dedicated worker. Compatible isolated builds can use Cloudflare when the start rules and worker profile allow it.
+						</CardDescription>
+					</CardHeader>
+					{settings && (
+						<CardContent className="space-y-6">
+							{!isolationAvailable && (
+								<p
+									role="status"
+									className="text-sm text-muted-foreground"
 								>
-									{saving === "max_isolated_pods" && (
-										<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
-									)}
-									Save
-								</Button>
-							}
-						/>
-
-						<div className="space-y-5 border-t pt-5">
-							<div className="space-y-1">
-								<h3 className="text-sm font-medium">
-									Job Types
-								</h3>
-								<p className="text-sm text-muted-foreground">
-									Which jobs get their own pod while isolation
-									is on, and how many of each may run at once.
+									Connect Cloudflare or configure Kubernetes to manage job isolation.
 								</p>
+							)}
+							<div className="space-y-2">
+								<SettingsToggleRow
+									id="k8s-isolated-jobs"
+									label="Isolate Build Jobs"
+									description="When turned off, queued jobs move to shared workers and active isolated jobs finish."
+									checked={settings.policy.isolated_jobs_enabled}
+									disabled={busy || !isolationAvailable}
+									busy={
+										saving === "isolation"
+											? "saving"
+											: undefined
+									}
+									onChange={(value) =>
+										void toggleIsolation(value)
+									}
+								/>
 								<ProvenanceNote
 									provenance={provenance}
-									field="enabled_job_types"
+									field="isolated_jobs_enabled"
 								/>
 							</div>
-							{settings.job_types.map((job) => (
-								<div key={job.job_type} className="space-y-2">
-									<SettingsToggleRow
-										id={`k8s-execution-${job.job_type}`}
-										label={job.title}
-										description={job.description}
-										checked={job.enabled}
-										disabled={busy || !kubernetesAvailable}
-										busy={
-											saving === job.job_type
-												? "saving"
-												: undefined
+
+							<NumberField
+								id="k8s-max_isolated_pods"
+								label="Max Isolated Pods"
+								help="The most isolated pods that run at once."
+								value={podsDraft}
+								error={podsError ?? undefined}
+								disabled={busy || !kubernetesAvailable}
+								provenance={provenance}
+								field="max_isolated_pods"
+								onChange={(value) => {
+									setPodsDraft(value);
+									edit("max_isolated_pods");
+									setPodsError(null);
+								}}
+								onEnter={() => void saveMaxPods()}
+								action={
+									<Button
+										type="button"
+										variant="outline"
+										className="min-h-11"
+										disabled={
+											busy ||
+											!kubernetesAvailable ||
+											!podsDirty
 										}
-										onChange={(value) =>
-											void handleToggle(job, value)
-										}
-									/>
-									<ConcurrencyInput
-										job={job}
-										disabled={busy}
-										onCommit={(jobType, value) =>
-											void handleConcurrency(
-												settings.job_types.find(
-													(candidate) =>
-														candidate.job_type ===
-														jobType,
-												) ?? job,
-												value,
-											)
-										}
+										onClick={() => void saveMaxPods()}
+									>
+										{saving === "max_isolated_pods" && (
+											<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
+										)}
+										Save
+									</Button>
+								}
+							/>
+
+							<div className="space-y-5 border-t pt-5">
+								<div className="space-y-1">
+									<h3 className="text-sm font-medium">
+										Job Types
+									</h3>
+									<p className="text-sm text-muted-foreground">
+										Choose which jobs get a dedicated worker and how many of each may run at once.
+									</p>
+									<ProvenanceNote
+										provenance={provenance}
+										field="enabled_job_types"
 									/>
 								</div>
-							))}
-						</div>
-					</CardContent>
-				)}
-			</Card>
+								{settings.job_types.map((job) => (
+									<div key={job.job_type} className="space-y-2">
+										<SettingsToggleRow
+											id={`k8s-execution-${job.job_type}`}
+											label={job.title}
+											description={job.description}
+											checked={job.enabled}
+											disabled={busy || !isolationAvailable}
+											busy={
+												saving === job.job_type
+													? "saving"
+													: undefined
+											}
+											onChange={(value) =>
+												void handleToggle(job, value)
+											}
+										/>
+										<ConcurrencyInput
+											job={job}
+											disabled={busy}
+											onCommit={(jobType, value) =>
+												void handleConcurrency(
+													settings.job_types.find(
+														(candidate) =>
+															candidate.job_type ===
+															jobType,
+													) ?? job,
+													value,
+												)
+											}
+										/>
+									</div>
+								))}
+							</div>
+						</CardContent>
+					)}
+				</Card>
+			</section>
+			<section className="space-y-4" aria-labelledby="worker-providers">
+				<h3 id="worker-providers" className="text-lg font-semibold">Providers</h3>
+				<CloudflareCapacitySettings state={cloudflare} />
+			</section>
 		</div>
 	);
 }

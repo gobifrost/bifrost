@@ -30,7 +30,11 @@ vi.mock("@/services/platformJobs", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { CloudflareCapacitySettings } from "./CloudflareCapacitySettings";
+import {
+	CloudflareCapacitySettings,
+	CloudflarePlacementSettings,
+	useCloudflareCapacitySettings,
+} from "./CloudflareCapacitySettings";
 
 const unconfigured = {
 	configured: false,
@@ -39,8 +43,18 @@ const unconfigured = {
 	accounts: [],
 };
 
+function SettingsFixture() {
+	const state = useCloudflareCapacitySettings();
+	return (
+		<>
+			<CloudflareCapacitySettings state={state} />
+			<CloudflarePlacementSettings state={state} />
+		</>
+	);
+}
+
 function renderSettings() {
-	return render(<CloudflareCapacitySettings />);
+	return render(<SettingsFixture />);
 }
 
 describe("CloudflareCapacitySettings", () => {

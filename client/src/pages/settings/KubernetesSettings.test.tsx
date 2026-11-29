@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	useCloudflareCapacitySettings: vi.fn(),
 	getKubernetesStatus: vi.fn(),
 	getKubernetesExecution: vi.fn(),
 	updateKubernetesExecution: vi.fn(),
@@ -28,6 +29,8 @@ vi.mock("sonner", () => ({
 }));
 vi.mock("./CloudflareCapacitySettings", () => ({
 	CloudflareCapacitySettings: () => null,
+	CloudflarePlacementSettings: () => null,
+	useCloudflareCapacitySettings: () => mocks.useCloudflareCapacitySettings(),
 }));
 vi.mock("./WorkerCapacityOverview", () => ({
 	WorkerCapacityOverview: () => null,
@@ -73,6 +76,7 @@ const settings = {
 
 describe("KubernetesSettings", () => {
 	beforeEach(() => {
+		mocks.useCloudflareCapacitySettings.mockReturnValue({});
 		mocks.getKubernetesStatus.mockReset();
 		mocks.getKubernetesStatus.mockResolvedValue({ configured: true });
 		mocks.getKubernetesExecution.mockReset();
@@ -86,7 +90,7 @@ describe("KubernetesSettings", () => {
 		render(<KubernetesSettings />);
 		expect(await screen.findByLabelText("Max Workers")).toBeEnabled();
 		expect(
-			screen.getByText(/Kubernetes isolation is unavailable/),
+			screen.getByText(/Connect Cloudflare or configure Kubernetes/),
 		).toBeVisible();
 		expect(screen.getByLabelText("Isolate Build Jobs")).toBeDisabled();
 		expect(screen.getByLabelText("Max Isolated Pods")).toBeDisabled();
@@ -94,6 +98,16 @@ describe("KubernetesSettings", () => {
 		for (const input of screen.getAllByLabelText("Max Parallel Runs")) {
 			expect(input).toBeEnabled();
 		}
+	});
+
+	it("allows isolation policy with Cloudflare as the only provider", async () => {
+		mocks.getKubernetesStatus.mockResolvedValue({ configured: false });
+		mocks.useCloudflareCapacitySettings.mockReturnValue({
+			capacity: { active: true, status: "ready" },
+		});
+		render(<KubernetesSettings />);
+		expect(await screen.findByLabelText("Isolate Build Jobs")).toBeEnabled();
+		expect(screen.getByLabelText("Max Isolated Pods")).toBeDisabled();
 	});
 
 	it("shows the scaling and isolation policy", async () => {

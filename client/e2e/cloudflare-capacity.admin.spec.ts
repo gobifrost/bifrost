@@ -177,7 +177,10 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 		.getByRole("button", { name: "Scaling & Isolation", exact: true })
 		.click();
 
-	const apiKey = page.getByLabel("Cloudflare API Key");
+	await expect(page.getByRole("region", { name: "Job Placement" })).toBeVisible();
+	const providers = page.getByRole("region", { name: "Providers", exact: true });
+	await expect(providers.getByText("$27.75–$54.03 / month")).toBeVisible();
+	const apiKey = providers.getByLabel("Cloudflare API Key");
 	await expect(apiKey).toBeVisible();
 	await apiKey.fill(FAKE_API_KEY);
 
