@@ -36,4 +36,3 @@ def read_json_transfer(transfer: ReceivedFileTransfer, kind: str, limit: int) ->
     if not isinstance(value, dict):
         raise ValueError("JSON compute transfer must be an object")
     return value
-
