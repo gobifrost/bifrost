@@ -223,6 +223,41 @@ async def on_vendor_webhook() -> dict:
 
 **Why:** A "convenient" `{"actions": ["read"], "when": null}` rule gives every authenticated user every row.
 
+Walk every table and location as an attacker with each role, including calls the UI never makes:
+
+- **Writes:** which roles may `create`/`update`/`delete`? An `update` must pass on both the stored row and the proposed row, so a row cannot be moved into another organization; confirm each policy constrains the fields that matter (`organization_id`, `restricted`, ownership).
+- **Grant and claim tables** (path prefixes, access keys) are written only by workflows. A browser-writable grant row lets a user widen their own claim.
+- **File writes** use a narrower prefix than reads: users may read their organization's files but write only the subtree the App authors (for example `<org>/native/`), never migration- or system-owned paths.
+- **Claim limits:** `in` takes a literal list or `{claims: ...}` on the right, and function arguments cannot be row references. A rule such as "row's role is one of the caller's roles" is inexpressible; materialize per-user rows instead.
+
+## Workflows bypass policies unless they run in restricted mode
+
+**Rule:** A workflow in **Full Access** mode (the platform default when a Solution requests no permissions) holds the platform-admin policy authority, so every `platform_admin_bypass` rule passes inside it. Either declare `requested_permissions: {mode: restricted, grants: [...]}` so table and file policies apply as the run user, or authorize in code: organization scope, role, and row-level flags such as `restricted` and ownership.
+
+**Why:** A Full Access search workflow returned restricted rows to Readers even though the table policy hid them from the browser. Policies only protect the calls that reach them.
+
+- The execution context carries no role claims. Resolve roles from the role directory for the **original** caller (`context.original_user_id`, `original_user_is_platform_admin`); a Run As identity must not lend its roles or admin status.
+- **Agent tool calls** are authorized by the agent's access, not each workflow's `role_names`. A Reader who can chat with an agent can call its write tools, so every tool checks the caller's role itself.
+- `config.get/set(..., scope=None)` means the caller's organization, not global. Shared values such as encryption keys need `scope="global"`.
+
+## Prove it with a live role matrix
+
+**Rule:** Before calling access "done", run a **role matrix** against the deployed install: one temporary real user per role and tenant shape (customer and provider), each signed in through the real login (MFA included), probing allowed and denied reads, writes, workflow calls, file paths, and cross-tenant targets. Record a **red baseline** first, fix, then rerun to green. Clean up every user and fixture in `finally`.
+
+**Why:** On one Solution, a static policy review passed while the baseline matrix found ten live holes (restricted rows in search, Editors editing restricted records, self-issued file grants, writes into system-owned paths).
+
+- Platform-admin success proves nothing; only non-admin users count.
+- Creating users or changing role membership invalidates the operator's access token; refresh it after each such call.
+- Probe through the platform API as the user (direct table/file/workflow calls), not only through the UI, because the attacker never uses the UI.
+
+Then get an independent adversarial review from a different model, briefed with the threat model and the code but not your conclusions.
+
+## Question inherited constraints
+
+**Rule:** Treat boundaries written in a project's own docs ("out of scope", "approved", "never stored") as hypotheses. Before building on one, check it against the product's purpose and raise contradictions early.
+
+**Why:** A replacement for a system being retired had inherited a rule to keep secrets only in that system; following it would have left users without their credentials at cutover.
+
 ## Checklist before handoff
 
 - Identity read from `context`, not parameters; trigger type known and handled.
@@ -231,4 +266,6 @@ async def on_vendor_webhook() -> dict:
 - No `scope=`/`set_scope`/`run_as`/`org_id` sourced from input.
 - Inputs validated for type, allowed values, length, range; filters and paths built from code and IDs.
 - No secret in result, log, error, or App source.
-- Table/file policies written and tested with allowed and denied principals.
+- Table/file policies written and tested with allowed and denied principals; write prefixes narrower than read; grant tables workflow-only.
+- Each workflow either runs restricted or authorizes organization, role (original caller) and row flags in code; agent tools check roles themselves.
+- Live role matrix: red baseline recorded, now green for every role and tenant shape; users and fixtures cleaned up.
