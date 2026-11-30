@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setBifrostTransport } from "./tables";
 import type { PlatformAuthBridge } from "./transport";
 import type { TableChangeMessage } from "./ws-client";
-import { buildWsUrl, subscribeToTable } from "./ws-client";
+import {
+  SHARED_SOCKET_IDLE_MS,
+  buildWsUrl,
+  holdSharedSocket,
+  subscribeToFiles,
+  subscribeToTable,
+} from "./ws-client";
+import { subscribeToExecution } from "./execution-stream";
 
 type MockEvent = { data?: string; code?: number };
 
@@ -32,6 +39,23 @@ class MockWebSocket {
   }
 }
 
+const active: (() => void)[] = [];
+function track(stop: () => void): () => void {
+  active.push(stop);
+  return stop;
+}
+
+const TABLE_A = "11111111-1111-4111-8111-111111111111";
+const TABLE_B = "22222222-2222-4222-8222-222222222222";
+
+function frames(socket: MockWebSocket): Record<string, unknown>[] {
+  return socket.sent.map((data) => JSON.parse(data) as Record<string, unknown>);
+}
+
+function receive(socket: MockWebSocket, message: Record<string, unknown>) {
+  socket.emit("message", { data: JSON.stringify(message) });
+}
+
 beforeEach(() => {
   MockWebSocket.instances = [];
   vi.useFakeTimers();
@@ -40,6 +64,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Release every subscription and let idle shared sockets close so the next
+  // test starts without a pooled socket from this one.
+  active.splice(0).forEach((stop) => stop());
+  vi.runOnlyPendingTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -201,6 +229,167 @@ describe("subscribeToTable", () => {
 		expect(handleAuthenticationFailure).not.toHaveBeenCalled();
 		unsubscribe();
 	});
+});
+
+describe("shared realtime socket", () => {
+  it("carries a page of table, file and execution subscriptions on one socket", () => {
+    const tables = Array.from({ length: 7 }, (_, index) =>
+      `${index}0000000-0000-4000-8000-000000000000`,
+    );
+    for (const id of tables) track(subscribeToTable(id, null, () => {}));
+    track(subscribeToFiles("workspace", "docs/", null, () => {}));
+    for (const id of ["e1", "e2", "e3"]) track(subscribeToExecution(id, () => {}));
+
+    expect(MockWebSocket.instances).toHaveLength(1);
+    const socket = MockWebSocket.instances[0];
+    socket.emit("open", {});
+    expect(frames(socket).map((frame) => (frame.channels as { name: string }[])[0].name)).toEqual([
+      ...tables.map((id) => `table:${id}`),
+      "files:workspace:docs/",
+      "execution:e1",
+      "execution:e2",
+      "execution:e3",
+    ]);
+  });
+
+  it("routes each frame only to the subscription it belongs to", () => {
+    const a: unknown[] = [];
+    const b: unknown[] = [];
+    const execution: unknown[] = [];
+    track(subscribeToTable(TABLE_A, null, (event) => a.push(event)));
+    track(subscribeToTable(TABLE_B, null, (event) => b.push(event)));
+    track(subscribeToExecution("e1", (event) => execution.push(event)));
+    const socket = MockWebSocket.instances[0];
+    socket.emit("open", {});
+
+    receive(socket, { type: "document_change", table_id: TABLE_A, action: "insert", row: { id: "r1" } });
+    receive(socket, { type: "table_invalidated", table_id: TABLE_B });
+    receive(socket, { type: "execution_update", executionId: "e1", status: "Running" });
+    receive(socket, { type: "execution_update", executionId: "other", status: "Running" });
+
+    expect(a).toEqual([{ type: "document_change", table_id: TABLE_A, action: "insert", row: { id: "r1" } }]);
+    expect(b).toEqual([{ type: "table_invalidated", table_id: TABLE_B }]);
+    expect(execution).toEqual([{ type: "status", status: "Running", isTerminal: false }]);
+  });
+
+  it("reference counts identical subscriptions and unsubscribes after the last one", async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const secondReconnect = vi.fn();
+    const stopFirst = subscribeToTable(TABLE_A, null, first);
+    const socket = MockWebSocket.instances[0];
+    socket.emit("open", {});
+    receive(socket, { type: "subscribed", channel: `table:${TABLE_A}` });
+
+    const stopSecond = subscribeToTable(TABLE_A, null, second, secondReconnect);
+    await Promise.resolve();
+    expect(frames(socket)).toHaveLength(1);
+    // A late listener receives the acknowledgement as an initial subscribe,
+    // not as a reconnect that would force a snapshot refresh.
+    expect(second).toHaveBeenCalledWith({ type: "subscribed", channel: `table:${TABLE_A}` });
+    expect(secondReconnect).not.toHaveBeenCalled();
+
+    receive(socket, { type: "table_invalidated", table_id: TABLE_A });
+    expect(first).toHaveBeenLastCalledWith({ type: "table_invalidated", table_id: TABLE_A });
+    expect(second).toHaveBeenLastCalledWith({ type: "table_invalidated", table_id: TABLE_A });
+
+    stopFirst();
+    expect(frames(socket)).toHaveLength(1);
+    stopSecond();
+    expect(frames(socket)[1]).toEqual({ type: "unsubscribe", channel: `table:${TABLE_A}` });
+  });
+
+  it("places the same table with a different filter on another socket", () => {
+    track(subscribeToTable(TABLE_A, null, () => {}));
+    track(subscribeToTable(TABLE_A, { eq: [{ row: "status" }, "open"] }, () => {}));
+    track(subscribeToTable(TABLE_B, null, () => {}));
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("does not reuse a socket for a different filter until the old one is confirmed gone", () => {
+    const stop = subscribeToTable(TABLE_A, null, () => {});
+    const socket = MockWebSocket.instances[0];
+    socket.emit("open", {});
+    stop();
+
+    track(subscribeToTable(TABLE_A, { eq: [{ row: "status" }, "open"] }, () => {}));
+    expect(MockWebSocket.instances).toHaveLength(2);
+
+    receive(socket, { type: "unsubscribed", channel: `table:${TABLE_A}` });
+    track(subscribeToTable(TABLE_A, { eq: [{ row: "status" }, "closed"] }, () => {}));
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("keeps one file subscription per location on a socket", () => {
+    track(subscribeToFiles("workspace", "a/", null, () => {}));
+    track(subscribeToFiles("workspace", "b/", null, () => {}));
+    track(subscribeToFiles("uploads", "a/", null, () => {}));
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("resubscribes every live channel after a transient close", () => {
+    const tableRecovered = vi.fn();
+    const executionEvents: unknown[] = [];
+    track(subscribeToTable(TABLE_A, null, () => {}, tableRecovered));
+    track(subscribeToExecution("e1", (event) => executionEvents.push(event)));
+    const first = MockWebSocket.instances[0];
+    first.emit("open", {});
+    receive(first, { type: "subscribed", channel: `table:${TABLE_A}` });
+    receive(first, { type: "subscribed", channel: "execution:e1" });
+
+    first.emit("close", { code: 1012 });
+    vi.advanceTimersByTime(500);
+    const second = MockWebSocket.instances[1];
+    second.emit("open", {});
+    expect(frames(second).map((frame) => (frame.channels as { name: string }[])[0].name)).toEqual([
+      `table:${TABLE_A}`,
+      "execution:e1",
+    ]);
+
+    receive(second, { type: "subscribed", channel: `table:${TABLE_A}` });
+    expect(tableRecovered).toHaveBeenCalledTimes(1);
+    receive(second, { type: "subscribed", channel: "execution:e1" });
+    expect(executionEvents).toEqual([{ type: "ready" }, { type: "ready" }]);
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("keeps an idle socket open briefly for the next subscription, then closes it", () => {
+    const stop = subscribeToTable(TABLE_A, null, () => {});
+    const socket = MockWebSocket.instances[0];
+    const close = vi.spyOn(socket, "close");
+    socket.emit("open", {});
+    stop();
+
+    vi.advanceTimersByTime(SHARED_SOCKET_IDLE_MS - 1);
+    track(subscribeToExecution("e1", () => {}))();
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(close).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(SHARED_SOCKET_IDLE_MS);
+    expect(close).toHaveBeenCalledOnce();
+    track(subscribeToExecution("e2", () => {}));
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("opens a held socket before the subscription that will use it", () => {
+    const release = holdSharedSocket();
+    const socket = MockWebSocket.instances[0];
+    socket.emit("open", {});
+
+    track(subscribeToExecution("e1", () => {}));
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(frames(socket)).toEqual([{ type: "subscribe", channels: [{ name: "execution:e1" }] }]);
+    release();
+  });
+
+  it("gives a table addressed by name a dedicated socket", () => {
+    track(subscribeToTable(TABLE_A, null, () => {}));
+    track(subscribeToTable("customers", null, () => {}));
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
 });
 
 describe("buildWsUrl", () => {

@@ -128,6 +128,16 @@ export const wireSurface = {
       type: "subscribed",
       fields: ["channel"],
     },
+    // Subscriptions share one socket; the last listener of a channel sends
+    // `unsubscribe`, and the server confirms with `unsubscribed`.
+    unsubscribeFrame: {
+      type: "unsubscribe",
+      fields: ["channel"],
+    },
+    unsubscribedFrame: {
+      type: "unsubscribed",
+      fields: ["channel"],
+    },
     // Inbound frames read by tables.ts (via ws-client.ts subscribeToTable).
     tableChangeFrame: {
       type: "document_change",

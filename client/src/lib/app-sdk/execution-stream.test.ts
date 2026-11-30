@@ -27,11 +27,23 @@ class MockWebSocket {
   }
 }
 
+const active: (() => void)[] = [];
+function subscribe(...args: Parameters<typeof subscribeToExecution>) {
+  const stop = subscribeToExecution(...args);
+  active.push(stop);
+  return stop;
+}
+
 beforeEach(() => {
   MockWebSocket.instances = [];
+  vi.useFakeTimers();
   vi.stubGlobal("WebSocket", MockWebSocket);
 });
 afterEach(() => {
+  // Release every subscription and let idle shared sockets close so the next
+  // test starts without a pooled socket from this one.
+  active.splice(0).forEach((stop) => stop());
+  vi.runOnlyPendingTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -39,7 +51,7 @@ afterEach(() => {
 
 describe("subscribeToExecution", () => {
   it("subscribes to the execution channel on open", () => {
-    subscribeToExecution("abc-123", () => {});
+    subscribe("abc-123", () => {});
     const ws = MockWebSocket.instances[0];
     ws.emit("open", {});
     expect(JSON.parse(ws.sent[0])).toEqual({
@@ -50,7 +62,7 @@ describe("subscribeToExecution", () => {
 
   it("maps execution_update frames to status events with terminal detection", () => {
     const events: ExecutionStreamEvent[] = [];
-    subscribeToExecution("abc-123", (e) => events.push(e));
+    subscribe("abc-123", (e) => events.push(e));
     const ws = MockWebSocket.instances[0];
     ws.emit("open", {});
     ws.emit("message", {
@@ -76,7 +88,7 @@ describe("subscribeToExecution", () => {
 
   it("maps execution_log frames to log events", () => {
     const events: ExecutionStreamEvent[] = [];
-    subscribeToExecution("abc-123", (e) => events.push(e));
+    subscribe("abc-123", (e) => events.push(e));
     const ws = MockWebSocket.instances[0];
     ws.emit("open", {});
     ws.emit("message", {
@@ -97,7 +109,7 @@ describe("subscribeToExecution", () => {
 
   it("emits ready only after the server acknowledges the execution subscription", () => {
     const events: ExecutionStreamEvent[] = [];
-    subscribeToExecution("abc-123", (e) => events.push(e));
+    subscribe("abc-123", (e) => events.push(e));
     const ws = MockWebSocket.instances[0];
     ws.emit("open", {});
     expect(events).toEqual([]);
@@ -109,7 +121,7 @@ describe("subscribeToExecution", () => {
 
   it("falls back when the server rejects or revokes the subscription", () => {
     const rejected = vi.fn();
-    subscribeToExecution("abc-123", () => {}, rejected);
+    subscribe("abc-123", () => {}, rejected);
     MockWebSocket.instances[0].emit("message", {
       data: JSON.stringify({
         type: "error",
@@ -119,20 +131,23 @@ describe("subscribeToExecution", () => {
     });
     expect(rejected).toHaveBeenCalledTimes(1);
 
+    // Both executions share one socket; each failure reaches only its owner.
     const revoked = vi.fn();
-    subscribeToExecution("def-456", () => {}, revoked);
-    MockWebSocket.instances[1].emit("message", {
+    subscribe("def-456", () => {}, revoked);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    MockWebSocket.instances[0].emit("message", {
       data: JSON.stringify({
         type: "subscription_revoked",
         channel: "execution:def-456",
       }),
     });
     expect(revoked).toHaveBeenCalledTimes(1);
+    expect(rejected).toHaveBeenCalledTimes(1);
   });
 
   it("fires onSocketDown on error and on unexpected close, but not on unsubscribe", () => {
     const down = vi.fn();
-    const unsub = subscribeToExecution("abc-123", () => {}, down);
+    const unsub = subscribe("abc-123", () => {}, down);
     const ws = MockWebSocket.instances[0];
     ws.emit("error", {});
     expect(down).toHaveBeenCalledTimes(1);
@@ -142,7 +157,7 @@ describe("subscribeToExecution", () => {
 
   it("dedupes onSocketDown when error is followed by close", () => {
     const down = vi.fn();
-    const unsubscribe = subscribeToExecution("abc-123", () => {}, down);
+    const unsubscribe = subscribe("abc-123", () => {}, down);
     const ws = MockWebSocket.instances[0];
     ws.emit("error", {});
     ws.emit("close", { code: 1000 });
@@ -151,11 +166,10 @@ describe("subscribeToExecution", () => {
   });
 
   it("reconnects after a deployment close and re-emits ready after acknowledgement", () => {
-    vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const events: ExecutionStreamEvent[] = [];
     const down = vi.fn();
-    const unsubscribe = subscribeToExecution(
+    const unsubscribe = subscribe(
       "abc-123",
       (event) => events.push(event),
       down,
@@ -187,8 +201,7 @@ describe("subscribeToExecution", () => {
   });
 
   it("does not retry authentication and policy close codes", () => {
-    vi.useFakeTimers();
-    const unsubscribe = subscribeToExecution("abc-123", () => {});
+    const unsubscribe = subscribe("abc-123", () => {});
     MockWebSocket.instances[0].emit("close", { code: 4001 });
 
     vi.advanceTimersByTime(60_000);
@@ -198,7 +211,7 @@ describe("subscribeToExecution", () => {
 
   it("ignores unparseable frames", () => {
     const events: ExecutionStreamEvent[] = [];
-    subscribeToExecution("abc-123", (e) => events.push(e));
+    subscribe("abc-123", (e) => events.push(e));
     const ws = MockWebSocket.instances[0];
     ws.emit("message", { data: "not json" });
     expect(events).toEqual([]);
