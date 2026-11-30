@@ -11,7 +11,7 @@ from pathlib import Path
 
 from scripts import product_updates
 from scripts.prepare_product_updates_image import prepare
-from scripts.product_updates_build_sources import git
+from scripts.product_updates_build_sources import git, queue_author_matches
 
 
 BASE = "a" * 40
@@ -26,6 +26,13 @@ PRE_SPLIT_LEDGER = (
 
 
 class ProductUpdatesTests(unittest.TestCase):
+    def test_queue_author_matches_graphql_bot_login(self) -> None:
+        bot = {"login": "dependabot[bot]", "type": "Bot"}
+        self.assertTrue(queue_author_matches("dependabot", bot))
+        self.assertTrue(queue_author_matches("dependabot[bot]", bot))
+        self.assertFalse(queue_author_matches("other", bot))
+        self.assertFalse(queue_author_matches("dependabot", {**bot, "type": "User"}))
+
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -280,13 +287,20 @@ class ProductUpdatesTests(unittest.TestCase):
             evidence = metadata(
                 second,
                 first,
-                [{**first_queued[0], "number": 12}],
+                [
+                    {
+                        **first_queued[0],
+                        "number": 12,
+                        "author": {"login": "dependabot[bot]", "type": "Bot"},
+                    }
+                ],
                 [
                     internal_commit,
                     {"sha": first, "subject": "Merge updates", "prs": [10, 11]},
                 ],
                 landed_prs,
             )
+            evidence["merge_group"]["pull_requests"][0]["user"]["login"] = "dependabot"
             self._write_json(sources, evidence)
             second_bundle = prepare(self.root, second, sources=sources)
             self.assertEqual(second_bundle["entries"], first_bundle["entries"])
