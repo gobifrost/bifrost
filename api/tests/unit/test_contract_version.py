@@ -437,11 +437,12 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # omit it and retain automatic/legacy-normal scheduling.
     # Private Solution source IDs and setup purpose/scope are additive (2026-11-09).
     # Preserve both merged surfaces; existing CLI minimum stays unchanged.
-    # Inline-code permission clarification only changes an existing field description.
-    # CLI shapes and MIN_CLI_VERSION remain unchanged.
+    # Hardware-only capacity profiles and optional PlatformJob attribution
+    # preserve the CLI/SDK wire shapes and MIN_CLI_VERSION.
+    # Inline-code permission clarification is description-only.
     # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
-    "bccbe5a4c2dcf6b9b1135f5c14ce04dc007de678257515efc3a431e7e091b137"
+    "a4f0387f6537be411d1527bd17e917f62785c071ab20cb257acde62c3b4f27e7"
 )
 
 

@@ -108,7 +108,7 @@ def _replica(owner: str, lease_name: str) -> ControlPlane:
             name=lease_name,
             lease_duration=LEASE,
         ),
-        settings=SimpleNamespace(),  # type: ignore[arg-type]
+        settings=SimpleNamespace(worker_capacity_url=None, worker_capacity_token=None),  # type: ignore[arg-type]
         catalog=(PROBE,),
         renew_seconds=RENEW_SECONDS,
         retry_seconds=RETRY_SECONDS,
