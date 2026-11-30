@@ -95,7 +95,7 @@ from src.services.execution.agent_helpers import (
     resolve_agent_tools,
 )
 from src.services.execution.agent_workflow_tools import (
-    execute_agent_workflow_tool,
+    prepare_agent_workflow_tool,
     workflow_failure_receipt,
 )
 from src.services.authorization.callers import refresh_caller
@@ -1582,11 +1582,26 @@ class AgentExecutor:
         from src.models.contracts.artifacts import ArtifactRef
         from src.services.chat_artifacts import BUILTIN_ARTIFACT_TOOL_NAMES
 
+        active_workflow_ids = (
+            self._tool_workflow_id_map if workflow_ids is None else workflow_ids
+        )
+        route = None
+        dispatch = None
         if agent is not None:
             try:
                 async with self._db() as session:
-                    caller, agent = await authorize_agent_execution(session, caller, agent.id)
-            except AgentRuntimeAuthorizationError as exc:
+                    caller, agent = await authorize_agent_execution(
+                        session, caller, agent.id, load_catalog=False,
+                    )
+                    if tool_call.name not in BUILTIN_ARTIFACT_TOOL_NAMES:
+                        route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
+                        if route is not None and route.source == "workflow" and route.source_id is not None:
+                            dispatch = await prepare_agent_workflow_tool(
+                                session, caller, agent, route.source_id, tool_call.arguments or {},
+                                execution_id=execution_id,
+                                artifact_workspace_id=str(conversation.id) if conversation else None,
+                            )
+            except Exception as exc:
                 return ToolResult(
                     tool_call_id=tool_call.id,
                     tool_name=tool_call.name,
@@ -1636,15 +1651,6 @@ class AgentExecutor:
                     duration_ms=int((time.time() - start_time) * 1000),
                 )
 
-        active_workflow_ids = (
-            self._tool_workflow_id_map if workflow_ids is None else workflow_ids
-        )
-        route = (
-            resolve_capability_route(agent, tool_call.name, active_workflow_ids)
-            if agent is not None
-            else None
-        )
-
         # Check if this is a knowledge search tool call
         if (
             route is not None
@@ -1687,7 +1693,9 @@ class AgentExecutor:
             )
 
         try:
-            if route is None or route.source != "workflow" or route.source_id is None:
+            from src.services.execution.service import execute_tool
+
+            if dispatch is None:
                 return ToolResult(
                     tool_call_id=tool_call.id,
                     tool_name=tool_call.name,
@@ -1695,16 +1703,7 @@ class AgentExecutor:
                     error=f"Tool '{tool_call.name}' not found",
                     duration_ms=int((time.time() - start_time) * 1000),
                 )
-            workflow_id = route.source_id
-
-            execution_response = await execute_agent_workflow_tool(
-                agent_id=agent.id,
-                workflow_id=workflow_id,
-                parameters=tool_call.arguments or {},
-                caller=caller,
-                execution_id=execution_id,
-                artifact_workspace_id=str(conversation.id) if conversation else None,
-            )
+            execution_response = await execute_tool(**dispatch)
 
             duration_ms = int((time.time() - start_time) * 1000)
 

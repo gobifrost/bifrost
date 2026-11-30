@@ -204,33 +204,18 @@ def authorized_mock_agent(mock_agent):
 
 
 def _recording_workflow_tool(calls: list[dict[str, Any]]):
-    """Stands in for ``execute_agent_workflow_tool`` with its real signature."""
+    """Record the trusted caller used to prepare workflow dispatch."""
 
-    async def execute_agent_workflow_tool(
-        *,
-        agent_id: UUID | str,
-        workflow_id: UUID | str,
-        parameters: dict[str, Any],
-        caller: Caller,
-        execution_id: str | None = None,
-        artifact_workspace_id: str | None = None,
-        sync: bool = True,
-    ) -> WorkflowExecutionResponse:
-        calls.append(
-            {
-                "agent_id": agent_id,
-                "workflow_id": workflow_id,
-                "parameters": parameters,
-                "caller": caller,
-            }
-        )
-        return WorkflowExecutionResponse(
-            execution_id=str(uuid4()),
-            status=ExecutionStatus.SUCCESS,
-            result={"ok": True},
-        )
+    async def prepare(_db, caller, agent, workflow_id, parameters, **_kwargs):
+        calls.append({
+            "agent_id": agent.id,
+            "workflow_id": workflow_id,
+            "parameters": parameters,
+            "caller": caller,
+        })
+        return {"workflow_id": str(workflow_id)}
 
-    return execute_agent_workflow_tool
+    return prepare
 
 
 def test_no_system_tool_takes_an_identity_argument():
@@ -285,9 +270,17 @@ async def test_workflow_tool_identity_arguments_stay_workflow_parameters(
     mock_create_model.return_value = _calls_tool("contoso_lookup", arguments)
     calls: list[dict[str, Any]] = []
 
-    with patch(
-        "src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool",
-        _recording_workflow_tool(calls),
+    with (
+        patch(
+            "src.services.execution.autonomous_agent_executor.prepare_agent_workflow_tool",
+            _recording_workflow_tool(calls),
+        ),
+        patch(
+            "src.services.execution.service.execute_tool",
+            new=AsyncMock(return_value=WorkflowExecutionResponse(
+                execution_id=str(uuid4()), status=ExecutionStatus.SUCCESS, result={"ok": True},
+            )),
+        ),
     ):
         await AutonomousAgentExecutor(mock_session).run(
             agent=mock_agent,
@@ -353,9 +346,17 @@ async def test_run_input_naming_another_user_acts_as_the_caller(
     mock_create_model.return_value = _calls_tool("contoso_lookup", {})
     calls: list[dict[str, Any]] = []
 
-    with patch(
-        "src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool",
-        _recording_workflow_tool(calls),
+    with (
+        patch(
+            "src.services.execution.autonomous_agent_executor.prepare_agent_workflow_tool",
+            _recording_workflow_tool(calls),
+        ),
+        patch(
+            "src.services.execution.service.execute_tool",
+            new=AsyncMock(return_value=WorkflowExecutionResponse(
+                execution_id=str(uuid4()), status=ExecutionStatus.SUCCESS, result={"ok": True},
+            )),
+        ),
     ):
         await AutonomousAgentExecutor(mock_session).run(
             agent=mock_agent,

@@ -37,6 +37,19 @@ def _text(content: object) -> str:
 def decide(body: dict) -> dict:
     """The assistant message for a chat-completions request."""
     messages = body.get("messages", [])
+    if messages and messages[0].get("role") == "system" and _text(messages[0].get("content")).startswith(
+        "You summarize what an AI agent did on a single run."
+    ):
+        return {
+            "role": "assistant",
+            "content": json.dumps({
+                "asked": "Check the benchmark state.",
+                "did": "I processed the benchmark request and recorded its outcome.",
+                "answered": "The benchmark run completed.",
+                "confidence": 1.0,
+                "confidence_reason": "The fixture produces a deterministic result.",
+            }),
+        }
     tools = [tool["function"] for tool in body.get("tools") or [] if tool.get("type") == "function"]
     if not tools or (messages and messages[-1].get("role") == "tool"):
         return {"role": "assistant", "content": "bench complete"}

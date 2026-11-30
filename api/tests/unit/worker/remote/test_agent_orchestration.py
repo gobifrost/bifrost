@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import select
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -96,29 +98,78 @@ def test_builder_uses_root_for_chat_and_plan_runtime_for_autonomous_stages():
 
 
 @pytest.mark.asyncio
-async def test_rpc_authorization_refuses_revoked_agent_before_provider_work(monkeypatch):
+@pytest.mark.parametrize("stale_twice", [False, True])
+async def test_rpc_authorization_refreshes_only_outside_owner_transaction(monkeypatch, stale_twice):
     bridge = _Bridge()
-    root, agent = uuid4(), uuid4()
-    run = SimpleNamespace(
-        id=root, status="running", parent_run_id=None, agent_id=agent, trigger_type="event"
-    )
-    db = SimpleNamespace(get=AsyncMock(return_value=run), scalar=AsyncMock(return_value=uuid4()))
+    root = uuid4()
+    db = object()
+    in_transaction = False
+
+    @asynccontextmanager
+    async def database():
+        nonlocal in_transaction
+        assert not in_transaction
+        in_transaction = True
+        try:
+            yield db
+        finally:
+            in_transaction = False
+
+    stale, fresh = object(), object()
+
+    async def snapshot(previous):
+        assert not in_transaction
+        return stale if previous is None else fresh
+
+    run_caller = SimpleNamespace(run_id=root, snapshot=AsyncMock(side_effect=snapshot))
+    fence = AsyncMock(return_value=time.monotonic() + 60)
+    authorize = AsyncMock(side_effect=[False, not stale_twice])
+    monkeypatch.setattr(orchestration, "get_db_context", database)
+    monkeypatch.setattr(orchestration, "lock_remote_owner_deadline", fence)
+    monkeypatch.setattr(orchestration, "authorize_agent_run_continuation", authorize)
+
+    if stale_twice:
+        with pytest.raises(RemoteOwnerLost, match="changed during refresh"):
+            await orchestration._authorize_rpc(bridge, root_run_id=root, run_caller=run_caller)
+    else:
+        await orchestration._authorize_rpc(bridge, root_run_id=root, run_caller=run_caller)
+    assert [call.args for call in authorize.await_args_list] == [(db, stale), (db, fresh)]
+    assert fence.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["owner", "epoch", "agent"])
+async def test_rpc_denies_before_performing_a_callback(monkeypatch, denial):
+    from src.services.authorization.agent_runtime import AgentRuntimeAuthorizationError
+    from src.services.authorization.authz import AuthorityStateMissing
+
+    bridge = _Bridge()
+    root, child = uuid4(), uuid4()
+    db = object()
 
     @asynccontextmanager
     async def database():
         yield db
 
+    failure = {
+        "epoch": AuthorityStateMissing("Missing epoch"),
+        "agent": AgentRuntimeAuthorizationError("Agent no longer available"),
+    }.get(denial)
+    run_caller = SimpleNamespace(run_id=child, snapshot=AsyncMock(return_value=object()))
+    fence = AsyncMock(
+        side_effect=RemoteOwnerLost("Worker ownership was lost") if denial == "owner" else None,
+        return_value=time.monotonic() + 60,
+    )
+    authorize = AsyncMock(side_effect=failure)
     monkeypatch.setattr(orchestration, "get_db_context", database)
-    monkeypatch.setattr(orchestration, "require_remote_owner", AsyncMock())
-    revoked = AsyncMock(side_effect=RemoteOwnerLost("agent permission revoked"))
-    monkeypatch.setattr(orchestration, "authorize_agent_run_continuation", revoked)
+    monkeypatch.setattr(orchestration, "lock_remote_owner_deadline", fence)
+    monkeypatch.setattr(orchestration, "authorize_agent_run_continuation", authorize)
 
-    with pytest.raises(RemoteOwnerLost, match="revoked"):
-        await orchestration._authorize_rpc(
-            bridge, root_run_id=root, active_run_id=root
-        )
-
-    revoked.assert_awaited_once_with(db, root)
+    error = AgentRuntimeAuthorizationError if denial == "agent" else RemoteOwnerLost
+    with pytest.raises(error):
+        await orchestration._authorize_rpc(bridge, root_run_id=root, run_caller=run_caller)
+    assert run_caller.snapshot.await_count == 1
+    assert authorize.await_count == int(failure is not None)
 
 
 @pytest.mark.asyncio
@@ -222,8 +273,14 @@ async def test_consumer_runs_canonical_handler_under_builder_and_keeps_legacy_ro
 
     class Canonical:
         async def process_message(self, body):
-            from src.services.agent_runtime.compute_execution import build_agent_runtime
+            from src.services.agent_runtime.compute_execution import (
+                agent_compute_root_caller,
+                build_agent_runtime,
+            )
 
+            assert agent_compute_root_caller(root) is consumer.active[root].builder.run_callers[root]
+            with pytest.raises(ValueError, match="does not match"):
+                agent_compute_root_caller(uuid4())
             model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("done")]))
             observed["runtime"] = build_agent_runtime(
                 _plan(surface="autonomous", runtime_id=UUID(body["run_id"])),
@@ -286,3 +343,33 @@ async def test_handoff_abandons_api_callbacks_without_a_worker_command():
     builder.abandon_all.assert_awaited_once_with()
     assert consumer.active == {}
     assert bridge.calls == []
+
+@pytest.mark.asyncio
+async def test_running_lineage_must_end_at_the_workers_live_claim(db_session):
+    from src.models.orm.agent_runs import AgentRun
+    from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerClaim
+
+    worker = ExecutionWorker()
+    root = AgentRun(trigger_type="manual", status="running")
+    db_session.add_all([worker, root])
+    await db_session.flush()
+    child = AgentRun(trigger_type="manual", status="running", parent_run_id=root.id)
+    db_session.add(child)
+    await db_session.flush()
+
+    guard = select(orchestration._claimed_running_root(child.id, root.id, worker.id))
+    assert await db_session.scalar(guard) is False
+
+    claim = ExecutionWorkerClaim(
+        worker_id=worker.id, subject_id=root.id, family=orchestration.AGENT_RUN_FAMILY,
+    )
+    db_session.add(claim)
+    await db_session.flush()
+    assert await db_session.scalar(guard) is True
+    assert await db_session.scalar(
+        select(orchestration._claimed_running_root(child.id, child.id, worker.id))
+    ) is False
+
+    root.status = "cancelling"
+    await db_session.flush()
+    assert await db_session.scalar(guard) is False

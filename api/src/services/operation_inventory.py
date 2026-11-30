@@ -115,6 +115,16 @@ def _rest_disposition(method: str, path: str) -> dict[str, str]:
             "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,
             "reason": "Applies browser framing policy or manages the browser's frame session; owns no entity state.",
         }
+    if (method, path) in {
+        ("GET", "/api/admin/worker-capacity/cloudflare"),
+        ("POST", "/api/admin/worker-capacity/cloudflare"),
+        ("POST", "/api/admin/worker-capacity/cloudflare/oauth/authorize"),
+        ("PUT", "/api/admin/worker-capacity/cloudflare/rules"),
+    }:
+        return {
+            "status": OperationSurfaceStatus.INTENTIONALLY_UNSUPPORTED.value,
+            "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        }
     if path.startswith("/api/scim/v2/{identity_provider_id}/"):
         return {
             "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,

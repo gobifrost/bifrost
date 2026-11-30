@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 #: validates imported values against the same bounds.
 POLICY_BOUNDS: dict[str, tuple[int, int]] = {
     "warm_workers": (0, 100),
+    "cloudflare_warm_workers": (0, 50),
     "max_workers": (1, 100),
     "worker_memory_mib": (256, 1_048_576),
     "largest_worker_mib": (256, 1_048_576),
@@ -41,6 +42,7 @@ class KubernetesPolicyValues(BaseModel):
     """Worker scaling and isolated-job settings in effect."""
 
     warm_workers: int
+    cloudflare_warm_workers: int | None = None
     max_workers: int
     worker_memory_mib: int
     largest_worker_mib: int
@@ -88,6 +90,7 @@ class KubernetesPolicyUpdate(BaseModel):
     warm_workers: int | None = Field(
         default=None, ge=POLICY_BOUNDS["warm_workers"][0], le=POLICY_BOUNDS["warm_workers"][1]
     )
+    cloudflare_warm_workers: int | None = Field(default=None, ge=0, le=50)
     max_workers: int | None = Field(
         default=None, ge=POLICY_BOUNDS["max_workers"][0], le=POLICY_BOUNDS["max_workers"][1]
     )

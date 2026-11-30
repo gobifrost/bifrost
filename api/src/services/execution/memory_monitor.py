@@ -3,7 +3,8 @@ The container's memory, read from its cgroup (see src.services.memory_requests).
 """
 
 import logging
-from pathlib import Path
+
+from src.services.execution.cgroup import current_cgroup
 
 logger = logging.getLogger(__name__)
 
@@ -26,11 +27,8 @@ def get_cgroup_memory() -> tuple[int, int]:
     """
     global _warned_no_cgroup
 
-    cgroup_current = Path("/sys/fs/cgroup/memory.current")
-    cgroup_stat = Path("/sys/fs/cgroup/memory.stat")
-    cgroup_max = Path("/sys/fs/cgroup/memory.max")
-
-    if not cgroup_current.exists() or not cgroup_stat.exists():
+    group = current_cgroup()
+    if group is None or not (group / "memory.current").exists() or not (group / "memory.stat").exists():
         if not _warned_no_cgroup:
             logger.warning(
                 "cgroup v2 memory files not found - executors size themselves "
@@ -40,10 +38,10 @@ def get_cgroup_memory() -> tuple[int, int]:
         return (-1, -1)
 
     try:
-        with open(cgroup_current) as f:
+        with open(group / "memory.current") as f:
             total_current = int(f.read().strip())
         inactive_file = None
-        with open(cgroup_stat) as f:
+        with open(group / "memory.stat") as f:
             for line in f:
                 key, _, value = line.partition(" ")
                 if key == "inactive_file":
@@ -64,6 +62,7 @@ def get_cgroup_memory() -> tuple[int, int]:
         return (-1, -1)
 
     limit = -1
+    cgroup_max = group / "memory.max"
     if cgroup_max.exists():
         try:
             with open(cgroup_max) as f:
@@ -105,12 +104,22 @@ def effective_memory_sample() -> tuple[int, int]:
 
 def memory_pressure_ratio() -> float:
     """Use host-used pressure when the cgroup has no finite limit."""
-    current, limit = get_cgroup_memory()
-    if current >= 0 and limit > 0:
-        return current / limit
+    return effective_memory_pressure_sample()[2]
+
+
+def _host_memory() -> tuple[int, int]:
     values: dict[str, int] = {}
     with open("/proc/meminfo") as meminfo:
         for line in meminfo:
             key, _, rest = line.partition(":")
             values[key] = int(rest.split()[0]) * 1024
-    return (values["MemTotal"] - values["MemAvailable"]) / values["MemTotal"]
+    return values["MemTotal"], values["MemAvailable"]
+
+
+def effective_memory_pressure_sample() -> tuple[int, int, float]:
+    """Read the cgroup once for callers that need both usage and pressure."""
+    current, limit = get_cgroup_memory()
+    if current >= 0 and limit > 0:
+        return current, limit, current / limit
+    total, available = _host_memory()
+    return max(current, 0), limit if limit > 0 else total, (total - available) / total

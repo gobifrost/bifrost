@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 
 import redis.asyncio as aioredis
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -34,6 +35,7 @@ from src.models.orm.agents import Agent, AgentDelegation
 from src.models.orm.agent_runs import AgentRun, AgentRunStep
 from src.services.authorization.enforce import Caller, load_caller
 from src.services.authorization.agent_runtime import (
+    AgentCallerSnapshot,
     AgentRuntimeAuthorizationError,
     authorize_agent_execution,
 )
@@ -49,7 +51,7 @@ from src.services.execution.agent_helpers import (
     resolve_agent_tools,
 )
 from src.services.execution.agent_workflow_tools import (
-    execute_agent_workflow_tool,
+    prepare_agent_workflow_tool,
     workflow_failure_receipt,
 )
 from src.services.agent_runtime.budgets import (
@@ -407,6 +409,7 @@ class AutonomousAgentExecutor:
         output_schema: dict | None = None,
         run_id: str | None = None,
         caller: Caller,
+        admitted_caller: AgentCallerSnapshot | None = None,
         _shared_usage: RunUsage | None = None,
         _shared_budget: AgentRunBudget | None = None,
         run_user_id: UUID | None,
@@ -444,8 +447,12 @@ class AutonomousAgentExecutor:
         self._finalized_delegation_outcomes = []
 
         try:
+            if admitted_caller is not None and str(admitted_caller.run_id) != run_id:
+                raise AgentRuntimeAuthorizationError("Agent compute admission does not match the run")
             async with self._session_factory() as db:
-                caller, agent = await authorize_agent_execution(db, caller, agent.id)
+                caller, agent = await authorize_agent_execution(
+                    db, caller, agent.id, admitted_caller=admitted_caller,
+                )
         except AgentRuntimeAuthorizationError as exc:
             return {
                 "output": None,
@@ -891,20 +898,23 @@ class AutonomousAgentExecutor:
     async def _flush_rows(
         self, session: AsyncSession, steps: list[dict[str, Any]], usages: list[dict[str, Any]],
     ) -> None:
-        if steps:
-            for step_data in steps:
-                step = AgentRunStep(
-                    id=UUID(step_data["id"]),
-                    run_id=UUID(step_data["run_id"]),
-                    step_number=step_data["step_number"],
-                    type=step_data["type"],
-                    content=step_data.get("content"),
-                    tokens_used=step_data.get("tokens_used"),
-                    duration_ms=step_data.get("duration_ms"),
-                )
-                session.add(step)
+        for step in steps:
+            session.add(AgentRunStep(**self._step_values(step)))
+        await self._flush_usage(session, usages)
 
-        # Flush AI usage from this executor
+    @staticmethod
+    def _step_values(step: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": UUID(step["id"]),
+            "run_id": UUID(step["run_id"]),
+            "step_number": step["step_number"],
+            "type": step["type"],
+            "content": step.get("content"),
+            "tokens_used": step.get("tokens_used"),
+            "duration_ms": step.get("duration_ms"),
+        }
+
+    async def _flush_usage(self, session: AsyncSession, usages: list[dict[str, Any]]) -> None:
         if usages and self.redis_client:
             from src.services.ai_usage_service import record_ai_usage
 
@@ -935,18 +945,28 @@ class AutonomousAgentExecutor:
         """Execute a tool call, mirroring AgentExecutor's dispatch logic."""
         if self._caller is None:
             raise ToolError("Agent run caller is unavailable")
-        try:
-            async with self._session_factory() as db:
-                self._caller, agent = await authorize_agent_execution(
-                    db, self._caller, agent.id
-                )
-        except AgentRuntimeAuthorizationError as exc:
-            raise ToolError(str(exc)) from exc
+        from src.services.execution.service import execute_tool
 
         active_workflow_ids = (
             self._tool_workflow_id_map if workflow_ids is None else workflow_ids
         )
-        route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
+        dispatch = None
+        try:
+            async with self._session_factory() as db:
+                caller, agent = await authorize_agent_execution(db, self._caller, agent.id, load_catalog=False)
+                self._caller = caller
+                route = resolve_capability_route(agent, tool_call.name, active_workflow_ids)
+                if route is not None and route.source == "workflow" and route.source_id is not None:
+                    dispatch = await prepare_agent_workflow_tool(
+                        db, caller, agent, route.source_id, tool_call.arguments or {},
+                        artifact_workspace_id=(
+                            self._ancestor_run_ids[0]
+                            if self._ancestor_run_ids
+                            else self._current_run_id or None
+                        ),
+                    )
+        except AgentRuntimeAuthorizationError as exc:
+            raise ToolError(str(exc)) from exc
 
         # Knowledge search
         if route is not None and route.source == "knowledge" and agent.knowledge_sources:
@@ -982,24 +1002,9 @@ class AutonomousAgentExecutor:
                 remote_tool_name=route.remote_tool_name,
             )
 
-        # Workflow tools
-        if route is None or route.source != "workflow" or route.source_id is None:
+        if dispatch is None:
             raise ToolError(f"Unknown tool: {tool_call.name}")
-        workflow_id = route.source_id
-
-        if self._caller is None:
-            raise ToolError("Agent run caller is unavailable")
-        response = await execute_agent_workflow_tool(
-            agent_id=agent.id,
-            workflow_id=workflow_id,
-            parameters=tool_call.arguments or {},
-            caller=self._caller,
-            artifact_workspace_id=(
-                self._ancestor_run_ids[0]
-                if self._ancestor_run_ids
-                else self._current_run_id or None
-            ),
-        )
+        response = await execute_tool(**dispatch)
         self._last_workflow_execution_id = response.execution_id
         self._last_workflow_execution_is_error = response.status.value != "Success"
 
@@ -1753,10 +1758,21 @@ class AutonomousAgentExecutor:
             return
         first_id = UUID(steps[0]["id"])
 
+        statement = (
+            insert(AgentRunStep)
+            .values([self._step_values(step) for step in steps])
+            .on_conflict_do_nothing(index_elements=[AgentRunStep.id])
+            .returning(AgentRunStep.id)
+        )
+
         async def persist(db: AsyncSession) -> None:
-            if await db.scalar(select(AgentRunStep.id).where(AgentRunStep.id == first_id)):
+            inserted = (await db.scalars(statement)).all()
+            if not inserted:
+                # The whole evidence batch committed, but its reply was lost.
                 return
-            await self._flush_rows(db, steps, usages)
+            if len(inserted) != len(steps):
+                raise RuntimeError("Agent compute evidence batch overlaps an existing checkpoint")
+            await self._flush_usage(db, usages)
             await db.commit()
 
         async def checkpoint() -> None:

@@ -108,7 +108,7 @@ async def test_deletion_cancellation_wins_after_promotion_before_dispatch(db_ses
     from shared.run_cancellation import (
         RUN_USER_DELETED_ERROR,
         cancel_unstarted_runs_for_deleted_user,
-        claim_pending_run_for_dispatch,
+        pending_run_claim_statement,
     )
     from src.jobs.schedulers.deferred_execution_promoter import promote_due_executions
 
@@ -129,7 +129,9 @@ async def test_deletion_cancellation_wins_after_promotion_before_dispatch(db_ses
     assert await cancel_unstarted_runs_for_deleted_user(db_session, user.id) == 1
     await db_session.commit()
 
-    assert await claim_pending_run_for_dispatch(db_session, due.id) is False
+    assert await db_session.scalar(
+        pending_run_claim_statement(due.id, datetime.now(timezone.utc))
+    ) is None
     await db_session.refresh(due)
     assert (due.status, due.error_message) == (
         ExecutionStatus.CANCELLED,

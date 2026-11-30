@@ -452,12 +452,10 @@ def _load_agent_runtime(pipe: Connection) -> dict[str, Any] | None:
 def _load_agent_compute_runtime(pipe: Connection) -> dict[str, Any] | None:
     """Preload only the credential-free physical agent compute loop."""
     try:
-        from shared.agent_model_compute import preload_model_profile_transformers
         import src.services.agent_runtime.compute  # noqa: F401
         import src.services.agent_runtime.composition_view  # noqa: F401
         from src.worker.remote.agent_compute import run_agent_compute_child  # noqa: F401
 
-        preload_model_profile_transformers()
     except Exception as exc:
         logger.exception(f"Agent compute template failed to load dependencies: {exc}")
         pipe.send({"status": "error", "error": str(exc)})
@@ -890,6 +888,9 @@ class TemplateProcess:
                 if name != "BIFROST_WORKER_CONTROL_HEADERS"
             }
             if self.profile == "agent_compute":
+                # The workspace may install into the user site while the
+                # credential-free Agent template loads built-in dependencies.
+                child_env["PYTHONNOUSERSITE"] = "1"
                 for name in tuple(child_env):
                     if (
                         name in {

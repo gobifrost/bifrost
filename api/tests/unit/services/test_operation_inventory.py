@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 184,  # Includes four instance management commands.
         "manifest": 16,
         "mcp": 105,  # Includes four instance management tools.
-        "rest": 776,  # Includes four Identity federated-credential routes.
+        "rest": 780,  # Includes four Identity federated-credential routes.
         "sdk": 21,
     }
     for surface, rows in inventory["uncataloged"].items():
@@ -189,3 +189,20 @@ def test_operation_reference_marks_scopes_that_only_widen() -> None:
         "| `agents.readwrite` (not for your own private agents) |"
     )
     assert rows["tables.list"].endswith("| `tables.read` |")
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/admin/worker-capacity/cloudflare"),
+    ("POST", "/api/admin/worker-capacity/cloudflare"),
+    ("POST", "/api/admin/worker-capacity/cloudflare/oauth/authorize"),
+    ("PUT", "/api/admin/worker-capacity/cloudflare/rules"),
+])
+def test_cloudflare_settings_have_explicit_surface_disposition(method, path):
+    inventory = build_operation_inventory(app, REPO_ROOT)
+    row = next(row for row in inventory["uncataloged"]["rest"]
+               if row["method"] == method and row["path"] == path)
+    assert row["status"] == "intentionally_unsupported"
+    assert row["reason"] == (
+        "Cloudflare capacity setup and placement rules are platform Settings operations "
+        "without dedicated CLI, SDK, MCP, or manifest surfaces."
+    )

@@ -323,7 +323,7 @@ async def test_execute_tool_routes_mcp_prefix_to_mcp_dispatch(
 
     fake_envelope = {"content": [], "is_error": False}
 
-    async def authorize(_db, caller, agent_id):
+    async def authorize(_db, caller, agent_id, **_kwargs):
         assert agent_id == agent.id
         return caller, agent
 

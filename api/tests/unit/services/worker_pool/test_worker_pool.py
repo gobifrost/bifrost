@@ -176,6 +176,9 @@ async def db(async_session_factory: async_sessionmaker[AsyncSession], monkeypatc
     )
     live_updates = AsyncMock()
     monkeypatch.setattr("src.core.pubsub.publish_execution_update", live_updates)
+    from src.core.cache.redis_client import get_redis
+    async with get_redis() as redis:
+        await redis.delete(controller.CONTROLLERS_KEY)
     await _delete_policy(async_session_factory)
     await _store_policy(async_session_factory, POLICY)
     yield SimpleNamespace(
@@ -185,6 +188,8 @@ async def db(async_session_factory: async_sessionmaker[AsyncSession], monkeypatc
         queue_refresh=queue_refresh,
         live_updates=live_updates,
     )
+    async with get_redis() as redis:
+        await redis.delete(controller.CONTROLLERS_KEY)
     await _delete_policy(async_session_factory)
 
 
@@ -287,7 +292,7 @@ async def _report_budget(worker_id: UUID, budget: int, *, pressured: bool = Fals
 async def _static_executor(hostname: str, *, execution_lane: str = "normal") -> UUID:
     """A static executor whose pool is up, with a measured 1 GiB budget."""
     worker_id = await claims.register_static_worker(hostname=hostname, execution_lane=execution_lane)
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     return worker_id
 
 
@@ -382,8 +387,8 @@ async def test_fast_path_dispatch_requires_lane_aware_fast_path_worker(db) -> No
     fast = await claims.register_static_worker(
         hostname="fast", supported_handlers=["workflow.execute"], execution_lane="fast_path"
     )
-    assert await claims.mark_static_ready(normal, memory_budget_bytes=GIB)
-    assert await claims.mark_static_ready(fast, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(normal, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(fast, memory_budget_bytes=GIB)
 
     assert await claims.claim_next(
         normal, (("workflow.execute", 1),), fits_bytes=GIB, budget_bytes=GIB
@@ -461,9 +466,9 @@ async def test_a_static_executor_offers_nothing_until_its_pool_is_up(db) -> None
     await controller.WorkerPoolController(cluster, SETTINGS, SPEC).reconcile()  # type: ignore[arg-type]
     assert len(cluster.created) == 1
 
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     assert await _claim(worker_id) is not None
-    assert not await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)  # once only
+    assert not await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)  # once only
 
 
 async def test_a_static_executor_that_dies_while_starting_is_lost(db) -> None:
@@ -711,7 +716,7 @@ async def test_silent_worker_is_lost_and_its_unstarted_work_released(db, monkeyp
         hostname="api-agent", supported_handlers=["agent.run"]
     )
     wake = AsyncMock()
-    assert await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
     claim = await _claim(worker_id)
     assert claim is not None and claim.handler == "agent.run"
 
@@ -753,7 +758,7 @@ async def test_api_agent_capacity_cannot_claim_oversized_agent_work_but_remote_w
     api_worker = await claims.register_static_worker(
         hostname="api-agent", supported_handlers=["agent.run"]
     )
-    assert await claims.mark_static_ready(api_worker, memory_budget_bytes=16 * MIB)
+    assert await claims.mark_executor_ready(api_worker, memory_budget_bytes=16 * MIB)
 
     assert await claims.claim_next(
         api_worker,
@@ -766,7 +771,7 @@ async def test_api_agent_capacity_cannot_claim_oversized_agent_work_but_remote_w
     remote_worker = await claims.register_static_worker(
         hostname="remote", supported_handlers=["workflow.execute"]
     )
-    assert await claims.mark_static_ready(remote_worker, memory_budget_bytes=GIB)
+    assert await claims.mark_executor_ready(remote_worker, memory_budget_bytes=GIB)
     workflow = await _claim(remote_worker)
 
     assert workflow is not None
@@ -941,6 +946,40 @@ async def test_a_lost_executor_s_agent_runs_end_and_their_callers_hear(db, monke
             await session.execute(delete(Conversation).where(Conversation.id == conversation.id))
             await session.execute(delete(User).where(User.id == user.id))
             await session.commit()
+
+
+async def test_finished_agent_wakes_claims_after_releasing_its_slot() -> None:
+    from src.worker.admission import Admission
+    from src.worker.pool_main import PoolWorker
+
+    admission = Admission(
+        budget_bytes=512 * MIB, under_pressure=lambda: False,
+        running_workflow_ids=set, workflow_growth=dict,
+    )
+    worker = PoolWorker(admission=admission)
+    can_finish = asyncio.Event()
+    worker._agent_consumer = SimpleNamespace(process_message=lambda _: can_finish.wait())
+    claim = claims.PoolClaim(
+        dispatch_id=uuid4(), handler="agent.run", message={},
+        subject_id=uuid4(), memory_request_bytes=32 * MIB,
+        queued_at=datetime.now(timezone.utc),
+    )
+    worker._reserve_claim(claim)
+    worker._start(claim)
+    task = next(iter(worker._tasks["agent.run"]))
+
+    try:
+        assert admission.held_bytes() == 32 * MIB
+        assert not worker._wake.is_set()
+        can_finish.set()
+        async with asyncio.timeout(5):
+            await task
+            await worker._wake.wait()
+    finally:
+        can_finish.set()
+        await task
+    assert worker.active_handler_counts()["agent.run"] == 0
+    assert admission.held_bytes() == 0
 
 
 async def test_a_requeued_agent_run_claimed_twice_executes_once(db, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -1511,7 +1550,7 @@ async def test_stale_remote_owner_cannot_ready_a_starting_worker(db) -> None:
         )
     )
     with remote_owner_context(stale):
-        assert not await claims.mark_static_ready(worker_id, memory_budget_bytes=GIB)
+        assert not await claims.mark_executor_ready(worker_id, memory_budget_bytes=GIB)
 
     async with db.sessions() as session:
         worker = await session.get(ExecutionWorker, worker_id)
@@ -1744,34 +1783,61 @@ def test_agent_work_fits_only_free_budgets_of_workers_that_claim_agent_runs() ->
     assert plan(workflow, platform_job) == controller.LaunchPlan(standard=0, sized=[])
 
 
-async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
-    from src.services.memory_requests import sized_job_limit_bytes
+async def _calibrate_sized_job(db, requested: int) -> int:
+    from src.services.memory_requests import JOB_BASELINE_ESTIMATE_BYTES, sized_job_limit_bytes
 
+    largest_limit = POLICY.largest_worker_mib * MIB
+    threshold = SETTINGS.memory_pressure_threshold
+    sized_limit = sized_job_limit_bytes(requested, threshold, JOB_BASELINE_ESTIMATE_BYTES, largest_limit)
+    assert sized_limit is not None
+    # The controller reserves only calibrated sizes. Historical samples
+    # represent a provider that has already observed these limits.
+    for limit in (POLICY.worker_memory_mib * MIB, sized_limit, largest_limit):
+        sample = await _job_worker(db.sessions, state="ready")
+        async with db.sessions() as session:
+            await session.execute(
+                update(ExecutionWorker).where(ExecutionWorker.id == sample.id).values(memory_limit_bytes=limit)
+            )
+            await session.commit()
+        await _report_budget(sample.id, int(limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES)
+        await claims.retire_worker(sample.id, runs_handled=0)
+    return sized_limit
+
+
+async def test_a_sized_worker_is_launched_once_for_its_dispatch(db) -> None:
+    from src.services.memory_requests import JOB_BASELINE_ESTIMATE_BYTES
+
+    requested = 3 * GIB
+    largest_limit = POLICY.largest_worker_mib * MIB
+    threshold = SETTINGS.memory_pressure_threshold
+    sized_limit = await _calibrate_sized_job(db, requested)
     execution_id = await _accept_pool_run()
-    await _set_request(db.sessions, execution_id, 3 * GIB)
+    await _set_request(db.sessions, execution_id, requested)
     cluster = FakeCluster()
     pool = controller.WorkerPoolController(cluster, SETTINGS, SPEC)  # type: ignore[arg-type]
 
-    [bootstrap_id] = await pool.launch_for_demand(POLICY)
-    await pool.reconcile_worker(bootstrap_id, POLICY)
-    await _admit(db.sessions, bootstrap_id)
     [worker_id] = await pool.launch_for_demand(POLICY)
     assert await pool.launch_for_demand(POLICY) == [], "its dispatch is already covered"
 
     async with db.sessions() as session:
         worker = await session.get(ExecutionWorker, worker_id)
-        bootstrap = await session.get(ExecutionWorker, bootstrap_id)
-    baseline = int(bootstrap.memory_limit_bytes * SETTINGS.memory_pressure_threshold) - GIB
+        dispatch_id = await session.scalar(
+            select(WorkDispatch.id).where(WorkDispatch.subject_id == UUID(execution_id))
+        )
     assert worker.resource_class == "sized"
-    assert worker.reserved_for_dispatch_id is None, "an unmeasured size must not bypass fit"
-    assert worker.memory_limit_bytes == sized_job_limit_bytes(3 * GIB, 0.85, baseline, 8192 * MIB)
-    # A projection from a smaller worker cannot reject oversized demand.
+    assert worker.reserved_for_dispatch_id == dispatch_id
+    assert worker.memory_limit_bytes == sized_limit
+    # Historical calibration lets the new worker reserve this dispatch
+    # before its own first telemetry sample.
     await pool.reconcile()
     async with get_redis() as redis:
-        assert await redis.get(LAUNCHABLE_KEY) == ""
+        assert await redis.get(LAUNCHABLE_KEY) == str(
+            int(largest_limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES
+        )
     await _admit(db.sessions, worker_id, pool_up=False)
-    await _report_budget(worker_id, 4 * GIB)
-    assert await _claim(worker_id, fits=4 * GIB, budget=4 * GIB) is not None
+    sized_budget = int(sized_limit * threshold) - JOB_BASELINE_ESTIMATE_BYTES
+    await _report_budget(worker_id, sized_budget)
+    assert await _claim(worker_id, fits=sized_budget, budget=sized_budget) is not None
 
 
 async def test_a_job_worker_counts_its_expected_budget_until_it_reports_one(db) -> None:
@@ -1937,7 +2003,7 @@ async def test_a_platform_job_no_executor_can_hold_fails_visibly(db) -> None:
 
     def job(required: int) -> PlatformJob:
         return PlatformJob(
-            job_type="files.move", payload={}, requested_by_user_id=str(uuid4()),
+            job_type="application.deploy", payload={}, requested_by_user_id=str(uuid4()),
             requested_by_email="person@contoso.example", requested_by_name="Contoso User",
             title="Contoso Reindex", memory_required_bytes=required,
         )
@@ -2147,7 +2213,7 @@ async def test_a_platform_job_waiting_for_memory_launches_a_worker(db, startup_s
     from src.services.platform_jobs import WAITING_FOR_MEMORY
 
     startup = PlatformJob(
-        job_type="files.move", payload={}, requested_by_user_id=str(uuid4()),
+        job_type="application.deploy", payload={}, requested_by_user_id=str(uuid4()),
         requested_by_email="person@contoso.example", requested_by_name="Contoso User",
         title="Startup Reindex", status=startup_state,
     )
@@ -2159,7 +2225,7 @@ async def test_a_platform_job_waiting_for_memory_launches_a_worker(db, startup_s
     await _clear_pool_state(db.sessions)
 
     waiting = PlatformJob(
-        job_type="files.move", payload={}, requested_by_user_id=str(uuid4()),
+        job_type="application.deploy", payload={}, requested_by_user_id=str(uuid4()),
         requested_by_email="person@contoso.example", requested_by_name="Contoso User",
         title="Contoso Reindex", memory_required_bytes=512 * MIB, phase=WAITING_FOR_MEMORY,
     )
@@ -2627,7 +2693,12 @@ async def test_kubernetes_warm_pool_does_not_count_external_capacity(db) -> None
 async def test_a_job_launched_for_a_dispatch_drains_only_after_claiming_it(db) -> None:
     pool = _controller(FakeCluster(), "2.0")
     current = await _admitted_job(db.sessions, version="2.0", launched_by=pool.id)
-    holding = await _admitted_job(db.sessions, version="1.0", launched_by=None, reserved_for=uuid4())
+    execution_id = await _accept_pool_run()
+    async with db.sessions() as session:
+        dispatch_id = await session.scalar(
+            select(WorkDispatch.id).where(WorkDispatch.subject_id == UUID(execution_id))
+        )
+    holding = await _admitted_job(db.sessions, version="1.0", launched_by=None, reserved_for=dispatch_id)
 
     assert await _pass(pool) == []
     assert await _state(db.sessions, holding) == ("ready", None)

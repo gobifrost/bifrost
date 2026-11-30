@@ -206,6 +206,7 @@ CLI_ROUTES: tuple[str, ...] = ("/api/version",)
 # remains an opaque JSON/YAML dictionary, so no newer CLI is required.
 # Standalone field placements are additive within that optional layout.
 # Integration choice labels are additive metadata; existing scalar options and CLI minimum are unchanged.
+# Optional PlatformJob executor attribution is additive; older CLIs ignore it.
 # Optional integration workflow shortcuts are additive; existing CLI callers remain compatible.
 # Instance selectors/auth metadata are additive; named operations use new routes,
 # while omitted selectors preserve Default behavior. CLI minimum is unchanged.
@@ -437,12 +438,21 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # omit it and retain automatic/legacy-normal scheduling.
     # Private Solution source IDs and setup purpose/scope are additive (2026-11-09).
     # Preserve both merged surfaces; existing CLI minimum stays unchanged.
-    # Hardware-only capacity profiles and optional PlatformJob attribution
-    # preserve the CLI/SDK wire shapes and MIN_CLI_VERSION.
-    # Inline-code permission clarification is description-only.
-    # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
+    # Preserve the existing hardware-only capacity profile; worker Hello owns
+    # capabilities. Unreleased provider job declarations have been removed.
+    # Cloudflare setup DTOs are additive; MIN_CLI_VERSION remains unchanged.
+    # Optional PlatformJob executor attribution is additive and sanitizes
+    # provider resource identifiers from the CLI-visible response.
+    # Other Jobs is an additive Cloudflare overflow rule with a default;
+    # existing CLI requests and minimum version remain compatible.
+    # Inline-code permission clarification only changes an existing field description.
+    # CLI shapes and MIN_CLI_VERSION remain unchanged.
+    # Browser frame sign-in adds compatible shared DTOs.
+    # Cloudflare OAuth setup and placement add optional inputs and redacted status.
+    # Existing CLI requests and MIN_CLI_VERSION remain compatible.
+    # Kubernetes is an additive job-placement option.
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
-    "a4f0387f6537be411d1527bd17e917f62785c071ab20cb257acde62c3b4f27e7"
+    "7e7d21e9cd64db2d0e418137a0176dd84fbd9aa54d99440af90a2ddf0c10562d"
 )
 
 

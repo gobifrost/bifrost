@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	useCloudflareCapacitySettings: vi.fn(),
 	getKubernetesStatus: vi.fn(),
 	getKubernetesExecution: vi.fn(),
 	updateKubernetesExecution: vi.fn(),
@@ -25,6 +26,14 @@ vi.mock("@/services/kubernetes", async (importOriginal) => ({
 
 vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+vi.mock("./CloudflareCapacitySettings", () => ({
+	CloudflareCapacitySettings: () => null,
+	CloudflarePlacementSettings: () => null,
+	useCloudflareCapacitySettings: () => mocks.useCloudflareCapacitySettings(),
+}));
+vi.mock("./WorkerCapacityOverview", () => ({
+	WorkerCapacityOverview: () => null,
 }));
 
 import { KubernetesRequestError } from "@/services/kubernetes";
@@ -67,6 +76,7 @@ const settings = {
 
 describe("KubernetesSettings", () => {
 	beforeEach(() => {
+		mocks.useCloudflareCapacitySettings.mockReturnValue({});
 		mocks.getKubernetesStatus.mockReset();
 		mocks.getKubernetesStatus.mockResolvedValue({ configured: true });
 		mocks.getKubernetesExecution.mockReset();
@@ -80,7 +90,7 @@ describe("KubernetesSettings", () => {
 		render(<KubernetesSettings />);
 		expect(await screen.findByLabelText("Max Workers")).toBeEnabled();
 		expect(
-			screen.getByText(/Kubernetes isolation is unavailable/),
+			screen.getByText(/Connect Cloudflare or configure Kubernetes/),
 		).toBeVisible();
 		expect(screen.getByLabelText("Isolate Build Jobs")).toBeDisabled();
 		expect(screen.getByLabelText("Max Isolated Pods")).toBeDisabled();
@@ -90,24 +100,49 @@ describe("KubernetesSettings", () => {
 		}
 	});
 
+	it("allows isolation policy with Cloudflare as the only provider", async () => {
+		mocks.getKubernetesStatus.mockResolvedValue({ configured: false });
+		mocks.useCloudflareCapacitySettings.mockReturnValue({
+			capacity: { active: true, status: "ready" },
+		});
+		render(<KubernetesSettings />);
+		expect(await screen.findByLabelText("Isolate Build Jobs")).toBeEnabled();
+		expect(screen.getByLabelText("Max Isolated Pods")).toBeDisabled();
+	});
+
 	it("shows the scaling and isolation policy", async () => {
 		render(<KubernetesSettings />);
 
 		expect(await screen.findByLabelText("Max Workers")).toHaveValue(6);
-		expect(screen.getByLabelText("Warm Workers")).toHaveValue(1);
+		expect(screen.getByLabelText("Warm Kubernetes Workers")).toHaveValue(1);
 		expect(screen.getByLabelText("Reserved Fast Path Workers")).toHaveValue(
 			0,
 		);
 		expect(
 			screen.getByLabelText("Prioritize App Workflows"),
 		).not.toBeChecked();
-		expect(screen.getByLabelText("Worker Memory (MiB)")).toHaveValue(2048);
-		expect(screen.getByLabelText("Largest Worker (MiB)")).toHaveValue(8192);
+		expect(
+			screen.getByLabelText("Kubernetes Worker Memory (MiB)"),
+		).toHaveValue(2048);
+		expect(
+			screen.getByLabelText("Largest Kubernetes Worker (MiB)"),
+		).toHaveValue(8192);
 		expect(screen.getByLabelText("Idle Time (Seconds)")).toHaveValue(300);
 		expect(screen.getByLabelText("Max Isolated Pods")).toHaveValue(2);
 		expect(screen.getByLabelText("Isolate Build Jobs")).not.toBeChecked();
 		expect(screen.getByText("App Deploys")).toBeInTheDocument();
 		expect(screen.getByText("App SDK Rebuilds")).toBeInTheDocument();
+	});
+
+	it("edits the Cloudflare warm minimum independently from Kubernetes", async () => {
+		const user = userEvent.setup();
+		render(<KubernetesSettings />);
+		const cloud = await screen.findByLabelText("Warm Cloudflare Workers");
+		expect(cloud).toHaveValue(0);
+		await user.clear(cloud);
+		await user.type(cloud, "2");
+		await user.click(screen.getByRole("button", { name: "Save Scaling" }));
+		expect(mocks.updateKubernetesPolicy).toHaveBeenCalledWith({ cloudflare_warm_workers: 2 });
 	});
 
 	it("saves only the changed scaling fields", async () => {
@@ -151,7 +186,7 @@ describe("KubernetesSettings", () => {
 				reserved_fast_path_workers: 2,
 			}),
 		);
-		expect(screen.getByLabelText("Warm Workers")).toHaveValue(1);
+		expect(screen.getByLabelText("Warm Kubernetes Workers")).toHaveValue(1);
 		expect(screen.getByLabelText("Max Workers")).toHaveValue(6);
 	});
 
@@ -258,7 +293,7 @@ describe("KubernetesSettings", () => {
 		);
 		render(<KubernetesSettings />);
 
-		const input = await screen.findByLabelText("Warm Workers");
+		const input = await screen.findByLabelText("Warm Kubernetes Workers");
 		await user.clear(input);
 		await user.type(input, "9");
 		await user.click(screen.getByRole("button", { name: "Save Scaling" }));
@@ -424,7 +459,7 @@ describe("KubernetesSettings", () => {
 		await user.click(screen.getByLabelText("Isolate Build Jobs"));
 
 		await waitFor(() =>
-			expect(screen.getByLabelText("Worker Memory (MiB)")).toHaveValue(
+			expect(screen.getByLabelText("Kubernetes Worker Memory (MiB)")).toHaveValue(
 				4096,
 			),
 		);

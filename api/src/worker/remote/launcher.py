@@ -21,18 +21,29 @@ from typing import Any, Callable, NamedTuple
 from uuid import UUID, uuid4
 
 from shared.version import get_version
+from src.services.execution.cpu_capacity import effective_cpu_capacity
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
-from src.services.execution.memory_monitor import effective_memory_sample, memory_pressure_ratio
+from src.services.execution.memory_monitor import (
+    effective_memory_pressure_sample,
+    effective_memory_sample,
+    memory_pressure_ratio,
+)
+from src.services.execution.requirements_setup_result import RequirementsInstallResult
 from src.services.execution.template_process import TemplateProcess
-from src.worker.remote.app_compile import AppCompileStages
+from src.worker.remote.app_compile import (
+    APP_COMPILE_OPERATION,
+    AppCompileStages,
+    app_compile_operation,
+)
 from shared.worker_compute import (
     AGENT_COMPUTE_CAPABILITY,
+    MAX_AGENT_COMPUTE_FRAME_BYTES,
     SUMMARY_COMPUTE_CAPABILITY,
     COMPUTE_CAPABILITIES,
 )
-from src.worker.remote.agent_compute import MAX_AGENT_COMPUTE_FRAME_BYTES
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
+from src.worker.remote.file_operation import NamedFileOperationStages
 from src.worker.remote.protocol import (
     CREDENTIAL_PROTOCOL,
     EXECUTION_HANDLERS,
@@ -278,6 +289,7 @@ class Launcher:
         self.secret = secret
         self._authenticated_control = authenticated_control
         self.session_generation = 0
+        self._send_compute_terminal = False
         self._sequence = 0
         self._last_command_sequence = 0
         self._hello_sequence = 0
@@ -285,11 +297,14 @@ class Launcher:
         self.on_stop = on_stop or (lambda: None)
         self.requirements: dict[str, Any] = {}
         self.requirements_content: str | None = None
-        # External launchers begin with scoped workflows. Agent runs become
-        # eligible only after their credential-free compute template is warm.
-        self.handlers = tuple(
+        # Hello describes image support. For a version-matched external
+        # launcher the API opens claims only after inventory and setup.
+        self.compute_only = os.environ.get("BIFROST_WORKER_COMPUTE_ONLY") == "1"
+        self.handlers = () if self.compute_only else tuple(
             pair for pair in EXECUTION_HANDLERS
-            if identity.form != "external" or pair[0] == "workflow.execute"
+            if identity.form != "external" or pair[0] in (
+                "workflow.execute", "agent.run", "agent.summarize", "agent.summarize_backfill",
+            )
         )
         self.pending_terminal: dict[str, dict[str, Any]] = {}
         self.pending_terminal_inventory: dict[str, dict[str, Any]] = {}
@@ -297,7 +312,7 @@ class Launcher:
         # Started with the launcher and kept, like the workflow template.
         self.agent_template = (
             TemplateProcess(profile="agent")
-            if any(pair[0].startswith("agent.") for pair in self.handlers) else None
+            if identity.form != "external" and any(pair[0].startswith("agent.") for pair in self.handlers) else None
         )
         # The pure compute template intentionally has none of the legacy
         # agent consumer's database or provider authority. It is started
@@ -313,9 +328,35 @@ class Launcher:
         self.job_claims: dict[str, dict[str, str | int]] = {}
         # This owns only file-backed CPU compute; PlatformJob authority stays
         # with the API control host.
-        self.app_compiles = AppCompileStages(
-            terminal_notification=self.send_app_compile_state,
+        # Operation recipes are code-owned.  In particular, control payloads
+        # can select a registered name but can never import a callable or
+        # supply a subprocess command.
+        from src.worker.remote.audit_archive_compute import audit_archive_operation
+        from src.worker.remote.audit_export_compute import audit_export_operation
+        from src.worker.remote.solution_archive_inspect import solution_archive_inspect_operation
+        from src.worker.remote.app_bundle_compute import (
+            APP_BUNDLE_OPERATION,
+            app_bundle_operation,
         )
+
+        from src.worker.remote.app_preview_compile import app_preview_operation
+        from src.worker.remote.workflow_graph_analyze import workflow_graph_operation
+        from src.worker.remote.workspace_preflight import workspace_preflight_operation
+
+        self.file_operations = NamedFileOperationStages(
+            operations={
+                "workspace.preflight.v1": workspace_preflight_operation(),
+                "workflow.graph.analyze.v1": workflow_graph_operation(),
+                "app.preview.compile.v1": app_preview_operation(),
+                APP_COMPILE_OPERATION: app_compile_operation(),
+                APP_BUNDLE_OPERATION: app_bundle_operation(),
+                "audit.archive.v1": audit_archive_operation(),
+                "audit.export.v1": audit_export_operation(),
+                "solution.archive.inspect.v1": solution_archive_inspect_operation(),
+            },
+            terminal_notification=self.send_file_compute_state,
+        )
+        self.app_compiles = AppCompileStages(self.file_operations)
         self.agent_compute_stages: dict[str, AgentComputeStage] = {}
         self._agent_compute_tombstones: dict[str, AgentComputeBinding] = {}
         self._agent_compute_retire_requested = False
@@ -336,29 +377,32 @@ class Launcher:
 
     async def send(self, payload: dict[str, Any]) -> None:
         async with self._send_lock:
-            if self.session_generation < 1:
-                raise ConnectionError("launcher has no fenced API session")
-            envelope = ControlEnvelope(
-                session_generation=self.session_generation,
-                sequence=self._sequence + 1,
-                kind="event",
-                payload=payload,
-            )
-            sent = 0
-            for frame in fragment(envelope):
-                raw = frame.to_json()
-                try:
-                    await self.socket.send(raw)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    # Background task logging must not recover credentials
-                    # echoed in a transport exception or WebSocket close reason.
-                    raise ConnectionError("remote control transport is unavailable") from (
-                        None if self._authenticated_control else exc
-                    )
-                sent += 1
-            self._sequence += sent
+            await self._send_event_locked(payload)
+
+    async def _send_event_locked(self, payload: dict[str, Any]) -> None:
+        if self.session_generation < 1:
+            raise ConnectionError("launcher has no fenced API session")
+        envelope = ControlEnvelope(
+            session_generation=self.session_generation,
+            sequence=self._sequence + 1,
+            kind="event",
+            payload=payload,
+        )
+        sent = 0
+        for frame in fragment(envelope):
+            raw = frame.to_json()
+            try:
+                await self.socket.send(raw)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # Background task logging must not recover credentials
+                # echoed in a transport exception or WebSocket close reason.
+                raise ConnectionError("remote control transport is unavailable") from (
+                    None if self._authenticated_control else exc
+                )
+            sent += 1
+        self._sequence += sent
 
     async def send_terminal(
         self, payload: dict[str, Any], *, inventory: dict[str, Any]
@@ -392,35 +436,41 @@ class Launcher:
             logger.error("Launcher supervision failed", exc_info=task.exception())
             asyncio.create_task(self.socket.close(code=1011, reason="Launcher supervision failed"))
 
+    async def _start_workflow_template(self) -> None:
+        if self.requirements_content:
+            # Package setup must finish before the workflow template imports them.
+            self.requirements = await self.helper(
+                "src.services.execution.requirements_setup_helper",
+                input_payload={"content": self.requirements_content},
+            )
+        else:
+            self.requirements = RequirementsInstallResult().to_json_dict()
+        await asyncio.to_thread(self.template.start)
+
     async def start(self) -> None:
-        # This existing helper owns requirements IO and exits before ready.
-        result = await self.helper(
-            "src.services.execution.requirements_setup_helper",
-            input_payload={"content": self.requirements_content},
-        )
-        self.requirements = result
-        startup = [asyncio.to_thread(self.template.start)]
-        if self.agent_template is not None:
-            startup.append(asyncio.to_thread(self.agent_template.start))
-        if not self._agent_compute_template_ready:
-            startup.append(self.start_agent_compute_template())
-        await asyncio.gather(*startup)
-        current, limit = effective_memory_sample()
+        if self.compute_only:
+            self.requirements = RequirementsInstallResult().to_json_dict()
+        else:
+            startup = [self._start_workflow_template()]
+            if self.agent_template is not None:
+                startup.append(asyncio.to_thread(self.agent_template.start))
+            if not self._agent_compute_template_ready:
+                startup.append(self.start_agent_compute_template())
+            outcomes = await asyncio.gather(*startup, return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, BaseException):
+                    raise outcome
+        current, _limit = effective_memory_sample()
         self.baseline_bytes = current
         self._monitor_task = self.task(self.monitor())
 
     async def start_agent_compute_template(self) -> None:
-        """Make the pure compute path real before it is advertised."""
+        """Warm the pure compute path before accepting Agent work."""
         async with self._agent_compute_template_lock:
             if self._agent_compute_template_ready:
                 return
             await asyncio.to_thread(self.agent_compute_template.start)
             self._agent_compute_template_ready = True
-            if self.identity.form == "external":
-                self.handlers = tuple(
-                    pair for pair in EXECUTION_HANDLERS
-                    if pair[0] in ("workflow.execute", "agent.run", "agent.summarize", "agent.summarize_backfill")
-                )
 
     async def hello(self, requirements: dict[str, Any]) -> None:
         """Authenticate each new WebSocket; the physical process stays alive."""
@@ -434,7 +484,7 @@ class Launcher:
             await self._hello(requirements)
 
     async def _hello(self, requirements: dict[str, Any]) -> None:
-        current, limit = effective_memory_sample()
+        current, limit, pressure = effective_memory_pressure_sample()
         self._hello_sequence += 1
         hello = Hello(
             launcher_id=self.identity.launcher_id,
@@ -454,25 +504,29 @@ class Launcher:
             "hello": sign_hello(self.secret, hello).to_dict(),
             "sample": {
                 "current": current, "limit": limit,
-                "pressure_ratio": memory_pressure_ratio(),
+                "pressure_ratio": pressure,
             },
             "requirements": requirements,
             "version": get_version(),
             "credential_protocol": CREDENTIAL_PROTOCOL,
             "handlers": self.handlers,
-            "supports_platform_jobs": self.identity.form != "external",
+            "supports_platform_jobs": self.identity.form != "external" and not self.compute_only,
             "compute_capabilities": [
                 list(capability)
                 for capability in COMPUTE_CAPABILITIES
                 if capability not in (AGENT_COMPUTE_CAPABILITY, SUMMARY_COMPUTE_CAPABILITY)
                 or self._agent_compute_template_ready
+                or (self.identity.form == "external" and not self.compute_only)
             ],
             "summary_claim_protocol": SUMMARY_CLAIM_PROTOCOL,
         }, separators=(",", ":")))
         welcome = json.loads(await self.socket.recv())
         if welcome.get("event") != "welcome" or not isinstance(welcome.get("session_generation"), int):
             raise RuntimeError("remote host refused launcher session")
+        if (self.identity.form == "external" or self.compute_only) and welcome.get("api_version") != get_version():
+            raise RuntimeError("External worker build must match the connected API build")
         self.session_generation = welcome["session_generation"]
+        self._send_compute_terminal = welcome.get("agent_compute_terminal_event") is True
         self._sequence = 0
         self._last_command_sequence = 0
 
@@ -529,8 +583,8 @@ class Launcher:
             "version": 1,
             "baseline_bytes": self.baseline_bytes,
             "routes": routes,
-            "compute_stages": self.app_compiles.inventory(),
-            "compute_retirement_requested": self.app_compiles.retire_requested,
+            "compute_stages": self.file_operations.inventory(),
+            "compute_retirement_requested": self.file_operations.retire_requested,
             "agent_compute_stages": [
                 {
                     **self.agent_compute_status(_agent_compute_binding_dict(stage.binding)),
@@ -744,6 +798,12 @@ class Launcher:
         action, payload = request["action"], request["payload"]
         try:
             response: dict[str, Any] = {}
+            if self.compute_only and action in (
+                "workflow", "service", "agent_run", "agent_summary", "platform_job", "helper",
+                "agent_compute_start", "agent_compute_status", "agent_compute_reply",
+                "agent_compute_release", "package_tool", "recycle",
+            ):
+                raise ValueError("Compute-only workers cannot start privileged execution")
             if action in ("workflow", "service"):
                 from src.core.telemetry import launch_span
 
@@ -844,12 +904,37 @@ class Launcher:
             elif action == "app_compile_release":
                 response = await self.app_compiles.release(payload)
                 if (
-                    self.app_compiles.retire_requested
-                    and not self.app_compiles.has_stages
+                    self.file_operations.retire_requested
+                    and not self.file_operations.has_stages
                     and not self._compute_retirement_drain_sent
                 ):
                     self._compute_retirement_drain_sent = True
                     self.task(self.send_compute_retirement_drain())
+            elif action.startswith("file_compute_"):
+                operation = payload.get("operation")
+                if not isinstance(operation, str):
+                    raise ValueError("File compute operation is required")
+                if action == "file_compute_prepare":
+                    response = self.file_operations.prepare(operation, payload)
+                elif action == "file_compute_chunk":
+                    response = self.file_operations.add_chunk(operation, payload)
+                elif action == "file_compute_start":
+                    response = await self.file_operations.start(operation, payload)
+                elif action == "file_compute_status":
+                    response = self.file_operations.status(operation, payload)
+                elif action == "file_compute_result_chunk":
+                    response = self.file_operations.result_chunk(operation, payload)
+                elif action == "file_compute_release":
+                    response = await self.file_operations.release(operation, payload)
+                    if (
+                        self.file_operations.retire_requested
+                        and not self.file_operations.has_stages
+                        and not self._compute_retirement_drain_sent
+                    ):
+                        self._compute_retirement_drain_sent = True
+                        self.task(self.send_compute_retirement_drain())
+                else:
+                    raise ValueError("Unknown file compute command")
             elif action == "agent_compute_start":
                 response = await self.agent_compute_start(payload)
             elif action == "agent_compute_status":
@@ -897,13 +982,13 @@ class Launcher:
 
     def check_fork_pressure(self) -> None:
         """Refuse a fork while the launcher's memory is under pressure."""
-        current, limit = effective_memory_sample()
+        current, limit, pressure = effective_memory_pressure_sample()
         if self.pressure_threshold is None:
             raise RuntimeError("Launcher resource policy has not been configured")
         if (
             current < 0
             or limit <= 0
-            or memory_pressure_ratio() >= self.pressure_threshold
+            or pressure >= self.pressure_threshold
         ):
             raise MemoryError("Launcher memory pressure rejects fork")
 
@@ -969,10 +1054,12 @@ class Launcher:
             self.jobs.pop(route_id, None)
             self.job_claims.pop(route_id, None)
 
-    async def send_app_compile_state(self, binding: dict[str, str]) -> None:
+    async def send_file_compute_state(self, binding: dict[str, str]) -> None:
         """Wake the API to read retained compute state without sending artifacts."""
         with contextlib.suppress(ConnectionError):
-            await self.send({"event": "app_compile_state", "stage_id": binding["stage_id"]})
+            await self.send({"event": "file_compute_state", "stage_id": binding["stage_id"]})
+
+    send_app_compile_state = send_file_compute_state
 
     async def send_agent_compute_rpc(
         self, stage: AgentComputeStage, request_id: str, request: AgentComputeRequest
@@ -991,9 +1078,13 @@ class Launcher:
             })
 
     async def send_agent_compute_state(self, stage: AgentComputeStage) -> None:
-        """Wake the API to read the retained terminal state by exact binding."""
+        """Deliver the retained result to the current API session."""
         with contextlib.suppress(ConnectionError):
-            await self.send({"event": "agent_compute_state", **_agent_compute_binding_dict(stage.binding)})
+            async with self._send_lock:
+                payload: dict[str, Any] = {"event": "agent_compute_state", **_agent_compute_binding_dict(stage.binding)}
+                if self._send_compute_terminal and stage.terminal is not None:
+                    payload["terminal"] = stage.terminal
+                await self._send_event_locked(payload)
 
     async def resend_agent_compute_rpcs(self) -> None:
         """Replay unresolved child callbacks once after a new inventory frame."""
@@ -1288,7 +1379,7 @@ class Launcher:
             # A package recycle intentionally stops the template while holding
             # this lock. Observe liveness only outside that replacement window.
             async with self._template_lock:
-                if not self.template.is_alive():
+                if not self.compute_only and not self.template.is_alive():
                     # Preserve the canonical pool's template-crash recovery;
                     # live children retain their existing pipes and identities.
                     logger.warning("Execution template died; replacing it")
@@ -1303,7 +1394,7 @@ class Launcher:
                 if self._agent_compute_template_ready and not self.agent_compute_template.is_alive():
                     logger.warning("Agent compute template died; replacing it")
                     await asyncio.to_thread(self.agent_compute_template.start)
-            current, limit = effective_memory_sample()
+            current, limit, pressure = effective_memory_pressure_sample()
             samples = {}
             for child in list(self.children.values()):
                 assert child.sampler is not None
@@ -1332,7 +1423,7 @@ class Launcher:
                     stage.sampler.sample(time.monotonic())
             self.stop_largest_when_dangerous(
                 current, limit,
-                dangerous=memory_pressure_ratio() >= (self.dangerous_memory_ratio or 1),
+                dangerous=pressure >= (self.dangerous_memory_ratio or 1),
             )
             self.reap_exited_agent_children()
             if tick % 4 == 0:
@@ -1348,8 +1439,8 @@ class Launcher:
                         )
                 with contextlib.suppress(ConnectionError):
                     await self.send({"event": "sample", "current": current, "limit": limit,
-                                     "pressure_ratio": memory_pressure_ratio(), "runs": samples,
-                                     "compute_stages": self.app_compiles.telemetry(),
+                                     "pressure_ratio": pressure, "runs": samples,
+                                     "compute_stages": self.file_operations.telemetry(),
                                      "agent_compute_stages": self.agent_compute_telemetry()})
             tick += 1
             await asyncio.sleep(.25)
@@ -1405,7 +1496,7 @@ class Launcher:
                     asyncio.get_running_loop().remove_reader(stage.result.fileno())
                 stage.result.close()
         self.agent_compute_stages.clear()
-        await self.app_compiles.shutdown()
+        await self.file_operations.shutdown()
         await asyncio.to_thread(self.template.shutdown)
         if self.agent_template is not None:
             await asyncio.to_thread(self.agent_template.shutdown)
@@ -1424,7 +1515,7 @@ class Launcher:
         while (
             self.children
             or self.jobs
-            or self.app_compiles.has_live
+            or self.file_operations.has_live
             or any(stage.state in {"starting", "running"} for stage in self.agent_compute_stages.values())
             or self.pending_terminal
         ) and time.monotonic() < deadline:
@@ -1463,8 +1554,11 @@ async def _run_launcher(
     control_url += "/api/worker-control"
     control_headers = load_control_headers(control_url)
     identity = load_launcher_identity()
+    logger.info("Worker CPU capacity", extra={"cpu_capacity_cores": effective_cpu_capacity()})
     secret = os.environ[
-        "BIFROST_WORKER_CONTROL_SECRET" if identity.form == "external" else "BIFROST_SECRET_KEY"
+        "BIFROST_WORKER_CONTROL_SECRET"
+        if identity.form == "external" or os.environ.get("BIFROST_WORKER_COMPUTE_ONLY") == "1"
+        else "BIFROST_SECRET_KEY"
     ]
     launcher: Launcher | None = None
     candidate: Launcher | None = None
@@ -1488,20 +1582,22 @@ async def _run_launcher(
                             # A lost welcome may follow a committed enrollment.
                             # Keep the physical identity's monotonic hello sequence.
                             candidate.socket = socket
-                        # ``agent.loop.v1`` is advertised only after the
-                        # physical pure-compute template is genuinely ready.
-                        # Both profiles preload platform dependencies; the
-                        # legacy agent profile does not consume workspace
-                        # requirements. Warm it alongside pure compute so
-                        # enrollment does not serialize their cold imports.
-                        warmups = [candidate.start_agent_compute_template()]
-                        if candidate.agent_template is not None:
-                            warmups.append(asyncio.to_thread(candidate.agent_template.start))
-                        outcomes = await asyncio.gather(*warmups, return_exceptions=True)
-                        for outcome in outcomes:
-                            if isinstance(outcome, (Exception, asyncio.CancelledError)):
-                                candidate.failed = True
-                                raise outcome
+                        # Older local control hosts expect the Agent template
+                        # before Hello. Version-matched cloud workers enroll
+                        # first and warm both profiles together before inventory.
+                        if not candidate.compute_only and identity.form != "external":
+                            # Both profiles preload platform dependencies; the
+                            # legacy agent profile does not consume workspace
+                            # requirements. Warm it alongside pure compute so
+                            # enrollment does not serialize their cold imports.
+                            warmups = [candidate.start_agent_compute_template()]
+                            if candidate.agent_template is not None:
+                                warmups.append(asyncio.to_thread(candidate.agent_template.start))
+                            outcomes = await asyncio.gather(*warmups, return_exceptions=True)
+                            for outcome in outcomes:
+                                if isinstance(outcome, (Exception, asyncio.CancelledError)):
+                                    candidate.failed = True
+                                    raise outcome
                         # Enroll before the potentially minute-long requirements
                         # install. The API's ordinary worker heartbeat can then
                         # keep the canonical row alive while it waits for the
@@ -1514,12 +1610,12 @@ async def _run_launcher(
                                 try:
                                     await asyncio.wait_for(asyncio.shield(setup), timeout=5)
                                 except TimeoutError:
-                                    current, limit = effective_memory_sample()
+                                    current, limit, pressure = effective_memory_pressure_sample()
                                     with contextlib.suppress(ConnectionError):
                                         await candidate.send({
                                             "event": "sample", "current": current,
                                             "limit": limit,
-                                            "pressure_ratio": memory_pressure_ratio(), "runs": {},
+                                            "pressure_ratio": pressure, "runs": {},
                                         })
                             await asyncio.gather(setup)
                         except Exception:

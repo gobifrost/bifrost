@@ -168,19 +168,14 @@ def consumer():
 
 
 @pytest.mark.asyncio
-async def test_agent_not_found_returns_early(consumer):
-    """When the agent doesn't exist in the DB, process_message logs and returns without crashing."""
+@pytest.mark.parametrize("agent", [None, SimpleNamespace(id=uuid4())], ids=["missing", "mismatched"])
+async def test_dispatch_requires_the_agent_on_the_claimed_run(consumer, agent):
     run_id = str(uuid4())
 
-    queued_run = MagicMock(status="queued")
-
-    # DB session where the durable run exists but the agent no longer does.
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None
+    queued_run = MagicMock(status="queued", agent=agent)
 
     mock_session = AsyncMock()
     mock_session.get.return_value = queued_run
-    mock_session.execute.return_value = mock_result
 
     # Like AsyncSession, the session is its own context manager.
     mock_session.__aenter__ = AsyncMock(return_value=mock_session)
@@ -204,8 +199,7 @@ async def test_agent_not_found_returns_early(consumer):
             }
         )
 
-    # Verify the agent query was executed
-    mock_session.execute.assert_called_once()
+    mock_session.execute.assert_not_called()
     assert queued_run.status == "failed"
     assert queued_run.error == "Agent no longer exists"
 
@@ -1195,6 +1189,7 @@ def _recording_executor(runs: list[dict[str, Any]]):
             output_schema=None,
             run_id=None,
             caller,
+            admitted_caller=None,
             _shared_usage=None,
             _shared_budget=None,
             run_user_id,
@@ -1202,6 +1197,7 @@ def _recording_executor(runs: list[dict[str, Any]]):
             acting=None,
             agent_execution_mode=None,
         ):
+            assert admitted_caller is None
             runs.append(
                 {
                     "caller": caller,
@@ -1518,6 +1514,7 @@ def _run_meeting_an_outage(
         output_schema=None,
         run_id=None,
         caller,
+        admitted_caller=None,
         _shared_usage=None,
         _shared_budget=None,
         run_user_id,
@@ -1525,6 +1522,7 @@ def _run_meeting_an_outage(
         acting=None,
         agent_execution_mode=None,
     ):
+        assert admitted_caller is None
         self._buffer_ai_usage(
             agent=agent,
             run_id=run_id,

@@ -109,8 +109,7 @@ async def test_template_crash_replacement_retains_live_child_handles() -> None:
 
     launcher.send = AsyncMock(side_effect=send)
     with (
-        patch("src.worker.remote.launcher.effective_memory_sample", return_value=(1, 100)),
-        patch("src.worker.remote.launcher.memory_pressure_ratio", return_value=.1),
+        patch("src.worker.remote.launcher.effective_memory_pressure_sample", return_value=(1, 100, .1)),
     ):
         task = asyncio.create_task(launcher.monitor())
         try:
@@ -279,8 +278,7 @@ async def test_monitor_waits_for_intentional_template_replacement() -> None:
         launcher.template.is_alive.return_value = True
         launcher._template_lock.release()
         with (
-            patch("src.worker.remote.launcher.effective_memory_sample", return_value=(1, 100)),
-            patch("src.worker.remote.launcher.memory_pressure_ratio", return_value=.1),
+            patch("src.worker.remote.launcher.effective_memory_pressure_sample", return_value=(1, 100, .1)),
         ):
             await asyncio.wait_for(sampled.wait(), timeout=1)
     finally:
@@ -588,8 +586,7 @@ def agent_templates():
 
     with (
         patch("src.worker.remote.launcher.TemplateProcess", side_effect=factory),
-        patch("src.worker.remote.launcher.effective_memory_sample", return_value=(10, 100)),
-        patch("src.worker.remote.launcher.memory_pressure_ratio", return_value=.1),
+        patch("src.worker.remote.launcher.effective_memory_pressure_sample", return_value=(10, 100, .1)),
     ):
         yield created
 

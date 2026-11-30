@@ -623,24 +623,36 @@ async def issue_access_token(subject: RuntimeSubject | HumanSubject | WorkloadSu
     Raises ``TokenSubjectUnavailable`` when the run cannot be authorized and
     ``AuthorityStateMissing`` when the epoch row is missing.
     """
+    if isinstance(subject, RuntimeSubject):
+        claims, authority = await load_runtime_claim_snapshot(subject)
+        return IssuedAccessToken(
+            _encode_claims(claims), datetime.fromtimestamp(claims.exp, timezone.utc), claims, authority
+        )
+
     async with get_session_factory()() as db:
         await db.connection(
             execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
         )
-        if isinstance(subject, HumanSubject):
-            human = await _snapshot_human_claims(db, subject)
-            return IssuedHumanAccessToken(
-                _encode_claims(human), datetime.fromtimestamp(human.exp, timezone.utc), human
-            )
         if isinstance(subject, WorkloadSubject):
             workload = await _snapshot_workload_claims(db, subject)
             return IssuedWorkloadAccessToken(
                 _encode_claims(workload), datetime.fromtimestamp(workload.exp, timezone.utc), workload
             )
-        claims, authority = await _snapshot_claims(db, subject)
-    return IssuedAccessToken(
-        _encode_claims(claims), datetime.fromtimestamp(claims.exp, timezone.utc), claims, authority
-    )
+        human = await _snapshot_human_claims(db, subject)
+        return IssuedHumanAccessToken(
+            _encode_claims(human), datetime.fromtimestamp(human.exp, timezone.utc), human
+        )
+
+
+async def load_runtime_claim_snapshot(
+    subject: RuntimeSubject,
+) -> tuple[AccessTokenClaims, RuntimeAuthority]:
+    """Read API-owned claims and epoch together, without issuing a bearer token."""
+    async with get_session_factory()() as db:
+        await db.connection(
+            execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
+        )
+        return await _snapshot_claims(db, subject)
 
 
 async def _snapshot_human_claims(db: AsyncSession, subject: HumanSubject) -> HumanAccessTokenClaims:

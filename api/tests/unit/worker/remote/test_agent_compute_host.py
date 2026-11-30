@@ -7,6 +7,7 @@ import base64
 import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 from decimal import Decimal
 
@@ -31,6 +32,8 @@ from src.worker.remote.agent_compute_host import (
     RemoteAgentRuntimeError,
     RuntimeComputeResultEvent,
 )
+from src.worker.remote.host import Bridge as ControlBridge
+from src.worker.remote.ownership import RemoteOwnerLease
 
 
 @asynccontextmanager
@@ -320,7 +323,8 @@ async def test_chat_event_ack_waits_for_consumer_advance_then_returns_terminal_r
 
 
 @pytest.mark.asyncio
-async def test_api_host_completes_against_real_launcher_and_compute_child(monkeypatch):
+@pytest.mark.parametrize("push_terminal", [False, True])
+async def test_api_host_completes_against_real_launcher_and_compute_child(monkeypatch, push_terminal):
     """Exercise the shared wire lifecycle instead of a mocked stage machine."""
     from unittest.mock import AsyncMock
 
@@ -344,12 +348,14 @@ async def test_api_host_completes_against_real_launcher_and_compute_child(monkey
         ),
         secret="test-control-secret",
     )
+    launcher._send_compute_terminal = push_terminal
     launcher.pressure_threshold = 0.9
     launcher.dangerous_memory_ratio = 0.95
 
     class PhysicalBridge(Bridge):
         async def request(self, action, payload, *, authorization):
             async with authorization:
+                self.calls.append(action)
                 if action == "agent_compute_status":
                     return launcher.agent_compute_status(payload)
                 if action == "agent_compute_start":
@@ -373,11 +379,13 @@ async def test_api_host_completes_against_real_launcher_and_compute_child(monkey
             raise AssertionError(event["event"])
 
     monkeypatch.setattr(launcher, "send", receive)
+    monkeypatch.setattr(launcher, "_send_event_locked", receive)
     try:
         await launcher.start_agent_compute_template()
         async with asyncio.timeout(30):
             result = await proxy.run("go")
         assert result.output == "real compute completed"
+        assert bridge.calls.count("agent_compute_status") == (0 if push_terminal else 1)
         assert usage.input_tokens == 3
         assert usage.output_tokens == 2
         assert usage.cost == Decimal("0.0003")
@@ -464,15 +472,22 @@ async def test_state_notification_wakes_only_its_bound_stage():
     bridge.request = request
     for host in (first, second):
         host._input_sha256 = "a" * 64
-    tasks = [asyncio.create_task(host._wait_terminal()) for host in (first, second)]
+    watching: asyncio.Queue[str] = asyncio.Queue()
+
+    async def watch(host):
+        watching.put_nowait(host.binding.stage_id)
+        return await host._wait_terminal()
+
+    tasks = [asyncio.create_task(watch(host)) for host in (first, second)]
     try:
         async with asyncio.timeout(5):
-            for queue in observed.values():
-                await queue.get()
+            # A healthy running stage needs no initial status read.
+            assert {await watching.get(), await watching.get()} == set(observed)
+            assert not calls
             first.handle_state({"event": "agent_compute_state", **first._bound_binding()})
             await observed[first.binding.stage_id].get()
-            assert calls[first.binding.stage_id] == 2
-            assert calls[second.binding.stage_id] == 1
+            assert calls[first.binding.stage_id] == 1
+            assert calls[second.binding.stage_id] == 0
             # Both notifications remain pending independently.
             for host in (first, second):
                 terminal[host.binding.stage_id] = {"ok": True}
@@ -482,6 +497,32 @@ async def test_state_notification_wakes_only_its_bound_stage():
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_wakes_waiter_when_terminal_notification_was_lost():
+    model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("done")]))
+    runtime_plan = plan()
+    binding = binding_for(runtime_plan, model)
+    transport = Bridge(binding)
+    socket = AsyncMock()
+    lease = RemoteOwnerLease(uuid4(), uuid4(), uuid4(), 1)
+    bridge = ControlBridge(
+        socket, {"current": 1, "limit": 2, "hostname": "worker", "requirements": {}}, lease,
+    )
+    bridge.request = transport.request
+    bridge.reconciliation_ready.set()
+    host = runtime(runtime_plan, bridge, binding, model)
+    await host._start("go", [])
+
+    bridge.disconnect(socket)
+    transport.status.update(state="terminal", terminal={"ok": True})
+    bridge.replace_socket(AsyncMock(), replace(lease, session_generation=2))
+    await bridge.reconciliation_complete()
+
+    async with asyncio.timeout(5):
+        assert await host._wait_terminal() == {"ok": True}
+    assert transport.calls == ["agent_compute_start", "agent_compute_status"]
 
 
 @pytest.mark.asyncio
@@ -540,6 +581,31 @@ async def test_leaving_stream_context_cancels_and_joins_terminal_watcher(monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reject_on_exit", [False, True])
+async def test_pushed_terminal_requires_live_authorization(reject_on_exit):
+    model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("unused")]))
+    runtime_plan = plan()
+    bridge = Bridge(binding_for(runtime_plan, model))
+    host = runtime(runtime_plan, bridge, bridge.binding, model)
+    await host._start("go", [])
+
+    @asynccontextmanager
+    async def refuse():
+        if reject_on_exit:
+            yield
+        raise PermissionError("revoked")
+
+    host.authorize_send = refuse
+    host.handle_state({
+        "event": "agent_compute_state", **host._bound_binding(), "terminal": {"ok": True},
+    })
+    with pytest.raises(PermissionError, match="revoked"):
+        await host._wait_terminal()
+    assert host._terminal is None
+    assert bridge.calls == ["agent_compute_start"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["stage_id", "route_id", "run_id", "dispatch_id", "input_sha256"])
 async def test_unbound_state_notification_cannot_wake_stage(field):
     model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("unused")]))
@@ -567,7 +633,7 @@ async def test_confirmed_start_uses_its_status_and_uncertain_start_reads_back(lo
 
     assert host._started
     assert bridge.calls.count("agent_compute_start") == 1
-    assert bridge.calls.count("agent_compute_status") == (2 if lost_reply else 1)
+    assert bridge.calls == ["agent_compute_start"] + (["agent_compute_status"] if lost_reply else [])
 
 
 @pytest.mark.asyncio
@@ -586,7 +652,7 @@ async def test_invalid_confirmed_start_reply_fails_without_status_fallback():
     with pytest.raises(RemoteAgentRuntimeError, match="binding changed"):
         await host._start("go", [])
     assert not host._started
-    assert bridge.calls == ["agent_compute_status", "agent_compute_start"]
+    assert bridge.calls == ["agent_compute_start"]
 
 
 @pytest.mark.asyncio

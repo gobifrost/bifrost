@@ -7,7 +7,7 @@ import hashlib
 import json
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict, dataclass
 from typing import Any, cast
@@ -98,7 +98,6 @@ class ComputeStageHost(ABC):
 
     def __init__(
         self, bridge: Any, binding: AgentComputeBinding | Mapping[str, Any], *,
-        authorize_rpc: Callable[[], Awaitable[None]],
         authorize_send: Callable[[], AbstractAsyncContextManager[None]],
         memory_request_bytes: int,
     ) -> None:
@@ -107,7 +106,7 @@ class ComputeStageHost(ABC):
         self.bridge = bridge
         self.binding = AgentComputeBinding.from_value(binding)
         self._api_context = contextvars.copy_context()
-        self.authorize_rpc, self.authorize_send = authorize_rpc, authorize_send
+        self.authorize_send = authorize_send
         self.memory_request_bytes = memory_request_bytes
         self._receipts: OrderedDict[str, _Receipt] = OrderedDict()
         self._inflight: dict[str, asyncio.Task[None]] = {}
@@ -119,6 +118,7 @@ class ComputeStageHost(ABC):
         self.release_requested = False
         self._input_sha256: str | None = None
         self._terminal: dict[str, Any] | None = None
+        self._notified_terminal: dict[str, Any] | None = None
         self._run_lock = asyncio.Lock()
         self.state_changed = asyncio.Event()
         runtimes = getattr(bridge, "agent_compute_runtimes", None)
@@ -159,8 +159,10 @@ class ComputeStageHost(ABC):
             raise RemoteAgentRuntimeError("Agent compute initialization fields are invalid")
         self._input_sha256 = hashlib.sha256(_json_bytes(immutable, label="initialization")).hexdigest()
         init = {**self.binding.to_dict(), **immutable, "input_sha256": self._input_sha256}
-        status = await self._status()
-        while status["state"] == "unknown":
+        # Start returns the status of the immutable binding, including any
+        # retained attempt. Read it separately only if the outcome is unknown.
+        await self._ready()
+        while True:
             try:
                 self._start_attempted = True
                 status = await self._send("agent_compute_start", {**init, "memory_request_bytes": self.memory_request_bytes})
@@ -169,6 +171,8 @@ class ComputeStageHost(ABC):
                 # Read back an uncertain start. A confirmed, bound start reply
                 # already carries the retained status; it needs no second RPC.
                 status = await self._status()
+            if status["state"] != "unknown":
+                break
         if status["state"] not in {"starting", "running", "terminal"}:
             raise RemoteAgentRuntimeError("Agent compute stage has an invalid state")
         self._started = True
@@ -221,18 +225,24 @@ class ComputeStageHost(ABC):
         await asyncio.shield(task)
 
     def handle_state(self, event: Mapping[str, Any]) -> None:
-        """Wake terminal waiters after an exact bound state notification."""
+        """Retain a result from the exact bound stage, or wake for readback."""
 
         expected = {"event", *self._bound_binding()}
         if (
             not isinstance(event, Mapping)
-            or set(event) != expected
+            or set(event) - {"terminal"} != expected
+            or ("terminal" in event and not isinstance(event["terminal"], dict))
             or event.get("event") != "agent_compute_state"
             or any(
                 event.get(key) != value for key, value in self._bound_binding().items()
             )
         ):
             raise RemoteAgentRuntimeError("Agent compute state notification is invalid")
+        if "terminal" in event:
+            terminal = event["terminal"]
+            if self._notified_terminal is not None and terminal != self._notified_terminal:
+                raise RemoteAgentRuntimeError("Agent compute terminal result changed")
+            self._notified_terminal = terminal
         self.state_changed.set()
 
     async def release(self) -> None:
@@ -272,12 +282,7 @@ class ComputeStageHost(ABC):
         await asyncio.gather(*self._inflight.values(), return_exceptions=True)
         self._inflight.clear()
         self._receipts.clear()
-        self._count_cache.clear()
         self._journal_bytes = 0
-        while not self._events.empty():
-            _event, acknowledgement = self._events.get_nowait()
-            if not acknowledgement.done():
-                acknowledgement.cancel()
         getattr(self.bridge, "agent_compute_runtimes", {}).pop(
             self.binding.stage_id, None
         )
@@ -312,13 +317,24 @@ class ComputeStageHost(ABC):
         if self._terminal is not None:
             return self._terminal
         while True:
+            # The start reply already supplies the current state. The launcher
+            # wakes us when it retains a result, and reconciliation wakes us
+            # after a reconnect if that notification was missed.
+            await self.state_changed.wait()
             self.state_changed.clear()
+            if (notified := self._notified_terminal) is not None:
+                await self._ready()
+                # The result remains worker-provided data. Apply the same
+                # live run and owner fence as the status request it replaces.
+                async with self.authorize_send():
+                    pass
+                self._terminal = notified
+                return notified
             status = await self._status()
             terminal = status.get("terminal")
             if isinstance(terminal, dict):
                 self._terminal = terminal
                 return terminal
-            await self.state_changed.wait()
 
     async def _send(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         return await self.bridge.request(

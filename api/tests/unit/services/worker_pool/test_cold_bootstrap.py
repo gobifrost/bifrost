@@ -111,9 +111,9 @@ async def test_local_platform_job_bootstraps_without_being_marked_too_large(db):
 
     policy = replace(POLICY, worker_memory_mib=1024, largest_worker_mib=1024)
     job = PlatformJob(
-        job_type="files.move", payload={}, memory_required_bytes=128 * MIB,
+        job_type="application.publish", payload={}, memory_required_bytes=128 * MIB,
         requested_by_user_id=str(uuid4()), requested_by_email="fixture@example.invalid",
-        requested_by_name="Fixture", title="Cold file move",
+        requested_by_name="Fixture", title="Cold App bundle",
     )
     async with db.context() as session:
         session.add(job)
@@ -176,7 +176,7 @@ async def test_one_worker_handoff_eventually_admits_work(db, warm, request_bytes
         await _set_request(db.sessions, run_id, request_bytes)
     else:
         job = PlatformJob(
-            job_type="files.move", payload={}, memory_required_bytes=request_bytes,
+            job_type="application.publish", payload={}, memory_required_bytes=request_bytes,
             requested_by_user_id=str(uuid4()), requested_by_email="fixture@example.invalid",
             requested_by_name="Fixture", title="Measured replacement",
         )
@@ -401,7 +401,7 @@ async def test_platform_job_fails_only_after_the_largest_worker_is_measured(db):
     policy = replace(POLICY, worker_memory_mib=1024, largest_worker_mib=1024)
     await _store_policy(db.sessions, policy)
     job = PlatformJob(
-        job_type="files.move", payload={}, memory_required_bytes=128 * MIB,
+        job_type="application.publish", payload={}, memory_required_bytes=128 * MIB,
         requested_by_user_id=str(uuid4()), requested_by_email="fixture@example.invalid",
         requested_by_name="Fixture", title="Confirm largest capacity",
     )

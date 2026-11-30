@@ -11674,7 +11674,7 @@
     "cli": 184,
     "manifest": 16,
     "mcp": 105,
-    "rest": 776,
+    "rest": 780,
     "sdk": 21
   },
   "schema_version": 1,
@@ -12986,6 +12986,34 @@
         "path": "/api/admin/roi/settings",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/admin/worker-capacity/cloudflare",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "status": "intentionally_unsupported"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/admin/worker-capacity/cloudflare",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "status": "intentionally_unsupported"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/admin/worker-capacity/cloudflare/oauth/authorize",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "status": "intentionally_unsupported"
+      },
+      {
+        "method": "PUT",
+        "operation_id": "",
+        "path": "/api/admin/worker-capacity/cloudflare/rules",
+        "reason": "Cloudflare capacity setup and placement rules are platform Settings operations without dedicated CLI, SDK, MCP, or manifest surfaces.",
+        "status": "intentionally_unsupported"
       },
       {
         "method": "GET",

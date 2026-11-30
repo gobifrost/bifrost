@@ -1,12 +1,54 @@
 """Summary recovery retires CPU before settling the exact claimed attempt."""
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
+from src.models.orm.agent_runs import AgentRun
+from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerClaim
+from src.services.execution.summary_dispatch import FAMILY, SummaryOwnershipLost
 from src.worker.remote import agent_orchestration, summary_orchestration
 from src.worker.remote.fencing import LeaseRef
+from src.worker.remote.ownership import RemoteOwnerLease
+
+
+@pytest.mark.asyncio
+async def test_summary_compute_authorizes_the_current_claim_under_the_owner_lease(db_session, monkeypatch):
+    lease = RemoteOwnerLease(uuid4(), uuid4(), uuid4(), 1)
+    worker = ExecutionWorker(
+        id=lease.worker_id,
+        form="external",
+        state="ready",
+        remote_owner_id=lease.owner_id,
+        remote_launcher_id=lease.launcher_id,
+        remote_session_generation=lease.session_generation,
+        remote_owner_lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+    run = AgentRun(trigger_type="manual", status="completed", summary_status="generating")
+    db_session.add_all([worker, run])
+    await db_session.flush()
+    claim = ExecutionWorkerClaim(worker_id=worker.id, family=FAMILY, subject_id=run.id)
+    db_session.add(claim)
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr(summary_orchestration, "get_session_factory", lambda: session)
+    bridge = SimpleNamespace(lease=lease, lease_ref=LeaseRef(lease))
+
+    async with summary_orchestration._summary_authorization(bridge, run.id, claim.id):
+        pass
+
+    run.summary_status = "completed"
+    await db_session.flush()
+    with pytest.raises(SummaryOwnershipLost):
+        async with summary_orchestration._summary_authorization(bridge, run.id, claim.id):
+            pytest.fail("A completed summary cannot authorize another send")
 
 
 @pytest.mark.asyncio

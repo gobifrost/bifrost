@@ -10,6 +10,7 @@ import textwrap
 from collections.abc import AsyncIterator, Mapping
 
 import pytest
+from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai._json_schema import InlineDefsJsonSchemaTransformer
 from pydantic_ai.messages import (
@@ -131,9 +132,7 @@ def test_deferred_capability_catalog_is_bounded_before_wire_validation() -> None
         deserialize_model_request(json.dumps(envelope).encode())
 
 
-def test_profile_bootstrap_round_trips_full_resolved_profile() -> None:
-    """A physical worker receives profile semantics, not a pickled callback."""
-
+def test_profile_bootstrap_preserves_portable_capabilities() -> None:
     expected = {
         **DEFAULT_PROFILE,
         "json_schema_transformer": InlineDefsJsonSchemaTransformer,
@@ -141,45 +140,28 @@ def test_profile_bootstrap_round_trips_full_resolved_profile() -> None:
     payload = serialize_model_profile(expected)
     profile = deserialize_model_profile(payload)
 
-    assert profile == expected
-    assert b"json_schema_transformer" in payload
+    assert profile == {**expected, "json_schema_transformer": None}
     assert b"provider_url" not in payload
 
 
-
-def test_codec_import_defers_provider_sdk_until_template_prewarm() -> None:
-    """A fresh API codec stays light; physical templates still account for SDK RSS."""
+def test_worker_bootstrap_never_loads_legacy_provider_transformer() -> None:
     subprocess.run(
         [sys.executable, "-c", textwrap.dedent("""
+            import json
             import sys
-            from shared.agent_model_compute import (
-                deserialize_model_profile, preload_model_profile_transformers,
-                serialize_model_profile,
-            )
-            from pydantic_ai._json_schema import InlineDefsJsonSchemaTransformer
+            from shared.agent_model_compute import deserialize_model_profile, serialize_model_profile
             from pydantic_ai.profiles import DEFAULT_PROFILE
-            profile = dict(DEFAULT_PROFILE, json_schema_transformer=InlineDefsJsonSchemaTransformer)
-            assert deserialize_model_profile(serialize_model_profile(profile)) == profile
+
+            wire = json.loads(serialize_model_profile(DEFAULT_PROFILE))
+            wire["profile"]["json_schema_transformer"] = "anthropic"
+            profile = deserialize_model_profile(json.dumps(wire).encode())
+            assert profile == DEFAULT_PROFILE
             assert "anthropic" not in sys.modules
             assert "pydantic_ai.providers.anthropic" not in sys.modules
-            preload_model_profile_transformers()
-            from pydantic_ai.providers.anthropic import AnthropicJsonSchemaTransformer
-            profile["json_schema_transformer"] = AnthropicJsonSchemaTransformer
-            assert deserialize_model_profile(serialize_model_profile(profile)) == profile
-            assert "anthropic" in sys.modules
         """)],
         check=True,
         timeout=30,
     )
-
-
-def test_profile_transformer_rejects_spoofed_class_identity() -> None:
-    spoof = type(
-        InlineDefsJsonSchemaTransformer.__name__, (),
-        {"__module__": InlineDefsJsonSchemaTransformer.__module__},
-    )
-    with pytest.raises(ModelWireError, match="unsupported schema transformer"):
-        serialize_model_profile({**DEFAULT_PROFILE, "json_schema_transformer": spoof})
 
 
 def test_profile_transformer_rejects_unlisted_import_path() -> None:
@@ -403,6 +385,50 @@ async def test_remote_model_uses_injected_profile_and_does_not_prepare_twice() -
     assert remote.profile.get("supports_tools") is True
     assert len(seen) == 1
     assert [tool.name for tool in seen[0].function_tools] == ["<lambda>"]
+
+
+@pytest.mark.asyncio
+async def test_remote_graph_leaves_structured_schema_preparation_to_api() -> None:
+    class Finding(BaseModel):
+        count: int
+
+    class Report(BaseModel):
+        finding: Finding
+
+    authored_schemas: list[dict] = []
+    provider_schemas: list[dict] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages
+        output = info.output_tools[0]
+        provider_schemas.append(output.parameters_json_schema)
+        return ModelResponse(parts=[ToolCallPart(output.name, {"finding": {"count": 3}})])
+
+    api_model = FunctionModel(
+        respond,
+        profile={**DEFAULT_PROFILE, "json_schema_transformer": InlineDefsJsonSchemaTransformer},
+    )
+
+    async def request(payload: bytes) -> bytes:
+        params = deserialize_model_request(payload).parameters
+        authored_schemas.append(params.output_tools[0].parameters_json_schema)
+        return await serve_model_request(api_model, None, payload)
+
+    remote = RemoteModel(
+        model_name=api_model.model_name,
+        request=request,
+        request_stream=lambda payload: serve_model_stream(api_model, None, payload),
+        count_tokens=lambda payload: serve_model_count_tokens(api_model, None, payload),
+        profile_payload=serialize_model_profile(api_model.profile),
+    )
+
+    result = await Agent(remote, output_type=Report).run("Count the findings.")
+
+    assert result.output == Report(finding=Finding(count=3))
+    assert len(authored_schemas) == len(provider_schemas) == 1
+    assert authored_schemas[0]["properties"]["finding"] == {"$ref": "#/$defs/Finding"}
+    assert provider_schemas[0]["properties"]["finding"]["type"] == "object"
+    assert "$defs" not in provider_schemas[0]
 
 
 @pytest.mark.asyncio

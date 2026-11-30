@@ -43,6 +43,7 @@ from src.services.agent_runtime.empty_output import EmptyOutputCircuitBreaker
 from src.services.agent_runtime.errors import AgentRunCancelled
 from src.services.agent_runtime.toolset import ToolEvent
 from src.worker.remote.agent_compute import decode_runtime_event
+from src.services.authorization.agent_runtime import AgentCallerSnapshot, agent_tool_caller_snapshot
 from src.worker.remote.compute_stage_host import (
     AgentComputeBinding, ComputeStageHost, RemoteAgentRuntimeError,
     MAX_AGENT_COMPUTE_RPCS, MAX_AGENT_COMPUTE_PAYLOAD_BYTES,
@@ -110,22 +111,31 @@ class RemoteAgentRuntime(ComputeStageHost):
         capability_load: Callable[[str], Awaitable[None]],
         usage: RunUsage,
         empty_output_guard: EmptyOutputCircuitBreaker | None,
-        authorize_rpc: Callable[[], Awaitable[None]],
+        authorize_rpc: Callable[[], Awaitable[AgentCallerSnapshot | None]],
         authorize_send: Callable[[], AbstractAsyncContextManager[None]],
         memory_request_bytes: int,
     ) -> None:
         if plan.empty_output_guard != (empty_output_guard is not None):
             raise RemoteAgentRuntimeError("Agent compute empty-output guard does not match its plan")
-        super().__init__(bridge, binding, authorize_rpc=authorize_rpc,
+        super().__init__(bridge, binding,
                          authorize_send=authorize_send, memory_request_bytes=memory_request_bytes)
         self.plan = plan
         self.trusted_model, self.trusted_model_settings = trusted_model, trusted_model_settings
+        self.authorize_rpc = authorize_rpc
         self.execute_tool, self.tool_event = execute_tool, tool_event
         self.capability_load, self.usage = capability_load, usage
         self.empty_output_guard = empty_output_guard
         self._events: asyncio.Queue[tuple[Any, asyncio.Future[None]]] = asyncio.Queue(MAX_AGENT_COMPUTE_RPCS)
         self._event_ready = asyncio.Event()
         self._count_cache: OrderedDict[str, RequestUsage] = OrderedDict()
+
+    async def abandon(self) -> None:
+        await super().abandon()
+        self._count_cache.clear()
+        while not self._events.empty():
+            _event, acknowledgement = self._events.get_nowait()
+            if not acknowledgement.done():
+                acknowledgement.cancel()
 
     async def run(
         self,
@@ -330,9 +340,10 @@ class RemoteAgentRuntime(ComputeStageHost):
                 or not isinstance(call_id, str)
             ):
                 raise RemoteAgentRuntimeError("Agent compute effect payload is invalid")
-            await self.authorize_rpc()
+            snapshot = await self.authorize_rpc()
             before = copy(self.usage)
-            value = await self.execute_tool(name, arguments, call_id)
+            with agent_tool_caller_snapshot(snapshot):
+                value = await self.execute_tool(name, arguments, call_id)
             return {
                 "value": _json_safe(value, label="effect result"),
                 "usage_delta": serialize_run_usage(self.usage - before),

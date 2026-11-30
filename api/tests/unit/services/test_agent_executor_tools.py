@@ -461,10 +461,11 @@ class TestWorkflowToolIdResolution:
                 return_value=(contoso_caller, mock_agent),
             ),
             patch(
-                "src.services.agent_executor.execute_agent_workflow_tool",
+                "src.services.agent_executor.prepare_agent_workflow_tool",
                 new_callable=AsyncMock,
-                return_value=response,
-            ) as mock_exec,
+                return_value={"workflow_id": str(workflow_id)},
+            ) as prepare,
+            patch("src.services.execution.service.execute_tool", new=AsyncMock(return_value=response)) as mock_exec,
         ):
             await executor._execute_tool(
                 tool_call,
@@ -473,14 +474,15 @@ class TestWorkflowToolIdResolution:
                 caller=contoso_caller,
             )
 
-        mock_exec.assert_awaited_once_with(
-            agent_id=mock_agent.id,
-            workflow_id=workflow_id,
-            parameters={"query": "SELECT 1"},
-            caller=contoso_caller,
+        assert prepare.await_count == 1
+        assert prepare.await_args.args[1:] == (
+            contoso_caller, mock_agent, workflow_id, {"query": "SELECT 1"},
+        )
+        assert prepare.await_args.kwargs == dict(
             execution_id=None,
             artifact_workspace_id=str(mock_conversation.id),
         )
+        mock_exec.assert_awaited_once_with(workflow_id=str(workflow_id))
 
     @pytest.mark.asyncio
     async def test_execute_tool_returns_not_found_for_unknown_tool(

@@ -15,17 +15,21 @@ format use current database authority rather than signed privilege flags.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any, cast
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, load_only
 
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
+from src.core.database import get_session_factory
 from src.core.principal import UserPrincipal
 from src.models.orm.organizations import Organization
-from src.models.orm.users import User
+from src.models.orm.users import Role, User, UserRole
 from shared.role_cache import get_user_roles
+from src.services.authorization.authz import read_epoch
 from src.services.authorization.runtime import (
     RuntimeAuthority,
     RuntimeIdentityError,
@@ -156,6 +160,51 @@ async def load_runtime_principal(
     return await _principal_from_authority(db, authority)
 
 
+async def load_agent_run_principal_snapshot(run_id: UUID) -> tuple[UserPrincipal, int]:
+    """Resolve an API-owned agent caller and its epoch in one database snapshot."""
+    async with get_session_factory()() as db:
+        await db.connection(
+            execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True},
+        )
+        authority = await load_runtime_authority(db, "agent_run", run_id)
+        run_user = authority.run_user
+        rows = (await db.execute(
+            select(
+                User.id, User.email, User.name, User.is_external, Organization.is_provider,
+                Role.id.label("role_id"), Role.name.label("role_name"),
+            )
+            .outerjoin(Organization, Organization.id == User.organization_id)
+            .outerjoin(UserRole, UserRole.user_id == User.id)
+            .outerjoin(Role, Role.id == UserRole.role_id)
+            .where(User.id.in_({authority.acting_user_id, run_user.user_id}))
+        )).all()
+        actor = next((row for row in rows if row.id == authority.acting_user_id), None)
+        if actor is None:
+            raise RuntimeIdentityError("Agent run acting user is no longer available.")
+        role_rows = sorted(
+            (row for row in rows if row.role_id is not None),
+            key=lambda row: (row.role_name, str(row.role_id)),
+        )
+        roles = [row for row in role_rows if row.id == authority.acting_user_id]
+        grants = {grant.role_id: grant for grant in run_user.ctx.role_grants}
+        ordered_grants = tuple(
+            grants[row.role_id]
+            for row in role_rows if row.id == run_user.user_id and row.role_id in grants
+        )
+        # Preserve the order the token adapter gives the policy evaluator so
+        # overlapping grants still produce the same explanatory decision.
+        authority = replace(
+            authority, run_user=replace(run_user, ctx=replace(run_user.ctx, role_grants=ordered_grants)),
+        )
+        principal = _runtime_principal(
+            authority, actor_id=actor.id, email=actor.email, name=actor.name,
+            is_external=actor.is_external, is_provider_org=bool(actor.is_provider),
+            role_ids=[row.role_id for row in roles],
+            role_names=[row.role_name for row in roles],
+        )
+        return principal, await read_epoch(db)
+
+
 async def _principal_from_authority(
     db: AsyncSession, authority: RuntimeAuthority
 ) -> UserPrincipal | None:
@@ -189,10 +238,28 @@ async def _principal_from_authority(
         return None
 
     role_ids, role_names = await get_user_roles(actor.id, db)
+    return _runtime_principal(
+        authority, actor_id=actor.id, email=actor.email, name=actor.name,
+        is_external=actor.is_external, is_provider_org=bool(actor.organization and actor.organization.is_provider),
+        role_ids=role_ids, role_names=role_names,
+    )
+
+
+def _runtime_principal(
+    authority: RuntimeAuthority,
+    *,
+    actor_id: UUID,
+    email: str,
+    name: str | None,
+    is_external: bool,
+    is_provider_org: bool,
+    role_ids: list[UUID],
+    role_names: list[str],
+) -> UserPrincipal:
     return UserPrincipal(
-        user_id=actor.id,
-        email=actor.email,
-        name=actor.name or "",
+        user_id=actor_id,
+        email=email,
+        name=name or "",
         # Runtime authority already established the current durable run. An
         # account deactivation does not retroactively cancel it.
         is_active=True,
@@ -200,8 +267,8 @@ async def _principal_from_authority(
         # Every authorization decision uses runtime_authority.run_user instead.
         is_superuser=PLATFORM_ADMIN_ROLE_ID in role_ids,
         is_verified=True,
-        is_external=actor.is_external,
-        is_provider_org=bool(actor.organization and actor.organization.is_provider),
+        is_external=is_external,
+        is_provider_org=is_provider_org,
         organization_id=authority.organization_id,
         role_ids=role_ids,
         role_names=role_names,

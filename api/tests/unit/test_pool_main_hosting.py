@@ -315,11 +315,11 @@ async def test_the_process_pool_is_ready_before_any_work_is_claimed(monkeypatch)
     monkeypatch.setattr(pool_main, "get_engine", lambda *args: None)
     monkeypatch.setattr(pool_main, "register_static_worker", AsyncMock(return_value=uuid4()))
 
-    async def mark_static_ready(incarnation_id, *, memory_budget_bytes):  # type: ignore[no-untyped-def]
+    async def mark_executor_ready(incarnation_id, *, memory_budget_bytes):  # type: ignore[no-untyped-def]
         order.append(f"ready with {memory_budget_bytes // GIB} GiB")
         return True
 
-    monkeypatch.setattr(pool_main, "mark_static_ready", mark_static_ready)
+    monkeypatch.setattr(pool_main, "mark_executor_ready", mark_executor_ready)
     monkeypatch.setattr(pool_main, "current_package_generation", AsyncMock(return_value=0))
     monkeypatch.setattr(pool_main, "import_kubernetes_policy_from_env", AsyncMock())
     monkeypatch.setattr(pool_main, "start_kubernetes_loops", AsyncMock(return_value=[]))

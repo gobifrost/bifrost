@@ -678,6 +678,7 @@ async def claim_eligible_service(
     *,
     worker_id: str,
     fits_bytes: int,
+    incarnation_id: UUID | None = None,
     lease_ttl_seconds: int = 60,
     now: datetime | None = None,
 ) -> ServiceAttempt | None:
@@ -690,6 +691,11 @@ async def claim_eligible_service(
     never block each other; the partial unique index backstops races.
     Returns None when nothing is eligible. The caller commits.
     """
+    from src.services.worker_pool.placement import (
+        WORKFLOW_HANDLER,
+        allows_execution_claim,
+        has_legacy_capacity_configuration,
+    )
     from src.worker.remote.fencing import fence_remote_owner
 
     if not await fence_remote_owner(db):
@@ -697,7 +703,14 @@ async def claim_eligible_service(
     now = now or _now()
     result = await db.execute(
         pending_service_statement(now)
-        .where(workflow_request_sql(Workflow) <= fits_bytes)
+        .where(
+            workflow_request_sql(Workflow) <= fits_bytes,
+            allows_execution_claim(
+                incarnation_id, WORKFLOW_HANDLER, workflow_request_sql(Workflow),
+                environment_scope=has_legacy_capacity_configuration(),
+                placement_field="workflow_placement",
+            ),
+        )
         .order_by(
             ServiceDefinition.restart_eligible_at.asc().nulls_first(),
             ServiceDefinition.updated_at.asc(),

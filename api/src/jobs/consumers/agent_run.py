@@ -333,18 +333,11 @@ class AgentRunConsumer:
                         )
                     return
 
-                result = await db.execute(
-                    select(Agent)
-                    .options(
-                        selectinload(Agent.tools),
-                        selectinload(Agent.delegated_agents),
-                        selectinload(Agent.roles),
-                    )
-                    .where(Agent.id == UUID(agent_id))
-                )
-                agent = result.scalar_one_or_none()
-                if agent is None:
-                    logger.error(f"Agent run {run_id}: agent {agent_id} not found")
+                # The claim already joined the run's Agent. The executor
+                # reloads its capability catalog when it reauthorizes.
+                agent = agent_run.agent
+                if agent is None or agent.id != UUID(agent_id):
+                    logger.error("Agent run %s: agent %s does not match the claimed run", run_id, agent_id)
                     agent_run.status = "failed"
                     agent_run.error = "Agent no longer exists"
                     agent_run.completed_at = datetime.now(timezone.utc)
@@ -393,16 +386,24 @@ class AgentRunConsumer:
                 agent_run.budget_max_tokens = agent.max_token_budget
                 agent_run.started_at = datetime.now(timezone.utc)
                 await db.commit()
-                runtime_principal = await load_runtime_principal(
-                    db,
-                    {
-                        "credential_kind": "agent_run",
-                        "sub": str(agent_run.id),
-                    },
-                )
-                if runtime_principal is None:
-                    raise ValueError("Agent run runtime authority is unavailable")
-                runtime_caller = await load_caller(db, runtime_principal)
+                from src.services.agent_runtime.compute_execution import agent_compute_root_caller
+
+                compute_caller = agent_compute_root_caller(agent_run.id)
+                admitted_caller = None
+                if compute_caller is not None:
+                    admitted_caller = await compute_caller.snapshot()
+                    runtime_caller = admitted_caller.caller
+                else:
+                    runtime_principal = await load_runtime_principal(
+                        db,
+                        {
+                            "credential_kind": "agent_run",
+                            "sub": str(agent_run.id),
+                        },
+                    )
+                    if runtime_principal is None:
+                        raise ValueError("Agent run runtime authority is unavailable")
+                    runtime_caller = await load_caller(db, runtime_principal)
                 if runtime_caller.ctx is None:
                     raise ValueError("Agent run caller is unavailable")
 
@@ -431,6 +432,7 @@ class AgentRunConsumer:
                     output_schema=context.get("output_schema"),
                     run_id=run_id,
                     caller=runtime_caller,
+                    admitted_caller=admitted_caller,
                     run_user_id=agent_run.run_user_id,
                     run_as=run_as,
                     acting=acting,

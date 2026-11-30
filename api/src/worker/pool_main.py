@@ -71,11 +71,12 @@ from src.services.worker_pool.claims import (
     begin_idle_drain,
     claim_next,
     heartbeat_worker,
-    mark_static_ready,
+    mark_executor_ready,
     register_static_worker,
     retire_worker,
 )
 from src.services.worker_pool.recovery import UNSTARTED_CLAIM_WINDOW, release_unstarted_claims
+from src.services.work_dispatch import wait_for_next_pass
 from src.worker.remote.protocol import (
     HANDLER_CONCURRENCY_LIMITS,
     handler_slot_available,
@@ -365,7 +366,7 @@ class PoolWorker:
             assert self.budget is not None
             # Not ready if it was declared lost while starting: the claim
             # loop then claims nothing and the heartbeat stops it.
-            await mark_static_ready(
+            await mark_executor_ready(
                 self.incarnation_id, memory_budget_bytes=self.budget.budget_bytes
             )
         background = [
@@ -515,15 +516,10 @@ class PoolWorker:
                     await asyncio.wait_for(self._stop.wait(), timeout=HEARTBEAT_SECONDS)
                 await self._release_unstarted_claims()
                 continue
-            stop = asyncio.ensure_future(self._stop.wait())
-            wake = asyncio.ensure_future(self._wake.wait())
-            await asyncio.wait(
-                {stop, wake},
-                timeout=POLL_SECONDS if self.busy() or self._admission_blocked else SWEEP_SECONDS,
-                return_when=asyncio.FIRST_COMPLETED,
+            await wait_for_next_pass(
+                self._stop, self._wake, since=time.monotonic(), spacing=0,
+                sweep=POLL_SECONDS if self.busy() or self._admission_blocked else SWEEP_SECONDS,
             )
-            stop.cancel()
-            wake.cancel()
         if self._lost:
             # Lost or released ownership: the durable row belongs to whoever
             # holds it next (a reconnecting launcher's new owner, or the
@@ -610,7 +606,15 @@ class PoolWorker:
             raise
         in_flight = self._tasks[claim.handler]
         in_flight.add(task)
-        task.add_done_callback(in_flight.discard)
+
+        def release_slot(done: asyncio.Task[None]) -> None:
+            in_flight.discard(done)
+            if claim.handler != "workflow.execute":
+                # Agent and summary consumers return after releasing capacity.
+                # Workflow dispatch returns while its child is still running.
+                self._wake.set()
+
+        task.add_done_callback(release_slot)
         self._remember_started(str(claim.subject_id), str(claim.dispatch_id))
 
     async def _run_claim(self, claim: PoolClaim) -> None:
@@ -754,15 +758,10 @@ class PoolWorker:
             except Exception:
                 logger.exception("Platform-job claim failed")
             if not claimed:
-                stop = asyncio.ensure_future(self._platform_stop.wait())
-                wake = asyncio.ensure_future(self._platform_wake.wait())
-                await asyncio.wait(
-                    {stop, wake},
-                    timeout=PLATFORM_JOB_POLL_SECONDS if blocked or running else SWEEP_SECONDS,
-                    return_when=asyncio.FIRST_COMPLETED,
+                await wait_for_next_pass(
+                    self._platform_stop, self._platform_wake, since=time.monotonic(), spacing=0,
+                    sweep=PLATFORM_JOB_POLL_SECONDS if blocked or running else SWEEP_SECONDS,
                 )
-                stop.cancel()
-                wake.cancel()
 
     async def _run_platform_job(self, claim) -> None:  # type: ignore[no-untyped-def]
         try:
@@ -873,6 +872,7 @@ class PoolWorker:
         pool = self._workflow_consumer._pool
         self._service_claim_loop = ServiceClaimLoop(
             worker_id=pool.worker_id,
+            incarnation_id=self.incarnation_id,
             pool=pool,
             claim_interval_seconds=self.settings.service_claim_interval_seconds,
             beat_interval_seconds=self.settings.service_heartbeat_interval_seconds,

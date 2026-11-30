@@ -47,7 +47,7 @@ def _caller(organization_id, user_id=None) -> Caller:
 
 @pytest.fixture(autouse=True)
 def _authorize_agent(mock_agent):
-    async def authorize(_db, caller, agent_id):
+    async def authorize(_db, caller, agent_id, **_kwargs):
         assert agent_id == mock_agent.id
         return caller, mock_agent
 
@@ -303,7 +303,7 @@ async def test_execute_tool_routes_mcp_prefix(mock_session_factory):
         f"{MCP_TOOL_PREFIX}{connection_id}__t": connection_id,
     }
 
-    async def authorize(_db, authorized_caller, agent_id):
+    async def authorize(_db, authorized_caller, agent_id, **_kwargs):
         assert agent_id == agent.id
         return authorized_caller, agent
 
