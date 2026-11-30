@@ -341,6 +341,10 @@ workers that the new scope cannot address.
 - Cloudflare cold-start and physical-launch conformance remain unqualified by
   this runbook. A healthy provider or a completed settings deploy is not proof
   of a `ContainerStarted` event or a completed workflow.
-- This provider does not implement Fast Path isolation or isolated builds.
+- Fast Path uses local workers. Eligible isolated jobs can use a dedicated
+  Cloudflare container when isolation and their Cloudflare placement are enabled.
+- Normal workers scale on queued jobs, memory fit, and available execution
+  slots. A CPU-heavy burst can saturate a worker with spare memory and slots.
+  CPU utilization alone does not start another worker.
 - Cost tracks container lifetime; use `MAX_LIFETIME_SECONDS` and the API's idle
   drain to bound it.
