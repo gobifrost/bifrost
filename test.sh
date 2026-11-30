@@ -30,8 +30,8 @@
 #   ./test.sh client e2e e2e/auth.unauth.spec.ts   Pass through to playwright.
 #
 # CI escape hatch:
-#   ./test.sh pr-preflight              Local repository, changed E2E, unit, quality, and CodeQL gate before opening a PR.
-#   ./test.sh pre-pr                    Optional full local reproduction of the merge gate (diagnostic).
+#   ./test.sh pr-preflight              Portable CI and security gate for a committed PR candidate.
+#   ./test.sh pre-pr                   Alias for pr-preflight.
 #   ./test.sh ci                        Full isolated run: up, all tests, down.
 #
 # Pytest flags follow a test selector (for example, `./test.sh tests/unit/test_foo.py -v`).
@@ -51,6 +51,11 @@ fi
 if [ "${1:-}" = "bench" ]; then
     shift
     exec python3 "$SCRIPT_DIR/scripts/bench/run.py" "$@"
+fi
+
+if [[ "${1:-}" == pre-pr || "${1:-}" == pr-preflight ]]; then
+    shift
+    exec python3 -m scripts.pr_preflight "$@"
 fi
 
 # shellcheck source=scripts/lib/test_helpers.sh
@@ -85,28 +90,36 @@ mkdir -p "$LOG_DIR/solution-repo-fixtures"
 # Keep replica-local Git caches separate, but reachable by isolation fixtures.
 mkdir -p "$LOG_DIR/solution-repo-fixtures/git-checkouts/worker"
 mkdir -p "$LOG_DIR/solution-repo-fixtures/git-checkouts/scheduler"
-mkdir -p "$SCRIPT_DIR/client/playwright-results"
-chmod 777 "$SCRIPT_DIR/client/playwright-results" 2>/dev/null || true
+BIFROST_PLAYWRIGHT_RESULTS_DIR="${BIFROST_PLAYWRIGHT_RESULTS_DIR:-$SCRIPT_DIR/client/playwright-results}"
+export BIFROST_PLAYWRIGHT_RESULTS_DIR
+mkdir -p "$BIFROST_PLAYWRIGHT_RESULTS_DIR"
+chmod 777 "$BIFROST_PLAYWRIGHT_RESULTS_DIR" 2>/dev/null || true
 export LOG_DIR
 
-# Load .env.test for optional secrets (GitHub PAT, LLM keys, etc.). Since the
-# file is intentionally ignored, linked worktrees do not receive it from Git;
-# fall back to the primary checkout's copy when the worktree has none.
-BIFROST_TEST_ENV_FILE="$SCRIPT_DIR/.env.test"
-if [ ! -f "$BIFROST_TEST_ENV_FILE" ]; then
-    BIFROST_COMMON_GIT_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-    if [ -n "$BIFROST_COMMON_GIT_DIR" ]; then
-        BIFROST_PRIMARY_TEST_ENV_FILE="$(dirname "$BIFROST_COMMON_GIT_DIR")/.env.test"
-        if [ -f "$BIFROST_PRIMARY_TEST_ENV_FILE" ]; then
-            BIFROST_TEST_ENV_FILE="$BIFROST_PRIMARY_TEST_ENV_FILE"
+if [ "${BIFROST_CI_FIXTURES:-0}" = "1" ]; then
+    unset GITHUB_TEST_PAT ANTHROPIC_API_TEST_KEY OPENAPI_API_TEST_KEY
+    unset GENERIC_AI_TEST_KEY GENERIC_AI_BASE_URL EMBEDDINGS_AI_TEST_KEY
+    unset BIFROST_AZURE_QUALIFICATION_ACCOUNT_URL BIFROST_AZURE_QUALIFICATION_CONTAINER
+else
+    # Load .env.test for optional secrets (GitHub PAT, LLM keys, etc.). Since the
+    # file is intentionally ignored, linked worktrees do not receive it from Git;
+    # fall back to the primary checkout's copy when the worktree has none.
+    BIFROST_TEST_ENV_FILE="$SCRIPT_DIR/.env.test"
+    if [ ! -f "$BIFROST_TEST_ENV_FILE" ]; then
+        BIFROST_COMMON_GIT_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+        if [ -n "$BIFROST_COMMON_GIT_DIR" ]; then
+            BIFROST_PRIMARY_TEST_ENV_FILE="$(dirname "$BIFROST_COMMON_GIT_DIR")/.env.test"
+            if [ -f "$BIFROST_PRIMARY_TEST_ENV_FILE" ]; then
+                BIFROST_TEST_ENV_FILE="$BIFROST_PRIMARY_TEST_ENV_FILE"
+            fi
         fi
     fi
-fi
-if [ -f "$BIFROST_TEST_ENV_FILE" ]; then
-    set -a
-    # shellcheck disable=SC1091
-    source "$BIFROST_TEST_ENV_FILE"
-    set +a
+    if [ -f "$BIFROST_TEST_ENV_FILE" ]; then
+        set -a
+        # shellcheck disable=SC1091
+        source "$BIFROST_TEST_ENV_FILE"
+        set +a
+    fi
 fi
 
 # =============================================================================
@@ -485,13 +498,6 @@ client_product_updates_preview() {
     bash scripts/test-product-updates-preview.sh "$@"
 }
 
-client_ci_checks() {
-    echo "Building the production client and running Node 26 CI checks..."
-    docker compose -f "$COMPOSE_FILE" --profile client-check build client-check-runner
-    docker compose -f "$COMPOSE_FILE" --profile client-check run --rm --no-deps \
-        client-check-runner
-}
-
 repository_ci_checks() {
     bash scripts/lib/test_stack_lock_test.sh
     python3 -m unittest scripts.test_stack_lifecycle scripts.test_memory_sampler
@@ -515,25 +521,6 @@ repository_ci_checks() {
     python3 scripts/check_skill_mirrors.py
 }
 
-build_local_api_candidate() {
-    local head_sha version image_tag
-    head_sha="$(git rev-parse --short=12 HEAD)"
-    version="$(scripts/compute-dev-version.sh)"
-    image_tag="bifrost-local-api-candidate:${head_sha}"
-
-    echo "Building and exercising the production API candidate..."
-    docker build \
-        --file api/Dockerfile \
-        --build-arg "BIFROST_VERSION=$version" \
-        --tag "$image_tag" \
-        .
-    docker run --rm \
-        --env "EXPECTED_VERSION=$version" \
-        --entrypoint python \
-        "$image_tag" \
-        -c "import os; from shared.version import get_version; from src.main import app; assert app is not None; assert get_version() == os.environ['EXPECTED_VERSION']"
-}
-
 start_test_client() {
     # Playwright runs against the production client image. Keep frontend
     # startup out of stack_up so backend-only lanes never build or boot a
@@ -541,8 +528,11 @@ start_test_client() {
     # call this helper before starting the Playwright runner.
     # Browser images use the same per-worktree tag as the API, so concurrent
     # worktrees cannot replace the frontend between this build and startup.
-    # Rebuild here even when backend images are being reused.
-    docker compose -f "$COMPOSE_FILE" build client
+    if [ "${BIFROST_TEST_USE_CLIENT_IMAGE:-0}" = "1" ]; then
+        docker image inspect "bifrost-test-client-e2e:$BIFROST_TEST_IMAGE_TAG" >/dev/null
+    else
+        docker compose -f "$COMPOSE_FILE" build client
+    fi
     # reset_state stops and starts the API, which can change its container IP.
     # Nginx resolves the `api` upstream when it starts, so retaining a client
     # from a previous browser run can pin it to a dead address and make every
@@ -654,70 +644,6 @@ cmd_ci() {
     client_e2e
 }
 
-cmd_pre_pr() {
-    local head_sha
-
-    if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
-        echo "ERROR: ./test.sh pre-pr requires a clean worktree." >&2
-        echo "Commit the exact candidate first so the result maps to one SHA." >&2
-        git status --short >&2
-        return 1
-    fi
-
-    echo "Refreshing origin/main before the local PR gate..."
-    git fetch --quiet origin main
-    if ! git merge-base --is-ancestor origin/main HEAD; then
-        echo "ERROR: HEAD does not contain the latest origin/main." >&2
-        echo "Rebase or merge origin/main, then rerun ./test.sh pre-pr." >&2
-        return 1
-    fi
-
-    head_sha="$(git rev-parse HEAD)"
-    print_project
-    echo "Pre-PR candidate: $head_sha"
-    repository_ci_checks
-    client_ci_checks
-    stack_up
-    quality_api
-    cmd_unit
-    cmd_e2e
-    client_smoke
-    build_local_api_candidate
-
-    if [ "$(git rev-parse HEAD)" != "$head_sha" ] || \
-       [ -n "$(git status --porcelain --untracked-files=all)" ]; then
-        echo "ERROR: the candidate changed while ./test.sh pre-pr was running." >&2
-        echo "Commit the final state and rerun the gate." >&2
-        return 1
-    fi
-
-    echo "Local PR gate passed for $head_sha"
-}
-
-cmd_pr_preflight() {
-    local path
-    local -a changed_e2e_tests=()
-    git fetch --quiet origin main
-    repository_ci_checks
-    quality_api
-    stack_up
-    cmd_unit
-    while IFS= read -r path; do
-        if [[ "${path##*/}" == test_*.py ]]; then
-            changed_e2e_tests+=("${path#api/}")
-        fi
-    done < <(git diff --name-only --diff-filter=ACMR origin/main...HEAD -- api/tests/e2e/)
-    if ((${#changed_e2e_tests[@]})); then
-        echo "Running changed backend E2E test files: ${changed_e2e_tests[*]}"
-        # Match CI's credential-free E2E lane; optional live GitHub tests use
-        # a separate external repository and do not run in the merge queue.
-        GITHUB_TEST_PAT= run_pytest "${changed_e2e_tests[@]}" -v
-    fi
-    client_ci_checks
-    scripts/codeql-local.sh --rebuild --changed-only --fail-on-alerts
-    scripts/codeql-local.sh --rebuild --lang javascript --changed-only --fail-on-alerts
-}
-
 # =============================================================================
 # Dispatch
 # =============================================================================
@@ -727,7 +653,7 @@ cmd_pr_preflight() {
 # its database, or two browser runs replacing each other's API containers.
 case "${1:-unit}:${2:-}" in
     help:*|-h:*|--help:*) ;;
-    unit:*|e2e:*|all:*|tests/*:*|--*:*|quality:api|client:e2e|client:smoke|client:nightly|client:docs|ci:*|pre-pr:*|pr-preflight:*|stack:down)
+    unit:*|e2e:*|all:*|tests/*:*|--*:*|quality:api|client:e2e|client:smoke|client:nightly|client:docs|ci:*|stack:down)
         exec {test_command_lock_fd}>"$LOG_DIR/test-stack.lock"
         if ! flock -n "$test_command_lock_fd"; then
             echo "ERROR: another test command owns this worktree's test stack." >&2
@@ -761,8 +687,6 @@ case "$1" in
     all) shift; cmd_all "$@" ;;
     quality) shift; cmd_quality "$@" ;;
     client) shift; cmd_client "$@" ;;
-    pr-preflight) shift; cmd_pr_preflight "$@" ;;
-    pre-pr) shift; cmd_pre_pr "$@" ;;
     ci) cmd_ci ;;
     -h|--help|help)
         sed -n '2,35p' "$0"

@@ -522,33 +522,6 @@ services:
     profiles:
       - test  # Only start when running tests
 
-  # Node 26 matches actions/setup-node in CI. The builder target compiles the
-  # production client before this runner executes TypeScript, ESLint, and the
-  # complete Vitest suite against the same source snapshot.
-  client-check-runner:
-    image: bifrost-test-client-check:${BIFROST_TEST_IMAGE_TAG:-latest}
-    environment:
-      # Respect Vitest's worker override on shared development hosts while
-      # retaining the configured default when no override is supplied.
-      VITEST_MAX_WORKERS: ${VITEST_MAX_WORKERS:-}
-    build:
-      context: ./client
-      dockerfile: Dockerfile
-      target: builder
-      args:
-        VITE_BIFROST_VERSION: test
-    command: ["sh", "-c", "npm run tsc && npm run lint && npm test"]
-    # Client tests read generated repository files (access list) at the
-    # repository root, which resolves to / inside /app.
-    volumes:
-      - ./docs/generated:/docs/generated:ro
-      # Source auth tests share the browser helper. Production build contexts
-      # exclude e2e/, so supply this test-only dependency to verification only.
-      - ./client/e2e/fixtures:/app/e2e/fixtures:ro
-      - ./client/e2e/setup:/app/e2e/setup:ro
-    profiles:
-      - client-check
-
   # =============================================================================
   # Client E2E Testing Services (started with --profile client)
   # =============================================================================
@@ -608,7 +581,7 @@ services:
       - ./client/tsconfig.json:/app/tsconfig.json:ro
       - ./client/tsconfig.app.json:/app/tsconfig.app.json:ro
       - ./client/tsconfig.node.json:/app/tsconfig.node.json:ro
-      - ./client/playwright-results:/app/playwright-results
+      - ${BIFROST_PLAYWRIGHT_RESULTS_DIR:-./client/playwright-results}:/app/playwright-results
     depends_on:
       client:
         condition: service_healthy

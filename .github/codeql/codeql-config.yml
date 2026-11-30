@@ -1,4 +1,7 @@
 name: "Bifrost CodeQL Config"
+
+queries:
+  - uses: security-and-quality
 paths-ignore:
   - "api/alembic/versions/**"  # generated migrations with required-by-framework module-level vars
   - "api/src/services/templates/**"  # Jinja templates that emit Python SDK source, not HTML

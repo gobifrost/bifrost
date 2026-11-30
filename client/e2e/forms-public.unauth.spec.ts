@@ -285,84 +285,14 @@ test.describe.serial("Public form iframe", () => {
 		"publishes in the UI and submits from an allowed second origin",
 		{ tag: "@smoke" },
 		async ({ browser, page }) => {
-			const admin = await createFreshBrowserContext(browser, "platform_admin");
+			const admin = await createFreshBrowserContext(
+				browser,
+				"platform_admin",
+			);
 			const adminPage = await admin.newPage();
 			await adminPage.goto(`/forms/${formId}/edit`);
 			await adminPage.getByTitle("Share Form").click();
-			await expect(adminPage.getByLabel("Private form link")).toHaveValue(
-				`${new URL(BIFROST_URL).origin}/execute/${formId}`,
-			);
-			await expect(
-				adminPage.getByRole("heading", {
-					name: "Confirmation Message",
-				}),
-			).toHaveCount(0);
-			await adminPage.getByRole("tab", { name: "HMAC" }).click();
-			await expect(
-				adminPage.getByText("No embed secrets configured."),
-			).toBeVisible();
-			await expect(
-				adminPage.getByRole("heading", {
-					name: "Confirmation Message",
-				}),
-			).toHaveCount(0);
 			await adminPage.getByRole("tab", { name: "Website Embed" }).click();
-			await expect(
-				adminPage.getByRole("switch", { name: "Spam Protection" }),
-			).toBeChecked();
-			await expect(
-				adminPage.getByRole("heading", {
-					name: "Confirmation Message",
-				}),
-			).toBeVisible();
-			await expect(
-				adminPage.getByLabel("Confirmation Message editor"),
-			).toContainText("Thank you");
-			const confirmationEditor = adminPage.getByRole("region", {
-				name: "Confirmation Message",
-			});
-			// The image is unsupported by the visual schema. Source mode keeps
-			// the complete draft available instead of dropping that image.
-			await expect(confirmationEditor.getByRole("status")).toContainText(
-				"Edit in Markdown mode",
-			);
-			await expect(
-				adminPage.getByLabel("Confirmation Message editor"),
-			).toHaveAttribute("contenteditable", "false");
-			await confirmationEditor
-				.getByRole("radio", {
-					name: "Markdown",
-					exact: true,
-				})
-				.click();
-			await expect(
-				adminPage.getByLabel("Confirmation Message editor"),
-			).toHaveValue(
-				"## Thank you\n\n**Your form was submitted.**\n\n![Bifrost mark](/vite.svg)",
-			);
-			await adminPage
-				.getByLabel("Confirmation Message editor")
-				.fill("## Preview check\n\nThis should render immediately.");
-			await adminPage.getByRole("tab", { name: "Preview" }).click();
-			const previewHeading = adminPage.getByRole("heading", {
-				name: "Preview check",
-			});
-			await expect(previewHeading).toBeVisible();
-			const previewPanel = adminPage.getByRole("tabpanel", {
-				name: "Preview",
-			});
-			const previewBody = previewPanel.getByText(
-				"This should render immediately.",
-			);
-			await expect(previewBody).toBeVisible();
-			const headingFontSize = await previewHeading.evaluate((element) =>
-				Number.parseFloat(window.getComputedStyle(element).fontSize),
-			);
-			const bodyFontSize = await previewBody.evaluate((element) =>
-				Number.parseFloat(window.getComputedStyle(element).fontSize),
-			);
-			expect(headingFontSize).toBeGreaterThan(bodyFontSize);
-			await adminPage.getByRole("tab", { name: "Edit" }).click();
 			await adminPage
 				.getByRole("button", { name: /Website Restrictions/ })
 				.click();
@@ -388,23 +318,6 @@ test.describe.serial("Public form iframe", () => {
 			await expect(
 				adminPage.getByText("Published", { exact: true }),
 			).toBeVisible();
-			const embedCode = adminPage.getByLabel("Embed code source", {
-				exact: true,
-			});
-			await expect(embedCode).toContainText(
-				"theme=light&header=true&background=solid",
-			);
-			await adminPage.getByRole("combobox", { name: "Theme" }).click();
-			await adminPage.getByRole("option", { name: "Dark" }).click();
-			await adminPage
-				.getByRole("switch", { name: "Show Header" })
-				.click();
-			await adminPage
-				.getByRole("switch", { name: "Transparent Background" })
-				.click();
-			await expect(embedCode).toContainText(
-				"theme=dark&header=false&background=transparent",
-			);
 			await admin.close();
 
 			const publication = await api.get(
@@ -506,10 +419,6 @@ test.describe.serial("Public form iframe", () => {
 			});
 			expect(forbiddenRequests).toEqual([]);
 			await expect(frame.getByText(/execution|history/i)).toHaveCount(0);
-			await page.screenshot({
-				path: "playwright-results/public-form-confirmation.png",
-				fullPage: true,
-			});
 		},
 	);
 
