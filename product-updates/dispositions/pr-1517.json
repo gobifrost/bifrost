@@ -6,8 +6,9 @@
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1517",
-      "https://github.com/gobifrost/bifrost/blob/802f36cf542225523879368b1db7160be22dd094/docs/product-updates-authoring.md"
+      "https://github.com/gobifrost/bifrost/blob/802f36cf542225523879368b1db7160be22dd094/docs/product-updates-authoring.md",
+      "https://github.com/gobifrost/bifrost/actions/runs/46451287974/job/141962211663"
     ]
   },
-  "reason": "Dependabot dependency maintenance; omitted under the repository's customer-facing selection policy. CI and dependency security review remain required."
+  "reason": "Updates internal agent-runtime dependencies and fixes GitHub bot author matching in dev image CI."
 }

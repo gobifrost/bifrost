@@ -214,6 +214,7 @@ class ProductUpdatesTests(unittest.TestCase):
                     **first_queued[0],
                     "number": 11,
                     "title": "Alternate sign-in",
+                    "author": {"login": "dependabot[bot]", "type": "Bot"},
                     "url": "https://github.com/gobifrost/bifrost/pull/11",
                 }
             )
@@ -250,6 +251,7 @@ class ProductUpdatesTests(unittest.TestCase):
 
             sources = self.root / "build-sources.json"
             evidence = metadata(first, base, first_queued, [internal_commit], [])
+            evidence["merge_group"]["pull_requests"][1]["user"]["login"] = "dependabot"
             self._write_json(sources, evidence)
             first_bundle = prepare(self.root, first, sources=sources)
             self.assertEqual(

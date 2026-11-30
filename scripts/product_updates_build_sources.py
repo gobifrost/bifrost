@@ -27,6 +27,14 @@ def require_ancestor(base: str, target: str) -> None:
         )
 
 
+def queue_author_matches(queue_login: str, author: dict) -> bool:
+    # GraphQL Bot.logins omit the suffix that REST includes in user.login.
+    login = author["login"]
+    return queue_login == login or (
+        author["type"] == "Bot" and login == f"{queue_login}[bot]"
+    )
+
+
 def resolve_build_inventory(
     metadata: dict, candidate_inventory: dict, target: str, schema: Path
 ) -> dict:
@@ -80,7 +88,11 @@ def resolve_build_inventory(
     if (
         not queued
         or len(queue_logins) != len(queued)
-        or queue_logins != {row["number"]: row["author"]["login"] for row in queued}
+        or queue_logins.keys() != {row["number"] for row in queued}
+        or any(
+            not queue_author_matches(queue_logins[row["number"]], row["author"])
+            for row in queued
+        )
         or len(queue_logins) != len(group["pull_requests"])
     ):
         raise ValueError(
@@ -145,7 +157,7 @@ def collect(event: dict, repository: str, target: str) -> dict:
             pr["number"] != row["number"]
             or pr["base"]["ref"] != "main"
             or pr["base"]["repo"]["full_name"] != repository
-            or pr["user"]["login"] != row["user"]["login"]
+            or not queue_author_matches(row["user"]["login"], pr["user"])
             or pr["state"] != "open"
         ):
             raise ValueError(
