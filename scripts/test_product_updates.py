@@ -11,7 +11,7 @@ from pathlib import Path
 
 from scripts import product_updates
 from scripts.prepare_product_updates_image import prepare
-from scripts.product_updates_build_sources import git
+from scripts.product_updates_build_sources import _queue_author_matches, git
 
 
 BASE = "a" * 40
@@ -280,13 +280,20 @@ class ProductUpdatesTests(unittest.TestCase):
             evidence = metadata(
                 second,
                 first,
-                [{**first_queued[0], "number": 12}],
+                [
+                    {
+                        **first_queued[0],
+                        "number": 12,
+                        "author": {"login": "dependabot[bot]", "type": "Bot"},
+                    }
+                ],
                 [
                     internal_commit,
                     {"sha": first, "subject": "Merge updates", "prs": [10, 11]},
                 ],
                 landed_prs,
             )
+            evidence["merge_group"]["pull_requests"][0]["user"]["login"] = "dependabot"
             self._write_json(sources, evidence)
             second_bundle = prepare(self.root, second, sources=sources)
             self.assertEqual(second_bundle["entries"], first_bundle["entries"])
@@ -304,6 +311,14 @@ class ProductUpdatesTests(unittest.TestCase):
                 ValueError, "lack exact merge-commit associations"
             ):
                 prepare(self.root, second, sources=sources)
+
+    def test_queue_author_suffix_requires_a_matching_rest_bot(self) -> None:
+        for author in (
+            {"login": "dependabot[bot]", "type": "User"},
+            {"login": "other[bot]", "type": "Bot"},
+        ):
+            with self.subTest(author=author):
+                self.assertFalse(_queue_author_matches("dependabot", author))
 
     def test_bundle_is_stable_eligible_and_uses_cached_verified_credits(self) -> None:
         first = product_updates.build_bundle(
