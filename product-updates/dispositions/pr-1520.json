@@ -1,0 +1,13 @@
+{
+  "key": "pr:1520",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine Babel patch maintenance for the server-side app compiler. Customers can continue using their existing app source and configuration.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1520",
+      "https://github.com/babel/babel/releases/tag/v8.1.3"
+    ]
+  }
+}
