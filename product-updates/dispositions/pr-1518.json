@@ -1,0 +1,13 @@
+{
+  "key": "pr:1518",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal GitHub Actions maintenance for CI, code scanning, and release signing. No customer upgrade action is required.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1518",
+      "https://github.com/gobifrost/bifrost/pull/1518/commits/0e92bb514a2ab54156fc09fc5e7555e32ab7360b"
+    ]
+  }
+}
