@@ -1,0 +1,15 @@
+{
+  "key": "pr:1516",
+  "classification": "omit",
+  "entry_ids": [],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1516",
+      "https://github.com/gobifrost/bifrost/blob/802f36cf542225523879368b1db7160be22dd094/docs/product-updates-authoring.md",
+      "https://nginx.org/en/security_advisories.html",
+      "https://github.com/gobifrost/bifrost/actions/runs/46454496102"
+    ]
+  },
+  "reason": "Internal nginx image maintenance. Bifrost's bundled nginx does not enable TLS early data, the prerequisite for CVE-2026-132779. No customer action is required."
+}

@@ -1,0 +1,22 @@
+{
+  "key": "pr:1519",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine client dependency maintenance. Monaco's stricter editor tooltip image policy needs no customer migration, and the bundled sanitizer update requires no customer action.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1519",
+      "https://github.com/gobifrost/bifrost/blob/802f36cf542225523879368b1db7160be22dd094/docs/product-updates-authoring.md",
+      "https://github.com/microsoft/monaco-editor/blob/v0.58.0/CHANGELOG.md",
+      "https://github.com/cure53/DOMPurify/releases/tag/3.4.17",
+      "https://github.com/cure53/DOMPurify/security/advisories/GHSA-cg2g-xh64-v4q7",
+      "https://github.com/cure53/DOMPurify/security/advisories/GHSA-c6gr-qvv4-5v3f",
+      "https://github.com/cure53/DOMPurify/security/advisories/GHSA-6688-9rhm-gjv2"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1519"
+  }
+}
