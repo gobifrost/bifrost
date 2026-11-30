@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,6 +61,7 @@ function renderSettings() {
 
 describe("CloudflareCapacitySettings", () => {
 	beforeEach(() => {
+		mocks.authorizeCloudflareOAuth.mockReset();
 		mocks.getCloudflareCapacity.mockReset();
 		mocks.connectCloudflareCapacity.mockReset();
 		mocks.updateCloudflareCapacityRules.mockReset();
@@ -82,10 +83,11 @@ describe("CloudflareCapacitySettings", () => {
 		);
 	});
 
-	it("guides an unconfigured operator to enter a write-only API key", async () => {
+	it("guides an unconfigured operator to enter a write-only API token", async () => {
 		renderSettings();
 		expect(await screen.findByText("Not Connected")).toBeVisible();
-		expect(screen.getByLabelText("Cloudflare API Key")).toHaveAttribute(
+		expect(screen.getByText(/OAuth requires a public HTTPS URL/)).toBeVisible();
+		expect(screen.getByLabelText("Cloudflare API Token")).toHaveAttribute(
 			"type",
 			"password",
 		);
@@ -94,17 +96,17 @@ describe("CloudflareCapacitySettings", () => {
 			screen.getByRole("button", { name: "Connect Cloudflare" }),
 		).toBeDisabled();
 		expect(
-			screen.getByRole("switch", { name: "Run Agents and Summaries" }),
-		).toBeDisabled();
+			screen.getByRole("combobox", { name: "Agents and Summaries Placement" }),
+		).toBeEnabled();
 	});
 
-	it("clears the write-only API key after a setup attempt fails", async () => {
+	it("clears the write-only API token after a setup attempt fails", async () => {
 		const user = userEvent.setup();
 		mocks.connectCloudflareCapacity.mockRejectedValue(
-			new Error("Cloudflare could not verify the API key."),
+			new Error("Cloudflare could not verify the API token."),
 		);
 		renderSettings();
-		const key = await screen.findByLabelText("Cloudflare API Key");
+		const key = await screen.findByLabelText("Cloudflare API Token");
 		await user.type(key, "write-only-secret");
 		await user.click(screen.getByRole("button", { name: "Connect Cloudflare" }));
 
@@ -113,11 +115,15 @@ describe("CloudflareCapacitySettings", () => {
 		));
 		await waitFor(() => expect(key).toHaveValue(""));
 		expect(screen.getByRole("alert")).toHaveTextContent(
-			"Cloudflare could not verify the API key.",
+			"Cloudflare could not verify the API token.",
 		);
 	});
 
-	it("submits a returned Cloudflare authorization once and removes it from the URL", async () => {
+	it("keeps the accepted OAuth setup when the initial status arrives late", async () => {
+		let resolveStatus!: (status: typeof unconfigured) => void;
+		mocks.getCloudflareCapacity.mockReturnValue(
+			new Promise<typeof unconfigured>((resolve) => { resolveStatus = resolve; }),
+		);
 		const previous = window.location.href;
 		window.history.replaceState(null, "", "/settings/kubernetes-executions?code=fixture-code&state=fixture-state");
 		mocks.connectCloudflareCapacity.mockResolvedValue({
@@ -131,6 +137,8 @@ describe("CloudflareCapacitySettings", () => {
 				oauth_code: "fixture-code", oauth_state: "fixture-state",
 			});
 			expect(window.location.search).toBe("");
+			await act(async () => resolveStatus(unconfigured));
+			expect(screen.getByText("Setup In Progress", { exact: true })).toBeVisible();
 			view.unmount();
 		} finally {
 			window.history.replaceState(null, "", previous);
@@ -185,43 +193,55 @@ describe("CloudflareCapacitySettings", () => {
 		await waitFor(() => expect(screen.getByText("Not Connected")).toBeVisible());
 	});
 
-	it.each([
-		{ label: "Run Agents and Summaries", field: "agents" as const },
-		{ label: "Run Other Jobs", field: "other_jobs" as const },
-	])("saves $field without asking for the API key", async ({ label, field }) => {
+	it("updates the worker limit using saved credentials even with a replacement token entered", async () => {
 		const user = userEvent.setup();
-		const configured = {
+		mocks.getCloudflareCapacity.mockResolvedValue({
+			...unconfigured,
 			configured: true,
 			active: true,
-			status: "ready" as const,
-			accounts: [],
-			rules: {
-				workflows: true,
-				agents: true,
-				app_builds: true,
-				other_jobs: true,
-				prefer_kubernetes: false,
-			},
-		};
-		mocks.getCloudflareCapacity.mockResolvedValue(configured);
-		mocks.updateCloudflareCapacityRules.mockResolvedValue({
-			...configured,
-			rules: { ...configured.rules, [field]: false },
+			status: "ready",
 		});
+		mocks.connectCloudflareCapacity.mockRejectedValue(new Error("Setup did not start."));
 		renderSettings();
-		const selectedRule = await screen.findByRole("switch", {
-			name: label,
-		});
-		await user.click(selectedRule);
-		await user.click(screen.getByRole("button", { name: "Save Cloudflare Rules" }));
+		const token = await screen.findByLabelText("Replace Cloudflare API Token");
+		await user.type(token, "replacement-token");
+		await user.click(screen.getByRole("button", { name: "Update Workers" }));
 
-		await waitFor(() =>
-			expect(mocks.updateCloudflareCapacityRules).toHaveBeenCalledWith({
-				...configured.rules,
-				[field]: false,
-			}),
-		);
-		expect(screen.queryByLabelText("Replace Cloudflare API Key")).toBeInTheDocument();
+		expect(mocks.connectCloudflareCapacity).toHaveBeenCalledWith({ max_workers: 2 });
+		expect(await screen.findByRole("alert")).toHaveTextContent("Setup did not start.");
+	});
+
+	it("reconnects and replaces the saved OAuth client from the same form", async () => {
+		const user = userEvent.setup();
+		mocks.getCloudflareCapacity.mockResolvedValue({
+			...unconfigured,
+			configured: true,
+			active: true,
+			status: "ready",
+			oauth_available: true,
+			oauth_client_configured: true,
+		});
+		mocks.authorizeCloudflareOAuth.mockRejectedValue(new Error("Cloudflare sign-in was refused."));
+		renderSettings();
+		const signIn = await screen.findByRole("button", { name: "Sign In With Cloudflare" });
+		const clientId = screen.getByLabelText("Client ID");
+		const secret = screen.getByLabelText("Client Secret");
+		await user.click(signIn);
+		expect(mocks.authorizeCloudflareOAuth).toHaveBeenLastCalledWith(2, undefined);
+
+		await user.type(clientId, "replacement-client");
+		expect(signIn).toBeDisabled();
+		await user.type(secret, "replacement-secret");
+		await user.click(signIn);
+		expect(mocks.authorizeCloudflareOAuth).toHaveBeenLastCalledWith(2, {
+			client_id: "replacement-client",
+			client_secret: "replacement-secret",
+		});
+		expect(secret).toHaveValue("");
+
+		await user.click(screen.getByRole("radio", { name: "API Token" }));
+		expect(screen.queryByLabelText("Client Secret")).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Replace Cloudflare API Token")).toBeVisible();
 	});
 
 	it("keeps a changed rule visible when saving it is refused", async () => {
@@ -243,15 +263,15 @@ describe("CloudflareCapacitySettings", () => {
 			new Error("Cloudflare start rules could not be saved."),
 		);
 		renderSettings();
-		const kubernetes = await screen.findByRole("switch", {
-			name: "Let Kubernetes Scale First",
-		});
-		await user.click(kubernetes);
-		await user.click(screen.getByRole("button", { name: "Save Cloudflare Rules" }));
+		const placement = await screen.findByRole("combobox", { name: "Agents and Summaries Placement" });
+		placement.focus();
+		await user.keyboard("{Enter}");
+		await user.click(await screen.findByRole("option", { name: "Kubernetes" }));
+		await user.click(screen.getByRole("button", { name: "Save Job Placement" }));
 
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"Cloudflare start rules could not be saved.",
 		);
-		expect(kubernetes).toBeChecked();
+		expect(placement).toHaveTextContent("Kubernetes");
 	});
 });

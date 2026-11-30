@@ -1,12 +1,13 @@
 import { useEffect } from "react";
-import { Boxes, Loader2, RefreshCw } from "lucide-react";
+import { Boxes, Loader2, RefreshCw, Server } from "lucide-react";
 
+import { CloudflareIcon } from "@/components/icons/CloudflareIcon";
+import { KubernetesIcon } from "@/components/icons/KubernetesIcon";
 import { SettingsLoadError } from "@/components/shared/SettingsLoadError";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
 	CardContent,
-	CardDescription,
 	CardHeader,
 	CardTitle,
 } from "@/components/ui/card";
@@ -14,11 +15,11 @@ import { formatTime } from "@/lib/utils";
 import { webSocketService } from "@/services/websocket";
 import { usePools, type WorkerFormCapacity } from "@/services/workers";
 
-const FORMS: Array<{ form: WorkerFormCapacity["form"]; label: string }> = [
-	{ form: "static", label: "Deployment Workers" },
-	{ form: "job", label: "Bifrost-Managed Kubernetes" },
-	{ form: "external", label: "Bifrost-Managed Cloud Workers" },
-];
+const FORMS = [
+	{ form: "static", label: "Deployment Workers", icon: Server, description: "Replicas set in Docker Compose or a Kubernetes Deployment." },
+	{ form: "job", label: "Managed Workers", icon: KubernetesIcon, description: "Kubernetes Jobs scaled by Bifrost." },
+	{ form: "external", label: "Cloud Workers", icon: CloudflareIcon, description: "Cloudflare containers scaled by Bifrost." },
+] as const;
 
 function capacityForForm(
 	forms: WorkerFormCapacity[],
@@ -69,9 +70,6 @@ export function WorkerCapacityOverview() {
 						<RefreshCw aria-hidden="true" className="size-4" />
 					</Button>
 				</div>
-				<CardDescription>
-					Deployment workers, including Kubernetes Deployment replicas, have their own replica settings.
-				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-5">
 				{isLoading && !overview && (
@@ -90,7 +88,7 @@ export function WorkerCapacityOverview() {
 					<>
 						<div className="grid gap-4 sm:grid-cols-2">
 							<div>
-								<p className="text-sm text-muted-foreground">Bifrost-Managed Workers</p>
+								<p className="text-sm text-muted-foreground">Managed Worker Limit</p>
 								<p className="mt-1 text-lg font-semibold tabular-nums">
 									{overview.managed_in_use} / {overview.global_managed_limit}
 								</p>
@@ -106,14 +104,18 @@ export function WorkerCapacityOverview() {
 						</div>
 
 						<div className="grid gap-3 border-t pt-5 sm:grid-cols-3">
-							{FORMS.map(({ form, label }) => {
+							{FORMS.map(({ form, label, icon: Icon, description }) => {
 								const capacity = capacityForForm(overview.forms ?? [], form);
 								return (
 									<div key={form} className="space-y-1 text-sm">
-										<p className="font-medium">{label}</p>
+										<p className="flex items-center gap-2 font-medium">
+											<Icon aria-hidden="true" className="size-4 shrink-0" />
+											{label}
+										</p>
 										<p className="text-muted-foreground tabular-nums">
 											Ready {capacity.ready} · Starting {capacity.starting}
 										</p>
+										<p className="text-muted-foreground">{description}</p>
 									</div>
 								);
 							})}

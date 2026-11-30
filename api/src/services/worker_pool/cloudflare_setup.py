@@ -28,6 +28,8 @@ from src.services.worker_pool.connection import (
     update_cloudflare_connection_metadata,
 )
 
+from src.services.worker_pool.placement import load_placement_rules, save_placement_rules
+
 
 def public_api_origin(value: str) -> str:
     """Cloud workers need the installation's externally reachable HTTPS origin."""
@@ -53,14 +55,24 @@ def public_api_origin(value: str) -> str:
 async def describe_cloudflare_capacity(db: AsyncSession) -> CloudflareCapacityStatus:
     from src.config import get_settings
 
+    from src.services.worker_pool.cloudflare_oauth import legacy_oauth_client, oauth_redirect_uri
+
     settings = get_settings()
-    oauth_available = bool(
-        settings.cloudflare_oauth_client_id and settings.cloudflare_oauth_client_secret
-        and not (settings.worker_capacity_url or settings.worker_capacity_token)
-    )
     connection = await load_cloudflare_connection(db)
+    rules = await load_placement_rules(db)
+    redirect = None
+    if not (settings.worker_capacity_url or settings.worker_capacity_token):
+        try:
+            redirect = oauth_redirect_uri(settings)
+        except CapacityConnectionError:
+            pass
+    grant = connection.oauth_grant if connection is not None else None
+    oauth_client_configured = (grant is not None and grant.client is not None) or legacy_oauth_client(settings) is not None
     if connection is None:
-        return CloudflareCapacityStatus(oauth_available=oauth_available)
+        return CloudflareCapacityStatus(
+            oauth_available=redirect is not None, oauth_client_configured=oauth_client_configured,
+            oauth_redirect_uri=redirect, rules=rules,
+        )
     metadata = connection.metadata
     status, error = metadata.get("status", "provisioning"), metadata.get("error")
     job_id = metadata.get("last_job_id")
@@ -73,30 +85,22 @@ async def describe_cloudflare_capacity(db: AsyncSession) -> CloudflareCapacitySt
             error = "Cloudflare setup did not complete. Retry setup to reconcile its resources."
     deployment = metadata.get("deployment", {})
     return CloudflareCapacityStatus(
-        configured=True, active=metadata.get("enabled") is True, oauth_available=oauth_available,
+        configured=True, active=metadata.get("enabled") is True, oauth_available=redirect is not None,
+        oauth_client_configured=oauth_client_configured, oauth_redirect_uri=redirect,
         status=status, account_id=metadata.get("account_id"),
         accounts=[CloudflareCapacityAccount.model_validate(item) for item in metadata.get("accounts", [])],
         endpoint=metadata.get("endpoint"), scope=connection.scope,
         image_digest=deployment.get("image_digest"), worker_version=deployment.get("worker_version"),
         max_workers=deployment.get("max_workers"), memory_limit_bytes=deployment.get("memory_limit_bytes"),
         last_job_id=job_id, error=error,
-        rules=CloudflareCapacityRules.model_validate(metadata.get("rules", {})),
+        rules=rules,
     )
 
 
 async def update_cloudflare_rules(
     db: AsyncSession, changes: CloudflareCapacityRules,
 ) -> CloudflareCapacityStatus:
-    await lock_connection(db)
-    connection = await load_cloudflare_connection(db)
-    if connection is None:
-        raise CapacityConnectionError("Connect Cloudflare before editing its capacity rules")
-    current = CloudflareCapacityRules.model_validate(connection.metadata.get("rules", {}))
-    rules = CloudflareCapacityRules.model_validate({
-        **current.model_dump(), **changes.model_dump(exclude_unset=True),
-    })
-    if not await update_cloudflare_connection_metadata(db, connection.generation, {"rules": rules.model_dump()}):
-        raise CapacityConnectionError("The Cloudflare connection changed; refresh its settings")
+    await save_placement_rules(db, changes)
     return await describe_cloudflare_capacity(db)
 
 

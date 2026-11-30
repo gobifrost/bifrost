@@ -114,7 +114,7 @@ describe("KubernetesSettings", () => {
 		render(<KubernetesSettings />);
 
 		expect(await screen.findByLabelText("Max Workers")).toHaveValue(6);
-		expect(screen.getByLabelText("Warm Workers")).toHaveValue(1);
+		expect(screen.getByLabelText("Warm Kubernetes Workers")).toHaveValue(1);
 		expect(screen.getByLabelText("Reserved Fast Path Workers")).toHaveValue(
 			0,
 		);
@@ -132,6 +132,17 @@ describe("KubernetesSettings", () => {
 		expect(screen.getByLabelText("Isolate Build Jobs")).not.toBeChecked();
 		expect(screen.getByText("App Deploys")).toBeInTheDocument();
 		expect(screen.getByText("App SDK Rebuilds")).toBeInTheDocument();
+	});
+
+	it("edits the Cloudflare warm minimum independently from Kubernetes", async () => {
+		const user = userEvent.setup();
+		render(<KubernetesSettings />);
+		const cloud = await screen.findByLabelText("Warm Cloudflare Workers");
+		expect(cloud).toHaveValue(0);
+		await user.clear(cloud);
+		await user.type(cloud, "2");
+		await user.click(screen.getByRole("button", { name: "Save Scaling" }));
+		expect(mocks.updateKubernetesPolicy).toHaveBeenCalledWith({ cloudflare_warm_workers: 2 });
 	});
 
 	it("saves only the changed scaling fields", async () => {
@@ -175,7 +186,7 @@ describe("KubernetesSettings", () => {
 				reserved_fast_path_workers: 2,
 			}),
 		);
-		expect(screen.getByLabelText("Warm Workers")).toHaveValue(1);
+		expect(screen.getByLabelText("Warm Kubernetes Workers")).toHaveValue(1);
 		expect(screen.getByLabelText("Max Workers")).toHaveValue(6);
 	});
 
@@ -282,7 +293,7 @@ describe("KubernetesSettings", () => {
 		);
 		render(<KubernetesSettings />);
 
-		const input = await screen.findByLabelText("Warm Workers");
+		const input = await screen.findByLabelText("Warm Kubernetes Workers");
 		await user.clear(input);
 		await user.type(input, "9");
 		await user.click(screen.getByRole("button", { name: "Save Scaling" }));

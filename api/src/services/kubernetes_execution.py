@@ -80,6 +80,7 @@ class KubernetesPolicy:
     """The settings in effect: stored values, else defaults."""
 
     warm_workers: int = 1
+    cloudflare_warm_workers: int | None = None
     max_workers: int = 6
     worker_memory_mib: int = 2048
     largest_worker_mib: int = 8192
@@ -90,6 +91,17 @@ class KubernetesPolicy:
     auto_priority_app_workflows: bool = False
     enabled_job_types: frozenset[str] = DEFAULT_REMOTE_JOB_TYPES
     max_concurrency: Mapping[str, int] = field(default_factory=dict)
+
+
+def provider_warm_workers(policy: KubernetesPolicy, form: str, *, kubernetes_available: bool) -> int:
+    if form == "job":
+        return policy.warm_workers
+    if form == "external":
+        if policy.cloudflare_warm_workers is not None:
+            return policy.cloudflare_warm_workers
+        # Preserve the previous single pool minimum until Cloudflare is configured explicitly.
+        return 0 if kubernetes_available else policy.warm_workers
+    return 0
 
 
 class PlatformJobPolicyView(Protocol):
@@ -143,7 +155,7 @@ def _policy_from(payload: Mapping[str, Any]) -> KubernetesPolicy:
 def _validate_consistent(policy: KubernetesPolicy) -> None:
     for name, (low, high) in POLICY_BOUNDS.items():
         value = getattr(policy, name)
-        if not low <= value <= high:
+        if value is not None and not low <= value <= high:
             raise ValueError(f"{name} must be between {low} and {high}")
     if policy.warm_workers > policy.max_workers:
         raise ValueError("Warm workers must not exceed max workers")
@@ -426,7 +438,9 @@ class KubernetesExecutionService:
         unknown = set(changes) - set(POLICY_FIELDS)
         if unknown:
             raise ValueError(f"Unknown settings: {', '.join(sorted(unknown))}")
-        missing = sorted(name for name, value in changes.items() if value is None)
+        missing = sorted(
+            name for name, value in changes.items() if value is None and name != "cloudflare_warm_workers"
+        )
         if missing:
             raise ValueError(f"A value is required for: {', '.join(missing)}")
 
@@ -435,11 +449,15 @@ class KubernetesExecutionService:
 
         settings = get_settings()
         profile = None
+        kubernetes_available = False
         # The connection read must finish before provider I/O so no database
         # transaction stays open while the remote capacity endpoint is slow.
         async with get_db_context() as connection_db:
             connection = await load_capacity_provider_connection(connection_db, settings)
         if connection is not None:
+            from src.services.kubernetes_control import kubernetes_capacity_available
+
+            kubernetes_available = await kubernetes_capacity_available(settings)
             # Fetch before the policy advisory lock; a slow provider must not
             # block other administrators while holding the settings lock.
             try:
@@ -478,14 +496,20 @@ class KubernetesExecutionService:
         def mutate(payload: dict[str, Any]) -> bool:
             for name, value in changes.items():
                 _edit(payload, name, value)
-            validate_policy(
-                _policy_from(payload), memory_request_mib=memory_request_mib
-            )
+            updated = _policy_from(payload)
+            validate_policy(updated, memory_request_mib=memory_request_mib)
             if profile is not None:
                 validate_external_policy(
-                    _policy_from(payload), profile,
-                    max_lifetime_seconds=settings.pool_max_lifetime_seconds,
+                    updated, profile, max_lifetime_seconds=settings.pool_max_lifetime_seconds,
+                    hybrid=kubernetes_available,
                 )
+                cloud_warm = updated.cloudflare_warm_workers
+                if cloud_warm is not None:
+                    if cloud_warm > profile.max_workers:
+                        raise ValueError("Cloudflare warm workers must not exceed the Cloudflare worker limit")
+                    local_floor = updated.warm_workers + updated.reserved_fast_path_workers if kubernetes_available else 0
+                    if cloud_warm + local_floor > updated.max_workers:
+                        raise ValueError("Provider warm and Fast Path workers must fit within Max Workers")
             return bool(changes)
 
         await _merge(self.session, mutate, updated_by=updated_by)
@@ -553,9 +577,9 @@ class KubernetesExecutionService:
     @staticmethod
     async def status() -> KubernetesStatus:
         from src.config import get_settings
-        from src.services.kubernetes_control import may_manage_jobs
+        from src.services.kubernetes_control import kubernetes_capacity_available
 
-        return KubernetesStatus(configured=await may_manage_jobs(get_settings()))
+        return KubernetesStatus(configured=await kubernetes_capacity_available(get_settings()))
 
 
 async def decide_execution_backend(
@@ -573,35 +597,26 @@ async def decide_execution_backend(
         from src.config import get_settings
         from src.jobs.platform.catalog import get_platform_job_metadata
         from src.jobs.platform.policy import EXTERNAL_ISOLATED_BACKEND
-        from src.models.orm.execution_workers import ExecutionWorker
-        from src.services.kubernetes_control import may_manage_jobs
+        from src.services.kubernetes_control import kubernetes_capacity_available
         from src.services.worker_pool.connection import load_capacity_provider_connection
         from src.services.worker_pool.demand import EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES
         from src.services.worker_pool.placement import load_placement_rules, placement_for
-        from src.services.worker_pool.sizing import LIVE_STATES
         from shared.worker_compute import WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES
 
         settings = get_settings()
         connection = await load_capacity_provider_connection(db, settings)
-        rules = connection.rules if connection is not None else await load_placement_rules(db)
+        rules = await load_placement_rules(db)
         mode = placement_for(
             rules, None, definition.job_type, cloud_compute_jobs=EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES,
         )
         if mode == "require_cloudflare":
             return EXTERNAL_ISOLATED_BACKEND
+        if mode == "require_kubernetes" or await kubernetes_capacity_available(settings):
+            return "kubernetes"
         metadata = get_platform_job_metadata(definition.job_type)
         if (connection is not None and metadata is not None
                 and metadata.compute_capability is not None
                 and metadata.required_compute_capabilities.issubset(WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES)):
-            local_path = await may_manage_jobs(settings) or bool(await db.scalar(
-                select(ExecutionWorker.id).where(
-                    ExecutionWorker.form == "static", ExecutionWorker.state.in_(LIVE_STATES),
-                    ExecutionWorker.execution_lane == "normal",
-                ).limit(1)
-            ))
-            # A new isolated Kubernetes pod is scale-out, not an already
-            # available local worker. Use the retained provider preference.
-            if mode == "prefer_cloudflare" or not local_path or (rules.app_builds and not rules.prefer_kubernetes):
-                return EXTERNAL_ISOLATED_BACKEND
+            return EXTERNAL_ISOLATED_BACKEND
         return "kubernetes"
     return "local"

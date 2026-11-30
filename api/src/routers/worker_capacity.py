@@ -7,6 +7,7 @@ from shared.models import (
     CloudflareCapacityStatus,
     CloudflareCapacityRules,
     CloudflareOAuthAuthorization,
+    CloudflareOAuthClientRequest,
 )
 from src.config import get_settings
 from src.core.auth import CurrentActiveUser
@@ -15,8 +16,8 @@ from src.services.authorization.enforce import authorize_operation
 from src.services.authorization.evaluator import GLOBAL
 from src.services.platform_jobs import publish_platform_job_update
 from src.services.worker_pool.cloudflare_setup import describe_cloudflare_capacity, enqueue_cloudflare_setup, update_cloudflare_rules
-from src.services.worker_pool.connection import CapacityConnectionError
-from src.services.worker_pool.cloudflare_oauth import exchange_cloudflare_code, start_cloudflare_oauth
+from src.services.worker_pool.connection import CapacityConnectionError, CloudflareOAuthClient, load_cloudflare_connection
+from src.services.worker_pool.cloudflare_oauth import exchange_cloudflare_code, legacy_oauth_client, start_cloudflare_oauth
 
 router = APIRouter(prefix="/api/admin/worker-capacity", tags=["Worker Capacity"])
 
@@ -30,10 +31,20 @@ async def get_cloudflare_capacity(db: DbSession, user: CurrentActiveUser) -> Clo
 @router.post("/cloudflare/oauth/authorize", response_model=CloudflareOAuthAuthorization)
 async def authorize_cloudflare_oauth(
     user: CurrentActiveUser, db: DbSession, max_workers: int | None = Query(default=None, ge=1, le=50),
+    credentials: CloudflareOAuthClientRequest | None = None,
 ) -> CloudflareOAuthAuthorization:
     await authorize_operation(db, user, "POST /api/admin/worker-capacity/cloudflare/oauth/authorize", GLOBAL)
     try:
-        url = await start_cloudflare_oauth(get_settings(), user, max_workers=max_workers)
+        settings = get_settings()
+        if credentials is not None:
+            client = CloudflareOAuthClient(credentials.client_id, credentials.client_secret.get_secret_value())
+        else:
+            connection = await load_cloudflare_connection(db)
+            grant = connection.oauth_grant if connection is not None else None
+            client = (grant.client if grant is not None else None) or legacy_oauth_client(settings)
+        if client is None:
+            raise CapacityConnectionError("Enter the Cloudflare OAuth client ID and secret")
+        url = await start_cloudflare_oauth(settings, user, max_workers=max_workers, client=client)
     except CapacityConnectionError as error:
         raise HTTPException(status_code=409, detail=str(error)) from None
     return CloudflareOAuthAuthorization(authorization_url=url)

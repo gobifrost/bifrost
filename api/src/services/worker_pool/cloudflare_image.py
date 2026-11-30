@@ -1,17 +1,20 @@
 """Bounded OCI image transfer without a Docker daemon or credential-bearing logs.
 
-The canonical API-owned job runs this synchronous I/O in its runner subprocess.
+The API-owned job keeps its lease until the cancellable transfer has exited.
 urllib does not emit httpx's request-URL logs for signed blob redirects. Every
 cross-origin redirect drops authorization, and only HTTPS is accepted.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import partial
+from threading import Event
 from typing import Any, Callable, Literal, overload
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -62,6 +65,36 @@ class CloudflareImageCopier:
     def __init__(self, *, opener=None, progress: Callable[[str], None] | None = None) -> None:
         self._opener = opener if opener is not None else build_opener(_HttpsRedirect())
         self._progress = progress
+        self._stop = Event()
+
+    async def copy_async(
+        self, *, source: str | None, expected_version: str,
+        account_id: str, repository: str, api_token: str,
+    ) -> CopiedWorkerImage:
+        """Cancel the transfer cooperatively and wait for it before releasing the job."""
+        operation = asyncio.get_running_loop().run_in_executor(None, partial(
+            self.copy, source=source, expected_version=expected_version,
+            account_id=account_id, repository=repository, api_token=api_token,
+        ))
+        try:
+            return await asyncio.shield(operation)
+        except asyncio.CancelledError:
+            self._stop.set()
+            # A second cancellation must not detach the still-running thread.
+            while not operation.done():
+                try:
+                    await asyncio.shield(operation)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not operation.cancelled():
+                operation.exception()
+            raise
+
+    def _check_cancelled(self) -> None:
+        if self._stop.is_set():
+            raise CloudflareImageError("Worker image transfer stopped")
 
     @overload
     def _open(self, request: Request, *, missing_ok: Literal[False] = False) -> Any: ...
@@ -70,6 +103,7 @@ class CloudflareImageCopier:
     def _open(self, request: Request, *, missing_ok: Literal[True]) -> Any | None: ...
 
     def _open(self, request: Request, *, missing_ok: bool = False) -> Any | None:
+        self._check_cancelled()
         try:
             response = self._opener.open(request, timeout=60)
         except HTTPError as error:
@@ -78,8 +112,13 @@ class CloudflareImageCopier:
                 return None
             error.close()
             raise CloudflareImageError("Worker registry request was rejected") from None
+        except CloudflareImageError:
+            raise
         except Exception:
             raise CloudflareImageError("Worker registry request failed") from None
+        if self._stop.is_set():
+            response.close()
+            self._check_cancelled()
         if response.status not in (200, 201, 202, 204):
             response.close()
             raise CloudflareImageError("Worker registry returned an invalid status")
@@ -246,7 +285,12 @@ class CloudflareImageCopier:
             with self._open(Request(source_base + "/blobs/" + blob_digest, headers=source_headers)) as download:
                 def chunks():
                     nonlocal count
-                    while chunk := download.read(CHUNK_BYTES):
+                    while True:
+                        self._check_cancelled()
+                        chunk = download.read(CHUNK_BYTES)
+                        self._check_cancelled()
+                        if not chunk:
+                            break
                         count += len(chunk)
                         if count > size:
                             raise CloudflareImageError("Worker image layer exceeds its declared size")

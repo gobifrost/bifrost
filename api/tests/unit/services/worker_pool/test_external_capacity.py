@@ -15,7 +15,7 @@ import pytest_asyncio
 from pydantic import ValidationError
 from sqlalchemy import func, select, text
 
-from shared.models import CloudflareCapacityRules, WorkerCapacityProfile, WorkerCapacityReservation
+from shared.models import WorkerCapacityProfile, WorkerCapacityReservation
 from shared.worker_compute import WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES, WORKER_IMAGE_HANDLER_NAMES
 from src.models.orm.execution_workers import ExecutionWorker
 from src.models.orm.executions import Execution
@@ -773,27 +773,50 @@ async def test_fixed_size_provider_measures_one_cold_worker_before_admission(db,
     assert await _claim(worker_id, fits=512 * MIB, budget=512 * MIB) is not None
 
 
+async def test_deleted_tombstone_requires_confirmed_provider_slot_release(db, capacity):
+    worker_id = uuid4()
+    uid = f"resource-{worker_id.hex}"
+    scope = capacity.provider.profile.scope
+    version = capacity.provider.profile.worker_version
+    async with db.context() as session:
+        session.add(ExecutionWorker(
+            id=worker_id, form="external", capacity_scope=scope, state="retired",
+            capacity_resource_uid=uid, version=version,
+        ))
+    capacity.provider.resources[str(worker_id)] = {
+        "scope": scope, "worker_id": str(worker_id), "worker_version": version,
+        "resource_uid": uid, "state": "deleted",
+    }
+    capacity.provider.fail_deletions = True
+    with pytest.raises(httpx.ReadTimeout):
+        await capacity.pool.reconcile_worker(worker_id, capacity.policy)
+    async with db.context() as session:
+        assert (await session.get(ExecutionWorker, worker_id)).capacity_resource_deleted_at is None
+
+    capacity.provider.fail_deletions = False
+    await capacity.pool.reconcile_worker(worker_id, capacity.policy)
+    async with db.context() as session:
+        assert (await session.get(ExecutionWorker, worker_id)).capacity_resource_deleted_at is not None
+
+
 async def test_fixed_external_profile_covers_large_workflow_without_requesting_a_larger_worker(db, capacity):
     """Cloud capacity uses its declared fixed profile, not Kubernetes sizing."""
-    from src.services.worker_pool.controller import WorkerPoolController, plan_capacity_launches
-    from tests.unit.services.worker_pool.test_worker_pool import FakeCluster, SPEC, _set_request
+    from src.services.worker_pool.controller import plan_capacity_launches
+    from tests.unit.services.worker_pool.test_worker_pool import _set_request
 
     profile = capacity.provider.profile.model_copy(update={"memory_limit_bytes": 4 * GIB})
     capacity.provider.profile = profile
     run = await _accept_pool_run()
     await _set_request(db.sessions, run, 2 * GIB)
-    kubernetes = WorkerPoolController(FakeCluster(), SETTINGS, SPEC)  # type: ignore[arg-type]
     cloud = ExternalWorkerPoolController(
-        capacity.client, SETTINGS, profile, hybrid=True,
-        rules=CloudflareCapacityRules(workflows=True),
+        capacity.client, SETTINGS, profile,
     )
     await cloud.refresh_profile()
 
     launched = await plan_capacity_launches(
-        replace(capacity.policy, warm_workers=0), (kubernetes, cloud),
+        replace(capacity.policy, warm_workers=0), (cloud,),
     )
 
-    assert launched[kubernetes] == []
     [worker_id] = launched[cloud]
     async with db.context() as session:
         worker = await session.get(ExecutionWorker, worker_id)

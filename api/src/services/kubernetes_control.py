@@ -63,6 +63,15 @@ async def may_manage_jobs(settings: Any) -> bool:
         await client.close()
 
 
+async def kubernetes_capacity_available(settings: Any) -> bool:
+    """Separate this process's Job permission from installation capacity."""
+    if await may_manage_jobs(settings):
+        return True
+    from src.services.worker_pool.controller import has_live_kubernetes_controller
+
+    return await has_live_kubernetes_controller()
+
+
 async def start_kubernetes_loops(
     stop_event: asyncio.Event, settings: Any
 ) -> list[asyncio.Task[None]]:

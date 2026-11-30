@@ -47,12 +47,15 @@ workers, and fences enrollment. This Worker never sees job payloads.
 1. Set the installation's deployment-owned `BIFROST_PUBLIC_URL` to its public
    HTTPS origin. Cloudflare containers need HTTPS and WebSocket access to it.
    Bifrost reads this value directly from the deployment during setup.
-2. Open **Settings → Workers → Scaling & Isolation → Cloudflare Workers**.
-   Enter a Cloudflare API token with account access to deploy Worker scripts,
-   manage Containers, and obtain registry push/pull credentials. See
+2. Open **Settings → Workers → Scaling & Isolation → Providers & Costs →
+   Cloudflare Workers**. Choose **OAuth** and sign in when the installation
+   supports it, or paste a scoped token in **Cloudflare API Token**. The token
+   needs account access to deploy Worker scripts, manage Containers, and obtain
+   registry push/pull credentials. See
    [Cloudflare's token permission reference](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
-3. Choose a small maximum worker count and select **Connect Cloudflare**. If the
-   token spans several accounts, choose the intended account when prompted.
+3. Choose a small maximum worker count and select **Sign In With Cloudflare**
+   or **Connect Cloudflare** for the selected method. Choose the intended
+   account if Cloudflare returns several.
 4. Follow the shared job progress. The API stores the token encrypted, copies
    its matching published image into the account's registry, and reconciles the
    Worker, Durable Objects, container application, and workers.dev route through
@@ -60,18 +63,25 @@ workers, and fences enrollment. This Worker never sees job payloads.
 5. **Provider Ready** confirms the provider configuration; submit a supported
    Normal job to verify the first physical worker. Use the capacity overview
    and Diagnostics to distinguish Starting, Ready, Lost, and cleanup pending.
-6. In **Job Placement**, choose **Automatic**, **Prefer Cloudflare**, or
-   **Require Cloudflare** for each supported category. Automatic reuses available
-   capacity, then applies the start rules. Prefer Cloudflare gives a ready cloud
-   worker first choice and allows local capacity when a compatible cloud worker
-   is unavailable. Require Cloudflare keeps queued work on this provider.
-   Fast Path stays local.
+6. In **Job Placement**, select **Automatic**, **Kubernetes**, or **Cloudflare**
+   for each category. Automatic uses compatible ready local workers first
+   and prefers Kubernetes when starting new capacity. Compatible cloud
+   workers can cover work that local capacity cannot run. A provider pin keeps
+   work queued for the named provider. Fast Path stays local. Isolated builds
+   keep the backend chosen at admission, so Automatic selects Kubernetes when
+   configured and may select Cloudflare when Kubernetes is unavailable.
 
-Onboarding requests a fixed 4 GiB profile per worker. Its provider maximum and
-the global Bifrost-managed worker limit both apply. Kubernetes Deployment
-replicas appear as **Deployment Workers** and do not count toward the managed
-limit. The **Warm Workers** setting targets Kubernetes Jobs when Kubernetes is
-configured, or cloud workers when Cloudflare is the managed provider.
+**Worker Pool Limits** has one managed cap and idle timeout, plus separate
+Kubernetes and Cloudflare warm targets. The targets and the Fast Path
+reservation share the managed cap. Extra idle workers can drain on either
+provider. Docker Compose and Kubernetes Deployment replicas appear as
+**Deployment Workers** and count against their deployment's replica settings.
+Cloudflare uses its own worker cap and a fixed 4 GiB profile.
+
+Existing installations keep the previous warm target on the primary provider
+until the Cloudflare target is set explicitly. The draft's older Cloudflare
+preference and start switches now use Automatic. Existing Cloudflare pins
+remain in effect.
 
 Unpublished builds need a deployment-owned `BIFROST_WORKER_CAPACITY_IMAGE`
 reference pinned by digest. Its embedded version must exactly match the API.
@@ -84,19 +94,19 @@ it does not restore agent or App orchestration into a replacement API process.
 
 ## Sign In With Cloudflare
 
-For a self-hosted installation, register a server-side OAuth client in
-Cloudflare with Authorization Code, refresh tokens, and
-`client_secret_basic`. Register the installation's `BIFROST_PUBLIC_URL`
-followed by `/settings/kubernetes-executions` as its redirect URL.
-Allow `account-settings.read`, `workers-scripts.write`, and `containers.write`.
-Deploy the API with `BIFROST_CLOUDFLARE_OAUTH_CLIENT_ID` and
-`BIFROST_CLOUDFLARE_OAUTH_CLIENT_SECRET` in its secret configuration.
+In **Providers & Costs**, choose **OAuth**. Copy the callback URL into a
+server-side OAuth client in Cloudflare. Enable Authorization Code, refresh tokens
+and `client_secret_basic`. Allow `account-settings.read`,
+`workers-scripts.write`, and `containers.write`.
 
-An administrator can then choose **Sign In With Cloudflare** under **Providers
-& Costs** and approve the intended account in Cloudflare. Bifrost uses PKCE
-and a single-use state bound to the initiating browser session. It stores the
-grant encrypted and refreshes it during provider setup or updates. You can
-reconnect from the page if the Cloudflare grant is revoked or expires.
+Enter the client ID and secret in Bifrost and choose **Sign In With Cloudflare**.
+Approve the account in Cloudflare. Bifrost binds consent to the initiating
+browser session and stores the credentials encrypted with the grant after code
+exchange. The saved client authenticates later refreshes. Enter new credentials
+in the same **OAuth** form to replace the saved client. Leave both fields blank
+to reconnect with the saved client. An unsuccessful sign-in leaves the stored
+connection in use. Existing environment-configured clients can also sign in
+and save their client credentials with the grant.
 
 ## Manual Provider Deployment
 

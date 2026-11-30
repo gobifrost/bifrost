@@ -29,6 +29,21 @@ def compute_worker_id(lease_token: UUID) -> UUID:
     return uuid5(lease_token, "bifrost.kubernetes.compute.v1")
 
 
+def reserve_compute_worker(job: PlatformJob, capabilities: set[str] | frozenset[str]) -> ExecutionWorker:
+    """Build the physical reservation from the already claimed attempt."""
+    if job.lease_token is None or job.kubernetes_job_name is None or job.kubernetes_namespace is None:
+        raise RuntimeError("Kubernetes compute requires a durable claimed attempt")
+    return ExecutionWorker(
+        id=compute_worker_id(job.lease_token), form="job", state="reserved",
+        resource_class="isolated", execution_lane="normal",
+        kubernetes_namespace=job.kubernetes_namespace,
+        kubernetes_job_name=job.kubernetes_job_name,
+        memory_limit_bytes=job.memory_limit_bytes,
+        supported_handlers=[], supported_compute=sorted(capabilities),
+        isolated_platform_job_id=job.id, isolated_platform_job_attempt=job.attempt,
+    )
+
+
 async def sync_compute_worker(job_id: UUID) -> None:
     """Bind an existing reservation before the controller unsuspends its Job.
 

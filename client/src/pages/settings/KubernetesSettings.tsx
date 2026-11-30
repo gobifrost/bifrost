@@ -35,17 +35,30 @@ import {
 
 type ScalingField =
 	| "warm_workers"
+	| "cloudflare_warm_workers"
 	| "reserved_fast_path_workers"
 	| "max_workers"
 	| "worker_memory_mib"
 	| "largest_worker_mib"
 	| "idle_seconds";
 
-const SCALING_FIELDS: { name: ScalingField; label: string; help: string }[] = [
+const SCALING_FIELDS: {
+	name: ScalingField;
+	label: string;
+	help: string;
+	provider?: "Kubernetes" | "Cloudflare";
+}[] = [
 	{
 		name: "warm_workers",
-		label: "Warm Workers",
-		help: "Bifrost-managed workers kept warm within the managed limit. Kubernetes Jobs supply this minimum when configured. Otherwise, the connected cloud provider supplies it.",
+		label: "Warm Kubernetes Workers",
+		help: "Kubernetes Jobs Bifrost keeps ready for Normal work.",
+		provider: "Kubernetes",
+	},
+	{
+		name: "cloudflare_warm_workers",
+		label: "Warm Cloudflare Workers",
+		help: "Cloudflare workers Bifrost keeps ready for Normal work. Warm idle time is billable.",
+		provider: "Cloudflare",
 	},
 	{
 		name: "reserved_fast_path_workers",
@@ -59,18 +72,20 @@ const SCALING_FIELDS: { name: ScalingField; label: string; help: string }[] = [
 	},
 	{
 		name: "worker_memory_mib",
+		provider: "Kubernetes",
 		label: "Kubernetes Worker Memory (MiB)",
 		help: "Memory limit of a standard Kubernetes worker. Workers started after a change use it.",
 	},
 	{
 		name: "largest_worker_mib",
+		provider: "Kubernetes",
 		label: "Largest Kubernetes Worker (MiB)",
 		help: "The most memory a Kubernetes worker sized for a large run can get. Runs that need more fail instead of waiting.",
 	},
 	{
 		name: "idle_seconds",
 		label: "Idle Time (Seconds)",
-		help: "How long a worker beyond the warm ones waits for work before it stops.",
+		help: "How long an extra Kubernetes or Cloudflare worker stays idle before it can stop.",
 	},
 ];
 
@@ -79,9 +94,10 @@ type ScalingDraft = Record<ScalingField, string>;
 /** A policy number the admin edits before saving it. */
 type DraftField = ScalingField | "max_isolated_pods";
 
-function scalingDraft(policy: KubernetesPolicyValues): ScalingDraft {
+function scalingDraft(policy: KubernetesPolicyValues, kubernetesAvailable: boolean): ScalingDraft {
 	return {
 		warm_workers: String(policy.warm_workers),
+		cloudflare_warm_workers: String(policy.cloudflare_warm_workers ?? (kubernetesAvailable ? 0 : policy.warm_workers)),
 		reserved_fast_path_workers: String(policy.reserved_fast_path_workers),
 		max_workers: String(policy.max_workers),
 		worker_memory_mib: String(policy.worker_memory_mib),
@@ -341,7 +357,7 @@ export function KubernetesSettings() {
 				if (!active) return;
 				setKubernetesAvailable(status.configured);
 				setSettings(loaded);
-				setDraft(scalingDraft(loaded.policy));
+				setDraft(scalingDraft(loaded.policy, status.configured));
 				setPodsDraft(String(loaded.policy.max_isolated_pods));
 			})
 			.catch(() => {
@@ -372,7 +388,7 @@ export function KubernetesSettings() {
 		const pending = new Set(
 			[...edited].filter((field) => !saved.includes(field)),
 		);
-		const fromServer = scalingDraft(next.policy);
+		const fromServer = scalingDraft(next.policy, kubernetesAvailable);
 		setSettings(next);
 		setEdited(pending);
 		setDraft((current) => {
@@ -426,8 +442,9 @@ export function KubernetesSettings() {
 		if (!settings || !draft) return null;
 		const changes: Partial<Record<ScalingField, number>> = {};
 		const errors: Partial<Record<ScalingField, string>> = {};
+		const current = scalingDraft(settings.policy, kubernetesAvailable);
 		for (const { name } of SCALING_FIELDS) {
-			if (draft[name] === String(settings.policy[name])) continue;
+			if (draft[name] === current[name]) continue;
 			const value = parseWholeNumber(draft[name]);
 			if (value === null) errors[name] = "Enter a whole number.";
 			else changes[name] = value;
@@ -436,12 +453,9 @@ export function KubernetesSettings() {
 		return Object.keys(errors).length > 0 ? null : changes;
 	};
 
-	const scalingDirty =
-		settings !== null &&
-		draft !== null &&
-		SCALING_FIELDS.some(
-			({ name }) => draft[name] !== String(settings.policy[name]),
-		);
+	const currentScaling = settings ? scalingDraft(settings.policy, kubernetesAvailable) : null;
+	const scalingDirty = !!currentScaling && !!draft
+		&& SCALING_FIELDS.some(({ name }) => draft[name] !== currentScaling[name]);
 
 	const saveScaling = async () => {
 		if (busy || !scalingDirty) return;
@@ -632,31 +646,36 @@ export function KubernetesSettings() {
 					)}
 					{settings && draft && (
 						<>
-							<div className="grid gap-6 sm:grid-cols-2">
-								{SCALING_FIELDS.map(({ name, label, help }) => (
-									<NumberField
-										key={name}
-										id={`k8s-${name}`}
-										label={label}
-										help={help}
-										value={draft[name]}
-										error={scalingErrors[name]}
-										disabled={busy}
-										provenance={provenance}
-										field={name}
-										onChange={(value) => {
-											setDraft({
-												...draft,
-												[name]: value,
-											});
-											edit(name);
-											setScalingErrors({});
-											setScalingError(null);
-										}}
-										onEnter={() => void saveScaling()}
-									/>
-								))}
-							</div>
+							{([undefined, "Kubernetes", "Cloudflare"] as const).map((provider) => (
+								<div key={provider ?? "shared"} className="space-y-3">
+									{provider && <h4 className="font-medium">{provider}</h4>}
+									<div className="grid gap-6 sm:grid-cols-2">
+										{SCALING_FIELDS.filter((field) => field.provider === provider).map(({ name, label, help }) => (
+											<NumberField
+												key={name}
+												id={`k8s-${name}`}
+												label={label}
+												help={help}
+												value={draft[name]}
+												error={scalingErrors[name]}
+												disabled={busy}
+												provenance={provenance}
+												field={name}
+												onChange={(value) => {
+													setDraft({
+														...draft,
+														[name]: value,
+													});
+													edit(name);
+													setScalingErrors({});
+													setScalingError(null);
+												}}
+												onEnter={() => void saveScaling()}
+											/>
+										))}
+									</div>
+								</div>
+							))}
 							<SettingsToggleRow
 								id="k8s-app-priority"
 								label="Prioritize App Workflows"

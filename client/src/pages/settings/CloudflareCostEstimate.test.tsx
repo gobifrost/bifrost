@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { CloudflareCostEstimate } from "./CloudflareCostEstimate";
@@ -11,14 +10,12 @@ describe("CloudflareCostEstimate", () => {
 		expect(screen.getByText("$55.50–$160.62 / month")).toBeVisible();
 	});
 
-	it("updates for scale-to-zero and handles incomplete input", async () => {
-		const user = userEvent.setup();
+	it("shows the running rate and labels links that open in a new tab", () => {
 		render(<CloudflareCostEstimate maxWorkers={1} />);
-		const hours = screen.getByRole("spinbutton", { name: "Monthly Running Hours per Worker" });
-		await user.clear(hours);
-		expect(hours).toHaveAttribute("aria-invalid", "true");
-		await user.type(hours, "0");
-		expect(screen.getByText("$0.00 / month")).toBeVisible();
+		expect(screen.getByText("$0.038–$0.110 / hour")).toBeVisible();
+		for (const link of screen.getAllByRole("link", { name: /opens in a new tab/ })) {
+			expect(link).toHaveAttribute("target", "_blank");
+		}
 	});
 
 	it("omits dollar amounts for a different worker profile", () => {

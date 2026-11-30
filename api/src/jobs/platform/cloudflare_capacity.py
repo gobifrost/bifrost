@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import asdict
 from typing import Any, Mapping
 
@@ -91,10 +90,7 @@ async def run_cloudflare_capacity_apply(
                 raise CapacityConnectionError("A Cloudflare account is required")
             await state({"accounts": [account.model_dump() for account in accounts]})
             await context.report("Preparing the matching worker image", percent=15)
-            # This subprocess belongs to the API's shared maintenance executor.
-            # Streamed image I/O never runs in the HTTP server's event loop.
-            image = await asyncio.to_thread(
-                CloudflareImageCopier().copy,
+            image = await CloudflareImageCopier().copy_async(
                 source=settings.worker_capacity_image, expected_version=get_version(),
                 account_id=account_id, repository="bifrost-" + connection.scope.split(":")[-1],
                 api_token=(await provider_token()).value,

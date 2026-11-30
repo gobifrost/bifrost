@@ -41,6 +41,8 @@ class HybridWorkerPoolCoordinator:
             # still gets a fresh global snapshot and continues lifecycle work.
             logger.exception("External worker capacity refresh failed; retaining Kubernetes capacity")
             self.external = None
+        if self.external is not None:
+            self.external.reachability = self.kubernetes.reachability
         providers = (self.kubernetes,) if self.external is None else (self.kubernetes, self.external)
         launched = await plan_capacity_launches(policy, providers)
         await self.kubernetes.reconcile_lifecycle(policy, launched[self.kubernetes])
@@ -107,10 +109,9 @@ async def hybrid_worker_pool_loop(stop_event: asyncio.Event, settings: object) -
                 if external_controller is None:
                     external_controller = ExternalWorkerPoolController(
                         external_client, typed_settings, await external_client.profile(),  # type: ignore[arg-type]
-                        hybrid=True, rules=connection.rules,
+                        hybrid=True,
                     )
                 else:
-                    external_controller.rules = connection.rules
                     await external_controller.refresh_profile()
                 return external_controller
 

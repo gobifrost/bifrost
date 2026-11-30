@@ -32,6 +32,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from itertools import chain
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -54,7 +55,7 @@ from src.models.orm.package_changes import PackageChange
 from src.models.orm.services import ServiceDefinition
 from src.models.orm.work_dispatches import WorkDispatch
 from src.models.orm.workflows import Workflow
-from src.services.kubernetes_execution import KubernetesPolicy, load_kubernetes_policy
+from src.services.kubernetes_execution import KubernetesPolicy, load_kubernetes_policy, provider_warm_workers
 from src.services.memory_requests import LAUNCHABLE_GENERATION_KEY, LAUNCHABLE_KEY, workflow_request_sql
 from src.services.service_lifecycle import pending_service_statement
 from src.services.work_dispatch import (
@@ -65,7 +66,7 @@ from src.services.work_dispatch import (
     wait_for_next_pass,
 )
 from src.services.worker_pool.claims import CAPACITY_LOCK, REMOTE_WORKER_HANDLER_NAMES
-from src.services.worker_pool.placement import AGENT_HANDLERS, load_placement_rules, placement_for
+from src.services.worker_pool.placement import load_placement_rules, placement_for
 from src.services.worker_pool.demand import EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES, pending_capacity_platform_job_ids
 from src.services.worker_pool.manifest import (
     SAFE_TO_EVICT,
@@ -161,6 +162,8 @@ class WorkerCapacityController(ABC):
         # pod. Unknown until applied once, so a restarted controller corrects
         # a mark left by its predecessor.
         self._evictable: dict[UUID, bool] = {}
+
+    hybrid = False
 
     @abstractmethod
     def _managed_scope(self) -> Any:
@@ -370,8 +373,8 @@ class WorkerCapacityController(ABC):
             if not outdated:
                 return []
             lane_floor = {
-                "normal": policy.warm_workers,
-                "fast_path": policy.reserved_fast_path_workers,
+                "normal": provider_warm_workers(policy, self.worker_form, kubernetes_available=self.hybrid),
+                "fast_path": policy.reserved_fast_path_workers if self.worker_form == "job" else 0,
             }
             # Rotation must not borrow a current Normal worker to replace an
             # old Fast Path worker (or the reverse): each lane keeps its own
@@ -535,6 +538,13 @@ async def _plan_capacity_launches(
         ).scalar_one()
         if not locked:
             return launched
+        kubernetes = next((provider for provider in ordered if provider.worker_form == "job"), None)
+        if kubernetes is not None:
+            kubernetes.live = await _publish_live(kubernetes.id, kubernetes.version, kubernetes._live_scope())
+        elif await has_live_kubernetes_controller():
+            # A replica without Job RBAC cannot plan against an incomplete
+            # provider set while a Kubernetes-capable controller owns it.
+            return launched
         now = _now()
         handlers = frozenset().union(*(provider._planner_execution_handlers() for provider in ordered))
         platform_types = frozenset().union(*(provider._planner_platform_job_types() for provider in ordered))
@@ -665,36 +675,8 @@ async def _plan_capacity_launches(
                 request.required_compute_capabilities.issubset(provider._planner_compute_capabilities())
             )
 
-        kubernetes = next((provider for provider in ordered if provider.worker_form == "job"), None)
         external = next((provider for provider in ordered if provider.worker_form == "external"), None)
-        placement_rules = getattr(external, "rules", None) or await load_placement_rules(db)
-        local_path_present = kubernetes is not None or any(
-            worker.form not in MANAGED_WORKER_FORMS for worker in workers
-        )
-
-        def cloudflare_start_selected(
-            provider: WorkerCapacityController, request: Request, job_type: str | None,
-        ) -> bool:
-            """Whether this request may start a new Cloudflare worker.
-
-            Rules affect only new reservations. Existing external bins were
-            deliberately considered first and may continue serving every
-            capability their worker truthfully advertised.
-            """
-            if provider.worker_form != "external" or not local_path_present:
-                return True
-            rules = getattr(provider, "rules", None)
-            if rules is None:
-                return True
-            if request.handler == "workflow.execute":
-                return rules.workflows
-            if request.handler in AGENT_HANDLERS:
-                return rules.agents
-            if job_type is None or request.compute_capability is None:
-                return False
-            if job_type.startswith("application."):
-                return rules.app_builds
-            return rules.other_jobs
+        placement_rules = await load_placement_rules(db)
 
         def placement(request: Request, job_type: str | None = None) -> str:
             return placement_for(
@@ -702,27 +684,21 @@ async def _plan_capacity_launches(
                 cloud_compute_jobs=EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES,
             )
 
+        def matches_provider(mode: str, provider: WorkerCapacityController | None) -> bool:
+            if mode == "require_cloudflare":
+                return external is not None and provider is external
+            if mode == "require_kubernetes":
+                return kubernetes is not None and provider is kubernetes
+            return True
+
         def reservation_providers(
             request: Request, job_type: str | None,
         ) -> tuple[WorkerCapacityController, ...]:
             mode = placement(request, job_type)
-            candidates = tuple(
-                provider
-                for provider in ordered
-                if accepts(provider, request, job_type)
-                and (mode != "automatic" or cloudflare_start_selected(provider, request, job_type))
+            return tuple(
+                provider for provider in ordered
+                if accepts(provider, request, job_type) and matches_provider(mode, provider)
             )
-            cloudflare = tuple(provider for provider in candidates if provider.worker_form == "external")
-            if mode == "require_cloudflare":
-                return cloudflare
-            if mode == "prefer_cloudflare":
-                return cloudflare + tuple(provider for provider in candidates if provider.worker_form != "external")
-            if not cloudflare or any(
-                getattr(getattr(provider, "rules", None), "prefer_kubernetes", False)
-                for provider in cloudflare
-            ):
-                return candidates
-            return cloudflare + tuple(provider for provider in candidates if provider.worker_form != "external")
 
         # Real static and already-reserved/ready workers are placed before new
         # capacity.  Managed rows retain their own advertised capability rather
@@ -764,10 +740,7 @@ async def _plan_capacity_launches(
                 continue
             held = 0
             held_request = dispatch_requests.get(worker.reserved_for_dispatch_id)
-            if held_request is not None and (
-                worker.form == "external"
-                or placement(held_request) != "require_cloudflare"
-            ):
+            if held_request is not None and matches_provider(placement(held_request), owner):
                 covered.add(held_request.id)
                 held = held_request.bytes
                 if held_request.handler in handler_slots:
@@ -828,7 +801,6 @@ async def _plan_capacity_launches(
         # Fast Path is an exclusive Kubernetes reservation.  Commit its floor
         # before normal demand so a burst cannot consume its final slots.
         primary = kubernetes or ordered[0]
-        fast_path_launches = 0
         if getattr(primary, "worker_form", None) == "job":
             fast = sum(
                 worker.form == "job" and primary._owns_managed_worker(worker)
@@ -872,7 +844,6 @@ async def _plan_capacity_launches(
                     environment=primary._memory_environment(generation), execution_lane="fast_path",
                 ))
                 managed_total += 1
-                fast_path_launches += 1
 
         # An external isolated resource remains bound through loss and
         # retirement until the provider deletion receipt lands. A later retry
@@ -1011,6 +982,11 @@ async def _plan_capacity_launches(
                 changed_isolated.append(job)
             return False
 
+        standard_reservations = dict.fromkeys(ordered, 0)
+        local_bins: list[int] = []
+        external_bins: list[int] = []
+        for index, owner in enumerate(bin_owners):
+            (external_bins if external is not None and owner is external else local_bins).append(index)
         unplaced: list[tuple[Request, str | None, UUID | None]] = []
         drained_for_isolated = False
         for request, job_type, dispatch_id in request_rows:
@@ -1023,15 +999,10 @@ async def _plan_capacity_launches(
                 continue
             placed = False
             mode = placement(request, job_type)
-            indices = range(len(bins))
-            if mode == "prefer_cloudflare":
-                ordered_bins = sorted(indices, key=lambda index: bin_owners[index] is not external)
-            else:
-                ordered_bins = list(indices)
-            for index in ordered_bins:
+            for index in chain(local_bins, external_bins):
                 bin = bins[index]
                 owner = bin_owners[index]
-                if mode == "require_cloudflare" and (external is None or owner is not external):
+                if not matches_provider(mode, owner):
                     continue
                 if job_type is not None and owner is not None and job_type not in owner._planner_platform_job_types():
                     continue
@@ -1083,12 +1054,15 @@ async def _plan_capacity_launches(
                     ),
                 )
                 launched[provider].append(worker_id)
+                if limit == sizing[provider].standard_limit_bytes:
+                    standard_reservations[provider] += 1
                 provider_count[provider] += 1
                 managed_total += 1
                 if limit not in known_limits[provider]:
                     blocked_limits[provider].add(limit)
                 if not known_limits[provider]:
                     cold_busy[provider] = True
+                (external_bins if provider is external else local_bins).append(len(bins))
                 bins.append(FreeBudget(
                     standard[provider] if limit == sizing[provider].standard_limit_bytes else predicted_largest,
                     frozenset(provider._planner_execution_handlers()),
@@ -1141,32 +1115,35 @@ async def _plan_capacity_launches(
                     await publish_platform_job_update(job)
                 return launched
 
-        # Only Kubernetes may supply the fixed Fast Path reservation.  Warm
-        # normal capacity likewise stays primary so Cloud is true overflow.
-        primary = kubernetes or ordered[0]
-        if not drained_for_isolated and managed_total < policy.max_workers:
-            normal = sum(
-                primary._owns_managed_worker(worker) and worker.execution_lane == "normal"
-                and worker.resource_class == "standard" and worker.state != "draining"
-                and not primary.live.outdated(worker)
-                and not primary._lifetime_handoff_imminent(worker, now)
-                for worker in workers
-            ) + len(launched[primary]) - fast_path_launches
-            warm_launches = max(0, policy.warm_workers - normal)
-            if primary in unknown:
-                warm_launches = min(1, warm_launches)
-            if sizing[primary].standard_limit_bytes in blocked_limits[primary]:
-                warm_launches = 0
-            for _ in range(warm_launches):
-                if (managed_total >= policy.max_workers
-                        or provider_count[primary] >= primary._max_managed_workers(policy)):
-                    break
-                launched[primary].append(primary._reserve(
-                    db, resource_class="standard", memory_limit_bytes=sizing[primary].standard_limit_bytes,
-                    environment=primary._memory_environment(generation),
-                ))
-                managed_total += 1
-                provider_count[primary] += 1
+        # Satisfy each provider's Normal floor within the same global reservation.
+        if not drained_for_isolated:
+            for provider in ordered:
+                floor = provider_warm_workers(policy, provider.worker_form, kubernetes_available=kubernetes is not None)
+                if floor == 0:
+                    continue
+                normal = sum(
+                    provider._owns_managed_worker(worker) and worker.execution_lane == "normal"
+                    and worker.resource_class == "standard" and worker.state != "draining"
+                    and worker.isolated_platform_job_id is None
+                    and not provider.live.outdated(worker)
+                    and not provider._lifetime_handoff_imminent(worker, now)
+                    for worker in workers
+                ) + standard_reservations[provider]
+                warm_launches = max(0, floor - normal)
+                if provider in unknown:
+                    warm_launches = min(1, warm_launches)
+                if sizing[provider].standard_limit_bytes in blocked_limits[provider]:
+                    continue
+                for _ in range(warm_launches):
+                    if (managed_total >= policy.max_workers
+                            or provider_count[provider] >= provider._max_managed_workers(policy)):
+                        break
+                    launched[provider].append(provider._reserve(
+                        db, resource_class="standard", memory_limit_bytes=sizing[provider].standard_limit_bytes,
+                        environment=provider._memory_environment(generation),
+                    ))
+                    managed_total += 1
+                    provider_count[provider] += 1
         await publish_launchability()
         await db.commit()
     for job in changed_isolated:
@@ -1438,6 +1415,37 @@ async def _publish_launchable(
             await pipe.execute()
 
 
+async def _live_controller_entries(redis: Any, now: float, *, prune: bool = False) -> list[tuple[UUID, str, str]]:
+    entries = await redis.hgetall(CONTROLLERS_KEY)
+    live: list[tuple[UUID, str, str]] = []
+    expired = []
+    for key, value in entries.items():
+        try:
+            entry = json.loads(value)
+            scope, version, at = entry["scope"], entry["version"], entry["at"]
+            controller_id = UUID(key.decode() if isinstance(key, bytes) else key)
+        except (KeyError, TypeError, ValueError):
+            expired.append(key)
+            continue
+        if (isinstance(scope, str) and isinstance(version, str)
+                and isinstance(at, (int, float)) and now - at <= HEARTBEAT_LOST_AFTER.total_seconds()):
+            live.append((controller_id, scope, version))
+        else:
+            expired.append(key)
+    if prune and expired:
+        await redis.hdel(CONTROLLERS_KEY, *expired)
+    return live
+
+
+async def has_live_kubernetes_controller() -> bool:
+    from src.core.cache.redis_client import get_redis
+
+    async with get_redis() as redis:
+        seconds, microseconds = await redis.time()  # type: ignore[misc]
+        entries = await _live_controller_entries(redis, seconds + microseconds / 1_000_000)
+    return any(scope.startswith("job:") for _, scope, _ in entries)
+
+
 async def _publish_live(
     controller_id: UUID, version: str, provider_scope: str
 ) -> LiveControllers:
@@ -1453,36 +1461,11 @@ async def _publish_live(
             str(controller_id),
             json.dumps({"version": version, "scope": provider_scope, "at": now}),
         )
-        entries = await redis.hgetall(CONTROLLERS_KEY)  # type: ignore[misc]
-        ids: set[UUID] = set()
-        versions: set[str] = set()
-        expired: list[str] = []
-        for key, value in entries.items():
-            try:
-                entry = json.loads(value)
-                scope = entry["scope"]
-                entry_version = entry["version"]
-                at = entry["at"]
-            except (KeyError, TypeError, ValueError):
-                expired.append(key)
-                continue
-            if (
-                not isinstance(scope, str)
-                or not isinstance(entry_version, str)
-                or not isinstance(at, (int, float))
-            ):
-                expired.append(key)
-                continue
-            if now - at > HEARTBEAT_LOST_AFTER.total_seconds():
-                expired.append(key)
-                continue
-            if scope != provider_scope:
-                continue
-            ids.add(UUID(key))
-            versions.add(entry_version)
-        if expired:
-            await redis.hdel(CONTROLLERS_KEY, *expired)  # type: ignore[misc]
-    return LiveControllers(ids=frozenset(ids), versions=frozenset(versions))
+        entries = await _live_controller_entries(redis, now, prune=True)
+    return LiveControllers(
+        ids=frozenset(cid for cid, scope, _ in entries if scope == provider_scope),
+        versions=frozenset(build for _, scope, build in entries if scope == provider_scope),
+    )
 
 
 async def _withdraw_live(controller_id: UUID) -> None:

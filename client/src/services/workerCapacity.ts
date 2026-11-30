@@ -7,6 +7,8 @@ export type CloudflareCapacityConnectRequest =
 	components["schemas"]["CloudflareCapacityConnectRequest"];
 export type CloudflareCapacityConnectAccepted =
 	components["schemas"]["CloudflareCapacityConnectAccepted"];
+export type CloudflareOAuthClientRequest =
+	components["schemas"]["CloudflareOAuthClientRequest"];
 export type CloudflareCapacityRules =
 	components["schemas"]["CloudflareCapacityRules"];
 
@@ -28,10 +30,13 @@ export async function getCloudflareCapacity(): Promise<CloudflareCapacityStatus>
 	return data;
 }
 
-export async function authorizeCloudflareOAuth(maxWorkers: number): Promise<string> {
+export async function authorizeCloudflareOAuth(
+	maxWorkers: number,
+	credentials?: CloudflareOAuthClientRequest,
+): Promise<string> {
 	const { data, error } = await apiClient.POST(
 		"/api/admin/worker-capacity/cloudflare/oauth/authorize",
-		{ params: { query: { max_workers: maxWorkers } } },
+		{ params: { query: { max_workers: maxWorkers } }, body: credentials },
 	);
 	if (error) throw responseError(error, "Could not start Cloudflare sign-in.");
 	if (!data) throw new Error("Cloudflare sign-in did not return an authorization URL.");

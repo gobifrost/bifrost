@@ -44,6 +44,7 @@ function cloudflareStatus(
 		configured: false,
 		active: false,
 		oauth_available: false,
+		oauth_client_configured: false,
 		status: "unconfigured",
 		rules: DEFAULT_RULES,
 		...overrides,
@@ -82,9 +83,10 @@ function platformJob(
 	};
 }
 
-test("an admin connects Cloudflare capacity and saves start rules", async ({
+test("an admin connects Cloudflare capacity and saves placement", async ({
 	page,
 }, testInfo) => {
+	await page.setViewportSize({ width: 1280, height: 2050 });
 	let sendSocketMessage: ((payload: Record<string, unknown>) => void) | undefined;
 	let capacity = cloudflareStatus();
 	const credentialRequests: string[] = [];
@@ -112,7 +114,7 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 		});
 	});
 
-	const workers: PoolsListResponse = {
+	let workers: PoolsListResponse = {
 		pools: [],
 		total: 0,
 		capacity_overview: {
@@ -163,9 +165,7 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 		const rules = route.request().postDataJSON() as CloudflareCapacityRules;
 		expect(rules).toEqual({
 			...DEFAULT_RULES,
-			agents: false,
-			other_jobs: false,
-			workflow_placement: "prefer_cloudflare",
+			workflow_placement: "require_kubernetes",
 			app_build_placement: "require_cloudflare",
 		});
 		capacity = cloudflareStatus({
@@ -191,7 +191,7 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 	await expect(page.getByRole("region", { name: "Job Placement" })).toBeVisible();
 	const providers = page.getByRole("region", { name: "Providers", exact: true });
 	await expect(providers.getByText("$27.75–$54.03 / month")).toBeVisible();
-	const apiKey = providers.getByLabel("Cloudflare API Key");
+	const apiKey = providers.getByLabel("Cloudflare API Token");
 	await expect(apiKey).toBeVisible();
 	await apiKey.fill(FAKE_API_KEY);
 
@@ -245,39 +245,55 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 	});
 
 	await expect(page.getByText("Provider Ready", { exact: true })).toBeVisible();
-	await expect(page.getByLabel("Replace Cloudflare API Key")).toHaveValue("");
+	await expect(page.getByLabel("Replace Cloudflare API Token")).toHaveValue("");
 	await expect(
-		page.getByText("Cloudflare has verified this provider is ready."),
+		page.getByText("Cloudflare verified the connection."),
 	).toBeVisible();
 	await expect(page.getByText("4 GiB per worker (fixed)")).toBeVisible();
 	await expect(page.getByText("2026.11.14", { exact: true })).toBeVisible();
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-ready.png") });
+
+	// Docker Compose workers register as deployment workers.
+	workers = {
+		...workers,
+		capacity_overview: {
+			global_managed_limit: 10, managed_in_use: 2, cloudflare_profile_limit: 2,
+			cleanup_pending_count: 0,
+			forms: [
+				{ form: "static", active: 2, ready: 2, starting: 0, draining: 0, reserved: 0 },
+				{ form: "external", active: 2, ready: 1, starting: 1, draining: 0, reserved: 0 },
+			],
+		},
+	};
+	await page.getByRole("button", { name: "Refresh Capacity Overview" }).click();
+	const overview = page.locator("#worker-capacity");
+	await expect(overview.getByText("Ready 2 · Starting 0")).toBeVisible();
+	await expect(overview.getByText("Ready 1 · Starting 1")).toBeVisible();
+	await overview.screenshot({ path: testInfo.outputPath("docker-plus-cloudflare.png") });
+
 
 	await page.getByRole("combobox", { name: "Workflows and Services Placement" }).click();
-	await page.getByRole("option", { name: "Prefer Cloudflare" }).click();
+	await page.getByRole("option", { name: "Kubernetes", exact: true }).click();
 	await page.getByRole("combobox", { name: "Compatible App Builds Placement" }).click();
-	await page.getByRole("option", { name: "Require Cloudflare" }).click();
-	const agents = page.getByRole("switch", { name: "Run Agents and Summaries" });
-	await expect(agents).toBeChecked();
-	await agents.click();
-	const otherJobs = page.getByRole("switch", { name: "Run Other Jobs" });
-	await expect(otherJobs).toBeChecked();
-	await otherJobs.click();
+	await page.getByRole("option", { name: "Cloudflare", exact: true }).click();
+	const agents = page.getByRole("combobox", { name: "Agents and Summaries Placement" });
+	const otherJobs = page.getByRole("combobox", { name: "Other Compatible Jobs Placement" });
 	const [savedRules] = await Promise.all([
 		page.waitForResponse(
 			(response) =>
 				response.url().endsWith("/api/admin/worker-capacity/cloudflare/rules") &&
 				response.request().method() === "PUT",
 		),
-		page.getByRole("button", { name: "Save Cloudflare Rules", exact: true }).click(),
+		page.getByRole("button", { name: "Save Job Placement", exact: true }).click(),
 	]);
 	expect(savedRules.ok(), await savedRules.text()).toBeTruthy();
-	await expect(agents).not.toBeChecked();
-	await expect(otherJobs).not.toBeChecked();
+	await expect(agents).toHaveText("Automatic");
+	await expect(otherJobs).toHaveText("Automatic");
 	expect(savedRules.request().postDataJSON()).toMatchObject({
-		agents: false,
-		other_jobs: false,
+		workflow_placement: "require_kubernetes",
+		app_build_placement: "require_cloudflare",
 	});
-	await page.screenshot({ path: testInfo.outputPath("cloudflare-capacity-desktop.png"), fullPage: true });
+	await page.getByRole("region", { name: "Job Placement" }).screenshot({ path: testInfo.outputPath("cloudflare-placement.png") });
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(page.getByText("Cloudflare Workers", { exact: true })).toBeVisible();
@@ -286,14 +302,30 @@ test("an admin connects Cloudflare capacity and saves start rules", async ({
 			() => document.documentElement.scrollWidth <= window.innerWidth,
 		),
 	).toBe(true);
-	await page.screenshot({ path: testInfo.outputPath("cloudflare-capacity-mobile.png"), fullPage: true });
+	await page.setViewportSize({ width: 390, height: 1900 });
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-capacity-mobile.png") });
+
+	await page.setViewportSize({ width: 1280, height: 2050 });
+	capacity = {
+		...capacity,
+		status: "failed",
+		error: "Cloudflare registry credentials were unavailable",
+	};
+	await providers.getByRole("button", { name: "Reload Status" }).click();
+	await expect(providers.getByText("Setup Needs Attention")).toBeVisible();
+	await expect(providers.getByRole("button", { name: "Retry Setup" })).toBeEnabled();
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-setup-failure.png") });
 });
 
-test("an admin returns from Cloudflare sign-in without entering an API key", async ({ page }) => {
+test("an admin chooses Cloudflare OAuth and returns from sign-in", async ({ page }, testInfo) => {
+	await page.setViewportSize({ width: 1280, height: 1550 });
 	const code = "cloudflare-code-fixture";
 	const state = "cloudflare-state-fixture";
 	let submissions = 0;
-	let capacity = cloudflareStatus({ oauth_available: true });
+	let denied = true;
+	const redirect = "https://example.bifrost.dev/settings/kubernetes-executions";
+	const credentials = { client_id: "fixture-client-id", client_secret: "fixture-client-secret" };
+	let capacity = cloudflareStatus({ oauth_available: true, oauth_redirect_uri: redirect });
 
 	await page.route("**/api/admin/worker-capacity/cloudflare", async (route) => {
 		if (route.request().method() === "GET") {
@@ -303,24 +335,78 @@ test("an admin returns from Cloudflare sign-in without entering an API key", asy
 		expect(route.request().postDataJSON()).toEqual({ oauth_code: code, oauth_state: state });
 		submissions++;
 		capacity = cloudflareStatus({
-			configured: true, oauth_available: true, status: "provisioning", last_job_id: JOB_ID,
+			configured: true, oauth_available: true, oauth_client_configured: true,
+			status: "provisioning", last_job_id: JOB_ID,
 		});
 		await route.fulfill({ status: 202, json: { job_id: JOB_ID, connection: capacity } });
+	});
+
+	await page.route(`**/api/platform-jobs/${JOB_ID}`, async (route) => {
+		await route.fulfill({ json: platformJob("running", "Preparing Cloudflare") });
 	});
 
 	await page.route("**/api/admin/worker-capacity/cloudflare/oauth/authorize?*", async (route) => {
 		const requestUrl = new URL(route.request().url());
 		expect(requestUrl.searchParams.get("max_workers")).toBe("2");
+		expect(route.request().postDataJSON()).toEqual(credentials);
+		expect(route.request().url()).not.toContain(credentials.client_secret);
 		// Simulate Cloudflare returning to the registered installation callback.
 		const callback = new URL("/settings/kubernetes-executions", requestUrl.origin);
-		callback.search = new URLSearchParams({ code, state }).toString();
+		callback.search = new URLSearchParams(denied ? { error: "access_denied", state } : { code, state }).toString();
 		await route.fulfill({ json: { authorization_url: callback.toString() } });
 	});
 
 	await page.goto("/settings/kubernetes-executions");
-	await expect(page.getByLabel("Cloudflare API Key")).toHaveValue("");
-	await page.getByRole("button", { name: "Sign In With Cloudflare" }).click();
+	const oauth = page.getByRole("radio", { name: "OAuth" });
+	const apiTokenMethod = page.getByRole("radio", { name: "API Token", exact: true });
+	const token = page.getByLabel("Cloudflare API Token", { exact: true });
+	const signIn = page.getByRole("button", { name: "Sign In With Cloudflare" });
+	await expect(oauth).toBeChecked();
+	await expect(token).toBeHidden();
+	const providers = page.getByRole("region", { name: "Providers", exact: true });
+	const clientId = providers.getByLabel("Client ID", { exact: true });
+	const clientSecret = providers.getByLabel("Client Secret", { exact: true });
+	await expect(providers.getByRole("link", { name: /Setup Guide/ })).toHaveAttribute("target", "_blank");
+	await expect(providers.getByLabel("Callback URL")).toHaveValue(redirect);
+	await expect(clientSecret).toHaveAttribute("type", "password");
+	await expect(signIn).toBeDisabled();
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-oauth.png") });
+	await apiTokenMethod.click();
+	await expect(signIn).toBeHidden();
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-api-token.png") });
+	await token.fill("unsubmitted-token");
+	await oauth.click();
+	await apiTokenMethod.click();
+	await expect(token).toHaveValue("");
+	await oauth.click();
+	await clientId.fill(credentials.client_id);
+	await clientSecret.fill(credentials.client_secret);
+	await signIn.click();
+	await expect(providers.getByRole("alert")).toHaveText(/Cloudflare sign-in was not completed/);
+	expect(submissions).toBe(0);
+	await expect(clientSecret).toHaveValue("");
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-auth-failure.png") });
+
+	denied = false;
+	await clientId.fill(credentials.client_id);
+	await clientSecret.fill(credentials.client_secret);
+	await signIn.click();
 	await expect(page.getByText("Setup In Progress", { exact: true })).toBeVisible();
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-provisioning.png") });
 	expect(submissions).toBe(1);
 	await expect(page).toHaveURL(/\/settings\/kubernetes-executions$/);
+
+	capacity = {
+		...capacity,
+		active: true,
+		status: "ready",
+		last_job_id: null,
+		worker_version: "2026.11.14",
+		memory_limit_bytes: 4 * 1024 ** 3,
+	};
+	await page.reload();
+	await expect(providers.getByText("Provider Ready")).toBeVisible();
+	await expect(clientSecret).toHaveValue("");
+	await expect(signIn).toBeEnabled();
+	await providers.screenshot({ path: testInfo.outputPath("cloudflare-oauth-replacement.png") });
 });

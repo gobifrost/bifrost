@@ -16509,7 +16509,7 @@ export interface components {
         };
         /**
          * CloudflareCapacityRules
-         * @description Start rules and Normal execution placement policies.
+         * @description Normal work placement. Older start-rule fields remain readable.
          */
         CloudflareCapacityRules: {
             /**
@@ -16542,25 +16542,25 @@ export interface components {
              * @default automatic
              * @enum {string}
              */
-            workflow_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            workflow_placement: "automatic" | "require_kubernetes" | "require_cloudflare" | "prefer_cloudflare";
             /**
              * Agent Placement
              * @default automatic
              * @enum {string}
              */
-            agent_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            agent_placement: "automatic" | "require_kubernetes" | "require_cloudflare" | "prefer_cloudflare";
             /**
              * App Build Placement
              * @default automatic
              * @enum {string}
              */
-            app_build_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            app_build_placement: "automatic" | "require_kubernetes" | "require_cloudflare" | "prefer_cloudflare";
             /**
              * Other Job Placement
              * @default automatic
              * @enum {string}
              */
-            other_job_placement: "automatic" | "prefer_cloudflare" | "require_cloudflare";
+            other_job_placement: "automatic" | "require_kubernetes" | "require_cloudflare" | "prefer_cloudflare";
         };
         /**
          * CloudflareCapacityStatus
@@ -16582,6 +16582,13 @@ export interface components {
              * @default false
              */
             oauth_available: boolean;
+            /**
+             * Oauth Client Configured
+             * @default false
+             */
+            oauth_client_configured: boolean;
+            /** Oauth Redirect Uri */
+            oauth_redirect_uri?: string | null;
             /**
              * Status
              * @default unconfigured
@@ -16614,6 +16621,19 @@ export interface components {
         CloudflareOAuthAuthorization: {
             /** Authorization Url */
             authorization_url: string;
+        };
+        /**
+         * CloudflareOAuthClientRequest
+         * @description Write-only OAuth client credentials supplied by a platform administrator.
+         */
+        CloudflareOAuthClientRequest: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Client Secret
+             * Format: password
+             */
+            client_secret: string;
         };
         /**
          * CommitHistoryResponse
@@ -23194,6 +23214,8 @@ export interface components {
         KubernetesPolicyUpdate: {
             /** Warm Workers */
             warm_workers?: number | null;
+            /** Cloudflare Warm Workers */
+            cloudflare_warm_workers?: number | null;
             /** Max Workers */
             max_workers?: number | null;
             /** Worker Memory Mib */
@@ -23218,6 +23240,8 @@ export interface components {
         KubernetesPolicyValues: {
             /** Warm Workers */
             warm_workers: number;
+            /** Cloudflare Warm Workers */
+            cloudflare_warm_workers?: number | null;
             /** Max Workers */
             max_workers: number;
             /** Worker Memory Mib */
@@ -44526,7 +44550,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CloudflareOAuthClientRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

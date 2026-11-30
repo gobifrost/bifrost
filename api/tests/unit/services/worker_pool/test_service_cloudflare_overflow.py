@@ -3,10 +3,8 @@
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
-import pytest
 from sqlalchemy import func, select
 
-from shared.models import CloudflareCapacityRules
 from src.models.orm.execution_workers import ExecutionWorker
 from src.models.orm.services import ServiceAttempt
 from src.services.worker_pool import claims
@@ -28,9 +26,8 @@ from tests.unit.services.worker_pool.test_worker_pool import (
 )
 
 
-@pytest.mark.parametrize("workflow_overflow", [True, False])
-async def test_pending_service_respects_workflow_overflow_when_local_worker_is_busy(
-    db, capacity, pending_service, workflow_overflow,
+async def test_pending_service_uses_kubernetes_before_cloudflare_when_local_worker_is_busy(
+    db, capacity, pending_service,
 ) -> None:
     worker_id = await _executor(db, "busy-local", ["workflow.execute"], GIB)
     await claims.heartbeat_worker(
@@ -41,7 +38,6 @@ async def test_pending_service_respects_workflow_overflow_when_local_worker_is_b
     kubernetes = WorkerPoolController(FakeCluster(), SETTINGS, SPEC)  # type: ignore[arg-type]
     cloud = ExternalWorkerPoolController(
         capacity.client, SETTINGS, capacity.provider.profile, hybrid=True,
-        rules=CloudflareCapacityRules(workflows=workflow_overflow),
     )
     coordinator = HybridWorkerPoolCoordinator(kubernetes, AsyncMock(return_value=cloud))
 
@@ -51,7 +47,7 @@ async def test_pending_service_respects_workflow_overflow_when_local_worker_is_b
         external = (await session.scalars(
             select(ExecutionWorker).where(ExecutionWorker.form == "external")
         )).all()
-        assert len(external) == int(workflow_overflow)
+        assert not external
         assert all(worker.reserved_for_dispatch_id is None for worker in external)
         assert await session.scalar(
             select(func.count()).select_from(ServiceAttempt).where(

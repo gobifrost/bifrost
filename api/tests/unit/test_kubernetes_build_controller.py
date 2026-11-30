@@ -54,7 +54,7 @@ def fixture(monkeypatch):
         kubernetes_job_uid=None, kubernetes_pod_uid=None, runner_started_at=None,
         kubernetes_launch_started_at=now, lease_expires_at=now + timedelta(seconds=30),
         phase="Starting", revision=1, error_code=None, error_message=None,
-        memory_limit_bytes=STANDARD, memory_request_bytes=REQUEST,
+        memory_limit_bytes=STANDARD, memory_request_bytes=REQUEST, attempt=1,
     )
     row.kubernetes_job_name = (
         f"bifrost-job-{row.id.hex}-{_lease_token_fingerprint(row.lease_token)[:12]}"
@@ -63,6 +63,8 @@ def fixture(monkeypatch):
     result = MagicMock()
     result.scalar_one_or_none.return_value = row
     db.execute.return_value = result
+    db.get.return_value = SimpleNamespace()
+    db.add = MagicMock()
 
     @asynccontextmanager
     async def context():
@@ -80,7 +82,7 @@ def fixture(monkeypatch):
     manifest = build_job_manifest(
         claim, SETTINGS, SPEC,
         memory_request_bytes=row.memory_request_bytes,
-        memory_limit_bytes=row.memory_limit_bytes,
+        memory_limit_bytes=row.memory_limit_bytes, compute_owned=True,
     )
     remote = {**manifest, "metadata": {**manifest["metadata"], "uid": "job-uid"}}
     client.create_job.return_value = remote
@@ -494,6 +496,35 @@ async def test_with_isolation_off_a_pass_reconciles_placed_pods_and_admits_nothi
     returned.assert_awaited_once()
     reconciled.assert_awaited_once_with(placed)
     claim.assert_not_awaited()
+
+
+async def test_legacy_suspended_job_with_no_compute_binding_is_supervised(fixture):
+    f = fixture
+    f.db.get.return_value = None
+    f.row.kubernetes_job_uid = "job-uid"
+    for key in ("bifrost.gobifrost.com/compute-mode", "bifrost.gobifrost.com/worker-incarnation"):
+        f.remote["metadata"]["labels"].pop(key)
+    f.client.get_job.return_value = f.remote
+
+    await f.reconcile_job(f.row.id)
+
+    f.client.start_job.assert_awaited_once_with(f.row.kubernetes_job_name, "job-uid")
+    f.client.create_job.assert_not_awaited()
+    f.db.add.assert_not_called()
+
+
+async def test_legacy_preclaim_launches_with_a_durable_compute_binding(fixture):
+    f = fixture
+    f.db.get.return_value = None
+    await f.reconcile_job(f.row.id)
+
+    worker = f.db.add.call_args.args[0]
+    assert worker.isolated_platform_job_id == f.row.id
+    assert worker.isolated_platform_job_attempt == f.row.attempt
+    manifest = f.client.create_job.call_args.args[0]
+    assert str(worker.id) == manifest["metadata"]["labels"]["bifrost.gobifrost.com/worker-incarnation"]
+    f.db.commit.assert_awaited_once()
+    f.client.start_job.assert_not_awaited()
 
 
 async def test_a_build_an_older_release_claimed_is_still_supervised(fixture):

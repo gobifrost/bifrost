@@ -11,7 +11,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import and_, select, update
 
-from shared.models import CloudflareCapacityRules, WorkerCapacityProfile, WorkerCapacityReservation
+from shared.models import WorkerCapacityProfile, WorkerCapacityReservation
 from shared.worker_compute import (
     WORKER_IMAGE_COMPUTE_CAPABILITY_NAMES,
     WORKER_IMAGE_HANDLER_NAMES,
@@ -24,6 +24,7 @@ from src.jobs.platform.policy import EXTERNAL_ISOLATED_BACKEND
 from src.services.kubernetes_execution import KubernetesPolicy
 from src.services.worker_pool.controller import (
     CapacityProfileRefreshRequired, LIVE_STATES, RECONCILE_SECONDS, SWEEP_SECONDS, WorkerCapacityController, _now, _withdraw_live,
+    has_live_kubernetes_controller,
 )
 from src.services.worker_pool.external_client import CapacityProtocolError, ExternalCapacityClient
 from src.services.worker_pool.demand import EXTERNAL_COMPUTE_PLATFORM_JOB_TYPES
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 class ExternalWorkerPoolController(WorkerCapacityController):
     def __init__(
         self, client: ExternalCapacityClient, settings: Settings, profile: WorkerCapacityProfile,
-        *, hybrid: bool = False, rules: CloudflareCapacityRules | None = None,
+        *, hybrid: bool = False,
     ) -> None:
         super().__init__(settings, worker_form="external")
         if profile.worker_version != self.version:
@@ -53,7 +54,6 @@ class ExternalWorkerPoolController(WorkerCapacityController):
         self.client = client
         self.profile = profile
         self.hybrid = hybrid
-        self.rules = rules or CloudflareCapacityRules()
         self.cleanup_states = ("lost", "retired")
         # Whether this pass has read the provider's capabilities.
         self._profile_read = False
@@ -111,6 +111,8 @@ class ExternalWorkerPoolController(WorkerCapacityController):
         )
 
     async def reconcile(self) -> None:
+        if await has_live_kubernetes_controller():
+            return
         # Capabilities change only when the provider is redeployed. While this
         # provider holds no resource and no demand needs one, a pass sends it
         # nothing, so a provider that scales on request traffic can stop.
@@ -184,10 +186,11 @@ class ExternalWorkerPoolController(WorkerCapacityController):
                     max_lifetime_seconds=self.settings.pool_max_lifetime_seconds,
                     drain_grace_seconds=WORKER_DRAIN_GRACE_SECONDS,
                 ), self.profile.scope)
-            if resource is not None and resource.state != "deleted":
+            if resource is not None:
+                # A tombstone proves the worker stopped. DELETE also confirms
+                # release of its registry slot, including recovery after a failed release.
                 await self.client.remove(worker_id, self.profile.scope, resource.resource_uid)
-            # GET absence/a deleted tombstone or a validated DELETE response confirms
-            # cleanup. Persist only for this still-terminal, unchanged incarnation.
+            # Persist only for this still-terminal, unchanged incarnation.
             async with get_db_context() as db:
                 receipt: dict[str, Any] = {"capacity_resource_deleted_at": _now()}
                 if uid is None and resource is not None:
@@ -381,10 +384,8 @@ async def external_worker_pool_loop(stop_event: asyncio.Event, settings: Setting
                     assert client is not None
                     if controller is None:
                         controller = ExternalWorkerPoolController(
-                            client, settings, await client.profile(), rules=connection.rules,
+                            client, settings, await client.profile(),
                         )
-                    else:
-                        controller.rules = connection.rules
                     if await controller.reachability.check():
                         await controller.reconcile()
                 except asyncio.CancelledError:

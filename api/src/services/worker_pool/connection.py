@@ -35,7 +35,12 @@ class CapacityConnection:
     endpoint: str
     token: str = field(repr=False)
     generation: UUID | None = None
-    rules: CloudflareCapacityRules = field(default_factory=CloudflareCapacityRules)
+
+
+@dataclass(frozen=True)
+class CloudflareOAuthClient:
+    client_id: str
+    client_secret: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,7 @@ class CloudflareOAuthGrant:
     access_token: str = field(repr=False)
     refresh_token: str = field(repr=False)
     expires_at: datetime
+    client: CloudflareOAuthClient | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -148,7 +154,13 @@ def _decode(row: SystemConfig) -> CloudflareConnection:
             refresh_token = credentials["refresh_token"]
             if expires_at.tzinfo is None or not isinstance(refresh_token, str) or not refresh_token:
                 raise ValueError
-            grant = CloudflareOAuthGrant(api_key, refresh_token, expires_at)
+            client = None
+            if (data := credentials.get("client")) is not None:
+                client_id, client_secret = data["id"], data["secret"]
+                if not all(isinstance(value, str) and value for value in (client_id, client_secret)):
+                    raise ValueError
+                client = CloudflareOAuthClient(client_id, client_secret)
+            grant = CloudflareOAuthGrant(api_key, refresh_token, expires_at, client)
     except Exception:
         raise CapacityConnectionError("Stored Cloudflare capacity connection is invalid") from None
     return CloudflareConnection(generation, scope, metadata, api_key, token, grant)
@@ -168,6 +180,10 @@ def _encrypt_credentials(
             "refresh_token": oauth_grant.refresh_token,
             "expires_at": oauth_grant.expires_at.isoformat(),
         }
+        if oauth_grant.client is not None:
+            credentials["oauth"]["client"] = {
+                "id": oauth_grant.client.client_id, "secret": oauth_grant.client.client_secret,
+            }
     return encrypt_secret(json.dumps(credentials)).encode("ascii")
 
 
@@ -284,5 +300,4 @@ async def load_capacity_provider_connection(
         generation = UUID(stored.metadata["active_generation"])
     except (KeyError, TypeError, ValueError):
         raise CapacityConnectionError("Stored capacity provider has no active generation") from None
-    rules = CloudflareCapacityRules.model_validate(stored.metadata.get("rules", {}))
-    return CapacityConnection(endpoint, stored.capacity_token, generation, rules)
+    return CapacityConnection(endpoint, stored.capacity_token, generation)

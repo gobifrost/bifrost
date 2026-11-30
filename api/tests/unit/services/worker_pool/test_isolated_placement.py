@@ -14,12 +14,10 @@ from src.services.worker_pool.connection import CapacityConnection
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kubernetes,rules,expected", [
-    (True, CloudflareCapacityRules(), EXTERNAL_ISOLATED_BACKEND),
-    (True, CloudflareCapacityRules(prefer_kubernetes=True), "kubernetes"),
-    (True, CloudflareCapacityRules(app_builds=False), "kubernetes"),
-    (True, CloudflareCapacityRules(app_build_placement="prefer_cloudflare", prefer_kubernetes=True), EXTERNAL_ISOLATED_BACKEND),
-    (True, CloudflareCapacityRules(app_build_placement="require_cloudflare", app_builds=False), EXTERNAL_ISOLATED_BACKEND),
-    (False, CloudflareCapacityRules(app_builds=False, prefer_kubernetes=True), EXTERNAL_ISOLATED_BACKEND),
+    (True, CloudflareCapacityRules(), "kubernetes"),
+    (False, CloudflareCapacityRules(), EXTERNAL_ISOLATED_BACKEND),
+    (True, CloudflareCapacityRules(app_build_placement="require_cloudflare"), EXTERNAL_ISOLATED_BACKEND),
+    (False, CloudflareCapacityRules(app_build_placement="require_kubernetes"), "kubernetes"),
 ])
 async def test_new_isolated_capacity_uses_existing_overflow_preference(
     monkeypatch, kubernetes, rules, expected,
@@ -30,8 +28,9 @@ async def test_new_isolated_capacity_uses_existing_overflow_preference(
         ),
     ))
     monkeypatch.setattr("src.services.worker_pool.connection.load_capacity_provider_connection", AsyncMock(
-        return_value=CapacityConnection("https://capacity.example.test", "fixture-token", rules=rules),
+        return_value=CapacityConnection("https://capacity.example.test", "fixture-token"),
     ))
+    monkeypatch.setattr("src.services.worker_pool.placement.load_placement_rules", AsyncMock(return_value=rules))
     monkeypatch.setattr("src.services.kubernetes_control.may_manage_jobs", AsyncMock(return_value=kubernetes))
 
     result = await decide_execution_backend(
@@ -49,6 +48,7 @@ async def test_isolation_without_cloud_configuration_retains_kubernetes(monkeypa
         ),
     ))
     monkeypatch.setattr("src.services.worker_pool.connection.load_capacity_provider_connection", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.services.worker_pool.placement.load_placement_rules", AsyncMock(return_value=CloudflareCapacityRules()))
     result = await decide_execution_backend(
         SimpleNamespace(scalar=AsyncMock(return_value=None)), APPLICATION_DEPLOY_DEFINITION,
     )

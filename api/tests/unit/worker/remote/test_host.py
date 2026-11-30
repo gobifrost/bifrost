@@ -665,6 +665,33 @@ async def test_finished_session_releases_its_owner_and_is_removed_from_host() ->
 
 
 @pytest.mark.asyncio
+async def test_refused_run_authorization_preserves_the_shared_socket() -> None:
+    from src.worker.remote.fencing import RemoteOwnerLost
+
+    socket = Mock(send_text=AsyncMock())
+    bridge = Bridge(
+        socket, {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE
+    )
+
+    @asynccontextmanager
+    async def refused():
+        if bridge.connected:
+            raise RemoteOwnerLost("run cancelled")
+        yield
+
+    with pytest.raises(RemoteOwnerLost, match="run cancelled"):
+        await bridge.request("stage_status", {}, authorization=refused())
+    assert bridge.connected
+    socket.send_text.assert_not_awaited()
+
+    async def reply(_frame: str) -> None:
+        await bridge.receive({"reply": next(iter(bridge.pending)), "result": {"ok": True}})
+
+    socket.send_text.side_effect = reply
+    assert await bridge.request("stage_status", {}) == {"ok": True}
+
+
+@pytest.mark.asyncio
 async def test_inventory_reconciliation_does_not_block_its_terminate_reply() -> None:
     socket = Mock(send_text=AsyncMock(), close=AsyncMock())
     bridge = Bridge(

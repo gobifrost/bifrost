@@ -123,6 +123,7 @@ def build_job_manifest(
     *,
     memory_request_bytes: int,
     memory_limit_bytes: int,
+    compute_owned: bool = False,
 ) -> dict[str, Any]:
     """Render the suspended Kubernetes Job for one claimed platform build.
 
@@ -227,10 +228,7 @@ def build_job_manifest(
         },
     }
 
-    from src.jobs.platform.catalog import get_platform_job_metadata
-
-    metadata = get_platform_job_metadata(claim.job_type)
-    if metadata is not None and metadata.required_compute_capabilities:
+    if compute_owned:
         from shared.worker_control_auth import kubernetes_compute_control_key
         from src.jobs.platform.kubernetes_compute import compute_worker_id
 

@@ -174,6 +174,8 @@ class KubernetesBuildController:
         await cleanup_compute_workers(job_id, self.client)
 
     async def _reconcile_job(self, job_id: UUID) -> None:
+        from src.jobs.platform.kubernetes_compute import compute_worker_id, reserve_compute_worker
+
         changed: PlatformJob | None = None
         loss: tuple[UUID, str, str] | None = None
         # Kubernetes stopped the pod at its memory limit.
@@ -223,6 +225,12 @@ class KubernetesBuildController:
             )
             if row.memory_limit_bytes is None:
                 raise RuntimeError("Active Kubernetes build has no memory limit")
+            compute = await db.get(ExecutionWorker, compute_worker_id(token))
+            labels = remote["metadata"].get("labels", {}) if remote is not None else {}
+            observed_compute = labels.get("bifrost.gobifrost.com/compute-mode") == "api-owned-v1"
+            new_compute = compute is None and bool(metadata.required_compute_capabilities) and (
+                observed_compute or (remote is None and row.kubernetes_job_uid is None)
+            )
             manifest = build_job_manifest(
                 claim,
                 self.settings,
@@ -231,11 +239,12 @@ class KubernetesBuildController:
                 # migration's rule for such rows applies: the request is the limit.
                 memory_request_bytes=row.memory_request_bytes or row.memory_limit_bytes,
                 memory_limit_bytes=row.memory_limit_bytes,
+                compute_owned=compute is not None or new_compute,
             )
             if remote is not None:
                 expected = manifest["metadata"]["labels"]
-                actual = remote["metadata"].get("labels", {})
-                if any(actual.get(key) != value for key, value in expected.items()):
+                mode_keys = ("bifrost.gobifrost.com/compute-mode", "bifrost.gobifrost.com/worker-incarnation")
+                if any(labels.get(key) != expected.get(key) for key in (*expected, *mode_keys)):
                     raise RuntimeError("Kubernetes build Job labels do not match its durable owner")
             launch = row.kubernetes_launch_started_at
             if launch is None:
@@ -243,10 +252,22 @@ class KubernetesBuildController:
             pending_expired = row.runner_started_at is None and (
                 _now() - launch
             ).total_seconds() >= self.settings.kubernetes_job_pending_timeout_seconds
+            if new_compute and remote is not None:
+                # Recover a suspended compute Job whose create outlived its DB
+                # transaction. Bind first, then let the next pass sync the UID.
+                db.add(reserve_compute_worker(row, metadata.required_compute_capabilities))
+                if row.kubernetes_job_uid is None:
+                    row.kubernetes_job_uid = remote["metadata"]["uid"]
+                await db.commit()
+                return
             if remote is None and row.kubernetes_job_uid is None:
                 if pending_expired or row.status == "cancel_requested":
                     loss = (token, "capacity_unavailable", "A build pod could not start before the capacity deadline.")
                 else:
+                    if new_compute:
+                        # Older releases could claim before creating the Job.
+                        # Keep the same attempt, with the current isolated identity.
+                        db.add(reserve_compute_worker(row, metadata.required_compute_capabilities))
                     # If create succeeds but its reply/DB commit is lost, the
                     # next pass reads/adopts this deterministic suspended Job.
                     remote = await self.client.create_job(manifest)

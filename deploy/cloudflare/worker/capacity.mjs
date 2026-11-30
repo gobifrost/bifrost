@@ -579,10 +579,11 @@ export class WorkerLedger {
         const registry = () => this.env.SCOPE_REGISTRY.getByName(this.settings.scope);
         // `undefined` releases unconditionally; a confirmed deletion is terminal.
         const release = async (generation) => {
-            await registry().fetch("https://do/release", {
+            const response = await registry().fetch("https://do/release", {
                 method: "POST",
                 body: JSON.stringify({ worker_id: workerId, generation }),
             });
+            if (!response.ok) throw new Error("capacity release was not confirmed");
         };
 
         try {
@@ -625,15 +626,16 @@ export class WorkerLedger {
                         }
                     }
                     if (request.method === "DELETE") {
+                        const body = await request.json();
                         let result;
                         try {
-                            result = await engine.remove(workerId, await request.json());
+                            result = await engine.remove(workerId, body);
                         } catch (error) {
                             // A retried delete whose first attempt released
                             // nothing: the deletion is already durable, so finish
                             // the cleanup instead of reporting a terminal record.
                             const record = await engine.get(workerId);
-                            if (record?.state !== STATE.DELETED) throw error;
+                            if (record?.state !== STATE.DELETED || record.resource_uid !== body.resource_uid) throw error;
                             result = record;
                         }
                         // Release only after the deletion is durable: freeing the

@@ -745,7 +745,7 @@ function fakeLedger({ live = [], ceiling = 2, failReleaseOnce = false } = {}) {
                     if (path.endsWith("/release")) {
                         if (releaseFailuresLeft > 0) {
                             releaseFailuresLeft -= 1;
-                            throw new Error("registry unavailable");
+                            return new Response(null, { status: 503 });
                         }
                         releases.push(body);
                         const index = slots.indexOf(body.worker_id);

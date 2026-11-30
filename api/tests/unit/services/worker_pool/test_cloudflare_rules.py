@@ -1,4 +1,4 @@
-"""Cloudflare capacity-start rules mutate only the durable connection metadata."""
+"""Placement changes are independent of Cloudflare connection credentials."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from src.services.worker_pool.cloudflare_setup import (
     update_cloudflare_rules,
 )
 from src.services.worker_pool.connection import (
-    CapacityConnectionError,
     activate_cloudflare_connection,
     load_cloudflare_connection,
     stage_cloudflare_api_key,
@@ -80,9 +79,11 @@ async def test_rules_patch_retains_omitted_fields_and_default_status_has_no_kube
     )
 
 
-async def test_unconfigured_connection_rejects_rules_update(db_session: AsyncSession) -> None:
-    with pytest.raises(CapacityConnectionError, match="Connect Cloudflare"):
-        await update_cloudflare_rules(db_session, CloudflareCapacityRules(workflows=False))
+async def test_kubernetes_pin_is_saved_without_a_cloudflare_connection(db_session: AsyncSession) -> None:
+    await update_cloudflare_rules(db_session, CloudflareCapacityRules(workflow_placement="require_kubernetes"))
+    result = await describe_cloudflare_capacity(db_session)
+    assert not result.configured
+    assert result.rules.workflow_placement == "require_kubernetes"
 
 
 def test_rules_route_requires_global_platform_readwrite_permission() -> None:

@@ -616,7 +616,7 @@ def test_compute_manifest_uses_scoped_launcher_without_inherited_credentials(mon
     settings = SimpleNamespace(**vars(KubernetesSettings()), secret_key="fixture-root-key")
     monkeypatch.setenv("BIFROST_API_URL", "http://api:8000")
     manifest = build_job_manifest(claim, settings, SPEC,
-                                  memory_request_bytes=512 * 2**20, memory_limit_bytes=LIMIT)
+                                  memory_request_bytes=512 * 2**20, memory_limit_bytes=LIMIT, compute_owned=True)
     pod = manifest["spec"]["template"]["spec"]
     container = pod["containers"][0]
     assert container["command"] == ["python", "-m", "src.worker.main"]

@@ -442,7 +442,10 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Inline-code permission clarification only changes an existing field description.
     # CLI shapes and MIN_CLI_VERSION remain unchanged.
     # Browser frame sign-in adds compatible shared DTOs.
-    "7170aad98b28ea9bd9a8ef5098d2c2659fc2884367cd1b61ae1555231e148e81"
+    # Cloudflare OAuth setup and placement add optional inputs and redacted status.
+    # Existing CLI requests and MIN_CLI_VERSION remain compatible.
+    # Kubernetes is an additive job-placement option.
+    "96686c77ddc32939c3e66fad505ff7c34f210d365e70e7dad9189f753e7a04d3"
 )
 
 

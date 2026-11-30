@@ -8,16 +8,13 @@ module intentionally contains no HTTP, database, ORM, or provider imports.
 
 from __future__ import annotations
 
-import importlib
 import json
-import sys
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from functools import lru_cache
 from typing import Any, cast
 
 from pydantic import TypeAdapter, ValidationError
@@ -110,45 +107,12 @@ _NATIVE_TOOLS_BY_ID = {
 }
 
 
-# Constant wire IDs, never caller-supplied import paths. Keep provider SDKs out
-# of API codec imports; physical templates explicitly preload them before ready.
-_PROFILE_TRANSFORMER_PATHS = {
-    "inline-defs": ("pydantic_ai._json_schema", "InlineDefsJsonSchemaTransformer"),
-    "google": ("pydantic_ai.profiles.google", "GoogleJsonSchemaTransformer"),
-    "google-openapi": ("pydantic_ai.profiles.google", "GoogleOpenAPISchemaTransformer"),
-    "openai": ("pydantic_ai.profiles.openai", "OpenAIJsonSchemaTransformer"),
-    "openai-gpt-oss-inline-defs": (
-        "pydantic_ai.profiles.openai", "_GptOssInlineDefsJsonSchemaTransformer"
-    ),
-    "openai-gpt-oss": ("pydantic_ai.profiles.openai", "_GptOssJsonSchemaTransformer"),
-    "openai-guarded": ("pydantic_ai.profiles.openai", "_OpenAIGuardedJsonSchemaTransformer"),
-    "openai-internal": ("pydantic_ai.profiles.openai", "_OpenAIJsonSchemaTransformer"),
-    "anthropic": ("pydantic_ai.providers.anthropic", "AnthropicJsonSchemaTransformer"),
-}
-
-
-def _profile_transformer_id(transformer: object) -> str | None:
-    # Identity against loaded SDK classes prevents a class spoofing trusted
-    # __module__/__qualname__ strings. Reverse order retains prior alias precedence.
-    for identifier, (module_name, attribute) in reversed(
-        _PROFILE_TRANSFORMER_PATHS.items()
-    ):
-        module = sys.modules.get(module_name)
-        if module is not None and getattr(module, attribute, None) is transformer:
-            return identifier
-    return None
-
-
-@lru_cache(maxsize=len(_PROFILE_TRANSFORMER_PATHS))
-def _profile_transformer(identifier: str) -> type[object]:
-    module_name, attribute = _PROFILE_TRANSFORMER_PATHS[identifier]
-    return cast(type[object], getattr(importlib.import_module(module_name), attribute))
-
-
-def preload_model_profile_transformers() -> None:
-    """Warm every supported transformer before a physical template is measured."""
-    for identifier in _PROFILE_TRANSFORMER_PATHS:
-        _profile_transformer(identifier)
+# Accepted when receiving profiles from API replicas on the previous build.
+# No identifier is resolved to a callable in the worker.
+_LEGACY_PROFILE_TRANSFORMERS = frozenset({
+    "inline-defs", "google", "google-openapi", "openai", "openai-gpt-oss-inline-defs",
+    "openai-gpt-oss", "openai-guarded", "openai-internal", "anthropic",
+})
 
 
 class ModelWireError(ValueError):
@@ -175,23 +139,15 @@ class ModelWireRequest:
 
 
 def serialize_model_profile(profile: ModelProfile) -> bytes:
-    """Encode a full, trusted PydanticAI profile for a physical worker bootstrap.
+    """Encode the resolved, portable capabilities for the worker's agent graph.
 
-    ``Model.profile`` is already a fully-resolved provider-neutral mapping. The
-    profile callable form is intentionally unsupported: callbacks can carry
-    process-local code and are neither portable nor safe to deserialize.
+    The graph uses the profile to choose an output mode. The API's actual
+    model prepares provider-specific schemas when it executes the request.
     """
 
     resolved = dict(profile)
     if not _PROFILE_FIELDS.issubset(resolved):
         raise ModelWireError("model profile must be fully resolved before bootstrap")
-    transformer = resolved["json_schema_transformer"]
-    if transformer is None:
-        transformer_id: str | None = None
-    elif transformer_id := _profile_transformer_id(transformer):
-        pass
-    else:
-        raise ModelWireError("model profile uses an unsupported schema transformer")
     native_tools = resolved["supported_native_tools"]
     if not isinstance(native_tools, frozenset):
         raise ModelWireError("model profile has invalid native tool definitions")
@@ -217,7 +173,7 @@ def serialize_model_profile(profile: ModelProfile) -> bytes:
     }
     wire_profile.update(
         {
-            "json_schema_transformer": transformer_id,
+            "json_schema_transformer": None,
             "supported_native_tools": native_tool_ids,
             "supported_document_media_types": sorted(
                 resolved["supported_document_media_types"]
@@ -276,7 +232,9 @@ def deserialize_model_profile(payload: bytes) -> ModelProfile:
                 f"model profile field {field} must be a non-negative integer"
             )
     transformer_id = profile["json_schema_transformer"]
-    if transformer_id is not None and transformer_id not in _PROFILE_TRANSFORMER_PATHS:
+    if transformer_id is not None and (
+        not isinstance(transformer_id, str) or transformer_id not in _LEGACY_PROFILE_TRANSFORMERS
+    ):
         raise ModelWireError("model profile has an unsupported schema transformer")
     native_tool_ids = profile["supported_native_tools"]
     if not isinstance(native_tool_ids, list) or not all(
@@ -307,9 +265,7 @@ def deserialize_model_profile(payload: bytes) -> ModelProfile:
     ):
         raise ModelWireError("model profile has invalid thinking tags")
     decoded = dict(profile)
-    decoded["json_schema_transformer"] = (
-        _profile_transformer(transformer_id) if transformer_id is not None else None
-    )
+    decoded["json_schema_transformer"] = None
     decoded["supported_native_tools"] = frozenset(
         _NATIVE_TOOLS_BY_ID[identifier] for identifier in native_tool_ids
     )

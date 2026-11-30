@@ -176,6 +176,9 @@ async def db(async_session_factory: async_sessionmaker[AsyncSession], monkeypatc
     )
     live_updates = AsyncMock()
     monkeypatch.setattr("src.core.pubsub.publish_execution_update", live_updates)
+    from src.core.cache.redis_client import get_redis
+    async with get_redis() as redis:
+        await redis.delete(controller.CONTROLLERS_KEY)
     await _delete_policy(async_session_factory)
     await _store_policy(async_session_factory, POLICY)
     yield SimpleNamespace(
@@ -185,6 +188,8 @@ async def db(async_session_factory: async_sessionmaker[AsyncSession], monkeypatc
         queue_refresh=queue_refresh,
         live_updates=live_updates,
     )
+    async with get_redis() as redis:
+        await redis.delete(controller.CONTROLLERS_KEY)
     await _delete_policy(async_session_factory)
 
 

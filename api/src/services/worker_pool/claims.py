@@ -5,17 +5,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, bindparam, case, exists, func, insert, literal, select, text, tuple_, update
+from sqlalchemy import BigInteger, DateTime, Uuid, bindparam, case, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.orm import aliased
 
 from src.core.database import get_db_context, get_liveness_db_context
-from src.models.orm.execution_workers import MANAGED_WORKER_FORMS, ExecutionWorker, ExecutionWorkerClaim
+from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerClaim
 from src.models.orm.work_dispatches import WorkDispatch
-from src.services.kubernetes_execution import load_kubernetes_policy
-from src.services.worker_pool.placement import allows_execution_claim
+from src.services.kubernetes_execution import load_kubernetes_policy, provider_warm_workers
+from src.services.worker_pool.placement import allows_execution_claim, has_legacy_capacity_configuration
 from src.worker.remote.fencing import fence_remote_owner
 from src.worker.remote.protocol import EXECUTION_HANDLERS
 
@@ -160,8 +161,8 @@ async def mark_executor_ready(
 ) -> bool:
     """Open claims with the measured budget, also after fenced owner adoption."""
     now = _now()
-    async with get_db_context() as db:
     eligible_states = ("starting", "ready", "draining") if allow_adopted else ("starting",)
+    async with get_db_context() as db:
         if not await fence_remote_owner(db, for_update=True):
             return False
         ready = await db.scalar(
@@ -197,30 +198,16 @@ async def report_worker_handlers(
         ) is not None
 
 
-async def claim_next(
-    incarnation_id: UUID,
-    handlers: tuple[tuple[str, int], ...] = SUPPORTED_HANDLERS,
-    *,
-    fits_bytes: int,
-    budget_bytes: int,
-    reserve_claim: Callable[[PoolClaim], None] | None = None,
-    release_reservation: Callable[[PoolClaim], None] | None = None,
-) -> PoolClaim | None:
-    """Assign the oldest unassigned dispatch this worker can take now.
+@lru_cache(maxsize=32)
+def _claim_statement(pairs: tuple[tuple[str, int], ...], environment_scope: bool):
+    """Build the claim shape once per supported handler set.
 
-    ``handlers`` narrows the claim to the (handler, version) pairs with free
-    capacity on this worker; it is always a subset of what the build supports.
-    Only work whose memory request fits ``fits_bytes`` (the free budget) is
-    taken, except that a worker launched for one dispatch takes it first
-    whatever it measured: it exists for that work, and the real-memory gate
-    and the dangerous-memory stop still apply. When older work
-    that fits ``budget_bytes`` (but not the free budget) has waited past
-    HEAD_OF_LINE_WAIT, nothing newer is taken until it fits. When supplied,
-    ``reserve_claim`` runs after the assignment is fenced but before the
-    transaction commits; ``release_reservation`` undoes that local hold if
-    the transaction fails.
+    Worker identity, budgets and time are fresh bind values. Placement remains
+    part of the transaction and reads the current installation rules in SQL.
     """
-    pairs = [pair for pair in handlers if pair in SUPPORTED_HANDLERS]
+    incarnation_id = bindparam("claim_worker", type_=Uuid())
+    fits_bytes = bindparam("claim_fits_bytes", type_=BigInteger())
+    budget_bytes = bindparam("claim_budget_bytes", type_=BigInteger())
     worker_lane = (
         select(ExecutionWorker.execution_lane)
         .where(ExecutionWorker.id == incarnation_id)
@@ -234,6 +221,7 @@ async def claim_next(
             tuple_(dispatch.handler, dispatch.handler_version).in_(pairs),
             allows_execution_claim(
                 incarnation_id, dispatch.handler, dispatch.memory_request_bytes,
+                environment_scope=environment_scope,
                 execution_lane=dispatch.execution_lane, dispatch_id=dispatch.id,
             ),
         )
@@ -302,15 +290,45 @@ async def claim_next(
         )
         .cte("assigned_dispatch")
     )
-    claim_id = uuid4()
     recorded = (
         insert(ExecutionWorkerClaim)
         .from_select(
             ["id", "worker_id", "family", "subject_id"],
-            select(literal(claim_id), literal(incarnation_id), assigned.c.dispatch_family, assigned.c.subject),
+            select(
+                bindparam("claim_id", type_=Uuid()), incarnation_id,
+                assigned.c.dispatch_family, assigned.c.subject,
+            ),
         )
         .cte("recorded_claim")
     )
+    return select(assigned).add_cte(recorded)
+
+
+async def claim_next(
+    incarnation_id: UUID,
+    handlers: tuple[tuple[str, int], ...] = SUPPORTED_HANDLERS,
+    *,
+    fits_bytes: int,
+    budget_bytes: int,
+    reserve_claim: Callable[[PoolClaim], None] | None = None,
+    release_reservation: Callable[[PoolClaim], None] | None = None,
+) -> PoolClaim | None:
+    """Assign the oldest unassigned dispatch this worker can take now.
+
+    ``handlers`` narrows the claim to the (handler, version) pairs with free
+    capacity on this worker; it is always a subset of what the build supports.
+    Only work whose memory request fits ``fits_bytes`` (the free budget) is
+    taken, except that a worker launched for one dispatch takes it first
+    whatever it measured: it exists for that work, and the real-memory gate
+    and the dangerous-memory stop still apply. When older work
+    that fits ``budget_bytes`` (but not the free budget) has waited past
+    HEAD_OF_LINE_WAIT, nothing newer is taken until it fits. When supplied,
+    ``reserve_claim`` runs after the assignment is fenced but before the
+    transaction commits; ``release_reservation`` undoes that local hold if
+    the transaction fails.
+    """
+    pairs = tuple(pair for pair in handlers if pair in SUPPORTED_HANDLERS)
+    claim_id = uuid4()
     claim: PoolClaim | None = None
     reserved = False
     try:
@@ -319,8 +337,14 @@ async def claim_next(
                 return None
             row = (
                 await db.execute(
-                    select(assigned).add_cte(recorded),
-                    {"starved_before": _now() - HEAD_OF_LINE_WAIT},
+                    _claim_statement(pairs, has_legacy_capacity_configuration()),
+                    {
+                        "claim_id": claim_id,
+                        "claim_worker": incarnation_id,
+                        "claim_fits_bytes": fits_bytes,
+                        "claim_budget_bytes": budget_bytes,
+                        "starved_before": _now() - HEAD_OF_LINE_WAIT,
+                    },
                 )
             ).one_or_none()
             if row is None:
@@ -428,6 +452,11 @@ async def begin_idle_drain(incarnation_id: UUID) -> bool:
     collectively drop below Warm workers, read from Settings -> Kubernetes
     under the lock (lowering it lets running idle workers drain).
     """
+    from src.config import get_settings
+    from src.services.kubernetes_control import kubernetes_capacity_available
+
+    # Resolve cluster access outside the capacity reservation lock.
+    kubernetes_available = await kubernetes_capacity_available(get_settings())
     async with get_db_context() as db:
         await db.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
@@ -441,7 +470,10 @@ async def begin_idle_drain(incarnation_id: UUID) -> bool:
         # A sized Job always drains once idle: only standard Jobs make up the
         # warm minimum.
         worker = await db.execute(
-            select(ExecutionWorker.resource_class, ExecutionWorker.execution_lane).where(
+            select(
+                ExecutionWorker.resource_class, ExecutionWorker.execution_lane,
+                ExecutionWorker.form, ExecutionWorker.capacity_scope,
+            ).where(
                 ExecutionWorker.id == incarnation_id
             )
         )
@@ -452,18 +484,21 @@ async def begin_idle_drain(incarnation_id: UUID) -> bool:
         keep_ready = (
             policy.reserved_fast_path_workers
             if worker_row.execution_lane == "fast_path"
-            else policy.warm_workers
+            else provider_warm_workers(policy, worker_row.form, kubernetes_available=kubernetes_available)
         )
-        ready_jobs = await db.scalar(
-            select(func.count(ExecutionWorker.id)).where(
-                ExecutionWorker.form.in_(MANAGED_WORKER_FORMS),
-                ExecutionWorker.resource_class == "standard",
-                ExecutionWorker.state == "ready",
-                ExecutionWorker.execution_lane == worker_row.execution_lane,
-            )
-        ) or 0
-        if not sized and ready_jobs <= keep_ready:
-            return False
+        if not sized and keep_ready:
+            ready_jobs = await db.scalar(
+                select(func.count(ExecutionWorker.id)).where(
+                    ExecutionWorker.form == worker_row.form,
+                    ExecutionWorker.capacity_scope.is_not_distinct_from(worker_row.capacity_scope),
+                    ExecutionWorker.isolated_platform_job_id.is_(None),
+                    ExecutionWorker.resource_class == "standard",
+                    ExecutionWorker.state == "ready",
+                    ExecutionWorker.execution_lane == worker_row.execution_lane,
+                )
+            ) or 0
+            if ready_jobs <= keep_ready:
+                return False
         drained = await db.scalar(
             update(ExecutionWorker)
             .where(ExecutionWorker.id == incarnation_id, ExecutionWorker.state == "ready")

@@ -44,10 +44,11 @@ describe("worker capacity service", () => {
 		mockPost.mockResolvedValue({
 			data: { authorization_url: "https://dash.cloudflare.com/oauth2/auth?state=fixture" },
 		});
-		await expect(authorizeCloudflareOAuth(3)).resolves.toContain("dash.cloudflare.com");
+		const credentials = { client_id: "fixture-id", client_secret: "fixture-secret" };
+		await expect(authorizeCloudflareOAuth(3, credentials)).resolves.toContain("dash.cloudflare.com");
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/admin/worker-capacity/cloudflare/oauth/authorize",
-			{ params: { query: { max_workers: 3 } } },
+			{ params: { query: { max_workers: 3 } }, body: credentials },
 		);
 	});
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 from collections.abc import Iterable
 from email.message import Message
+from threading import Event
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
@@ -256,3 +258,34 @@ def test_registry_failures_never_expose_tokens_or_signed_urls() -> None:
         )
     assert API_TOKEN not in str(caught.value)
     assert "signed-url-token" not in str(caught.value)
+
+
+async def test_cancelled_upload_joins_the_transfer_before_finishing():
+    entered, release = Event(), Event()
+
+    class BlockingRegistry(RegistryOpener):
+        def open(self, request: Request, timeout: int) -> Response:
+            if "/blobs/uploads/session?" in request.full_url:
+                entered.set()
+                assert release.wait(5)
+            return super().open(request, timeout)
+
+    registry = BlockingRegistry()
+    copier = CloudflareImageCopier(opener=registry)
+    transfer = asyncio.create_task(copier.copy_async(
+        source=registry.source, expected_version=VERSION, account_id=ACCOUNT_ID,
+        repository=REPOSITORY, api_token=API_TOKEN,
+    ))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        transfer.cancel()
+        assert await asyncio.to_thread(copier._stop.wait, 5)
+        assert not transfer.done()
+        transfer.cancel()
+        assert not transfer.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await transfer
+    assert not registry.uploads
+    assert not registry.manifests

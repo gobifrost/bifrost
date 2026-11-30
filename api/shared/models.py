@@ -364,11 +364,11 @@ class WorkerCapacityResource(BaseModel):
     out_of_memory: bool = Field(default=False, strict=True)
 
 
-CloudflarePlacement = Literal["automatic", "prefer_cloudflare", "require_cloudflare"]
+CloudflarePlacement = Literal["automatic", "require_kubernetes", "require_cloudflare", "prefer_cloudflare"]
 
 
 class CloudflareCapacityRules(BaseModel):
-    """Start rules and Normal execution placement policies."""
+    """Normal work placement. Older start-rule fields remain readable."""
 
     model_config = ConfigDict(extra="forbid")
     workflows: bool = True
@@ -398,6 +398,15 @@ class CloudflareCapacityConnectRequest(BaseModel):
     max_workers: int | None = Field(default=None, ge=1, le=50)
 
 
+class CloudflareOAuthClientRequest(BaseModel):
+    """Write-only OAuth client credentials supplied by a platform administrator."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    client_id: str = Field(min_length=1, max_length=256, pattern=r"^[!-~]+$")
+    client_secret: SecretStr = Field(min_length=1, max_length=4096)
+
+
 class CloudflareOAuthAuthorization(BaseModel):
     authorization_url: str
 
@@ -408,6 +417,8 @@ class CloudflareCapacityStatus(BaseModel):
     configured: bool = False
     active: bool = False
     oauth_available: bool = False
+    oauth_client_configured: bool = False
+    oauth_redirect_uri: str | None = None
     status: Literal["unconfigured", "provisioning", "account_selection_required", "ready", "failed"] = "unconfigured"
     account_id: str | None = None
     accounts: list[CloudflareCapacityAccount] = Field(default_factory=list)
