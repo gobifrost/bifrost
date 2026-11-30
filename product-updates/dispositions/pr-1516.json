@@ -11,5 +11,5 @@
       "https://github.com/gobifrost/bifrost/actions/runs/46454496102"
     ]
   },
-  "reason": "Internal nginx image maintenance and a merge-queue CI compatibility repair. Bifrost's bundled nginx does not enable TLS early data, the prerequisite for CVE-2026-132779. No customer action is required."
+  "reason": "Internal nginx image maintenance. Bifrost's bundled nginx does not enable TLS early data, the prerequisite for CVE-2026-132779. No customer action is required."
 }
