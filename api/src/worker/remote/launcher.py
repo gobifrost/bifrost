@@ -21,8 +21,13 @@ from typing import Any, Callable, NamedTuple
 from uuid import UUID, uuid4
 
 from shared.version import get_version
+from src.services.execution.cpu_capacity import effective_cpu_capacity
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
-from src.services.execution.memory_monitor import effective_memory_sample, memory_pressure_ratio
+from src.services.execution.memory_monitor import (
+    effective_memory_pressure_sample,
+    effective_memory_sample,
+    memory_pressure_ratio,
+)
 from src.services.execution.requirements_setup_result import RequirementsInstallResult
 from src.services.execution.template_process import TemplateProcess
 from src.worker.remote.app_compile import (
@@ -479,7 +484,7 @@ class Launcher:
             await self._hello(requirements)
 
     async def _hello(self, requirements: dict[str, Any]) -> None:
-        current, limit = effective_memory_sample()
+        current, limit, pressure = effective_memory_pressure_sample()
         self._hello_sequence += 1
         hello = Hello(
             launcher_id=self.identity.launcher_id,
@@ -499,7 +504,7 @@ class Launcher:
             "hello": sign_hello(self.secret, hello).to_dict(),
             "sample": {
                 "current": current, "limit": limit,
-                "pressure_ratio": memory_pressure_ratio(),
+                "pressure_ratio": pressure,
             },
             "requirements": requirements,
             "version": get_version(),
@@ -977,13 +982,13 @@ class Launcher:
 
     def check_fork_pressure(self) -> None:
         """Refuse a fork while the launcher's memory is under pressure."""
-        current, limit = effective_memory_sample()
+        current, limit, pressure = effective_memory_pressure_sample()
         if self.pressure_threshold is None:
             raise RuntimeError("Launcher resource policy has not been configured")
         if (
             current < 0
             or limit <= 0
-            or memory_pressure_ratio() >= self.pressure_threshold
+            or pressure >= self.pressure_threshold
         ):
             raise MemoryError("Launcher memory pressure rejects fork")
 
@@ -1389,7 +1394,7 @@ class Launcher:
                 if self._agent_compute_template_ready and not self.agent_compute_template.is_alive():
                     logger.warning("Agent compute template died; replacing it")
                     await asyncio.to_thread(self.agent_compute_template.start)
-            current, limit = effective_memory_sample()
+            current, limit, pressure = effective_memory_pressure_sample()
             samples = {}
             for child in list(self.children.values()):
                 assert child.sampler is not None
@@ -1418,7 +1423,7 @@ class Launcher:
                     stage.sampler.sample(time.monotonic())
             self.stop_largest_when_dangerous(
                 current, limit,
-                dangerous=memory_pressure_ratio() >= (self.dangerous_memory_ratio or 1),
+                dangerous=pressure >= (self.dangerous_memory_ratio or 1),
             )
             self.reap_exited_agent_children()
             if tick % 4 == 0:
@@ -1434,7 +1439,7 @@ class Launcher:
                         )
                 with contextlib.suppress(ConnectionError):
                     await self.send({"event": "sample", "current": current, "limit": limit,
-                                     "pressure_ratio": memory_pressure_ratio(), "runs": samples,
+                                     "pressure_ratio": pressure, "runs": samples,
                                      "compute_stages": self.file_operations.telemetry(),
                                      "agent_compute_stages": self.agent_compute_telemetry()})
             tick += 1
@@ -1549,6 +1554,7 @@ async def _run_launcher(
     control_url += "/api/worker-control"
     control_headers = load_control_headers(control_url)
     identity = load_launcher_identity()
+    logger.info("Worker CPU capacity", extra={"cpu_capacity_cores": effective_cpu_capacity()})
     secret = os.environ[
         "BIFROST_WORKER_CONTROL_SECRET"
         if identity.form == "external" or os.environ.get("BIFROST_WORKER_COMPUTE_ONLY") == "1"
@@ -1604,12 +1610,12 @@ async def _run_launcher(
                                 try:
                                     await asyncio.wait_for(asyncio.shield(setup), timeout=5)
                                 except TimeoutError:
-                                    current, limit = effective_memory_sample()
+                                    current, limit, pressure = effective_memory_pressure_sample()
                                     with contextlib.suppress(ConnectionError):
                                         await candidate.send({
                                             "event": "sample", "current": current,
                                             "limit": limit,
-                                            "pressure_ratio": memory_pressure_ratio(), "runs": {},
+                                            "pressure_ratio": pressure, "runs": {},
                                         })
                             await asyncio.gather(setup)
                         except Exception:

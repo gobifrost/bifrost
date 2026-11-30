@@ -1,12 +1,12 @@
 """Shared cgroup accounting and its current admission consumers."""
 
-from pathlib import Path
 from unittest.mock import mock_open, patch
 
 import pytest
 
 from src.services.execution import memory_monitor
 from src.services.execution.memory_monitor import (
+    effective_memory_pressure_sample,
     effective_memory_sample,
     get_cgroup_memory,
     memory_pressure_ratio,
@@ -17,7 +17,7 @@ from src.services.memory_requests import measure_budget, under_pressure
 @pytest.fixture
 def cgroup(tmp_path, monkeypatch):
     """Read actual counter files without depending on the test container's cgroup."""
-    monkeypatch.setattr(memory_monitor, "Path", lambda path: tmp_path / Path(path).name)
+    monkeypatch.setattr(memory_monitor, "current_cgroup", lambda: tmp_path)
     (tmp_path / "memory.current").write_text("950000000\n")
     (tmp_path / "memory.stat").write_text(
         "anon 400000000\nfile 500000000\nkernel 50000000\n"
@@ -103,3 +103,15 @@ def test_unbounded_pressure_uses_host_used_memory_not_container_working_set(monk
     meminfo = "MemTotal: 100 kB\nMemAvailable: 25 kB\n"
     with patch("builtins.open", mock_open(read_data=meminfo)):
         assert memory_pressure_ratio() == .75
+
+
+def test_pressure_snapshot_reads_cgroup_once():
+    with patch.object(memory_monitor, "get_cgroup_memory", return_value=(85, 100)) as read:
+        assert effective_memory_pressure_sample() == (85, 100, .85)
+    read.assert_called_once_with()
+
+
+def test_unbounded_pressure_snapshot_uses_host_headroom(monkeypatch):
+    monkeypatch.setattr(memory_monitor, "get_cgroup_memory", lambda: (50_000, -1))
+    with patch("builtins.open", mock_open(read_data="MemTotal: 100 kB\nMemAvailable: 25 kB\n")):
+        assert effective_memory_pressure_sample() == (50_000, 102_400, .75)
