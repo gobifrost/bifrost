@@ -22,7 +22,7 @@ Judge the need and the proposed implementation separately. Run the applicable st
 | 2. Fit | The proposal belongs in the chosen layer and builds on the existing path where possible. | [Fit](references/fit.md) |
 | 3. Design | Standards, tenancy and compatibility are accounted for. | [Design](references/design.md) |
 | 4. UI | For a proposal, the reference and shared components are identified. For a change, the rendered behavior is verified against them. | [UI](references/ui.md) |
-| 5. Verify | Focused checks cover the changed behavior, its consumers and affected contracts. | [Bifrost testing](../bifrost-testing/SKILL.md) |
+| 5. Verify | Focused checks cover the changed surface, affected consumers, and contracts. Use local preflight to check portable CI on the committed candidate. | [Bifrost testing](../bifrost-testing/SKILL.md) |
 | 6. Deliver | The authorized issue, PR or merge operation is complete. | [Delivery](references/delivery.md) |
 
 After Need passes, a defect fix that restores intended behavior and preserves contracts can cover steps 1–3 in one line each. Cite the evidence, name the path repaired, and identify the consumers checked. Judge the actual change and affected contracts regardless of the title or label.

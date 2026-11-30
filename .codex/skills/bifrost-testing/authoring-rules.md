@@ -106,9 +106,14 @@ Before adding an expensive case:
    on the host; `./test.sh stack status` prints the project name.
 4. In the PR description, name the retained full-path test and the lower-level
    tests covering edge cases. Explain any extra full job whose value is not
-   evident from the assertion. Do not add a fixed test-to-source map or a
+   evident from the assertion. Do not add a handwritten shard map or a
    blanket duration gate: timing and ownership change, but the unique boundary
    and measured cost can be reviewed.
+
+Refresh the generated E2E shard weights from all three successful GitHub
+`e2e-timing-shard-*` artifacts when the slowest shard consistently falls behind.
+Download each artifact, then run `python3 scripts/e2e_shard.py --record <three JUnit files>`.
+Local and GitHub use the same committed snapshot. Unmeasured files use a source-size estimate.
 
 Batch related focused tests in one `./test.sh` invocation. Each stateful
 invocation boots and tears down a private stack; that setup/cleanup is command

@@ -642,7 +642,7 @@ class TestRouteReuse:
         )
 
     def test_integration_route_selection_is_exact(self):
-        """The seven integrations routes are mounted as their real objects."""
+        """The default and named-instance integration routes are mounted as their real objects."""
         assert (
             SDK_ROUTE_PATHS
             == CONFIG_ROUTE_PATHS
@@ -653,7 +653,7 @@ class TestRouteReuse:
             | AI_ROUTE_PATHS
             | frozenset(SDK_CONTEXT_ROUTE_METHODS)
         )
-        assert len(INTEGRATION_ROUTE_PATHS) == 7
+        assert len(INTEGRATION_ROUTE_PATHS) == 13
         assert all(
             path.startswith("/api/sdk/integrations/")
             for path in INTEGRATION_ROUTE_PATHS
@@ -1803,8 +1803,15 @@ class TestEngineLocalArtifactsFallback:
     """A failed artifact socket request never replays over the network API."""
 
     @pytest.mark.asyncio
-    async def test_artifact_local_failure_does_not_fall_back_to_network(self):
+    async def test_artifact_local_failure_does_not_fall_back_to_network(self, monkeypatch):
         from bifrost.artifacts import artifacts
+
+        monkeypatch.setattr("bifrost.client.SDK_RETRY_BACKOFF_SECONDS", ())
+
+        def forbid_network(_client):
+            pytest.fail("Artifact request fell back to the network transport")
+
+        monkeypatch.setattr(BifrostClient, "_get_async_client", forbid_network)
 
         missing_socket = os.path.join(
             "/tmp", f"bifrost-missing-{uuid4().hex}.sock"

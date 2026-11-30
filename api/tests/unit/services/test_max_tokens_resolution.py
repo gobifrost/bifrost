@@ -6,12 +6,14 @@ guard > provider default (None). There are no generic per-kind fallbacks.
 """
 
 import importlib.util
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
 import pytest
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.tools import ToolDefinition
 
 from src.services.agent_runtime.model_factory import (
     agent_model_settings,
@@ -171,6 +173,116 @@ def test_deepseek_direct_forces_chat_adapter_with_plain_max_tokens_profile() -> 
     model = create_agent_model(config)
     assert isinstance(model, OpenAIChatModel)
     assert model.profile.get("openai_chat_supports_max_completion_tokens") is False
+    assert model.profile.get("openai_supports_strict_tool_definition") is False
+
+
+def _tool(name: str, schema: dict) -> ToolDefinition:
+    return ToolDefinition(name=name, description=name, parameters_json_schema=schema)
+
+
+# One schema Pydantic AI infers as strict-compatible, one it does not (an
+# optional property), so an OpenAI request would carry a strict/non-strict mix.
+_MIXED_TOOLS = [
+    _tool(
+        "lookup",
+        {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    ),
+    _tool(
+        "search",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 5},
+            },
+            "required": ["query"],
+        },
+    ),
+]
+
+
+async def _wire_tools(config: LLMConfig) -> list[dict]:
+    import json
+    from unittest.mock import patch
+
+    seen_bodies: list[dict] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx2.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 1_700_000_000,
+                "model": config.model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "OK"},
+                    }
+                ],
+            },
+        )
+
+    http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    try:
+        with patch(
+            "src.services.agent_runtime.model_factory.get_ai_retry_http_client",
+            return_value=http_client,
+        ):
+            model = create_agent_model(config)
+            params = model.customize_request_parameters(
+                ModelRequestParameters(function_tools=list(_MIXED_TOOLS))
+            )
+            await model.request(
+                [ModelRequest(parts=[UserPromptPart(content="hello")])],
+                None,
+                params,
+            )
+    finally:
+        await http_client.aclose()
+    assert len(seen_bodies) == 1
+    return seen_bodies[0]["tools"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "endpoint"),
+    [
+        # Microsoft Foundry deployments that reject a strict/non-strict mix.
+        (
+            "DeepSeek-V4.1-Flash-1017",
+            "https://example.cognitiveservices.azure.com/openai/v1",
+        ),
+        ("DeepSeek-V4-Pro", "https://example.cognitiveservices.azure.com/openai/v1"),
+        ("deepseek-chat", "https://api.deepseek.com/v1"),
+    ],
+)
+async def test_deepseek_direct_sends_no_strict_tool_flags(
+    model: str, endpoint: str
+) -> None:
+    tools = await _wire_tools(_config(model=model, endpoint=endpoint))
+    assert [tool["function"]["name"] for tool in tools] == ["lookup", "search"]
+    assert all("strict" not in tool["function"] for tool in tools)
+
+
+@pytest.mark.asyncio
+async def test_openai_chat_models_keep_inferred_strict_tool_flags() -> None:
+    config = replace(
+        _config(model="gpt-5", endpoint="https://api.openai.com/v1"),
+        openai_transport="chat_completions",
+    )
+    tools = await _wire_tools(config)
+    strict = {tool["function"]["name"]: tool["function"].get("strict") for tool in tools}
+    assert strict["lookup"] is True
+    assert strict["search"] is not True
 
 
 @pytest.mark.asyncio

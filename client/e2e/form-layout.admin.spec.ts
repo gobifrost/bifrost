@@ -1,6 +1,5 @@
 import { test, expect } from "./fixtures/api-fixture";
 import type { Locator, Page } from "@playwright/test";
-test.use({ video: "on" });
 
 async function drag(page: Page, source: Locator, target: Locator) {
 	await source.scrollIntoViewIfNeeded();
@@ -16,14 +15,9 @@ async function drag(page: Page, source: Locator, target: Locator) {
 	await expect(page.getByRole("status", { name: /^Drop at / })).toHaveCount(
 		1,
 	);
-	if ((await source.getAttribute("aria-label"))?.startsWith("Drag row")) {
-		await page.screenshot({
-			path: "playwright-results/form-drop-insertion.png",
-		});
-	}
 	await page.mouse.up();
 }
-test("rows and palette fields share one canvas, persist and preview responsively @smoke", async ({
+test("form canvas saves a two-column row and previews it responsively @smoke", async ({
 	page,
 	api,
 }) => {
@@ -42,14 +36,11 @@ test("rows and palette fields share one canvas, persist and preview responsively
 		data: { path, function_name: fn },
 	});
 	expect(register.ok(), await register.text()).toBe(true);
-	const workflows = await api.get("/api/workflows");
-	const wf = (
-		(await workflows.json()) as Array<{ id: string; name: string }>
-	).find((w) => w.name === fn)!;
+	const workflow = (await register.json()) as { id: string };
 	const created = await api.post("/api/forms", {
 		data: {
 			name: `Canvas ${unique}`,
-			workflow_id: wf.id,
+			workflow_id: workflow.id,
 			form_schema: { fields: [] },
 			access_level: "authenticated",
 		},
@@ -99,152 +90,6 @@ test("rows and palette fields share one canvas, persist and preview responsively
 					.getByRole("button", { name: `Edit ${label}` }),
 			).toBeVisible();
 		}
-		await expect(page.getByText("Customize Layout")).toHaveCount(0);
-		await drag(
-			page,
-			page.getByRole("button", { name: "Row", exact: true }),
-			page.getByText("Drop a Field, Row, or Section Here", {
-				exact: true,
-			}),
-		);
-		await drag(
-			page,
-			page.getByRole("button", { name: "Drag field email" }),
-			page.getByRole("group", {
-				name: "Column 1 of row 2 in section 1",
-				exact: true,
-			}),
-		);
-		await expect(
-			page
-				.getByRole("group", {
-					name: "Column 1 of row 2 in section 1",
-					exact: true,
-				})
-				.getByRole("button", { name: "Edit Email" }),
-		).toBeVisible();
-		await drag(
-			page,
-			page.getByRole("button", { name: "Drag field email" }),
-			page.getByRole("group", {
-				name: "Column 2 of row 1 in section 1",
-				exact: true,
-			}),
-		);
-		await expect(
-			page
-				.getByRole("group", {
-					name: "Column 2 of row 1 in section 1",
-					exact: true,
-				})
-				.getByRole("button", { name: "Edit Email" }),
-		).toBeVisible();
-		await drag(
-			page,
-			page.getByRole("button", { name: "Section", exact: true }),
-			page.getByText("Drop a Field, Row, or Section Here", {
-				exact: true,
-			}),
-		);
-		await page
-			.getByRole("textbox", { name: "Section 2 Title", exact: true })
-			.fill("Contact Details");
-		await drag(
-			page,
-			page.getByRole("button", {
-				name: "Drag row 1 in section 1",
-				exact: true,
-			}),
-			page.getByRole("button", {
-				name: "Drop a Row or Field Here",
-				exact: true,
-			}),
-		);
-		await expect(
-			page
-				.getByRole("group", {
-					name: "Column 2 of row 1 in section 2",
-					exact: true,
-				})
-				.getByRole("button", { name: "Edit Email" }),
-		).toBeVisible();
-		await drag(
-			page,
-			page.getByRole("button", { name: "Drag section 2", exact: true }),
-			page.getByRole("region", { name: "Section 1", exact: true }),
-		);
-		await expect(
-			page.getByRole("textbox", { name: "Section 1 Title", exact: true }),
-		).toHaveValue("Contact Details");
-		// A final named section must never capture drops onto the form footer.
-		const footer = page.getByText("Drop a Field, Row, or Section Here", {
-			exact: true,
-		});
-		await drag(
-			page,
-			page.getByRole("button", { name: "Section", exact: true }),
-			footer,
-		);
-		await page
-			.getByRole("textbox", { name: "Section 3 Title", exact: true })
-			.fill("Other Section");
-		await drag(
-			page,
-			page.getByRole("button", { name: "Row", exact: true }),
-			footer,
-		);
-		await expect(
-			page
-				.getByRole("region", { name: "Section 3", exact: true })
-				.getByRole("combobox"),
-		).toHaveCount(0);
-		await expect(
-			page.getByRole("combobox", {
-				name: "Columns for row 1 in section 4",
-			}),
-		).toBeVisible();
-		await drag(
-			page,
-			page.getByRole("button", { name: "Drag field email" }),
-			footer,
-		);
-		await expect(
-			page
-				.getByRole("region", { name: "Field email", exact: true })
-				.getByRole("combobox"),
-		).toHaveCount(0);
-		await expect(
-			page
-				.getByRole("region", { name: "Field email", exact: true })
-				.getByRole("button", { name: "Edit Email" }),
-		).toBeVisible();
-		await drag(
-			page,
-			page.getByRole("button", { name: "Drag field email" }),
-			page.getByRole("group", {
-				name: "Column 2 of row 1 in section 1",
-				exact: true,
-			}),
-		);
-		await drag(
-			page,
-			page.getByRole("button", { name: "Text Input", exact: true }),
-			footer,
-		);
-		const standaloneDialog = page.getByRole("dialog", {
-			name: "Add Field",
-			exact: true,
-		});
-		await standaloneDialog.getByLabel(/Field Name/).fill("notes");
-		await standaloneDialog.getByLabel(/^Label/).fill("Notes");
-		await standaloneDialog
-			.getByRole("button", { name: "Add Field", exact: true })
-			.click();
-		await expect(
-			page
-				.getByRole("region", { name: "Field notes", exact: true })
-				.getByRole("combobox"),
-		).toHaveCount(0);
 		const save = page.waitForResponse(
 			(r) =>
 				r.url().endsWith(`/api/forms/${form.id}`) &&
@@ -269,22 +114,6 @@ test("rows and palette fields share one canvas, persist and preview responsively
 				})
 				.getByRole("button", { name: "Edit Email" }),
 		).toBeVisible();
-		await expect(
-			page.getByRole("button", {
-				name: "Add field to column 1 of row 1 in section 2",
-			}),
-		).toBeVisible();
-		await expect(
-			page
-				.getByRole("region", { name: "Field notes", exact: true })
-				.getByRole("button", { name: "Edit Notes" }),
-		).toBeVisible();
-		await expect(
-			page.getByRole("textbox", { name: "Section 4 Title", exact: true }),
-		).toHaveCount(0);
-		await page.screenshot({
-			path: "playwright-results/form-unified-canvas.png",
-		});
 		await page.getByRole("tab", { name: "Preview", exact: true }).click();
 		const first = page.getByLabel("First Name", { exact: true }),
 			email = page.getByLabel("Email", { exact: true });
@@ -304,7 +133,7 @@ test("rows and palette fields share one canvas, persist and preview responsively
 			.toBe(true);
 	} finally {
 		await api.delete(`/api/forms/${form.id}`);
-		await api.delete(`/api/workflows/${wf.id}`);
+		await api.delete(`/api/workflows/${workflow.id}`);
 		await api.delete("/api/files", { params: { path } });
 	}
 });

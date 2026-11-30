@@ -77,6 +77,8 @@ from src.models.contracts.executions import (  # noqa: E402
 from src.models.contracts.forms import FormCreate, FormUpdate  # noqa: E402
 from src.models.contracts.integrations import (  # noqa: E402
     IntegrationCreate,
+    IntegrationInstanceCreate,
+    IntegrationInstanceUpdate,
     IntegrationMappingCreate,
     IntegrationMappingUpdate,
     IntegrationUpdate,
@@ -130,6 +132,8 @@ _COMMAND_DTOS: list[type] = [
     PlatformJobPublic,
     IntegrationCreate,
     IntegrationUpdate,
+    IntegrationInstanceCreate,
+    IntegrationInstanceUpdate,
     IntegrationMappingCreate,
     IntegrationMappingUpdate,
     ConfigCreate,
@@ -204,6 +208,8 @@ CLI_ROUTES: tuple[str, ...] = ("/api/version",)
 # Integration choice labels are additive metadata; existing scalar options and CLI minimum are unchanged.
 # Optional PlatformJob executor attribution is additive; older CLIs ignore it.
 # Optional integration workflow shortcuts are additive; existing CLI callers remain compatible.
+# Instance selectors/auth metadata are additive; named operations use new routes,
+# while omitted selectors preserve Default behavior. CLI minimum is unchanged.
 EXPECTED_CONTRACT_FINGERPRINT = (
     # ApplicationCreate.app_model default flipped inline_v1 → standalone_v2
     # (2026-06-13). CONTRACT_VERSION bumped to 3: an old CLI would default a new
@@ -445,7 +451,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Cloudflare OAuth setup and placement add optional inputs and redacted status.
     # Existing CLI requests and MIN_CLI_VERSION remain compatible.
     # Kubernetes is an additive job-placement option.
-    "96686c77ddc32939c3e66fad505ff7c34f210d365e70e7dad9189f753e7a04d3"
+    # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
+    "7e7d21e9cd64db2d0e418137a0176dd84fbd9aa54d99440af90a2ddf0c10562d"
 )
 
 

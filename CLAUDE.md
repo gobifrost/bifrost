@@ -303,7 +303,7 @@ export async function getDataProviders() {
 
 -   **Tests**: All work requires tests. Backend logic → unit tests in `api/tests/unit/`. Endpoint/workflow/integration changes → e2e tests in `api/tests/e2e/`. React components → sibling `*.test.tsx` (vitest). User-facing features → happy-path spec in `client/e2e/` (Playwright).
     -   **Functional frontend modules require vitest coverage.** New or modified `.ts` files under `client/src/lib/**` and `client/src/services/**` that export functions (auth helpers, storage adapters, API wrappers, formatters, etc.) need a sibling `*.test.ts` covering the public API. Pure type/constant re-export files and files that only import and re-configure third-party SDKs are exempt. If the module has a cross-tab, cross-window, or storage-boundary concern (like `auth-token.ts`), the test MUST exercise that boundary — a regression that only reproduces with two tabs open is one a future refactor will silently re-introduce otherwise.
-    -   **Focused verification is the local requirement before opening or queueing a PR.** Run the tests that directly exercise the change surface: the tests added or changed; existing coverage of the changed behavior and its known consumers; the relevant contract tripwires (DTO/CLI/MCP surfaces, manifests, permissions, storage, scheduling) when those boundaries change; one targeted live-service or Playwright happy path when the changed boundary requires it; and the applicable lint/type checks. Report the exact targeted commands run and which broader suites were not run. Full suites and `./test.sh pre-pr` are optional local reproductions, not PR prerequisites — the merge queue is the authoritative complete-suite gate.
+    -   **Focused verification is required before opening or queueing a PR.** Run the tests for the changed behavior, affected consumers and contract tripwires, plus the applicable lint and type checks. Include a targeted live-service or browser test when the boundary requires it. Report the commands and outcomes.
     -   **A known failure must receive a durable disposition.** If a broader local or CI run finds a failure outside the scoped set, determine whether it is a regression, product race, leaked state, harness defect, overcomplicated test, or obsolete coverage. Fix the cause, simplify the test, or delete genuinely redundant coverage with a documented replacement. "Unrelated" or "flaky" alone is not a disposition.
     -   **Never rerun until green or mask instability.** Do not add retries, longer timeouts, `skip`, or `xfail`. Reproduce the exposing condition, fix the hypothesized cause, then use repetition only to validate the fix. See `.claude/skills/bifrost-testing/SKILL.md` for the full protocol.
     -   **Prefer simple, durable tests.** Keep one observable contract per test, minimal fixtures, deterministic state, explicit cleanup, and only one useful end-to-end happy path. Move edge cases down to unit/component tests; complexity is not evidence of rigor.
@@ -340,9 +340,9 @@ export async function getDataProviders() {
 ./test.sh client e2e --screenshots                 # Capture screenshots for every test (UX review)
 ./test.sh client e2e e2e/auth.unauth.spec.ts       # Passthrough to Playwright
 
-# Broad one-shot commands share one stack internally, then tear it down
-./test.sh pre-pr                                  # Optional local reproduction of the merge gate
-./test.sh pr-preflight                            # Repository and changed-test PR gate
+# Local CI reproductions
+./test.sh pr-preflight                            # Portable CI and security gate on the committed candidate
+./test.sh pre-pr                                  # Alias for pr-preflight
 ./test.sh ci                                      # Full backend + browser suites
 
 # Diagnostics/manual cleanup only (test commands never require these)
@@ -421,6 +421,6 @@ Before marking work complete, select verification from the actual change surface
 
 The selected tests must cover the changed behavior, known consumers, and contract tripwires. During iteration, do not run `./test.sh all`, the full Vitest suite, or the full Playwright suite by default; use targeted coverage to get fast, relevant feedback.
 
-Before opening or queueing a PR, the worktree must be clean and based on current `origin/main`, and the focused verification above must be green for the changed surface. The merge queue is the authoritative complete-suite gate: it runs the full backend E2E and browser-smoke suites on the exact synthetic `main + queued PRs` candidate, plus the boundaries a workstation cannot reproduce (registry publication, signing, attestation). `./test.sh pre-pr` remains available as an optional full local reproduction of that gate — useful when diagnosing a queue failure or ahead of an unusually risky change — but it is not a PR prerequisite and does not need rerunning after every commit, amend, rebase, or merge.
+Before opening or queueing a PR, commit the candidate in a clean worktree containing current `origin/main` and pass the focused checks. To catch portable CI and security failures before opening or marking ready a PR, run `./test.sh pr-preflight` on that candidate. Use [Bifrost testing](.claude/skills/bifrost-testing/SKILL.md) for scope and diagnostics. The GitHub merge queue is the authoritative complete-suite gate.
 
 In the final handoff, list the exact checks and tests run, state which broader suites were not run, and disclose any known failure. A known out-of-scope failure must be permanently fixed in the current change or split into a dedicated blocking repair change; it cannot be waived as flaky or left as an unowned follow-up.

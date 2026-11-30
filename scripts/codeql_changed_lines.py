@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Print added/edited line ranges since origin/main for local CodeQL PR checks."""
 
+import argparse
 import json
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
 
 
 def changed_lines(diff: str) -> dict[str, list[list[int]]]:
@@ -25,9 +27,9 @@ def changed_lines(diff: str) -> dict[str, list[list[int]]]:
     return ranges
 
 
-def main() -> None:
+def worktree_ranges(base: str) -> dict[str, list[list[int]]]:
     diff = subprocess.run(
-        ["git", "diff", "--no-ext-diff", "--unified=0", "origin/main", "--"],
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--unified=0", base, "--"],
         check=True, capture_output=True, text=True,
     ).stdout
     ranges = changed_lines(diff)
@@ -41,7 +43,48 @@ def main() -> None:
             count = len((root / path).read_bytes().splitlines())
             if count:
                 ranges[path] = [[1, count]]
-    print(json.dumps(ranges))
+    return ranges
+
+
+def findings(sarif: dict, ranges: dict | None, query: str):
+    for run in sarif["runs"]:
+        for result in run.get("results", []):
+            if query and result["ruleId"] != query:
+                continue
+            for location in result.get("locations", []):
+                physical = location.get("physicalLocation", {})
+                raw_path = physical.get("artifactLocation", {}).get("uri")
+                if raw_path is None:
+                    continue
+                path = unquote(raw_path).removeprefix("./")
+                region = physical.get("region", {})
+                start = region.get("startLine")
+                end = region.get("endLine", start)
+                if ranges is None or (start is not None and any(
+                    first <= end and start <= last for first, last in ranges.get(path, [])
+                )):
+                    yield result["ruleId"], path, start
+                    break
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--sarif", type=Path)
+    parser.add_argument("--query", default="")
+    parser.add_argument("--fail-on-alerts", action="store_true")
+    args = parser.parse_args()
+    ranges = worktree_ranges(args.base) if args.base else None
+    if args.sarif is None:
+        print(json.dumps(ranges))
+        return
+    matches = sorted(findings(json.loads(args.sarif.read_text()), ranges, args.query),
+                     key=lambda match: (match[1], match[2] or 0, match[0]))
+    for rule, path, line in matches:
+        print(f"{path}:{line or 1}: {rule}")
+    print(f"CodeQL findings in scope: {len(matches)}")
+    if matches and args.fail_on_alerts:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
