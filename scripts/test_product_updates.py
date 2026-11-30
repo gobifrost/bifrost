@@ -8,11 +8,10 @@ import tempfile
 import unittest
 from contextlib import chdir
 from pathlib import Path
-from unittest.mock import patch
 
 from scripts import product_updates
 from scripts.prepare_product_updates_image import prepare
-from scripts.product_updates_build_sources import collect, git
+from scripts.product_updates_build_sources import _queue_author_matches, git
 
 
 BASE = "a" * 40
@@ -155,48 +154,6 @@ class ProductUpdatesTests(unittest.TestCase):
             "review": {"status": "approved", "evidence": ["review"]},
         }
 
-    def test_collect_matches_graphql_bot_to_rest_bot(self) -> None:
-        repository = "gobifrost/bifrost"
-        event = {
-            "merge_group": {
-                "base_sha": BASE,
-                "head_sha": TARGET,
-                "base_ref": "refs/heads/main",
-                "pull_requests": [{"number": 1518, "user": {"login": "dependabot"}}],
-            }
-        }
-        pr = {
-            "number": 1518,
-            "base": {"ref": "main", "repo": {"full_name": repository}},
-            "user": {"login": "dependabot[bot]", "type": "Bot"},
-            "state": "open",
-            "title": "Update GitHub Actions",
-            "html_url": f"https://github.com/{repository}/pull/1518",
-        }
-        with (
-            patch("scripts.product_updates_build_sources.require_ancestor"),
-            patch("scripts.product_updates_build_sources.collect_inventory"),
-            patch("scripts.product_updates_build_sources.git") as git_show,
-            patch(
-                "scripts.product_updates_build_sources.subprocess.check_output"
-            ) as api,
-        ):
-            git_show.return_value = json.dumps(self.inventory_data())
-            api.return_value = json.dumps(pr)
-            queued = collect(event, repository, TARGET)["queued"]
-            self.assertEqual(queued[0]["author"], pr["user"])
-
-            for user in (
-                {"login": "other[bot]", "type": "Bot"},
-                {"login": "dependabot[bot]", "type": "User"},
-            ):
-                with (
-                    self.subTest(user=user),
-                    self.assertRaisesRegex(ValueError, "changed"),
-                ):
-                    api.return_value = json.dumps({**pr, "user": user})
-                    collect(event, repository, TARGET)
-
     def test_candidate_includes_approved_updates_and_retains_them_after_merge(
         self,
     ) -> None:
@@ -257,7 +214,6 @@ class ProductUpdatesTests(unittest.TestCase):
                     **first_queued[0],
                     "number": 11,
                     "title": "Alternate sign-in",
-                    "author": {"login": "dependabot[bot]", "type": "Bot"},
                     "url": "https://github.com/gobifrost/bifrost/pull/11",
                 }
             )
@@ -278,11 +234,7 @@ class ProductUpdatesTests(unittest.TestCase):
                         "pull_requests": [
                             {
                                 "number": row["number"],
-                                "user": {
-                                    "login": row["author"]["login"].removesuffix(
-                                        "[bot]"
-                                    )
-                                },
+                                "user": {"login": row["author"]["login"]},
                             }
                             for row in queued
                         ],
@@ -328,13 +280,20 @@ class ProductUpdatesTests(unittest.TestCase):
             evidence = metadata(
                 second,
                 first,
-                [{**first_queued[0], "number": 12}],
+                [
+                    {
+                        **first_queued[0],
+                        "number": 12,
+                        "author": {"login": "dependabot[bot]", "type": "Bot"},
+                    }
+                ],
                 [
                     internal_commit,
                     {"sha": first, "subject": "Merge updates", "prs": [10, 11]},
                 ],
                 landed_prs,
             )
+            evidence["merge_group"]["pull_requests"][0]["user"]["login"] = "dependabot"
             self._write_json(sources, evidence)
             second_bundle = prepare(self.root, second, sources=sources)
             self.assertEqual(second_bundle["entries"], first_bundle["entries"])
@@ -352,6 +311,14 @@ class ProductUpdatesTests(unittest.TestCase):
                 ValueError, "lack exact merge-commit associations"
             ):
                 prepare(self.root, second, sources=sources)
+
+    def test_queue_author_suffix_requires_a_matching_rest_bot(self) -> None:
+        for author in (
+            {"login": "dependabot[bot]", "type": "User"},
+            {"login": "other[bot]", "type": "Bot"},
+        ):
+            with self.subTest(author=author):
+                self.assertFalse(_queue_author_matches("dependabot", author))
 
     def test_bundle_is_stable_eligible_and_uses_cached_verified_credits(self) -> None:
         first = product_updates.build_bundle(

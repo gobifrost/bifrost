@@ -50,7 +50,7 @@ def test_api_images_use_the_same_verified_node_and_npm_toolchain(path):
     dockerfile = _find_api_file(path).read_text()
     assert (
         "FROM node:26.13.1-bookworm-slim@sha256:"
-        "5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 "
+        "0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 "
         "AS node-toolchain"
     ) in dockerfile
     assert "libatomic1" in dockerfile
