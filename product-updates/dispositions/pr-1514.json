@@ -1,0 +1,12 @@
+{
+  "key": "pr:1514",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Build-skill security guidance and documentation maintenance with no runtime or API change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1514"
+    ]
+  }
+}
