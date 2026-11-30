@@ -866,7 +866,9 @@ def _subprocess_names(tree: ast.Module) -> tuple[set[str], set[str]]:
     return modules, functions
 
 
-def _unscrubbed_package_subprocesses(nodes: list[ast.AST], tree: ast.Module) -> list[str]:
+def _unscrubbed_package_subprocesses(
+    nodes: list[ast.AST], modules: set[str], functions: set[str],
+) -> list[str]:
     """Blind spot B12: subprocesses in one owner that run a package tool
     (its argv names ``pip``, ``npm``, ``npx``, ``yarn``, ``pnpm`` or ``uv``)
     and pass no ``env=``, so the tool's install and build scripts inherit
@@ -874,7 +876,6 @@ def _unscrubbed_package_subprocesses(nodes: list[ast.AST], tree: ast.Module) -> 
     through local variables, names resolved to the strings they are bound
     to (``tool = "npm"; cmd = [tool]``, ``cmd.append(tool)``, ``cmd +=
     [...]``), and the spawning function through the module's import aliases."""
-    modules, functions = _subprocess_names(tree)
     bindings: list[tuple[str, ast.AST]] = []
     for node in nodes:
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and node.value is not None:
@@ -937,8 +938,11 @@ def _subprocess_inventory(
     for module, tree in _source_modules() if modules is None else modules:
         if not module.startswith(tuple(f"{root}." for root in roots)):
             continue
+        module_aliases, function_aliases = _subprocess_names(tree)
+        if not module_aliases and not function_aliases:
+            continue
         for owner, nodes in _owned_nodes(module, tree).items():
-            if spawned := _unscrubbed_package_subprocesses(nodes, tree):
+            if spawned := _unscrubbed_package_subprocesses(nodes, module_aliases, function_aliases):
                 found[owner] = spawned
     return found
 
@@ -1590,7 +1594,9 @@ class TestConsistency:
 # any call as an ``operation=`` keyword, or bound to a module-level
 # ``*_OPERATION`` name or a local ``operation`` variable (how a handler names
 # the key it passes along to a helper).
-_ENFORCE_CALLS = {"require_operation", "authorize_operation", "operation_reach", "allows_operation"}
+# The shared Identity adapter loads the target and enforces its exact
+# operation through require_operation, including organization/privilege checks.
+_ENFORCE_CALLS = {"require_operation", "authorize_operation", "operation_reach", "allows_operation", "_managed_identity"}
 _REPORT_SCOPE_HELPER = "report_scope"
 
 
@@ -2019,6 +2025,7 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     # grants nothing: live DB authority determines the resulting principal.
     "src.services.authorization.runtime_auth._previous_stable_engine_execution_id": (1, "credential_schema"),
     "src.services.authorization.tokens._human_principal": (2, "actor_facts"),
+    "src.services.authorization.tokens._workload_principal": (2, "actor_facts"),
     "src.services.authorization.tokens._snapshot_human_claims": (1, "current_role_derivation"),
     "src.services.authorization.tokens.parse_human_claims": (1, "current_role_derivation"),
     "src.services.authorization.tokens.principal_from_claims": (1, "actor_facts"),

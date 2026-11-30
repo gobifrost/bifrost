@@ -1195,3 +1195,30 @@ async def test_file_state_notification_does_not_wake_sibling_stages(event_type):
     assert target.state_changed.is_set()
     assert not sibling.state_changed.is_set()
     assert not agent.state_changed.is_set()
+
+
+@pytest.mark.asyncio
+async def test_refused_run_authorization_preserves_the_shared_socket() -> None:
+    from src.worker.remote.fencing import RemoteOwnerLost
+
+    socket = Mock(send_text=AsyncMock())
+    bridge = Bridge(
+        socket, {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE
+    )
+
+    @asynccontextmanager
+    async def refused():
+        if bridge.connected:
+            raise RemoteOwnerLost("run cancelled")
+        yield
+
+    with pytest.raises(RemoteOwnerLost, match="run cancelled"):
+        await bridge.request("stage_status", {}, authorization=refused())
+    assert bridge.connected
+    socket.send_text.assert_not_awaited()
+
+    async def reply(_frame: str) -> None:
+        await bridge.receive({"reply": next(iter(bridge.pending)), "result": {"ok": True}})
+
+    socket.send_text.side_effect = reply
+    assert await bridge.request("stage_status", {}) == {"ok": True}

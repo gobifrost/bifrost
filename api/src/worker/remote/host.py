@@ -181,35 +181,41 @@ class Bridge:
         future = asyncio.get_running_loop().create_future()
         self.pending[request_id] = future
         try:
-            try:
-                async with self.lock, contextlib.AsyncExitStack() as stack:
-                    if authorization is not None:
-                        await stack.enter_async_context(authorization)
-                    if expected_generation is not None and self.lease.session_generation != expected_generation:
-                        raise CredentialRouteChanged(
-                            f"launcher session {expected_generation} was replaced by "
-                            f"{self.lease.session_generation} before {action} dispatch"
-                        )
-                    message = ControlEnvelope(
-                        session_generation=self.lease.session_generation,
-                        sequence=self._sequence + 1,
-                        kind="command",
-                        payload={"id": request_id, "action": action, "payload": payload},
+            async with self.lock, contextlib.AsyncExitStack() as stack:
+                if authorization is not None:
+                    await stack.enter_async_context(authorization)
+                if expected_generation is not None and self.lease.session_generation != expected_generation:
+                    raise CredentialRouteChanged(
+                        f"launcher session {expected_generation} was replaced by "
+                        f"{self.lease.session_generation} before {action} dispatch"
                     )
-                    sent = 0
-                    for frame in fragment(message):
-                        await self.socket.send_text(frame.to_json())
-                        sent += 1
-                    self._sequence += sent
-            except (WebSocketDisconnect, OSError, RuntimeError) as exc:
-                self.connected = False
-                raise ConnectionError("Launcher control transport is unavailable") from exc
+                message = ControlEnvelope(
+                    session_generation=self.lease.session_generation,
+                    sequence=self._sequence + 1,
+                    kind="command",
+                    payload={"id": request_id, "action": action, "payload": payload},
+                )
+                sent = 0
+                for frame in fragment(message):
+                    serialized = frame.to_json()
+                    try:
+                        await self.socket.send_text(serialized)
+                    except (WebSocketDisconnect, OSError, RuntimeError) as exc:
+                        self.connected = False
+                        raise ConnectionError("Launcher control transport is unavailable") from exc
+                    sent += 1
+                self._sequence += sent
             async with asyncio.timeout(_reply_timeout(action)):
                 return await asyncio.shield(future)
         finally:
             self.pending.pop(request_id, None)
             if not future.done():
                 future.cancel()
+            elif not future.cancelled():
+                # Disconnect can fail the reply while send/authorization is
+                # unwinding, before this caller ever awaits it. Observe that
+                # completed reply as well as removing it from the pending map.
+                future.exception()
 
     async def acknowledge(self, event_id: str) -> None:
         """Release a launcher-retained terminal result after canonical delivery."""

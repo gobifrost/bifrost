@@ -27,7 +27,10 @@ which refuses any token the database does not back, cover it.
 from __future__ import annotations
 
 import ast
+from functools import cache
 from pathlib import Path
+
+import pytest
 
 _API_ROOT = Path(__file__).resolve().parents[3]
 _SCANNED = ("src", "shared", "bifrost")
@@ -78,26 +81,35 @@ _CREATE_ACCESS_TOKEN_SITES = {
 }
 
 
-def _scopes(tree: ast.AST) -> list[tuple[ast.AST, str]]:
-    """Every node with the qualified name of its enclosing function or class."""
+@cache
+def _scopes(source: str) -> list[tuple[ast.AST, str]]:
+    """Parse each source once for the module's independent inventory checks."""
     found: list[tuple[ast.AST, str]] = []
 
-    def walk(node: ast.AST, scope: tuple[str, ...]) -> None:
+    def walk(node: ast.AST, scope: str) -> None:
         for child in ast.iter_child_nodes(node):
-            found.append((child, ".".join(scope) or "<module>"))
-            inner = (*scope, child.name) if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else scope
+            found.append((child, scope or "<module>"))
+            inner = scope
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner = f"{scope}.{child.name}" if scope else child.name
             walk(child, inner)
 
-    walk(tree, ())
+    walk(ast.parse(source), "")
     return found
 
 
+@pytest.fixture(scope="module", autouse=True)
+def clear_source_cache():
+    yield
+    _modules.cache_clear()
+    _scopes.cache_clear()
+
+
 def _jwt_violations(module: str, source: str) -> list[str]:
-    tree = ast.parse(source)
     allowed = _JWT_MODULES.get(module)
     problems: list[str] = []
     jwt_attribute_bases: set[int] = set()
-    for node, scope in _scopes(tree):
+    for node, scope in _scopes(source):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] == "jwt" and (allowed is None or alias.name != "jwt" or alias.asname):
@@ -117,7 +129,7 @@ def _jwt_violations(module: str, source: str) -> list[str]:
             elif node.attr == "encode" and scope not in encoders:
                 problems.append(f"{module}:{scope} signs with jwt.encode")
     if allowed is not None:
-        for node, scope in _scopes(tree):
+        for node, scope in _scopes(source):
             if isinstance(node, ast.Name) and node.id == "jwt" and id(node) not in jwt_attribute_bases:
                 problems.append(f"{module}:{scope} uses the jwt module as a value")
     return problems
@@ -133,7 +145,7 @@ def _names(node: ast.AST, name: str) -> bool:
 
 def _encode_claims_violations(module: str, source: str) -> list[str]:
     problems: list[str] = []
-    for node, scope in _scopes(ast.parse(source)):
+    for node, scope in _scopes(source):
         for signer, users in (("_encode_claims", _ENCODE_CLAIMS_USERS), ("_encode_legacy", _ENCODE_LEGACY_USERS)):
             if _names(node, signer) and (module != _TOKENS_MODULE or scope not in users):
                 problems.append(f"{module}:{scope} names {signer}")
@@ -143,7 +155,7 @@ def _encode_claims_violations(module: str, source: str) -> list[str]:
 def _legacy_minter_sites(module: str, source: str) -> set[str]:
     return {
         f"{module}:{scope}"
-        for node, scope in _scopes(ast.parse(source))
+        for node, scope in _scopes(source)
         if _names(node, "_legacy_runtime_token") and not (module == _TOKENS_MODULE and scope == "_legacy_runtime_token")
     }
 
@@ -151,7 +163,7 @@ def _legacy_minter_sites(module: str, source: str) -> set[str]:
 def _create_access_token_sites(module: str, source: str) -> tuple[set[str], list[str]]:
     sites: set[str] = set()
     problems: list[str] = []
-    for node, scope in _scopes(ast.parse(source)):
+    for node, scope in _scopes(source):
         if isinstance(node, ast.alias) and node.name.split(".")[-1] == "create_access_token" and node.asname:
             problems.append(f"{module}:{scope} imports create_access_token as {node.asname}")
         elif (isinstance(node, ast.Name) and node.id == "create_access_token") or (
@@ -161,6 +173,7 @@ def _create_access_token_sites(module: str, source: str) -> tuple[set[str], list
     return sites, problems
 
 
+@cache
 def _modules() -> list[tuple[str, str]]:
     found = []
     for package in _SCANNED:
@@ -174,7 +187,7 @@ def _modules() -> list[tuple[str, str]]:
 def _imports_jwt(source: str) -> bool:
     return any(
         alias.name.split(".")[0] == "jwt"
-        for node in ast.walk(ast.parse(source))
+        for node, _ in _scopes(source)
         if isinstance(node, ast.Import)
         for alias in node.names
     )
@@ -277,7 +290,7 @@ def _principal_from_claims_violations(module: str, source: str) -> list[str]:
         return []
     return [
         f"{module}:{scope} names principal_from_claims"
-        for node, scope in _scopes(ast.parse(source))
+        for node, scope in _scopes(source)
         if (isinstance(node, ast.Name) and node.id == "principal_from_claims")
         or (isinstance(node, ast.Attribute) and node.attr == "principal_from_claims")
         or (isinstance(node, ast.alias) and "principal_from_claims" in (node.name, node.asname))

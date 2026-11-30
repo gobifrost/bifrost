@@ -1,14 +1,15 @@
 {
   "key": "pr:1312",
-  "classification": "other",
-  "entry_ids": [],
-  "category": "hardening",
-  "summary": "Repair module reads, service stops, and affected dependencies",
+  "classification": "highlight",
+  "entry_ids": [
+    "03c0c21a-93fe-47be-b2db-728aedb93d24"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1312",
-      "https://github.com/gobifrost/bifrost/issues/1198"
+      "https://github.com/gobifrost/bifrost/issues/1198",
+      "Jack approved the exact release-review draft wording and authorized publication after verification in the release conversation on 2026-11-28."
     ]
   },
   "security_review": {

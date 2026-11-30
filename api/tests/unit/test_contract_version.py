@@ -77,6 +77,8 @@ from src.models.contracts.executions import (  # noqa: E402
 from src.models.contracts.forms import FormCreate, FormUpdate  # noqa: E402
 from src.models.contracts.integrations import (  # noqa: E402
     IntegrationCreate,
+    IntegrationInstanceCreate,
+    IntegrationInstanceUpdate,
     IntegrationMappingCreate,
     IntegrationMappingUpdate,
     IntegrationUpdate,
@@ -130,6 +132,8 @@ _COMMAND_DTOS: list[type] = [
     PlatformJobPublic,
     IntegrationCreate,
     IntegrationUpdate,
+    IntegrationInstanceCreate,
+    IntegrationInstanceUpdate,
     IntegrationMappingCreate,
     IntegrationMappingUpdate,
     ConfigCreate,
@@ -203,6 +207,8 @@ CLI_ROUTES: tuple[str, ...] = ("/api/version",)
 # Standalone field placements are additive within that optional layout.
 # Integration choice labels are additive metadata; existing scalar options and CLI minimum are unchanged.
 # Optional integration workflow shortcuts are additive; existing CLI callers remain compatible.
+# Instance selectors/auth metadata are additive; named operations use new routes,
+# while omitted selectors preserve Default behavior. CLI minimum is unchanged.
 EXPECTED_CONTRACT_FINGERPRINT = (
     # ApplicationCreate.app_model default flipped inline_v1 → standalone_v2
     # (2026-06-13). CONTRACT_VERSION bumped to 3: an old CLI would default a new
@@ -435,7 +441,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # preserve the CLI/SDK wire shapes and MIN_CLI_VERSION.
     # Inline-code permission clarification is description-only.
     # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
-    "0a2823174ef129f3cf1b0f52f745856749a9233f2cc38369b4f25df7ba6c1bb0"
+    # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
+    "a4f0387f6537be411d1527bd17e917f62785c071ab20cb257acde62c3b4f27e7"
 )
 
 
