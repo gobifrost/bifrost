@@ -16,9 +16,10 @@
  *
  * Streaming transport: after starting the run, `run()` subscribes to the
  * execution over the SDK websocket (`subscribeToExecution`) for live `status`
- * and `log` events. Terminal websocket frames do NOT carry the result (see
- * execution-stream.ts) — on `isTerminal`, `run()` unsubscribes and fetches
- * `GET /api/executions/{id}` once to get the actual `result`/`error_message`.
+ * and `log` events. A successful terminal frame carries a small result inline
+ * and settles the run directly; otherwise, on `isTerminal`, `run()`
+ * unsubscribes and fetches `GET /api/executions/{id}` once to get the actual
+ * `result`/`error_message`.
  * The shared socket is opened before the execute POST so the handshake overlaps
  * it. A fast run can finish before the subscription is acknowledged, so `run()`
  * also does one immediate `GET` right after subscribing. If the socket goes down
@@ -250,7 +251,14 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
               }
               if (evt.type === "status") {
                 if (seq === seqRef.current && evt.status) setStatus(evt.status);
-                if (evt.isTerminal) {
+                if (
+                  evt.isTerminal &&
+                  evt.hasResult &&
+                  (evt.status === "Success" || evt.status === "CompletedWithErrors")
+                ) {
+                  // The server sent the stored result inline; no read needed.
+                  settle(() => resolve(evt.result as T));
+                } else if (evt.isTerminal) {
                   sawTerminal = true;
                   void checkOnce();
                 }

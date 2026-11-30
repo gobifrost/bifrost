@@ -379,6 +379,36 @@ describe("useWorkflow", () => {
     expect(releaseSocket).toHaveBeenCalledOnce();
   });
 
+  it("settles from an inline terminal result without reading the execution again", async () => {
+    let streamCb: (evt: unknown) => void = () => {};
+    (subscribeToExecution as Mock).mockImplementation((_id: string, cb: (evt: unknown) => void) => {
+      streamCb = cb;
+      return vi.fn();
+    });
+    const { fetchMock, calls } = makeFetchMock([
+      { match: isExecute, respond: () => ({ execution_id: "e1", status: "Pending" }) },
+      { match: (url) => isGetExecution(url, "e1"), respond: () => ({ status: "Running" }) },
+    ]);
+    const onResult = vi.fn();
+
+    render(
+      <BifrostProvider baseUrl="https://dev.example" token="tok-x" fetchImpl={fetchMock as unknown as typeof fetch}>
+        <StreamRunner onResult={onResult} />
+      </BifrostProvider>,
+    );
+    screen.getByText("go").click();
+    await waitFor(() => expect(subscribeToExecution).toHaveBeenCalled());
+    await waitFor(() => expect(calls.filter((c) => isGetExecution(c.url, "e1"))).toHaveLength(1));
+
+    act(() => {
+      streamCb({ type: "status", status: "Success", isTerminal: true, hasResult: true, result: { ok: 2 } });
+    });
+
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: 2 }));
+    expect(calls.filter((c) => isGetExecution(c.url, "e1"))).toHaveLength(1);
+    expect(screen.getByTestId("status").textContent).toBe("Success");
+  });
+
   it("streams logs into state", async () => {
     let streamCb: (evt: unknown) => void = () => {};
     (subscribeToExecution as Mock).mockImplementation((_id: string, cb: (evt: unknown) => void) => {

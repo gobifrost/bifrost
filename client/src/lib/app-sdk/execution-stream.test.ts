@@ -86,6 +86,18 @@ describe("subscribeToExecution", () => {
     ]);
   });
 
+  it("passes an inline terminal result through, including null", () => {
+    const events: ExecutionStreamEvent[] = [];
+    subscribe("abc-123", (e) => events.push(e));
+    const ws = MockWebSocket.instances[0];
+    ws.emit("message", {
+      data: JSON.stringify({ type: "execution_update", executionId: "abc-123", status: "Success", result: null }),
+    });
+    expect(events).toEqual([
+      { type: "status", status: "Success", isTerminal: true, hasResult: true, result: null },
+    ]);
+  });
+
   it("maps execution_log frames to log events", () => {
     const events: ExecutionStreamEvent[] = [];
     subscribe("abc-123", (e) => events.push(e));

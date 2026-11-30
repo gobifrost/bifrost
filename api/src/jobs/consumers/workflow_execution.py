@@ -34,7 +34,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.constants import SYSTEM_USER_ID
 from src.core.database import get_db_context
-from src.core.pubsub import publish_execution_update, publish_history_update
+from src.core.pubsub import (
+    inline_execution_result,
+    publish_execution_update,
+    publish_history_update,
+)
 from src.core.redis_client import ActiveExecution, PendingExecution, get_redis_client
 from src.models.enums import ExecutionStatus
 from src.models.orm import Execution, User
@@ -450,12 +454,12 @@ class WorkflowExecutionConsumer:
         # Async callers await this terminal status notification. It must be
         # published after the durable commit (and sync handoff) but before any
         # deferred log, event, aggregate, history, or cache follow-up work.
-        # The result itself stays in PostgreSQL; clients fetch it from the
-        # result endpoint instead of receiving a redundant payload here.
+        # A small result rides inline so subscribers can settle without a
+        # follow-up read; larger results are read from the execution endpoint.
         await publish_execution_update(
             execution_id,
             status.value,
-            {"duration_ms": duration_ms},
+            {"duration_ms": duration_ms, **inline_execution_result(workflow_result)},
         )
         notification_ms = (time.perf_counter() - completion_started) * 1000
 
