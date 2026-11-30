@@ -27,13 +27,10 @@ def require_ancestor(base: str, target: str) -> None:
         )
 
 
-def queue_author_matches(queue_login: str, author: dict) -> bool:
-    login = author["login"]
-    # GraphQL can omit the suffix that REST includes for the same bot.
-    return queue_login == login or (
-        author["type"] == "Bot"
-        and login.endswith("[bot]")
-        and queue_login == login.removesuffix("[bot]")
+def _queue_author_matches(queue_login: str, author: dict) -> bool:
+    # GitHub GraphQL can omit the suffix that REST includes for bot accounts.
+    return author["login"] == queue_login or (
+        author["type"] == "Bot" and author["login"] == f"{queue_login}[bot]"
     )
 
 
@@ -87,14 +84,13 @@ def resolve_build_inventory(
     queue_logins = {
         row["number"]: row["user"]["login"] for row in group["pull_requests"]
     }
-    queued_authors = {row["number"]: row["author"] for row in queued}
     if (
         not queued
         or len(queue_logins) != len(queued)
-        or queue_logins.keys() != queued_authors.keys()
-        or not all(
-            queue_author_matches(login, queued_authors[number])
-            for number, login in queue_logins.items()
+        or queue_logins.keys() != {row["number"] for row in queued}
+        or any(
+            not _queue_author_matches(queue_logins[row["number"]], row["author"])
+            for row in queued
         )
         or len(queue_logins) != len(group["pull_requests"])
     ):
@@ -160,7 +156,7 @@ def collect(event: dict, repository: str, target: str) -> dict:
             pr["number"] != row["number"]
             or pr["base"]["ref"] != "main"
             or pr["base"]["repo"]["full_name"] != repository
-            or not queue_author_matches(row["user"]["login"], pr["user"])
+            or not _queue_author_matches(row["user"]["login"], pr["user"])
             or pr["state"] != "open"
         ):
             raise ValueError(

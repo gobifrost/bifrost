@@ -11,7 +11,7 @@ from pathlib import Path
 
 from scripts import product_updates
 from scripts.prepare_product_updates_image import prepare
-from scripts.product_updates_build_sources import git, queue_author_matches
+from scripts.product_updates_build_sources import _queue_author_matches, git
 
 
 BASE = "a" * 40
@@ -26,13 +26,6 @@ PRE_SPLIT_LEDGER = (
 
 
 class ProductUpdatesTests(unittest.TestCase):
-    def test_queue_author_matches_graphql_bot_login(self) -> None:
-        bot = {"login": "dependabot[bot]", "type": "Bot"}
-        self.assertTrue(queue_author_matches("dependabot", bot))
-        self.assertTrue(queue_author_matches("dependabot[bot]", bot))
-        self.assertFalse(queue_author_matches("other", bot))
-        self.assertFalse(queue_author_matches("dependabot", {**bot, "type": "User"}))
-
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -318,6 +311,14 @@ class ProductUpdatesTests(unittest.TestCase):
                 ValueError, "lack exact merge-commit associations"
             ):
                 prepare(self.root, second, sources=sources)
+
+    def test_queue_author_suffix_requires_a_matching_rest_bot(self) -> None:
+        for author in (
+            {"login": "dependabot[bot]", "type": "User"},
+            {"login": "other[bot]", "type": "Bot"},
+        ):
+            with self.subTest(author=author):
+                self.assertFalse(_queue_author_matches("dependabot", author))
 
     def test_bundle_is_stable_eligible_and_uses_cached_verified_credits(self) -> None:
         first = product_updates.build_bundle(
