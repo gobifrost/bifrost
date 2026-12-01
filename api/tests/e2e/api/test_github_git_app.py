@@ -18,6 +18,7 @@ import pytest_asyncio
 from git import Repo
 from sqlalchemy import delete, select
 
+from shared.github_git_app import scrub_expired_setups
 from src.models.orm.config import SystemConfig
 from src.models.orm.users import User
 from src.services.github_config import _get_fernet, get_github_config, save_github_config
@@ -217,3 +218,126 @@ async def test_expired_setup_cannot_admit_new_connections(e2e_client, platform_a
             if endpoint.endswith("preview") else {"preview_token": "valid-preview", "strategy": "publish_local"})
     response = e2e_client.post(endpoint, headers=platform_admin.headers, json={**body, "app_setup_id": setup["setup_id"]})
     assert response.status_code == 410, response.text
+
+
+@pytest.mark.asyncio
+async def test_removing_an_unfinished_setup_deletes_its_row_and_user_token(
+    e2e_client, platform_admin, db_session, preserve_git_configuration
+):
+    from src.core.cache.redis_client import get_shared_redis
+
+    setup, _ = register(e2e_client, platform_admin)
+    redis = await get_shared_redis()
+    token_key = f"github:setup-user-token:{setup['setup_id']}"
+    await redis.setex(token_key, 60, "cached-token")
+    response = e2e_client.delete(f"/api/github/app/setup/{setup['setup_id']}", headers=platform_admin.headers)
+    assert response.status_code == 204, response.text
+    row = (await db_session.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"],
+    ))).scalar_one_or_none()
+    assert row is None
+    assert await redis.get(token_key) is None
+    assert e2e_client.get("/api/github/app/setup", headers=platform_admin.headers).json() is None
+    repeated = e2e_client.delete(f"/api/github/app/setup/{setup['setup_id']}", headers=platform_admin.headers)
+    assert repeated.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_connected_setup_cannot_be_removed_as_an_unfinished_setup(
+    e2e_client, platform_admin, db_session, preserve_git_configuration
+):
+    setup_id = uuid4()
+    row = SystemConfig(
+        category="github_setup", key=str(setup_id), organization_id=preserve_git_configuration,
+        created_by=str(platform_admin.user_id),
+    )
+    row.value_bytes = _get_fernet().encrypt(json.dumps({
+        "stage": "connected",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+        "app": {"id": 1, "name": "App", "private_key": "key", "client_secret": "secret"},
+    }).encode())
+    db_session.add(row)
+    await db_session.commit()
+    response = e2e_client.delete(f"/api/github/app/setup/{setup_id}", headers=platform_admin.headers)
+    assert response.status_code == 409, response.text
+
+
+@pytest.mark.asyncio
+async def test_opening_an_expired_setup_erases_its_secrets(
+    e2e_client, platform_admin, db_session, preserve_git_configuration
+):
+    setup, _ = register(e2e_client, platform_admin)
+    row = (await db_session.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"],
+    ))).scalar_one()
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    payload["expires_at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    await db_session.commit()
+
+    latest = e2e_client.get("/api/github/app/setup", headers=platform_admin.headers)
+    assert latest.status_code == 200, latest.text
+    assert latest.json()["stage"] == "authorization"
+    await db_session.refresh(row)
+    stored = json.loads(_get_fernet().decrypt(row.value_bytes))
+    assert "private_key" not in stored["app"]
+    assert "client_secret" not in stored["app"]
+    assert "name" in stored["app"]
+
+
+@pytest.mark.asyncio
+async def test_expired_setup_cannot_be_authorized_again(e2e_client, platform_admin, db_session, preserve_git_configuration):
+    setup, _ = register(e2e_client, platform_admin)
+    row = (await db_session.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"],
+    ))).scalar_one()
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    payload["expires_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    await db_session.commit()
+    response = e2e_client.post("/api/github/app/authorize", headers=platform_admin.headers, json={"setup_id": setup["setup_id"]})
+    assert response.status_code == 410, response.text
+
+
+@pytest.mark.asyncio
+async def test_setup_cleanup_scrubs_expired_secrets_and_deletes_old_rows(
+    db_session, platform_admin, preserve_git_configuration
+):
+    now = datetime.now(timezone.utc)
+
+    def setup_row(stage: str, expired_for: timedelta) -> SystemConfig:
+        row = SystemConfig(
+            category="github_setup", key=str(uuid4()), organization_id=preserve_git_configuration,
+            created_by=str(platform_admin.user_id),
+        )
+        row.value_bytes = _get_fernet().encrypt(json.dumps({
+            "stage": stage,
+            "expires_at": (now - expired_for).isoformat(),
+            "app": {"id": 1, "name": "App", "private_key": "key", "client_secret": "secret"},
+        }).encode())
+        db_session.add(row)
+        return row
+
+    scrubbed = setup_row("authorization", timedelta(hours=1))
+    deleted = setup_row("authorization", timedelta(days=8))
+    ready_pending = setup_row("ready", timedelta(hours=1))
+    ready_old = setup_row("ready", timedelta(days=2))
+    await db_session.commit()
+
+    result = await scrub_expired_setups(db_session)
+    assert result == {"scrubbed": 2, "deleted": 1}
+
+    await db_session.refresh(scrubbed)
+    scrubbed_payload = json.loads(_get_fernet().decrypt(scrubbed.value_bytes))
+    assert "private_key" not in scrubbed_payload["app"]
+    assert "client_secret" not in scrubbed_payload["app"]
+
+    assert await db_session.get(SystemConfig, deleted.id) is None
+
+    await db_session.refresh(ready_pending)
+    pending_payload = json.loads(_get_fernet().decrypt(ready_pending.value_bytes))
+    assert pending_payload["app"]["private_key"] == "key"
+
+    await db_session.refresh(ready_old)
+    old_payload = json.loads(_get_fernet().decrypt(ready_old.value_bytes))
+    assert "private_key" not in old_payload["app"]

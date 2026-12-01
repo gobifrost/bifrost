@@ -1,9 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
 import {
 	listSolutionGitSources,
 	disconnectSolutionGitSource,
+	removeSolutionGitSource,
 	reuseSolutionGitApp,
 } from "@/services/githubGitApp";
 import { SolutionGitSources } from "./SolutionGitSources";
@@ -37,6 +39,7 @@ vi.mock("./GitHubAppSetup", () => ({ GitHubAppSetup: () => <p>Setup</p> }));
 vi.mock("@/services/githubGitApp", () => ({
 	listSolutionGitSources: vi.fn(),
 	disconnectSolutionGitSource: vi.fn(),
+	removeSolutionGitSource: vi.fn(),
 	reuseSolutionGitApp: vi.fn(),
 }));
 
@@ -71,6 +74,33 @@ it("disconnects a source without changing its installed Solution bindings", asyn
 			await screen.findByRole("button", { name: "Disconnect Source" }),
 		);
 	expect(disconnectSolutionGitSource).toHaveBeenCalledWith("source", "home");
+});
+
+it("removes a disconnected source and its saved App credentials", async () => {
+	vi.mocked(listSolutionGitSources).mockResolvedValue({
+		sources: [
+			{
+				id: "source",
+				enabled: false,
+				organization_id: "home",
+				app_name: "App",
+				installation_id: 1,
+				repositories: [],
+			},
+		],
+	});
+	vi.mocked(removeSolutionGitSource).mockResolvedValue(undefined);
+	renderWithProviders(<SolutionGitSources onPurposeDetected={vi.fn()} />);
+	const user = userEvent.setup();
+	await user.click(
+		await screen.findByRole("button", { name: "Remove from Bifrost" }),
+	);
+	await user.click(
+		screen.getByRole("button", { name: "Remove Permanently" }),
+	);
+	await waitFor(() =>
+		expect(removeSolutionGitSource).toHaveBeenCalledWith("source", "home"),
+	);
 });
 
 it("reuses registration only for the explicit selected scope", async () => {

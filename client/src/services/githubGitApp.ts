@@ -43,6 +43,12 @@ export const getGitAppSetup = (
 		"/api/github/app/setup" +
 			(purpose === "solution" ? "?purpose=solution" : ""),
 	);
+export const deleteGitAppSetup = (setupId: string) =>
+	request<void>(
+		"/api/github/app/setup/" + encodeURIComponent(setupId),
+		{},
+		"DELETE",
+	);
 export const listSolutionGitSources = (organizationId: string | null) =>
 	request<SourceList>(
 		"/api/github/app/solution-sources?organization_id=" +
@@ -68,6 +74,18 @@ export const reuseSolutionGitApp = (
 		organization_id: organizationId,
 		source_id: sourceId ?? null,
 	});
+export const removeSolutionGitSource = (
+	sourceId: string,
+	organizationId: string | null,
+) =>
+	request<void>(
+		"/api/github/app/solution-sources/" +
+			encodeURIComponent(sourceId) +
+			"/credentials?organization_id=" +
+			encodeURIComponent(organizationId ?? "GLOBAL"),
+		{},
+		"DELETE",
+	);
 export const createGitApp = (body: ManifestRequest) =>
 	request<ManifestResponse>("/api/github/app/manifest", body);
 export const configureExistingGitApp = (body: ExistingRequest) =>

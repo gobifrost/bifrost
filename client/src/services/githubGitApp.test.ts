@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	deleteGitAppSetup,
 	listSolutionGitSources,
 	disconnectSolutionGitSource,
+	removeSolutionGitSource,
 	reuseSolutionGitApp,
 	createGitApp,
 	authorizeGitApp,
@@ -158,14 +160,20 @@ it("selects an explicit source scope and disconnects without exposing credential
 	await reuseSolutionGitApp("org", "source");
 	vi.mocked(authFetch).mockResolvedValue(new Response(null, { status: 204 }));
 	await disconnectSolutionGitSource("source", null);
+	await deleteGitAppSetup("setup");
+	await removeSolutionGitSource("source", null);
 	expect(vi.mocked(authFetch).mock.calls.map((call) => call[0])).toEqual([
 		"/api/github/app/setup?purpose=solution",
 		"/api/github/app/solution-sources?organization_id=GLOBAL",
 		"/api/github/app/reuse",
 		"/api/github/app/solution-sources/source?organization_id=GLOBAL",
+		"/api/github/app/setup/setup",
+		"/api/github/app/solution-sources/source/credentials?organization_id=GLOBAL",
 	]);
 	expect(
 		JSON.parse(vi.mocked(authFetch).mock.calls[2][1]?.body as string),
 	).toEqual({ organization_id: "org", source_id: "source" });
 	expect(vi.mocked(authFetch).mock.calls[3][1]?.method).toBe("DELETE");
+	expect(vi.mocked(authFetch).mock.calls[4][1]?.method).toBe("DELETE");
+	expect(vi.mocked(authFetch).mock.calls[5][1]?.method).toBe("DELETE");
 });

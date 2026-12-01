@@ -4076,6 +4076,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/app/setup/{setup_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove App Setup */
+        delete: operations["remove_app_setup_api_github_app_setup__setup_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/app/manifest": {
         parameters: {
             query?: never;
@@ -4258,6 +4275,23 @@ export interface paths {
         post?: never;
         /** Disconnect Solution Source */
         delete: operations["disconnect_solution_source_api_github_app_solution_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/app/solution-sources/{source_id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Solution Source Credentials */
+        delete: operations["remove_solution_source_credentials_api_github_app_solution_sources__source_id__credentials_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -41321,6 +41355,35 @@ export interface operations {
             };
         };
     };
+    remove_app_setup_api_github_app_setup__setup_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                setup_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     start_app_manifest_api_github_app_manifest_post: {
         parameters: {
             query?: never;
@@ -41650,6 +41713,37 @@ export interface operations {
         };
     };
     disconnect_solution_source_api_github_app_solution_sources__source_id__delete: {
+        parameters: {
+            query?: {
+                organization_id?: string | null;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_solution_source_credentials_api_github_app_solution_sources__source_id__credentials_delete: {
         parameters: {
             query?: {
                 organization_id?: string | null;

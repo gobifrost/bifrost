@@ -118,6 +118,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger="cron", trigger_args={"hour": 3, "minute": 30},
     ),
     ScheduledTaskDefinition(
+        "github_setup_cleanup", "Clean Up GitHub App Setups", "Hourly",
+        callback="src.jobs.schedulers.github_setup_cleanup:cleanup_expired_github_setups",
+        trigger_args={"hours": 1}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
         "run_retention", "Run Retention", "Daily at 03:00 UTC", "durable_job",
         callback="src.jobs.schedulers.run_retention:delete_expired_runs_schedule",
         trigger="cron", trigger_args={"hour": 3, "minute": 0},

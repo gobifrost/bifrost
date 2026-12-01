@@ -6,6 +6,7 @@ import * as service from "@/services/githubGitApp";
 
 vi.mock("@/services/githubGitApp", () => ({
 	getGitAppSetup: vi.fn(),
+	deleteGitAppSetup: vi.fn(),
 	takeGitAppCallback: vi.fn(),
 	completeGitAppCallback: vi.fn(),
 	createGitApp: vi.fn(),
@@ -146,6 +147,39 @@ it("keeps an uncertain registration in recovery instead of offering another crea
 	).not.toBeInTheDocument();
 	expect(
 		screen.getByRole("button", { name: "Use Existing App" }),
+	).toBeVisible();
+});
+
+it("removes an expired setup instead of offering unusable actions", async () => {
+	const user = userEvent.setup();
+	vi.mocked(service.getGitAppSetup).mockResolvedValue({
+		...ready,
+		stage: "authorization",
+		expires_at: "2020-01-01T00:00:00Z",
+	});
+	vi.mocked(service.deleteGitAppSetup).mockResolvedValue(undefined);
+	const onMigrated = vi.fn();
+	render(
+		<GitHubAppSetup
+			onReady={vi.fn()}
+			onMigrated={onMigrated}
+			connectedWithApp={false}
+		/>,
+	);
+	await screen.findByText(/Setup Expired/);
+	expect(
+		screen.queryByRole("button", { name: "Authorize With GitHub" }),
+	).not.toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "Remove Setup" }));
+	await user.click(
+		screen.getByRole("button", { name: "Remove Permanently" }),
+	);
+	await waitFor(() =>
+		expect(service.deleteGitAppSetup).toHaveBeenCalledWith("id"),
+	);
+	expect(onMigrated).toHaveBeenCalled();
+	expect(
+		await screen.findByRole("button", { name: /^Create GitHub App$/ }),
 	).toBeVisible();
 });
 

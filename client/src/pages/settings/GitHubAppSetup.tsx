@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import {
 	getGitAppSetup,
+	deleteGitAppSetup,
 	createGitApp,
 	configureExistingGitApp,
 	authorizeGitApp,
@@ -56,6 +57,8 @@ export function GitHubAppSetup({
 	const [setup, setSetup] = useState<GitAppSetup | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	const [confirmingRemove, setConfirmingRemove] = useState(false);
+	const [loadedAt, setLoadedAt] = useState<number | null>(null);
 	const [owner, setOwner] = useState("");
 	const [ownerType, setOwnerType] = useState<"organization" | "user">(
 		"organization",
@@ -89,6 +92,27 @@ export function GitHubAppSetup({
 		}
 	}
 
+	function showSetup(next: GitAppSetup | null) {
+		setSetup(next);
+		setLoadedAt(Date.now());
+		setConfirmingRemove(false);
+	}
+
+	async function removeSetup() {
+		if (!setup) return;
+		await perform(async () => {
+			await deleteGitAppSetup(setup.setup_id);
+			showSetup(null);
+			onMigrated();
+		});
+	}
+
+	const expired =
+		setup !== null &&
+		loadedAt !== null &&
+		setup.stage !== "connected" &&
+		new Date(setup.expires_at).getTime() <= loadedAt;
+
 	useEffect(() => {
 		if (initialized.current) return;
 		if (!connectedWithApp) initialized.current = true;
@@ -106,7 +130,7 @@ export function GitHubAppSetup({
 			}
 			if (current?.purpose === "solution")
 				onSourceScopeDetected?.(current.source_organization_id ?? null);
-			setSetup(current);
+			showSetup(current);
 		});
 		// This component owns one setup attempt; parent keys start another.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,7 +168,13 @@ export function GitHubAppSetup({
 			{setup && (
 				<p role="status" className="text-sm">
 					{setup.app_name ?? "App Registration"}:{" "}
-					{setupLabels[setup.stage]}
+					{expired ? "Setup Expired" : setupLabels[setup.stage]}
+				</p>
+			)}
+			{expired && (
+				<p className="text-sm text-muted-foreground">
+					This setup expired before it finished. Remove it to start
+					again.
 				</p>
 			)}
 			{(!setup ||
@@ -166,15 +196,6 @@ export function GitHubAppSetup({
 							before starting another registration. Use Existing
 							App to recover its credentials.
 						</p>
-					)}
-					{setup?.stage === "registration_needs_review" && (
-						<Button
-							variant="outline"
-							disabled={pending}
-							onClick={() => setSetup(null)}
-						>
-							I Checked GitHub; Start a New Registration
-						</Button>
 					)}
 					<Button
 						variant="outline"
@@ -249,7 +270,7 @@ export function GitHubAppSetup({
 											});
 										setPrivateKey("");
 										setClientSecret("");
-										setSetup(current);
+										showSetup(current);
 									})
 								}
 							>
@@ -375,7 +396,7 @@ export function GitHubAppSetup({
 					)}
 				</>
 			)}
-			{setup?.app_name && setup.stage !== "connected" && (
+			{setup?.app_name && setup.stage !== "connected" && !expired && (
 				<div className="flex flex-wrap gap-2">
 					<Button
 						disabled={pending}
@@ -402,7 +423,7 @@ export function GitHubAppSetup({
 						disabled={pending}
 						onClick={() =>
 							void perform(async () => {
-								setSetup(
+								showSetup(
 									await refreshGitAppInstallations(
 										setup.setup_id,
 									),
@@ -412,6 +433,46 @@ export function GitHubAppSetup({
 					>
 						Refresh Installations
 					</Button>
+				</div>
+			)}
+			{setup && setup.stage !== "connected" && (
+				<div className="space-y-2">
+					{confirmingRemove ? (
+						<div
+							role="group"
+							aria-label="Confirm setup removal"
+							className="space-y-2 rounded-md border border-destructive/30 p-3"
+						>
+							<p className="text-sm">
+								Remove this setup and its stored App credentials?
+								This does not delete the App on GitHub.
+							</p>
+							<div className="flex flex-wrap gap-2">
+								<Button
+									variant="destructive"
+									disabled={pending}
+									onClick={() => void removeSetup()}
+								>
+									Remove Permanently
+								</Button>
+								<Button
+									variant="outline"
+									disabled={pending}
+									onClick={() => setConfirmingRemove(false)}
+								>
+									Cancel
+								</Button>
+							</div>
+						</div>
+					) : (
+						<Button
+							variant="outline"
+							disabled={pending}
+							onClick={() => setConfirmingRemove(true)}
+						>
+							Remove Setup
+						</Button>
+					)}
 				</div>
 			)}
 			{!!setup?.installations?.length && (
@@ -428,7 +489,7 @@ export function GitHubAppSetup({
 							setRepository("");
 							if (value)
 								void perform(async () => {
-									setSetup(
+									showSetup(
 										await listGitAppRepositories(
 											setup.setup_id,
 											Number(value),
@@ -468,7 +529,7 @@ export function GitHubAppSetup({
 									Number(installation),
 									Number(repository),
 								);
-								setSetup(current);
+								showSetup(current);
 								if (current.stage === "connected") onMigrated();
 								else {
 									const selected = current.repositories.find(

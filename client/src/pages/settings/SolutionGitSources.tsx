@@ -7,6 +7,7 @@ import { GitHubAppSetup } from "./GitHubAppSetup";
 import {
 	disconnectSolutionGitSource,
 	listSolutionGitSources,
+	removeSolutionGitSource,
 	reuseSolutionGitApp,
 	type GitAppSetup,
 } from "@/services/githubGitApp";
@@ -33,6 +34,9 @@ export function SolutionGitSources({
 	const [attempt, setAttempt] = useState(0);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	const [confirmingRemove, setConfirmingRemove] = useState<string | null>(
+		null,
+	);
 	const sources = useQuery({
 		queryKey: ["solution-github-sources", scope],
 		queryFn: () => listSolutionGitSources(scope),
@@ -60,6 +64,12 @@ export function SolutionGitSources({
 		setAttempt((value) => value + 1);
 	}
 
+	async function remove(sourceId: string) {
+		await removeSolutionGitSource(sourceId, scope);
+		setConfirmingRemove(null);
+		await sources.refetch();
+	}
+
 	return (
 		<section
 			aria-label="Solution GitHub Sources"
@@ -76,6 +86,7 @@ export function SolutionGitSources({
 				onChange={(value) => {
 					setScope(value ?? null);
 					setInitialSetup(null);
+					setConfirmingRemove(null);
 					setAttempt((current) => current + 1);
 				}}
 				disabled={pending}
@@ -135,6 +146,53 @@ export function SolutionGitSources({
 								</Button>
 							)}
 						</div>
+						{!source.enabled &&
+							(confirmingRemove === source.id ? (
+								<div
+									role="group"
+									aria-label="Confirm source removal"
+									className="mt-2 space-y-2 rounded-md border border-destructive/30 p-3"
+								>
+									<p className="text-sm">
+										Remove this saved App and its credentials
+										from Bifrost? This does not delete the
+										App on GitHub.
+									</p>
+									<div className="flex flex-wrap gap-2">
+										<Button
+											variant="destructive"
+											disabled={pending}
+											onClick={() =>
+												void perform(() =>
+													remove(source.id),
+												)
+											}
+										>
+											Remove Permanently
+										</Button>
+										<Button
+											variant="outline"
+											disabled={pending}
+											onClick={() =>
+												setConfirmingRemove(null)
+											}
+										>
+											Cancel
+										</Button>
+									</div>
+								</div>
+							) : (
+								<Button
+									variant="outline"
+									className="mt-2"
+									disabled={pending}
+									onClick={() =>
+										setConfirmingRemove(source.id)
+									}
+								>
+									Remove from Bifrost
+								</Button>
+							))}
 					</div>
 				))}
 			</div>
