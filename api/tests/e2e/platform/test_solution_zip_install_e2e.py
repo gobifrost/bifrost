@@ -16,7 +16,7 @@ import zipfile
 
 import pytest
 
-from tests.e2e.platform.conftest import wait_for_install
+from tests.e2e.platform.conftest import wait_for_deploy, wait_for_install
 
 pytestmark = pytest.mark.e2e
 
@@ -104,6 +104,42 @@ async def test_zip_preview_accepts_identical_duplicate_members(e2e_client, platf
     assert response.json()["slug"] == slug
     assert response.json()["existing_install"] is None
     assert [workflow["name"] for workflow in response.json()["workflows"]] == ["main"]
+
+
+@pytest.mark.parametrize("operation", ["deploy", "install"])
+def test_zip_decorator_errors_are_reported_by_the_job(e2e_client, platform_admin, operation):
+    slug = f"zip-invalid-decorator-{uuid.uuid4().hex[:8]}"
+    archive = io.BytesIO(_make_zip(slug))
+    with zipfile.ZipFile(archive, "a") as z:
+        z.writestr(
+            "helpers/rejected.py",
+            "from bifrost import workflow\n"
+            "@workflow(timeout_seconds=30)\n"
+            "def rejected(): pass\n",
+        )
+    headers = platform_admin.headers
+    url = "/api/solutions/install"
+    if operation == "deploy":
+        created = e2e_client.post(
+            "/api/solutions", headers=headers, json={"slug": slug, "name": slug},
+        )
+        assert created.status_code in (200, 201), created.text
+        url = f"/api/solutions/{created.json()['id']}/deploy"
+    upload_headers = {
+        key: value for key, value in headers.items() if key.lower() != "content-type"
+    }
+
+    enqueued = e2e_client.post(
+        url,
+        headers=upload_headers,
+        files={"file": (f"{slug}.zip", archive.getvalue(), "application/zip")},
+    )
+
+    assert enqueued.status_code == 202, enqueued.text
+    result = wait_for_deploy(e2e_client, enqueued, headers)
+    assert result.status_code == 422, result.text
+    assert "helpers/rejected.py" in result.text
+    assert "timeout_seconds" in result.text
 
 
 @pytest.fixture(scope="module")

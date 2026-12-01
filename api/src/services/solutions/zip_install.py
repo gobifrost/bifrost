@@ -283,7 +283,9 @@ def _safe_extract_path(zip_path: Path, dest: str) -> None:
         _extract_workspace(z, dest)
 
 
-def _parse_workspace(workspace: Path) -> PreviewResult:
+def _parse_workspace(
+    workspace: Path, *, validate_python: bool = True, include_workflow_source: bool = True
+) -> PreviewResult:
     """Parse a Solution workspace dir into a :class:`PreviewResult` (no DB/S3)."""
     # Imported lazily so a malformed/zip-slip zip fails before any CLI import.
     from bifrost.commands.solution import (
@@ -311,11 +313,9 @@ def _parse_workspace(workspace: Path) -> PreviewResult:
     version: str | None = None
     logo: str | None = None
     definition = read_solution_definition(workspace)
-    # Use the canonical published-source selection during no-write preview so
-    # helper modules outside the workflow manifest receive the same acceptance
-    # check as a deploy bundle. The returned map is rebuilt later for deploy;
-    # PreviewResult deliberately carries only metadata.
-    _collect_python_files(workspace, definition=definition)
+    if validate_python:
+        # Explicit previews also validate helpers outside the workflow manifest.
+        _collect_python_files(workspace, definition=definition)
     if definition.descriptor is not None:
         descriptor = definition.descriptor
         slug, name = descriptor.slug, descriptor.name
@@ -332,7 +332,9 @@ def _parse_workspace(workspace: Path) -> PreviewResult:
         scope=scope,
         version=version,
         logo=logo,
-        workflows=_collect_workflows(workspace, definition=definition),
+        workflows=_collect_workflows(
+            workspace, definition=definition, include_source=include_workflow_source,
+        ),
         tables=_collect_tables(workspace, definition=definition),
         apps=_collect_apps(workspace, definition=definition),
         forms=_collect_forms(workspace, definition=definition),
@@ -371,11 +373,13 @@ def preview_zip(data: bytes) -> PreviewResult:
         return _parse_workspace(Path(tmp))
 
 
-def preview_zip_path(zip_path: Path) -> PreviewResult:
-    """Parse a Solution workspace zip from disk — no DB write, no S3, no build."""
+def preview_zip_path(zip_path: Path, *, enqueue: bool = False) -> PreviewResult:
+    """Read a zip preview. Enqueueing defers Python validation to the job."""
     with tempfile.TemporaryDirectory(prefix="bifrost-zip-preview-") as tmp:
         _safe_extract_path(zip_path, tmp)
-        return _parse_workspace(Path(tmp))
+        return _parse_workspace(
+            Path(tmp), validate_python=not enqueue, include_workflow_source=not enqueue,
+        )
 
 
 @dataclass(frozen=True)
@@ -479,15 +483,13 @@ def compute_upgrade_diff(
     return diff
 
 
-def _build_bundle(solution: Solution, preview: PreviewResult, workspace: Path) -> SolutionBundle:
-    """Build the full deploy bundle from a parsed workspace.
-
-    ``preview`` already holds the manifest entities; only the Python source has
-    to be read here (it is not part of the parse-only preview shape)."""
+def _build_bundle(
+    solution: Solution, preview: PreviewResult, workspace: Path, python_files: dict[str, str]
+) -> SolutionBundle:
+    """Build the bundle from manifest metadata and collected Python source."""
     import base64
 
-    from bifrost.commands.solution import _LOGO_CONTENT_TYPES, _collect_python_files
-    from bifrost.solution_definition import read_solution_definition
+    from bifrost.commands.solution import _LOGO_CONTENT_TYPES
 
     logo_b64: str | None = None
     logo_content_type: str | None = None
@@ -500,9 +502,7 @@ def _build_bundle(solution: Solution, preview: PreviewResult, workspace: Path) -
 
     return SolutionBundle(
         solution=solution,
-        python_files=_collect_python_files(
-            workspace, definition=read_solution_definition(workspace)
-        ),
+        python_files=python_files,
         workflows=preview.workflows,
         tables=preview.tables,
         apps=preview.apps,
@@ -692,7 +692,9 @@ def validate_install_zip(zip_path: Path, *, password: str | None) -> PreviewResu
     with tempfile.TemporaryDirectory(prefix="bifrost-zip-validate-") as tmp:
         _safe_extract_path(zip_path, tmp)
         workspace = Path(tmp)
-        preview = _parse_workspace(workspace)
+        preview = _parse_workspace(
+            workspace, validate_python=False, include_workflow_source=False,
+        )
         if not preview.slug or not preview.name:
             raise ValueError(
                 "zip is not a Solution workspace (missing bifrost.solution.yaml slug/name)"
@@ -728,14 +730,17 @@ async def _install_workspace(
     reactivate: bool,
     payload_archive: zipfile.ZipFile | None = None,
 ) -> Solution:
+    from bifrost.commands.solution import _collect_python_files
     from src.services.solutions.write_lock import solution_write_lock
 
-    preview = _parse_workspace(workspace)
+    preview = _parse_workspace(workspace, validate_python=False)
     if not preview.slug or not preview.name:
         raise ValueError(
             "zip is not a Solution workspace (missing bifrost.solution.yaml slug/name)"
         )
 
+    # Validate once before an install can create or reactivate a Solution row.
+    python_files = _collect_python_files(workspace)
     solution = await _resolve_or_create_solution(
         db,
         slug=preview.slug,
@@ -756,7 +761,7 @@ async def _install_workspace(
 
     # Build the bundle while the temp dir still exists (it reads Python +
     # app source fully into memory, so finalize_s3 is safe after teardown).
-    bundle = _build_bundle(solution, preview, workspace)
+    bundle = _build_bundle(solution, preview, workspace, python_files)
 
     # Module-closure gate: every ``modules.X`` import in the bundle must
     # resolve to a file in the bundle. Run BEFORE the write lock / any DB or
@@ -812,7 +817,7 @@ async def _install_workspace(
             )
 
         deployer = SolutionDeployer(db)
-        result = await deployer.deploy(bundle, force=force)
+        result = await deployer._deploy_validated_bundle(bundle, force=force)
         await db.commit()
         # S3 only after the DB is durable; still inside the lock so finalize
         # can't race another writer.
@@ -929,12 +934,14 @@ async def _deploy_workspace_to_solution(
     *,
     force: bool,
 ) -> DeployResult:
-    preview = _parse_workspace(workspace)
+    from bifrost.commands.solution import _read_python_files
+
+    preview = _parse_workspace(workspace, validate_python=False)
     if not preview.slug or not preview.name:
         raise ValueError(
             "zip is not a Solution workspace (missing bifrost.solution.yaml slug/name)"
         )
-    bundle = _build_bundle(solution, preview, workspace)
+    bundle = _build_bundle(solution, preview, workspace, _read_python_files(workspace))
 
     from src.services.solutions.dependency_walker import check_install_needs
 

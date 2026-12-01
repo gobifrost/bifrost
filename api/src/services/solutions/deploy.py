@@ -199,14 +199,13 @@ class SolutionWorkflowNameMismatch(Exception):
 
 def _validate_bundle_python_files(python_files: Mapping[str, str]) -> None:
     """Refuse unsupported decorators before a Solution deploy changes state."""
-    from bifrost.decorator_validation import validate_python_decorators
+    from bifrost.commands.solution import _validate_solution_python_files
     from bifrost.definition_validation import DefinitionValidationError
 
-    for path, source in sorted(python_files.items()):
-        try:
-            validate_python_decorators(source, path=path)
-        except DefinitionValidationError as exc:
-            raise SolutionDeployConflict(str(exc)) from exc
+    try:
+        _validate_solution_python_files(python_files)
+    except DefinitionValidationError as exc:
+        raise SolutionDeployConflict(str(exc)) from exc
 
 
 def _is_downgrade(new: str | None, current: str | None) -> bool:
@@ -449,7 +448,16 @@ class SolutionDeployer:
         raises here, before commit; finalize is just retryable PUTs.
         """
         _validate_bundle_python_files(bundle.python_files)
+        return await self._deploy_validated_bundle(bundle, force=force, file_mode=file_mode)
 
+    async def _deploy_validated_bundle(
+        self,
+        bundle: SolutionBundle,
+        *,
+        force: bool,
+        file_mode: str = "replace",
+    ) -> DeployResult:
+        """Apply a bundle whose Python source has passed decorator validation."""
         solution = bundle.solution
         sid = solution.id
         await self._report_phase("Reconciling Solution resources", 20)

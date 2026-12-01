@@ -2636,6 +2636,7 @@ async def _run_deploy_job(
         SolutionDeployConflict,
         SolutionWorkflowNameMismatch,
         UnmetDependency,
+        UnicodeDecodeError,
     ) as exc:
         # Caller errors (downgrade without force, invalid bundle, workflow-name
         # mismatch). Surfaced as the job error string for the poller to read.
@@ -2832,7 +2833,7 @@ async def deploy_solution(
 
     zip_path = await _spool_upload_to_temp(file, prefix="bifrost-solution-deploy-")
     try:
-        preview = preview_zip_path(zip_path)
+        preview = preview_zip_path(zip_path, enqueue=True)
     except (ValueError, zipfile.BadZipFile) as exc:
         _cleanup_file(zip_path)
         raise HTTPException(
@@ -3346,7 +3347,9 @@ async def install_from_repo(
                 detail=f"No bifrost.solution.yaml at "
                 f"{body.repo_subpath or '<repo root>'} in {body.repo_url}",
             )
-        parsed = _parse_workspace(root)
+        parsed = _parse_workspace(
+            root, validate_python=False, include_workflow_source=False,
+        )
         if not parsed.slug:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

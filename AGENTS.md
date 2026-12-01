@@ -227,7 +227,7 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 
 ## Product Updates
 
-Classify every PR in its canonical disposition file, `product-updates/dispositions/pr-<number>.json`. Product Updates announce new user-facing features or breaking changes. Routine bug fixes, hardening, and maintenance use `omit` with a reason; they need no announcement prose or prose-approval request. Read [`docs/product-updates-authoring.md`](docs/product-updates-authoring.md) before selecting or authoring an announcement, preparing a release, or validating Product Updates. Eligible announcement prose requires exact-text approval. The PR template is a proposal, not the durable decision.
+Read [`docs/product-updates-authoring.md`](docs/product-updates-authoring.md) before classifying a PR, drafting an announcement, or preparing a release. Classify first. Routine bug fixes, hardening, and maintenance use `omit` with a reason, including fixes users can observe. Ask for exact-text approval only for eligible announcements. Record the disposition for every PR in `product-updates/dispositions/pr-<number>.json`.
 
 ## Project Structure
 

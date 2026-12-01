@@ -37,7 +37,9 @@ Product Updates announce new user-facing features or breaking changes. Select
 catalog changes, containers, CI, and other maintenance, even when a repair
 changes behavior users can observe. These dispositions need no announcement
 prose or exact-text approval request. For example, repairing numeric table
-filters restores expected behavior; it adds no feature or breaking contract.
+filters restores expected behavior. Moving Solution decorator validation into
+its existing deploy job is also a repair, even though the job now reports the
+error. Classify the change before drafting or asking for prose approval.
 
 Use `highlight` or `other` only for an eligible feature or breaking change.
 Existing Fixed/Security categories remain supported for historical content;
