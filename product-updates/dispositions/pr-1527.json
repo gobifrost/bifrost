@@ -1,0 +1,10 @@
+{
+  "key": "pr:1527",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Repairs credential retention for expired GitHub App setups and disconnected Solution sources.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1527"]
+  }
+}

@@ -88,6 +88,30 @@ async def test_source_management_requires_platform_and_solution_permissions(e2e_
     response = e2e_client.delete(f"/api/github/app/solution-sources/{source['source_id']}",
         params={'organization_id': org1['id']}, headers=org1_user.headers)
     assert response.status_code == 403, response.text
+    response = e2e_client.delete(f"/api/github/app/solution-sources/{source['source_id']}/credentials",
+        params={'organization_id': org1['id']}, headers=org1_user.headers)
+    assert response.status_code == 403, response.text
+
+
+@pytest.mark.asyncio
+async def test_disconnected_source_can_be_removed_with_its_saved_app_credentials(
+    e2e_client, platform_admin, org1, source, db_session
+):
+    source_id = UUID(source['source_id'])
+    path = f"/api/github/app/solution-sources/{source_id}/credentials"
+    refused = e2e_client.delete(path, headers=platform_admin.headers, params={'organization_id': org1['id']})
+    assert refused.status_code == 409, refused.text
+
+    disconnected = e2e_client.delete(f"/api/github/app/solution-sources/{source_id}",
+        headers=platform_admin.headers, params={'organization_id': org1['id']})
+    assert disconnected.status_code == 204, disconnected.text
+
+    removed = e2e_client.delete(path, headers=platform_admin.headers, params={'organization_id': org1['id']})
+    assert removed.status_code == 204, removed.text
+    assert await db_session.get(SystemConfig, source_id) is None
+    reused = e2e_client.post('/api/github/app/reuse', headers=platform_admin.headers,
+        json={'organization_id': org1['id'], 'source_id': source['source_id']})
+    assert reused.status_code == 404, reused.text
 
 
 @pytest.mark.asyncio

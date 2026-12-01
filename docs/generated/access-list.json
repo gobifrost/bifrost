@@ -3849,6 +3849,20 @@
     "inline_effect": null,
     "intended_change": null,
     "mcp_tool": null,
+    "method": "DELETE",
+    "operation_id": null,
+    "path": "/api/github/app/setup/{setup_id}",
+    "permission": "platform.readwrite",
+    "reason": "Platform operator removes an exact-scope unfinished GitHub App setup and its cached user token."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "platform",
+    "current_gate": "evaluator",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
     "method": "GET",
     "operation_id": null,
     "path": "/api/github/app/solution-sources",
@@ -3868,6 +3882,20 @@
     "path": "/api/github/app/solution-sources/{source_id}",
     "permission": "platform.readwrite",
     "reason": "Platform operator disconnects an exact-scope Solution App source; bound installs fail closed."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "platform",
+    "current_gate": "evaluator",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "DELETE",
+    "operation_id": null,
+    "path": "/api/github/app/solution-sources/{source_id}/credentials",
+    "permission": "platform.readwrite",
+    "reason": "Platform operator removes a disconnected exact-scope Solution App source and its stored App credentials."
   },
   {
     "access_class": "permission",

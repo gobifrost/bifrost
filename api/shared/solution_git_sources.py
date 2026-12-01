@@ -118,6 +118,15 @@ async def disable_source(db: AsyncSession, source_id: UUID, scope: UUID | None, 
     await db.commit()
 
 
+async def remove_source(db: AsyncSession, source_id: UUID, scope: UUID | None) -> None:
+    """Delete a disconnected source and the App credentials it stores."""
+    row, payload = await load_source(db, source_id, scope, allow_disabled=True)
+    if payload["enabled"]:
+        raise fail("Disconnect this source before removing it.", 409)
+    await db.delete(row)
+    await db.commit()
+
+
 async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None) -> GitAppSetupResponse:
     if source_id:
         _, payload = await load_source(db, source_id, target_scope, allow_disabled=True)

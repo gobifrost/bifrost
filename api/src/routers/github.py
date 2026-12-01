@@ -103,6 +103,11 @@ async def get_app_setup(user: CurrentActiveUser, ctx: Context, db: DbSession, pu
     return await github_git_app.latest_setup(db, str(user.user_id), ctx.org_id, purpose)
 
 
+@router.delete("/app/setup/{setup_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_app_setup(setup_id: uuid.UUID, user: CurrentActiveUser, ctx: Context, db: DbSession):
+    await github_git_app.delete_setup(db, setup_id, scope=ctx.org_id)
+
+
 @router.post("/app/manifest", response_model=GitAppManifestResponse)
 async def start_app_manifest(body: GitAppManifestRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
     if body.purpose == "solution":
@@ -175,6 +180,14 @@ async def disconnect_solution_source(source_id: uuid.UUID, user: CurrentActiveUs
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)
     await disable_source(db, source_id, scope, user.email)
+
+
+@router.delete("/app/solution-sources/{source_id}/credentials", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_solution_source_credentials(source_id: uuid.UUID, user: CurrentActiveUser, ctx: Context, db: DbSession, organization_id: str | None = None):
+    from shared.solution_git_sources import remove_source
+    scope = query_scope(organization_id, ctx.org_id)
+    await authorize_source_scope(db, user, scope)
+    await remove_source(db, source_id, scope)
 
 
 # =============================================================================

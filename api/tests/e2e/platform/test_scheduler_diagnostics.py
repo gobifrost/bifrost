@@ -55,6 +55,7 @@ class TestSchedulerDiagnostics:
             "app_sdk_upgrades",
             "model_catalog_refresh",
             "solution_export_job_cleanup",
+            "github_setup_cleanup",
             "run_retention",
             "stuck_event_cleanup",
             "worker_metrics_sampling",

@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import jwt
+from cryptography.fernet import InvalidToken
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
@@ -30,8 +31,12 @@ from src.services.oauth_state_core import (
 )
 
 SETUP_TTL = timedelta(minutes=30)
+# An expired ``ready`` setup may still be used by an admitted connect job.
+SETUP_READY_SECRET_GRACE = timedelta(hours=24)
+SETUP_DELETE_GRACE = timedelta(days=7)
 STATE_AUDIENCE = "bifrost-git-app"
 _NAME = re.compile(r"[A-Za-z0-9_.-]+\Z")
+logger = logging.getLogger(__name__)
 
 
 class _ManifestCodeLogFilter(logging.Filter):
@@ -126,7 +131,7 @@ async def _row(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | Non
         raise fail("GitHub setup was not found.", 404)
     payload = json.loads(_get_fernet().decrypt(row.value_bytes or b""))
     if not expired_ok and datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
-        raise fail("GitHub setup expired. Start a new authorization for the saved App.", 410)
+        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
     return row, payload
 
 
@@ -137,8 +142,108 @@ async def _save(db: AsyncSession, row: SystemConfig, payload: dict) -> None:
     await db.commit()
 
 
+def _strip_app_secrets(payload: dict) -> bool:
+    app = payload.get("app")
+    if not isinstance(app, dict) or not ({"private_key", "client_secret"} & app.keys()):
+        return False
+    payload["app"] = {
+        key: value for key, value in app.items()
+        if key not in {"private_key", "client_secret"}
+    }
+    return True
+
+
+def _expires_at(payload: dict) -> datetime | None:
+    try:
+        return datetime.fromisoformat(payload["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+async def _clear_user_token(setup_id: UUID) -> None:
+    try:
+        redis = await get_shared_redis()
+        await redis.delete(f"github:setup-user-token:{setup_id}")
+    except Exception:
+        # A Redis outage must not hide the stored setup from Settings.
+        logger.warning("GitHub setup user token could not be cleared", exc_info=True)
+
+
+async def _scrub_expired_setup(
+    db: AsyncSession, row: SystemConfig, payload: dict, *, now: datetime | None = None
+) -> dict:
+    """Erase setup secrets once expired, keeping the row for explicit removal."""
+    current = now or datetime.now(timezone.utc)
+    expires_at = _expires_at(payload)
+    if payload.get("stage") == "connected" or expires_at is None or expires_at > current:
+        return payload
+    if payload.get("stage") == "ready" and expires_at > current - SETUP_READY_SECRET_GRACE:
+        return payload
+    if _strip_app_secrets(payload):
+        await _save(db, row, payload)
+    await _clear_user_token(UUID(row.key))
+    return payload
+
+
+async def delete_setup(
+    db: AsyncSession,
+    setup_id: UUID,
+    *,
+    scope: UUID | None,
+) -> None:
+    """Remove an unfinished setup and its cached user token."""
+    row = (await db.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup", SystemConfig.key == str(setup_id),
+        SystemConfig.organization_id == scope,
+    ).execution_options(populate_existing=True))).scalar_one_or_none()
+    if row is None:
+        raise fail("GitHub setup was not found.", 404)
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes or b""))
+    if payload.get("stage") == "connected":
+        raise fail("This setup is already connected. Disconnect the workspace instead.", 409)
+    await db.delete(row)
+    await db.commit()
+    await _clear_user_token(setup_id)
+
+
+async def scrub_expired_setups(
+    db: AsyncSession, *, now: datetime | None = None
+) -> dict[str, int]:
+    """Erase secrets from expired setups and delete rows past the grace period."""
+    current = now or datetime.now(timezone.utc)
+    rows = (await db.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup",
+    ).limit(1000))).scalars().all()
+    scrubbed = deleted = 0
+    for row in rows:
+        try:
+            payload = json.loads(_get_fernet().decrypt(row.value_bytes or b""))
+        except (InvalidToken, ValueError, TypeError):
+            logger.warning("Unreadable GitHub setup row skipped: %s", row.id)
+            continue
+        expires_at = _expires_at(payload)
+        if payload.get("stage") == "connected" or expires_at is None or expires_at > current:
+            continue
+        setup_id = UUID(row.key)
+        if expires_at <= current - SETUP_DELETE_GRACE:
+            await db.delete(row)
+            deleted += 1
+        elif payload.get("stage") != "ready" or expires_at <= current - SETUP_READY_SECRET_GRACE:
+            if _strip_app_secrets(payload):
+                row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+                row.value_json = {"stage": payload["stage"]}
+                row.updated_at = current
+                scrubbed += 1
+        else:
+            continue
+        await _clear_user_token(setup_id)
+    await db.commit()
+    return {"scrubbed": scrubbed, "deleted": deleted}
+
+
 async def get_setup(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
-    _, payload = await _row(db, setup_id, user_id, scope, expired_ok=True)
+    row, payload = await _row(db, setup_id, user_id, scope, expired_ok=True)
+    payload = await _scrub_expired_setup(db, row, payload)
     return setup_response(setup_id, payload)
 
 
@@ -156,6 +261,7 @@ async def latest_setup(db: AsyncSession, user_id: str, scope: UUID | None, purpo
     if current is None:
         return None
     row, payload = current
+    payload = await _scrub_expired_setup(db, row, payload)
     if payload["stage"] == "registration":
         # The browser may have registered the App without returning to Bifrost.
         # Project recovery in the UI while allowing the original callback once.
@@ -269,7 +375,7 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
 
 
 async def authorize_setup(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> str:
-    row, payload = await _row(db, setup_id, user_id, scope, expired_ok=True)
+    row, payload = await _row(db, setup_id, user_id, scope)
     if not payload.get("app"):
         raise fail("Finish App registration or use an existing App first.", 409)
     if payload["stage"] == "connected":
@@ -307,7 +413,7 @@ async def complete_authorization(db: AsyncSession, code: str, state: str, user_i
     redis = await get_shared_redis()
     remaining = int((datetime.fromisoformat(payload["expires_at"]) - datetime.now(timezone.utc)).total_seconds())
     if remaining <= 0:
-        raise fail("GitHub setup expired. Authorize again to resume.", 410)
+        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
     await redis.setex(f"github:setup-user-token:{setup_id}", remaining,
                      _get_fernet().encrypt(result["access_token"].encode()).decode())
     payload["stage"] = "installation"
