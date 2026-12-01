@@ -1,0 +1,14 @@
+{
+  "key": "pr:1529",
+  "classification": "highlight",
+  "entry_ids": [
+    "3b517cee-93be-4bbf-8d03-e1f76ea54c44"
+  ],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1529",
+      "The maintainer requested merge in response to the exact Product Updates wording."
+    ]
+  }
+}

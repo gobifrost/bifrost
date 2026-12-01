@@ -37,7 +37,7 @@ import httpx
 import yaml
 
 from bifrost.client import BifrostClient
-from bifrost.commands.base import output_result
+from bifrost.commands.base import json_output_option, output_result
 from bifrost.credentials import resolve_environment_url
 from bifrost.org_target import org_option, resolve_org_target
 from bifrost.platform_jobs import poll_platform_job
@@ -341,14 +341,18 @@ def update_cmd(
     asyncio.run(_run())
 
 
-async def _resolve_solution_git_ref(client: BifrostClient, solution_ref: str) -> dict[str, Any]:
-    """Resolve an install id or unambiguous slug for managed Git operations."""
+async def list_solution_installs(client: BifrostClient) -> list[dict[str, Any]]:
     response = await client.get("/api/solutions")
     if response.status_code != 200:
         raise click.ClickException(
             f"Failed to list Solution installs ({response.status_code}): {response.text[:200]}"
         )
-    installs = response.json().get("solutions", [])
+    return response.json()["solutions"]
+
+
+async def resolve_solution_git_ref(client: BifrostClient, solution_ref: str) -> dict[str, Any]:
+    """Resolve an install id or unambiguous slug for managed Git operations."""
+    installs = await list_solution_installs(client)
     matches = [install for install in installs if install.get("id") == solution_ref]
     if not matches:
         matches = [install for install in installs if install.get("slug") == solution_ref]
@@ -407,9 +411,23 @@ def solution_git_group() -> None:
     pass
 
 
-@solution_git_group.command(name="sources", help="List authorized private repository source IDs in a scope.")
+def _render_solution_git_sources(result: dict[str, Any]) -> None:
+    sources = result["sources"]
+    if not sources:
+        click.echo("No saved Solution Git sources in this scope.")
+        return
+    for source in sources:
+        status = "Connected" if source["enabled"] else "Disconnected"
+        click.echo(f"{source['id']}  {status}  {source['app_name']}")
+        for repository in source["repositories"]:
+            click.echo(f"  {repository['full_name']}")
+
+
+@solution_git_group.command(name="sources", help="List saved private repository sources, including disconnected sources.")
 @org_option
-def solution_git_sources_cmd(org: str | None, is_global: bool) -> None:
+@json_output_option
+@click.pass_context
+def solution_git_sources_cmd(ctx: click.Context, org: str | None, is_global: bool) -> None:
     async def _run() -> None:
         client = BifrostClient.get_instance(require_auth=True)
         target = await resolve_org_target(org, is_global, RefResolver(client))
@@ -417,7 +435,26 @@ def solution_git_sources_cmd(org: str | None, is_global: bool) -> None:
         response = await client.get("/api/solutions/git-sources", params=params)
         if response.status_code != 200:
             raise click.ClickException(f"Could not list Solution Git sources ({response.status_code}): {response.text[:200]}")
-        output_result(response.json())
+        output_result(response.json(), ctx=ctx, human=_render_solution_git_sources)
+    asyncio.run(_run())
+
+
+@solution_git_group.command(name="delete-source")
+@click.argument("source_id", type=click.UUID)
+@org_option
+def solution_git_delete_source_cmd(source_id: UUID, org: str | None, is_global: bool) -> None:
+    """Delete a disconnected Git source and its saved credentials from Bifrost."""
+    async def _run() -> None:
+        client = BifrostClient.get_instance(require_auth=True)
+        target = await resolve_org_target(org, is_global, RefResolver(client))
+        params = {"organization_id": target.organization_id or "GLOBAL"} if target.is_set else {}
+        response = await client.delete(f"/api/github/app/solution-sources/{source_id}/credentials", params=params)
+        if response.status_code != 204:
+            raise click.ClickException(
+                f"Could not delete Solution Git source ({response.status_code}): {response.text[:200]}"
+            )
+        click.echo(f"Deleted Solution Git source {source_id} and its saved credentials from Bifrost.")
+
     asyncio.run(_run())
 
 
@@ -432,52 +469,58 @@ def solution_git_connect_cmd(
 ) -> None:
     """Connect an existing install; repository updates become its sole writer."""
 
+    client = BifrostClient.get_instance(require_auth=True)
+
     async def _run() -> None:
-        client = BifrostClient.get_instance(require_auth=True)
-        solution = await _resolve_solution_git_ref(client, solution_ref)
-        response = await client.patch(
-            f"/api/solutions/{solution['id']}",
-            json={
-                "git_connected": True,
-                "git_source_id": git_source_id,
-                "git_repo_url": repository_url,
-                "repo_subpath": repo_subpath,
-                "git_ref": git_ref,
-            },
-        )
-        if response.status_code != 200:
-            raise click.ClickException(
-                f"Failed to connect Solution Git ({response.status_code}): {response.text[:200]}"
-            )
-        click.echo(
-            f"Connected Solution install {solution['id']} to Git. "
-            "Repository sync is now its only writer."
-        )
+        solution = await resolve_solution_git_ref(client, solution_ref)
+        await connect_solution_git(client, solution["id"], repository_url, repo_subpath, git_ref, git_source_id)
 
     asyncio.run(_run())
+
+
+async def connect_solution_git(
+    client: BifrostClient,
+    solution_id: str,
+    repository_url: str,
+    repo_subpath: str | None,
+    git_ref: str,
+    git_source_id: str | None,
+) -> None:
+    response = await client.patch(
+        f"/api/solutions/{solution_id}",
+        json={
+            "git_connected": True,
+            "git_source_id": git_source_id,
+            "git_repo_url": repository_url,
+            "repo_subpath": repo_subpath,
+            "git_ref": git_ref,
+        },
+    )
+    if response.status_code != 200:
+        raise click.ClickException(
+            f"Failed to connect Solution Git ({response.status_code}): {response.text[:200]}"
+        )
+    click.echo(f"Connected Solution install {solution_id} to Git. Repository sync is now its only writer.")
 
 
 @solution_git_group.command(name="disconnect")
 @click.argument("solution_ref")
 def solution_git_disconnect_cmd(solution_ref: str) -> None:
     """Disconnect Git so future updates are manual Solution deployments."""
+    client = BifrostClient.get_instance(require_auth=True)
+    asyncio.run(disconnect_solution_git(client, solution_ref))
 
-    async def _run() -> None:
-        client = BifrostClient.get_instance(require_auth=True)
-        solution = await _resolve_solution_git_ref(client, solution_ref)
-        response = await client.patch(
-            f"/api/solutions/{solution['id']}", json={"git_connected": False}
-        )
-        if response.status_code != 200:
-            raise click.ClickException(
-                f"Failed to disconnect Solution Git ({response.status_code}): {response.text[:200]}"
-            )
-        click.echo(
-            f"Disconnected Solution install {solution['id']}. "
-            "Future updates require an explicit deploy."
-        )
 
-    asyncio.run(_run())
+async def disconnect_solution_git(client: BifrostClient, solution_ref: str) -> None:
+    solution = await resolve_solution_git_ref(client, solution_ref)
+    response = await client.patch(
+        f"/api/solutions/{solution['id']}", json={"git_connected": False}
+    )
+    if response.status_code != 200:
+        raise click.ClickException(
+            f"Failed to disconnect Solution Git ({response.status_code}): {response.text[:200]}"
+        )
+    click.echo(f"Disconnected Solution install {solution['id']} from Git. Future updates require an explicit deploy.")
 
 
 @solution_group.command(name="sync", help="Update a Git-connected Solution from its configured ref.")
@@ -487,7 +530,7 @@ def solution_sync_cmd(solution_ref: str) -> None:
 
     async def _run() -> None:
         client = BifrostClient.get_instance(require_auth=True)
-        solution = await _resolve_solution_git_ref(client, solution_ref)
+        solution = await resolve_solution_git_ref(client, solution_ref)
         response = await client.post(f"/api/solutions/{solution['id']}/sync", json={})
         if response.status_code not in {200, 202}:
             raise click.ClickException(

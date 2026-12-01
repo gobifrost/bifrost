@@ -130,3 +130,45 @@ def test_private_sources_listing_keeps_global_explicit(monkeypatch):
     result = CliRunner().invoke(solution_group, ["git", "sources", "--global"])
     assert result.exit_code == 0, result.output
     client.get.assert_awaited_once_with("/api/solutions/git-sources", params={"organization_id": ""})
+
+
+def test_private_sources_listing_shows_disconnected_credentials(monkeypatch):
+    client = mock.AsyncMock()
+    client.get.return_value = _Response({"sources": [{
+        "id": SOLUTION_ID,
+        "app_name": "Solutions App",
+        "enabled": False,
+        "repositories": [{"full_name": "acme/private"}],
+    }]})
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: client)
+
+    result = CliRunner().invoke(solution_group, ["git", "sources"])
+
+    assert result.exit_code == 0, result.output
+    assert f"{SOLUTION_ID}  Disconnected  Solutions App" in result.output
+    assert "acme/private" in result.output
+
+
+def test_delete_private_source_removes_saved_credentials_in_scope(monkeypatch):
+    client = mock.AsyncMock()
+    client.delete.return_value = _Response({}, 204)
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: client)
+
+    result = CliRunner().invoke(solution_group, ["git", "delete-source", SOLUTION_ID, "--global"])
+
+    assert result.exit_code == 0, result.output
+    client.delete.assert_awaited_once_with(
+        f"/api/github/app/solution-sources/{SOLUTION_ID}/credentials",
+        params={"organization_id": "GLOBAL"},
+    )
+
+
+def test_delete_private_source_reports_enabled_source_conflict(monkeypatch):
+    client = mock.AsyncMock()
+    client.delete.return_value = _Response({"detail": "Disconnect the source before removing it."}, 409)
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: client)
+
+    result = CliRunner().invoke(solution_group, ["git", "delete-source", SOLUTION_ID])
+
+    assert result.exit_code == 1
+    assert "Disconnect the source before removing it." in result.output

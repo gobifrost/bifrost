@@ -1737,6 +1737,10 @@ def handle_git(args: list[str]) -> int:
 
     subcmd = args[0].lower()
     sub_args = args[1:]
+    if subcmd == "connections":
+        from bifrost.commands.git_connections import handle_git_connections
+
+        return handle_git_connections(sub_args)
 
     try:
         client = BifrostClient.get_instance(require_auth=True)
@@ -1885,6 +1889,7 @@ Subcommands:
   commit -m "message"            Regenerate manifest, stage, preflight, commit
   sync [--confirm-deletes]       Fetch, reconcile, publish, and import workspace changes
   connect URL [options]          Preview and connect a workspace repository safely
+  connections <list|create|delete>  Manage Workspace Sync and Solution Git connections
   abort-merge                    Restore the working tree before the current merge
   push                           Deprecated alias for sync
   resolve path=strategy [...]    Resolve merge conflicts (keep_local or keep_remote)
