@@ -13,7 +13,7 @@ from src.services.agent_runtime.retry_transport import (
     ai_retry_context,
     get_ai_retry_http_client,
 )
-from src.services.embeddings.base import BaseEmbeddingClient, EmbeddingConfig
+from src.services.embeddings.base import BaseEmbeddingClient, EmbeddingConfig, EmbeddingPurpose
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ class OpenAIEmbeddingClient(BaseEmbeddingClient):
             max_retries=0,
         )
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str], *, purpose: EmbeddingPurpose = "document") -> list[list[float]]:
         """
         Generate embeddings for a list of texts.
 
@@ -97,10 +97,16 @@ class OpenAIEmbeddingClient(BaseEmbeddingClient):
                 model=self.config.model,
                 surface="embeddings",
             ):
+                request_options = (
+                    {"extra_body": {"input_type": purpose}}
+                    if self.config.protocol == "openai_input_type"
+                    else {}
+                )
                 response = await self._client.embeddings.create(
                     input=texts,
                     model=self.config.model,
                     encoding_format="float",
+                    **request_options,
                 )
         except Exception as e:
             logger.exception(f"Failed to generate embeddings: {e}")
@@ -120,23 +126,10 @@ class OpenAIEmbeddingClient(BaseEmbeddingClient):
                 f"Empty 200 from embeddings endpoint at batch_size={len(texts)}; "
                 f"splitting into {mid} + {len(texts) - mid} and retrying"
             )
-            left = await self.embed(texts[:mid])
-            right = await self.embed(texts[mid:])
+            left = await self.embed(texts[:mid], purpose=purpose)
+            right = await self.embed(texts[mid:], purpose=purpose)
             return left + right
 
         # Sort by index to ensure order matches input
         sorted_data = sorted(response.data, key=lambda x: x.index)
         return [item.embedding for item in sorted_data]
-
-    async def embed_single(self, text: str) -> list[float]:
-        """
-        Generate embedding for a single text.
-
-        Args:
-            text: Text string to embed
-
-        Returns:
-            Embedding vector as a list of floats
-        """
-        embeddings = await self.embed([text])
-        return embeddings[0]

@@ -31,6 +31,9 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { $api } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
+
+type EmbeddingProtocol = NonNullable<components["schemas"]["EmbeddingConfigRequest"]["protocol"]>;
 
 export function AIEmbeddingSettings() {
 	const { data: connections = [], isLoading: loadingConnections, isError: connectionsError, isFetching: fetchingConnections, refetch: refetchConnections } =
@@ -48,6 +51,7 @@ export function AIEmbeddingSettings() {
 	);
 	const [connectionId, setConnectionId] = useState("");
 	const [model, setModel] = useState("");
+	const [protocol, setProtocol] = useState<EmbeddingProtocol>("openai");
 	const [confirmReindex, setConfirmReindex] = useState(false);
 	const [dirty, setDirty] = useState(false);
 	const [saveError, setSaveError] = useState(false);
@@ -70,6 +74,7 @@ export function AIEmbeddingSettings() {
 		if (!dirty) {
 			setConnectionId(config?.connection_id ?? "");
 			setModel(config?.model ?? "");
+			setProtocol(config?.protocol ?? "openai");
 		}
 	}
 
@@ -83,6 +88,7 @@ export function AIEmbeddingSettings() {
 				body: {
 					connection_id: connectionId,
 					model: model.trim(),
+					protocol,
 					confirm_reindex: confirmed,
 				},
 			});
@@ -187,6 +193,38 @@ export function AIEmbeddingSettings() {
 						value={model}
 						onValueChange={(value) => { setDirty(true); setModel(value); }}
 					/>
+					<div className="space-y-2">
+						<Label htmlFor="embedding-protocol">Embedding API</Label>
+						<Select
+							value={protocol}
+							onValueChange={(value: EmbeddingProtocol) => {
+								setDirty(true);
+								setProtocol(value);
+							}}
+							disabled={!connectionId || loading || saving || confirmReindex || connectionsError || configError}
+						>
+							<SelectTrigger id="embedding-protocol" className="min-h-11 w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="openai">OpenAI-Compatible</SelectItem>
+								<SelectItem value="openai_input_type">OpenAI-Compatible With Input Type</SelectItem>
+								<SelectItem value="cohere">Cohere</SelectItem>
+							</SelectContent>
+						</Select>
+						{protocol === "cohere" && (
+							<p className="text-sm text-muted-foreground">
+								Use a Cohere connection or a custom v2 endpoint. For Microsoft Foundry,
+								use the resource URL ending in <code>/providers/cohere/v2</code> and
+								enter the deployment name as the model.
+							</p>
+						)}
+						{protocol === "openai_input_type" && (
+							<p className="text-sm text-muted-foreground">
+								Use this when the endpoint accepts document and query values for <code>input_type</code>.
+							</p>
+						)}
+					</div>
 					{saveError && !confirmReindex && <p role="alert" className="text-sm text-destructive">Could not save embeddings. Your selections are preserved; try again.</p>}
 					<div className="flex justify-end">
 						<Button
@@ -216,9 +254,8 @@ export function AIEmbeddingSettings() {
 							Re-embed existing knowledge?
 						</AlertDialogTitle>
 						<AlertDialogDescription>
-							This model is incompatible with some stored vectors.
-							Saving will start a background reindex so knowledge
-							search remains accurate.
+							Saving updates the embedding configuration and starts a background reindex
+							for existing knowledge and memories.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					{saveError && <p role="alert" className="text-sm text-destructive">Could not save and reindex. Your selections are preserved; try again.</p>}

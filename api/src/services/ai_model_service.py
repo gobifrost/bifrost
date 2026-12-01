@@ -7,7 +7,8 @@ import base64
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from cryptography.fernet import Fernet
@@ -18,7 +19,7 @@ from sqlalchemy.orm import joinedload, selectinload, with_expression
 from src.config import get_settings
 from src.models.contracts.ai_models import AIModelAssignmentKey, AIProviderKind
 from src.models.contracts.artifacts import ModelCapabilities
-from src.models.contracts.llm import LLMModelInfo
+from src.models.contracts.llm import EmbeddingProtocol, LLMModelInfo
 from src.models.orm.agents import Agent
 from src.models.orm.ai_models import (
     AIEmbeddingConfig,
@@ -283,6 +284,41 @@ class AIModelService:
         if provider == "openai" and endpoint in (None, "https://api.openai.com/v1"):
             return None
         return endpoint
+
+    def embedding_protocol_endpoint(
+        self, connection: AIProviderConnection, protocol: EmbeddingProtocol
+    ) -> str | None:
+        if protocol == "cohere" and connection.catalog_provider_id == "cohere":
+            return "https://api.cohere.com/v2"
+        return self.embedding_client_endpoint(connection.provider, connection.endpoint)
+
+    def embedding_client_config(
+        self,
+        connection: AIProviderConnection,
+        model: str,
+        protocol: EmbeddingProtocol,
+        *,
+        dimensions: int = 1536,
+    ) -> EmbeddingConfig:
+        from src.services.embeddings.base import EmbeddingConfig
+
+        if self.client_provider(connection.provider) != "openai":
+            raise ValueError("Embeddings require an OpenAI-compatible provider connection.")
+        endpoint = self.embedding_protocol_endpoint(connection, protocol)
+        if protocol == "cohere":
+            url = urlsplit(endpoint or "")
+            if not url.netloc or not url.path.rstrip("/").endswith("/v2") or url.query or url.fragment:
+                raise ValueError(
+                    "For the Cohere API, select a Cohere connection or use an endpoint "
+                    "ending in /v2. In Microsoft Foundry, use /providers/cohere/v2."
+                )
+        return EmbeddingConfig(
+            api_key=self.decrypt_api_key(connection.encrypted_api_key),
+            model=model,
+            dimensions=dimensions,
+            endpoint=endpoint,
+            protocol=protocol,
+        )
 
     async def resolve_config(
         self,
@@ -1317,12 +1353,32 @@ class AIModelService:
                    "; the catalog lists no reasoning control for it")
             )
 
+    async def lock_embedding_configuration(self) -> None:
+        """Serialize embedding configuration changes and reindex admission."""
+        from src.models.orm.platform_jobs import PlatformJob
+        from src.services.platform_jobs import ACTIVE_PLATFORM_JOB_STATUSES
+
+        await self.session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext("embedding.reindex")))
+        )
+        active = await self.session.scalar(
+            select(PlatformJob.id)
+            .where(
+                PlatformJob.job_type == "embedding.reindex",
+                PlatformJob.status.in_(ACTIVE_PLATFORM_JOB_STATUSES),
+            )
+            .limit(1)
+        )
+        if active is not None:
+            raise ValueError("Embeddings are being reindexed. Try again when the reindex finishes.")
+
     async def get_embedding_config_row(self) -> AIEmbeddingConfig | None:
         return (
             (
                 await self.session.execute(
                     select(AIEmbeddingConfig)
                     .options(joinedload(AIEmbeddingConfig.connection))
+                    .execution_options(populate_existing=True)
                     .where(AIEmbeddingConfig.key == "default")
                 )
             )
@@ -1337,6 +1393,7 @@ class AIModelService:
         connection_id: UUID,
         model: str,
         dimensions: int,
+        protocol: EmbeddingProtocol = "openai",
     ) -> AIEmbeddingConfig:
         trimmed_model = model.strip()
         if not trimmed_model:
@@ -1349,6 +1406,7 @@ class AIModelService:
             config.connection_id = connection_id
             config.model = trimmed_model
             config.dimensions = dimensions
+            config.protocol = protocol
             config.updated_at = datetime.now(timezone.utc)
         else:
             config = AIEmbeddingConfig(
@@ -1356,6 +1414,7 @@ class AIModelService:
                 connection_id=connection_id,
                 model=trimmed_model,
                 dimensions=dimensions,
+                protocol=protocol,
             )
             self.session.add(config)
         await self.session.flush()
@@ -1370,26 +1429,17 @@ class AIModelService:
         return True
 
     async def resolve_embedding_config(self) -> EmbeddingConfig:
-        from src.services.embeddings.base import EmbeddingConfig
-
         config = await self.get_embedding_config_row()
         if not config:
             raise ValueError(
                 "No embedding configuration found. "
                 "Please configure embedding settings in System Settings > AI Configuration."
             )
-        connection = config.connection
-        if self.client_provider(connection.provider) != "openai":
-            raise ValueError(
-                f"Embedding provider connection '{connection.name}' is not OpenAI-compatible."
-            )
-        return EmbeddingConfig(
-            api_key=self.decrypt_api_key(connection.encrypted_api_key),
-            model=config.model,
+        return self.embedding_client_config(
+            config.connection,
+            config.model,
+            cast(EmbeddingProtocol, config.protocol),
             dimensions=config.dimensions,
-            endpoint=self.embedding_client_endpoint(
-                connection.provider, connection.endpoint
-            ),
         )
 
     async def _failover_dependents(self, profile_id: UUID) -> list[str]:

@@ -64,6 +64,28 @@ class TestEndpointPropagation:
         config = await get_embedding_config(db_session)
         assert config.endpoint is None
 
+    @pytest.mark.asyncio
+    async def test_native_cohere_embeddings_use_cohere_v2_with_catalog_connection(self, db_session):
+        service = AIModelService(db_session)
+        connection = await service.create_connection(
+            name="Cohere",
+            provider="openai_compatible",
+            api_key="cohere-test-key",
+            endpoint=None,
+            catalog_provider_id="cohere",
+        )
+        await service.set_embedding_config(
+            connection_id=connection.id,
+            model="embed-v4.0",
+            dimensions=1536,
+            protocol="cohere",
+        )
+
+        config = await get_embedding_config(db_session)
+        assert config.endpoint == "https://api.cohere.com/v2"
+        assert config.protocol == "cohere"
+        assert connection.endpoint == "https://api.cohere.ai/compatibility/v1"
+
 
 def _httpx_response(payload, status_code: int = 200) -> MagicMock:
     """Build a mock httpx Response."""

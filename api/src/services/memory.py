@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm import MemoryEntry, MemoryStore, SystemConfig, User
 from src.services.embeddings import get_embedding_client
+from src.services.embeddings.base import EmbeddingPurpose
 
 MEMORY_CONFIG_CATEGORY = "memory"
 MEMORY_CONFIG_KEY = "settings"
@@ -113,7 +114,7 @@ class MemoryService:
 
     async def save(self, content: str, metadata: dict[str, Any]) -> MemoryEntry:
         await self._require_enabled()
-        embedding = await self._embed(content)
+        embedding = await self._embed(content, purpose="document")
         store = await self._get_or_create_store()
         entry = MemoryEntry(
             store_id=store.id,
@@ -130,7 +131,7 @@ class MemoryService:
         store = await self._get_store()
         if store is None:
             return []
-        query_embedding = await self._embed(query)
+        query_embedding = await self._embed(query, purpose="query")
         distance = MemoryEntry.embedding.cosine_distance(query_embedding).label("distance")
         result = await self.session.execute(
             select(MemoryEntry, distance)
@@ -164,10 +165,10 @@ class MemoryService:
                 "Memory must be enabled by the platform and not disabled by the user"
             )
 
-    async def _embed(self, text: str) -> list[float]:
+    async def _embed(self, text: str, *, purpose: EmbeddingPurpose) -> list[float]:
         try:
             client = await get_embedding_client(self.session)
-            return await client.embed_single(text)
+            return await client.embed_single(text, purpose=purpose)
         except ValueError as exc:
             raise MemoryConfigurationError(str(exc)) from exc
 

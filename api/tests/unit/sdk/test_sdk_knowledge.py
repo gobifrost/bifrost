@@ -43,10 +43,10 @@ def _session():
 
 class _FakeEmbedder:
     def __init__(self):
-        self.embed_single_calls: list[str] = []
+        self.embed_single_calls: list[tuple[str, str]] = []
 
-    async def embed_single(self, text):
-        self.embed_single_calls.append(text)
+    async def embed_single(self, text, *, purpose):
+        self.embed_single_calls.append((text, purpose))
         return [0.1, 0.2, 0.3]
 
 
@@ -306,7 +306,7 @@ class TestSearchService:
                 org_id=org_id,
             )
 
-        assert embedder.embed_single_calls == ["my query"]
+        assert embedder.embed_single_calls == [("my query", "query")]
         _, kwargs = repo.search.await_args
         assert kwargs["query_text"] == "my query"
         assert kwargs["namespace"] == ["default"]

@@ -4,6 +4,7 @@ LLM Configuration Pydantic Models
 Request/response models for LLM admin endpoints.
 """
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -35,11 +36,15 @@ class LLMModelInfo(BaseModel):
 # =============================================================================
 
 
+EmbeddingProtocol = Literal["openai", "openai_input_type", "cohere"]
+
+
 class EmbeddingConfigResponse(BaseModel):
     """Embedding configuration response (API key is never returned)."""
 
     connection_id: UUID | None = None
     model: str = "text-embedding-3-small"
+    protocol: EmbeddingProtocol = "openai"
     dimensions: int = 1536  # Last-known vector size; informational only.
     endpoint: str | None = None  # Resolved endpoint (dedicated, inherited, or null = OpenAI default).
     is_configured: bool = True
@@ -58,11 +63,12 @@ class EmbeddingConfigRequest(BaseModel):
         "text-embedding-3-small",
         description="Embedding model identifier",
     )
+    protocol: EmbeddingProtocol = "openai"
     confirm_reindex: bool = Field(
         default=False,
         description=(
-            "When the new model's vector dimension differs from the saved one and "
-            "knowledge_store has existing rows, the first POST returns "
+            "When the embedding configuration changes or stale vectors exist and "
+            "there are existing knowledge or memory vectors, the first POST returns "
             "needs_reindex_confirmation. Re-POST with this flag set to true to "
             "persist the new config and trigger a reindex."
         ),
@@ -107,7 +113,7 @@ class EmbeddingReindexResponse(BaseModel):
     )
     row_count: int = Field(
         ...,
-        description="Number of knowledge_store rows that will be re-embedded.",
+        description="Number of stored knowledge and memory vectors that will be rebuilt.",
     )
 
 
@@ -117,9 +123,9 @@ class EmbeddingConfigSaveResponse(BaseModel):
 
     Two shapes:
     - Save persisted: `saved=True`, `config` populated, `notification_id` set if
-      a reindex was kicked off (dim change confirmed).
+      a confirmed reindex was kicked off.
     - Confirmation needed: `saved=False`, `needs_reindex_confirmation=True`,
-      and the dim-change details populated. Re-POST with `confirm_reindex: true`
+      and the reindex details populated. Re-POST with `confirm_reindex: true`
       to proceed.
     """
 

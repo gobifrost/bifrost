@@ -10,7 +10,13 @@ from src.services.memory import MemoryDisabledError, MemoryService
 
 
 class _FakeEmbedder:
-    async def embed_single(self, text: str) -> list[float]:
+    purposes: list[str]
+
+    def __init__(self):
+        self.purposes = []
+
+    async def embed_single(self, text: str, *, purpose: str) -> list[float]:
+        self.purposes.append(purpose)
         return [1.0, 0.0] if "acme" in text.casefold() else [0.0, 1.0]
 
 
@@ -79,6 +85,7 @@ async def test_memory_save_search_and_remove_stay_in_the_user_store(
     assert matches[0][0].id == acme.id
     assert matches[0][0].doc_metadata == {"customer": "acme"}
     assert matches[0][1] == pytest.approx(1.0)
+    assert embedder.purposes == ["document", "document", "query"]
 
     second_entries = await second.list_entries()
     second_removed = await second.remove(acme.id)

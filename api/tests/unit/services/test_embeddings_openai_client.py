@@ -123,3 +123,16 @@ async def test_embed_empty_input_short_circuits(client):
     out = await client.embed([])
     assert out == []
     client._client.embeddings.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_opt_in_input_type_preserves_purpose_when_batch_splits(client):
+    client.config.protocol = "openai_input_type"
+
+    async def create(*, input, model, encoding_format, extra_body):
+        assert extra_body == {"input_type": "query"}
+        return _make_response([_embedding_item(0)]) if len(input) == 1 else _make_response([])
+
+    client._client.embeddings.create = AsyncMock(side_effect=create)
+    await client.embed(["one", "two"], purpose="query")
+    assert client._client.embeddings.create.await_count == 3

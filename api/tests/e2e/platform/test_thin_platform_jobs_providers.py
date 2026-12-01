@@ -17,6 +17,7 @@ from src.models.orm.ai_models import AIEmbeddingConfig, AIModelAssignment, AIMod
 from src.models.orm.ai_usage import AIUsage
 from src.models.orm.artifacts import Artifact
 from src.models.orm.knowledge import KnowledgeStore
+from src.models.orm.memory import MemoryEntry, MemoryStore
 from src.models.orm.platform_jobs import PlatformJob
 from tests.e2e.conftest import execute_workflow_sync, write_and_register
 from tests.e2e.platform.thin_live_helpers import wait_for_job
@@ -173,33 +174,61 @@ async def {name}():
             assert response.status_code in (200, 204), response.text
 
 
-def test_embedding_reindex_rewrites_seeded_vector(e2e_client, platform_admin, async_session_factory):
+def test_cohere_embedding_save_reindexes_same_dimension_vector(e2e_client, platform_admin, async_session_factory):
     suffix = uuid4().hex[:12]
     response = e2e_client.post('/api/admin/ai/connections', headers=platform_admin.headers, json={
         'name': f'Embedding live {suffix}', 'provider': 'openai_compatible',
-        'api_key': 'fixture-key', 'endpoint': 'http://scheduler-fixtures:8080/v1',
+        'api_key': 'fixture-key', 'endpoint': 'http://scheduler-fixtures:8080/providers/cohere/v2',
     })
     assert response.status_code == 201, response.text
     connection_id = UUID(response.json()['id'])
     row_id = uuid4()
+    memory_id = uuid4()
+    namespace = f"thin-{suffix}"
 
     async def seed():
         async with async_session_factory() as db:
             config = await db.get(AIEmbeddingConfig, 'default')
-            previous = (config.connection_id, config.model, config.dimensions) if config else None
+            previous = (config.connection_id, config.model, config.dimensions, config.protocol) if config else None
             if config:
-                config.connection_id, config.model, config.dimensions = connection_id, 'fixture-embedding', 1536
+                config.connection_id, config.model, config.dimensions, config.protocol = (
+                    connection_id, 'fixture-embedding', 2048, 'openai'
+                )
             else:
-                db.add(AIEmbeddingConfig(connection_id=connection_id, model='fixture-embedding', dimensions=1536))
-            db.add(KnowledgeStore(id=row_id, namespace=f'thin-{suffix}', content='Thin runner reindex fixture',
-                                 embedding=[0.0, 1.0] + [0.0] * 1534, created_by=platform_admin.user_id))
+                db.add(AIEmbeddingConfig(connection_id=connection_id, model='fixture-embedding', dimensions=2048))
+            db.add(KnowledgeStore(id=row_id, namespace=namespace, content='Thin runner reindex fixture',
+                                 embedding=[0.0, 1.0] + [0.0] * 2046, created_by=platform_admin.user_id))
+            store = (await db.execute(select(MemoryStore).where(
+                MemoryStore.user_id == platform_admin.user_id,
+                MemoryStore.organization_id.is_(None),
+            ))).scalar_one_or_none()
+            created_store = store is None
+            if store is None:
+                store = MemoryStore(user_id=platform_admin.user_id)
+                db.add(store)
+                await db.flush()
+            db.add(MemoryEntry(
+                id=memory_id, store_id=store.id, content="Reindex this memory",
+                embedding=[0.0, 1.0] + [0.0] * 2046,
+            ))
+            store_id = store.id
             await db.commit()
-            return previous
-    previous = asyncio.run(seed())
+            return previous, store_id if created_store else None
+    previous, created_store_id = asyncio.run(seed())
     try:
-        response = e2e_client.post('/api/admin/llm/embedding-reindex', headers=platform_admin.headers)
+        selection = {
+            'connection_id': str(connection_id), 'model': 'fixture-embedding', 'protocol': 'cohere',
+        }
+        response = e2e_client.post('/api/admin/llm/embedding-config', headers=platform_admin.headers, json=selection)
         assert response.status_code == 200, response.text
+        assert response.json()['needs_reindex_confirmation']
+        assert response.json()['row_count'] >= 2
+        response = e2e_client.post('/api/admin/llm/embedding-config', headers=platform_admin.headers,
+                                   json={**selection, 'confirm_reindex': True})
+        assert response.status_code == 200, response.text
+        assert response.json()['config']['protocol'] == 'cohere'
         notification_id = response.json()['notification_id']
+        assert notification_id
 
         async def find_job():
             async with async_session_factory() as db:
@@ -212,17 +241,31 @@ def test_embedding_reindex_rewrites_seeded_vector(e2e_client, platform_admin, as
         async def verify():
             async with async_session_factory() as db:
                 row = await db.get(KnowledgeStore, row_id)
-                assert row is not None and len(row.embedding) == 1536
+                assert row is not None and len(row.embedding) == 2048
                 assert row.embedding[0] == 1.0 and row.embedding[1] == 0.0
+                entry = await db.get(MemoryEntry, memory_id)
+                assert entry is not None and len(entry.embedding) == 2048
+                assert entry.embedding[0] == 1.0 and entry.embedding[1] == 0.0
         asyncio.run(verify())
+        response = e2e_client.post("/api/sdk/knowledge/search", headers=platform_admin.headers, json={
+            "namespace": [namespace],
+            "scope": "global",
+            "query": "Find my fixture",
+            "limit": 1,
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()[0]["content"] == "Thin runner reindex fixture"
     finally:
         async def cleanup():
             async with async_session_factory() as db:
                 await db.execute(delete(KnowledgeStore).where(KnowledgeStore.id == row_id))
+                await db.execute(delete(MemoryEntry).where(MemoryEntry.id == memory_id))
+                if created_store_id:
+                    await db.execute(delete(MemoryStore).where(MemoryStore.id == created_store_id))
                 config = await db.get(AIEmbeddingConfig, 'default')
                 assert config is not None
                 if previous:
-                    config.connection_id, config.model, config.dimensions = previous
+                    config.connection_id, config.model, config.dimensions, config.protocol = previous
                 else:
                     await db.delete(config)
                 await db.flush()

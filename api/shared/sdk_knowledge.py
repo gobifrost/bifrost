@@ -312,7 +312,7 @@ async def search_knowledge_documents(
     """
     try:
         embedder = await embeddings_factory_module.get_embedding_client(session)
-        query_embedding = await embedder.embed_single(query)
+        query_embedding = await embedder.embed_single(query, purpose="query")
 
         repo = knowledge_repo_module.KnowledgeRepository(session, org_id=org_id)
         results = await repo.search(

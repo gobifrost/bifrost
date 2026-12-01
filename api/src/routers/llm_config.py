@@ -6,6 +6,8 @@ Requires platform admin access.
 """
 
 import logging
+from dataclasses import replace
+from typing import cast
 
 from fastapi import APIRouter, HTTPException, status
 
@@ -14,6 +16,7 @@ from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
 from src.models.contracts.llm import (
     EmbeddingConfigRequest,
+    EmbeddingProtocol,
     EmbeddingConfigResponse,
     EmbeddingConfigSaveResponse,
     EmbeddingReindexResponse,
@@ -72,8 +75,9 @@ async def get_embedding_config_endpoint(
         return EmbeddingConfigResponse(
             connection_id=config.connection_id,
             model=config.model,
+            protocol=cast(EmbeddingProtocol, config.protocol),
             dimensions=config.dimensions,
-            endpoint=service.embedding_client_endpoint(config.connection.provider, config.connection.endpoint),
+            endpoint=service.embedding_protocol_endpoint(config.connection, cast(EmbeddingProtocol, config.protocol)),
             is_configured=True,
             api_key_set=bool(config.connection.encrypted_api_key),
             uses_llm_key=False,
@@ -107,11 +111,8 @@ async def set_embedding_config(
     Validates the configuration by running a live embedding call before
     persisting; captures the returned vector dimensions.
 
-    If the new model's output dimension differs from the currently-saved
-    dimension AND knowledge_store has existing rows, the response carries
-    `needs_reindex_confirmation=True` and persistence is skipped — re-POST
-    with `confirm_reindex: true` to commit the new config and trigger a
-    reindex via the scheduler.
+    A configuration change or dimension mismatch with stored vectors
+    requires confirmation before saving and starting a background reindex.
     Requires platform admin access.
     """
     require_operation(
@@ -127,16 +128,11 @@ async def set_embedding_config(
         EmbeddingReindexPayload,
     )
     from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
-    from src.services.embeddings.base import EmbeddingConfig as EmbeddingClientConfig
-    from src.services.embeddings.openai_client import OpenAIEmbeddingClient
-    from src.services.embeddings.reindex import (
-        count_knowledge_rows_at_other_dims,
-    )
+    from src.services.embeddings.factory import build_embedding_client
+    from src.services.embeddings.reindex import count_embedding_rows
     from src.services.notification_service import get_notification_service
 
     service = AIModelService(db)
-    existing = await service.get_embedding_config_row()
-
     try:
         connection = await service.get_connection(request.connection_id)
     except LookupError as exc:
@@ -144,13 +140,14 @@ async def set_embedding_config(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    if service.client_provider(connection.provider) != "openai":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Embedding configuration requires an OpenAI-compatible provider connection",
-        )
-    decrypted_key = service.decrypt_api_key(connection.encrypted_api_key)
-    normalized_endpoint = service.embedding_client_endpoint(connection.provider, connection.endpoint)
+    model = request.model.strip()
+    if not model:
+        raise HTTPException(status_code=400, detail="Embedding model id is required")
+    try:
+        client_config = service.embedding_client_config(connection, model, request.protocol)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    normalized_endpoint = client_config.endpoint
 
     # SSRF guard: reject endpoints that resolve to private/loopback addresses
     # unless the host is explicitly opted-in via EMBEDDING_ALLOWED_HOSTS.
@@ -159,7 +156,8 @@ async def set_embedding_config(
         from src.services.embeddings.url_safety import validate_embedding_endpoint
 
         try:
-            validate_embedding_endpoint(normalized_endpoint)
+            normalized_endpoint = validate_embedding_endpoint(normalized_endpoint)
+            client_config = replace(client_config, endpoint=normalized_endpoint)
         except ValueError as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -168,62 +166,51 @@ async def set_embedding_config(
 
     # Live-test the config before saving so we never persist something that doesn't work.
     try:
-        client = OpenAIEmbeddingClient(
-            EmbeddingClientConfig(
-                api_key=decrypted_key,
-                model=request.model,
-                endpoint=normalized_endpoint,
-            )
-        )
+        client = build_embedding_client(client_config)
         embedding = await client.embed_single("test connection")
         dimensions = len(embedding)
+        if request.protocol != "openai":
+            query = await client.embed_single("test connection", purpose="query")
+            if not dimensions or len(query) != dimensions:
+                raise ValueError("Document and query embeddings must have the same nonzero dimensions")
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Embedding test failed; configuration not saved: {e}",
         ) from e
 
-    # knowledge_store.embedding is unconstrained `vector` (migration
-    # 20260506_knowledge_dim), so any dim *stores* fine. The real failure mode
-    # is at *query* time: a query embedded with the new model can't be compared
-    # to old rows when dims differ, and even at matching dims the two models
-    # live in different vector spaces (similarity scores are noise).
-    #
-    # Reindex policy: ground the prompt in *DB state*, not config diff.
-    # If the table has any row at a dim other than the new one — whether
-    # left over from a previous failed reindex, a never-completed migration,
-    # or a config that was saved without recording its dim — fire the
-    # confirmation. The previous config-vs-config diff missed the resave
-    # case (issue #198): same config saved twice with stale rows still in
-    # the table never prompted.
-    old_dim: int | None = None
-    old_model: str | None = None
-    if existing:
-        old_dim = existing.dimensions
-        old_model = existing.model
-
-    if not request.confirm_reindex:
-        stale_count = await count_knowledge_rows_at_other_dims(dimensions)
-        if stale_count > 0:
-            return EmbeddingConfigSaveResponse(
-                saved=False,
-                needs_reindex_confirmation=True,
-                reason="stale_rows",
-                old_dim=old_dim,
-                new_dim=dimensions,
-                old_model=old_model,
-                new_model=request.model,
-                row_count=stale_count,
-            )
+    try:
+        await service.lock_embedding_configuration()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    existing = await service.get_embedding_config_row()
+    old_dim = existing.dimensions if existing else None
+    old_model = existing.model if existing else None
+    definition_changed = existing is not None and (
+        existing.connection_id != connection.id
+        or existing.model != model
+        or existing.protocol != request.protocol
+    )
+    row_count = await count_embedding_rows(None if definition_changed or existing is None else dimensions)
+    if row_count and not request.confirm_reindex:
+        return EmbeddingConfigSaveResponse(
+            saved=False,
+            needs_reindex_confirmation=True,
+            reason="configuration_changed" if definition_changed else "stale_rows",
+            old_dim=old_dim,
+            new_dim=dimensions,
+            old_model=old_model,
+            new_model=model,
+            row_count=row_count,
+        )
 
     config = await service.set_embedding_config(
         connection_id=connection.id,
-        model=request.model,
+        model=model,
         dimensions=dimensions,
+        protocol=request.protocol,
     )
     api_key_set = bool(config.connection.encrypted_api_key)
-
-    await db.commit()
 
     logger.info(
         f"Embedding config updated by {user.email}: model={log_safe(request.model)}, "
@@ -232,62 +219,60 @@ async def set_embedding_config(
 
     saved_config = EmbeddingConfigResponse(
         connection_id=config.connection_id,
-        model=request.model,
+        model=model,
+        protocol=request.protocol,
         dimensions=dimensions,
-        endpoint=service.embedding_client_endpoint(config.connection.provider, config.connection.endpoint),
+        endpoint=normalized_endpoint,
         is_configured=True,
         api_key_set=api_key_set,
         uses_llm_key=False,
     )
 
-    # Trigger reindex when the user clicked through the confirmation dialog.
-    # The gate above already verified there are stale rows at non-`dimensions`
-    # dims; re-check here so we don't fire a notification for a clean DB.
     notification_id: str | None = None
-    if request.confirm_reindex:
-        row_count = await count_knowledge_rows_at_other_dims(dimensions)
-        if row_count > 0:
-            notif_service = get_notification_service()
-            notification = await notif_service.create_notification(
-                user_id=str(user.user_id),
-                request=NotificationCreate(
-                    category=NotificationCategory.EMBEDDING_REINDEX,
-                    title="Re-embedding knowledge store",
-                    description=f"Queued — {row_count} rows to re-embed.",
-                    percent=0.0,
-                    metadata={
-                        "row_count": row_count,
-                        "old_model": old_model,
-                        "new_model": request.model,
-                        "old_dim": old_dim,
-                        "new_dim": dimensions,
-                    },
-                ),
-                for_admins=False,
-                initial_status=NotificationStatus.PENDING,
-            )
-            notification_id = notification.id
-            platform_job, _ = await enqueue_platform_job(
-                db,
-                EMBEDDING_REINDEX_DEFINITION,
-                EmbeddingReindexPayload(notification_id=notification_id),
-                dedupe_key=notification_id,
-                resource_lock_key="embedding.reindex",
-                priority=250,
-                organization_id=None,
-                requested_by_user_id=user.user_id,
-                requested_by_email=user.email,
-                requested_by_name=user.name or user.email or "Unknown",
-                resource_type="knowledge_store",
-                resource_id="embedding-index",
-                title="Re-embedding knowledge store",
-                action_url="/settings/llm",
-            )
-            await db.commit()
-            await publish_platform_job_update(platform_job)
-            logger.info(
-                f"Embedding reindex triggered after save: notification_id={notification_id}, rows={row_count}"
-            )
+    if row_count:
+        notif_service = get_notification_service()
+        notification = await notif_service.create_notification(
+            user_id=str(user.user_id),
+            request=NotificationCreate(
+                category=NotificationCategory.EMBEDDING_REINDEX,
+                title="Re-embedding knowledge and memories",
+                description=f"Queued — {row_count} stored vectors to re-embed.",
+                percent=0.0,
+                metadata={
+                    "row_count": row_count,
+                    "old_model": old_model,
+                    "new_model": request.model,
+                    "old_dim": old_dim,
+                    "new_dim": dimensions,
+                },
+            ),
+            for_admins=False,
+            initial_status=NotificationStatus.PENDING,
+        )
+        notification_id = notification.id
+        platform_job, _ = await enqueue_platform_job(
+            db,
+            EMBEDDING_REINDEX_DEFINITION,
+            EmbeddingReindexPayload(notification_id=notification_id),
+            dedupe_key=notification_id,
+            resource_lock_key="embedding.reindex",
+            priority=250,
+            organization_id=None,
+            requested_by_user_id=user.user_id,
+            requested_by_email=user.email,
+            requested_by_name=user.name or user.email or "Unknown",
+            resource_type="knowledge_store",
+            resource_id="embedding-index",
+            title="Re-embedding knowledge and memories",
+            action_url="/settings/llm",
+        )
+        await db.commit()
+        await publish_platform_job_update(platform_job)
+        logger.info(
+            f"Embedding reindex triggered after save: notification_id={notification_id}, rows={row_count}"
+        )
+    else:
+        await db.commit()
 
     return EmbeddingConfigSaveResponse(
         saved=True,
@@ -311,7 +296,12 @@ async def delete_embedding_config(
     require_operation(
         await load_caller(db, user), "DELETE /api/admin/llm/embedding-config", GLOBAL
     )
-    deleted = await AIModelService(db).delete_embedding_config()
+    service = AIModelService(db)
+    try:
+        await service.lock_embedding_configuration()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    deleted = await service.delete_embedding_config()
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -329,14 +319,13 @@ async def trigger_embedding_reindex(
     user: CurrentActiveUser,
 ) -> EmbeddingReindexResponse:
     """
-    Re-embed every knowledge_store row against the currently-saved embedding config.
+    Re-embed stored knowledge and memories using the current embedding configuration.
 
     Returns immediately with a notification_id; progress is delivered over the
     `notification:{user_id}` WebSocket channel. Cancel via
     DELETE /api/notifications/{notification_id}.
 
-    No-op when knowledge_store is empty (returns row_count=0 and no notification
-    is created).
+    An empty index returns row_count=0 without creating a notification.
     Requires platform admin access.
     """
     require_operation(
@@ -351,19 +340,23 @@ async def trigger_embedding_reindex(
         NotificationCreate,
         NotificationStatus,
     )
-    from src.services.embeddings.reindex import count_knowledge_rows
+    from src.services.embeddings.reindex import count_embedding_rows
     from src.services.notification_service import get_notification_service
     from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
 
-    # Confirm an embedding config exists — reindex against nothing is a no-op.
-    embedding_config = await AIModelService(db).get_embedding_config_row()
+    service = AIModelService(db)
+    try:
+        await service.lock_embedding_configuration()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    embedding_config = await service.get_embedding_config_row()
     if not embedding_config:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No embedding configuration to reindex against. Save a config first.",
         )
 
-    row_count = await count_knowledge_rows()
+    row_count = await count_embedding_rows()
     if row_count == 0:
         # Nothing to do — return a synthetic empty notification id so the
         # caller can short-circuit without confusing UI.
@@ -374,8 +367,8 @@ async def trigger_embedding_reindex(
         user_id=str(user.user_id),
         request=NotificationCreate(
             category=NotificationCategory.EMBEDDING_REINDEX,
-            title="Re-embedding knowledge store",
-            description=f"Queued — {row_count} rows to re-embed.",
+            title="Re-embedding knowledge and memories",
+            description=f"Queued — {row_count} stored vectors to re-embed.",
             percent=0.0,
             metadata={
                 "row_count": row_count,
@@ -400,7 +393,7 @@ async def trigger_embedding_reindex(
         requested_by_name=user.name or user.email or "Unknown",
         resource_type="knowledge_store",
         resource_id="embedding-index",
-        title="Re-embedding knowledge store",
+        title="Re-embedding knowledge and memories",
         action_url="/settings/llm",
     )
     await db.commit()

@@ -39,7 +39,15 @@ async def get_embedding_client(session: AsyncSession) -> BaseEmbeddingClient:
     Raises:
         ValueError: If configuration is invalid or missing
     """
-    config = await get_embedding_config(session)
+    return build_embedding_client(await get_embedding_config(session))
+
+
+def build_embedding_client(config: EmbeddingConfig) -> BaseEmbeddingClient:
+    if config.protocol == "cohere":
+        from src.services.embeddings.cohere_client import CohereEmbeddingClient
+
+        return CohereEmbeddingClient(config)
+
     # Imported lazily so the openai SDK stays out of the worker/scheduler
     # import closure (tests/unit/test_import_hygiene.py).
     from src.services.embeddings.openai_client import OpenAIEmbeddingClient

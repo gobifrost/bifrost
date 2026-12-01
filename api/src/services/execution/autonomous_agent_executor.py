@@ -1199,7 +1199,7 @@ class AutonomousAgentExecutor:
             # Brief DB session for embedding client config + knowledge search
             async with self._session_factory() as db:
                 embedding_client = await get_embedding_client(db)
-                query_embedding = await embedding_client.embed_single(query)
+                query_embedding = await embedding_client.embed_single(query, purpose="query")
 
                 repo = KnowledgeRepository(
                     db, org_id=agent.organization_id
