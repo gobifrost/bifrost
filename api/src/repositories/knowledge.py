@@ -7,12 +7,15 @@ Handles vector storage, hybrid search, and namespace management.
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
+from shared.knowledge_images import document_images, prepare_document_images, referenced_images
+from shared.models import KnowledgeImageInputs
+from src.models.orm.knowledge import KnowledgeImageAttachment
 from src.models.orm import KnowledgeStore
 from src.repositories.org_scoped import OrgScopedRepository
 from src.services.embeddings import BaseEmbeddingClient
@@ -40,6 +43,7 @@ class KnowledgeDocument:
     organization_id: str | None = None
     key: str | None = None
     created_at: datetime | None = None
+    has_images: bool = False
 
 
 @dataclass
@@ -138,13 +142,14 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
         return KnowledgeDocument(
             id=str(first.id),
             namespace=first.namespace,
-            content=content,
+            content=content[:first.source_content_length],
             metadata=first.doc_metadata,
             organization_id=str(first.organization_id)
             if first.organization_id
             else None,
             key=first.key,
             created_at=first.created_at,
+            has_images=first.source_content_length is not None,
         )
 
     @staticmethod
@@ -200,6 +205,7 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
         organization_id: UUID | None = None,
         created_by: UUID | None = None,
         embedder: BaseEmbeddingClient | None = None,
+        images: KnowledgeImageInputs | None = None,
     ) -> list[str]:
         """
         Store a document as one or more embedded chunks.
@@ -223,9 +229,20 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
             raise ValueError("store_chunked requires an embedder")
 
         target_org_id = organization_id if organization_id is not None else self.org_id
-        chunks, embeddings = await self.embed_chunks(content, embedder)
+        if images or referenced_images(content):
+            canonical = await self.lock_document(namespace, key, target_org_id)
+            if canonical is not None:
+                return await self.replace_chunked(
+                    canonical.id, content, namespace, key, target_org_id, target_org_id,
+                    metadata, canonical.created_by, canonical.created_at, embedder,
+                    images=images,
+                )
 
-        return await self.store_preembedded(
+        attachments = await prepare_document_images(self.session, content, images, {})
+        indexed_content = self._with_image_descriptions(content, attachments)
+        chunks, embeddings = await self.embed_chunks(indexed_content, embedder)
+
+        ids = await self.store_preembedded(
             chunks,
             embeddings,
             namespace=namespace,
@@ -233,6 +250,22 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
             metadata=metadata,
             organization_id=target_org_id,
             created_by=created_by,
+        )
+        if attachments:
+            canonical = await self.session.get_one(KnowledgeStore, UUID(ids[0]))
+            canonical.source_content_length = len(content)
+            for attachment in attachments.values():
+                attachment.document_id = canonical.id
+            await self.session.flush()
+        return ids
+
+    @staticmethod
+    def _with_image_descriptions(
+        content: str, attachments: dict[str, KnowledgeImageAttachment]
+    ) -> str:
+        return content + "".join(
+            f"\n\nImage description: {attachments[name].description}"
+            for name in sorted(attachments)
         )
 
     async def store_preembedded(
@@ -283,6 +316,8 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
         created_by: UUID | None,
         created_at: datetime,
         embedder: BaseEmbeddingClient,
+        *,
+        images: KnowledgeImageInputs | None = None,
     ) -> list[str]:
         """
         Replace one logical document with freshly chunked-and-embedded rows,
@@ -304,12 +339,17 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
             Inserted row IDs (UUID strings) in chunk_index order;
             the first is always ``str(doc_id)``.
         """
-        chunks, embeddings = await self.embed_chunks(content, embedder)
-
         canonical_result = await self.session.execute(
             select(KnowledgeStore).where(KnowledgeStore.id == doc_id)
         )
         canonical = canonical_result.scalar_one()
+        existing = (
+            await document_images(self.session, doc_id)
+            if canonical.source_content_length is not None else {}
+        )
+        attachments = await prepare_document_images(self.session, content, images, existing)
+        indexed_content = self._with_image_descriptions(content, attachments)
+        chunks, embeddings = await self.embed_chunks(indexed_content, embedder)
 
         # The canonical row is the stable public identity and serialization
         # lock. Delete only its siblings, then update it in place.
@@ -337,6 +377,12 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
         canonical.organization_id = organization_id
         canonical.key = key
         canonical.content = chunks[0]
+        canonical.source_content_length = len(content) if attachments else None
+        for name, attachment in existing.items():
+            if attachments.get(name) is not attachment:
+                attachment.document_id = None
+        for attachment in attachments.values():
+            attachment.document_id = canonical.id
         canonical.doc_metadata = metadata or {}
         canonical.embedding = embeddings[0]
         canonical.created_by = created_by
@@ -392,6 +438,20 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
             .with_for_update()
         )
         return result.scalar_one_or_none()
+
+    async def move_document_scope(
+        self,
+        namespace: str,
+        key: str | None,
+        source_org_id: UUID | None,
+        target_org_id: UUID | None,
+    ) -> None:
+        """Move every chunk while keeping the canonical attachment owner."""
+        await self.session.execute(
+            update(KnowledgeStore)
+            .where(*self._identity_clauses(namespace, key, source_org_id))
+            .values(organization_id=target_org_id, updated_at=datetime.now(timezone.utc))
+        )
 
     async def delete_document(
         self,
@@ -827,7 +887,7 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
                 .scalars()
                 .all()
             )
-        return self._as_document(rows)
+        return self._as_document(rows) if rows else None
 
     async def list_documents_by_namespace(
         self,

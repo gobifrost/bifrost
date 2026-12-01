@@ -57,6 +57,43 @@ import { orgTarget } from "@/lib/authorization";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/api-client";
 
+import type { components } from "@/lib/v1";
+import { generateUUID } from "@/lib/uuid";
+import {
+	KnowledgeImageNode,
+	KnowledgeImageSources,
+} from "./knowledge-image-node";
+
+const knowledgeExtensions = [KnowledgeImageNode];
+const maxImageBytes = 25 * 1024 * 1024;
+const imageTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+type PendingImage = {
+	name: string;
+	file: File;
+	preview: string;
+};
+
+function imageReferences(content: string) {
+	return new Set(
+		Array.from(
+			content.matchAll(
+				/!\[[^[\]\n]*\]\(attachment:([A-Za-z0-9_-]{1,80})\)/g,
+			),
+			(match) => match[1],
+		),
+	);
+}
+
+function readImage(file: File): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result));
+		reader.onerror = reject;
+		reader.readAsDataURL(file);
+	});
+}
+
 const DOCUMENT_SAVED_TOAST = "knowledge-document-saved";
 
 interface KnowledgeDocumentDrawerProps {
@@ -69,16 +106,7 @@ interface KnowledgeDocumentDrawerProps {
 	onBusyChange?: (busy: boolean) => void;
 }
 
-interface DocumentFull {
-	id: string;
-	namespace: string;
-	key: string | null;
-	content: string;
-	metadata: Record<string, unknown>;
-	organization_id: string | null;
-	created_at: string | null;
-	updated_at: string | null;
-}
+type DocumentFull = components["schemas"]["KnowledgeDocumentPublic"];
 
 function MetadataSection({ metadata }: { metadata: Record<string, unknown> }) {
 	const [open, setOpen] = useState(false);
@@ -223,6 +251,10 @@ function KnowledgeDocumentSession({
 	const authorization = useAuthorization();
 	const [document, setDocument] = useState<DocumentFull | null>(null);
 	const [content, setContent] = useState("");
+	const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+	const [isReadingImages, setIsReadingImages] = useState(false);
+	const [imageError, setImageError] = useState<string | null>(null);
+	const imagePicker = useRef<HTMLInputElement>(null);
 	const [key, setKey] = useState("");
 	const [createNamespace, setCreateNamespace] = useState("");
 	const [scopeOrgId, setScopeOrgId] = useState<string | null | undefined>(
@@ -307,13 +339,87 @@ function KnowledgeDocumentSession({
 		return () => loadController.current?.abort();
 	}, [loadDocument]);
 
+	const references = imageReferences(content);
+	const activeImages = pendingImages.filter((image) =>
+		references.has(image.name),
+	);
+	const imageSources = Object.fromEntries([
+		...Object.entries(document?.images ?? {}).map(([name, image]) => [
+			name,
+			image.url,
+		]),
+		...activeImages.map((image) => [image.name, image.preview]),
+	]);
+
+	const addImages = async (files: File[]) => {
+		setImageError(null);
+		if (references.size + files.length > 5) {
+			setImageError("A document supports up to five images.");
+			return;
+		}
+		if (
+			files.some((file) => !imageTypes.includes(file.type)) ||
+			[...files, ...activeImages.map((image) => image.file)].reduce(
+				(total, file) => total + file.size,
+				0,
+			) > maxImageBytes
+		) {
+			setImageError(
+				"Choose PNG, JPEG, WebP, or GIF images totaling at most 25 MiB.",
+			);
+			return;
+		}
+		setIsReadingImages(true);
+		try {
+			const selected = await Promise.all(
+				files.map(async (file) => ({
+					name: generateUUID(),
+					file,
+					preview: await readImage(file),
+				})),
+			);
+			setPendingImages([...activeImages, ...selected]);
+			const markdown = selected.map(
+				({ file, name }) =>
+					`![${file.name.replace(/[[\]\\\r\n]/g, " ")}](attachment:${name})`,
+			);
+			setContent((current) =>
+				[current.trimEnd(), ...markdown].filter(Boolean).join("\n\n"),
+			);
+		} catch {
+			setImageError("The selected images could not be read.");
+		} finally {
+			setIsReadingImages(false);
+		}
+	};
+
 	const handleSave = async (forceReplace = false) => {
-		if (saveBusy.current || isLoading || loadError || !canSave) return;
+		if (
+			saveBusy.current ||
+			isLoading ||
+			isReadingImages ||
+			loadError ||
+			!canSave
+		)
+			return;
 		setSaveError(null);
 		if (!content.trim()) {
 			setSaveError("Content is required");
 			return;
 		}
+
+		const images = activeImages.length
+			? Object.fromEntries(
+					activeImages.map(({ name, file, preview }) => [
+						name,
+						{
+							filename: file.name,
+							content_type: file.type,
+							data: preview.slice(preview.indexOf(",") + 1),
+						},
+					]),
+				)
+			: undefined;
 
 		saveBusy.current = true;
 		setIsSaving(true);
@@ -339,6 +445,7 @@ function KnowledgeDocumentSession({
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
 							content: content.trim(),
+							images,
 							key: key.trim() || null,
 							metadata: {},
 						}),
@@ -383,6 +490,7 @@ function KnowledgeDocumentSession({
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
 							content: content.trim(),
+							images,
 							metadata: document?.metadata || {},
 						}),
 					},
@@ -460,7 +568,7 @@ function KnowledgeDocumentSession({
 					className={`flex-1 min-h-0 overflow-y-auto px-4 py-4 sm:px-6 ${embedded ? "lg:flex lg:flex-col" : ""}`}
 				>
 					<fieldset
-						disabled={isSaving || !canSave}
+						disabled={isSaving || isReadingImages || !canSave}
 						className={`flex min-w-0 flex-col gap-4 ${embedded ? "lg:min-h-0 lg:flex-1" : ""}`}
 					>
 						{canChooseScope && (
@@ -514,24 +622,70 @@ function KnowledgeDocumentSession({
 							</>
 						)}
 
+						{canSave && (
+							<div>
+								<input
+									ref={imagePicker}
+									type="file"
+									accept={imageTypes.join(",")}
+									multiple
+									hidden
+									onChange={(event) => {
+										const files = Array.from(
+											event.currentTarget.files ?? [],
+										);
+										event.currentTarget.value = "";
+										if (files.length) void addImages(files);
+									}}
+								/>
+								<Button
+									type="button"
+									variant="outline"
+									className="min-h-11"
+									disabled={isSaving || isReadingImages}
+									onClick={() => imagePicker.current?.click()}
+								>
+									{isReadingImages
+										? "Reading Images…"
+										: "Add Images"}
+								</Button>
+								{imageError && (
+									<p
+										role="alert"
+										className="mt-2 text-sm text-destructive"
+									>
+										{imageError}
+									</p>
+								)}
+							</div>
+						)}
 						{/* Editor */}
 						<div
 							className={`min-h-[380px] h-[50dvh] shrink-0 overflow-hidden rounded-[var(--bf-radius-control)] border border-border ${embedded ? "lg:min-h-80 lg:h-auto lg:flex-1 lg:shrink" : ""}`}
 						>
-							<TiptapEditor
-								ariaLabel="Document content"
-								readOnly={isSaving || !canSave}
-								content={content}
-								onChange={setContent}
-								className="h-full border-0 rounded-none"
-							/>
+							<KnowledgeImageSources.Provider
+								value={imageSources}
+							>
+								<TiptapEditor
+									ariaLabel="Document content"
+									readOnly={
+										isSaving || isReadingImages || !canSave
+									}
+									content={content}
+									onChange={setContent}
+									extensions={knowledgeExtensions}
+									className="h-full border-0 rounded-none"
+								/>
+							</KnowledgeImageSources.Provider>
 						</div>
 
 						{/* Metadata (view mode only) */}
 						{!isCreating &&
 							document &&
-							Object.keys(document.metadata).length > 0 && (
-								<MetadataSection metadata={document.metadata} />
+							Object.keys(document.metadata ?? {}).length > 0 && (
+								<MetadataSection
+									metadata={document.metadata ?? {}}
+								/>
 							)}
 					</fieldset>
 				</div>
@@ -560,7 +714,13 @@ function KnowledgeDocumentSession({
 				<Button
 					className="min-h-11"
 					onClick={() => void handleSave(false)}
-					disabled={isSaving || isLoading || loadError || !canSave}
+					disabled={
+						isSaving ||
+						isLoading ||
+						isReadingImages ||
+						loadError ||
+						!canSave
+					}
 				>
 					{isSaving ? (
 						<Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
@@ -646,7 +806,7 @@ function KnowledgeDocumentSession({
 					)}
 					<AlertDialogFooter>
 						<AlertDialogCancel
-							disabled={isSaving || !canSave}
+							disabled={isSaving || isReadingImages || !canSave}
 							className="min-h-11"
 						>
 							Cancel

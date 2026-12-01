@@ -37,11 +37,18 @@ Usage:
 
 from __future__ import annotations
 
-from typing import Any
+from base64 import b64encode
+from typing import Any, TypedDict
 
 from .client import get_client, raise_for_status_with_detail
 from .models import KnowledgeDocument, NamespaceInfo
 from ._context import resolve_scope
+
+
+class KnowledgeImageUpload(TypedDict):
+    filename: str
+    content_type: str
+    data: bytes
 
 
 class knowledge:
@@ -67,6 +74,7 @@ class knowledge:
         key: str | None = None,
         metadata: dict[str, Any] | None = None,
         scope: str | None = None,
+        images: dict[str, KnowledgeImageUpload] | None = None,
     ) -> str:
         """
         Store a document in the knowledge store.
@@ -83,6 +91,10 @@ class knowledge:
             namespace: Namespace for organization (defaults to "default")
             key: Optional key for upserts (e.g., "ticket-123")
             metadata: Optional metadata dict
+            images: Original image bytes keyed by names referenced as
+                `![alt text](attachment:name)` in the Markdown. Image uploads
+                require a default Chat model with image input (HTTP 503 otherwise).
+                Up to five attachments and 25 MiB of image bytes per write.
             scope: Organization scope override. Omit to use the execution
                 context org (with automatic global fallback via cascade).
                 Pass an org UUID to target a specific org (provider orgs only).
@@ -100,18 +112,28 @@ class knowledge:
             ...     metadata={"source": "handbook"}
             ... )
         """
-        effective_scope = resolve_scope(scope)
+        payload: dict[str, Any] = {
+            "content": content,
+            "namespace": namespace,
+            "key": key,
+            "metadata": metadata,
+            "scope": resolve_scope(scope),
+        }
+        if images:
+            payload["images"] = {
+                name: {
+                    "filename": image["filename"],
+                    "content_type": image["content_type"],
+                    "data": b64encode(image["data"]).decode("ascii"),
+                }
+                for name, image in images.items()
+            }
         client = get_client()
         response = await client.engine_request(
             "POST",
             "/api/sdk/knowledge/store",
-            json={
-                "content": content,
-                "namespace": namespace,
-                "key": key,
-                "metadata": metadata,
-                "scope": effective_scope,
-            }
+            json=payload,
+            **({"timeout": 120.0} if images else {}),
         )
         raise_for_status_with_detail(response)
         return response.json()["id"]

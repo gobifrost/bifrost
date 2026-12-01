@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from shared.models import KnowledgeImageInputs
+
 
 # ==================== CLI FILE OPERATIONS ====================
 
@@ -442,6 +444,8 @@ class CLIKnowledgeStoreRequest(BaseModel):
         default=None,
         description="Organization scope: None=context default, UUID=specific org, 'global'=global scope",
     )
+
+    images: KnowledgeImageInputs | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

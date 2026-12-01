@@ -119,17 +119,22 @@ async def run_artifact_retention_cleanup(
         cleanup_expired_chat_artifacts,
     )
 
+    from shared.knowledge_images import cleanup_detached_knowledge_images
+
     await context.report("Finding expired artifacts", percent=5)
     async with get_db_context() as db:
         settings = await ArtifactRetentionSettingsService(db).get_settings()
         deleted, failed = await cleanup_expired_chat_artifacts(db)
         await db.commit()
+        deleted_images, failed_images = await cleanup_detached_knowledge_images(db)
+        await db.commit()
 
     await context.report("Artifact retention cleanup complete", percent=100)
     await context.log(
-        "warning" if failed else "info",
+        "warning" if failed or failed_images else "info",
         "artifact_retention_cleanup_completed",
-        f"Artifact retention cleanup deleted {deleted} files with {failed} failures",
+        f"Artifact retention cleanup deleted {deleted} files with {failed} failures and "
+        f"{deleted_images} detached knowledge images with {failed_images} failures",
     )
     return {
         "enabled": settings.enabled,

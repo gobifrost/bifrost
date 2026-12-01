@@ -476,11 +476,11 @@
 		{
 			"id": "KNOWLEDGE-01",
 			"area": "Knowledge",
-			"title": "admin creates, searches, reads, and deletes a knowledge document",
+			"title": "admin finds an uploaded screenshot by its description and opens it in the guide",
 			"tests": [
 				{
 					"spec": "knowledge-acceptance.admin.spec.ts",
-					"title": "admin creates, searches, reads, and deletes a knowledge document",
+					"title": "admin finds an uploaded screenshot by its description and opens it in the guide",
 					"project": "platform-admin",
 					"variant": "desktop",
 					"proof": "real-platform"

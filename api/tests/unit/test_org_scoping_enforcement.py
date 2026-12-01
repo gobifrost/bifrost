@@ -81,13 +81,6 @@ ALLOW_LIST_INLINE_ORG: set[tuple[str, str, str]] = {
     ('routers/claims.py', 'stmt = stmt.where(ClaimORM.organization_id == target)', 'claims list constrains an explicitly selected organization only after require_operation at that target; the collection case uses operation_reach'),
     ('routers/events.py', 'conditions.append(EventSource.organization_id.is_(None))', 'event-source Global-only view first verifies original-user reach and events.read at Global; this is an exact selected-target predicate'),
     ('routers/events.py', 'conditions.append(EventSource.organization_id == organization_id)', 'event-source selected-organization view first verifies original-user reach and events.read at that organization; this is an exact selected-target predicate'),
-    # The KnowledgeStore document-list inline cascades were removed (EXT-1
-    # NEW-J) — list_all_documents / list_documents now route through
-    # org_filter_clause. The single-document update/conflict lookups moved
-    # into KnowledgeRepository (replace_chunked / find_document_id /
-    # delete_document); this entry now covers only the BULK scope-update
-    # conflict check.
-    ('routers/knowledge_sources.py', 'KnowledgeStore.organization_id == target_org_id,', 'bulk scope-update conflict check; phase 6 migrates'),
     ('routers/knowledge_sources.py', 'return KnowledgeStore.organization_id.is_(None)', 'knowledge explicit Global selection is authorized by _authorize_knowledge_scope before building the exact selected-target predicate'),
     ('routers/knowledge_sources.py', 'KnowledgeStore.organization_id == organization_id,', 'knowledge explicit organization selection is authorized by _authorize_knowledge_scope; shared Global fallback is intentionally expressed beside that exact predicate'),
     ('routers/knowledge_sources.py', 'KnowledgeStore.organization_id.is_(None),', 'knowledge selected-organization reads deliberately include the shared Global fallback after authorization of the selected target'),

@@ -13,6 +13,7 @@ from sqlalchemy import String, case, delete, func, select
 
 from src.core.database import get_session_factory
 from src.models.orm import KnowledgeStorageDaily, KnowledgeStore
+from src.models.orm.knowledge import KnowledgeImageAttachment
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
     - Content: octet_length(content)
     - Metadata: octet_length(metadata::text)
     - Embedding: 6144 bytes (1536 floats x 4 bytes per float)
+    - Attachments: original image bytes billed to the owning document scope
 
     Returns:
         Summary of the refresh operation
@@ -48,6 +50,12 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
 
             # Aggregate storage from knowledge_store
             # Note: metadata is the DB column name, accessed via doc_metadata in ORM
+            image_bytes = (
+                select(func.sum(KnowledgeImageAttachment.size_bytes))
+                .where(KnowledgeImageAttachment.document_id == KnowledgeStore.id)
+                .correlate(KnowledgeStore)
+                .scalar_subquery()
+            )
             storage_query = (
                 select(
                     KnowledgeStore.organization_id,
@@ -65,6 +73,7 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
                             (KnowledgeStore.embedding.isnot(None), 6144),
                             else_=0,
                         )
+                        + func.coalesce(image_bytes, 0)
                     ).label("size_bytes"),
                 )
                 .group_by(KnowledgeStore.organization_id, KnowledgeStore.namespace)

@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -69,6 +70,7 @@ class KnowledgeStore(Base):
 
     # Content
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    source_content_length: Mapped[int | None] = mapped_column(Integer)
     # Note: Using 'doc_metadata' as column name because 'metadata' is reserved in SQLAlchemy
     doc_metadata: Mapped[dict] = mapped_column(
         "metadata", JSONB, nullable=False, default=dict
@@ -182,3 +184,25 @@ class KnowledgeStore(Base):
             f"<KnowledgeStore(namespace={self.namespace!r}, "
             f"key={self.key!r}, org_id={self.organization_id})>"
         )
+
+
+class KnowledgeImageAttachment(Base):
+    """Original image belonging to a canonical document row."""
+
+    __tablename__ = "knowledge_images"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    document_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("knowledge_store.id", ondelete="SET NULL"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(32))
+    digest: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("NOW()"))
+
+    @property
+    def object_key(self) -> str:
+        return f"_knowledge_images/{self.id}"
