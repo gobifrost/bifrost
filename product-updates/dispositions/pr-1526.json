@@ -1,0 +1,14 @@
+{
+  "key": "pr:1526",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Add images to Knowledge guides and find those guides by what the images show. Image uploads require a default Chat model that supports images.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/issues/1521",
+      "https://github.com/gobifrost/bifrost/pull/1526",
+      "Jack approved the exact Product Updates text in the maintainer conversation."
+    ]
+  }
+}
