@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from shared.models import KnowledgeImageInputs, KnowledgeImagePublic
+
 
 # ==================== KNOWLEDGE NAMESPACE MODELS ====================
 
@@ -26,12 +28,14 @@ class KnowledgeDocumentCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=500000, description="Markdown content")
     key: str | None = Field(default=None, max_length=255, description="Optional key for upsert")
     metadata: dict = Field(default_factory=dict)
+    images: KnowledgeImageInputs | None = None
 
 
 class KnowledgeDocumentUpdate(BaseModel):
     """Request model for updating a knowledge document."""
     content: str = Field(..., min_length=1, max_length=500000, description="Markdown content")
     metadata: dict | None = None
+    images: KnowledgeImageInputs | None = None
 
 
 class KnowledgeDocumentPublic(BaseModel):
@@ -42,6 +46,7 @@ class KnowledgeDocumentPublic(BaseModel):
     key: str | None = None
     content: str
     metadata: dict = Field(default_factory=dict)
+    images: dict[str, KnowledgeImagePublic] = Field(default_factory=dict)
     organization_id: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None

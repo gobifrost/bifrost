@@ -7,14 +7,19 @@ Documents are stored via the KnowledgeRepository with embeddings.
 """
 
 import logging
-from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import and_, delete, or_, select, true, update
+from sqlalchemy import and_, or_, select, true
 
+from shared.knowledge_images import (
+    InvalidKnowledgeImage,
+    KnowledgeVisionUnavailable,
+    public_document_images,
+)
 from shared.sdk_knowledge import (
     KnowledgeAuthorizationError,
+    get_knowledge_write_embedder,
     require_direct_knowledge_access,
     resolve_knowledge_scope,
 )
@@ -275,49 +280,38 @@ async def bulk_update_document_scope(
             KNOWLEDGE_DOCUMENTS_SCOPE_UPDATE_OPERATION,
             org_target(organization_id),
         )
-    keyed_docs = [
-        d for d in source_rows
-        if d.key and d.organization_id != target_org_id
-    ]
+    repo = KnowledgeRepository(session=db, org_id=target_org_id)
+    identities = {(row.namespace, row.key, row.organization_id) for row in source_rows}
+    documents_to_move = [identity for identity in identities if identity[2] != target_org_id]
+    documents_to_move.sort(key=lambda identity: (identity[0], identity[1] or "", str(identity[2])))
 
-    if keyed_docs:
-        keys = [d.key for d in keyed_docs]
-        namespaces_set = {d.namespace for d in keyed_docs}
-        conflicts = await db.execute(
-            select(KnowledgeStore).where(
-                KnowledgeStore.namespace.in_(namespaces_set),
-                KnowledgeStore.organization_id == target_org_id,
-                KnowledgeStore.key.in_(keys),
-                ~KnowledgeStore.id.in_(doc_uuids),
-            )
-        )
-        conflicting = conflicts.scalars().all()
-        if conflicting:
-            if data.replace:
-                conflict_ids = [c.id for c in conflicting]
-                await db.execute(
-                    delete(KnowledgeStore).where(KnowledgeStore.id.in_(conflict_ids))
-                )
-            else:
-                conflict_keys = [f"{c.namespace}/{c.key}" for c in conflicting]
+    targets = {(namespace, key) for namespace, key, _ in documents_to_move}
+    if len(targets) != len(documents_to_move):
+        raise HTTPException(409, "Selected documents would have the same identity in the target scope.")
+
+    updated = len(identities) - len(documents_to_move)
+    for namespace, key, source_org_id in documents_to_move:
+        canonical = await repo.lock_document(namespace, key, source_org_id)
+        if canonical is None:
+            continue
+        conflict = await repo.find_document_id(namespace, key, target_org_id)
+        if conflict is not None:
+            if not data.replace:
+                label = f"{namespace}/{key}" if key else namespace
                 raise HTTPException(
                     status_code=409,
                     detail={
                         "error": "conflict",
-                        "message": f"{len(conflicting)} document(s) already exist in the target scope with matching keys",
-                        "conflicting_keys": conflict_keys,
+                        "message": "A matching document already exists in the target scope.",
+                        "conflicting_keys": [label],
                     },
                 )
+            await repo.delete_document(namespace, key, target_org_id)
+        await repo.move_document_scope(namespace, key, source_org_id, target_org_id)
+        updated += 1
 
-    stmt = (
-        update(KnowledgeStore)
-        .where(KnowledgeStore.id.in_(doc_uuids))
-        .values(organization_id=target_org_id, updated_at=datetime.now(timezone.utc))
-    )
-    result = await db.execute(stmt)
     await db.flush()
-
-    return {"updated": result.rowcount}
+    return {"updated": updated}
 
 
 # =============================================================================
@@ -384,21 +378,28 @@ async def create_document(
 
     # Generate embedding
     try:
-        from src.services.embeddings.factory import get_embedding_client
-        client = await get_embedding_client(db)
+        client = await get_knowledge_write_embedder(db, data.images)
+    except KnowledgeVisionUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     except ValueError as e:
         raise HTTPException(503, f"Embedding service unavailable: {e}")
 
     repo = KnowledgeRepository(session=db, org_id=target_org_id)
-    doc_ids = await repo.store_chunked(
-        content=data.content,
-        namespace=namespace,
-        key=data.key,
-        metadata=data.metadata,
-        organization_id=target_org_id,
-        created_by=user.user_id,
-        embedder=client,
-    )
+    try:
+        doc_ids = await repo.store_chunked(
+            content=data.content,
+            namespace=namespace,
+            key=data.key,
+            metadata=data.metadata,
+            organization_id=target_org_id,
+            created_by=user.user_id,
+            embedder=client,
+            **({"images": data.images} if data.images else {}),
+        )
+    except InvalidKnowledgeImage as exc:
+        raise HTTPException(422, str(exc)) from None
+    except KnowledgeVisionUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     await db.flush()
 
     # Load the created document
@@ -456,6 +457,10 @@ async def get_document(
         key=doc.key,
         content=doc.content,
         metadata=doc.metadata,
+        images=(
+            await public_document_images(db, UUID(doc.id), organization_id)
+            if doc.has_images else {}
+        ),
         organization_id=doc.organization_id,
         created_at=doc.created_at,
     )
@@ -574,8 +579,9 @@ async def update_document(
                 )
 
     try:
-        from src.services.embeddings.factory import get_embedding_client
-        client = await get_embedding_client(db)
+        client = await get_knowledge_write_embedder(db, data.images)
+    except KnowledgeVisionUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     except ValueError as e:
         raise HTTPException(503, f"Embedding service unavailable: {e}")
 
@@ -591,7 +597,12 @@ async def update_document(
             created_by=original_created_by,
             created_at=original_created_at,
             embedder=client,
+            **({"images": data.images} if data.images else {}),
         )
+    except InvalidKnowledgeImage as exc:
+        raise HTTPException(422, str(exc)) from None
+    except KnowledgeVisionUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     except ValueError as e:
         # Embed-time failures are service unavailability to the caller, same
         # as client construction above. Nothing is lost: replace_chunked only

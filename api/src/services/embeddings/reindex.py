@@ -101,36 +101,24 @@ async def run_reindex_for_group(
     Returns the number of chunks written. Cancellation and progress reporting
     are handled by the caller.
     """
-    stmt = (
-        select(KnowledgeStore)
-        .where(
-            KnowledgeStore.namespace == namespace,
-            KnowledgeStore.key == key,
-        )
-        .order_by(KnowledgeStore.chunk_index)
-    )
-    if organization_id is not None:
-        stmt = stmt.where(KnowledgeStore.organization_id == organization_id)
-    else:
-        stmt = stmt.where(KnowledgeStore.organization_id.is_(None))
-
-    rows = (await db.execute(stmt)).scalars().all()
-    if not rows:
-        return 0
-
-    full_content = "".join(row.content for row in rows)
-    metadata = rows[0].doc_metadata
-    created_by = rows[0].created_by
-
     repo = KnowledgeRepository(db, org_id=organization_id, is_superuser=True)
-    new_ids = await repo.store_chunked(
-        content=full_content,
-        namespace=namespace,
-        key=key,
-        metadata=metadata,
-        organization_id=organization_id,
-        created_by=created_by,
-        embedder=embedder,
+    canonical = await repo.lock_document(namespace, key, organization_id)
+    if canonical is None:
+        return 0
+    document = await repo.get_by_id(canonical.id)
+    if document is None:
+        return 0
+    new_ids = await repo.replace_chunked(
+        canonical.id,
+        document.content,
+        namespace,
+        key,
+        organization_id,
+        organization_id,
+        document.metadata,
+        canonical.created_by,
+        canonical.created_at,
+        embedder,
     )
     return len(new_ids)
 

@@ -81,17 +81,19 @@ def _normalize_content_type(filename: str, content_type: str) -> str:
     return EXTENSION_CONTENT_TYPES.get(Path(filename).suffix.lower(), content_type)
 
 
-def _validate_image(content: bytes) -> None:
+def validate_raster_image(content: bytes) -> str | None:
     try:
         with Image.open(io.BytesIO(content)) as image:
             if image.width * image.height > MAX_IMAGE_PIXELS:
                 raise ChatAttachmentError(
                     f"Image exceeds the {MAX_IMAGE_PIXELS:,}-pixel limit."
                 )
+            content_type = image.get_format_mimetype()
             image.verify()
+            return content_type
     except ChatAttachmentError:
         raise
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
+    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
         raise ChatAttachmentError("Attachment is not a valid image.") from exc
 
 
@@ -159,7 +161,7 @@ class ChatAttachmentService:
                 "Unsupported file type. Attach an image, PDF, CSV, or text file."
             )
         if content_type in IMAGE_CONTENT_TYPES:
-            _validate_image(content)
+            validate_raster_image(content)
         if content_type in PDF_CONTENT_TYPES and not content.startswith(b"%PDF-"):
             raise ChatAttachmentError("Attachment is not a valid PDF.")
 

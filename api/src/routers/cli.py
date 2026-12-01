@@ -1169,6 +1169,7 @@ async def cli_knowledge_store(
             metadata=request.metadata,
             org_id=org_id,
             created_by=current_user.user_id,
+            **({"images": request.images} if request.images else {}),
         )
     except SDKKnowledgeError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None

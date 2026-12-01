@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useEditor, EditorContent } from "@tiptap/react";
+import { useEditor, EditorContent, type Extensions } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -14,6 +14,7 @@ interface TiptapEditorProps {
 	content: string;
 	onChange?: (content: string) => void;
 	readOnly?: boolean;
+	extensions?: Extensions;
 	placeholder?: string;
 	className?: string;
 	editorClassName?: string;
@@ -28,6 +29,7 @@ export function TiptapEditor({
 	content,
 	onChange,
 	readOnly = false,
+	extensions = [],
 	placeholder = "Start writing...",
 	className,
 	editorClassName,
@@ -55,6 +57,7 @@ export function TiptapEditor({
 				},
 			}),
 			Markdown,
+			...extensions,
 			Link.configure({
 				openOnClick: false,
 				HTMLAttributes: {

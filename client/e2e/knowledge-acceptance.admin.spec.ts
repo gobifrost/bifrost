@@ -2,11 +2,12 @@
  * Knowledge Acceptance (Admin)
  *
  * Primary persisted journey for Knowledge: configure local fixture embeddings,
- * create a document through the UI with Global chosen explicitly, find it
- * through search, read the stored content from the document drawer, delete it
- * through the UI, and restore the previous embedding configuration.
+ * create a document with a screenshot in Global scope, find it by the image
+ * description, and verify that the document drawer loads the saved screenshot.
+ * Delete the document and restore the suite's model settings.
  */
 
+import { createHash } from "node:crypto";
 import { expect, test } from "./fixtures/api-fixture";
 import type { APIResponse, Page } from "./fixtures/api-fixture";
 import type { AuthedApi } from "./fixtures/api-fixture";
@@ -36,9 +37,19 @@ const DOCUMENT_CONTENT = [
 	"This content must be persisted, searchable, readable, and deleted through the UI.",
 ].join("\n");
 const FIXTURE_EMBEDDING_MODEL = "fixture-embedding";
+const FIXTURE_VISION_MODEL = "fixture-knowledge-vision";
+const FIXTURE_ENDPOINT = "http://scheduler-fixtures:8080/v1";
+const SCREENSHOT = "settings.png";
+const CAPTION_QUERY = "BitLocker recovery key escrow";
+const PNG = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGNkYPjPQAgwEVQxqmgAFAEAzeIBF9J2MTQAAAAASUVORK5CYII=",
+	"base64",
+);
 
 let createdDocument: KnowledgeDocument | null = null;
 let fixtureConnectionId: string | null = null;
+let fixtureVisionProfileId: string | null = null;
+let previousChatProfileId: string | null = null;
 
 async function expectApiStatus(response: APIResponse, label: string) {
 	if (!response.ok()) {
@@ -61,7 +72,7 @@ async function createFixtureEmbeddingConnection(api: AuthedApi) {
 			name: `Knowledge E2E Fixture Embeddings ${UNIQUE}`,
 			provider: "openai_compatible",
 			api_key: "fixture-key",
-			endpoint: "http://scheduler-fixtures:8080/v1",
+			endpoint: FIXTURE_ENDPOINT,
 		},
 	});
 	await expectApiStatus(response, "create fixture embedding connection");
@@ -81,6 +92,59 @@ async function configureEmbeddings(api: AuthedApi, connectionId: string) {
 	await expectApiStatus(response, "configure fixture embeddings");
 	const body = (await response.json()) as { saved: boolean };
 	expect(body.saved, "fixture embedding config should be saved").toBe(true);
+}
+
+async function setChatDefault(api: AuthedApi, profileId: string) {
+	const response = await api.put("/api/admin/ai/assignments/chat_default", {
+		data: { profile_id: profileId },
+	});
+	await expectApiStatus(response, "set default Chat model");
+}
+
+async function configureVision(api: AuthedApi, connectionId: string) {
+	const assignments = await api.get("/api/admin/ai/assignments");
+	await expectApiStatus(assignments, "read default Chat model");
+	const current = (
+		(await assignments.json()) as Array<{
+			assignment_key: string;
+			profile_id: string;
+		}>
+	).find((item) => item.assignment_key === "chat_default");
+	expect(current, "the suite seeds a default Chat model").toBeDefined();
+	previousChatProfileId = current!.profile_id;
+
+	const fingerprint = createHash("sha256")
+		.update(
+			JSON.stringify({
+				endpoint: FIXTURE_ENDPOINT,
+				model: FIXTURE_VISION_MODEL,
+				provider: "openai_compatible",
+			}),
+		)
+		.digest("hex");
+	const response = await api.post("/api/admin/ai/profiles", {
+		data: {
+			name: `Knowledge E2E Vision ${UNIQUE}`,
+			connection_id: connectionId,
+			model: FIXTURE_VISION_MODEL,
+			enabled_for_chat: true,
+			capabilities: { image_input: true, source: "manual", fingerprint },
+		},
+	});
+	await expectApiStatus(response, "create fixture vision profile");
+	const profile = (await response.json()) as { id: string };
+	fixtureVisionProfileId = profile.id;
+	await setChatDefault(api, profile.id);
+}
+
+async function restoreVision(api: AuthedApi) {
+	if (!fixtureVisionProfileId || !previousChatProfileId) return;
+	await setChatDefault(api, previousChatProfileId);
+	const response = await api.delete(
+		`/api/admin/ai/profiles/${fixtureVisionProfileId}`,
+	);
+	await expectApiStatus(response, "delete fixture vision profile");
+	fixtureVisionProfileId = null;
 }
 
 async function restoreEmbeddings(api: AuthedApi, previous: EmbeddingConfig) {
@@ -175,13 +239,16 @@ async function waitForKnowledgeDocumentCreate(page: Page, api: AuthedApi) {
 		organization_id: null,
 	});
 	// Rich-text editing serializes paragraph spacing; compare the saved words.
-	expect(createdDocument.content.replace(/\s+/g, " ").trim()).toBe(
+	expect(createdDocument.content.replace(/\s+/g, " ").trim()).toContain(
 		DOCUMENT_CONTENT.replace(/\s+/g, " ").trim(),
+	);
+	expect(createdDocument.content).toMatch(
+		/!\[settings\.png\]\(attachment:[a-f0-9-]+\)/,
 	);
 }
 
 test.describe("Knowledge acceptance", () => {
-	test("admin creates, searches, reads, and deletes a knowledge document", async ({
+	test("admin finds an uploaded screenshot by its description and opens it in the guide", async ({
 		api,
 		page,
 	}) => {
@@ -190,6 +257,7 @@ test.describe("Knowledge acceptance", () => {
 		try {
 			const connectionId = await createFixtureEmbeddingConnection(api);
 			await configureEmbeddings(api, connectionId);
+			await configureVision(api, connectionId);
 
 			await page.goto("/knowledge");
 			await expect(
@@ -217,6 +285,18 @@ test.describe("Knowledge acceptance", () => {
 			await drawer.getByLabel("Namespace").fill(NAMESPACE);
 			await drawer.getByLabel("Key (optional)").fill(DOCUMENT_KEY);
 			await fillDocumentContent(page, DOCUMENT_CONTENT);
+			const fileChooser = page.waitForEvent("filechooser");
+			await drawer.getByRole("button", { name: "Add Images" }).click();
+			await (
+				await fileChooser
+			).setFiles({
+				name: SCREENSHOT,
+				mimeType: "image/png",
+				buffer: PNG,
+			});
+			await expect(
+				drawer.getByRole("img", { name: SCREENSHOT }),
+			).toBeVisible();
 			const createResponse = waitForKnowledgeDocumentCreate(page, api);
 			await drawer.getByRole("button", { name: "Save" }).click();
 			await createResponse;
@@ -224,7 +304,7 @@ test.describe("Knowledge acceptance", () => {
 
 			await page
 				.getByRole("textbox", { name: "Search documents" })
-				.fill(SENTINEL);
+				.fill(CAPTION_QUERY);
 			await expect(
 				page.getByRole("button", { name: DOCUMENT_KEY, exact: true }),
 			).toBeVisible({
@@ -242,6 +322,17 @@ test.describe("Knowledge acceptance", () => {
 			await expect(
 				readDrawer.getByRole("textbox", { name: "Document content" }),
 			).toContainText(SENTINEL);
+			const screenshot = readDrawer.getByRole("img", {
+				name: SCREENSHOT,
+			});
+			await expect(screenshot).toBeVisible();
+			await expect
+				.poll(() =>
+					screenshot.evaluate(
+						(element: HTMLImageElement) => element.naturalWidth,
+					),
+				)
+				.toBe(12);
 			await readDrawer.getByRole("button", { name: "Cancel" }).click();
 			await expect(readDrawer).toBeHidden({ timeout: 10000 });
 
@@ -261,7 +352,7 @@ test.describe("Knowledge acceptance", () => {
 			await page.reload();
 			await page
 				.getByRole("textbox", { name: "Search documents" })
-				.fill(SENTINEL);
+				.fill(CAPTION_QUERY);
 			await expect(
 				page.getByRole("button", { name: DOCUMENT_KEY, exact: true }),
 			).toBeHidden({
@@ -277,6 +368,7 @@ test.describe("Knowledge acceptance", () => {
 			createdDocument = null;
 		} finally {
 			await deleteCreatedDocument(api);
+			await restoreVision(api);
 			await restoreEmbeddings(api, previousEmbedding);
 			await deleteFixtureConnection(api);
 		}

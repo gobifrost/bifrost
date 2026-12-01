@@ -441,7 +441,7 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # CLI shapes and MIN_CLI_VERSION remain unchanged.
     # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
-    "bccbe5a4c2dcf6b9b1135f5c14ce04dc007de678257515efc3a431e7e091b137"
+    "9cd344447828136a9a9712d89495664da75081dffb0cbc2e986054f547186c02"
 )
 
 

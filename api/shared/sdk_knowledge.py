@@ -34,6 +34,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.knowledge_images import (
+    InvalidKnowledgeImage,
+    KnowledgeVisionUnavailable,
+    resolve_knowledge_vision,
+)
+from shared.models import KnowledgeImageInputs
 from shared.scope_resolver import RequestedScope, ScopeNotAllowed, UNSET, resolve_effective_scope
 from src.core.log_safety import log_safe, log_safe_exception
 from src.services.authorization.enforce import (
@@ -43,6 +49,7 @@ from src.services.authorization.enforce import (
 
 import src.repositories.knowledge as knowledge_repo_module
 import src.services.embeddings.factory as embeddings_factory_module
+from src.services.embeddings.base import BaseEmbeddingClient
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +133,20 @@ def _stored_result_dict(doc: Any) -> dict[str, Any]:
     }
 
 
+async def get_knowledge_write_embedder(
+    session: AsyncSession, images: KnowledgeImageInputs | None
+) -> BaseEmbeddingClient:
+    """Resolve the embedder while prioritizing the image configuration error."""
+    try:
+        return await embeddings_factory_module.get_embedding_client(session)
+    except ValueError:
+        if images:
+            # Keep the documented missing-vision error even when both model
+            # assignments are absent. No provider is called in this branch.
+            await resolve_knowledge_vision(session)
+        raise
+
+
 async def store_knowledge_document(
     session: AsyncSession,
     *,
@@ -135,6 +156,7 @@ async def store_knowledge_document(
     metadata: dict[str, Any] | None = None,
     org_id: UUID | None,
     created_by: UUID | None,
+    images: KnowledgeImageInputs | None = None,
 ) -> dict[str, Any]:
     """Store one document: chunk, embed, upsert, commit.
 
@@ -157,7 +179,7 @@ async def store_knowledge_document(
     try:
         # NOTE: attribute access at call time (not a top-level
         # from-import) keeps both seams patchable for every entry point.
-        embedder = await embeddings_factory_module.get_embedding_client(session)
+        embedder = await get_knowledge_write_embedder(session, images)
         repo = knowledge_repo_module.KnowledgeRepository(session, org_id=org_id)
         doc_ids = await repo.store_chunked(
             content=content,
@@ -166,6 +188,7 @@ async def store_knowledge_document(
             metadata=metadata,
             created_by=created_by,
             embedder=embedder,
+            **({"images": images} if images else {}),
         )
         doc_id = doc_ids[0]
 
@@ -177,7 +200,10 @@ async def store_knowledge_document(
         )
 
         return {"id": doc_id}
-    except ValueError as e:
+    except InvalidKnowledgeImage as e:
+        await session.rollback()
+        raise SDKKnowledgeError(422, str(e)) from None
+    except (KnowledgeVisionUnavailable, ValueError) as e:
         await session.rollback()
         raise SDKKnowledgeError(503, str(e)) from None
     except Exception as e:
