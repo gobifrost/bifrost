@@ -18429,10 +18429,9 @@ export interface components {
             model: string;
             /**
              * Protocol
-             * @default openai
-             * @enum {string}
+             * @description Override the API format. Omit to match the provider connection.
              */
-            protocol: "openai" | "openai_input_type" | "cohere";
+            protocol?: ("openai" | "openai_input_type" | "cohere") | null;
             /**
              * Confirm Reindex
              * @description When the embedding configuration changes or stale vectors exist and there are existing knowledge or memory vectors, the first POST returns needs_reindex_confirmation. Re-POST with this flag set to true to persist the new config and trigger a reindex.

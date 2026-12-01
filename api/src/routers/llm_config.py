@@ -143,8 +143,10 @@ async def set_embedding_config(
     model = request.model.strip()
     if not model:
         raise HTTPException(status_code=400, detail="Embedding model id is required")
+    existing = await service.get_embedding_config_row()
     try:
-        client_config = service.embedding_client_config(connection, model, request.protocol)
+        protocol = service.embedding_request_protocol(connection, model, request.protocol, existing)
+        client_config = service.embedding_client_config(connection, model, protocol)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     normalized_endpoint = client_config.endpoint
@@ -169,7 +171,7 @@ async def set_embedding_config(
         client = build_embedding_client(client_config)
         embedding = await client.embed_single("test connection")
         dimensions = len(embedding)
-        if request.protocol != "openai":
+        if protocol != "openai":
             query = await client.embed_single("test connection", purpose="query")
             if not dimensions or len(query) != dimensions:
                 raise ValueError("Document and query embeddings must have the same nonzero dimensions")
@@ -184,12 +186,14 @@ async def set_embedding_config(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     existing = await service.get_embedding_config_row()
+    if service.embedding_request_protocol(connection, model, request.protocol, existing) != protocol:
+        raise HTTPException(status_code=409, detail="Embedding configuration changed. Try again.")
     old_dim = existing.dimensions if existing else None
     old_model = existing.model if existing else None
     definition_changed = existing is not None and (
         existing.connection_id != connection.id
         or existing.model != model
-        or existing.protocol != request.protocol
+        or existing.protocol != protocol
     )
     row_count = await count_embedding_rows(None if definition_changed or existing is None else dimensions)
     if row_count and not request.confirm_reindex:
@@ -208,7 +212,7 @@ async def set_embedding_config(
         connection_id=connection.id,
         model=model,
         dimensions=dimensions,
-        protocol=request.protocol,
+        protocol=protocol,
     )
     api_key_set = bool(config.connection.encrypted_api_key)
 
@@ -220,7 +224,7 @@ async def set_embedding_config(
     saved_config = EmbeddingConfigResponse(
         connection_id=config.connection_id,
         model=model,
-        protocol=request.protocol,
+        protocol=protocol,
         dimensions=dimensions,
         endpoint=normalized_endpoint,
         is_configured=True,

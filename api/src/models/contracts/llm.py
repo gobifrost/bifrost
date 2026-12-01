@@ -63,7 +63,10 @@ class EmbeddingConfigRequest(BaseModel):
         "text-embedding-3-small",
         description="Embedding model identifier",
     )
-    protocol: EmbeddingProtocol = "openai"
+    protocol: EmbeddingProtocol | None = Field(
+        None,
+        description="Override the API format. Omit to match the provider connection.",
+    )
     confirm_reindex: bool = Field(
         default=False,
         description=(

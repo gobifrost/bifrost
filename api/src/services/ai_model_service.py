@@ -1353,6 +1353,27 @@ class AIModelService:
                    "; the catalog lists no reasoning control for it")
             )
 
+    def embedding_request_protocol(
+        self,
+        connection: AIProviderConnection,
+        model: str,
+        override: EmbeddingProtocol | None,
+        existing: AIEmbeddingConfig | None,
+    ) -> EmbeddingProtocol:
+        if override is not None:
+            return override
+        if existing and existing.connection_id == connection.id and existing.model == model:
+            return cast(EmbeddingProtocol, existing.protocol)
+        if connection.catalog_provider_id == "cohere":
+            return "cohere"
+        endpoint = urlsplit(connection.endpoint or "")
+        path = endpoint.path.rstrip("/")
+        if path == "/providers/cohere/v2" or (
+            path == "/v2" and endpoint.hostname in {"api.cohere.com", "api.cohere.ai"}
+        ):
+            return "cohere"
+        return "openai"
+
     async def lock_embedding_configuration(self) -> None:
         """Serialize embedding configuration changes and reindex admission."""
         from src.models.orm.platform_jobs import PlatformJob

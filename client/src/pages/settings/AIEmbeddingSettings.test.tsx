@@ -95,30 +95,10 @@ describe("AIEmbeddingSettings", () => {
 				body: {
 					connection_id: "connection-1",
 					model: "text-embedding-3-large",
-					protocol: "openai",
 					confirm_reindex: false,
 				},
 			}),
 		);
-	});
-
-	it("saves Cohere as the embedding API and shows the Foundry endpoint format", async () => {
-		embeddingData = { connection_id: "connection-1", model: "text-embedding-3-small" };
-		const user = userEvent.setup();
-		render(<AIEmbeddingSettings />);
-
-		await user.click(screen.getByLabelText("Embedding API"));
-		await user.click(screen.getByRole("option", { name: "Cohere" }));
-		expect(screen.getByText("/providers/cohere/v2")).toBeVisible();
-		await user.click(screen.getByRole("button", { name: "Save embeddings" }));
-		expect(mutateAsync).toHaveBeenCalledWith({
-			body: {
-				connection_id: "connection-1",
-				model: "text-embedding-3-small",
-				protocol: "cohere",
-				confirm_reindex: false,
-			},
-		});
 	});
 
 	it("clears the model when the provider changes", async () => {
@@ -149,7 +129,7 @@ describe("AIEmbeddingSettings", () => {
 		expect(screen.getByRole("alertdialog")).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "Save and reindex" }));
 		await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-		expect(mutateAsync).toHaveBeenLastCalledWith({ body: { connection_id: "connection-1", model: "text-embedding-3-small", protocol: "openai", confirm_reindex: true } });
+		expect(mutateAsync).toHaveBeenLastCalledWith({ body: { connection_id: "connection-1", model: "text-embedding-3-small", confirm_reindex: true } });
 	});
 
 });

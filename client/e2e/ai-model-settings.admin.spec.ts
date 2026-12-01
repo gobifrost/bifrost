@@ -23,8 +23,7 @@ test.describe("AI model settings", () => {
 			await page.getByLabel("Provider connection").click();
 			await page.getByRole("option", { name: new RegExp(name) }).click();
 			await page.getByLabel("Model").fill("fixture-embedding");
-			await page.getByLabel("Embedding API").click();
-			await page.getByRole("option", { name: "Cohere" }).click();
+			await expect(page.getByLabel("Embedding API")).toHaveCount(0);
 			await page.getByRole("button", { name: "Save embeddings" }).click();
 			await expect(page.getByText("Embedding configuration saved", { exact: true })).toBeVisible();
 
