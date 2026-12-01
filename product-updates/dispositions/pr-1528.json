@@ -1,0 +1,13 @@
+{
+  "key": "pr:1528",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Use Cohere text embeddings directly or through Microsoft Foundry in Embeddings settings.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1528",
+      "Jack Musick approved the exact summary in the PR owner conversation on December 1, 2026."
+    ]
+  }
+}
