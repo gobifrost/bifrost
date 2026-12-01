@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 import pytest
@@ -119,6 +119,10 @@ async def test_platform_job_handler_runs_cleanup_and_reports_result() -> None:
     db.__aenter__.return_value = db
     db.__aexit__.return_value = None
     context = AsyncMock()
+    cleanup = MagicMock()
+    cleanup.chat = AsyncMock(return_value=(2, 0))
+    cleanup.knowledge = AsyncMock(return_value=(1, 0))
+    cleanup.attach_mock(db.commit, "commit")
 
     with (
         patch("src.jobs.platform.system_maintenance.get_db_context", return_value=db),
@@ -131,7 +135,11 @@ async def test_platform_job_handler_runs_cleanup_and_reports_result() -> None:
         ),
         patch(
             "src.services.artifact_retention.cleanup_expired_chat_artifacts",
-            AsyncMock(return_value=(2, 0)),
+            cleanup.chat,
+        ),
+        patch(
+            "shared.knowledge_images.cleanup_detached_knowledge_images",
+            cleanup.knowledge,
         ),
     ):
         result = await run_artifact_retention_cleanup(
@@ -147,7 +155,13 @@ async def test_platform_job_handler_runs_cleanup_and_reports_result() -> None:
     }
     context.report.assert_any_await("Finding expired artifacts", percent=5)
     context.report.assert_any_await("Artifact retention cleanup complete", percent=100)
-    db.commit.assert_awaited_once()
+    assert cleanup.mock_calls == [
+        call.chat(db),
+        call.commit(),
+        call.knowledge(db),
+        call.commit(),
+    ]
+    assert db.commit.await_count == 2
 
 
 @pytest.mark.asyncio
