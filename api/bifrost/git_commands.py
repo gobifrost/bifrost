@@ -53,15 +53,15 @@ def _post_platform_job(
 
 
 def _preview_connect(
-    client: BifrostClient, repository_url: str, branch: str
+    client: BifrostClient, repository_url: str, branch: str, app_setup_id: str | None
 ) -> dict[str, Any]:
     """Request a non-mutating first-connect reconciliation preview."""
 
     async def _run() -> dict[str, Any]:
-        response = await client.post(
-            "/api/github/connect/preview",
-            json={"repository_url": repository_url, "branch": branch},
-        )
+        body = {"repository_url": repository_url, "branch": branch}
+        if app_setup_id is not None:
+            body["app_setup_id"] = app_setup_id
+        response = await client.post("/api/github/connect/preview", json=body)
         if response.status_code != 200:
             raise RuntimeError(
                 f"Git connection preview failed ({response.status_code}): {response.text[:200]}"
@@ -394,10 +394,11 @@ def run_git_connect(
     strategy: str | None,
     decisions: dict[str, str],
     confirm_destructive: bool,
+    app_setup_id: str | None = None,
 ) -> int:
     """Preview then apply a first Git connection without implicit reconciliation."""
     try:
-        preview = _preview_connect(client, repository_url, branch)
+        preview = _preview_connect(client, repository_url, branch, app_setup_id)
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -466,6 +467,8 @@ def run_git_connect(
         "strategy": strategy,
         "decisions": decisions,
     }
+    if app_setup_id is not None:
+        body["app_setup_id"] = app_setup_id
     if strategy == "start_from_remote":
         body["confirm_destructive"] = confirm_destructive
 

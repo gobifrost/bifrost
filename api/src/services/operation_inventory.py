@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from bifrost.commands import ENTITY_GROUPS
+from bifrost.commands.git_connections import connections_group
 from bifrost.commands.solution import solution_group
 from bifrost.manifest import Manifest
 from src.models.contracts.operation_catalog import OperationSurfaceStatus
@@ -199,12 +200,13 @@ def collect_cli_surface() -> list[dict[str, Any]]:
         for path in _click_leaf_paths(group, (group_name,))
     ]
     solution_paths = _click_leaf_paths(solution_group, ("solution",))
+    connection_paths = _click_leaf_paths(connections_group, ("git", "connections"))
     rows = [
         {
             "path": list(path),
             "kind": "lifecycle" if path in _CLI_LIFECYCLE_PATHS else "operation",
         }
-        for path in (*_CLI_LIFECYCLE_PATHS, *entity_paths, *solution_paths)
+        for path in (*_CLI_LIFECYCLE_PATHS, *entity_paths, *solution_paths, *connection_paths)
     ]
     unique = {tuple(row["path"]): row for row in rows}
     return [unique[path] for path in sorted(unique)]

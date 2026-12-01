@@ -1,0 +1,151 @@
+"""CLI dispatch and browser handoff for Git connection management."""
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+import pytest
+
+from bifrost import cli
+from bifrost.commands import git_connections
+
+
+SOLUTION_ID = "11111111-1111-1111-1111-111111111111"
+SOURCE_ID = "22222222-2222-2222-2222-222222222222"
+SETUP_ID = "33333333-3333-3333-3333-333333333333"
+REPOSITORY = "https://github.com/acme/workspace"
+WORKSPACE = {"configured": False, "repo_url": None, "branch": None}
+SOLUTION = {
+    "id": SOLUTION_ID,
+    "slug": "support",
+    "name": "Support",
+    "organization_id": None,
+    "git_connected": False,
+    "git_repo_url": REPOSITORY,
+    "git_ref": "main",
+    "git_source_id": SOURCE_ID,
+}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    api = AsyncMock()
+    api.api_url = "https://bifrost.example.test"
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: api)
+    return api
+
+
+def test_list_both_sources_shows_disconnected_solution(client, capsys):
+    client.get.side_effect = [
+        httpx.Response(200, json=WORKSPACE),
+        httpx.Response(200, json={"solutions": [SOLUTION]}),
+    ]
+
+    assert cli.handle_git(["connections", "list"]) == 0
+
+    output = capsys.readouterr().out
+    assert "workspace  Disconnected  Workspace Sync" in output
+    assert "solution  Disconnected  Support" in output
+    assert f"Git Source ID {SOURCE_ID}" in output
+
+
+@pytest.mark.parametrize("source", ["workspace", "solution"])
+def test_delete_routes_to_the_selected_connection(client, source):
+    args = ["connections", "delete", "--source", source]
+    if source == "solution":
+        client.get.return_value = httpx.Response(200, json={"solutions": [SOLUTION]})
+        client.patch.return_value = httpx.Response(200, json=SOLUTION)
+        args += ["--solution", "support"]
+    else:
+        client.post.return_value = httpx.Response(200, json={"success": True})
+
+    assert cli.handle_git(args) == 0
+
+    if source == "solution":
+        client.patch.assert_awaited_once_with(
+            f"/api/solutions/{SOLUTION_ID}", json={"git_connected": False},
+        )
+        client.post.assert_not_awaited()
+    else:
+        client.post.assert_awaited_once_with("/api/github/disconnect")
+        client.patch.assert_not_awaited()
+
+
+def test_workspace_setup_opens_settings_then_uses_verified_setup(client, monkeypatch):
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    client.get.side_effect = [
+        httpx.Response(200, json=WORKSPACE),
+        httpx.Response(200, content=b"null"),
+        httpx.Response(200, json={"stage": "ready", "expires_at": expires, "setup_id": SETUP_ID}),
+    ]
+    browser = Mock()
+    monkeypatch.setattr(git_connections.sys.stdin, "isatty", lambda: True)
+    monkeypatch.delenv("BIFROST_NONINTERACTIVE", raising=False)
+    monkeypatch.setattr(git_connections.webbrowser, "open", browser)
+    monkeypatch.setattr(git_connections.click, "prompt", lambda *_args, **_kwargs: "")
+    with patch.object(git_connections, "run_git_connect", return_value=2) as connect:
+        assert cli.handle_git([
+            "connections", "create", REPOSITORY, "--source", "workspace", "--strategy", "publish-local",
+        ]) == 2
+
+    browser.assert_called_once_with("https://bifrost.example.test/settings/github")
+    connect.assert_called_once_with(
+        client, REPOSITORY, branch="main", strategy="publish-local",
+        decisions={}, confirm_destructive=False, app_setup_id=SETUP_ID,
+    )
+
+
+def test_solution_setup_uses_new_source_from_install_scope(client):
+    source = {
+        "id": SOURCE_ID,
+        "enabled": True,
+        "repositories": [{"full_name": "acme/workspace"}],
+    }
+    client.get.side_effect = [
+        httpx.Response(200, json={"solutions": [SOLUTION]}),
+        httpx.Response(200, json={"sources": []}),
+        httpx.Response(200, json={"sources": [source]}),
+    ]
+    client.patch.return_value = httpx.Response(200, json=SOLUTION)
+    with patch.object(git_connections, "_wait_for_browser_setup") as browser:
+        assert cli.handle_git([
+            "connections", "create", REPOSITORY, "--source", "solution", "--solution", "support",
+        ]) == 0
+
+    browser.assert_called_once()
+    client.get.assert_awaited_with("/api/solutions/git-sources", params={"organization_id": ""})
+    client.patch.assert_awaited_once_with(
+        f"/api/solutions/{SOLUTION_ID}",
+        json={
+            "git_connected": True, "git_source_id": SOURCE_ID, "git_repo_url": REPOSITORY,
+            "repo_subpath": None, "git_ref": "main",
+        },
+    )
+
+
+def test_workspace_setup_id_binds_preview_and_apply(client):
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    client.get.side_effect = [
+        httpx.Response(200, json=WORKSPACE),
+        httpx.Response(200, json={"stage": "ready", "expires_at": expires, "setup_id": SETUP_ID}),
+        httpx.Response(
+            200,
+            request=httpx.Request("GET", "https://bifrost.example.test/api/platform-jobs/job"),
+            json={"status": "succeeded", "result": {"status": "success"}},
+        ),
+    ]
+    client.post.side_effect = [
+        httpx.Response(200, json={"token": "preview-token", "items": []}),
+        httpx.Response(202, json={"job_id": "job"}),
+    ]
+
+    assert cli.handle_git([
+        "connections", "create", REPOSITORY, "--source", "workspace", "--strategy", "publish-local",
+    ]) == 0
+
+    preview, apply = client.post.await_args_list
+    assert preview.args == ("/api/github/connect/preview",)
+    assert preview.kwargs["json"]["app_setup_id"] == SETUP_ID
+    assert apply.args == ("/api/github/connect",)
+    assert apply.kwargs["json"]["app_setup_id"] == SETUP_ID
+    assert apply.kwargs["json"]["preview_token"] == "preview-token"
