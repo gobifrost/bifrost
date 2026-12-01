@@ -16277,6 +16277,10 @@ export interface components {
              * @description Organization scope: None=context default, UUID=specific org, 'global'=global scope
              */
             scope?: string | null;
+            /** Images */
+            images?: {
+                [key: string]: components["schemas"]["KnowledgeImageInput"];
+            } | null;
         };
         /**
          * ChatArtifactPublic
@@ -23236,6 +23240,10 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             };
+            /** Images */
+            images?: {
+                [key: string]: components["schemas"]["KnowledgeImageInput"];
+            } | null;
         };
         /**
          * KnowledgeDocumentPublic
@@ -23253,6 +23261,10 @@ export interface components {
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
+            };
+            /** Images */
+            images?: {
+                [key: string]: components["schemas"]["KnowledgeImagePublic"];
             };
             /** Organization Id */
             organization_id?: string | null;
@@ -23301,6 +23313,41 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             } | null;
+            /** Images */
+            images?: {
+                [key: string]: components["schemas"]["KnowledgeImageInput"];
+            } | null;
+        };
+        /**
+         * KnowledgeImageInput
+         * @description An image supplied alongside a matching Markdown attachment reference.
+         */
+        KnowledgeImageInput: {
+            /** Filename */
+            filename: string;
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif";
+            /**
+             * Data
+             * Format: base64
+             * @description Base64-encoded original image
+             */
+            data: string;
+        };
+        /**
+         * KnowledgeImagePublic
+         * @description An image linked to a readable knowledge document.
+         */
+        KnowledgeImagePublic: {
+            /** Filename */
+            filename: string;
+            /** Description */
+            description: string;
+            /** Url */
+            url: string;
         };
         /**
          * KnowledgeNamespaceInfo

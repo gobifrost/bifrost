@@ -92,6 +92,34 @@ class TestEngineRequestFacade:
         assert calls[6].kwargs["params"] == {"key": "k", "namespace": "ns"}
 
     @pytest.mark.asyncio
+    async def test_store_serializes_original_image_bytes(self):
+        import httpx
+
+        from bifrost.knowledge import knowledge
+
+        client = self._client([httpx.Response(200, json={"id": "doc"})])
+        with (
+            patch("bifrost.knowledge.get_client", return_value=client),
+            patch("bifrost.knowledge.resolve_scope", lambda s: s),
+        ):
+            await knowledge.store(
+                "![Settings](attachment:settings)",
+                images={"settings": {
+                    "filename": "settings.png",
+                    "content_type": "image/png",
+                    "data": b"image bytes",
+                }},
+            )
+
+        assert client.engine_request.await_args.kwargs["json"]["images"] == {
+            "settings": {
+                "filename": "settings.png",
+                "content_type": "image/png",
+                "data": "aW1hZ2UgYnl0ZXM=",
+            }
+        }
+
+    @pytest.mark.asyncio
     async def test_store_many_sends_one_realistic_batch(self):
         """A realistic batch is one request, not per-document frames."""
         import httpx

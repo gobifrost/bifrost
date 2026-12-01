@@ -3,10 +3,20 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    Base64Bytes,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 SEMVER_PATTERN = (
@@ -585,3 +595,27 @@ class WorkflowConversionApplyPayload(WorkflowConversionApplyRequest):
 
 class WorkflowConversionCutoverPayload(WorkflowConversionCutoverRequest):
     analysis_job_id: UUID
+
+
+KnowledgeImageName = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,80}$")
+]
+
+
+class KnowledgeImageInput(BaseModel):
+    """An image supplied alongside a matching Markdown attachment reference."""
+
+    filename: str = Field(min_length=1, max_length=200)
+    content_type: Literal["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]
+    data: Base64Bytes = Field(description="Base64-encoded original image")
+
+
+KnowledgeImageInputs = Annotated[dict[KnowledgeImageName, KnowledgeImageInput], Field(max_length=5)]
+
+
+class KnowledgeImagePublic(BaseModel):
+    """An image linked to a readable knowledge document."""
+
+    filename: str
+    description: str
+    url: str

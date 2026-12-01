@@ -54,6 +54,51 @@ cost.
 - SDK callers that provide only an embedding retain vector-only behavior.
   Callers that provide the original query text receive hybrid retrieval.
 
+## Image Attachments
+
+An image-bearing write requires the default Chat model to support image input.
+If the profile is missing or lacks that capability, the API returns HTTP 503 with this detail.
+
+> Knowledge images require an image-capable default Chat model. Configure one
+> in System Settings > AI Configuration.
+
+Text-only writes need only the configured text embedding model. For image writes,
+the default Chat model describes the screenshot at ingest. Bifrost keeps the
+description with the attachment, reuses it for the same image digest on later
+writes, and indexes it with the guide's text. Reindexing reuses the stored
+description. The unified object-storage adapter stores the original image.
+The Markdown references an attachment on the document, and Bifrost checks
+document read access before signing a download.
+
+Use `knowledge.store` to upload the original bytes. Each image name must
+match a Markdown attachment reference. Removing a reference removes that
+attachment on save. A write accepts up to five images and 25 MiB of new image
+bytes in total. Supported formats are PNG, JPEG, WebP, and GIF.
+
+```python
+from pathlib import Path
+from bifrost import knowledge
+
+await knowledge.store(
+    "Open the encryption policy.\n\n![Policy settings](attachment:policy)",
+    namespace="runbooks",
+    key="configure-encryption",
+    images={
+        "policy": {
+            "filename": "policy.png",
+            "content_type": "image/png",
+            "data": Path("policy.png").read_bytes(),
+        },
+    },
+)
+```
+
+The document API uses the same fields and accepts standard base64 for
+`images[name].data`. Document reads return short-lived URLs under
+`images[name].url`. The screenshot bytes go to the configured Chat model
+provider once per new image digest within a document. Captions are generated
+text and can omit or misread details in the screenshot.
+
 ## Acceptance gates
 
 ### Automated

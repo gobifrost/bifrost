@@ -113,6 +113,16 @@ def prepare_solution_repository() -> None:
 
 
 def _chat_content(request: dict[str, object]) -> str:
+    if request.get("model") == "fixture-knowledge-vision":
+        messages = request.get("messages")
+        if isinstance(messages, list):
+            for message in messages:
+                content = message.get("content")
+                if isinstance(content, list) and any(
+                    part.get("type") == "image_url" for part in content
+                ):
+                    return "Fixture screenshot shows BitLocker recovery key escrow."
+        return "Missing fixture screenshot."
     if request.get("model") == "fixture-summary":
         return json.dumps(
             {
