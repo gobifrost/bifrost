@@ -146,7 +146,7 @@ it("keeps an uncertain registration in recovery instead of offering another crea
 		screen.queryByRole("button", { name: /^Create GitHub App$/ }),
 	).not.toBeInTheDocument();
 	expect(
-		screen.getByRole("button", { name: "Use Existing App" }),
+		screen.getByRole("radio", { name: "Use Existing App" }),
 	).toBeVisible();
 });
 
@@ -168,9 +168,21 @@ it("removes an expired setup instead of offering unusable actions", async () => 
 	);
 	await screen.findByText(/Setup Expired/);
 	expect(
+		screen.queryByLabelText("Installation", { exact: true }),
+	).not.toBeInTheDocument();
+	expect(
 		screen.queryByRole("button", { name: "Authorize With GitHub" }),
 	).not.toBeInTheDocument();
-	await user.click(screen.getByRole("button", { name: "Remove Setup" }));
+	const removeButton = screen.getByRole("button", { name: "Remove Setup" });
+	await user.click(removeButton);
+	expect(
+		screen.getByRole("alertdialog", { name: "Remove GitHub App Setup?" }),
+	).toBeVisible();
+	expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+	await user.keyboard("{Escape}");
+	expect(service.deleteGitAppSetup).not.toHaveBeenCalled();
+	expect(removeButton).toHaveFocus();
+	await user.click(removeButton);
 	await user.click(
 		screen.getByRole("button", { name: "Remove Permanently" }),
 	);

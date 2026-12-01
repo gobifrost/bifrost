@@ -1,8 +1,11 @@
+import { GitFork, Plug, Plus } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { GitHubCredentialRemoval } from "./GitHubCredentialRemoval";
 import { GitHubAppSetup } from "./GitHubAppSetup";
 import {
 	disconnectSolutionGitSource,
@@ -73,50 +76,81 @@ export function SolutionGitSources({
 	return (
 		<section
 			aria-label="Solution GitHub Sources"
-			className="space-y-4 rounded-md border p-4"
+			className="@container space-y-5"
 		>
-			<h3 className="font-medium">Solution Repository Sources</h3>
-			<p className="text-sm text-muted-foreground">
-				Authorize private repositories for this scope. Each Solution
-				chooses its own repository and ref.
-			</p>
-			<OrganizationSelect
-				aria-label="Source Organization"
-				value={scope}
-				onChange={(value) => {
-					setScope(value ?? null);
-					setInitialSetup(null);
-					setConfirmingRemove(null);
-					setAttempt((current) => current + 1);
-				}}
-				disabled={pending}
-				showGlobal
-			/>
-			{(error || sources.error) && (
+			<div>
+				<h3 className="text-base font-semibold">
+					Solution Repository Sources
+				</h3>
+				<p className="text-sm text-muted-foreground">
+					Authorize private repositories for this scope. Each Solution
+					chooses its own repository and ref.
+				</p>
+			</div>
+			<div className="flex flex-wrap items-center gap-3">
+				<div className="w-full @lg:w-64">
+					<OrganizationSelect
+						aria-label="Source Organization"
+						value={scope}
+						onChange={(value) => {
+							setScope(value ?? null);
+							setInitialSetup(null);
+							setConfirmingRemove(null);
+							setAttempt((current) => current + 1);
+						}}
+						disabled={pending}
+						showGlobal
+					/>
+				</div>
+				<Button
+					variant="outline"
+					disabled={pending}
+					onClick={() => void perform(() => reuse())}
+				>
+					Use Workspace App Registration
+				</Button>
+			</div>
+			{((error && !confirmingRemove) || sources.error) && (
 				<p role="alert" className="text-sm text-destructive">
 					{error ?? sources.error?.message}
 				</p>
 			)}
-			<Button
-				variant="outline"
-				disabled={pending}
-				onClick={() => void perform(() => reuse())}
-			>
-				Use Workspace App Registration
-			</Button>
-			<div className="max-h-64 space-y-3 overflow-auto">
+			<div className="max-h-72 divide-y overflow-auto rounded-lg border bg-card empty:hidden">
 				{sources.data?.sources.map((source) => (
-					<div key={source.id} className="rounded border p-3">
-						<p className="font-medium">
-							{source.app_name} ·{" "}
-							{source.enabled ? "Connected" : "Disconnected"}
-						</p>
-						<ul className="text-sm">
-							{source.repositories.map((repo) => (
-								<li key={repo.id}>{repo.full_name}</li>
-							))}
-						</ul>
-						<div className="mt-2 flex gap-2">
+					<div
+						key={source.id}
+						className="flex flex-wrap items-start justify-between gap-3 p-4"
+					>
+						<div className="flex min-w-0 items-start gap-3">
+							<GitFork
+								className="mt-0.5 size-5 shrink-0 text-primary"
+								aria-hidden="true"
+							/>
+							<div className="min-w-0">
+								<div className="flex flex-wrap items-center gap-2">
+									<p className="[overflow-wrap:anywhere] font-medium">
+										{source.app_name}
+									</p>
+									<Badge
+										variant={
+											source.enabled
+												? "success"
+												: "secondary"
+										}
+									>
+										{source.enabled
+											? "Connected"
+											: "Disconnected"}
+									</Badge>
+								</div>
+								<ul className="mt-1 [overflow-wrap:anywhere] text-sm text-muted-foreground">
+									{source.repositories.map((repo) => (
+										<li key={repo.id}>{repo.full_name}</li>
+									))}
+								</ul>
+							</div>
+						</div>
+						<div className="flex flex-wrap items-center gap-1">
 							<Button
 								variant="outline"
 								disabled={pending}
@@ -124,6 +158,11 @@ export function SolutionGitSources({
 									void perform(() => reuse(source.id))
 								}
 							>
+								{source.enabled ? (
+									<Plus aria-hidden="true" />
+								) : (
+									<Plug aria-hidden="true" />
+								)}
 								{source.enabled
 									? "Add Repository"
 									: "Reconnect Source"}
@@ -145,54 +184,25 @@ export function SolutionGitSources({
 									Disconnect Source
 								</Button>
 							)}
-						</div>
-						{!source.enabled &&
-							(confirmingRemove === source.id ? (
-								<div
-									role="group"
-									aria-label="Confirm source removal"
-									className="mt-2 space-y-2 rounded-md border border-destructive/30 p-3"
-								>
-									<p className="text-sm">
-										Remove this saved App and its credentials
-										from Bifrost? This does not delete the
-										App on GitHub.
-									</p>
-									<div className="flex flex-wrap gap-2">
-										<Button
-											variant="destructive"
-											disabled={pending}
-											onClick={() =>
-												void perform(() =>
-													remove(source.id),
-												)
-											}
-										>
-											Remove Permanently
-										</Button>
-										<Button
-											variant="outline"
-											disabled={pending}
-											onClick={() =>
-												setConfirmingRemove(null)
-											}
-										>
-											Cancel
-										</Button>
-									</div>
-								</div>
-							) : (
-								<Button
-									variant="outline"
-									className="mt-2"
-									disabled={pending}
-									onClick={() =>
-										setConfirmingRemove(source.id)
+							{!source.enabled && (
+								<GitHubCredentialRemoval
+									appName={source.app_name}
+									target="source"
+									open={confirmingRemove === source.id}
+									pending={pending}
+									error={error}
+									onOpenChange={(open) => {
+										setError(null);
+										setConfirmingRemove(
+											open ? source.id : null,
+										);
+									}}
+									onRemove={() =>
+										void perform(() => remove(source.id))
 									}
-								>
-									Remove from Bifrost
-								</Button>
-							))}
+								/>
+							)}
+						</div>
 					</div>
 				))}
 			</div>

@@ -123,7 +123,8 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 		"Authorization Required",
 	);
 	await setup.getByRole("button", { name: "Remove Setup" }).click();
-	await setup
+	await page
+		.getByRole("alertdialog", { name: "Remove GitHub App Setup?" })
 		.getByRole("button", { name: "Remove Permanently" })
 		.click();
 	await expect(
