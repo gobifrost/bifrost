@@ -41,7 +41,7 @@ class _FakeEmbedder:
             [float((len(t) + i) % self.dim) for i in range(self.dim)] for t in texts
         ]
 
-    async def embed_single(self, text: str) -> list[float]:
+    async def embed_single(self, text: str, *, purpose: str = "document") -> list[float]:
         return (await self.embed([text]))[0]
 
 

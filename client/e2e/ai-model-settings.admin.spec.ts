@@ -3,82 +3,51 @@ import { expect, test } from "./fixtures/api-fixture";
 const now = "2026-08-22T12:00:00Z";
 
 test.describe("AI model settings", () => {
-	test("selects an embedding model from the chosen provider", async ({
-		page,
-	}) => {
-		let savedEmbedding:
-			{ connection_id: string; model: string } | undefined;
-		await page.route("**/api/admin/ai/connections", async (route) => {
-			await route.fulfill({
-				json: [
-					{
-						id: "connection-default",
-						name: "Default",
-						provider: "openai",
-						endpoint: "https://api.openai.com/v1",
-						api_key_set: true,
-						profile_count: 0,
-						created_at: now,
-						updated_at: now,
-					},
-				],
-			});
-		});
-		await page.route(
-			"**/api/admin/ai/connections/*/models",
-			async (route) => {
-				await route.fulfill({
-					json: {
-						provider: "openai",
-						models: [
-							{
-								id: "text-embedding-3-large",
-								display_name: "Text Embedding 3 Large",
-								output_modalities: ["text"],
-							},
-						],
-					},
-				});
+	test("saves a Cohere embedding deployment on a Foundry connection", async ({ page, api }) => {
+		const current = await api.get("/api/admin/llm/embedding-config");
+		expect(current.ok()).toBe(true);
+		const previous = await current.json();
+		const name = `Foundry Cohere ${Date.now()}`;
+		const created = await api.post("/api/admin/ai/connections", {
+			data: {
+				name,
+				provider: "openai_compatible",
+				endpoint: "http://scheduler-fixtures:8080/providers/cohere/v2",
+				api_key: "fixture-key",
 			},
-		);
-		await page.route("**/api/admin/llm/embedding-config", async (route) => {
-			if (route.request().method() === "POST") {
-				const body = route.request().postDataJSON();
-				savedEmbedding = {
-					connection_id: body.connection_id,
-					model: body.model,
-				};
-				await route.fulfill({
-					json: {
-						saved: true,
-						needs_reindex_confirmation: false,
-						notification_id: null,
-					},
-				});
-				return;
-			}
-			await route.fulfill({ json: null });
 		});
+		expect(created.ok()).toBe(true);
+		const connection = await created.json();
+		try {
+			await page.goto("/settings/ai-embeddings");
+			await page.getByLabel("Provider connection").click();
+			await page.getByRole("option", { name: new RegExp(name) }).click();
+			await page.getByLabel("Model").fill("fixture-embedding");
+			await expect(page.getByLabel("Embedding API")).toHaveCount(0);
+			await page.getByRole("button", { name: "Save embeddings" }).click();
+			await expect(page.getByText("Embedding configuration saved", { exact: true })).toBeVisible();
 
-		await page.goto("/settings/ai-embeddings");
-		await expect(
-			page.getByRole("heading", { name: "Embeddings" }),
-		).toBeVisible();
-		await expect(page.getByLabel("Model")).toBeDisabled();
-		await page.getByLabel("Provider connection").click();
-		await page.getByRole("option", { name: /Default/ }).click();
-		await page.getByLabel("Model").click();
-		await page
-			.getByRole("option", { name: /Text Embedding 3 Large/ })
-			.click();
-		await page.getByRole("button", { name: "Save embeddings" }).click();
-
-		await expect
-			.poll(() => savedEmbedding)
-			.toEqual({
-				connection_id: "connection-default",
-				model: "text-embedding-3-large",
+			const saved = await api.get("/api/admin/llm/embedding-config");
+			expect(saved.ok()).toBe(true);
+			expect(await saved.json()).toMatchObject({
+				connection_id: connection.id,
+				model: "fixture-embedding",
+				protocol: "cohere",
 			});
+		} finally {
+			const restored = previous.is_configured
+				? await api.post("/api/admin/llm/embedding-config", {
+					data: {
+						connection_id: previous.connection_id,
+						model: previous.model,
+						protocol: previous.protocol,
+					},
+				})
+				: await api.delete("/api/admin/llm/embedding-config");
+			expect(restored.ok()).toBe(true);
+			const removed = await api.delete(`/api/admin/ai/connections/${connection.id}`);
+			expect(removed.ok()).toBe(true);
+		}
 	});
 
 	test("creates reusable provider and model profiles and assigns them", async ({

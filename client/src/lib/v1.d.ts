@@ -7302,11 +7302,8 @@ export interface paths {
          *     Validates the configuration by running a live embedding call before
          *     persisting; captures the returned vector dimensions.
          *
-         *     If the new model's output dimension differs from the currently-saved
-         *     dimension AND knowledge_store has existing rows, the response carries
-         *     `needs_reindex_confirmation=True` and persistence is skipped — re-POST
-         *     with `confirm_reindex: true` to commit the new config and trigger a
-         *     reindex via the scheduler.
+         *     A configuration change or dimension mismatch with stored vectors
+         *     requires confirmation before saving and starting a background reindex.
          *     Requires platform admin access.
          */
         post: operations["set_embedding_config_api_admin_llm_embedding_config_post"];
@@ -7335,14 +7332,13 @@ export interface paths {
         put?: never;
         /**
          * Trigger Embedding Reindex
-         * @description Re-embed every knowledge_store row against the currently-saved embedding config.
+         * @description Re-embed stored knowledge and memories using the current embedding configuration.
          *
          *     Returns immediately with a notification_id; progress is delivered over the
          *     `notification:{user_id}` WebSocket channel. Cancel via
          *     DELETE /api/notifications/{notification_id}.
          *
-         *     No-op when knowledge_store is empty (returns row_count=0 and no notification
-         *     is created).
+         *     An empty index returns row_count=0 without creating a notification.
          *     Requires platform admin access.
          */
         post: operations["trigger_embedding_reindex_api_admin_llm_embedding_reindex_post"];
@@ -18432,8 +18428,13 @@ export interface components {
              */
             model: string;
             /**
+             * Protocol
+             * @description Override the API format. Omit to match the provider connection.
+             */
+            protocol?: ("openai" | "openai_input_type" | "cohere") | null;
+            /**
              * Confirm Reindex
-             * @description When the new model's vector dimension differs from the saved one and knowledge_store has existing rows, the first POST returns needs_reindex_confirmation. Re-POST with this flag set to true to persist the new config and trigger a reindex.
+             * @description When the embedding configuration changes or stale vectors exist and there are existing knowledge or memory vectors, the first POST returns needs_reindex_confirmation. Re-POST with this flag set to true to persist the new config and trigger a reindex.
              * @default false
              */
             confirm_reindex: boolean;
@@ -18450,6 +18451,12 @@ export interface components {
              * @default text-embedding-3-small
              */
             model: string;
+            /**
+             * Protocol
+             * @default openai
+             * @enum {string}
+             */
+            protocol: "openai" | "openai_input_type" | "cohere";
             /**
              * Dimensions
              * @default 1536
@@ -18479,9 +18486,9 @@ export interface components {
          *
          *     Two shapes:
          *     - Save persisted: `saved=True`, `config` populated, `notification_id` set if
-         *       a reindex was kicked off (dim change confirmed).
+         *       a confirmed reindex was kicked off.
          *     - Confirmation needed: `saved=False`, `needs_reindex_confirmation=True`,
-         *       and the dim-change details populated. Re-POST with `confirm_reindex: true`
+         *       and the reindex details populated. Re-POST with `confirm_reindex: true`
          *       to proceed.
          */
         EmbeddingConfigSaveResponse: {
@@ -18529,7 +18536,7 @@ export interface components {
             notification_id: string;
             /**
              * Row Count
-             * @description Number of knowledge_store rows that will be re-embedded.
+             * @description Number of stored knowledge and memory vectors that will be rebuilt.
              */
             row_count: number;
         };

@@ -64,6 +64,46 @@ class TestEndpointPropagation:
         config = await get_embedding_config(db_session)
         assert config.endpoint is None
 
+    @pytest.mark.asyncio
+    async def test_native_cohere_embeddings_use_cohere_v2_with_catalog_connection(self, db_session):
+        service = AIModelService(db_session)
+        connection = await service.create_connection(
+            name="Cohere",
+            provider="openai_compatible",
+            api_key="cohere-test-key",
+            endpoint=None,
+            catalog_provider_id="cohere",
+        )
+        assert service.embedding_request_protocol(connection, "embed-v4.0", None, None) == "cohere"
+        await service.set_embedding_config(
+            connection_id=connection.id,
+            model="embed-v4.0",
+            dimensions=1536,
+            protocol="cohere",
+        )
+
+        config = await get_embedding_config(db_session)
+        assert config.endpoint == "https://api.cohere.com/v2"
+        assert config.protocol == "cohere"
+        assert connection.endpoint == "https://api.cohere.ai/compatibility/v1"
+
+    @pytest.mark.asyncio
+    async def test_resaving_existing_cohere_selection_preserves_its_saved_protocol(self, db_session):
+        service = AIModelService(db_session)
+        connection = await service.create_connection(
+            name="Existing Cohere",
+            provider="openai_compatible",
+            api_key="cohere-test-key",
+            endpoint=None,
+            catalog_provider_id="cohere",
+        )
+        saved = await service.set_embedding_config(
+            connection_id=connection.id, model="existing-model", dimensions=1536
+        )
+
+        assert service.embedding_request_protocol(connection, saved.model, None, saved) == "openai"
+        assert service.embedding_request_protocol(connection, "new-model", None, saved) == "cohere"
+
 
 def _httpx_response(payload, status_code: int = 200) -> MagicMock:
     """Build a mock httpx Response."""

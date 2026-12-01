@@ -2094,7 +2094,7 @@ class AgentExecutor:
             # Generate query embedding
             async with self._db() as session:
                 embedding_client = await get_embedding_client(session)
-            query_embedding = await embedding_client.embed_single(query)
+            query_embedding = await embedding_client.embed_single(query, purpose="query")
 
             # Search knowledge store
             async with self._db() as session:

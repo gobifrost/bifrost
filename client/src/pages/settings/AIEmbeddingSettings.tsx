@@ -145,8 +145,7 @@ export function AIEmbeddingSettings() {
 								No compatible provider connection
 							</AlertTitle>
 							<AlertDescription>
-								Add an OpenAI, OpenRouter, or OpenAI-compatible
-								connection first.
+								Add a provider connection for embeddings first.
 							</AlertDescription>
 						</Alert>
 					)}
@@ -173,8 +172,7 @@ export function AIEmbeddingSettings() {
 										key={connection.id}
 										value={connection.id}
 									>
-										{connection.name} ·{" "}
-										{connection.provider}
+										{connection.name}
 									</SelectItem>
 								))}
 							</SelectContent>
@@ -216,9 +214,8 @@ export function AIEmbeddingSettings() {
 							Re-embed existing knowledge?
 						</AlertDialogTitle>
 						<AlertDialogDescription>
-							This model is incompatible with some stored vectors.
-							Saving will start a background reindex so knowledge
-							search remains accurate.
+							Saving updates the embedding configuration and starts a background reindex
+							for existing knowledge and memories.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					{saveError && <p role="alert" className="text-sm text-destructive">Could not save and reindex. Your selections are preserved; try again.</p>}

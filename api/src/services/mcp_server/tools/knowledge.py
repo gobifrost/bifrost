@@ -94,7 +94,7 @@ async def search_knowledge(
             require_named_permission(caller, "knowledge.read", organization_id)
             # Generate query embedding
             embedding_client = await get_embedding_client(db)
-            query_embedding = await embedding_client.embed_single(query)
+            query_embedding = await embedding_client.embed_single(query, purpose="query")
 
             repo = KnowledgeRepository(
                 db, org_id=organization_id

@@ -175,6 +175,7 @@ class AIEmbeddingConfig(Base):
         nullable=False,
     )
     model: Mapped[str] = mapped_column(String(200), nullable=False)
+    protocol: Mapped[str] = mapped_column(String(30), nullable=False, default="openai", server_default="openai")
     dimensions: Mapped[int] = mapped_column(Integer, nullable=False, default=1536, server_default="1536")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -192,6 +193,7 @@ class AIEmbeddingConfig(Base):
 
     __table_args__ = (
         CheckConstraint("key = 'default'", name="ck_ai_embedding_configs_singleton"),
+        CheckConstraint("protocol IN ('openai', 'openai_input_type', 'cohere')", name="ck_ai_embedding_configs_protocol"),
         CheckConstraint("dimensions > 0", name="ck_ai_embedding_configs_dimensions_positive"),
         Index("ix_ai_embedding_configs_connection_id", "connection_id"),
     )

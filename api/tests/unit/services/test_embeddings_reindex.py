@@ -309,7 +309,7 @@ async def test_run_reindex_partial_failure_completes_with_failed_batch_count():
 
 
 @pytest.mark.asyncio
-async def test_count_knowledge_rows_at_other_dims_uses_vector_dims_filter():
+async def test_count_embedding_rows_uses_vector_dims_filter_for_both_stores():
     """Sanity-check the helper: it should grow the WHERE clause with
     `vector_dims(embedding) <> :td` and bind target_dim."""
     db = AsyncMock()
@@ -322,7 +322,7 @@ async def test_count_knowledge_rows_at_other_dims_uses_vector_dims_filter():
     db_ctx.__aexit__ = AsyncMock(return_value=None)
 
     with patch.object(reindex, "get_db_context", return_value=db_ctx):
-        result = await reindex.count_knowledge_rows_at_other_dims(3072)
+        result = await reindex.count_embedding_rows(3072)
 
     assert result == 42
     # Verify the SQL used vector_dims; we look at the compiled string.
@@ -330,3 +330,5 @@ async def test_count_knowledge_rows_at_other_dims_uses_vector_dims_filter():
     compiled = str(executed_stmt.compile(compile_kwargs={"literal_binds": True}))
     assert "vector_dims" in compiled
     assert "3072" in compiled
+    assert "memory_entries" in compiled
+    assert "knowledge_store" in compiled
