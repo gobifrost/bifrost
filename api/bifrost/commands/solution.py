@@ -29,6 +29,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -1235,7 +1236,7 @@ def _app_source_dirs(workspace: pathlib.Path, *, definition=None) -> set[str]:
     }
 
 
-def _validate_solution_python_files(python_files: dict[str, str]) -> None:
+def _validate_solution_python_files(python_files: Mapping[str, str]) -> None:
     """Validate decorator settings in source that will enter a Solution bundle."""
     from bifrost.decorator_validation import validate_python_decorators
 
@@ -1244,6 +1245,13 @@ def _validate_solution_python_files(python_files: dict[str, str]) -> None:
 
 
 def _collect_python_files(workspace: pathlib.Path, *, definition=None) -> dict[str, str]:
+    """Collect and validate publishable Python source."""
+    files = _read_python_files(workspace, definition=definition)
+    _validate_solution_python_files(files)
+    return files
+
+
+def _read_python_files(workspace: pathlib.Path, *, definition=None) -> dict[str, str]:
     """Collect installable Python source (relative path → text), layout-agnostic.
 
     Scans the whole solution root for ``.py``, excluding generated/dep/manifest
@@ -1272,16 +1280,13 @@ def _collect_python_files(workspace: pathlib.Path, *, definition=None) -> dict[s
             rel_posix = pathlib.PurePath(rel).as_posix()
             if any(rel_posix == d or rel_posix.startswith(d + "/") for d in app_dirs):
                 continue
-            source = pathlib.Path(py_real).read_text(encoding="utf-8")
-            # Validate before putting source into the candidate map so every
-            # publisher using this canonical collector refuses it before any
-            # remote write or deploy mutation.
-            _validate_solution_python_files({rel_posix: source})
-            files[rel_posix] = source
+            files[rel_posix] = pathlib.Path(py_real).read_text(encoding="utf-8")
     return files
 
 
-def _collect_workflows(workspace: pathlib.Path, *, definition=None) -> list[dict]:
+def _collect_workflows(
+    workspace: pathlib.Path, *, definition=None, include_source: bool = True
+) -> list[dict]:
     """Read workflow entries from .bifrost/workflows.yaml (the descriptor indexes it)."""
     from bifrost.solution_definition import read_solution_definition
 
@@ -1312,7 +1317,7 @@ def _collect_workflows(workspace: pathlib.Path, *, definition=None) -> list[dict
                     f"workflow '{key}': path {wf_path!r} escapes the workspace"
                 )
             src_file = pathlib.Path(_src_file)
-            if src_file.is_file():
+            if include_source and src_file.is_file():
                 source = src_file.read_text(encoding="utf-8")
         entry = {
             **body,

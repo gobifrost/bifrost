@@ -363,6 +363,18 @@ def test_validate_install_zip_accepts_normal_workspace(tmp_path: Path) -> None:
     assert preview.name == "Zip Demo"
 
 
+def test_validate_install_zip_defers_python_source_reads(tmp_path: Path) -> None:
+    zip_path = tmp_path / "solution.zip"
+    zip_path.write_bytes(_make_workspace_zip())
+    with zipfile.ZipFile(zip_path, "a") as archive:
+        archive.writestr("helpers/library.py", b"\xff")
+
+    preview = validate_install_zip(zip_path, password=None)
+
+    assert preview.workflows[0]["path"] == "workflows/main.py"
+    assert "source" not in preview.workflows[0]
+
+
 def test_validate_install_zip_rejects_non_workspace(tmp_path: Path) -> None:
     """A zip missing the Solution descriptor slug/name is refused synchronously."""
     buf = io.BytesIO()

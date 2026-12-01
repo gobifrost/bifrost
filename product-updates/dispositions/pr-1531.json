@@ -1,0 +1,12 @@
+{
+  "key": "pr:1531",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected Solution deploy and install behavior. The PR also clarifies announcement guidance for routine fixes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1531"
+    ]
+  }
+}
