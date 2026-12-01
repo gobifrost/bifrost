@@ -78,7 +78,7 @@ function imageReferences(content: string) {
 	return new Set(
 		Array.from(
 			content.matchAll(
-				/!\[[^\]\n]*\]\(attachment:([A-Za-z0-9_-]{1,80})\)/g,
+				/!\[[^[\]\n]*\]\(attachment:([A-Za-z0-9_-]{1,80})\)/g,
 			),
 			(match) => match[1],
 		),

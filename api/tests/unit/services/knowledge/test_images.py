@@ -9,6 +9,7 @@ from shared.knowledge_images import (
     KnowledgeImage,
     KnowledgeVisionUnavailable,
     describe_images,
+    referenced_images,
 )
 from src.models.contracts.artifacts import ModelCapabilities
 from src.services.llm.base import LLMResponse
@@ -67,3 +68,8 @@ async def test_rejects_media_type_mismatch_before_resolving_provider(monkeypatch
     with pytest.raises(ValueError, match="does not match a supported media type"):
         await describe_images(Mock(), {"settings": wrong_type}, {})
     resolve.assert_not_awaited()
+
+
+def test_finds_valid_attachment_after_an_unclosed_image_label():
+    content = "![Unclosed [label](attachment:unmatched) ![Settings](attachment:settings)"
+    assert referenced_images(content) == {"settings"}

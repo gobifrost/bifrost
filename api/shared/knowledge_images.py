@@ -130,7 +130,7 @@ async def describe_images(
 
 def referenced_images(content: str) -> set[str]:
     """Find document-local Markdown image references."""
-    return set(re.findall(r"!\[[^\]\n]*\]\(attachment:([A-Za-z0-9_-]{1,80})\)", content))
+    return set(re.findall(r"!\[[^[\]\n]*\]\(attachment:([A-Za-z0-9_-]{1,80})\)", content))
 
 
 async def document_images(
