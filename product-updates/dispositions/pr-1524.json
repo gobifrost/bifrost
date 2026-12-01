@@ -1,0 +1,12 @@
+{
+  "key": "pr:1524",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "App SDK realtime performance: shared socket and inline small workflow results; no new feature or breaking change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1524"
+    ]
+  }
+}

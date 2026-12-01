@@ -258,7 +258,10 @@ class TestSuccessfulExecutionCompletionOrder:
         )
 
         terminal_data = publish_execution.await_args.args[2]
-        assert terminal_data == {"duration_ms": 123}
+        assert terminal_data == {
+            "duration_ms": 123,
+            "result": {"rows": [{"value": "x" * 1000}]},
+        }
 
     @pytest.mark.asyncio
     async def test_workflow_completed_emits_after_commit_and_sync_wakeup(self):

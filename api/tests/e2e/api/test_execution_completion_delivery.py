@@ -77,7 +77,8 @@ async def test_app_can_fetch_committed_result_while_completion_metrics_are_block
             frame = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
             assert frame["type"] == "execution_update", frame
             assert frame["status"] == "Success", frame
-            assert "result" not in frame
+            # A small result rides inline and matches the committed row.
+            assert frame["result"] == expected, frame
             assert not completion.done()
 
             response = await asyncio.to_thread(

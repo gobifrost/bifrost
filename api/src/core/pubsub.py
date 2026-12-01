@@ -280,6 +280,30 @@ manager = ConnectionManager()
 
 # Convenience functions for common pubsub operations
 
+# Results up to this size ride on the terminal `execution_update` frame so a
+# subscriber can settle without a follow-up GET. Larger results are omitted
+# (the frame has no `result` key) and are read from the execution endpoint.
+INLINE_EXECUTION_RESULT_MAX_BYTES = 64 * 1024
+
+
+def inline_execution_result(result: Any) -> dict[str, Any]:
+    """Return ``{"result": ...}`` when the stored form of ``result`` is small.
+
+    Uses the same JSON-safe conversion as the persisted execution row, so the
+    inline value matches what ``GET /api/executions/{id}`` returns. A ``None``
+    result is still included: the key's presence, not its value, tells the
+    subscriber the result is inline.
+    """
+    try:
+        # Browsers reject NaN/Infinity tokens; such results are read over HTTP.
+        encoded = json.dumps(result, default=str, allow_nan=False)
+    except ValueError:
+        return {}
+    if len(encoded.encode("utf-8")) > INLINE_EXECUTION_RESULT_MAX_BYTES:
+        return {}
+    return {"result": json.loads(encoded)}
+
+
 async def publish_execution_update(
     execution_id: str | UUID,
     status: str,

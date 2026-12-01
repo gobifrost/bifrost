@@ -128,6 +128,16 @@ export const wireSurface = {
       type: "subscribed",
       fields: ["channel"],
     },
+    // Subscriptions share one socket; the last listener of a channel sends
+    // `unsubscribe`, and the server confirms with `unsubscribed`.
+    unsubscribeFrame: {
+      type: "unsubscribe",
+      fields: ["channel"],
+    },
+    unsubscribedFrame: {
+      type: "unsubscribed",
+      fields: ["channel"],
+    },
     // Inbound frames read by tables.ts (via ws-client.ts subscribeToTable).
     tableChangeFrame: {
       type: "document_change",
@@ -142,11 +152,13 @@ export const wireSurface = {
       fields: ["path", "action", "channel"],
     },
     // Inbound frames read by execution-stream.ts subscribeToExecution.
-    // Terminal frames carry status but NOT the result (see #483) — the
-    // caller does a follow-up GET /api/executions/{id}.
+    // Without an inline `result`, the caller does a follow-up
+    // GET /api/executions/{id}.
     executionUpdateFrame: {
       type: "execution_update",
-      fields: ["executionId", "status"],
+      // `result` is present only on a successful terminal frame whose result
+      // is small enough to send inline.
+      fields: ["executionId", "status", "result"],
     },
     executionLogFrame: {
       type: "execution_log",

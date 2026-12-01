@@ -1,14 +1,15 @@
 /**
  * Live subscription to one execution's status + log stream over the SDK
- * websocket. Mirrors `subscribeToTable` in ws-client.ts: one socket per
- * subscription, auth via buildWsUrl() (token query param under a provider
- * transport, cookies same-origin).
+ * websocket. Shares the SDK's reference-counted realtime socket with table and
+ * file subscriptions (see `createReconnectingSubscription` in ws-client.ts);
+ * auth via buildWsUrl() (token query param under a provider transport, cookies
+ * same-origin).
  *
- * Terminal `execution_update` frames carry status + duration_ms but NOT the
- * result (large results are not rebroadcast; see #483) — the caller fetches
+ * A successful terminal `execution_update` frame carries the result inline
+ * when it is small (`hasResult`). Otherwise the caller fetches
  * `/api/executions/{id}` when isTerminal fires.
  */
-import { createReconnectingSubscription } from "./ws-client";
+import { createReconnectingSubscription, holdSharedSocket } from "./ws-client";
 
 const TERMINAL_STATUSES = new Set([
   "Success",
@@ -22,6 +23,9 @@ export interface ExecutionStreamEvent {
   type: "ready" | "status" | "log";
   status?: string;
   isTerminal?: boolean;
+  /** True when the frame carried the execution's stored result inline. */
+  hasResult?: boolean;
+  result?: unknown;
   log?: { level: string; message: string; timestamp: string; sequence?: number };
 }
 
@@ -37,7 +41,6 @@ export function subscribeToExecution(
       type: "subscribe",
       channels: [{ name: channel }],
     },
-    label: "execution stream",
     onSocketDown,
     onMessage: (msg) => {
       if (msg.type === "subscribed" && msg.channel === channel) {
@@ -58,11 +61,16 @@ export function subscribeToExecution(
         msg.executionId === executionId
       ) {
         const status = typeof msg.status === "string" ? msg.status : undefined;
-        onEvent({
+        const event: ExecutionStreamEvent = {
           type: "status",
           status,
           isTerminal: status ? TERMINAL_STATUSES.has(status) : false,
-        });
+        };
+        if ("result" in msg) {
+          event.hasResult = true;
+          event.result = msg.result;
+        }
+        onEvent(event);
       } else if (
         msg.type === "execution_log" &&
         msg.executionId === executionId
@@ -81,4 +89,13 @@ export function subscribeToExecution(
       return true;
     },
   });
+}
+
+/**
+ * Open (or keep open) the shared realtime socket before an execution id is
+ * known, so the WebSocket handshake overlaps the execute request. Call the
+ * returned function once the run has subscribed or settled.
+ */
+export function prewarmExecutionStream(): () => void {
+  return holdSharedSocket();
 }

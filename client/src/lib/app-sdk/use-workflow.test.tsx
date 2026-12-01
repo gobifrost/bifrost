@@ -4,12 +4,19 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { BifrostProvider } from "./provider";
 import { useWorkflow } from "./use-workflow";
 
-vi.mock("./execution-stream", () => ({ subscribeToExecution: vi.fn() }));
+vi.mock("./execution-stream", () => ({
+  subscribeToExecution: vi.fn(),
+  prewarmExecutionStream: vi.fn(),
+}));
 
-import { subscribeToExecution } from "./execution-stream";
+import { prewarmExecutionStream, subscribeToExecution } from "./execution-stream";
+
+const releaseSocket = vi.fn();
 
 beforeEach(() => {
   (subscribeToExecution as Mock).mockReset();
+  releaseSocket.mockReset();
+  (prewarmExecutionStream as Mock).mockReset().mockReturnValue(releaseSocket);
 });
 
 function Runner({ onResult }: { onResult: (r: unknown) => void }) {
@@ -328,6 +335,78 @@ describe("useWorkflow", () => {
     });
 
     await waitFor(() => expect(screen.getByTestId("data").textContent).toBe(JSON.stringify({ ok: 1 })));
+  });
+
+  it("opens the shared socket before the execute request and releases it once settled", async () => {
+    let streamCb: (evt: unknown) => void = () => {};
+    const unsubscribe = vi.fn();
+    (subscribeToExecution as Mock).mockImplementation((_id: string, cb: (evt: unknown) => void) => {
+      streamCb = cb;
+      return unsubscribe;
+    });
+    let prewarmedBeforeExecute = false;
+    let terminal = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (isExecute(url)) {
+        prewarmedBeforeExecute = (prewarmExecutionStream as Mock).mock.calls.length === 1;
+        return new Response(JSON.stringify({ execution_id: "e1", status: "Pending" }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify(terminal ? { status: "Success", result: { ok: 1 } } : { status: "Running" }),
+        { status: 200 },
+      );
+    });
+    const onResult = vi.fn();
+
+    render(
+      <BifrostProvider baseUrl="https://dev.example" token="tok-x" fetchImpl={fetchMock as unknown as typeof fetch}>
+        <StreamRunner onResult={onResult} />
+      </BifrostProvider>,
+    );
+    screen.getByText("go").click();
+    await waitFor(() => expect(subscribeToExecution).toHaveBeenCalled());
+    expect(prewarmedBeforeExecute).toBe(true);
+    expect(releaseSocket).not.toHaveBeenCalled();
+
+    terminal = true;
+    act(() => {
+      streamCb({ type: "status", status: "Success", isTerminal: true });
+    });
+
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: 1 }));
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(releaseSocket).toHaveBeenCalledOnce();
+  });
+
+  it("settles from an inline terminal result without reading the execution again", async () => {
+    let streamCb: (evt: unknown) => void = () => {};
+    (subscribeToExecution as Mock).mockImplementation((_id: string, cb: (evt: unknown) => void) => {
+      streamCb = cb;
+      return vi.fn();
+    });
+    const { fetchMock, calls } = makeFetchMock([
+      { match: isExecute, respond: () => ({ execution_id: "e1", status: "Pending" }) },
+      { match: (url) => isGetExecution(url, "e1"), respond: () => ({ status: "Running" }) },
+    ]);
+    const onResult = vi.fn();
+
+    render(
+      <BifrostProvider baseUrl="https://dev.example" token="tok-x" fetchImpl={fetchMock as unknown as typeof fetch}>
+        <StreamRunner onResult={onResult} />
+      </BifrostProvider>,
+    );
+    screen.getByText("go").click();
+    await waitFor(() => expect(subscribeToExecution).toHaveBeenCalled());
+    await waitFor(() => expect(calls.filter((c) => isGetExecution(c.url, "e1"))).toHaveLength(1));
+
+    act(() => {
+      streamCb({ type: "status", status: "Success", isTerminal: true, hasResult: true, result: { ok: 2 } });
+    });
+
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: 2 }));
+    expect(calls.filter((c) => isGetExecution(c.url, "e1"))).toHaveLength(1);
+    expect(screen.getByTestId("status").textContent).toBe("Success");
   });
 
   it("streams logs into state", async () => {
