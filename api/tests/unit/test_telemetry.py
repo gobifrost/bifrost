@@ -271,6 +271,35 @@ def test_run_span_carries_contract_attributes():
     assert "bifrost.run.id" not in span.attributes
 
 
+def test_dispatch_duration_uses_second_scale_buckets(monkeypatch):
+    """A 0.2 s dispatch lands in (0.1, 0.25], not the SDK default's (0, 5]."""
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    monkeypatch.setattr(telemetry.metrics, "get_meter", provider.get_meter)
+    for name in ("_meter", "_run_started", "_run_duration", "_run_failed"):
+        monkeypatch.setattr(telemetry, name, None)
+    clock = iter((10.0, 10.2))
+    monkeypatch.setattr(telemetry.time, "monotonic", lambda: next(clock))
+
+    with run_span(handler="workflow.execute", run_id="exec-1", message={}):
+        pass
+
+    (histogram,) = [
+        metric
+        for resource in reader.get_metrics_data().resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "bifrost.dispatch.duration"
+    ]
+    (point,) = histogram.data.data_points
+    assert tuple(point.explicit_bounds) == telemetry.DISPATCH_DURATION_BUCKETS_S
+    upper = telemetry.DISPATCH_DURATION_BUCKETS_S.index(0.25)
+    assert point.bucket_counts[upper] == 1 and sum(point.bucket_counts) == 1
+
+
 def test_health_exclusions_match_the_url_the_instrumentor_builds():
     """ASGI matches excluded_urls against scheme://host/path, not the path."""
     import re

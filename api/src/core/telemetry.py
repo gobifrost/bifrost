@@ -631,6 +631,14 @@ _run_duration = None
 _run_failed = None
 
 
+# The SDK's default histogram boundaries (0, 5, 10, 25, ... 10000) are sized
+# for milliseconds; against a seconds histogram nearly every dispatch lands
+# in (0, 5], so percentiles are meaningless.
+DISPATCH_DURATION_BUCKETS_S = (
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
+)
+
+
 def _instruments() -> tuple[Any, Any, Any]:
     """Lazily bound OTel instruments (no-ops until a provider exists)."""
     global _meter, _run_started, _run_duration, _run_failed
@@ -643,6 +651,7 @@ def _instruments() -> tuple[Any, Any, Any]:
             "bifrost.dispatch.duration",
             unit="s",
             description="Claim to hand-off/return seconds by handler and status",
+            explicit_bucket_boundaries_advisory=DISPATCH_DURATION_BUCKETS_S,
         )
         _run_failed = _meter.create_counter(
             "bifrost.dispatch.failed",
