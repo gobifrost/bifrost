@@ -1,0 +1,12 @@
+{
+  "key": "pr:1532",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Repository housekeeping: removes accidental pip installation output with no functional or user-facing changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1532"
+    ]
+  }
+}
