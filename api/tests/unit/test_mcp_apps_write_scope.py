@@ -54,9 +54,10 @@ class FakeResult:
 class FakeSession:
     """Routes db.execute() by target table for apps write-scope tests."""
 
-    def __init__(self, apps=None, workflow_org_by_path=None):
+    def __init__(self, apps=None, workflow_org_by_path=None, file_paths=None):
         self.apps = apps or []
         self.workflow_org_by_path = workflow_org_by_path or {}
+        self.file_paths = file_paths or []
         self.commit = AsyncMock()
         self.execute = AsyncMock(side_effect=self._execute)
 
@@ -71,6 +72,8 @@ class FakeSession:
             org = self.workflow_org_by_path.get(path, _NOT_FOUND)
             return FakeResult([] if org is _NOT_FOUND else [(org,)])
         if table == "file_index":
+            if "content_hash" not in _literal_sql(stmt):
+                return FakeResult([(path,) for path in self.file_paths])
             # content_hash-per-file check: treat every file as new.
             return FakeResult([])
         return FakeResult([])
@@ -150,6 +153,134 @@ def _app(*, organization_id, repo_path=None):
 
 @pytest.mark.asyncio
 class TestPushFilesWriteScope:
+    async def test_v2_apps_without_repo_paths_do_not_break_workspace_pushes(self):
+        session = FakeSession(apps=[_app(organization_id=None, repo_path=None)])
+        ctx = _ctx(
+            org_id=uuid4(),
+            permissions=frozenset({"repository.readwrite"}),
+            session=session,
+        )
+        write_file = AsyncMock(return_value=SimpleNamespace(pending_deactivations=None))
+
+        with patch(
+            "src.services.file_storage.FileStorageService.write_file",
+            new=write_file,
+        ):
+            result = await apps_tool.push_files(ctx, {"notes.txt": "written"})
+
+        assert not _is_error(result)
+        assert (result.structured_content or {})["created"] == 1
+        write_file.assert_awaited_once()
+
+    async def test_pending_deactivation_makes_a_mixed_batch_fail(self):
+        """A blocked Python write must not make the batch look successful.
+
+        Ordinary writes in the same request still persist, so callers need the
+        successful counts together with the blocked path and deactivation
+        details to make a safe retry decision.
+        """
+        session = FakeSession(apps=[])
+        ctx = _ctx(
+            org_id=uuid4(),
+            permissions=frozenset({"repository.readwrite"}),
+            session=session,
+        )
+        pending = SimpleNamespace(name="Removed workflow", id="workflow-id")
+
+        async def write_file(_self, path, *_args, **_kwargs):
+            return SimpleNamespace(
+                pending_deactivations=[pending] if path == "workflows/guarded.py" else None,
+                available_replacements=None,
+            )
+
+        with patch(
+            "src.services.file_storage.FileStorageService.write_file",
+            new=write_file,
+        ):
+            result = await apps_tool.push_files(
+                ctx,
+                {
+                    "notes.txt": "written",
+                    "workflows/guarded.py": "@workflow\ndef replacement(): pass\n",
+                },
+            )
+
+        assert _is_error(result)
+        payload = result.structured_content or {}
+        assert payload["created"] == 1
+        assert payload["updated"] == 0
+        assert payload["failed"] == 1
+        assert payload["errors"][0]["path"] == "workflows/guarded.py"
+        assert payload["errors"][0]["reason"] == "workflows_would_deactivate"
+        assert payload["errors"][0]["pending_deactivations"] == [
+            {"name": "Removed workflow", "id": "workflow-id"}
+        ]
+
+    async def test_blocked_app_source_is_not_preview_compiled(self):
+        session = FakeSession(apps=[
+            _app(organization_id=None, repo_path=None),
+            _app(organization_id=None, repo_path="apps/legacy"),
+        ])
+        ctx = _ctx(
+            org_id=uuid4(),
+            permissions=frozenset({"repository.readwrite"}),
+            session=session,
+        )
+
+        async def write_file(*_args, **_kwargs):
+            return SimpleNamespace(
+                pending_deactivations=[SimpleNamespace(name="Removed workflow")],
+                available_replacements=None,
+            )
+
+        preview_write = AsyncMock()
+        with patch(
+            "src.services.file_storage.FileStorageService.write_file",
+            new=write_file,
+        ), patch(
+            "src.services.app_storage.AppStorageService.write_preview_file",
+            new=preview_write,
+        ):
+            result = await apps_tool.push_files(
+                ctx,
+                {"apps/legacy/pages/index.tsx": "export default function App() { return null; }"},
+            )
+
+        assert _is_error(result)
+        preview_write.assert_not_awaited()
+
+    async def test_blocked_write_skips_delete_sweep(self):
+        session = FakeSession(apps=[], file_paths=["workflows/obsolete.py"])
+        ctx = _ctx(
+            org_id=uuid4(),
+            permissions=frozenset({"repository.readwrite"}),
+            session=session,
+        )
+
+        async def write_file(*_args, **_kwargs):
+            return SimpleNamespace(
+                pending_deactivations=[SimpleNamespace(name="Removed workflow")],
+                available_replacements=None,
+            )
+
+        delete_file = AsyncMock()
+        with patch(
+            "src.services.file_storage.FileStorageService.write_file",
+            new=write_file,
+        ), patch(
+            "src.services.file_storage.FileStorageService.delete_file",
+            new=delete_file,
+        ):
+            result = await apps_tool.push_files(
+                ctx,
+                {"workflows/guarded.py": "@workflow\ndef replacement(): pass\n"},
+                delete_missing_prefix="workflows",
+            )
+
+        assert _is_error(result)
+        assert (result.structured_content or {})["delete_sweep_skipped"] is True
+        delete_file.assert_not_awaited()
+
     async def test_global_app_path_denied_without_global_repository_write(self):
         app = _app(organization_id=None, repo_path="apps/global-app")
         session = FakeSession(apps=[app])

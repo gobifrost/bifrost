@@ -105,7 +105,7 @@ async def _assemble_event_source_body(
 
         resolver = RefResolver(http)
         body = await assemble_body(model_cls, fields, resolver=resolver)
-        if not is_update and scope is not None:
+        if scope is not None:
             if scope == "global":
                 body["organization_id"] = None
             else:
