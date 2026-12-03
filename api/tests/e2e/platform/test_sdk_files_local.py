@@ -1,7 +1,7 @@
 """Gate C4a E2E: files through the real worker pool.
 
 Exercises the full path — workflow code in a forked worker child calling the
-files facade (write/read/read_bytes/write_bytes/list/delete/stat/exists/
+files facade (write/read/read_versioned/read_bytes/write_bytes/list/delete/stat/exists/
 get_signed_url/search) — against the same storage the external HTTP endpoints
 serve, proving parity end to end:
 
@@ -110,6 +110,7 @@ async def {name}():
     exists = await files.exists("{note}", location="{LOCATION}")
     missing = await files.exists("{note}.gone", location="{LOCATION}")
     stat = await files.stat("{note}", location="{LOCATION}")
+    snapshot = await files.read_versioned("{note}", location="{LOCATION}")
     listed = sorted(await files.list("{prefix}", location="{LOCATION}"))
     signed = await files.get_signed_url(
         "{blob}", method="GET", location="{LOCATION}",
@@ -135,6 +136,8 @@ async def {name}():
         "exists": exists,
         "missing": missing,
         "stat_exists": stat["exists"],
+        "snapshot": snapshot,
+        "stat_version": stat["version"],
         "listed": listed,
         "signed_url": signed["url"],
         "search_keys": sorted(hits.keys()),
@@ -218,6 +221,10 @@ class TestSdkFilesLocalLiveE2E:
         assert out["exists"] is True
         assert out["missing"] is False
         assert out["stat_exists"] is True
+        # One read returns the content and the same version stat reports.
+        assert out["snapshot"] == {
+            "content": "e2e-hello", "version": out["stat_version"],
+        }
         assert out["listed"] == sorted(
             [live_files_keys["blob"], live_files_keys["note"]]
         )

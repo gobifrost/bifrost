@@ -1,0 +1,12 @@
+{
+  "key": "pr:1535",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Small SDK efficiency improvement for workflows that already use version-checked writes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1535"
+    ]
+  }
+}
