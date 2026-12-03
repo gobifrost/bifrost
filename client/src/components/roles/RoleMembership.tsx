@@ -901,20 +901,6 @@ export function RoleMembership({
 	);
 	const ready = !!inclusions.data;
 
-	const userTotalLoaded = users.data?.total;
-	useEffect(() => {
-		// Removing the last rows of a later page leaves it empty; step back.
-		if (
-			userTotalLoaded !== undefined &&
-			offset > 0 &&
-			offset >= userTotalLoaded
-		)
-			setOffset(
-				Math.max(0, Math.ceil(userTotalLoaded / PAGE_SIZE) - 1) *
-					PAGE_SIZE,
-			);
-	}, [userTotalLoaded, offset]);
-
 	useEffect(() => {
 		if (hash === "#member-of" && ready) {
 			memberOfRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -1132,9 +1118,18 @@ export function RoleMembership({
 						for (const row of removed) next.delete(rowKey(row));
 						return next;
 					};
-					if (removeTarget?.direction === "memberOf")
+					if (removeTarget?.direction === "memberOf") {
 						setSelectedParents(drop);
-					else setSelectedMembers(drop);
+						return;
+					}
+					setSelectedMembers(drop);
+					// Removing every user on a later page would leave it empty; step back.
+					const removedUsers = removed.filter(
+						(row) => row.kind === "user",
+					).length;
+					const usersOnPage = users.data?.users?.length ?? 0;
+					if (offset > 0 && removedUsers >= usersOnPage)
+						setOffset(Math.max(0, offset - PAGE_SIZE));
 				}}
 			/>
 
