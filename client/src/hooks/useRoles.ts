@@ -256,6 +256,20 @@ export function useDeleteRole() {
 	});
 }
 
+/** Ids of every user assigned to a role, for excluding them from pickers. */
+export function useRoleUserIds(roleId: string, enabled: boolean) {
+	return $api.useQuery(
+		"get",
+		"/api/roles/{role_id}/users",
+		{ params: { path: { role_id: roleId } } },
+		{
+			enabled,
+			select: (data) =>
+				new Set((data.users ?? []).map((user) => user.id)),
+		},
+	);
+}
+
 export interface RoleUsersPageParams {
 	search?: string;
 	limit: number;

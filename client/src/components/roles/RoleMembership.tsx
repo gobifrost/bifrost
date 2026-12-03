@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Plus, ShieldCheck, Trash2, User } from "lucide-react";
+import { ChevronRight, Plus, ShieldCheck, Trash2, User, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -13,6 +13,7 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
 	Command,
 	CommandEmpty,
@@ -41,7 +42,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SearchBox } from "@/components/search/SearchBox";
-import { ListPagination } from "@/components/pagination/ListPagination";
+import { PaginationFooter } from "@/components/pagination/PaginationFooter";
 import { OrgBadge, type OrgInfo } from "@/components/roles/ConsumerTab";
 import {
 	useAssignUsersToRole,
@@ -49,6 +50,7 @@ import {
 	useExcludeRole,
 	useIncludeRole,
 	useRoleInclusions,
+	useRoleUserIds,
 	useRoleUsersPage,
 	useRoles,
 } from "@/hooks/useRoles";
@@ -102,6 +104,8 @@ function userRow(user: {
 	};
 }
 
+const rowKey = (row: MemberRow) => `${row.kind}:${row.id}`;
+
 function matches(row: MemberRow, query: string) {
 	const q = query.trim().toLowerCase();
 	return (
@@ -133,12 +137,14 @@ function MemberTreeRow({
 	depth = 0,
 	via,
 	onRemove,
+	selection,
 }: {
 	row: MemberRow;
 	direction: Direction;
 	depth?: number;
 	via?: string;
 	onRemove?: (row: MemberRow) => void;
+	selection?: { checked: boolean; onToggle: () => void };
 }) {
 	const [expanded, setExpanded] = useState(false);
 	const href =
@@ -146,8 +152,22 @@ function MemberTreeRow({
 	return (
 		<>
 			<DataTableRow className={depth > 0 ? "bg-muted/30" : undefined}>
+				<DataTableCell className="w-0 whitespace-nowrap">
+					{selection && (
+						<Checkbox
+							checked={selection.checked}
+							onCheckedChange={selection.onToggle}
+							aria-label={`Select ${row.name}`}
+						/>
+					)}
+				</DataTableCell>
 				<DataTableCell className="w-0 whitespace-nowrap text-sm">
-					{depth === 0 && <OrgBadge org={row.org} />}
+					{depth === 0 &&
+						(row.kind === "role" ? (
+							<span className="text-muted-foreground">—</span>
+						) : (
+							<OrgBadge org={row.org} />
+						))}
 				</DataTableCell>
 				<DataTableCell>
 					<div
@@ -244,7 +264,7 @@ function NestedRows({
 	if (loading) {
 		return (
 			<DataTableRow>
-				<DataTableCell colSpan={4}>
+				<DataTableCell colSpan={5}>
 					<Skeleton className="h-6 w-full" />
 				</DataTableCell>
 			</DataTableRow>
@@ -253,7 +273,7 @@ function NestedRows({
 	if (inclusions.isError || users.isError) {
 		return (
 			<DataTableRow>
-				<DataTableCell colSpan={4} className="text-sm text-destructive">
+				<DataTableCell colSpan={5} className="text-sm text-destructive">
 					Could not load the members of {roleName}.
 				</DataTableCell>
 			</DataTableRow>
@@ -273,6 +293,7 @@ function NestedRows({
 	if (rows.length === 0) {
 		return (
 			<DataTableRow className="bg-muted/30">
+				<DataTableCell />
 				<DataTableCell />
 				<DataTableCell
 					colSpan={3}
@@ -301,6 +322,7 @@ function NestedRows({
 			{hiddenUsers > 0 && (
 				<DataTableRow className="bg-muted/30">
 					<DataTableCell />
+					<DataTableCell />
 					<DataTableCell colSpan={3} className="text-sm">
 						<Link
 							to={`/roles/${roleId}/users`}
@@ -322,6 +344,8 @@ function MembershipTable({
 	emptyText,
 	onRemove,
 	canRemove = () => true,
+	selected,
+	onSelectedChange,
 	footer,
 }: {
 	rows: MemberRow[];
@@ -329,12 +353,47 @@ function MembershipTable({
 	emptyText: string;
 	onRemove?: (row: MemberRow) => void;
 	canRemove?: (row: MemberRow) => boolean;
+	selected: ReadonlySet<string>;
+	onSelectedChange: (next: Set<string>) => void;
 	footer?: React.ReactNode;
 }) {
+	const selectable = onRemove ? rows.filter(canRemove) : [];
+	const allSelected =
+		selectable.length > 0 &&
+		selectable.every((row) => selected.has(rowKey(row)));
+	const someSelected =
+		!allSelected && selectable.some((row) => selected.has(rowKey(row)));
+	const toggle = (row: MemberRow) => {
+		const next = new Set(selected);
+		if (next.has(rowKey(row))) next.delete(rowKey(row));
+		else next.add(rowKey(row));
+		onSelectedChange(next);
+	};
 	return (
 		<DataTable>
 			<DataTableHeader>
 				<DataTableRow>
+					<DataTableHead className="w-0 whitespace-nowrap">
+						{selectable.length > 0 && (
+							<Checkbox
+								checked={
+									allSelected
+										? true
+										: someSelected
+											? "indeterminate"
+											: false
+								}
+								onCheckedChange={() =>
+									onSelectedChange(
+										allSelected
+											? new Set()
+											: new Set(selectable.map(rowKey)),
+									)
+								}
+								aria-label="Select all"
+							/>
+						)}
+					</DataTableHead>
 					<DataTableHead className="w-0 whitespace-nowrap">
 						Organization
 					</DataTableHead>
@@ -351,37 +410,84 @@ function MembershipTable({
 				{rows.length === 0 ? (
 					<DataTableRow>
 						<DataTableCell
-							colSpan={4}
+							colSpan={5}
 							className="py-6 text-center text-sm text-muted-foreground"
 						>
 							{emptyText}
 						</DataTableCell>
 					</DataTableRow>
 				) : (
-					rows.map((row) => (
-						<MemberTreeRow
-							key={`${row.kind}:${row.id}`}
-							row={row}
-							direction={direction}
-							onRemove={
-								onRemove && canRemove(row)
-									? onRemove
-									: undefined
-							}
-						/>
-					))
+					rows.map((row) => {
+						const removable = !!onRemove && canRemove(row);
+						return (
+							<MemberTreeRow
+								key={rowKey(row)}
+								row={row}
+								direction={direction}
+								onRemove={removable ? onRemove : undefined}
+								selection={
+									removable
+										? {
+												checked: selected.has(
+													rowKey(row),
+												),
+												onToggle: () => toggle(row),
+											}
+										: undefined
+								}
+							/>
+						);
+					})
 				)}
 			</DataTableBody>
 			{footer && (
 				<DataTableFooter>
 					<DataTableRow>
-						<DataTableCell colSpan={4} className="p-0">
+						<DataTableCell colSpan={5} className="p-0">
 							{footer}
 						</DataTableCell>
 					</DataTableRow>
 				</DataTableFooter>
 			)}
 		</DataTable>
+	);
+}
+
+function SelectionBar({
+	count,
+	onRemove,
+	onClear,
+}: {
+	count: number;
+	onRemove: () => void;
+	onClear: () => void;
+}) {
+	if (count === 0) return null;
+	return (
+		<div
+			role="region"
+			aria-label="Selected members"
+			className="sticky bottom-2 flex items-center gap-3 rounded-[var(--bf-radius-surface)] bg-popover px-4 py-2 shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10"
+		>
+			<span className="text-sm font-medium">{count} selected</span>
+			<Button
+				variant="destructive"
+				size="sm"
+				className="ml-auto min-h-9"
+				onClick={onRemove}
+			>
+				Remove {count}
+			</Button>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				className="max-sm:size-11"
+				aria-label="Clear selection"
+				onClick={onClear}
+			>
+				<X aria-hidden="true" />
+			</Button>
+		</div>
 	);
 }
 
@@ -411,6 +517,7 @@ function AddMembersDialog({
 	const [error, setError] = useState<string | null>(null);
 	const roles = useRoles({ enabled: open && kind === "role" });
 	const users = useUsersFiltered(undefined, false, open && kind === "user");
+	const assigned = useRoleUserIds(roleId, open && kind === "user");
 	const orgFor = useOrgLookup();
 	const assignUsers = useAssignUsersToRole({ toast: false });
 	const include = useIncludeRole();
@@ -425,15 +532,21 @@ function AddMembersDialog({
 							!excludedRoleIds.has(role.id),
 					)
 					.map((role) => roleRow(role))
-			: (users.data ?? []).map((user) => ({
-					kind: "user" as const,
-					id: user.id,
-					name: user.name || user.email,
-					detail: user.email,
-					org: orgFor(user.organization_id),
-				}));
-	const loading = kind === "role" ? roles.isLoading : users.isLoading;
-	const loadError = kind === "role" ? roles.isError : users.isError;
+			: (users.data ?? [])
+					.filter((user) => !assigned.data?.has(user.id))
+					.map((user) => ({
+						kind: "user" as const,
+						id: user.id,
+						name: user.name || user.email,
+						detail: user.email,
+						org: orgFor(user.organization_id),
+					}));
+	const loading =
+		kind === "role"
+			? roles.isLoading
+			: users.isLoading || assigned.isLoading;
+	const loadError =
+		kind === "role" ? roles.isError : users.isError || assigned.isError;
 
 	const reset = (next: boolean) => {
 		if (pending) return;
@@ -623,54 +736,61 @@ function SectionToolbar({
 	);
 }
 
-function RemoveMemberDialog({
+interface RemoveTarget {
+	rows: MemberRow[];
+	direction: Direction;
+}
+
+function RemoveMembersDialog({
 	target,
 	roleId,
 	roleName,
 	onClose,
+	onRemoved,
 }: {
-	target: { row: MemberRow; direction: Direction } | null;
+	target: RemoveTarget | null;
 	roleId: string;
 	roleName: string;
 	onClose: () => void;
+	onRemoved: () => void;
 }) {
 	const unassign = useBulkUnassignUsers();
 	const exclude = useExcludeRole();
 	const [error, setError] = useState<string | null>(null);
-	const pending = unassign.isPending || exclude.isPending;
-	const row = target?.row;
+	const [pending, setPending] = useState(false);
+	const rows = target?.rows ?? [];
+	const label = rows.length === 1 ? rows[0].name : `${rows.length} members`;
 
 	const remove = async () => {
 		if (!target || pending) return;
+		setPending(true);
 		setError(null);
 		try {
-			if (target.row.kind === "user") {
+			const userIds = target.rows
+				.filter((row) => row.kind === "user")
+				.map((row) => row.id);
+			if (userIds.length > 0)
 				await unassign.mutateAsync({
 					params: { path: { role_id: roleId } },
-					body: { user_ids: [target.row.id] },
+					body: { user_ids: userIds },
 				});
-			} else {
+			for (const row of target.rows.filter((r) => r.kind === "role")) {
 				await exclude.mutateAsync({
 					params: {
 						path:
 							target.direction === "members"
-								? {
-										role_id: target.row.id,
-										included_role_id: roleId,
-									}
-								: {
-										role_id: roleId,
-										included_role_id: target.row.id,
-									},
+								? { role_id: row.id, included_role_id: roleId }
+								: { role_id: roleId, included_role_id: row.id },
 					},
 				});
 			}
-			toast.success(`Removed ${target.row.name}`);
+			toast.success(`Removed ${label}`);
+			onRemoved();
 			onClose();
 		} catch (err) {
-			setError(
-				getErrorMessage(err, `Could not remove ${target.row.name}.`),
-			);
+			setError(getErrorMessage(err, `Could not remove ${label}.`));
+		} finally {
+			setPending(false);
 		}
 	};
 
@@ -686,11 +806,11 @@ function RemoveMemberDialog({
 		>
 			<AlertDialogContent>
 				<AlertDialogHeader>
-					<AlertDialogTitle>Remove {row?.name}</AlertDialogTitle>
+					<AlertDialogTitle>Remove {label}</AlertDialogTitle>
 					<AlertDialogDescription>
 						{target?.direction === "memberOf"
-							? `${roleName} will stop inheriting access from ${row?.name}.`
-							: `${row?.name} will lose the access ${roleName} grants, unless another role still grants it.`}
+							? `${roleName} will stop inheriting access from ${label}.`
+							: `${label} will lose the access ${roleName} grants, unless another role still grants it.`}
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				{error && (
@@ -737,10 +857,13 @@ export function RoleMembership({
 		limit: PAGE_SIZE,
 		offset,
 	});
-	const [removeTarget, setRemoveTarget] = useState<{
-		row: MemberRow;
-		direction: Direction;
-	} | null>(null);
+	const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
+	const [selectedMembers, setSelectedMembers] = useState<Set<string>>(
+		new Set(),
+	);
+	const [selectedParents, setSelectedParents] = useState<Set<string>>(
+		new Set(),
+	);
 	const ready = !!inclusions.data;
 
 	useEffect(() => {
@@ -764,6 +887,17 @@ export function RoleMembership({
 		.map(roleRow)
 		.filter((row) => matches(row, parentSearch));
 	const loading = inclusions.isLoading || users.isLoading;
+	const roleMemberCount = (inclusions.data?.included_by ?? []).filter(
+		(role) => matches(roleRow(role), search),
+	).length;
+	const userTotal = users.data?.total ?? 0;
+	const memberTotal = roleMemberCount + userTotal;
+	const page = Math.floor(offset / PAGE_SIZE);
+	const pages = Math.max(1, Math.ceil(userTotal / PAGE_SIZE));
+	const chosen = (rows: MemberRow[], keys: ReadonlySet<string>) =>
+		rows.filter((row) => keys.has(rowKey(row)));
+	const pickedMembers = chosen(memberRows, selectedMembers);
+	const pickedParents = chosen(parentRows, selectedParents);
 
 	return (
 		<div className="flex flex-col gap-8">
@@ -824,20 +958,45 @@ export function RoleMembership({
 								: "No members yet."
 						}
 						onRemove={(row) =>
-							setRemoveTarget({ row, direction: "members" })
+							setRemoveTarget({
+								rows: [row],
+								direction: "members",
+							})
 						}
 						canRemove={(row) => row.kind === "user" || canManage}
+						selected={selectedMembers}
+						onSelectedChange={setSelectedMembers}
 						footer={
-							<ListPagination
-								offset={offset}
-								limit={PAGE_SIZE}
-								total={users.data?.total ?? 0}
-								isFetching={users.isFetching}
-								onPageChange={setOffset}
+							<PaginationFooter
+								aria-label="Members pagination"
+								className="px-4 sm:px-6"
+								summary={`${memberTotal} ${memberTotal === 1 ? "member" : "members"}${pages > 1 ? ` · Page ${page + 1} of ${pages}` : ""}`}
+								pending={users.isFetching}
+								showControls={pages > 1}
+								previousDisabled={
+									page === 0 || users.isFetching
+								}
+								nextDisabled={
+									page + 1 >= pages || users.isFetching
+								}
+								onPrevious={() =>
+									setOffset(Math.max(0, offset - PAGE_SIZE))
+								}
+								onNext={() => setOffset(offset + PAGE_SIZE)}
 							/>
 						}
 					/>
 				)}
+				<SelectionBar
+					count={pickedMembers.length}
+					onRemove={() =>
+						setRemoveTarget({
+							rows: pickedMembers,
+							direction: "members",
+						})
+					}
+					onClear={() => setSelectedMembers(new Set())}
+				/>
 			</section>
 
 			<section
@@ -879,20 +1038,37 @@ export function RoleMembership({
 							canManage
 								? (row) =>
 										setRemoveTarget({
-											row,
+											rows: [row],
 											direction: "memberOf",
 										})
 								: undefined
 						}
+						selected={selectedParents}
+						onSelectedChange={setSelectedParents}
 					/>
 				)}
+				<SelectionBar
+					count={pickedParents.length}
+					onRemove={() =>
+						setRemoveTarget({
+							rows: pickedParents,
+							direction: "memberOf",
+						})
+					}
+					onClear={() => setSelectedParents(new Set())}
+				/>
 			</section>
 
-			<RemoveMemberDialog
+			<RemoveMembersDialog
 				target={removeTarget}
 				roleId={roleId}
 				roleName={roleName}
 				onClose={() => setRemoveTarget(null)}
+				onRemoved={() =>
+					removeTarget?.direction === "memberOf"
+						? setSelectedParents(new Set())
+						: setSelectedMembers(new Set())
+				}
 			/>
 
 			{addOpen && (

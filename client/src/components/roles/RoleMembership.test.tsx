@@ -32,6 +32,7 @@ vi.mock("@/hooks/useRoles", () => ({
 	useRoleUsersPage: (id: string | undefined) =>
 		query(id ? (state.users[id] ?? { users: [], total: 0 }) : undefined),
 	useRoles: () => query(state.roles),
+	useRoleUserIds: () => query(new Set(["user-1"])),
 	useIncludeRole: () => ({ mutateAsync: state.include, isPending: false }),
 	useExcludeRole: () => ({ mutateAsync: state.exclude, isPending: false }),
 	useAssignUsersToRole: () => ({
@@ -179,6 +180,9 @@ describe("RoleMembership", () => {
 		const members = screen.getByRole("region", { name: "Members" });
 		await user.click(within(members).getByRole("button", { name: "Add" }));
 		const dialog = screen.getByRole("dialog", { name: "Add Members" });
+		expect(
+			within(dialog).queryByRole("option", { name: /Avery Morgan/ }),
+		).not.toBeInTheDocument();
 		await user.click(
 			within(dialog).getByRole("option", { name: /Casey Lee/ }),
 		);
@@ -240,5 +244,35 @@ describe("RoleMembership", () => {
 		expect(
 			screen.getByRole("button", { name: "Remove Avery Morgan" }),
 		).toBeVisible();
+	});
+
+	it("counts role and user members together", () => {
+		render();
+		expect(
+			screen.getByRole("navigation", { name: "Members pagination" }),
+		).toHaveTextContent("2 members");
+	});
+
+	it("removes selected role and user members together", async () => {
+		const { user } = render();
+		const members = screen.getByRole("region", { name: "Members" });
+		await user.click(
+			within(members).getByRole("checkbox", { name: "Select all" }),
+		);
+		await user.click(screen.getByRole("button", { name: "Remove 2" }));
+		const dialog = screen.getByRole("alertdialog", {
+			name: "Remove 2 members",
+		});
+		await user.click(
+			within(dialog).getByRole("button", { name: "Remove" }),
+		);
+
+		expect(state.unassign).toHaveBeenCalledWith({
+			params: { path: { role_id: "role-1" } },
+			body: { user_ids: ["user-1"] },
+		});
+		expect(state.exclude).toHaveBeenCalledWith({
+			params: { path: { role_id: "role-3", included_role_id: "role-1" } },
+		});
 	});
 });
