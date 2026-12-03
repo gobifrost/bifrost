@@ -337,6 +337,11 @@ async def test_list_primary_enumerated_fallback_gated_by_directory_policy(
     monkeypatch.setattr(
         "shared.file_access.authorize_file_policy", AsyncMock(side_effect=_authorize)
     )
+    # The stubbed authorization reads no metadata, so skip loading it.
+    monkeypatch.setattr(
+        "src.services.file_policy_service.FilePolicyService.prefetch_metadata",
+        AsyncMock(),
+    )
     files = await sdk_list_files(
         _caller(), directory="", location="reports", scope=None
     )
