@@ -123,3 +123,85 @@ role tables and the same target projection that table, file, and resource
 consumers use. It covers a Global file policy document applied to two
 independent organization targets, role removal, and negated table policy
 behavior. [Production tests](../../api/tests/e2e/api/test_role_inclusions.py)
+
+Focused verification used the worktree's Docker test stack. The main backend
+unit run passed 773 cases. Its policy-expression fixture and admin-gate
+inventory failures passed after correction in the eight-case follow-up.
+The earlier live run passed the REST, CLI, MCP, file-policy matrix and
+WebSocket checks. The temporary prototype was superseded by the production
+policy case recorded above. API Pyright and Ruff passed, as did the
+client's TypeScript and lint checks and all 38 focused client unit tests.
+The production-browser run passed its setup and the administrator
+add/remove journey on clean code revision `fb7cd2206`.
+The full backend and client suites were outside this verification scope.
+
+```bash
+BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local BIFROST_TEST_UNIT_ONLY=1 ./test.sh \
+  tests/unit/authorization/test_authz_completeness.py \
+  tests/unit/authorization/test_authz_mutation_matrix.py \
+  tests/unit/authorization/test_token_parity.py \
+  tests/unit/test_base_role_defaults.py \
+  tests/unit/test_identity_authorization.py \
+  tests/unit/services/test_identity_provider_concurrency.py \
+  tests/unit/test_role_permissions_service.py \
+  tests/unit/test_role_cache.py \
+  tests/unit/repositories/test_org_scoped_external.py \
+  tests/unit/routers/test_roles_authorization.py \
+  tests/unit/routers/test_websocket_human_claims.py \
+  tests/unit/routers/test_solution_access_details.py \
+  tests/unit/services/test_access_check_policies.py \
+  tests/unit/services/test_file_policy_eval_cache.py \
+  tests/unit/services/test_recommended_access.py \
+  tests/unit/test_table_document_writes_service.py \
+  tests/unit/test_table_documents_service.py \
+  tests/unit/sdk/test_sdk_roles_service.py \
+  tests/unit/sdk/test_sdk_roles_local.py \
+  tests/unit/test_mcp_thin_wrapper.py \
+  tests/unit/test_dto_flags.py \
+  tests/unit/test_contract_version.py \
+  tests/unit/test_access_list.py \
+  tests/unit/services/test_operation_catalog.py \
+  tests/unit/services/test_operation_inventory.py \
+  tests/unit/test_cli_surface_smoke.py \
+  tests/unit/test_skill_appendix_fresh.py \
+  tests/unit/test_workflow_conversion_service.py \
+  tests/unit/test_role_membership_architecture.py \
+  --durations=8 -v
+
+# Historical live run before retiring the temporary prototype.
+BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local ./test.sh \
+  tests/e2e/api/test_role_inclusions.py \
+  tests/e2e/platform/test_cli_roles.py::TestCliRoles::test_inclusions_include_exclude_roundtrip \
+  tests/e2e/mcp/test_mcp_parity.py::TestMcpParityRoles::test_role_inclusions_roundtrip \
+  tests/e2e/platform/test_file_policies_rest.py::test_everyone_read_role_write_creator_cross_org_and_nested_prefix_matrix \
+  tests/e2e/platform/test_file_websocket_subscriptions.py::test_file_subscription_revoked_after_policy_delete \
+  tests/e2e/api/test_roles.py::TestRoleCRUD::test_delete_assigned_role_cascades \
+  tests/e2e/api/test_websocket.py::TestWebSocketConnection::test_websocket_closes_before_input_or_delivery_after_epoch_change \
+  tests/e2e/platform/test_nested_role_policy_spike.py \
+  --durations=0 -v
+
+BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local ./test.sh \
+  tests/unit/services/test_file_policy_eval_cache.py::test_cache_keeps_solution_claims_on_distinct_policy_principals \
+  tests/unit/test_access_list.py::TestEveryElevatedCheckHasAScope::test_every_elevated_check_site_names_its_replacement \
+  tests/unit/services/test_identity_provisioning_core.py::test_mapped_role_cannot_inherit_privileged_access \
+  tests/unit/services/test_identity_provisioning_core.py::test_scim_owned_assignment_blocks_inherited_privilege_after_mapping_is_revoked \
+  tests/unit/services/test_identity_provisioning_core.py::test_a_mapped_role_that_turns_privileged_is_not_granted \
+  tests/e2e/api/test_role_inclusions.py \
+  --durations=0 -v
+
+./test.sh client unit \
+  src/components/roles/RoleInclusionsPanel.test.tsx \
+  src/components/roles/RolePermissionsPanel.test.tsx \
+  src/hooks/useRoles.test.tsx src/pages/RoleDetail.test.tsx
+
+(cd client && npm run tsc)
+(cd client && npm run lint)
+
+BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local \
+  BIFROST_TEST_USE_CLIENT_IMAGE=1 ./test.sh client e2e e2e/roles.detail.admin.spec.ts \
+  --grep 'inclusions tab adds and removes a direct role inclusion'
+
+docker run --rm --user 0:0 -v "$PWD/api:/workspace/api:ro" --entrypoint sh \
+  bifrost-test-api-dev:nested-roles-local \
+  -c 'cp -a /workspace/api/. /app/ && sh /app/scripts/quality_api.sh'
+```
