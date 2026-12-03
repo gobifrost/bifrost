@@ -11,9 +11,9 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "vite build",
-		"build:full": "tsc -b && prettier --write . && vite build",
+		"build:full": "npm run tsc && prettier --write . && vite build",
 		"build:prod": "npm run build",
-		"tsc": "tsc -b",
+		"tsc": "node ./node_modules/typescript-native/bin/tsc -b",
 		"lint": "node --test eslint.config.test.js && eslint . --max-warnings 3983",
 		"format": "prettier --write .",
 		"generate:types": "npx openapi-typescript ${OPENAPI_URL:-http://localhost:3000/openapi.json} -o src/lib/v1.d.ts",
@@ -133,6 +133,7 @@
 		"prettier": "^3.10.1",
 		"typescript": "^5.9.3",
 		"typescript-eslint": "^8.74.0",
+		"typescript-native": "npm:typescript@7.0.2",
 		"vite": "^8.4.0",
 		"vitest": "^5.0.2"
 	},

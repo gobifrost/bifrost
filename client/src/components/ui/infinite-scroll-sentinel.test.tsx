@@ -21,6 +21,7 @@ let observers: Observer[] = [];
 class MockIntersectionObserver implements IntersectionObserver {
 	root: Element | Document | null = null;
 	rootMargin = "";
+	scrollMargin = "";
 	thresholds: ReadonlyArray<number> = [];
 	private _observer: Observer;
 
