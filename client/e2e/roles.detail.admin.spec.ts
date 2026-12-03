@@ -208,8 +208,8 @@ test.describe("Roles detail", () => {
 		).toBeVisible();
 		await expect(page.getByText(userId, { exact: true })).toHaveCount(0);
 		await expect(
-			page.getByRole("navigation", { name: "List pagination" }),
-		).toHaveText("1–1 of 1 · Page 1 of 1");
+			page.getByRole("navigation", { name: "Members pagination" }),
+		).toHaveText("1 member");
 
 		const members = page.getByRole("region", { name: "Members" });
 		const userName = new RegExp(`RoleDetail User ${SUFFIX}`);
