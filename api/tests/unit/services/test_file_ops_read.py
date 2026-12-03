@@ -235,7 +235,7 @@ class TestMoveFileModuleCache:
             await service.move_file("workflows/old.py", "workflows/new.py")
 
         assert events == [
-            "copy", "invalidate:workflows/old.py", "invalidate:workflows/new.py", "delete",
+            "copy", "delete", "invalidate:workflows/old.py", "invalidate:workflows/new.py",
         ]
         assert [call.args for call in invalidate.await_args_list] == [
             ("workflows/old.py",), ("workflows/new.py",),
@@ -290,7 +290,7 @@ class TestMoveFileModuleCache:
             await service.move_file("workflows/old.py", "workflows/new.py")
 
         assert events == [
-            "copy", "invalidate:workflows/old.py", "invalidate:workflows/new.py", "delete",
+            "copy", "delete", "invalidate:workflows/old.py", "invalidate:workflows/new.py",
         ]
         move_index.assert_awaited_once_with("workflows/old.py", "workflows/new.py")
 
@@ -332,7 +332,10 @@ class TestMoveFileModuleCache:
             await service.move_file("workflows/old.py", "workflows/new.py")
 
         assert raised.value is expected
-        move_index.assert_not_awaited()
+        if storage_error is None:
+            move_index.assert_awaited_once_with("workflows/old.py", "workflows/new.py")
+        else:
+            move_index.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_move_recovers_index_when_source_delete_outlived_its_transaction(self):
@@ -369,7 +372,7 @@ class TestMoveFileModuleCache:
         s3.delete.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_move_invalidates_before_database_failure(self):
+    async def test_move_invalidates_when_database_staging_fails(self):
         old_record = SimpleNamespace(content=None, content_hash="source-hash")
         service, s3 = self._service(old_record)
         existing_reads = list(service.db.execute.side_effect)[:2]

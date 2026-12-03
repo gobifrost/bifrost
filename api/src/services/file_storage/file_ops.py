@@ -656,7 +656,7 @@ class FileOperationsService:
         new_s3_key = f"{REPO_PREFIX}{new_path}"
         paths_marker = hashlib.sha256(f"{old_s3_key}\0{new_s3_key}".encode()).hexdigest()
         source_info = None
-        copy_ready = False
+        move_completed = False
         try:
             async with self._object_storage.get_store() as store:
                 try:
@@ -694,54 +694,55 @@ class FileOperationsService:
                         if not self._is_our_move(landed, paths_marker, source_version):
                             raise FileExistsError(f"File already exists: {new_path}") from exc
                         destination_version = landed.version
-                copy_ready = True
+
+            # Update entity table paths for Python files. Scope to _repo/ rows
+            # (solution_id IS NULL): renaming a WORKSPACE file must never rewrite the
+            # path of a solution-managed workflow at the same path — deploy owns those
+            # rows and their paths are install-relative, not workspace-relative.
+            if old_record and old_path.endswith(".py"):
+                stmt = update(Workflow).where(
+                    Workflow.path == old_path,
+                    Workflow.solution_id.is_(None),
+                ).values(
+                    path=new_path,
+                    updated_at=now,
+                )
+                await self.db.execute(stmt)
+
+            if old_record:
+                await FileIndexService(self.db).move_index(old_path, new_path)
+
+            # Stage metadata before removing the source. If the database work
+            # fails, the source remains authoritative and the destination copy is
+            # harmlessly visible rather than losing the only bytes.
+            await self.db.flush()
+            if source_info is not None:
+                async with self._object_storage.get_store() as store:
+                    if (await store.stat(new_s3_key)).version != destination_version:
+                        raise FileExistsError(f"Destination changed during move: {new_path}")
+                    try:
+                        await store.delete(old_s3_key, expected_version=source_info.version)
+                    except StorageError as exc:
+                        if exc.kind == "precondition_failed":
+                            raise FileExistsError(f"Source changed during move: {old_path}") from exc
+                        raise
+            move_completed = True
         finally:
-            # Cleanup also runs during cancellation, without intercepting the
-            # original exception. Invalidate before fallible DB maintenance.
+            # The old path can be read until the source is deleted. Evict it
+            # after the delete so an in-flight read cannot repopulate stale
+            # code, and also evict both paths after partial failures.
             try:
                 if old_path.endswith(".py"):
                     await invalidate_module(old_path)
                 if new_path.endswith(".py"):
                     await invalidate_module(new_path)
             except Exception:
-                if copy_ready:
+                if move_completed:
                     raise
                 logger.exception(
                     "Module cache invalidation failed after storage move failure: %s -> %s",
                     log_safe(old_path), log_safe(new_path),
                 )
-
-        # Update entity table paths for Python files. Scope to _repo/ rows
-        # (solution_id IS NULL): renaming a WORKSPACE file must never rewrite the
-        # path of a solution-managed workflow at the same path — deploy owns those
-        # rows and their paths are install-relative, not workspace-relative.
-        if old_record and old_path.endswith(".py"):
-            stmt = update(Workflow).where(
-                Workflow.path == old_path,
-                Workflow.solution_id.is_(None),
-            ).values(
-                path=new_path,
-                updated_at=now,
-            )
-            await self.db.execute(stmt)
-
-        if old_record:
-            await FileIndexService(self.db).move_index(old_path, new_path)
-
-        # Stage metadata before removing the source. If the database work
-        # fails, the source remains authoritative and the destination copy is
-        # harmlessly visible rather than losing the only bytes.
-        await self.db.flush()
-        if source_info is not None:
-            async with self._object_storage.get_store() as store:
-                if (await store.stat(new_s3_key)).version != destination_version:
-                    raise FileExistsError(f"Destination changed during move: {new_path}")
-                try:
-                    await store.delete(old_s3_key, expected_version=source_info.version)
-                except StorageError as exc:
-                    if exc.kind == "precondition_failed":
-                        raise FileExistsError(f"Source changed during move: {old_path}") from exc
-                    raise
 
         logger.info(
             f"File moved: {log_safe(old_path)} -> {log_safe(new_path)}"

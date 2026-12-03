@@ -463,6 +463,8 @@ async def move_app_file(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     moved_source = contents.decode("utf-8", errors="replace")
     await storage.refresh_moved_app_preview(app, source, destination, moved_source, user.email or "unknown")
+    await ctx.db.commit()
+    await storage.notify_workspace_move(source, destination)
     return SimpleFileResponse(path=data.destination_path, source=moved_source)
 
 
@@ -490,6 +492,7 @@ async def delete_app_file(
     full_path = f"{prefix}{file_path}"
 
     storage = get_file_storage_service(ctx.db)
+    await lock_file_mutation(ctx.db, location="workspace", scope=None, path=full_path)
     await storage.delete_file(full_path)
 
     logger.info(f"Deleted app file '{log_safe(file_path)}' from app {log_safe(app_id)} (slug={log_safe(app.slug)})")

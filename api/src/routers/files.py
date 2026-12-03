@@ -1758,6 +1758,7 @@ async def delete_file_editor(
                     await asyncio.sleep(0.1)
         else:
             # Single file delete
+            await _lock_file_mutation(db, location="workspace", scope=None, path=target_path)
             await storage.delete_file(target_path)
 
         # File deletion also deactivates indexed entities. Commit those side
@@ -1804,6 +1805,8 @@ async def rename_file_editor(
 
         # Use move_file which preserves entity associations
         await storage.move_file(old_path, new_path)
+        await db.commit()
+        await storage.notify_workspace_move(old_path, new_path)
 
         is_folder = new_path.endswith("/")
         return FileMetadata(
