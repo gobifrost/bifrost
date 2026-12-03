@@ -172,7 +172,7 @@ jobs:
       - name: Checkout trusted queue resolver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.merge_group.base_sha }}
+          ref: refs/heads/main
           path: product-updates-validator
           sparse-checkout: scripts/product_updates_scope.cjs
           sparse-checkout-cone-mode: false

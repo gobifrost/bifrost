@@ -203,6 +203,8 @@ class ProductUpdatesTests(unittest.TestCase):
                 "reason": "Maintenance",
             }
             self.write_dispositions(dispositions)
+            git("commit", "--quiet", "--allow-empty", "-m", "Earlier queue entry")
+            synthetic_base = git("rev-parse", "HEAD")
             git("commit", "--quiet", "--allow-empty", "-m", "Merge updates")
             first = git("rev-parse", "HEAD")
             first_queued = [
@@ -230,6 +232,7 @@ class ProductUpdatesTests(unittest.TestCase):
                     "merge_group": {
                         "head_sha": target,
                         "base_sha": queue_base,
+                        "landed_base_sha": queue_base,
                         "base_ref": "refs/heads/main",
                         "pull_requests": [
                             {
@@ -250,6 +253,7 @@ class ProductUpdatesTests(unittest.TestCase):
 
             sources = self.root / "build-sources.json"
             evidence = metadata(first, base, first_queued, [internal_commit], [])
+            evidence["merge_group"]["base_sha"] = synthetic_base
             self._write_json(sources, evidence)
             first_bundle = prepare(self.root, first, sources=sources)
             self.assertEqual(
@@ -266,6 +270,9 @@ class ProductUpdatesTests(unittest.TestCase):
             self.assertEqual(frozen_bundle["entries"], [])
             self.assertEqual(frozen_bundle["other_changes"], [])
 
+            git("reset", "--hard", base)
+            git("commit", "--quiet", "--allow-empty", "-m", "Updates landed")
+            first = git("rev-parse", "HEAD")
             git("commit", "--quiet", "--allow-empty", "-m", "Next merge")
             second = git("rev-parse", "HEAD")
             landed_prs = [
