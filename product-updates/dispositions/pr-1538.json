@@ -1,0 +1,12 @@
+{
+  "key": "pr:1538",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine recovery fixes for Git Sync, workspace bundle import, and CLI watch.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1538"
+    ]
+  }
+}
