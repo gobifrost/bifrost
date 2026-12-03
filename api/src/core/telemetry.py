@@ -164,6 +164,33 @@ def _scrub_status(status: Any) -> Any:
     return status
 
 
+# The HTTP instrumentation's advisory boundaries for ``http.server.duration``
+# stop at 10 000 ms, so every slower request lands in the overflow bucket and
+# percentiles cannot read above 10 s. Keep those boundaries and extend them to
+# five minutes.
+HTTP_SERVER_DURATION_BUCKETS_MS = (
+    0.0, 5.0, 10.0, 25.0, 50.0, 75.0, 100.0, 250.0, 500.0, 750.0, 1000.0,
+    2500.0, 5000.0, 7500.0, 10000.0, 30000.0, 60000.0, 120000.0, 300000.0,
+)
+
+
+def metric_views() -> list[Any]:
+    """Views applied to every metric reader."""
+    from opentelemetry.sdk.metrics.view import (
+        ExplicitBucketHistogramAggregation,
+        View,
+    )
+
+    return [
+        View(
+            instrument_name="http.server.duration",
+            aggregation=ExplicitBucketHistogramAggregation(
+                boundaries=HTTP_SERVER_DURATION_BUCKETS_MS
+            ),
+        )
+    ]
+
+
 def init_telemetry(role: str = "api") -> bool:
     """Initialize providers, exporters, and instrumentors. Idempotent.
 
@@ -202,6 +229,7 @@ def init_telemetry(role: str = "api") -> bool:
             MeterProvider(
                 resource=resource,
                 metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())],
+                views=metric_views(),
             )
         )
         _instrument_libraries()

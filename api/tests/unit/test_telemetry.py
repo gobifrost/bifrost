@@ -355,3 +355,43 @@ async def test_request_span_reset_preserves_http_suppression(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {"span_is_valid": False}
     assert [span.name for span in exporter.get_finished_spans()] == ["leaked"]
+
+
+def test_http_server_duration_buckets_reach_past_ten_seconds():
+    """The instrumented route's histogram uses the extended boundaries."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(
+        metric_readers=[reader],
+        views=telemetry.metric_views(),
+        shutdown_on_exit=False,
+    )
+    app = FastAPI()
+
+    @app.get("/ping")
+    def ping() -> dict[str, bool]:
+        return {"ok": True}
+
+    FastAPIInstrumentor.instrument_app(app, meter_provider=provider)
+    try:
+        assert TestClient(app).get("/ping").status_code == 200
+        metrics_data = reader.get_metrics_data()
+    finally:
+        FastAPIInstrumentor.uninstrument_app(app)
+        provider.shutdown()
+
+    (histogram,) = [
+        metric
+        for resource in metrics_data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "http.server.duration"
+    ]
+    (point,) = histogram.data.data_points
+    assert tuple(point.explicit_bounds) == telemetry.HTTP_SERVER_DURATION_BUCKETS_MS
+    assert point.explicit_bounds[-1] > 10_000
