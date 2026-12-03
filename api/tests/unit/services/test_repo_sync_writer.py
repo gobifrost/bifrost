@@ -84,6 +84,24 @@ class TestRegenerateManifest:
         assert ".bifrost/metadata.yaml" in deleted_paths
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("failed_path", [".bifrost/workflows.yaml", ".bifrost/metadata.yaml"])
+    async def test_manifest_cleanup_failure_reaches_the_import_job(self, writer, failed_path):
+        from bifrost.manifest import Manifest
+
+        async def delete(path: str) -> None:
+            if path == failed_path:
+                raise OSError("object storage unavailable")
+
+        writer._file_index.delete.side_effect = delete
+        with patch(
+            "src.services.repo_sync_writer.generate_manifest",
+            new_callable=AsyncMock,
+            return_value=Manifest(),
+        ):
+            with pytest.raises(OSError, match="object storage unavailable"):
+                await writer.regenerate_manifest()
+
+    @pytest.mark.asyncio
     async def test_regeneration_removes_only_uuid_named_legacy_entity_files(self, writer):
         from bifrost.manifest import Manifest
 

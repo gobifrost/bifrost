@@ -43,7 +43,13 @@ from packaging.version import InvalidVersion, Version
 # Import credentials module directly (it's standalone)
 import bifrost.credentials as credentials
 from bifrost._workspace_lock import WorkspaceLock, WorkspaceLockError
-from bifrost.client import BifrostClient, BifrostUnavailableError, _device_login_post
+from bifrost.client import (
+    BifrostClient,
+    BifrostUnavailableError,
+    TRANSIENT_5XX_STATUS_CODES,
+    TRANSIENT_TRANSPORT_EXCEPTIONS,
+    _device_login_post,
+)
 from bifrost.windows_credentials import CredentialStorageError
 from bifrost.ignore_patterns import (
     DEFAULT_IGNORE_PATTERNS as _CANONICAL_IGNORE_PATTERNS,
@@ -2466,10 +2472,10 @@ class _WatchState:
         return changes, deletes
 
     def requeue(self, changes: set[str], deletes: set[str]) -> None:
-        """Put changes back for retry."""
+        """Retry drained events unless a newer observer event superseded them."""
         with self.lock:
-            self.pending_changes.update(changes)
-            self.pending_deletes.update(deletes)
+            self.pending_changes.update(changes - self.pending_deletes)
+            self.pending_deletes.update(deletes - self.pending_changes)
 
     def queue_incoming_files(self, paths: list[str], user_name: str) -> None:
         """Queue incoming file changes from another session."""
@@ -2577,83 +2583,72 @@ def _extract_error_detail(resp: Any) -> str:
 
 
 async def _process_watch_deletes(
-    client: "BifrostClient",
+    client: BifrostClient,
     deletes: set[str],
     base_path: pathlib.Path,
     repo_prefix: str,
     state: _WatchState,
-) -> tuple[int, list[str]]:
-    """Process pending file deletions. Returns (count, relative_paths)."""
-    deleted_count = 0
+) -> tuple[list[str], set[str], list[str]]:
+    """Return acknowledged deletions, paths to retry, and displayed errors."""
     deleted_rels: list[str] = []
-    extra_headers: dict[str, str] = {}
-    if state.session_id:
-        extra_headers["X-Bifrost-Watch-Session"] = state.session_id
+    retry_deletes: set[str] = set()
+    errors: list[str] = []
+    headers = {"X-Bifrost-Watch-Session": state.session_id}
 
-    for abs_path_str in deletes:
-        abs_p = pathlib.Path(abs_path_str)
-        if not abs_p.exists():
-            # POSIX separators: repo keys are always "/". str(WindowsPath)
-            # would use "\", desyncing the key from the server's path.
-            rel = abs_p.relative_to(base_path).as_posix()
-            repo_path = f"{repo_prefix}/{rel}" if repo_prefix else rel
-            try:
-                resp = await client.post("/api/files/delete", json={
-                    "path": repo_path, "location": "workspace", "mode": "cloud",
-                }, headers=extra_headers)
-                if resp.status_code == 204:
-                    deleted_count += 1
-                    deleted_rels.append(rel)
-                    state.forget_known_hash(repo_path)
-            except Exception as del_err:
-                status_code = getattr(getattr(del_err, "response", None), "status_code", None)
-                if status_code == 404:
-                    deleted_count += 1
-                    deleted_rels.append(rel)
-                    state.forget_known_hash(repo_path)
-                else:
-                    ts = datetime.now().strftime('%H:%M:%S')
-                    print(f"  [{ts}] Delete error for {rel}: {del_err}", flush=True)
+    for path in deletes:
+        absolute_path = pathlib.Path(path)
+        if absolute_path.exists():
+            continue
+        rel = absolute_path.relative_to(base_path).as_posix()
+        repo_path = f"{repo_prefix}/{rel}" if repo_prefix else rel
+        try:
+            response = await client.post("/api/files/delete", json={
+                "path": repo_path, "location": "workspace", "mode": "cloud",
+            }, headers=headers)
+        except TRANSIENT_TRANSPORT_EXCEPTIONS as exc:
+            retry_deletes.add(path)
+            errors.append(f"Delete {repo_path}: {exc}")
+            continue
+        if response.status_code in (204, 404):
+            deleted_rels.append(rel)
+            state.forget_known_hash(repo_path)
+        else:
+            if response.status_code in TRANSIENT_5XX_STATUS_CODES:
+                retry_deletes.add(path)
+            detail = _extract_error_detail(response)
+            errors.append(f"Delete {repo_path}: HTTP {response.status_code}" + (f" — {detail}" if detail else ""))
 
-    return deleted_count, deleted_rels
+    return deleted_rels, retry_deletes, errors
 
 
 async def _process_watch_batch(
-    client: "BifrostClient",
+    client: BifrostClient,
     changes: set[str],
     deletes: set[str],
     base_path: pathlib.Path,
     repo_prefix: str,
     state: _WatchState,
     watch_app: "WatchApp | None" = None,
-) -> None:
-    """Process a batch of file changes and deletions."""
-    # Build files dict from changed paths. Observer events fire for our own
-    # pull writes, too — gate each file on the known-server-hash cache so we
-    # don't round-trip content the server already has.
+) -> tuple[set[str], set[str]]:
+    """Process a batch and return the changes and deletes that need retry."""
     push_files: dict[str, str] = {}
-    push_hashes: dict[str, str] = {}
-    for abs_path_str in changes:
-        abs_p = pathlib.Path(abs_path_str)
-        if abs_p.exists():
-            try:
-                raw_bytes = abs_p.read_bytes()
-                raw = _normalize_line_endings(raw_bytes)
-                # POSIX separators so the repo_path (and thus the known-hash
-                # cache key) matches the server. With str(WindowsPath) the "\"
-                # key never matches the server's "/" key, so the no-op-push
-                # guard below never fires and every file re-uploads each tick.
-                rel = abs_p.relative_to(base_path).as_posix()
-                repo_path = f"{repo_prefix}/{rel}" if repo_prefix else rel
-                file_hash = hashlib.md5(raw).hexdigest()
-                if state.get_known_hash(repo_path) == file_hash:
-                    # No-op push: the server already has this content (common
-                    # case: observer fired on our own pull write).
-                    continue
-                push_files[repo_path] = base64.b64encode(raw).decode("ascii")
-                push_hashes[repo_path] = file_hash
-            except OSError:
-                continue
+    push_sources: dict[str, tuple[str, str]] = {}
+    for path in changes:
+        absolute_path = pathlib.Path(path)
+        if not absolute_path.exists():
+            continue
+        try:
+            raw = _normalize_line_endings(absolute_path.read_bytes())
+        except OSError:
+            continue
+        rel = absolute_path.relative_to(base_path).as_posix()
+        repo_path = f"{repo_prefix}/{rel}" if repo_prefix else rel
+        file_hash = hashlib.md5(raw).hexdigest()
+        # Observer events also fire on our own pull writes.
+        if state.get_known_hash(repo_path) == file_hash:
+            continue
+        push_files[repo_path] = base64.b64encode(raw).decode("ascii")
+        push_sources[repo_path] = (path, file_hash)
 
     validation_error = _validate_python_push_files(push_files)
     if validation_error:
@@ -2661,106 +2656,88 @@ async def _process_watch_batch(
             watch_app.log_error(validation_error)
         else:
             print(f"Error: {validation_error}", file=sys.stderr, flush=True)
-        return
+        return set(), set()
 
-    deleted_count, deleted_rels = await _process_watch_deletes(
+    deleted_rels, retry_deletes, errors = await _process_watch_deletes(
         client, deletes, base_path, repo_prefix, state,
     )
-
-    ts = datetime.now().strftime('%H:%M:%S')
-    if not watch_app:
-        for repo_path in sorted(push_files):
-            print(f"  [{ts}] File changed: {repo_path}", flush=True)
-        for rel_path in sorted(deleted_rels):
-            print(f"  [{ts}] File deleted: {rel_path}", flush=True)
-
-    # Log deletes that already completed (one row per file)
-    if deleted_rels:
-        for rel_path in sorted(deleted_rels):
-            if watch_app:
-                watch_app.log_delete(rel_path)
-            else:
-                if not push_files:
-                    # Already printed above for non-TUI
-                    pass
-
-    if push_files:
-        # Create per-file spinner rows in TUI
-        file_rows: dict[str, Any] = {}  # repo_path -> (batch_row, spinner_task)
+    ts = datetime.now().strftime("%H:%M:%S")
+    for rel in sorted(deleted_rels):
         if watch_app:
-            for rp in sorted(push_files):
-                row = watch_app.create_batch_row("Push", rp)
-                stask = asyncio.create_task(watch_app.spin_row(row))
-                file_rows[rp] = (row, stask)
+            watch_app.log_delete(rel)
+        else:
+            print(f"  [{ts}] File deleted: {rel}", flush=True)
 
-        # Upload files via per-file writes. Watch only syncs code/data files —
-        # .bifrost/ is excluded by the observer, so manifest import never
-        # happens here. .bifrost/ round-trips via `bifrost sync` / `bifrost pull`.
-        watch_created = 0
-        watch_errors: list[str] = []
-        for rp, c in push_files.items():
-            try:
-                resp = await client.post("/api/files/write", json={
-                    "path": rp,
-                    "content": c,
-                    "mode": "cloud",
-                    "location": "workspace",
-                    "binary": True,
-                }, headers={
-                    "X-Bifrost-Watch": "true",
-                    "X-Bifrost-Watch-Session": state.session_id,
-                })
-                if resp.status_code == 204:
-                    watch_created += 1
-                    state.set_known_hash(rp, push_hashes[rp])
-                    if rp in file_rows:
-                        row, stask = file_rows[rp]
-                        stask.cancel()
-                        row.freeze("success", "\u2713", "Push", rp)
-                else:
-                    detail = _extract_error_detail(resp)
-                    err_msg = f"{rp}: HTTP {resp.status_code}" + (f" \u2014 {detail}" if detail else "")
-                    watch_errors.append(err_msg)
-                    if rp in file_rows:
-                        row, stask = file_rows[rp]
-                        stask.cancel()
-                        row.freeze("error", "\u2717", "Push", f"{rp}: HTTP {resp.status_code}")
-            except Exception as e:
-                watch_errors.append(f"{rp}: {e}")
-                if rp in file_rows:
-                    row, stask = file_rows[rp]
-                    stask.cancel()
-                    row.freeze("error", "\u2717", "Push", f"{rp}: {e}")
+    written_files: dict[str, str] = {}
+    retry_changes: set[str] = set()
+    for repo_path, content in push_files.items():
+        path, file_hash = push_sources[repo_path]
+        if watch_app:
+            row = watch_app.create_batch_row("Push", repo_path)
+            spinner = asyncio.create_task(watch_app.spin_row(row))
+        else:
+            print(f"  [{ts}] File changed: {repo_path}", flush=True)
+            row = spinner = None
+        # Watch syncs source files only. Manifest entity mutations go through sync.
+        try:
+            response = await client.post("/api/files/write", json={
+                "path": repo_path,
+                "content": content,
+                "mode": "cloud",
+                "location": "workspace",
+                "binary": True,
+            }, headers={
+                "X-Bifrost-Watch": "true",
+                "X-Bifrost-Watch-Session": state.session_id,
+            })
+        except TRANSIENT_TRANSPORT_EXCEPTIONS as exc:
+            retry_changes.add(path)
+            errors.append(f"{repo_path}: {exc}")
+            if row:
+                row.freeze("error", "✗", "Push", repo_path)
+            continue
+        finally:
+            if spinner:
+                spinner.cancel()
 
-        # Update sync status
-        if watch_app and not watch_errors:
+        if response.status_code == 204:
+            written_files[repo_path] = content
+            state.set_known_hash(repo_path, file_hash)
+            if row:
+                row.freeze("success", "✓", "Push", repo_path)
+        else:
+            if response.status_code in TRANSIENT_5XX_STATUS_CODES:
+                retry_changes.add(path)
+            detail = _extract_error_detail(response)
+            error = f"{repo_path}: HTTP {response.status_code}"
+            errors.append(error + (f" — {detail}" if detail else ""))
+            if row:
+                row.freeze("error", "✗", "Push", error)
+
+    if written_files or deleted_rels:
+        if watch_app and not errors:
             watch_app._last_sync = datetime.now().strftime("%H:%M:%S")
             watch_app._update_status()
-
         if not watch_app:
-            ts = datetime.now().strftime('%H:%M:%S')
             parts = []
-            if watch_created:
-                parts.append(f"{watch_created} written")
-            if deleted_count:
-                parts.append(f"{deleted_count} deleted")
-            print(f"  [{ts}] ✓ Pushed {', '.join(parts) if parts else 'no changes'}", flush=True)
+            if written_files:
+                parts.append(f"{len(written_files)} written")
+            if deleted_rels:
+                parts.append(f"{len(deleted_rels)} deleted")
+            print(f"  [{ts}] ✓ Pushed {', '.join(parts)}", flush=True)
 
-        # Log errors as separate rows (with detail sub-rows in TUI)
-        if watch_errors:
-            for error in watch_errors:
-                if watch_app:
-                    if "\u2014" in error:
-                        summary, detail = error.split("\u2014", 1)
-                        watch_app.log_error_detail(summary.strip(), detail.strip())
-                    else:
-                        watch_app.log_error(error)
-                else:
-                    _cols = shutil.get_terminal_size((80, 24)).columns
-                    print(textwrap.fill(f"Error: {error}", width=_cols, initial_indent="    ", subsequent_indent="      "), flush=True)
+    for error in errors:
+        if watch_app and "—" in error:
+            summary, detail = error.split("—", 1)
+            watch_app.log_error_detail(summary.strip(), detail.strip())
+        elif watch_app:
+            watch_app.log_error(error)
+        else:
+            columns = shutil.get_terminal_size((80, 24)).columns
+            print(textwrap.fill(f"Error: {error}", width=columns, initial_indent="    ", subsequent_indent="      "), flush=True)
 
-        # Auto-validate app directories after push (non-blocking)
-        await _auto_validate_app(client, push_files, repo_prefix, watch_app=watch_app)
+    await _auto_validate_app(client, written_files, repo_prefix, watch_app=watch_app)
+    return retry_changes, retry_deletes
 
 
 async def _auto_validate_app(
@@ -3061,18 +3038,21 @@ async def _watch_loop(
             changes, deletes = state.drain()
             if changes or deletes:
                 try:
-                    await _process_watch_batch(client, changes, deletes, path, repo_prefix, state, watch_app=watch_app)
-                    consecutive_errors = 0
+                    retry_changes, retry_deletes = await _process_watch_batch(
+                        client, changes, deletes, path, repo_prefix, state, watch_app=watch_app,
+                    )
                 except KeyboardInterrupt:
                     raise
                 except Exception as batch_err:
-                    consecutive_errors += 1
                     if watch_app:
                         watch_app.log_error(f"Push error: {batch_err}")
                     else:
                         ts = datetime.now().strftime('%H:%M:%S')
                         print(f"  [{ts}] Push error: {batch_err}", flush=True)
-                    state.requeue(changes, deletes)
+                    retry_changes, retry_deletes = changes, deletes
+                if retry_changes or retry_deletes:
+                    state.requeue(retry_changes, retry_deletes)
+                    consecutive_errors += 1
                     if consecutive_errors >= 10:
                         if watch_app:
                             watch_app.log_error(f"{consecutive_errors} consecutive errors, backing off to 5s")
@@ -3080,6 +3060,8 @@ async def _watch_loop(
                             ts = datetime.now().strftime('%H:%M:%S')
                             print(f"  [{ts}] \u26a0 {consecutive_errors} consecutive errors, backing off to 5s", flush=True)
                         await asyncio.sleep(5)
+                else:
+                    consecutive_errors = 0
 
             # Process incoming file changes from other sessions. Writes land
             # on disk, the observer re-emits them to the push batcher, and
