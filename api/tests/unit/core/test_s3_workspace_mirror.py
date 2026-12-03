@@ -9,7 +9,12 @@ from unittest.mock import patch
 import pytest
 
 from src.config import Settings
-from src.core.storage.contracts import ObjectPage, ObjectSummary, ObjectVersion
+from src.core.storage.contracts import (
+    ObjectPage,
+    ObjectSummary,
+    ObjectVersion,
+    StreamWriteResult,
+)
 from src.core.storage.s3_mirror import S3WorkspaceMirror, _transfers
 
 
@@ -41,9 +46,17 @@ class Store:
 
     async def write_stream(self, key, chunks, **kwargs):
         self.writes.append(key)
-        self.content[key] = b''.join([chunk async for chunk in chunks])
+        content = b''.join([chunk async for chunk in chunks])
+        self.content[key] = content
+        return StreamWriteResult(
+            ObjectVersion(hashlib.md5(content).hexdigest()),
+            len(content),
+            hashlib.sha256(content).hexdigest(),
+        )
 
-    async def delete(self, key):
+    async def delete(self, key, *, expected_version=None):
+        if expected_version is not None:
+            assert expected_version == hashlib.md5(self.content[key]).hexdigest()
         self.deleted.append(key)
         self.content.pop(key)
 
