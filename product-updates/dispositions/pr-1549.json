@@ -1,0 +1,19 @@
+{
+  "key": "pr:1549",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Updates the Linux browser-test container only. The upstream cross-spawn advisory applies to Windows, and the browser revisions are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1549",
+      "https://github.com/microsoft/playwright/releases/tag/v1.65.2",
+      "https://github.com/microsoft/playwright/pull/44468",
+      "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+    ]
+  },
+  "security_review": {
+    "status": "not_required",
+    "review_ref": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+  }
+}
