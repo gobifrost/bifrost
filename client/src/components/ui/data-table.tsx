@@ -124,6 +124,8 @@ interface DataTableRowProps extends React.HTMLAttributes<HTMLTableRowElement> {
 	clickable?: boolean;
 	/** URL for Cmd/Ctrl+click and middle-click to open in new tab */
 	href?: string;
+	/** Tints a child row shown beneath an expanded parent row */
+	nested?: boolean;
 }
 
 // A row supplements its native controls; it must not intercept their actions.
@@ -147,7 +149,7 @@ function isRowAction(event: React.MouseEvent<HTMLTableRowElement>) {
 }
 
 const DataTableRow = React.forwardRef<HTMLTableRowElement, DataTableRowProps>(
-	({ className, clickable, href, onClick, ...props }, ref) => {
+	({ className, clickable, href, nested, onClick, ...props }, ref) => {
 		const handleClick = (e: React.MouseEvent<HTMLTableRowElement>) => {
 			if (e.button === 1 || !isRowAction(e)) return;
 			if (href && (e.metaKey || e.ctrlKey)) {
@@ -173,6 +175,7 @@ const DataTableRow = React.forwardRef<HTMLTableRowElement, DataTableRowProps>(
 				className={cn(
 					"border-b border-border/60 transition-colors duration-[var(--bf-motion-feedback)] motion-reduce:transition-none hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
 					(clickable || href) && "cursor-pointer",
+					nested && "bg-muted/30",
 					className,
 				)}
 				{...props}

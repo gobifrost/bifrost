@@ -104,6 +104,10 @@ function userRow(user: {
 	};
 }
 
+/** Static indent classes so Tailwind can see them; deeper levels share the last. */
+const INDENTS = ["pl-0", "pl-6", "pl-12", "pl-18", "pl-24", "pl-30"];
+const indent = (depth: number) => INDENTS[Math.min(depth, INDENTS.length - 1)];
+
 const rowKey = (row: MemberRow) => `${row.kind}:${row.id}`;
 
 function matches(row: MemberRow, query: string) {
@@ -151,7 +155,7 @@ function MemberTreeRow({
 		row.kind === "role" ? `/roles/${row.id}/users` : `/users/${row.id}`;
 	return (
 		<>
-			<DataTableRow className={depth > 0 ? "bg-muted/30" : undefined}>
+			<DataTableRow nested={depth > 0}>
 				<DataTableCell className="w-0 whitespace-nowrap">
 					{selection && (
 						<Checkbox
@@ -161,18 +165,20 @@ function MemberTreeRow({
 						/>
 					)}
 				</DataTableCell>
-				<DataTableCell className="w-0 whitespace-nowrap text-sm">
-					{depth === 0 &&
-						(row.kind === "role" ? (
-							<span className="text-muted-foreground">—</span>
-						) : (
-							<OrgBadge org={row.org} />
-						))}
+				<DataTableCell className="w-0 whitespace-nowrap">
+					{depth === 0 && (
+						<span className="text-sm">
+							{row.kind === "role" ? (
+								<span className="text-muted-foreground">—</span>
+							) : (
+								<OrgBadge org={row.org} />
+							)}
+						</span>
+					)}
 				</DataTableCell>
 				<DataTableCell>
 					<div
-						className="flex min-w-0 items-center gap-2"
-						style={{ paddingLeft: depth * 24 }}
+						className={`flex min-w-0 items-center gap-2 ${indent(depth)}`}
 					>
 						{row.kind === "role" ? (
 							<Button
@@ -208,10 +214,10 @@ function MemberTreeRow({
 						)}
 					</div>
 				</DataTableCell>
-				<DataTableCell className="max-w-xs truncate text-muted-foreground max-sm:hidden">
-					{row.detail || (
-						<span className="text-muted-foreground/60">-</span>
-					)}
+				<DataTableCell className="max-w-xs max-sm:hidden">
+					<span className="block truncate text-muted-foreground">
+						{row.detail || "-"}
+					</span>
 				</DataTableCell>
 				<DataTableCell className="w-0 text-right">
 					{onRemove && (
@@ -273,8 +279,10 @@ function NestedRows({
 	if (inclusions.isError || users.isError) {
 		return (
 			<DataTableRow>
-				<DataTableCell colSpan={5} className="text-sm text-destructive">
-					Could not load the members of {roleName}.
+				<DataTableCell colSpan={5}>
+					<span className="text-sm text-destructive">
+						Could not load the members of {roleName}.
+					</span>
 				</DataTableCell>
 			</DataTableRow>
 		);
@@ -292,14 +300,13 @@ function NestedRows({
 	const rows = [...roles.map(roleRow), ...userRows];
 	if (rows.length === 0) {
 		return (
-			<DataTableRow className="bg-muted/30">
+			<DataTableRow nested>
 				<DataTableCell />
 				<DataTableCell />
-				<DataTableCell
-					colSpan={3}
-					className="text-sm text-muted-foreground"
-				>
-					<span style={{ paddingLeft: depth * 24 + 32 }}>
+				<DataTableCell colSpan={3}>
+					<span
+						className={`block text-sm text-muted-foreground ${indent(depth + 1)}`}
+					>
 						{direction === "members"
 							? "No members."
 							: "Inherits from no other roles."}
@@ -320,14 +327,13 @@ function NestedRows({
 				/>
 			))}
 			{hiddenUsers > 0 && (
-				<DataTableRow className="bg-muted/30">
+				<DataTableRow nested>
 					<DataTableCell />
 					<DataTableCell />
-					<DataTableCell colSpan={3} className="text-sm">
+					<DataTableCell colSpan={3}>
 						<Link
 							to={`/roles/${roleId}/users`}
-							className="text-muted-foreground hover:underline"
-							style={{ paddingLeft: depth * 24 + 32 }}
+							className={`block text-sm text-muted-foreground hover:underline ${indent(depth + 1)}`}
 						>
 							{hiddenUsers} more users in {roleName}
 						</Link>
@@ -409,11 +415,10 @@ function MembershipTable({
 			<DataTableBody>
 				{rows.length === 0 ? (
 					<DataTableRow>
-						<DataTableCell
-							colSpan={5}
-							className="py-6 text-center text-sm text-muted-foreground"
-						>
-							{emptyText}
+						<DataTableCell colSpan={5}>
+							<span className="block py-3 text-center text-sm text-muted-foreground">
+								{emptyText}
+							</span>
 						</DataTableCell>
 					</DataTableRow>
 				) : (
@@ -467,7 +472,7 @@ function SelectionBar({
 		<div
 			role="region"
 			aria-label="Selected members"
-			className="sticky bottom-2 flex items-center gap-3 rounded-[var(--bf-radius-surface)] bg-popover px-4 py-2 shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10"
+			className="sticky bottom-2 flex items-center gap-3 rounded-lg bg-popover px-4 py-2 shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10"
 		>
 			<span className="text-sm font-medium">{count} selected</span>
 			<Button

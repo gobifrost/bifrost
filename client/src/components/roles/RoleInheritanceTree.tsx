@@ -7,6 +7,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useRoleInclusions } from "@/hooks/useRoles";
 import type { components } from "@/lib/v1";
 
+/** Static indent classes so Tailwind can see them; deeper levels share the last. */
+const INDENTS = ["pl-0", "pl-5", "pl-10", "pl-15", "pl-20", "pl-25"];
+const indent = (depth: number) => INDENTS[Math.min(depth, INDENTS.length - 1)];
+
 type RoleSummary = components["schemas"]["RoleSummary"];
 
 function InheritedRole({
@@ -22,8 +26,7 @@ function InheritedRole({
 	return (
 		<li>
 			<div
-				className="flex min-h-8 items-center gap-2 text-sm"
-				style={{ paddingLeft: depth * 20 }}
+				className={`flex min-h-8 items-center gap-2 text-sm ${indent(depth)}`}
 			>
 				<Button
 					type="button"
@@ -75,19 +78,23 @@ function InheritedRoles({
 	depth: number;
 }) {
 	const inclusions = useRoleInclusions(roleId);
-	const indent = { paddingLeft: depth * 20 + 32 };
+	const offset = indent(depth + 1);
 	if (inclusions.isLoading)
-		return <Skeleton className="h-6 w-full" style={indent} />;
+		return (
+			<div className={offset}>
+				<Skeleton className="h-6 w-full" />
+			</div>
+		);
 	if (inclusions.isError)
 		return (
-			<p className="text-xs text-destructive" style={indent}>
+			<p className={`text-xs text-destructive ${offset}`}>
 				Could not load the roles {roleName} inherits from.
 			</p>
 		);
 	const roles = inclusions.data?.includes ?? [];
 	if (roles.length === 0)
 		return depth === 0 ? null : (
-			<p className="text-xs text-muted-foreground" style={indent}>
+			<p className={`text-xs text-muted-foreground ${offset}`}>
 				Inherits from no other roles.
 			</p>
 		);
