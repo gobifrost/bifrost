@@ -1,0 +1,10 @@
+{
+  "key": "pr:1544",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal client lint tooling.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1544"]
+  }
+}
