@@ -28,6 +28,7 @@ existing name and ORM-backed implementation.
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from src.services.mcp_server.tool_result import ToolResult
@@ -147,9 +148,14 @@ async def bifrost_app_create(
     organization_id: str | None = None,
     access_level: str | None = None,
     role_ids: list[str] | None = None,
+    app_model: str = "standalone_v2",
 ) -> ToolResult:
-    """Create an Application — thin wrapper over ``POST /api/applications`` (platform
-    admin only).
+    """Create an independently managed V2 Application record.
+
+    The V2 source stays in a local Vite project. Bind that project with
+    ``bifrost app bind <app-id> <path>`` and deploy it with
+    ``bifrost app deploy <path>``. This tool deliberately does not offer a
+    second source-upload or deploy path.
 
     ``slug`` is auto-generated from ``name`` if omitted (lowercased,
     non-alphanumeric runs collapsed to ``-``). ``scope='global'`` omits
@@ -163,11 +169,15 @@ async def bifrost_app_create(
         return error_result("name is required")
     if scope not in ("global", "organization"):
         return error_result("scope must be 'global' or 'organization'")
+    if app_model != "standalone_v2":
+        return error_result(
+            "MCP creates standalone_v2 Apps only; maintain existing inline_v1 Apps through their legacy tools."
+        )
 
     if not slug:
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
-    body: dict[str, Any] = {"name": name, "slug": slug}
+    body: dict[str, Any] = {"name": name, "slug": slug, "app_model": app_model}
     if description is not None:
         body["description"] = description
     if access_level is not None:
@@ -198,7 +208,13 @@ async def bifrost_app_create(
             "id": payload.get("id"),
             "name": payload.get("name"),
             "slug": payload.get("slug"),
+            "app_model": payload.get("app_model", app_model),
             "url": f"/apps/{payload.get('slug')}",
+            "authoring_instructions": (
+                "Create or clone a local Vite project, then run "
+                f"`bifrost app bind {payload.get('id')} <path>` and "
+                "`bifrost app deploy <path>`."
+            ),
         },
     )
 
@@ -283,8 +299,11 @@ async def bifrost_app_delete(context: Any, app_ref: str) -> ToolResult:
 
 
 async def bifrost_app_publish(context: Any, app_id: str) -> ToolResult:
-    """Queue publishing through the canonical REST build-and-promote path —
-    thin wrapper over ``POST /api/applications/{app_id}/publish``."""
+    """Publish an existing legacy inline V1 App through the canonical REST path.
+
+    V2 Apps created by :func:`bifrost_app_create` deploy from a bound local
+    project with ``bifrost app deploy`` instead.
+    """
     logger.info("MCP bifrost_app_publish id=%s", app_id)
     status_code, body = await call_rest(
         context,
@@ -435,131 +454,22 @@ async def get_app_schema(context: Any) -> ToolResult:  # noqa: ARG001
         (ApplicationUpdate, "ApplicationUpdate (for updating apps)"),
     ], "Application Models")
 
-    # Documentation for code-based apps
-    overview = r"""# App Builder Schema Documentation
+    overview = r"""# App Authoring
 
-Applications in Bifrost use TypeScript/TSX files.
+`bifrost_app_create` creates an independently managed `standalone_v2` App
+record. Its source is never stored under `_repo/`, and this MCP surface does
+not implement an alternate deployment transport.
 
-## Tool Hierarchy
+## V2 lifecycle
 
-**App Level**: `bifrost_app_list`, `bifrost_app_get`, `bifrost_app_update`, `bifrost_app_publish`
-**File Level**: `code_list_files`, `code_get_file`, `code_create_file`, `code_update_file`, `code_delete_file`
+1. Create or clone a local Vite project.
+2. Run `bifrost app bind <app-id> <path>` to bind it to the App created here.
+3. Run `bifrost app deploy <path>` to use the canonical deploy job and its
+   existing authorization checks.
 
-## File Structure & Paths
-
-- `_layout.tsx` — Root layout (required, must use `<Outlet />` not `{children}`)
-- `_providers.tsx` — Optional providers wrapper
-- `pages/*.tsx` — Routes (e.g., `pages/index.tsx` = `/`, `pages/clients/[id].tsx` = `/clients/:id`)
-- `components/*.tsx` — Reusable UI components
-- `modules/*.ts` — Utility modules
-
-## Imports
-
-App files use standard ES import syntax. The server-side compiler transforms imports automatically:
-
-**Bifrost imports** — platform components, hooks, icons, utilities:
-```tsx
-import { Button, Card, useWorkflowQuery, useState } from "bifrost";
-```
-
-**External npm imports** — packages declared in app dependencies:
-```tsx
-import dayjs from "dayjs";
-import { LineChart, Line } from "recharts";
-```
-
-Everything from `"bifrost"` is also available in scope without importing (for backwards compatibility), but **using explicit imports is the recommended pattern**.
-
-### Available from "bifrost"
-
-- **React**: `useState`, `useEffect`, `useMemo`, `useCallback`, `useRef`, etc.
-- **Bifrost hooks**: `useWorkflowQuery`, `useWorkflowMutation`, `useUser`, `useNavigate`, `useLocation`, `useParams`
-- **Routing**: `Outlet`, `Link`, `NavLink`, `Navigate`
-- **UI**: Button, Card, Table, Select, Badge, Input, Skeleton, Pagination, Calendar, DateRangePicker, MultiCombobox, TagsInput, Combobox, Slider, Dialog, Alert, Tabs, etc.
-- **Icons**: All lucide-react icons (e.g., `Loader2`, `RefreshCw`, `Check`, `X`)
-- **Utilities**: `cn` (className merging), `format` (date-fns)
-
-## External Dependencies (npm packages)
-
-Apps can use npm packages loaded at runtime from esm.sh CDN.
-
-### Managing dependencies:
-- Use `bifrost_app_dependencies_get` / `bifrost_app_dependencies_update` tools
-- Or use the REST API: `GET/PUT /api/applications/{app_id}/dependencies`
-- Dependencies are stored in `.bifrost/apps.yaml` and synced via git
-
-### Using in code:
-```tsx
-import { LineChart, Line, XAxis, YAxis } from "recharts";
-import dayjs from "dayjs";
-```
-
-### Rules:
-- Max 20 dependencies per app
-- Version format: semver with optional `^` or `~` prefix (e.g., `"2.12"`, `"^1.5.3"`)
-- Package names: lowercase, hyphens, optional `@scope/` prefix
-
-## Available Components
-
-**Layout**: Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, Separator
-**Data Display**: Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, Skeleton
-**Forms**: Input, Button, Select, Combobox, MultiCombobox, TagsInput, Slider, Calendar, DateRangePicker
-**Feedback**: Alert, AlertTitle, AlertDescription, Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
-**Navigation**: Tabs, TabsList, TabsTrigger, TabsContent, Pagination, Link
-**Overlay**: Tooltip, TooltipTrigger, TooltipContent, Popover, PopoverTrigger, PopoverContent
-
-## Workflow Hooks
-
-**CRITICAL: Always use workflow UUIDs, not names.** Get IDs via `bifrost_workflow_list` first.
-
-### useWorkflowQuery(workflowId, params?, options?)
-
-Auto-executes on mount. For reading/loading data.
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `data` | `T \| null` | Result data (null until completed) |
-| `isLoading` | `boolean` | True while executing |
-| `isError` | `boolean` | True if failed |
-| `error` | `string \| null` | Error message |
-| `refetch` | `() => Promise<T>` | Re-execute |
-| `logs` | `StreamingLog[]` | Real-time streaming logs |
-
-Options: `{ enabled?: boolean }` — set `false` to defer execution.
-
-### useWorkflowMutation(workflowId)
-
-Manual execution via `execute()`. For user-triggered actions.
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `execute` | `(params?) => Promise<T>` | Run the workflow, returns result |
-| `isLoading` | `boolean` | True while executing |
-| `isError` | `boolean` | True if failed |
-| `error` | `string \| null` | Error message |
-| `data` | `T \| null` | Last result |
-| `reset` | `() => void` | Reset state |
-| `logs` | `StreamingLog[]` | Real-time streaming logs |
-
-### Quick Patterns
-
-```tsx
-// Load data on mount
-const { data, isLoading } = useWorkflowQuery("workflow-uuid", { limit: 10 });
-
-// Button-triggered action
-const { execute, isLoading } = useWorkflowMutation("workflow-uuid");
-const result = await execute({ name: "New Item" });
-
-// Conditional loading
-const { data } = useWorkflowQuery("workflow-uuid", { id }, { enabled: !!id });
-```
-
-## Layout Tips
-
-- `_layout.tsx`: Use `<Outlet />` (not `{children}`) with `h-full overflow-hidden` on root div
-- Scrollable pages: `flex flex-col h-full overflow-hidden` on page root, `shrink-0` on headers, `flex-1 min-h-0 overflow-auto` on scrollable content
-
+`bifrost_app_publish`, `push_files`, `bifrost_app_replace`, and the inline
+compiler are legacy `inline_v1` maintenance operations. They do not author or
+deploy the V2 Apps created by this tool.
 """
 
     schema_doc = overview + app_models
@@ -589,7 +499,6 @@ async def push_files(
 
     from src.models.orm.applications import Application
     from src.models.orm.file_index import FileIndex
-    from src.services.app_storage import AppStorageService
     from src.services.file_storage import FileStorageService
     from src.services.solutions.guard import (
         SOLUTION_MANAGED_MESSAGE,
@@ -613,7 +522,7 @@ async def push_files(
             managed_prefixes = [
                 app_obj.repo_path.rstrip("/") + "/"
                 for app_obj in all_apps
-                if is_solution_managed(app_obj)
+                if app_obj.repo_path and is_solution_managed(app_obj)
             ]
             blocked = sorted(
                 repo_path
@@ -661,7 +570,7 @@ async def push_files(
             updated = 0
             unchanged = 0
             deleted = 0
-            push_errors: list[str] = []
+            push_errors: list[dict[str, Any]] = []
 
             for repo_path, content in files.items():
                 try:
@@ -678,20 +587,44 @@ async def push_files(
                         continue
 
                     was_new = existing_hash is None
-                    await file_storage.write_file(
+                    write_result = await file_storage.write_file(
                         path=repo_path,
                         content=content_bytes,
                         updated_by=str(context.user_id),
                     )
+
+                    pending_deactivations = getattr(write_result, "pending_deactivations", None)
+                    if isinstance(pending_deactivations, list) and pending_deactivations:
+                        pending = [
+                            asdict(item) if is_dataclass(item) else vars(item)
+                            for item in pending_deactivations
+                        ]
+                        replacements = [
+                            asdict(item) if is_dataclass(item) else vars(item)
+                            for item in (write_result.available_replacements or [])
+                        ]
+                        push_errors.append({
+                            "path": repo_path,
+                            "reason": "workflows_would_deactivate",
+                            "message": "File was not written because registered workflows would be deactivated.",
+                            "pending_deactivations": pending,
+                            "available_replacements": replacements,
+                        })
+                        continue
 
                     if was_new:
                         created += 1
                     else:
                         updated += 1
                 except Exception as e:
-                    push_errors.append(f"{repo_path}: {str(e)}")
+                    push_errors.append({
+                        "path": repo_path,
+                        "reason": "write_failed",
+                        "message": str(e),
+                    })
 
-            if delete_missing_prefix:
+            delete_sweep_skipped = bool(delete_missing_prefix and push_errors)
+            if delete_missing_prefix and not delete_sweep_skipped:
                 # The solution-managed guard and the target-path set were
                 # already resolved above (delete_prefix_paths) so the
                 # write-scope check could cover them before any write
@@ -701,53 +634,13 @@ async def push_files(
                         await file_storage.delete_file(path_to_delete)
                         deleted += 1
                     except Exception as e:
-                        push_errors.append(f"delete {path_to_delete}: {str(e)}")
+                        push_errors.append({
+                            "path": path_to_delete,
+                            "reason": "delete_failed",
+                            "message": str(e),
+                        })
 
             await db.commit()
-
-            # Compile app files that were pushed
-            compile_warnings = []
-            app_file_groups: dict[str, list[dict[str, str]]] = {}  # app_id -> files
-
-            # Build prefix -> app mapping
-            app_by_prefix: dict[str, Application] = {}
-            for app_obj in all_apps:
-                prefix = app_obj.repo_path.rstrip("/") + "/"
-                app_by_prefix[prefix] = app_obj
-
-            for repo_path, content in files.items():
-                if not repo_path.endswith((".tsx", ".ts")):
-                    continue
-                for prefix, app_obj in app_by_prefix.items():
-                    if repo_path.startswith(prefix):
-                        rel_path = repo_path[len(prefix):]
-                        app_file_groups.setdefault(str(app_obj.id), []).append({
-                            "path": rel_path, "source": content
-                        })
-                        break
-
-            if app_file_groups:
-                from src.services.app_compiler import AppCompilerService
-
-                compiler = AppCompilerService()
-                app_lookup = {str(a.id): a for a in all_apps}
-                for app_id_str, app_files in app_file_groups.items():
-                    app = app_lookup.get(app_id_str)
-                    if not app:
-                        continue
-
-                    # Batch compile
-                    results = await compiler.compile_batch(app_files)
-                    app_storage = AppStorageService()
-
-                    for result in results:
-                        if result.success and result.compiled:
-                            await app_storage.write_preview_file(
-                                str(app.id), result.path,
-                                result.compiled.encode("utf-8")
-                            )
-                        else:
-                            compile_warnings.append(f"✗ {result.path}: {result.error}")
 
             parts = []
             if created:
@@ -762,20 +655,25 @@ async def push_files(
             summary = ", ".join(parts) if parts else "No changes"
             display_text = f"Push complete: {summary}"
             if push_errors:
-                display_text += f"\n\nErrors ({len(push_errors)}):\n" + "\n".join(f"  - {e}" for e in push_errors)
+                display_text = f"Push partially failed: {summary}"
+                display_text += f"\n\nErrors ({len(push_errors)}):\n" + "\n".join(
+                    f"  - {error['path']}: {error['message']}" for error in push_errors
+                )
+            if delete_sweep_skipped:
+                display_text += "\n\nDelete sweep skipped because one or more writes failed."
 
-            if compile_warnings:
-                display_text += f"\n\nCompilation ({len(compile_warnings)} issue(s)):\n"
-                display_text += "\n".join(f"  {w}" for w in compile_warnings)
-
-            return success_result(display_text, {
+            result_data = {
                 "created": created,
                 "updated": updated,
                 "deleted": deleted,
                 "unchanged": unchanged,
+                "failed": len(push_errors),
                 "errors": push_errors,
-                "compile_warnings": compile_warnings,
-            })
+                "delete_sweep_skipped": delete_sweep_skipped,
+            }
+            if push_errors:
+                return error_result(display_text, result_data)
+            return success_result(display_text, result_data)
 
     except Exception as e:
         logger.exception(f"Error pushing files: {e}")
@@ -785,14 +683,14 @@ async def push_files(
 # Tool metadata for registration
 TOOLS = [
     ("bifrost_app_list", "List Applications", "List all App Builder applications with file counts and URLs."),
-    ("bifrost_app_create", "Create Application", "Create a new App Builder application with scaffold files."),
+    ("bifrost_app_create", "Create V2 Application", "Create a standalone V2 App record. Bind and deploy local source with the bifrost app CLI."),
     ("bifrost_app_get", "Get Application", "Get application metadata and file list."),
     ("bifrost_app_update", "Update Application", "Update application metadata (name, description, slug, icon, scope, access, roles)."),
     ("bifrost_app_delete", "Delete Application", "Delete an application."),
-    ("bifrost_app_publish", "Publish Application", "Queue a rebuild and publish; returns a durable publish job ID."),
-    ("bifrost_app_replace", "Replace Application Source Path", "Repoint an application's repo_path after source files have been moved/renamed."),
-    ("bifrost_app_validate", "Validate Application", "Build and validate an app: compiles all files, checks for missing/unused dependencies, unknown components, and bad workflow IDs."),
-    ("push_files", "Push Files", "Push multiple files to _repo/ in a single batch. Useful for creating or updating entire apps or workflow sets."),
+    ("bifrost_app_publish", "Publish Inline Application", "Queue a rebuild and publish for an existing legacy inline V1 App. V2 Apps deploy with the bifrost app CLI."),
+    ("bifrost_app_replace", "Replace Inline Application Source Path", "Repoint an existing legacy inline App's repo_path after source files have been moved/renamed."),
+    ("bifrost_app_validate", "Validate Inline Application", "Compile and validate an existing legacy inline App."),
+    ("push_files", "Push Workspace Files", "Push multiple workspace files in one batch. Use only to maintain existing legacy inline App source or workflows; V2 Apps deploy from local source with the bifrost app CLI."),
     ("bifrost_app_dependencies_get", "Get App Dependencies", "Get npm dependencies declared for an app."),
     ("bifrost_app_dependencies_update", "Update App Dependencies", "Update npm dependencies for an app. Pass a dict of {package: version}."),
 ]

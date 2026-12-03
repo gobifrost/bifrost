@@ -1240,6 +1240,9 @@ class TestMcpParityApps:
         created = create_result.structured_content or {}
         assert "error" not in created, created
         app_id = created["id"]
+        assert created["app_model"] == "standalone_v2"
+        assert "bifrost app bind" in created["authoring_instructions"]
+        assert "bifrost app deploy" in created["authoring_instructions"]
 
         get_result = await bifrost_app_get(admin_context, app_id=app_id)
         fetched = get_result.structured_content or {}
@@ -1787,6 +1790,9 @@ class TestMcpParityForms:
             workflow_id=workflow_id,
             fields=[],
             description="original",
+            launch_workflow_id=workflow_id,
+            default_launch_params={"region": "east"},
+            allowed_query_params=["region"],
             access_level="authenticated",
         )
         created = create_result.structured_content or {}
@@ -1798,8 +1804,7 @@ class TestMcpParityForms:
         assert "error" not in fetched, fetched
         assert fetched.get("id") == form_id
 
-        # Explicit-null-clears semantics reach the server unchanged through
-        # this thin wrapper: omitting `description` here leaves it untouched.
+        # Omitted optional metadata remains unchanged.
         update_result = await bifrost_form_update(
             admin_context, form_ref=form_id, is_active=False
         )
@@ -1807,6 +1812,23 @@ class TestMcpParityForms:
         assert "error" not in updated, updated
         assert updated.get("description") == "original"
         assert updated.get("is_active") is False
+
+        # Explicit nulls must reach the REST boundary; MCP omission and null
+        # are distinct so nullable metadata can be cleared deliberately.
+        clear_result = await bifrost_form_update(
+            admin_context,
+            form_ref=form_id,
+            description=None,
+            launch_workflow_id=None,
+            default_launch_params=None,
+            allowed_query_params=None,
+        )
+        cleared = clear_result.structured_content or {}
+        assert "error" not in cleared, cleared
+        assert cleared.get("description") is None
+        assert cleared.get("launch_workflow_id") is None
+        assert cleared.get("default_launch_params") is None
+        assert cleared.get("allowed_query_params") is None
 
         delete_result = await bifrost_form_delete(admin_context, form_ref=form_id)
         assert delete_result.structured_content is not None
@@ -1930,6 +1952,42 @@ class TestMcpParityTables:
 @pytest.mark.e2e
 @pytest.mark.asyncio
 class TestMcpParityEvents:
+    async def test_event_source_update_rescopes_through_rest(self, admin_context, org1) -> None:
+        """An MCP scope update carries the same explicit org target as the CLI."""
+        from src.services.mcp_server.tools.events import (
+            bifrost_event_source_create,
+            bifrost_event_source_delete,
+            bifrost_event_source_update,
+        )
+
+        created_result = await bifrost_event_source_create(
+            admin_context,
+            name=f"mcp-parity-rescope-{uuid4().hex[:8]}",
+            source_type="topic",
+            event_type="mcp.parity.rescope",
+            scope="global",
+        )
+        created = created_result.structured_content or {}
+        assert "error" not in created, created
+        source_id = str(created["id"])
+
+        try:
+            updated_result = await bifrost_event_source_update(
+                admin_context,
+                source_ref=source_id,
+                name="Rescoped Event Source",
+                scope=str(org1["id"]),
+            )
+            updated = updated_result.structured_content or {}
+            assert "error" not in updated, updated
+            assert updated["name"] == "Rescoped Event Source"
+            assert updated["organization_id"] == str(org1["id"])
+        finally:
+            delete_result = await bifrost_event_source_delete(
+                admin_context, source_ref=source_id
+            )
+            assert "error" not in (delete_result.structured_content or {})
+
     async def test_event_source_and_subscription_crud_roundtrip(
         self, admin_context, e2e_client, platform_admin
     ) -> None:

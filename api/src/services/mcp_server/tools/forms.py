@@ -14,13 +14,19 @@ handler, matching the CLI's path exactly.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
+
+from pydantic import MISSING
 
 from src.services.mcp_server.tool_result import ToolResult
 
 from shared.form_runtime import DEFAULT_FORM_CONFIRMATION_MARKDOWN
 from src.services.mcp_server.tool_result import error_result, success_result
 from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+
+
+_UNSET = MISSING
+
 
 def _ref_error_payload(exc: Exception) -> dict[str, Any]:
     """Format a ref-resolution error for the ToolResult structured body."""
@@ -61,13 +67,10 @@ async def _assemble_form_body(
 ) -> dict[str, Any]:
     """Assemble a shared Form DTO payload and resolve every supported ref.
 
-    Only keys the caller actually passed are sent — omitted fields never
-    appear in the assembled body (``assemble_body`` drops ``None`` values),
-    which is how ``update_form`` distinguishes an omitted field (unchanged)
-    from an explicit ``null`` (clears the field, e.g. ``description``) —
-    see ``FormUpdate`` / ``update_form`` in ``src/routers/forms.py``. This
-    thin wrapper never sends a spurious ``null`` for a field the caller
-    didn't set.
+    Omitted fields never appear in an update body. Explicit ``null`` values
+    are restored after the shared assembler's CLI-oriented ``None`` filtering,
+    so the REST handler can distinguish clearing a nullable value from leaving
+    it unchanged.
     """
     from bifrost.dto_flags import assemble_body
     from bifrost.refs import RefResolver
@@ -77,6 +80,12 @@ async def _assemble_form_body(
     async with rest_client(context) as http:
         resolver = RefResolver(http)
         body = await assemble_body(model_cls, fields, resolver=resolver)
+        if is_update:
+            body.update({
+                name: None
+                for name, value in fields.items()
+                if value is None and name in model_cls.model_fields
+            })
         if scope is not None:
             if scope == "global":
                 body["organization_id"] = None
@@ -162,29 +171,26 @@ async def bifrost_form_create(
 async def bifrost_form_update(
     context: Any,
     form_ref: str,
-    name: str | None = None,
-    description: str | None = None,
-    confirmation_markdown: str | None = None,
-    workflow_id: str | None = None,
-    launch_workflow_id: str | None = None,
-    default_launch_params: dict[str, Any] | None = None,
-    allowed_query_params: list[str] | None = None,
-    fields: list[dict[str, Any]] | None = None,
-    is_active: bool | None = None,
-    access_level: str | None = None,
-    role_ids: list[str] | None = None,
-    clear_roles: bool | None = None,
+    name: str | None = cast(str | None, _UNSET),
+    description: str | None = cast(str | None, _UNSET),
+    confirmation_markdown: str | None = cast(str | None, _UNSET),
+    workflow_id: str | None = cast(str | None, _UNSET),
+    launch_workflow_id: str | None = cast(str | None, _UNSET),
+    default_launch_params: dict[str, Any] | None = cast(dict[str, Any] | None, _UNSET),
+    allowed_query_params: list[str] | None = cast(list[str] | None, _UNSET),
+    fields: list[dict[str, Any]] | None = cast(list[dict[str, Any]] | None, _UNSET),
+    is_active: bool | None = cast(bool | None, _UNSET),
+    access_level: str | None = cast(str | None, _UNSET),
+    role_ids: list[str] | None = cast(list[str] | None, _UNSET),
+    clear_roles: bool | None = cast(bool | None, _UNSET),
     scope: str | None = None,
-    layout: dict[str, Any] | None = None,
+    layout: dict[str, Any] | None = cast(dict[str, Any] | None, _UNSET),
 ) -> ToolResult:
     """Update a Form through ``PATCH /api/forms/{uuid}`` (platform admin only).
 
-    Only fields explicitly passed are sent to the server; the REST handler
-    treats an explicit ``null`` (e.g. ``description=None`` passed by name)
-    as "clear this field" and an omitted field as "leave unchanged" — this
-    wrapper's underlying ``assemble_body`` call omits any kwarg the caller
-    didn't pass, so it can never accidentally clear a field the caller
-    meant to leave alone. Supplying ``fields`` replaces the complete schema;
+    Only fields explicitly passed are sent to the server. Passing ``None``
+    explicitly clears a nullable field; omitting it leaves the field unchanged.
+    Supplying ``fields`` replaces the complete schema;
     include ``layout`` to retain or change its placement, or omit it to return
     to a vertical form. A layout update requires the complete field list.
     """
@@ -195,10 +201,10 @@ async def bifrost_form_update(
     except Exception as exc:
         return error_result(f"could not resolve form {form_ref!r}", _ref_error_payload(exc))
 
-    if layout is not None and fields is None:
+    if layout is not _UNSET and (fields is _UNSET or fields is None):
         return error_result("fields is required when updating layout")
 
-    body_fields: dict[str, Any] = {
+    values: dict[str, Any] = {
         "name": name,
         "description": description,
         "confirmation_markdown": confirmation_markdown,
@@ -206,12 +212,18 @@ async def bifrost_form_update(
         "launch_workflow_id": launch_workflow_id,
         "default_launch_params": default_launch_params,
         "allowed_query_params": allowed_query_params,
-        "form_schema": {"fields": fields, "layout": layout} if fields is not None else None,
         "is_active": is_active,
         "access_level": access_level,
         "role_ids": role_ids,
         "clear_roles": clear_roles,
     }
+    body_fields = {name: value for name, value in values.items() if value is not _UNSET}
+    if fields is not _UNSET:
+        body_fields["form_schema"] = (
+            None
+            if fields is None
+            else {"fields": fields, "layout": None if layout is _UNSET else layout}
+        )
 
     try:
         body = await _assemble_form_body(context, body_fields, is_update=True, scope=scope)
