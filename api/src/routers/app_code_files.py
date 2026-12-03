@@ -31,12 +31,14 @@ from src.core.log_safety import log_safe
 from src.services.audit import emit_audit
 from src.services.solutions.guard import assert_entity_id_not_solution_managed
 from src.models.contracts.applications import (
+    AppFileMoveRequest,
     AppFileUpdate,
     AppRenderResponse,
     RenderFileResponse,
     SimpleFileListResponse,
     SimpleFileResponse,
 )
+from shared.file_access import lock_file_mutation
 from src.models.orm.applications import Application
 from src.routers.applications import (
     get_application_by_id_or_404 as _get_application_by_id_or_404,
@@ -403,6 +405,14 @@ async def write_app_file(
     source = data.source or ""
 
     storage = get_file_storage_service(ctx.db)
+    await lock_file_mutation(ctx.db, location="workspace", scope=None, path=full_path)
+    if data.create_only:
+        try:
+            await storage.read_file(full_path)
+        except FileNotFoundError:
+            pass
+        else:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="File already exists")
     await storage.write_file(
         path=full_path,
         content=source.encode("utf-8"),
@@ -420,6 +430,52 @@ async def write_app_file(
 
     logger.info(f"Wrote app file '{log_safe(file_path)}' for app {log_safe(app_id)} (slug={log_safe(app.slug)})")
     return SimpleFileResponse(path=file_path, source=source, compiled=compiled_js)
+
+
+@router.post(
+    "/move",
+    response_model=SimpleFileResponse,
+    summary="Move an app file",
+)
+async def move_app_file(
+    data: AppFileMoveRequest,
+    app_id: UUID = Path(..., description="Application UUID"),
+    *,
+    ctx: Context,
+    user: CurrentUser,
+) -> SimpleFileResponse:
+    """Move app source under both path locks without overwriting a destination."""
+    app = await get_application_for_write_or_404(ctx, app_id)
+    await assert_entity_id_not_solution_managed(ctx.db, Application, app_id)
+    validate_file_path(data.source_path)
+    validate_file_path(data.destination_path)
+    if data.source_path == data.destination_path:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Source and destination must differ")
+    prefix = _server_source_prefix(app)
+    source = f"{prefix}{data.source_path}"
+    destination = f"{prefix}{data.destination_path}"
+    for path in sorted({source, destination}):
+        await lock_file_mutation(ctx.db, location="workspace", scope=None, path=path)
+    storage = get_file_storage_service(ctx.db)
+    try:
+        contents, _ = await storage.read_file(source)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File '{data.source_path}' not found")
+    try:
+        await storage.read_file(destination)
+    except FileNotFoundError:
+        pass
+    else:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"File already exists: {data.destination_path}")
+    # The locks make this source snapshot and destination absence stable for API writers.
+    await storage.write_file(destination, contents, user.email or "unknown")
+    try:
+        await storage.delete_file(source)
+    except Exception:
+        # Do not claim success: the source remains intact and the caller can resolve
+        # the now-visible destination rather than silently losing edits.
+        raise
+    return SimpleFileResponse(path=data.destination_path, source=contents.decode("utf-8", errors="replace"))
 
 
 @router.delete(

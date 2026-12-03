@@ -127,6 +127,15 @@ it("keeps editor paths after a rejected drag move", async () => {
 	expect(editor.onFileRenamed).not.toHaveBeenCalled();
 });
 
+it("creates a new file with a server-enforced create-only condition", async () => {
+	const { operations, user } = setup();
+	await user.click(await screen.findByRole("button", { name: "New File" }));
+	await user.type(screen.getByRole("textbox", { name: "File name" }), "new.py{Enter}");
+	await waitFor(() =>
+		expect(operations.write).toHaveBeenCalledWith("new.py", "", undefined, undefined, true),
+	);
+});
+
 it("keeps the row action dropdown touch-friendly while preserving desktop density", async () => {
 	const { user } = setup();
 	await user.click(

@@ -50,6 +50,7 @@ import { authFetch } from "@/lib/api-client";
 import { copyToClipboard } from "@/lib/clipboard";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
+import { embedIframeSnippet } from "@/lib/embed-snippet";
 
 // ============================================================================
 // Types
@@ -272,11 +273,7 @@ export function EmbedSettingsDialog({
 
   const embedUrl = `${window.location.origin}/embed/apps/${appSlug}`;
 
-  const iframeSnippet = `<iframe
-  src="${embedUrl}?param1=value1&hmac=COMPUTED_HMAC"
-  style="width: 100%; height: 600px; border: none;"
-  allow="clipboard-write"
-></iframe>`;
+  const iframeSnippet = embedIframeSnippet(embedUrl);
 
   // ========================================================================
   // Render

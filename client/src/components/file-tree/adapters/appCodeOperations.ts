@@ -83,12 +83,13 @@ export function createAppCodeOperations(appId: string): FileOperations {
 			content: string,
 			_encoding: "utf-8" | "base64" = "utf-8",
 			_etag?: string,
+			createOnly?: boolean,
 		): Promise<void> {
 			// Use PUT for both create and update (upsert semantics)
 			const response = await authFetch(`${baseUrl}/${encodeURIComponent(path)}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ source: content }),
+				body: JSON.stringify({ source: content, create_only: createOnly ?? false }),
 			});
 
 			if (!response.ok) {
@@ -112,14 +113,14 @@ export function createAppCodeOperations(appId: string): FileOperations {
 		},
 
 		async rename(oldPath: string, newPath: string): Promise<void> {
-			// Read the old file
-			const content = await this.read(oldPath);
-
-			// Create at new path
-			await this.write(newPath, content.content);
-
-			// Delete old file
-			await this.delete(oldPath);
+			const response = await authFetch(`${baseUrl}/move`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ source_path: oldPath, destination_path: newPath }),
+			});
+			if (!response.ok) {
+				throw new Error(`Failed to move file: ${response.statusText}`);
+			}
 		},
 	};
 }

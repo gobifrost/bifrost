@@ -264,7 +264,7 @@ export function FileTree({
 			setIsProcessing(true);
 
 			if (creatingItem === "file") {
-				await operations.write(fullPath, "");
+				await operations.write(fullPath, "", undefined, undefined, true);
 			} else {
 				await operations.createFolder(fullPath);
 			}

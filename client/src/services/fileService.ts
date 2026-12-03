@@ -83,12 +83,14 @@ export const fileService = {
 		forceDeactivation?: boolean,
 		replacements?: Record<string, string>,
 		workflowsToDeactivate?: string[],
+		createOnly: boolean = false,
 	): Promise<FileContentResponse> {
 		const body: FileContentRequest & {
 			force_ids?: Record<string, string> | null;
 			force_deactivation?: boolean;
 			replacements?: Record<string, string> | null;
 			workflows_to_deactivate?: string[] | null;
+			create_only?: boolean;
 		} = {
 			path,
 			content,
@@ -98,6 +100,7 @@ export const fileService = {
 			force_deactivation: forceDeactivation ?? false,
 			replacements: replacements ?? null,
 			workflows_to_deactivate: workflowsToDeactivate ?? null,
+			create_only: createOnly,
 		};
 
 		const url = index

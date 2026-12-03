@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import Settings
 from .object_storage import FileObjectStorage
 from src.core.log_safety import log_safe
-from src.core.storage.contracts import ContentProperties, WriteOptions
+from src.core.storage.contracts import CopyConditionFailed, CopyOptions, ContentProperties, WriteOptions
 from src.models import Workflow
 from src.models.orm.file_index import FileIndex
 from src.services.file_index_service import FileIndexService
@@ -631,15 +631,21 @@ class FileOperationsService:
         if fi_result2.scalar_one_or_none():
             raise FileExistsError(f"File already exists: {new_path}")
 
-        # Move file in S3 _repo/ prefix for all file types
+        # Copy first with a destination precondition. The caller holds both
+        # file-mutation locks, so API writes cannot replace either path during
+        # the move; create_only also protects against storage clients that do
+        # not participate in those locks.
         old_s3_key = f"{REPO_PREFIX}{old_path}"
         new_s3_key = f"{REPO_PREFIX}{new_path}"
-        storage_completed = False
+        source_info = None
         try:
             async with self._object_storage.get_store() as store:
-                await store.copy(await store.stat(old_s3_key), new_s3_key)
-                await store.delete(old_s3_key)
-            storage_completed = True
+                source_info = await store.stat(old_s3_key)
+                await store.copy(source_info, new_s3_key, options=CopyOptions(create_only=True))
+        except CopyConditionFailed as exc:
+            if exc.side == "destination":
+                raise FileExistsError(f"File already exists: {new_path}") from exc
+            raise FileNotFoundError(f"File not found: {old_path}") from exc
         finally:
             # Cleanup also runs during cancellation, without intercepting the
             # original exception. Invalidate before fallible DB maintenance.
@@ -649,7 +655,7 @@ class FileOperationsService:
                 if new_path.endswith(".py"):
                     await invalidate_module(new_path)
             except Exception:
-                if storage_completed:
+                if source_info is not None:
                     raise
                 logger.exception(
                     "Module cache invalidation failed after storage move failure: %s -> %s",
@@ -671,6 +677,13 @@ class FileOperationsService:
             await self.db.execute(stmt)
 
         await FileIndexService(self.db).move_index(old_path, new_path)
+
+        # Stage metadata before removing the source. If the database work
+        # fails, the source remains authoritative and the destination copy is
+        # harmlessly visible rather than losing the only bytes.
+        await self.db.flush()
+        async with self._object_storage.get_store() as store:
+            await store.delete(old_s3_key, expected_version=source_info.version if source_info else None)
 
         logger.info(
             f"File moved: {log_safe(old_path)} -> {log_safe(new_path)}"

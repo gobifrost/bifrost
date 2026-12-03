@@ -1524,6 +1524,16 @@ async def put_file_content_editor(
             content = request.content.encode("utf-8")
 
         # Handle etag validation
+        if request.create_only:
+            try:
+                await storage.read_file(request.path)
+            except FileNotFoundError:
+                pass
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={"reason": "path_exists", "message": "File already exists"},
+                )
         if request.expected_etag:
             try:
                 existing_content, _ = await storage.read_file(request.path)
@@ -1786,6 +1796,9 @@ async def rename_file_editor(
     await authorize_operation(db, user, "workspace.files.editor.rename", GLOBAL)
     try:
         storage = FileStorageService(db)
+
+        for path in sorted({old_path, new_path}):
+            await _lock_file_mutation(db, location="workspace", scope=None, path=path)
 
         # Use move_file which preserves entity associations
         await storage.move_file(old_path, new_path)

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 
 import { authFetch } from "@/lib/api-client";
 import { toast } from "sonner";
+import { embedIframeSnippet } from "@/lib/embed-snippet";
 
 // ============================================================================
 // Types
@@ -176,11 +177,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 
 	const embedUrl = `${window.location.origin}/embed/forms/${formId}`;
 
-	const iframeSnippet = `<iframe
-  src="${embedUrl}?param1=value1&hmac=COMPUTED_HMAC"
-  style="width: 100%; height: 600px; border: none;"
-  allow="clipboard-write"
-></iframe>`;
+	const iframeSnippet = embedIframeSnippet(embedUrl);
 	// ========================================================================
 	// Render
 	// ========================================================================
