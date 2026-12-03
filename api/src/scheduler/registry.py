@@ -7,7 +7,7 @@ by the elected leader.
 """
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 
@@ -27,6 +27,9 @@ class ScheduledTaskDefinition:
 class ScheduledTaskOutcome:
     summary: str
     platform_job_id: UUID | None = None
+    failed: bool = False
+    details: dict[str, Any] = field(default_factory=dict)
+
 
 
 _MAINTENANCE = "src.jobs.platform.system_maintenance"

@@ -11,7 +11,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from src.scheduler import control as control_module
 from src.scheduler.control import STARTUP_STAGGER_SECONDS, ControlPlane
-from src.scheduler.registry import SCHEDULED_TASKS, ScheduledTaskDefinition
+from src.scheduler.registry import SCHEDULED_TASKS, ScheduledTaskDefinition, ScheduledTaskOutcome
 
 
 class FakeLease:
@@ -347,6 +347,29 @@ async def test_a_finished_run_records_only_its_own_next_run(
         assert next_run_at == control._scheduler.get_job("schedule_processor").next_run_time  # type: ignore[union-attr]
     finally:
         await control._stop_leader_services()
+
+
+@pytest.mark.asyncio
+async def test_failed_callback_outcome_records_a_failed_scheduler_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finish = AsyncMock()
+    monkeypatch.setattr(control_module, "start_scheduler_run", AsyncMock())
+    monkeypatch.setattr(control_module, "finish_scheduler_run", finish)
+    control = _control(FakeLease())
+    control.lease.is_leader = True  # type: ignore[attr-defined]
+
+    await control._run_scheduled_task(
+        "schedule_processor",
+        AsyncMock(return_value=ScheduledTaskOutcome("one source failed", failed=True)),
+    )
+
+    assert finish.await_args.kwargs == {
+        "status": "failed",
+        "summary": "one source failed",
+        "error_message": "one source failed",
+        "platform_job_id": None,
+    }
 
 
 @pytest.mark.asyncio

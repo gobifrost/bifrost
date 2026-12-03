@@ -144,8 +144,8 @@ describe("EditEventSourceDialog — schedule", () => {
 		});
 	});
 
-	it("renders the overlap policy select with three options and defaults to skip", async () => {
-		const { user } = renderWithProviders(
+	it("does not expose reserved overlap policies", () => {
+		renderWithProviders(
 			<EditEventSourceDialog
 				source={makeScheduleSource()}
 				open
@@ -153,49 +153,25 @@ describe("EditEventSourceDialog — schedule", () => {
 			/>,
 		);
 
-		const trigger = screen.getByRole("combobox", {
-			name: /overlap policy/i,
-		});
-		expect(trigger).toBeInTheDocument();
-		// Default value shown in trigger
-		expect(trigger).toHaveTextContent(/skip/i);
-
-		// Open the dropdown and verify all three options are present
-		await user.click(trigger);
 		expect(
-			await screen.findByRole("option", { name: /^skip$/i }),
-		).toBeInTheDocument();
-		expect(
-			screen.getByRole("option", { name: /^queue$/i }),
-		).toBeInTheDocument();
-		expect(
-			screen.getByRole("option", { name: /^replace$/i }),
-		).toBeInTheDocument();
+			screen.queryByRole("combobox", { name: /overlap policy/i }),
+		).not.toBeInTheDocument();
 	});
 
-	it("includes overlap_policy in the update payload", async () => {
+	it("preserves an existing overlap policy by omitting it from updates", async () => {
 		const { user } = renderWithProviders(
 			<EditEventSourceDialog
 				source={makeScheduleSource()}
 				open
 				onOpenChange={() => {}}
 			/>,
-		);
-
-		// Change overlap policy to "queue"
-		const trigger = screen.getByRole("combobox", {
-			name: /overlap policy/i,
-		});
-		await user.click(trigger);
-		await user.click(
-			await screen.findByRole("option", { name: /^queue$/i }),
 		);
 
 		await user.click(screen.getByRole("button", { name: /save changes/i }));
 
 		await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
 		const body = mockUpdate.mock.calls[0]![0].body;
-		expect(body.schedule.overlap_policy).toBe("queue");
+		expect(body.schedule).not.toHaveProperty("overlap_policy");
 	});
 
 	it("does not render rate-limit section for schedule sources", () => {

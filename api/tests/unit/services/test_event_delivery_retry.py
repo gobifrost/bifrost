@@ -11,6 +11,7 @@ from src.models.enums import EventDeliveryStatus
 from src.services.events.processor import (
     EventProcessor,
     QueuedDeliveries,
+    notify_event_delivery_after_commit,
     update_delivery_from_execution,
 )
 
@@ -87,7 +88,9 @@ async def test_retry_delivery_reports_a_per_delivery_queue_failure():
 @pytest.mark.asyncio
 async def test_supplied_session_never_publishes_a_delivery_before_its_owner_commits():
     """A caller may roll back the supplied session, so publication is deferred."""
-    delivery = SimpleNamespace(id=uuid4(), event_id=uuid4())
+    delivery = SimpleNamespace(
+        id=uuid4(), event_id=uuid4(), status=EventDeliveryStatus.SUCCESS
+    )
     repository = MagicMock()
     repository.complete_from_execution = AsyncMock(return_value=delivery)
     repository.update_event_status = AsyncMock()
@@ -116,7 +119,9 @@ async def test_supplied_session_never_publishes_a_delivery_before_its_owner_comm
 @pytest.mark.asyncio
 async def test_self_owned_delivery_update_commits_before_publication():
     """The standalone helper owns both commit and the follow-up broadcast."""
-    delivery = SimpleNamespace(id=uuid4(), event_id=uuid4())
+    delivery = SimpleNamespace(
+        id=uuid4(), event_id=uuid4(), status=EventDeliveryStatus.SUCCESS
+    )
     repository = MagicMock()
     repository.complete_from_execution = AsyncMock(return_value=delivery)
     repository.update_event_status = AsyncMock()
@@ -146,3 +151,50 @@ async def test_self_owned_delivery_update_commits_before_publication():
     assert updated is delivery
     assert order == ["commit", "broadcast"]
     broadcast.assert_awaited_once_with(session, delivery)
+
+
+@pytest.mark.asyncio
+async def test_terminal_failure_notifies_after_the_delivery_update_is_committed():
+    event = SimpleNamespace(
+        event_type="ticket.created",
+        event_source_id=uuid4(),
+        organization_id=uuid4(),
+    )
+    delivery = SimpleNamespace(
+        id=uuid4(),
+        event_id=uuid4(),
+        event=event,
+        subscription=SimpleNamespace(target_type="agent", agent_id=uuid4()),
+        workflow_id=None,
+        status=EventDeliveryStatus.FAILED,
+        attempt_count=2,
+        error_message="agent run failed",
+    )
+    broadcast = AsyncMock()
+    exhausted = AsyncMock()
+    with (
+        patch(
+            "src.services.events.processor.broadcast_delivery_update_after_commit",
+            new=broadcast,
+        ),
+        patch(
+            "src.services.events.builtins.emit_event_delivery_retry_exhausted",
+            new=exhausted,
+        ),
+    ):
+        await notify_event_delivery_after_commit(AsyncMock(), delivery)
+
+    broadcast.assert_awaited_once()
+    assert exhausted.await_args.kwargs == {
+        "event_id": delivery.event_id,
+        "event_type": "ticket.created",
+        "source_id": event.event_source_id,
+        "organization_id": event.organization_id,
+        "delivery_id": delivery.id,
+        "target_type": "agent",
+        "target_id": delivery.subscription.agent_id,
+        "attempt": 2,
+        "max_attempts": 2,
+        "error_type": "DeliveryError",
+        "error_message": "agent run failed",
+    }

@@ -359,6 +359,20 @@ describe("CreateEventSourceDialog — organization context", () => {
 });
 
 describe("CreateEventSourceDialog — schedule branch", () => {
+	it("does not expose reserved overlap policies", async () => {
+		const { user } = renderWithProviders(
+			<CreateEventSourceDialog open onOpenChange={() => {}} />,
+		);
+		await user.click(
+			screen.getByRole("combobox", { name: /source type/i }),
+		);
+		await user.click(screen.getByRole("option", { name: /schedule/i }));
+
+		expect(
+			screen.queryByRole("combobox", { name: /overlap policy/i }),
+		).not.toBeInTheDocument();
+	});
+
 	it("reveals cron + timezone inputs and validates the cron expression", async () => {
 		const { user } = renderWithProviders(
 			<CreateEventSourceDialog open onOpenChange={() => {}} />,
@@ -542,6 +556,7 @@ describe("CreateEventSourceDialog — source switching and recovery", () => {
 				webhook: undefined,
 				schedule: expect.objectContaining({
 					cron_expression: "0 9 * * *",
+					overlap_policy: "skip",
 				}),
 			}),
 		);

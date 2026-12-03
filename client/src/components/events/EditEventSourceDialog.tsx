@@ -122,9 +122,6 @@ function EditEventSourceDialogContent({
 	const [scheduleEnabled, setScheduleEnabled] = useState<boolean>(
 		source.schedule?.enabled ?? true,
 	);
-	const [overlapPolicy, setOverlapPolicy] = useState<
-		"skip" | "queue" | "replace"
-	>(source.schedule?.overlap_policy ?? "skip");
 
 	// Cron validation state
 	const [cronValidation, setCronValidation] = useState<{
@@ -230,7 +227,6 @@ function EditEventSourceDialogContent({
 							cron_expression: cronExpression.trim(),
 							timezone,
 							enabled: scheduleEnabled,
-							overlap_policy: overlapPolicy,
 						}
 					: undefined,
 			};
@@ -654,44 +650,6 @@ function EditEventSourceDialogContent({
 								/>
 							</div>
 
-							{/* Overlap Policy */}
-							<div className="min-w-0 space-y-2">
-								<Label htmlFor={`${formId}-overlap-policy`}>
-									Overlap policy
-								</Label>
-								<Select
-									disabled={isLoading}
-									value={overlapPolicy}
-									onValueChange={(v) =>
-										setOverlapPolicy(
-											v as "skip" | "queue" | "replace",
-										)
-									}
-								>
-									<SelectTrigger
-										className="min-h-11 w-full"
-										id={`${formId}-overlap-policy`}
-									>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="skip">
-											Skip
-										</SelectItem>
-										<SelectItem value="queue">
-											Queue
-										</SelectItem>
-										<SelectItem value="replace">
-											Replace
-										</SelectItem>
-									</SelectContent>
-								</Select>
-								<p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-									Skip (default) drops the new run if a
-									previous run is still active. Queue and
-									replace are reserved for future use.
-								</p>
-							</div>
 						</>
 					)}
 				</fieldset>

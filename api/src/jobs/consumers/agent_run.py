@@ -1197,6 +1197,10 @@ class AgentRunConsumer:
         """Update EventDelivery status after agent run completes."""
         from src.models.enums import EventDeliveryStatus
         from src.repositories.events import EventDeliveryRepository
+        from src.services.events.processor import (
+            finalize_event_delivery,
+            notify_event_delivery_after_commit,
+        )
 
         try:
             # Map agent run status to delivery status
@@ -1215,9 +1219,8 @@ class AgentRunConsumer:
             if delivery is None:
                 return
 
-            # Update parent event status
-            await delivery_repo.update_event_status(delivery.event_id)
-
+            await finalize_event_delivery(db, delivery)
             await db.commit()
+            await notify_event_delivery_after_commit(db, delivery)
         except Exception:
             logger.exception(f"Failed to update event delivery {event_delivery_id}")

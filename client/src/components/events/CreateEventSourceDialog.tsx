@@ -196,9 +196,6 @@ function CreateEventSourceDialogContent({
 	// Schedule state
 	const [cronExpression, setCronExpression] = useState("");
 	const [timezone, setTimezone] = useState("UTC");
-	const [overlapPolicy, setOverlapPolicy] = useState<
-		"skip" | "queue" | "replace"
-	>("skip");
 	const [cronValidation, setCronValidation] = useState<{
 		expression: string;
 		timezone: string;
@@ -400,7 +397,7 @@ function CreateEventSourceDialogContent({
 									cron_expression: cronExpression.trim(),
 									timezone,
 									enabled: true,
-									overlap_policy: overlapPolicy,
+										overlap_policy: "skip",
 								}
 							: undefined,
 				},
@@ -1028,44 +1025,6 @@ function CreateEventSourceDialogContent({
 								</p>
 							</div>
 
-							{/* Overlap Policy */}
-							<div className="min-w-0 space-y-2">
-								<Label htmlFor={`${formId}-overlap-policy`}>
-									Overlap policy
-								</Label>
-								<Select
-									disabled={isLoading}
-									value={overlapPolicy}
-									onValueChange={(v) =>
-										setOverlapPolicy(
-											v as "skip" | "queue" | "replace",
-										)
-									}
-								>
-									<SelectTrigger
-										id={`${formId}-overlap-policy`}
-										className="w-full min-h-11 data-[size=default]:h-auto [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:whitespace-normal [&_[data-slot=select-value]]:[overflow-wrap:anywhere]"
-									>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="skip">
-											Skip
-										</SelectItem>
-										<SelectItem value="queue">
-											Queue
-										</SelectItem>
-										<SelectItem value="replace">
-											Replace
-										</SelectItem>
-									</SelectContent>
-								</Select>
-								<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-									Skip (default) drops the new run if a
-									previous run is still active. Queue and
-									replace are reserved for future use.
-								</p>
-							</div>
 						</FormSection>
 					)}
 				</fieldset>

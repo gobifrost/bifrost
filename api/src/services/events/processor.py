@@ -1050,44 +1050,7 @@ async def update_delivery_from_execution(
         if not delivery:
             return None
 
-        # Update the parent event status
-        await delivery_repo.update_event_status(delivery.event_id)
-
-        logger.info(
-            "Updated event delivery status",
-            extra={
-                "delivery_id": str(delivery.id),
-                "execution_id": execution_id,
-                "status": delivery_status.value,
-            },
-        )
-
-        if delivery_status == EventDeliveryStatus.FAILED:
-            event_obj = delivery.event or await EventRepository(db).get_by_id(delivery.event_id)
-            subscription = delivery.subscription
-            target_type = getattr(subscription, "target_type", "workflow") or "workflow"
-            target_id = (
-                getattr(subscription, "agent_id", None)
-                if target_type == "agent"
-                else delivery.workflow_id
-            )
-            from src.services.events.builtins import emit_event_delivery_retry_exhausted
-
-            await emit_event_delivery_retry_exhausted(
-                event_id=delivery.event_id,
-                event_type=event_obj.event_type if event_obj else None,
-                source_id=event_obj.event_source_id if event_obj else None,
-                organization_id=event_obj.organization_id if event_obj else None,
-                delivery_id=delivery.id,
-                target_type=target_type,
-                target_id=target_id,
-                attempt=delivery.attempt_count,
-                max_attempts=delivery.attempt_count,
-                error_type="DeliveryError",
-                error_message=error_message or "Delivery failed after all retry attempts.",
-            )
-
-        return delivery
+        return await finalize_event_delivery(db, delivery)
 
     if session is not None:
         # Use provided session (caller manages commit)
@@ -1100,15 +1063,59 @@ async def update_delivery_from_execution(
         async with session_factory() as db:
             delivery = await _do_update(db)
             await db.commit()
-            try:
-                await broadcast_delivery_update_after_commit(db, delivery)
-            except Exception as exc:
-                logger.warning(
-                    "Failed to broadcast committed event delivery for %s: %s",
-                    execution_id,
-                    exc,
-                )
+            await notify_event_delivery_after_commit(db, delivery)
             return delivery
+
+
+async def finalize_event_delivery(
+    db: AsyncSession,
+    delivery: EventDelivery,
+) -> EventDelivery:
+    """Finish database bookkeeping shared by every terminal delivery path."""
+    await EventDeliveryRepository(db).update_event_status(delivery.event_id)
+    logger.info(
+        "Updated event delivery status",
+        extra={"delivery_id": str(delivery.id), "status": delivery.status.value},
+    )
+    return delivery
+
+
+async def notify_event_delivery_after_commit(
+    db: AsyncSession,
+    delivery: EventDelivery | None,
+) -> None:
+    """Publish terminal delivery signals only after their state is committed."""
+    if delivery is None:
+        return
+    try:
+        await broadcast_delivery_update_after_commit(db, delivery)
+    except Exception as exc:
+        logger.warning("Failed to broadcast committed event delivery for %s: %s", delivery.id, exc)
+
+    if delivery.status != EventDeliveryStatus.FAILED:
+        return
+    event_obj = delivery.event or await EventRepository(db).get_by_id(delivery.event_id)
+    subscription = delivery.subscription
+    target_type = getattr(subscription, "target_type", "workflow") or "workflow"
+    target_id = getattr(subscription, "agent_id", None) if target_type == "agent" else delivery.workflow_id
+    from src.services.events.builtins import emit_event_delivery_retry_exhausted
+
+    # The retained external topic denotes a terminal failed attempt. Manual
+    # retries may make a later attempt terminal too; no automatic retry budget
+    # exists. The emitter guards against this built-in topic feeding itself.
+    await emit_event_delivery_retry_exhausted(
+        event_id=delivery.event_id,
+        event_type=event_obj.event_type if event_obj else None,
+        source_id=event_obj.event_source_id if event_obj else None,
+        organization_id=event_obj.organization_id if event_obj else None,
+        delivery_id=delivery.id,
+        target_type=target_type,
+        target_id=target_id,
+        attempt=delivery.attempt_count,
+        max_attempts=delivery.attempt_count,
+        error_type="DeliveryError",
+        error_message=delivery.error_message or "Delivery failed.",
+    )
 
 
 async def broadcast_delivery_update_after_commit(
