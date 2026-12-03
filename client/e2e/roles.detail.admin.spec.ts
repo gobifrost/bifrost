@@ -184,7 +184,7 @@ test.describe("Roles detail", () => {
 			);
 	});
 
-	test("card → users chip → drawer → assigned → unassign", async ({
+	test("members → users drawer → assigned → unassign", async ({
 		page,
 	}) => {
 		await page.goto("/roles");
@@ -199,7 +199,10 @@ test.describe("Roles detail", () => {
 		// re-validating the chip nav.
 		await page.goto(`/roles/${roleId}/users`);
 
-		// We're on the detail page.
+		await expect(page.getByRole("tab", { name: "Members" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
 		await expect(
 			page.getByRole("heading", { name: ROLE_NAME }),
 		).toBeVisible();
@@ -405,6 +408,16 @@ test.describe("Roles detail", () => {
 			"aria-selected",
 			"true",
 		);
+
+		await page
+			.getByRole("region", { name: "Includes" })
+			.getByRole("link", { name: INCLUDED_ROLE_NAME, exact: true })
+			.click();
+		await page.getByRole("tab", { name: "Members" }).click();
+		await page
+			.getByRole("region", { name: "Roles" })
+			.getByRole("link", { name: ROLE_NAME, exact: true })
+			.click();
 
 		await page
 			.getByRole("button", { name: `Remove ${INCLUDED_ROLE_NAME}` })

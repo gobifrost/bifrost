@@ -51,7 +51,10 @@ import { RoleDialog } from "@/components/roles/RoleDialog";
 import { NOT_ENFORCED_ROLE_NOTES } from "@/lib/builtin-roles";
 import { RolePeoplePanel } from "@/components/roles/RolePeoplePanel";
 import { RolePermissionsPanel } from "@/components/roles/RolePermissionsPanel";
-import { RoleInclusionsPanel } from "@/components/roles/RoleInclusionsPanel";
+import {
+	RoleInclusionsPanel,
+	RoleMemberRoles,
+} from "@/components/roles/RoleInclusionsPanel";
 import { getErrorMessage } from "@/lib/api-error";
 import { useAuthorization } from "@/services/authorization";
 import {
@@ -69,7 +72,7 @@ const CONSUMER_TABS: {
 	label: string;
 	Icon: React.ComponentType<{ className?: string }>;
 }[] = [
-	{ key: "users", label: "Users", Icon: Users },
+	{ key: "users", label: "Members", Icon: Users },
 	{ key: "forms", label: "Forms", Icon: FileText },
 	{ key: "agents", label: "Agents", Icon: Bot },
 	{ key: "apps", label: "Apps", Icon: LayoutGrid },
@@ -256,7 +259,8 @@ export function RoleDetail() {
 				>
 					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:grid-cols-3 xl:grid-cols-7">
 						{CONSUMER_TABS.map(({ key, label, Icon }) => {
-							const count = role.consumer_counts?.[key];
+							const count =
+								key === "users" ? undefined : role.consumer_counts?.[key];
 							return (
 								<TabsTrigger
 									key={key}
@@ -318,8 +322,20 @@ export function RoleDetail() {
 						value="users"
 						className="flex min-h-0 flex-1 flex-col"
 					>
-						<PageScrollArea className="lg:flex lg:flex-col lg:overflow-hidden">
-							<UsersTab roleId={role.id} />
+						<PageScrollArea className="flex flex-col gap-6">
+							<RoleMemberRoles roleId={role.id} />
+							<section
+								aria-labelledby="role-user-members-heading"
+								className="flex flex-col gap-3 lg:min-h-56 lg:flex-1"
+							>
+								<h2
+									id="role-user-members-heading"
+									className="text-base font-semibold"
+								>
+									Users
+								</h2>
+								<UsersTab roleId={role.id} />
+							</section>
 						</PageScrollArea>
 					</TabsContent>
 					<TabsContent

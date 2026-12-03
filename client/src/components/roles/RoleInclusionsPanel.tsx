@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, GitFork, Loader2, Trash2 } from "lucide-react";
+import { AlertCircle, Loader2, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -16,7 +16,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
-import { EmptyState } from "@/components/ui/empty-state";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -26,6 +25,7 @@ import {
 	useRoles,
 } from "@/hooks/useRoles";
 import { getErrorMessage } from "@/lib/api-error";
+import { cn } from "@/lib/utils";
 import type { components } from "@/lib/v1";
 import { useDialogReturnFocus } from "@/hooks/useDialogReturnFocus";
 
@@ -36,12 +36,14 @@ function RoleList({
 	description,
 	emptyMessage,
 	roles,
+	bounded,
 	remove,
 }: {
 	title: string;
 	description: string;
 	emptyMessage: string;
 	roles: RoleSummary[];
+	bounded?: boolean;
 	remove?: (role: RoleSummary) => void;
 }) {
 	return (
@@ -58,13 +60,14 @@ function RoleList({
 				<p className="text-sm text-muted-foreground">{description}</p>
 			</div>
 			{roles.length === 0 ? (
-				<EmptyState
-					icon={GitFork}
-					title={emptyMessage}
-					className="mt-3 py-6"
-				/>
+				<p className="mt-3 text-sm text-muted-foreground">{emptyMessage}</p>
 			) : (
-				<ul className="mt-3 divide-y rounded-sm border bg-card">
+				<ul
+					className={cn(
+						"mt-3 divide-y rounded-sm border bg-card",
+						bounded && "lg:max-h-36 lg:overflow-auto",
+					)}
+				>
 					{roles.map((role) => (
 						<li
 							key={role.id}
@@ -110,6 +113,67 @@ function RoleList({
 				</ul>
 			)}
 		</section>
+	);
+}
+
+function RoleRelationshipsStatus({
+	inclusions,
+}: {
+	inclusions: ReturnType<typeof useRoleInclusions>;
+}) {
+	if (inclusions.isError) {
+		return (
+			<Alert variant={inclusions.data ? "default" : "destructive"}>
+				<AlertCircle className="size-4" />
+				<AlertDescription>
+					<div className="flex flex-wrap items-center gap-2">
+						<span>
+							{inclusions.data
+								? "Could not refresh role relationships. Previously loaded relationships are still shown."
+								: getErrorMessage(
+										inclusions.error,
+										"Could not load role relationships.",
+									)}
+						</span>
+						<Button
+							type="button"
+							variant="outline"
+							disabled={inclusions.isFetching}
+							onClick={() => void inclusions.refetch()}
+						>
+							Retry
+						</Button>
+					</div>
+				</AlertDescription>
+			</Alert>
+		);
+	}
+
+	if (inclusions.data) return null;
+
+	return (
+		<div role="status" aria-label="Loading role relationships">
+			<Skeleton className="h-16 w-full" />
+		</div>
+	);
+}
+
+export function RoleMemberRoles({ roleId }: { roleId: string }) {
+	const inclusions = useRoleInclusions(roleId);
+
+	return (
+		<div className="space-y-3">
+			<RoleRelationshipsStatus inclusions={inclusions} />
+			{inclusions.data && (
+				<RoleList
+					title="Roles"
+					description="Roles that directly inherit access from this role."
+					emptyMessage="No roles directly inherit this role."
+					roles={inclusions.data.included_by}
+					bounded
+				/>
+			)}
+		</div>
 	);
 }
 
@@ -200,43 +264,7 @@ export function RoleInclusionsPanel({
 		}
 	};
 
-	if (inclusions.isError && !data) {
-		return (
-			<div className="space-y-3">
-				<Alert variant="destructive">
-					<AlertCircle className="size-4" />
-					<AlertDescription>
-						{getErrorMessage(
-							inclusions.error,
-							"Role inclusions could not be loaded.",
-						)}
-					</AlertDescription>
-				</Alert>
-				<Button
-					type="button"
-					variant="outline"
-					className="min-h-11"
-					disabled={inclusions.isFetching}
-					onClick={() => void inclusions.refetch()}
-				>
-					Retry Inclusions
-				</Button>
-			</div>
-		);
-	}
-
-	if (!data) {
-		return (
-			<div
-				role="status"
-				aria-label="Loading role inclusions"
-				className="space-y-3"
-			>
-				<Skeleton className="h-24 w-full" />
-				<Skeleton className="h-36 w-full" />
-			</div>
-		);
-	}
+	if (!data) return <RoleRelationshipsStatus inclusions={inclusions} />;
 
 	return (
 		<div className="space-y-6">
@@ -249,28 +277,7 @@ export function RoleInclusionsPanel({
 				</p>
 			</div>
 
-			{inclusions.isError && (
-				<Alert>
-					<AlertCircle className="size-4" />
-					<AlertDescription>
-						<div className="flex flex-wrap items-center gap-2">
-							<span>
-								Could not refresh role inclusions. Previously loaded
-								relationships are still shown.
-							</span>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={inclusions.isFetching}
-								onClick={() => void inclusions.refetch()}
-							>
-								Retry
-							</Button>
-						</div>
-					</AlertDescription>
-				</Alert>
-			)}
+			<RoleRelationshipsStatus inclusions={inclusions} />
 
 			{canManage ? (
 				<div className="space-y-3 rounded-sm border bg-card p-4">
@@ -365,12 +372,6 @@ export function RoleInclusionsPanel({
 							}
 						: undefined
 				}
-			/>
-			<RoleList
-				title="Included By"
-				description="Roles that directly include this role."
-				emptyMessage="No other roles include this role."
-				roles={data.included_by}
 			/>
 			<RoleList
 				title="Effective Roles"

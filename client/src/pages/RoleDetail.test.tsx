@@ -18,6 +18,15 @@ vi.mock("@/hooks/useRoles", () => ({
 		isFetching: false,
 		refetch: vi.fn(),
 	}),
+	useRoleUsersPage: () => ({
+		data: {
+			users: [{ id: "user-1", name: "Avery Chen", email: "avery@example.com" }],
+			total: 1,
+		},
+		isLoading: false,
+	}),
+	useAssignUsersToRole: () => ({ mutateAsync: vi.fn() }),
+	useBulkUnassignUsers: () => ({ mutateAsync: vi.fn() }),
 	useDeleteRole: () => ({
 		mutate: vi.fn(),
 		reset: vi.fn(),
@@ -47,7 +56,16 @@ vi.mock("@/components/roles/RolePeoplePanel", () => ({
 	RolePeoplePanel: () => <p>People panel</p>,
 }));
 
+vi.mock("@/hooks/useUsers", () => ({
+	useUsersFiltered: () => ({ data: [] }),
+}));
+
+vi.mock("@/hooks/useOrganizations", () => ({
+	useOrganizations: () => ({ data: [] }),
+}));
+
 vi.mock("@/components/roles/RoleInclusionsPanel", () => ({
+	RoleMemberRoles: () => <h2>Roles</h2>,
 	RoleInclusionsPanel: ({ canManage }: { canManage: boolean }) => (
 		<p>Inclusions panel{canManage ? " (admin)" : ""}</p>
 	),
@@ -124,7 +142,7 @@ describe("RoleDetail", () => {
 	it("adds a Permissions tab beside a custom role's consumers", () => {
 		renderAt("/roles/role-1/permissions");
 
-		expect(screen.getByRole("tab", { name: /Users/ })).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Members" })).toBeInTheDocument();
 		expect(
 			screen.getByRole("tab", { name: "Permissions" }),
 		).toHaveAttribute("aria-selected", "true");
@@ -132,6 +150,21 @@ describe("RoleDetail", () => {
 		expect(
 			screen.getByRole("button", { name: "Edit" }),
 		).toBeInTheDocument();
+	});
+
+	it("shows role members above users on existing user assignment links", () => {
+		renderAt("/roles/role-1/users");
+
+		expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		const sections = screen.getAllByRole("heading", { level: 2 });
+		expect(sections.map((section) => section.textContent)).toEqual([
+			"Roles",
+			"Users",
+		]);
+		expect(screen.getByText("Avery Chen")).toBeInTheDocument();
 	});
 
 	it("adds an Inclusions tab with platform-admin-only management", () => {

@@ -74,7 +74,7 @@ vi.mock("@/hooks/useRoles", () => ({
 	useExcludeRole: () => ({ mutateAsync: state.exclude, isPending: false }),
 }));
 
-import { RoleInclusionsPanel } from "./RoleInclusionsPanel";
+import { RoleInclusionsPanel, RoleMemberRoles } from "./RoleInclusionsPanel";
 
 beforeEach(() => {
 	state.include.mockReset().mockResolvedValue(undefined);
@@ -83,7 +83,7 @@ beforeEach(() => {
 });
 
 describe("RoleInclusionsPanel", () => {
-	it("shows direct, reverse, and transitive role relationships", () => {
+	it("shows roles this role inherits directly or through another role", () => {
 		renderWithProviders(
 			<RoleInclusionsPanel
 				roleId="role-1"
@@ -96,13 +96,10 @@ describe("RoleInclusionsPanel", () => {
 			screen.getByRole("heading", { name: "Includes" }),
 		).toBeInTheDocument();
 		expect(
-			screen.getByRole("heading", { name: "Included By" }),
-		).toBeInTheDocument();
-		expect(
 			screen.getByRole("heading", { name: "Effective Roles" }),
 		).toBeInTheDocument();
 		expect(screen.getAllByText("Support Access")).toHaveLength(2);
-		expect(screen.getByText("Operations")).toBeInTheDocument();
+		expect(screen.queryByText("Operations")).not.toBeInTheDocument();
 		expect(screen.getByText("Read Knowledge")).toBeInTheDocument();
 	});
 
@@ -197,5 +194,17 @@ describe("RoleInclusionsPanel", () => {
 		expect(
 			screen.queryByRole("button", { name: "Remove Support Access" }),
 		).not.toBeInTheDocument();
+	});
+});
+
+describe("RoleMemberRoles", () => {
+	it("lists roles that directly inherit access from the current role", () => {
+		renderWithProviders(<RoleMemberRoles roleId="role-1" />);
+
+		expect(screen.getByRole("link", { name: "Operations" })).toHaveAttribute(
+			"href",
+			"/roles/role-3/inclusions",
+		);
+		expect(screen.queryByText("Support Access")).not.toBeInTheDocument();
 	});
 });
