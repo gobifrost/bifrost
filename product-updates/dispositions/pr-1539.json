@@ -1,0 +1,10 @@
+{
+  "key": "pr:1539",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine corrections to event retry, terminal notifications, and scheduler diagnostics.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1539"]
+  }
+}
