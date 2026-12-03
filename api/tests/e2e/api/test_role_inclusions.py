@@ -33,42 +33,46 @@ def test_inclusions_are_idempotent_and_prevent_cycles(e2e_client, platform_admin
             assert response.status_code == 201, response.text
             roles.append(response.json()["id"])
         lead, triage, viewer = roles
-        assert e2e_client.put(
-            f"/api/roles/{lead}/inclusions/{triage}", headers=org1_user.headers
-        ).status_code == 403
+        refused = e2e_client.put(f"/api/roles/{lead}/inclusions/{triage}", headers=org1_user.headers)
+        assert refused.status_code == 403
         for parent, child in ((lead, triage), (triage, viewer), (lead, triage)):
             response = e2e_client.put(f"/api/roles/{parent}/inclusions/{child}", headers=admin)
             assert response.status_code == 204, response.text
-        assert e2e_client.put(f"/api/roles/{viewer}/inclusions/{lead}", headers=admin).status_code == 409
-        assert e2e_client.put(
-            f"/api/roles/{lead}/inclusions/{PLATFORM_ADMIN_ROLE_ID}", headers=admin
-        ).status_code == 409
-        assert e2e_client.delete(f"/api/roles/{triage}", headers=admin).status_code == 409
+        cycle = e2e_client.put(f"/api/roles/{viewer}/inclusions/{lead}", headers=admin)
+        assert cycle.status_code == 409
+        builtin = e2e_client.put(f"/api/roles/{lead}/inclusions/{PLATFORM_ADMIN_ROLE_ID}", headers=admin)
+        assert builtin.status_code == 409
+        delete_included = e2e_client.delete(f"/api/roles/{triage}", headers=admin)
+        assert delete_included.status_code == 409
 
         response = e2e_client.get(f"/api/roles/{lead}/inclusions", headers=admin)
         assert response.status_code == 200, response.text
         assert [role["id"] for role in response.json()["includes"]] == [triage]
         assert {role["id"] for role in response.json()["effective_roles"]} == {triage, viewer}
         redundant_edge = f"/api/roles/{lead}/inclusions/{viewer}"
-        assert e2e_client.put(redundant_edge, headers=admin).status_code == 204
+        added = e2e_client.put(redundant_edge, headers=admin)
+        assert added.status_code == 204
         response = e2e_client.get("/api/roles", headers=admin)
         assert response.status_code == 200, response.text
         counts = {role["id"]: role["included_role_count"] for role in response.json()}
         assert {role_id: counts[role_id] for role_id in roles} == {lead: 2, triage: 1, viewer: 0}
-        assert e2e_client.delete(redundant_edge, headers=admin).status_code == 204
+        removed = e2e_client.delete(redundant_edge, headers=admin)
+        assert removed.status_code == 204
         response = e2e_client.get(f"/api/roles/{viewer}/inclusions", headers=admin)
         assert response.status_code == 200, response.text
         assert [role["id"] for role in response.json()["included_by"]] == [triage]
         viewer_name = e2e_client.get(f"/api/roles/{viewer}", headers=admin).json()["name"]
-        assert e2e_client.post(
+        assigned = e2e_client.post(
             f"/api/roles/{lead}/users", headers=admin, json={"user_ids": [str(org1_user.user_id)]}
-        ).status_code == 204
+        )
+        assert assigned.status_code == 204
         profile = e2e_client.get("/auth/me", headers=org1_user.headers)
         assert profile.status_code == 200, profile.text
         assert viewer_name in profile.json()["roles"]
 
         for _ in range(2):
-            assert e2e_client.delete(f"/api/roles/{lead}/inclusions/{triage}", headers=admin).status_code == 204
+            removed = e2e_client.delete(f"/api/roles/{lead}/inclusions/{triage}", headers=admin)
+            assert removed.status_code == 204
         response = e2e_client.get(f"/api/roles/{lead}/inclusions", headers=admin)
         assert response.json()["effective_roles"] == []
         profile = e2e_client.get("/auth/me", headers=org1_user.headers)
