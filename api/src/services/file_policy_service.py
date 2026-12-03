@@ -40,7 +40,8 @@ class FilePolicyEvalCache:
     """Request-scoped memo for evaluating many paths in one location.
 
     Used by the ``files.move`` enqueue, which runs up to three policy checks
-    per item. It memoizes the enforced policy principal per caller, the policy
+    per item, and by directory listings, which check every listed path. It
+    memoizes the enforced policy principal per caller, the policy
     rows each cascade arm loads, each policy row's validated and ref-resolved
     policies, claim pre-resolution per (principal, policy row), and metadata
     rows per path. Decisions are identical to uncached evaluation: the
@@ -178,6 +179,42 @@ class FilePolicyService:
             FileMetadata.solution_id.is_(None),
         )
         return (await self.db.execute(stmt)).scalar_one_or_none()
+
+    async def prefetch_metadata(
+        self,
+        cache: "FilePolicyEvalCache",
+        *,
+        organization_id: UUID | None,
+        solution_id: UUID | None,
+        location: str,
+        paths: list[str],
+    ) -> None:
+        """Load the metadata ``evaluate`` reads for ``paths`` in one query.
+
+        Selects the same rows as ``_get_solution_metadata`` / ``get_metadata``
+        and records absent paths as ``None``, so cached evaluation of each
+        path issues no metadata query of its own.
+        """
+        if not paths:
+            return
+        if solution_id is not None:
+            tier = FileMetadata.solution_id == solution_id
+        else:
+            tier = (FileMetadata.organization_id == organization_id) & (
+                FileMetadata.solution_id.is_(None)
+            )
+        rows = (
+            await self.db.execute(
+                select(FileMetadata).where(
+                    tier,
+                    FileMetadata.location == location,
+                    FileMetadata.path.in_(paths),
+                )
+            )
+        ).scalars()
+        found = {row.path: row for row in rows}
+        for path in paths:
+            cache.metadata[(solution_id, organization_id, location, path)] = found.get(path)
 
     def _scoped_row_filter(
         self,

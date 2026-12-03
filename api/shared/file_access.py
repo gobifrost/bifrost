@@ -163,6 +163,35 @@ async def install_org_id(caller_or_ctx: Any, solution_id: UUID | None) -> UUID |
     return row.organization_id
 
 
+_NO_POLICY_ORGANIZATION: Any = object()
+
+
+async def _policy_organization_id(
+    caller_or_ctx: Any,
+    *,
+    scope: str | None,
+    solution_id: UUID | None,
+    organization_id: UUID | None | object,
+) -> UUID | None | object:
+    """The organization whose policies govern a non-workspace file.
+
+    Returns ``_NO_POLICY_ORGANIZATION`` when no scope names one; such files
+    are denied.
+    """
+    if organization_id is not _USE_CONTEXT_SOLUTION_ID:
+        return organization_id
+    if scope is None:
+        return _NO_POLICY_ORGANIZATION
+    if solution_id is not None:
+        return await install_org_id(caller_or_ctx, solution_id)
+    if scope == "global":
+        return None
+    try:
+        return UUID(scope)
+    except ValueError:
+        return _NO_POLICY_ORGANIZATION
+
+
 async def authorize_file_policy(
     caller_or_ctx: Any,
     *,
@@ -192,24 +221,16 @@ async def authorize_file_policy(
         require_permission(await load_caller(db, user), permission, None)
         return True
 
-    policy_organization_id: UUID | None = None
+    policy_organization_id = await _policy_organization_id(
+        caller_or_ctx,
+        scope=scope,
+        solution_id=solution_id,
+        organization_id=organization_id,
+    )
+    if policy_organization_id is _NO_POLICY_ORGANIZATION:
+        return False
+    policy_organization_id = cast(UUID | None, policy_organization_id)
     resolved_solution_id = solution_id
-    if organization_id is not _USE_CONTEXT_SOLUTION_ID:
-        policy_organization_id = cast(UUID | None, organization_id)
-    else:
-        if scope is None:
-            return False
-        if resolved_solution_id is not None:
-            policy_organization_id = await install_org_id(
-                caller_or_ctx, resolved_solution_id
-            )
-        elif scope == "global":
-            policy_organization_id = None
-        else:
-            try:
-                policy_organization_id = UUID(scope)
-            except ValueError:
-                return False
 
     policy_action = {
         "exists": "read",
@@ -371,16 +392,46 @@ async def filter_listed_paths(
     solution_id: UUID | None | object = _USE_CONTEXT_SOLUTION_ID,
     organization_id: UUID | None | object = _USE_CONTEXT_SOLUTION_ID,
 ) -> list[str]:
+    """The listed paths the caller may ``action``, in their original order.
+
+    One request-scoped policy cache serves every path, and the creator
+    metadata of all paths loads in one query, so listing a directory costs
+    the same number of queries whatever its size.
+    """
+    from src.services.file_policy_service import (
+        FilePolicyEvalCache,
+        FilePolicyService,
+    )
+
     resolved_solution_id = (
         ctx_solution_id(caller_or_ctx, location)
         if solution_id is _USE_CONTEXT_SOLUTION_ID
         else cast(UUID | None, solution_id)
     )
-    allowed_paths = []
-    for listed_path in paths:
-        policy_path = relative_list_path(
-            listed_path, location=location, scope=scope
+    policy_paths = [
+        (listed_path, relative_list_path(listed_path, location=location, scope=scope))
+        for listed_path in paths
+    ]
+    policy_cache = None
+    if location != "workspace":
+        organization_id = await _policy_organization_id(
+            caller_or_ctx,
+            scope=scope,
+            solution_id=resolved_solution_id,
+            organization_id=organization_id,
         )
+        if organization_id is _NO_POLICY_ORGANIZATION:
+            return []
+        policy_cache = FilePolicyEvalCache()
+        await FilePolicyService(caller_or_ctx.db).prefetch_metadata(
+            policy_cache,
+            organization_id=cast(UUID | None, organization_id),
+            solution_id=resolved_solution_id,
+            location=location,
+            paths=[policy_path for _, policy_path in policy_paths],
+        )
+    allowed_paths = []
+    for listed_path, policy_path in policy_paths:
         if await authorize_file_policy(
             caller_or_ctx,
             action=action,
@@ -389,6 +440,7 @@ async def filter_listed_paths(
             path=policy_path,
             solution_id=resolved_solution_id,
             organization_id=organization_id,
+            policy_cache=policy_cache,
         ):
             allowed_paths.append(listed_path)
     return allowed_paths
