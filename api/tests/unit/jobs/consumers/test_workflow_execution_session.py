@@ -370,7 +370,7 @@ class TestSuccessfulExecutionCompletionOrder:
                     new=update_delivery,
                 ),
                 patch(
-                    "src.services.events.processor.broadcast_delivery_update_after_commit",
+                    "src.services.events.processor.notify_event_delivery_after_commit",
                     new=broadcast_delivery,
                 ),
             ):
@@ -839,7 +839,7 @@ class TestFailedExecutionCompletionOrder:
                     new=update_delivery,
                 ),
                 patch(
-                    "src.services.events.processor.broadcast_delivery_update_after_commit",
+                    "src.services.events.processor.notify_event_delivery_after_commit",
                     new=broadcast_delivery,
                 ),
                 patch(

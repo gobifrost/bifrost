@@ -277,8 +277,13 @@ class ControlPlane:
         )
         await finish_scheduler_run(
             run_id,
-            status="enqueued" if outcome.platform_job_id else "succeeded",
+            status=(
+                "failed" if outcome.failed
+                else "enqueued" if outcome.platform_job_id
+                else "succeeded"
+            ),
             summary=outcome.summary,
+            error_message=outcome.summary if outcome.failed else None,
             platform_job_id=outcome.platform_job_id,
         )
         # Only this task's next run moved.

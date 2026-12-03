@@ -2216,6 +2216,9 @@ async def retry_delivery(
             joinedload(EventDelivery.workflow),
         )
         .where(EventDelivery.id == delivery_id)
+        # Claim before checking eligibility so two retries cannot both stage
+        # independent runs for the same failed delivery.
+        .with_for_update(of=EventDelivery)
     )
     delivery = result.unique().scalar_one_or_none()
 

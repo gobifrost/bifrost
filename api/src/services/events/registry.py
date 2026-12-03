@@ -485,7 +485,7 @@ CURATED_TOPICS = [
     },
     {
         "topic": "event.delivery_retry_exhausted",
-        "description": "Fired when an event delivery cannot be completed after retries.",
+        "description": "Fired after an event delivery attempt reaches a terminal failure. Manual retries can produce a later terminal failure event.",
         "category": "Events",
         "emitted_by": "Event processor",
         "example_body": _body(

@@ -1,5 +1,6 @@
 """An old delivery must receive a fresh timeout window when retried."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
@@ -71,6 +72,74 @@ async def test_retry_timeout_uses_attempt_age(
     await db_session.flush()
     assert delivery.id in {row.id for row in await repo.get_stuck_deliveries(15)}
 
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_concurrent_retry_callers_claim_one_delivery(
+    event_source,
+    subscription,
+    test_workflow,
+    db_session,
+    async_session_factory,
+    monkeypatch,
+    platform_admin,
+):
+    """The row lock lets exactly one caller reset and queue a failed delivery."""
+    event = Event(
+        id=uuid4(),
+        event_source_id=UUID(event_source["id"]),
+        event_type="retry.concurrent",
+        received_at=datetime.now(timezone.utc),
+        data={},
+    )
+    delivery = EventDelivery(
+        id=uuid4(),
+        event_id=event.id,
+        event_subscription_id=UUID(subscription["id"]),
+        workflow_id=UUID(test_workflow["id"]),
+        status=EventDeliveryStatus.FAILED,
+        completed_at=datetime.now(timezone.utc),
+    )
+    db_session.add_all([event, delivery])
+    await db_session.commit()
+
+    first_claimed = asyncio.Event()
+    release_first = asyncio.Event()
+    second_started = asyncio.Event()
+    queue_calls = 0
+
+    async def hold_first_queue(_processor, _event_id, *, delivery_ids):
+        nonlocal queue_calls
+        queue_calls += 1
+        assert delivery_ids == {delivery.id}
+        first_claimed.set()
+        await release_first.wait()
+        return QueuedDeliveries()
+
+    monkeypatch.setattr(EventProcessor, "queue_event_deliveries", hold_first_queue)
+    principal = UserPrincipal(
+        user_id=platform_admin.user_id,
+        email=platform_admin.email,
+        organization_id=platform_admin.organization_id,
+    )
+
+    async def retry_once(*, started: asyncio.Event | None = None):
+        async with async_session_factory() as session:
+            if started is not None:
+                started.set()
+            return await retry_delivery(delivery.id, None, principal, session)
+
+    first = asyncio.create_task(retry_once())
+    await first_claimed.wait()
+    second = asyncio.create_task(retry_once(started=second_started))
+    await second_started.wait()
+    release_first.set()
+
+    first_result, second_result = await asyncio.gather(first, second, return_exceptions=True)
+    assert sum(getattr(item, "status", None) == "pending" for item in (first_result, second_result)) == 1
+    failed = next(item for item in (first_result, second_result) if isinstance(item, Exception))
+    assert getattr(failed, "status_code", None) == 400
+    assert queue_calls == 1
 
 @pytest.mark.e2e
 @pytest.mark.asyncio

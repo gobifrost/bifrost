@@ -285,7 +285,7 @@ async def test_schedule_skipped_when_previous_run_active_skip_policy(db_session,
     ):
         results = await process_schedule_sources()
 
-    assert results.get("skipped_overlap", 0) >= 1, "Expected skipped_overlap counter >= 1"
+    assert results.details.get("skipped_overlap", 0) >= 1, "Expected skipped_overlap counter >= 1"
     assert any("schedule_skipped_overlap" in r.message for r in caplog.records), (
         "Expected a schedule_skipped_overlap log entry"
     )
@@ -296,8 +296,8 @@ async def test_schedule_skipped_when_previous_run_active_skip_policy(db_session,
 
 
 @pytest.mark.asyncio
-async def test_schedule_skipped_when_previous_run_active_queue_policy_v1_fallback(db_session, caplog):
-    """overlap_policy=QUEUE → behaves as SKIP in v1, emits a WARNING about fallback."""
+async def test_schedule_skipped_when_existing_queue_policy_is_loaded(db_session, caplog):
+    """Existing Queue manifests remain readable and use the established Skip behavior."""
     source, ss, sub = _make_source_and_subscription(overlap_policy=ScheduleOverlapPolicy.QUEUE)
     db_session.add(source)
     db_session.add(ss)
@@ -338,7 +338,7 @@ async def test_schedule_skipped_when_previous_run_active_queue_policy_v1_fallbac
     # No new event for this specific source
     after = await _count_events_for_source(db_session, source.id)
     assert after == 1, "QUEUE policy should behave as SKIP in v1 — no new event"
-    assert results.get("skipped_overlap", 0) >= 1
+    assert results.details.get("skipped_overlap", 0) >= 1
     assert any(
         "schedule_overlap_policy_not_implemented" in r.message for r in caplog.records
     ), "Expected a v1-fallback WARNING for non-SKIP policy"
@@ -446,7 +446,7 @@ async def test_schedule_skipped_when_active_agent_run_target(db_session, caplog)
     ):
         results = await process_schedule_sources()
 
-    assert results.get("skipped_overlap", 0) >= 1, "Expected skipped_overlap counter >= 1"
+    assert results.details.get("skipped_overlap", 0) >= 1, "Expected skipped_overlap counter >= 1"
     assert any("schedule_skipped_overlap" in r.message for r in caplog.records), (
         "Expected a schedule_skipped_overlap log entry"
     )
@@ -555,8 +555,9 @@ async def test_schedule_commits_runs_with_their_deliveries_then_hands_them_off(d
         results = await process_schedule_sources()
 
     mock_processor.queue_event_deliveries.assert_awaited_once()
-    assert results["errors"] == []
-    assert results["deliveries_queued"] == 1
+    assert results.failed is False
+    assert results.details["errors"] == []
+    assert results.details["deliveries_queued"] == 1
     # Queued before the source's commit; handed off only after it.
     assert commits_at["hand_off"] == commits_at["queue"] + 1
 
@@ -613,7 +614,7 @@ def _frozen_at(moment: datetime) -> type[datetime]:
     return Frozen
 
 
-async def _scan(db_session, moment: datetime) -> dict:
+async def _scan(db_session, moment: datetime):
     from src.jobs.schedulers.cron_scheduler import process_schedule_sources
 
     mock_sub_repo = AsyncMock()
@@ -674,8 +675,8 @@ async def test_overlapping_leaders_fire_one_occurrence_once(db_session, processo
     assert events[0].occurrence_key == (
         f"schedule:{source.id}:2026-03-02T10:00:00+00:00"
     )
-    assert first.get("duplicates_skipped", 0) == 0
-    assert second["duplicates_skipped"] >= 1
+    assert first.details.get("duplicates_skipped", 0) == 0
+    assert second.details["duplicates_skipped"] >= 1
 
 
 @pytest.mark.asyncio
@@ -764,4 +765,4 @@ async def test_occurrence_fired_by_an_older_leader_is_not_repeated(
 
     events = await _events_for_source(db_session, source.id)
     assert [event.id for event in events] == [legacy.id]
-    assert result["duplicates_skipped"] >= 1
+    assert result.details["duplicates_skipped"] >= 1

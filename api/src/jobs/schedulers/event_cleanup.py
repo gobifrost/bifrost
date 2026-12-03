@@ -15,6 +15,11 @@ from src.core.database import get_db_context
 from src.models.enums import EventDeliveryStatus, EventStatus
 from src.models.orm.events import Event, EventDelivery
 from src.repositories.events import EventDeliveryRepository
+from src.services.events.processor import (
+    finalize_event_delivery,
+    notify_event_delivery_after_commit,
+    update_delivery_from_execution,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +51,6 @@ async def cleanup_stuck_events() -> dict[str, Any]:
     }
 
     try:
-        # Collect data for WebSocket broadcasts (published after session closes)
-        broadcast_data: list[dict] = []
-
         async with get_db_context() as db:
             delivery_repo = EventDeliveryRepository(db)
             cutoff = datetime.now(timezone.utc) - timedelta(minutes=STUCK_DELIVERY_TIMEOUT_MINUTES)
@@ -67,11 +69,6 @@ async def cleanup_stuck_events() -> dict[str, Any]:
             if stuck_deliveries:
                 for delivery in stuck_deliveries:
                     if delivery.execution is not None:
-                        # Reuse the execution callback so a recovered terminal
-                        # failure emits the same built-in event and WebSocket
-                        # update as a normal completion.
-                        from src.services.events.processor import update_delivery_from_execution
-
                         updated = await update_delivery_from_execution(
                             str(delivery.execution.id),
                             delivery.execution.status.value,
@@ -80,10 +77,6 @@ async def cleanup_stuck_events() -> dict[str, Any]:
                         )
                         if updated is not None:
                             results["deliveries_reconciled"] += 1
-                            # update_delivery_from_execution deliberately
-                            # defers its WebSocket publication when sharing our
-                            # transaction. Include this update in the batch
-                            # that is emitted only after cleanup commits.
                             broadcast_deliveries.append(updated)
                     elif delivery.agent_run is not None:
                         delivery_status = (
@@ -98,6 +91,7 @@ async def cleanup_stuck_events() -> dict[str, Any]:
                             delivery.agent_run.error,
                         )
                         if updated is not None:
+                            await finalize_event_delivery(db, updated)
                             results["deliveries_reconciled"] += 1
                             event_ids.add(updated.event_id)
                             broadcast_deliveries.append(updated)
@@ -108,6 +102,7 @@ async def cleanup_stuck_events() -> dict[str, Any]:
                             else delivery.status
                         )
                         delivery.status = EventDeliveryStatus.FAILED
+                        delivery.attempt_count += 1
                         delivery.error_message = (
                             f"Execution timeout: delivery stuck in {original_status} status "
                             f"for >{STUCK_DELIVERY_TIMEOUT_MINUTES} minutes"
@@ -138,62 +133,9 @@ async def cleanup_stuck_events() -> dict[str, Any]:
                     await delivery_repo.update_event_status(event.id)
                     results["stale_events_fixed"] += 1
 
-            # Collect broadcast data while we still have the session
-            for delivery in broadcast_deliveries:
-                if delivery.event and delivery.event.event_source_id:
-                    try:
-                        deliveries = await delivery_repo.get_by_event(delivery.event_id)
-                        success_count = sum(
-                            1 for d in deliveries if d.status == EventDeliveryStatus.SUCCESS
-                        )
-                        failed_count = sum(
-                            1 for d in deliveries if d.status == EventDeliveryStatus.FAILED
-                        )
-                        broadcast_data.append({
-                            "channel": f"event-source:{delivery.event.event_source_id}",
-                            "event_id": str(delivery.event_id),
-                            "event_source_id": str(delivery.event.event_source_id),
-                            "event_type": delivery.event.event_type,
-                            "status": getattr(delivery.event.status, "value", delivery.event.status),
-                            "received_at": (
-                                delivery.event.received_at.isoformat()
-                                if delivery.event.received_at
-                                else None
-                            ),
-                            "source_ip": delivery.event.source_ip,
-                            "success_count": success_count,
-                            "failed_count": failed_count,
-                            "delivery_count": len(deliveries),
-                        })
-                    except Exception as e:
-                        logger.warning(f"Failed to collect broadcast data: {e}")
-
             await db.commit()
-
-        # Broadcast WebSocket updates AFTER session is closed (no DB connection held)
-        from src.core.pubsub import manager
-
-        for data in broadcast_data:
-            try:
-                await manager.broadcast(
-                    channel=data["channel"],
-                    message={
-                        "type": "event_updated",
-                        "event": {
-                            "id": data["event_id"],
-                            "event_source_id": data["event_source_id"],
-                            "event_type": data["event_type"],
-                            "status": data["status"],
-                            "received_at": data["received_at"],
-                            "source_ip": data["source_ip"],
-                            "success_count": data["success_count"],
-                            "failed_count": data["failed_count"],
-                            "delivery_count": data["delivery_count"],
-                        },
-                    },
-                )
-            except Exception as e:
-                logger.warning(f"Failed to broadcast event update: {e}")
+            for delivery in broadcast_deliveries:
+                await notify_event_delivery_after_commit(db, delivery)
 
         # Calculate duration
         end_time = datetime.now(timezone.utc)

@@ -469,11 +469,11 @@ class WorkflowExecutionConsumer:
         if event_delivery is not None:
             try:
                 from src.services.events.processor import (
-                    broadcast_delivery_update_after_commit,
+                    notify_event_delivery_after_commit,
                 )
 
                 async with session_factory() as broadcast_session:
-                    await broadcast_delivery_update_after_commit(
+                    await notify_event_delivery_after_commit(
                         broadcast_session, event_delivery
                     )
             except Exception as exc:
@@ -691,11 +691,11 @@ class WorkflowExecutionConsumer:
         if event_delivery is not None:
             try:
                 from src.services.events.processor import (
-                    broadcast_delivery_update_after_commit,
+                    notify_event_delivery_after_commit,
                 )
 
                 async with session_factory() as broadcast_session:
-                    await broadcast_delivery_update_after_commit(
+                    await notify_event_delivery_after_commit(
                         broadcast_session, event_delivery
                     )
             except Exception as exc:
