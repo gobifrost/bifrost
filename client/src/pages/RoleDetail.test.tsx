@@ -62,14 +62,15 @@ vi.mock("@/hooks/useUsers", () => ({
 
 vi.mock("@/hooks/useOrganizations", () => ({
 	useOrganizations: () => ({ data: [] }),
+	useOrgLookup: () => () => ({ id: null, name: "Platform" }),
 }));
 
-vi.mock("@/components/roles/RoleRelationships", () => ({
-	RoleRelationships: ({ canManage }: { canManage: boolean }) => (
+vi.mock("@/components/roles/RoleMembership", () => ({
+	RoleMembership: ({ canManage }: { canManage: boolean }) => (
 		<>
-			<h2>Roles</h2>
+			<h2>Members</h2>
 			<h2>Member Of</h2>
-			{canManage && <button type="button">Add Role</button>}
+			{canManage && <button type="button">Add Member Of</button>}
 		</>
 	),
 }));
@@ -155,7 +156,7 @@ describe("RoleDetail", () => {
 		).toBeInTheDocument();
 	});
 
-	it("shows role members above users on existing user assignment links", () => {
+	it("shows members and member of on existing user assignment links", () => {
 		renderAt("/roles/role-1/users");
 
 		expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
@@ -164,11 +165,9 @@ describe("RoleDetail", () => {
 		);
 		const sections = screen.getAllByRole("heading", { level: 2 });
 		expect(sections.map((section) => section.textContent)).toEqual([
-			"Roles",
+			"Members",
 			"Member Of",
-			"Users",
 		]);
-		expect(screen.getByText("Avery Chen")).toBeInTheDocument();
 	});
 
 	it("opens Members from older inclusion links", () => {
@@ -178,7 +177,7 @@ describe("RoleDetail", () => {
 			"aria-selected",
 			"true",
 		);
-		expect(screen.getByRole("button", { name: "Add Role" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add Member Of" })).toBeInTheDocument();
 		expect(screen.queryByRole("tab", { name: "Inclusions" })).not.toBeInTheDocument();
 	});
 

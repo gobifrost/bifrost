@@ -1,0 +1,918 @@
+import { useEffect, useRef, useState } from "react";
+import { ChevronRight, Plus, ShieldCheck, Trash2, User } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+import { toast } from "sonner";
+
+import {
+	AlertDialog,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+	Command,
+	CommandEmpty,
+	CommandInput,
+	CommandItem,
+	CommandList,
+} from "@/components/ui/command";
+import {
+	DataTable,
+	DataTableBody,
+	DataTableCell,
+	DataTableFooter,
+	DataTableHead,
+	DataTableHeader,
+	DataTableRow,
+} from "@/components/ui/data-table";
+import {
+	Dialog,
+	DialogClose,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SearchBox } from "@/components/search/SearchBox";
+import { ListPagination } from "@/components/pagination/ListPagination";
+import { OrgBadge, type OrgInfo } from "@/components/roles/ConsumerTab";
+import {
+	useAssignUsersToRole,
+	useBulkUnassignUsers,
+	useExcludeRole,
+	useIncludeRole,
+	useRoleInclusions,
+	useRoleUsersPage,
+	useRoles,
+} from "@/hooks/useRoles";
+import { useOrgLookup } from "@/hooks/useOrganizations";
+import { useUsersFiltered } from "@/hooks/useUsers";
+import { getErrorMessage } from "@/lib/api-error";
+import type { components } from "@/lib/v1";
+
+type RoleSummary = components["schemas"]["RoleSummary"];
+type Direction = "members" | "memberOf";
+
+interface MemberRow {
+	kind: "role" | "user";
+	id: string;
+	name: string;
+	detail?: string | null;
+	org: OrgInfo | null;
+}
+
+const NESTED_USER_LIMIT = 25;
+const PAGE_SIZE = 25;
+
+function roleRow(role: RoleSummary): MemberRow {
+	return {
+		kind: "role",
+		id: role.id,
+		name: role.name,
+		detail: role.description,
+		org: null,
+	};
+}
+
+function userRow(user: {
+	id: string;
+	name?: string | null;
+	email: string;
+	organization_id?: string | null;
+	organization_name?: string | null;
+	organization_is_provider?: boolean;
+}): MemberRow {
+	return {
+		kind: "user",
+		id: user.id,
+		name: user.name || user.email,
+		detail: user.email,
+		org: {
+			id: user.organization_id ?? null,
+			name: user.organization_name ?? "Platform",
+			isProvider: user.organization_is_provider,
+		},
+	};
+}
+
+function matches(row: MemberRow, query: string) {
+	const q = query.trim().toLowerCase();
+	return (
+		!q ||
+		row.name.toLowerCase().includes(q) ||
+		(row.detail ?? "").toLowerCase().includes(q)
+	);
+}
+
+function KindIcon({ kind }: { kind: MemberRow["kind"] }) {
+	const Icon = kind === "role" ? ShieldCheck : User;
+	return (
+		<span
+			className={
+				kind === "role"
+					? "grid size-6 shrink-0 place-items-center rounded-md bg-primary/15 text-primary"
+					: "grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
+			}
+		>
+			<Icon className="size-3.5" aria-hidden="true" />
+			<span className="sr-only">{kind === "role" ? "Role" : "User"}</span>
+		</span>
+	);
+}
+
+function MemberTreeRow({
+	row,
+	direction,
+	depth = 0,
+	via,
+	onRemove,
+}: {
+	row: MemberRow;
+	direction: Direction;
+	depth?: number;
+	via?: string;
+	onRemove?: (row: MemberRow) => void;
+}) {
+	const [expanded, setExpanded] = useState(false);
+	const href =
+		row.kind === "role" ? `/roles/${row.id}/users` : `/users/${row.id}`;
+	return (
+		<>
+			<DataTableRow className={depth > 0 ? "bg-muted/30" : undefined}>
+				<DataTableCell className="w-0 whitespace-nowrap text-sm">
+					{depth === 0 && <OrgBadge org={row.org} />}
+				</DataTableCell>
+				<DataTableCell>
+					<div
+						className="flex min-w-0 items-center gap-2"
+						style={{ paddingLeft: depth * 24 }}
+					>
+						{row.kind === "role" ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								className="size-6 shrink-0 max-sm:size-11"
+								aria-expanded={expanded}
+								aria-label={`${expanded ? "Collapse" : "Expand"} ${row.name}`}
+								onClick={() => setExpanded((open) => !open)}
+							>
+								<ChevronRight
+									className={
+										expanded ? "rotate-90" : undefined
+									}
+									aria-hidden="true"
+								/>
+							</Button>
+						) : (
+							<span className="w-6 shrink-0" />
+						)}
+						<KindIcon kind={row.kind} />
+						<Link
+							to={href}
+							className="font-medium [overflow-wrap:anywhere] hover:underline"
+						>
+							{row.name}
+						</Link>
+						{via && (
+							<span className="hidden shrink-0 rounded-full border px-2 py-0.5 text-xs text-muted-foreground sm:inline">
+								Via {via}
+							</span>
+						)}
+					</div>
+				</DataTableCell>
+				<DataTableCell className="max-w-xs truncate text-muted-foreground max-sm:hidden">
+					{row.detail || (
+						<span className="text-muted-foreground/60">-</span>
+					)}
+				</DataTableCell>
+				<DataTableCell className="w-0 text-right">
+					{onRemove && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							className="max-sm:size-11"
+							aria-label={`Remove ${row.name}`}
+							onClick={() => onRemove(row)}
+						>
+							<Trash2 aria-hidden="true" />
+						</Button>
+					)}
+				</DataTableCell>
+			</DataTableRow>
+			{expanded && (
+				<NestedRows
+					roleId={row.id}
+					roleName={row.name}
+					direction={direction}
+					depth={depth + 1}
+				/>
+			)}
+		</>
+	);
+}
+
+function NestedRows({
+	roleId,
+	roleName,
+	direction,
+	depth,
+}: {
+	roleId: string;
+	roleName: string;
+	direction: Direction;
+	depth: number;
+}) {
+	const inclusions = useRoleInclusions(roleId);
+	const users = useRoleUsersPage(
+		direction === "members" ? roleId : undefined,
+		{
+			limit: NESTED_USER_LIMIT,
+			offset: 0,
+		},
+	);
+	const loading =
+		inclusions.isLoading || (direction === "members" && users.isLoading);
+	if (loading) {
+		return (
+			<DataTableRow>
+				<DataTableCell colSpan={4}>
+					<Skeleton className="h-6 w-full" />
+				</DataTableCell>
+			</DataTableRow>
+		);
+	}
+	if (inclusions.isError || users.isError) {
+		return (
+			<DataTableRow>
+				<DataTableCell colSpan={4} className="text-sm text-destructive">
+					Could not load the members of {roleName}.
+				</DataTableCell>
+			</DataTableRow>
+		);
+	}
+	const roles =
+		(direction === "members"
+			? inclusions.data?.included_by
+			: inclusions.data?.includes) ?? [];
+	const userRows =
+		direction === "members" ? (users.data?.users ?? []).map(userRow) : [];
+	const hiddenUsers =
+		direction === "members"
+			? (users.data?.total ?? 0) - userRows.length
+			: 0;
+	const rows = [...roles.map(roleRow), ...userRows];
+	if (rows.length === 0) {
+		return (
+			<DataTableRow className="bg-muted/30">
+				<DataTableCell />
+				<DataTableCell
+					colSpan={3}
+					className="text-sm text-muted-foreground"
+				>
+					<span style={{ paddingLeft: depth * 24 + 32 }}>
+						{direction === "members"
+							? "No members."
+							: "Inherits from no other roles."}
+					</span>
+				</DataTableCell>
+			</DataTableRow>
+		);
+	}
+	return (
+		<>
+			{rows.map((row) => (
+				<MemberTreeRow
+					key={`${row.kind}:${row.id}`}
+					row={row}
+					direction={direction}
+					depth={depth}
+					via={roleName}
+				/>
+			))}
+			{hiddenUsers > 0 && (
+				<DataTableRow className="bg-muted/30">
+					<DataTableCell />
+					<DataTableCell colSpan={3} className="text-sm">
+						<Link
+							to={`/roles/${roleId}/users`}
+							className="text-muted-foreground hover:underline"
+							style={{ paddingLeft: depth * 24 + 32 }}
+						>
+							{hiddenUsers} more users in {roleName}
+						</Link>
+					</DataTableCell>
+				</DataTableRow>
+			)}
+		</>
+	);
+}
+
+function MembershipTable({
+	rows,
+	direction,
+	emptyText,
+	onRemove,
+	canRemove = () => true,
+	footer,
+}: {
+	rows: MemberRow[];
+	direction: Direction;
+	emptyText: string;
+	onRemove?: (row: MemberRow) => void;
+	canRemove?: (row: MemberRow) => boolean;
+	footer?: React.ReactNode;
+}) {
+	return (
+		<DataTable>
+			<DataTableHeader>
+				<DataTableRow>
+					<DataTableHead className="w-0 whitespace-nowrap">
+						Organization
+					</DataTableHead>
+					<DataTableHead>Name</DataTableHead>
+					<DataTableHead className="max-sm:hidden">
+						Details
+					</DataTableHead>
+					<DataTableHead className="w-0">
+						<span className="sr-only">Actions</span>
+					</DataTableHead>
+				</DataTableRow>
+			</DataTableHeader>
+			<DataTableBody>
+				{rows.length === 0 ? (
+					<DataTableRow>
+						<DataTableCell
+							colSpan={4}
+							className="py-6 text-center text-sm text-muted-foreground"
+						>
+							{emptyText}
+						</DataTableCell>
+					</DataTableRow>
+				) : (
+					rows.map((row) => (
+						<MemberTreeRow
+							key={`${row.kind}:${row.id}`}
+							row={row}
+							direction={direction}
+							onRemove={
+								onRemove && canRemove(row)
+									? onRemove
+									: undefined
+							}
+						/>
+					))
+				)}
+			</DataTableBody>
+			{footer && (
+				<DataTableFooter>
+					<DataTableRow>
+						<DataTableCell colSpan={4} className="p-0">
+							{footer}
+						</DataTableCell>
+					</DataTableRow>
+				</DataTableFooter>
+			)}
+		</DataTable>
+	);
+}
+
+function AddMembersDialog({
+	open,
+	onOpenChange,
+	roleId,
+	roleName,
+	direction,
+	canManageRoles,
+	excludedRoleIds,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	roleId: string;
+	roleName: string;
+	direction: Direction;
+	canManageRoles: boolean;
+	excludedRoleIds: ReadonlySet<string>;
+}) {
+	const usersAllowed = direction === "members";
+	const [kind, setKind] = useState<MemberRow["kind"]>(
+		usersAllowed ? "user" : "role",
+	);
+	const [picked, setPicked] = useState<Set<string>>(new Set());
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const roles = useRoles({ enabled: open && kind === "role" });
+	const users = useUsersFiltered(undefined, false, open && kind === "user");
+	const orgFor = useOrgLookup();
+	const assignUsers = useAssignUsersToRole({ toast: false });
+	const include = useIncludeRole();
+
+	const candidates: MemberRow[] =
+		kind === "role"
+			? (roles.data ?? [])
+					.filter(
+						(role) =>
+							role.id !== roleId &&
+							!role.is_builtin &&
+							!excludedRoleIds.has(role.id),
+					)
+					.map((role) => roleRow(role))
+			: (users.data ?? []).map((user) => ({
+					kind: "user" as const,
+					id: user.id,
+					name: user.name || user.email,
+					detail: user.email,
+					org: orgFor(user.organization_id),
+				}));
+	const loading = kind === "role" ? roles.isLoading : users.isLoading;
+	const loadError = kind === "role" ? roles.isError : users.isError;
+
+	const reset = (next: boolean) => {
+		if (pending) return;
+		onOpenChange(next);
+		setPicked(new Set());
+		setError(null);
+	};
+
+	const toggle = (id: string) =>
+		setPicked((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+
+	const submit = async () => {
+		const ids = Array.from(picked);
+		if (ids.length === 0 || pending) return;
+		setPending(true);
+		setError(null);
+		try {
+			if (kind === "user") {
+				await assignUsers.mutateAsync({
+					params: { path: { role_id: roleId } },
+					body: { user_ids: ids },
+				});
+			} else {
+				for (const id of ids) {
+					await include.mutateAsync({
+						params: {
+							path:
+								direction === "members"
+									? { role_id: id, included_role_id: roleId }
+									: { role_id: roleId, included_role_id: id },
+						},
+					});
+				}
+			}
+			toast.success(
+				`Added ${ids.length} ${kind === "user" ? "user" : "role"}${ids.length === 1 ? "" : "s"}`,
+			);
+			setPending(false);
+			reset(false);
+		} catch (err) {
+			setPending(false);
+			setError(getErrorMessage(err, "Could not add the selection."));
+		}
+	};
+
+	return (
+		<Dialog open={open} onOpenChange={reset}>
+			<DialogContent showCloseButton={!pending}>
+				<DialogHeader>
+					<DialogTitle>
+						{direction === "members"
+							? "Add Members"
+							: "Add Member Of"}
+					</DialogTitle>
+					<DialogDescription>
+						{direction === "members"
+							? `Choose users or roles that should get ${roleName}'s access.`
+							: `Choose roles whose access ${roleName} should inherit.`}
+					</DialogDescription>
+				</DialogHeader>
+				{usersAllowed && canManageRoles && (
+					<ToggleGroup
+						type="single"
+						variant="outline"
+						value={kind}
+						onValueChange={(value) => {
+							if (!value) return;
+							setKind(value as MemberRow["kind"]);
+							setPicked(new Set());
+						}}
+						aria-label="Member type"
+						className="w-full"
+					>
+						<ToggleGroupItem value="user" className="flex-1">
+							<User aria-hidden="true" />
+							Users
+						</ToggleGroupItem>
+						<ToggleGroupItem value="role" className="flex-1">
+							<ShieldCheck aria-hidden="true" />
+							Roles
+						</ToggleGroupItem>
+					</ToggleGroup>
+				)}
+				{loadError ? (
+					<p role="alert" className="text-sm text-destructive">
+						Could not load {kind === "user" ? "users" : "roles"}.
+					</p>
+				) : (
+					<Command
+						label={`Search ${kind === "user" ? "users" : "roles"}`}
+					>
+						<CommandInput
+							placeholder={`Search ${kind === "user" ? "users" : "roles"}`}
+						/>
+						<CommandList className="max-h-72">
+							<CommandEmpty>
+								{loading ? "Loading…" : "Nothing found."}
+							</CommandEmpty>
+							{candidates.map((row) => (
+								<CommandItem
+									key={row.id}
+									value={row.id}
+									keywords={[row.name, row.detail ?? ""]}
+									disabled={pending}
+									onSelect={toggle}
+									data-checked={picked.has(row.id)}
+								>
+									<KindIcon kind={row.kind} />
+									<span className="min-w-0 flex-1">
+										<span className="block [overflow-wrap:anywhere]">
+											{row.name}
+										</span>
+										{row.detail && (
+											<span className="block truncate text-xs text-muted-foreground">
+												{row.detail}
+											</span>
+										)}
+									</span>
+									{picked.has(row.id) && (
+										<span className="sr-only">
+											Selected
+										</span>
+									)}
+								</CommandItem>
+							))}
+						</CommandList>
+					</Command>
+				)}
+				{error && (
+					<p role="alert" className="text-sm text-destructive">
+						{error}
+					</p>
+				)}
+				<DialogFooter>
+					<DialogClose asChild>
+						<Button variant="outline" disabled={pending}>
+							Cancel
+						</Button>
+					</DialogClose>
+					<Button
+						disabled={picked.size === 0 || pending}
+						onClick={() => void submit()}
+					>
+						{pending
+							? "Adding…"
+							: picked.size > 0
+								? `Add ${picked.size}`
+								: "Add"}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function SectionToolbar({
+	search,
+	onSearch,
+	placeholder,
+	onAdd,
+}: {
+	search: string;
+	onSearch: (value: string) => void;
+	placeholder: string;
+	onAdd?: () => void;
+}) {
+	return (
+		<div className="flex items-center gap-2 [&_input]:min-h-10">
+			<SearchBox
+				value={search}
+				onChange={onSearch}
+				placeholder={placeholder}
+				className="flex-1"
+			/>
+			{onAdd && (
+				<Button className="min-h-10" onClick={onAdd}>
+					<Plus aria-hidden="true" />
+					Add
+				</Button>
+			)}
+		</div>
+	);
+}
+
+function RemoveMemberDialog({
+	target,
+	roleId,
+	roleName,
+	onClose,
+}: {
+	target: { row: MemberRow; direction: Direction } | null;
+	roleId: string;
+	roleName: string;
+	onClose: () => void;
+}) {
+	const unassign = useBulkUnassignUsers();
+	const exclude = useExcludeRole();
+	const [error, setError] = useState<string | null>(null);
+	const pending = unassign.isPending || exclude.isPending;
+	const row = target?.row;
+
+	const remove = async () => {
+		if (!target || pending) return;
+		setError(null);
+		try {
+			if (target.row.kind === "user") {
+				await unassign.mutateAsync({
+					params: { path: { role_id: roleId } },
+					body: { user_ids: [target.row.id] },
+				});
+			} else {
+				await exclude.mutateAsync({
+					params: {
+						path:
+							target.direction === "members"
+								? {
+										role_id: target.row.id,
+										included_role_id: roleId,
+									}
+								: {
+										role_id: roleId,
+										included_role_id: target.row.id,
+									},
+					},
+				});
+			}
+			toast.success(`Removed ${target.row.name}`);
+			onClose();
+		} catch (err) {
+			setError(
+				getErrorMessage(err, `Could not remove ${target.row.name}.`),
+			);
+		}
+	};
+
+	return (
+		<AlertDialog
+			open={!!target}
+			onOpenChange={(open) => {
+				if (!open && !pending) {
+					setError(null);
+					onClose();
+				}
+			}}
+		>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>Remove {row?.name}</AlertDialogTitle>
+					<AlertDialogDescription>
+						{target?.direction === "memberOf"
+							? `${roleName} will stop inheriting access from ${row?.name}.`
+							: `${row?.name} will lose the access ${roleName} grants, unless another role still grants it.`}
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				{error && (
+					<p role="alert" className="text-sm text-destructive">
+						{error}
+					</p>
+				)}
+				<AlertDialogFooter>
+					<AlertDialogCancel disabled={pending}>
+						Cancel
+					</AlertDialogCancel>
+					<Button
+						variant="destructive"
+						disabled={pending}
+						onClick={() => void remove()}
+					>
+						{pending ? "Removing…" : "Remove"}
+					</Button>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+	);
+}
+
+/** Who gets this role's access (users and roles) and which roles it inherits from. */
+export function RoleMembership({
+	roleId,
+	roleName,
+	canManage,
+}: {
+	roleId: string;
+	roleName: string;
+	canManage: boolean;
+}) {
+	const { hash } = useLocation();
+	const memberOfRef = useRef<HTMLElement>(null);
+	const inclusions = useRoleInclusions(roleId);
+	const [search, setSearch] = useState("");
+	const [offset, setOffset] = useState(0);
+	const [parentSearch, setParentSearch] = useState("");
+	const [addOpen, setAddOpen] = useState<Direction | null>(null);
+	const users = useRoleUsersPage(roleId, {
+		search,
+		limit: PAGE_SIZE,
+		offset,
+	});
+	const [removeTarget, setRemoveTarget] = useState<{
+		row: MemberRow;
+		direction: Direction;
+	} | null>(null);
+	const ready = !!inclusions.data;
+
+	useEffect(() => {
+		if (hash === "#member-of" && ready) {
+			memberOfRef.current?.scrollIntoView?.({ block: "nearest" });
+			memberOfRef.current?.focus({ preventScroll: true });
+		}
+	}, [hash, ready, roleId]);
+
+	const roleMembers =
+		offset === 0
+			? (inclusions.data?.included_by ?? [])
+					.map(roleRow)
+					.filter((row) => matches(row, search))
+			: [];
+	const memberRows = [
+		...roleMembers,
+		...(users.data?.users ?? []).map(userRow),
+	];
+	const parentRows = (inclusions.data?.includes ?? [])
+		.map(roleRow)
+		.filter((row) => matches(row, parentSearch));
+	const loading = inclusions.isLoading || users.isLoading;
+
+	return (
+		<div className="flex flex-col gap-8">
+			<section
+				aria-labelledby="members-heading"
+				className="flex flex-col gap-3"
+			>
+				<div>
+					<h2
+						id="members-heading"
+						className="text-base font-semibold"
+					>
+						Members
+					</h2>
+					<p className="text-sm text-muted-foreground">
+						Users and roles that get this role's access.
+					</p>
+				</div>
+				<SectionToolbar
+					search={search}
+					onSearch={(value) => {
+						setSearch(value);
+						setOffset(0);
+					}}
+					placeholder="Search members..."
+					onAdd={() => setAddOpen("members")}
+				/>
+				{inclusions.isError || users.isError ? (
+					<p role="alert" className="text-sm text-destructive">
+						Could not load members.{" "}
+						<button
+							type="button"
+							className="underline"
+							onClick={() => {
+								void inclusions.refetch();
+								void users.refetch();
+							}}
+						>
+							Retry
+						</button>
+					</p>
+				) : loading ? (
+					<div
+						role="status"
+						aria-label="Loading members"
+						className="space-y-2"
+					>
+						<Skeleton className="h-10 w-full" />
+						<Skeleton className="h-10 w-full" />
+					</div>
+				) : (
+					<MembershipTable
+						rows={memberRows}
+						direction="members"
+						emptyText={
+							search
+								? "No members match your search."
+								: "No members yet."
+						}
+						onRemove={(row) =>
+							setRemoveTarget({ row, direction: "members" })
+						}
+						canRemove={(row) => row.kind === "user" || canManage}
+						footer={
+							<ListPagination
+								offset={offset}
+								limit={PAGE_SIZE}
+								total={users.data?.total ?? 0}
+								isFetching={users.isFetching}
+								onPageChange={setOffset}
+							/>
+						}
+					/>
+				)}
+			</section>
+
+			<section
+				id="member-of"
+				ref={memberOfRef}
+				tabIndex={-1}
+				aria-labelledby="member-of-heading"
+				className="flex flex-col gap-3 outline-none"
+			>
+				<div>
+					<h2
+						id="member-of-heading"
+						className="text-base font-semibold"
+					>
+						Member Of
+					</h2>
+					<p className="text-sm text-muted-foreground">
+						Roles whose access {roleName} inherits.
+					</p>
+				</div>
+				<SectionToolbar
+					search={parentSearch}
+					onSearch={setParentSearch}
+					placeholder="Search roles..."
+					onAdd={canManage ? () => setAddOpen("memberOf") : undefined}
+				/>
+				{inclusions.isLoading ? (
+					<Skeleton className="h-10 w-full" />
+				) : (
+					<MembershipTable
+						rows={parentRows}
+						direction="memberOf"
+						emptyText={
+							parentSearch
+								? "No roles match your search."
+								: "This role doesn't inherit from any roles."
+						}
+						onRemove={
+							canManage
+								? (row) =>
+										setRemoveTarget({
+											row,
+											direction: "memberOf",
+										})
+								: undefined
+						}
+					/>
+				)}
+			</section>
+
+			<RemoveMemberDialog
+				target={removeTarget}
+				roleId={roleId}
+				roleName={roleName}
+				onClose={() => setRemoveTarget(null)}
+			/>
+
+			{addOpen && (
+				<AddMembersDialog
+					open
+					onOpenChange={(open) => !open && setAddOpen(null)}
+					roleId={roleId}
+					roleName={roleName}
+					direction={addOpen}
+					canManageRoles={canManage}
+					excludedRoleIds={
+						new Set(
+							(addOpen === "members"
+								? inclusions.data?.included_by
+								: inclusions.data?.includes
+							)?.map((role) => role.id),
+						)
+					}
+				/>
+			)}
+		</div>
+	);
+}

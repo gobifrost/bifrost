@@ -229,23 +229,20 @@ BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-l
 
 ### Role detail membership
 
-Members brings both directions of role membership together. Roles lists the
-roles that directly inherit access from the current role. Member Of lists the
-roles it directly inherits access from and has a searchable Add Role dialog.
-Nested Roles reveals additional roles reached through those relationships.
-Users appears underneath with its existing assignment flow. Existing user and
-inclusion links open Members, and the count badge links to Member Of.
-
-The browser paths cover user assignment and removal, role membership in both
-directions, and navigation from the count badge to Member Of.
+The Members tab has two tables with the same columns: Organization, Name (with a
+role or user icon), Details, and a remove action. **Members** lists the users and
+roles that get this role's access. **Member Of** lists the roles it inherits
+from. Each table has one search box and one Add button. Members' Add dialog
+switches between Users and Roles. Expanding a role row lazily loads its own
+members or inherited roles as read-only nested rows marked "Via <role>". Every
+removal asks for confirmation. The Roles page count badge still focuses Member
+Of.
 
 ```bash
-./test.sh client unit src/components/roles/RoleRelationships.test.tsx \
-  src/components/roles/RolePermissionsPanel.test.tsx \
-  src/components/roles/ConsumerTab.test.tsx src/pages/RoleDetail.test.tsx \
+./test.sh client unit src/components/roles src/pages/RoleDetail.test.tsx \
   src/pages/Roles.test.tsx
 
 BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local \
   BIFROST_TEST_USE_CLIENT_IMAGE=1 ./test.sh client e2e e2e/roles.detail.admin.spec.ts \
-  --grep 'members → users drawer|members adds and removes'
+  --grep 'members adds'
 ```
