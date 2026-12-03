@@ -1,0 +1,13 @@
+{
+  "key": "pr:1550",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance for the server-side app compiler. Babel 8.1.4 fixes compilation behavior within the existing app source contract and requires no customer upgrade steps.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1550",
+      "https://github.com/babel/babel/releases/tag/v8.1.4"
+    ]
+  }
+}
