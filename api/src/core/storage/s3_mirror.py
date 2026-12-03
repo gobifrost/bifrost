@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import mimetypes
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import aclosing
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -12,7 +12,10 @@ from typing import TypeVar
 
 from src.config import Settings
 from src.core.storage import object_pages
-from src.core.storage.contracts import ContentProperties, ObjectSummary, SnapshotGuard, StorageError, WriteOptions
+from src.core.storage.contracts import (
+    ContentProperties, ObjectSummary, ObjectVersion, SnapshotGuard,
+    StorageError, WriteMetadata, WriteOptions,
+)
 from src.core.storage.s3 import S3ObjectStore
 from src.core.storage.s3_transfers import STREAM_PART_SIZE
 
@@ -173,7 +176,10 @@ class S3WorkspaceMirror:
                         destination = destination.resolve()
                     (staging / name).replace(destination)
 
-    async def upload(self, source: Path, prefix: str, *, validate_snapshot: SnapshotGuard | None = None) -> None:
+    async def upload(
+        self, source: Path, prefix: str, *, validate_snapshot: SnapshotGuard | None = None,
+        write_metadata: WriteMetadata | None = None,
+    ) -> Mapping[str, ObjectVersion]:
         prefix = _prefix(prefix)
         if not source.is_dir():
             raise ValueError("Workspace source directory does not exist")
@@ -184,11 +190,13 @@ class S3WorkspaceMirror:
             if validate_snapshot is not None:
                 validate_snapshot({name: item.version for name, item in snapshot.items()})
             semaphore = asyncio.Semaphore(8)
+            expected: dict[str, ObjectVersion] = {}
 
             async def transfer(name: str, path: Path) -> None:
                 async with semaphore:
                     previous = snapshot.get(name)
                     if previous is not None and await _local(lambda: _matches(path, previous)):
+                        expected[name] = previous.version
                         return
 
                     async def chunks() -> AsyncIterator[bytes]:
@@ -197,16 +205,31 @@ class S3WorkspaceMirror:
                                 yield chunk
 
                     content_type, _ = mimetypes.guess_type(name)
+                    options = WriteOptions(
+                        properties=ContentProperties(content_type=content_type),
+                        metadata=write_metadata(name) if write_metadata is not None else {},
+                        create_only=validate_snapshot is not None and previous is None,
+                        expected_version=previous.version if validate_snapshot is not None and previous else None,
+                    )
                     async with aclosing(chunks()) as content:
-                        await store.write_stream(
-                            prefix + name, content,
-                            options=WriteOptions(properties=ContentProperties(content_type=content_type)),
-                        )
+                        written = await store.write_stream(prefix + name, content, options=options)
+                    expected[name] = written.version
 
             await _transfers(transfer(name, path) for name, path in local.items())
-            for name in snapshot:
+            for name, previous in snapshot.items():
                 if name not in local:
-                    await store.delete(prefix + name)
+                    await store.delete(
+                        prefix + name,
+                        expected_version=previous.version if validate_snapshot is not None else None,
+                    )
+            if validate_snapshot is not None:
+                actual = {
+                    name: item.version for name, item in (await self._listing(store, prefix)).items()
+                    if name and not name.endswith("/")
+                }
+                if expected != actual:
+                    raise StorageError("precondition_failed", provider_code="WorkspaceChanged")
+            return expected
 
     async def delete(self, prefix: str) -> None:
         prefix = _prefix(prefix)

@@ -9,6 +9,7 @@ object-store service through source and file-index storage.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -16,7 +17,7 @@ from uuid import UUID, uuid4
 from contextlib import asynccontextmanager, nullcontext
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,7 @@ import redis.asyncio as redis
 
 from src.config import Settings, get_settings
 from src.core.storage import object_pages, object_store, optional_read, workspace_mirror
-from src.core.storage.contracts import ObjectVersion, WriteOptions
+from src.core.storage.contracts import ObjectVersion, StorageError, WriteOptions
 
 if TYPE_CHECKING:
     from git import Repo as GitRepo
@@ -41,6 +42,7 @@ TREE_HASH_CHUNK_SIZE = 8 * 1024 * 1024
 # Fingerprint of S3 _repo/ taken when the working dir last matched it. Kept
 # inside .git/ so it lives and dies with the working dir it describes.
 STORAGE_BASELINE_FILE = "bifrost-storage-baseline"
+PUBLICATION_METADATA = "bifrost_publication"
 
 
 # user:password@ in an http(s) URL, as earlier releases wrote into .git/config.
@@ -263,7 +265,7 @@ class GitRepoManager:
                 pass  # Lock may have expired
             await client.aclose()
 
-    async def sync_down(self, target: Path) -> None:
+    async def sync_down(self, target: Path) -> str:
         """Mirror S3 _repo/ into a local directory, removing stale local files."""
         target.mkdir(parents=True, exist_ok=True)
         self._clear_storage_baseline(target)
@@ -273,6 +275,19 @@ class GitRepoManager:
         self._restore_git_directories(target)
         self._write_storage_baseline(target, fingerprint)
         await self._record_source_receipt(target)
+        return fingerprint
+
+    @asynccontextmanager
+    async def connection_checkout(self) -> AsyncIterator[tuple[Path, str]]:
+        """Prepare a new Git connection whose apply phase owns publication."""
+        from src.services.git_workspace_state import GitWorkspaceState
+
+        async with self.lock() as work_dir:
+            state = GitWorkspaceState(self)
+            previous, etag = await state.read()
+            baseline = await self.sync_down(work_dir)
+            yield work_dir, baseline
+            await state.persist(work_dir, previous, etag, force=True)
 
     async def _record_source_receipt(self, target: Path) -> None:
         from src.services.git_workspace_state import GitWorkspaceState
@@ -290,8 +305,79 @@ class GitRepoManager:
             for name in ("objects", "refs"):
                 (git_dir / name).mkdir(exist_ok=True)
 
-    async def sync_up(self, source: Path) -> None:
+    async def verify_publication(self, source: Path, checkpoint_id: str) -> None:
+        """Check a retry against its original workspace and any completed writes."""
+        await self._publication_snapshot(source, checkpoint_id, record=False)
+
+    @classmethod
+    def _publication_key(cls, checkpoint_id: str) -> str:
+        return cls._checkpoint_prefix(checkpoint_id).rstrip("/") + ".publication.json"
+
+    @staticmethod
+    def _publication_marker(checkpoint_id: str, path: str) -> str:
+        # Binding the marker to a path prevents copies from inheriting ownership.
+        return f"{checkpoint_id}:{hashlib.sha256(path.encode()).hexdigest()}"
+
+    async def _publication_snapshot(
+        self, source: Path, checkpoint_id: str, *, record: bool,
+    ) -> dict[str, str]:
+        """Accept only the baseline and effects attributable to this publication."""
+        key = self._publication_key(checkpoint_id)
+        files = await self._storage_versions()
+        changed = WorkspaceStorageChanged(
+            "Workspace files changed outside this sync. Run Fetch before publishing local changes."
+        )
+        async with object_store(self._settings) as store:
+            async with optional_read(store, key) as receipt:
+                original = json.loads(await receipt.body.read()) if receipt else None
+            if original is None:
+                marker = source / ".git" / STORAGE_BASELINE_FILE
+                if not marker.is_file() or marker.read_text() != workspace_version_fingerprint(files):
+                    raise changed
+                if record:
+                    await store.write(key, json.dumps(files).encode(), options=WriteOptions(create_only=True))
+                return files
+
+            for path in original.keys() | files.keys():
+                if original.get(path) == files.get(path):
+                    continue
+                if path not in files:
+                    # A missing original object is compatible only with a planned deletion.
+                    relative = PurePosixPath(path)
+                    if (relative.is_absolute() or ".." in relative.parts
+                            or (source / relative).is_file()):
+                        raise changed
+                    continue
+                try:
+                    info = await store.stat("_repo/" + path)
+                except StorageError as exc:
+                    if exc.kind == "not_found":
+                        raise changed from exc
+                    raise
+                if (info.version != files[path]
+                        or info.metadata.get(PUBLICATION_METADATA) != self._publication_marker(checkpoint_id, path)):
+                    raise changed
+        return files
+
+    async def sync_up(self, source: Path, *, publication_id: str | None = None) -> None:
         """Sync a local directory back to S3 _repo/ with --delete."""
+        if publication_id is not None:
+            snapshot = await self._publication_snapshot(source, publication_id, record=True)
+            self._clear_storage_baseline(source)
+
+            def validate_publication(versions: Mapping[str, ObjectVersion]) -> None:
+                if dict(versions) != snapshot:
+                    raise WorkspaceStorageChanged("Workspace changed before upload; run Fetch before publishing local changes")
+
+            def publication_metadata(path: str) -> Mapping[str, str]:
+                return {PUBLICATION_METADATA: self._publication_marker(publication_id, path)}
+
+            versions = await self._mirror.upload(
+                source, "_repo/", validate_snapshot=validate_publication, write_metadata=publication_metadata,
+            )
+            self._write_storage_baseline(source, workspace_version_fingerprint(versions))
+            return
+
         marker = source / ".git" / STORAGE_BASELINE_FILE
         baseline = marker.read_text() if marker.is_file() else None
         self._clear_storage_baseline(source)
@@ -329,10 +415,13 @@ class GitRepoManager:
 
     async def _storage_fingerprint(self) -> str:
         """Hash every S3 _repo/ key and ETag except .bifrost/, which commit regenerates."""
+        return workspace_version_fingerprint(await self._storage_versions())
+
+    async def _storage_versions(self) -> dict[str, str]:
         from src.services.repo_storage import RepoStorage
 
         listing = await RepoStorage(self._settings).list_with_metadata("")
-        return workspace_version_fingerprint({path: item.version for path, item in listing.items()})
+        return {path: item.version for path, item in listing.items() if path and not path.endswith("/")}
 
     @staticmethod
     def _clear_storage_baseline(work_dir: Path) -> None:
@@ -359,6 +448,11 @@ class GitRepoManager:
     async def delete_workspace_checkpoint(self, checkpoint_id: str) -> None:
         """Remove a checkpoint only after successful publication."""
         await self._mirror.delete(self._checkpoint_prefix(checkpoint_id))
+
+    async def delete_publication(self, checkpoint_id: str) -> None:
+        await self.delete_workspace_checkpoint(checkpoint_id)
+        async with object_store(self._settings) as store:
+            await store.delete(self._publication_key(checkpoint_id))
 
     async def remove_stored_credentials(self) -> None:
         """Sanitize published, checkpointed and durable local Git configurations."""

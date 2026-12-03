@@ -251,10 +251,15 @@ async def sync_service(db_session: AsyncSession, bare_repo, tmp_path, monkeypatc
         """Simulates Redis lock -- just yields the persistent dir directly."""
         yield persistent_dir
 
+    @asynccontextmanager
+    async def local_connection_checkout():
+        async with local_checkout() as work_dir:
+            yield work_dir, "local-test-baseline"
+
     sync_up_calls: list[Path] = []
 
     # Also make sync_up a no-op for lock()-based operations that call sync_up explicitly
-    async def noop_sync_up(source):
+    async def noop_sync_up(source, *, publication_id=None):
         sync_up_calls.append(source)
 
     checkpoints_dir = tmp_path / "workspace_checkpoints"
@@ -275,6 +280,7 @@ async def sync_service(db_session: AsyncSession, bare_repo, tmp_path, monkeypatc
 
     service.repo_manager.checkout = local_checkout  # type: ignore[assignment]
     service.repo_manager.checkout_readonly = local_checkout_readonly  # type: ignore[assignment]
+    service.repo_manager.connection_checkout = local_connection_checkout  # type: ignore[assignment]
     service.repo_manager.lock = local_lock  # type: ignore[assignment]
     # These tests simulate storage locally; durable cross-executor publication
     # is covered against real S3 by test_git_workspace_handoff.py.
@@ -283,6 +289,8 @@ async def sync_service(db_session: AsyncSession, bare_repo, tmp_path, monkeypatc
     service.repo_manager.checkpoint_workspace = checkpoint_workspace  # type: ignore[assignment]
     service.repo_manager.restore_workspace_checkpoint = restore_workspace_checkpoint  # type: ignore[assignment]
     service.repo_manager.delete_workspace_checkpoint = delete_workspace_checkpoint  # type: ignore[assignment]
+    service.repo_manager.delete_publication = delete_workspace_checkpoint  # type: ignore[assignment]
+    service.repo_manager.verify_publication = AsyncMock()  # type: ignore[assignment]
     # The simulated storage is the persistent dir itself, so it is never stale.
     service.repo_manager.ensure_storage_unchanged = AsyncMock()  # type: ignore[assignment]
     # Commits regenerate metadata too: use the same partial-workspace boundary
@@ -6287,7 +6295,7 @@ class TestSyncPublicationOrdering:
             plan = await sync_service.prepare_desktop_sync(work_dir, repo)
             original_sync_up = sync_service.repo_manager.sync_up
 
-            async def fail_sync_up(_source):
+            async def fail_sync_up(_source, *, publication_id=None):
                 raise RuntimeError("storage unavailable")
 
             monkeypatch.setattr(sync_service.repo_manager, "sync_up", fail_sync_up)

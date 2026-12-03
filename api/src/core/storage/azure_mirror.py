@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from collections.abc import AsyncIterator, Awaitable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -12,7 +12,8 @@ from src.config import Settings
 from src.core.storage import object_pages
 from src.core.storage.azure import AzureObjectStore
 from src.core.storage.contracts import (
-    ObjectStore, ObjectVersion, SnapshotGuard, StorageConfigurationError, StorageError, WriteOptions,
+    ObjectStore, ObjectVersion, SnapshotGuard, StorageConfigurationError, StorageError,
+    WriteMetadata, WriteOptions,
 )
 
 
@@ -133,7 +134,9 @@ class AzureWorkspaceMirror:
             for item in page.objects:
                 if not item.key.startswith(prefix):
                     raise StorageError("backend_error", provider_code="WorkspacePrefixEscape")
-                result[item.key[len(prefix):]] = item.version
+                name = item.key[len(prefix):]
+                if name and not name.endswith("/"):
+                    result[name] = item.version
         return result
 
     async def download(self, prefix: str, target: Path) -> None:
@@ -216,7 +219,8 @@ class AzureWorkspaceMirror:
 
     async def upload(
         self, source: Path, prefix: str, *, validate_snapshot: SnapshotGuard | None = None,
-    ) -> None:
+        write_metadata: WriteMetadata | None = None,
+    ) -> Mapping[str, ObjectVersion]:
         prefix = self._prefix(prefix)
         if not source.is_dir():
             raise ValueError("Workspace source directory does not exist")
@@ -245,10 +249,10 @@ class AzureWorkspaceMirror:
                         expected[name] = snapshot[name]
                         versions[name] = (snapshot[name], digest)
                         return
-                options = (
-                    WriteOptions(expected_version=snapshot[name])
-                    if name in snapshot
-                    else WriteOptions(create_only=True)
+                options = WriteOptions(
+                    metadata=write_metadata(name) if write_metadata is not None else {},
+                    create_only=name not in snapshot,
+                    expected_version=snapshot.get(name),
                 )
                 # The cache witness must hash the bytes consumed by the SDK,
                 # not an earlier read of a mutable local path.
@@ -264,6 +268,7 @@ class AzureWorkspaceMirror:
             if expected != await self._listing(store, prefix):
                 raise AzureWorkspaceChanged("Workspace changed during upload")
             self._remember_versions(prefix, versions)
+            return expected
 
     async def delete(self, prefix: str) -> None:
         prefix = self._prefix(prefix)

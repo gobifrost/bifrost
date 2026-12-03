@@ -216,6 +216,57 @@ async def test_handoff_retains_the_original_editor_write_baseline(
     assert not Repo(bare).heads
 
 
+async def test_retry_resumes_partial_object_publication_on_another_executor(
+    db_session, workspace_backend, tmp_path, monkeypatch,
+):
+    from src.core.storage.s3 import S3ObjectStore
+
+    settings, storage = workspace_backend
+    bare = tmp_path / "remote.git"
+    Repo.init(bare, bare=True)
+    (bare / "HEAD").write_text("ref: refs/heads/main\n")
+    monkeypatch.setattr("src.services.git_repo_manager.PERSISTENT_WORK_DIR", tmp_path / "first")
+    service = GitHubSyncService(db=db_session, repo_url=f"file://{bare}", branch="main", settings=settings)
+    await storage.write("handoff.txt", b"before\n")
+    assert (await service.desktop_fetch()).success
+    assert (await service.desktop_commit("base")).success
+    assert (await service.desktop_sync()).success
+
+    remote = Repo.clone_from(str(bare), tmp_path / "remote-edit", branch="main")
+    (Path(remote.working_dir) / "handoff.txt").write_text("after\n")
+    remote.index.add(["handoff.txt"])
+    remote.index.commit("remote edit")
+    remote.git.push("origin", "main")
+
+    original_write_stream = S3ObjectStore.write_stream
+
+    async def lose_response(store, key, content, **kwargs):
+        result = await original_write_stream(store, key, content, **kwargs)
+        if key == "_repo/handoff.txt":
+            raise OSError("upload response lost after object commit")
+        return result
+
+    with monkeypatch.context() as failure:
+        failure.setattr(S3ObjectStore, "write_stream", lose_response)
+        failed = await service.desktop_sync()
+
+    assert failed.retryable and failed.retry_plan
+    assert await storage.read("handoff.txt") == b"after\n"
+    monkeypatch.setattr("src.services.git_repo_manager.PERSISTENT_WORK_DIR", tmp_path / "successor")
+    retry = GitHubSyncService(db=db_session, repo_url=f"file://{bare}", branch="main", settings=settings)
+    await storage.write("editor.txt", b"external edit\n")
+    refused = await retry.desktop_sync(retry_plan=failed.retry_plan)
+    assert not refused.success and "changed outside this sync" in (refused.error or "")
+    assert await storage.read("editor.txt") == b"external edit\n"
+    await storage.delete("editor.txt")
+
+    result = await retry.desktop_sync(retry_plan=failed.retry_plan)
+
+    assert result.success, result.error
+    assert await storage.read("handoff.txt") == b"after\n"
+    await retry.repo_manager.ensure_storage_unchanged(retry.repo_manager.work_dir, "main")
+
+
 async def test_readonly_requests_preserve_same_executor_pending_state(
     db_session, workspace_backend, tmp_path, monkeypatch,
 ):
