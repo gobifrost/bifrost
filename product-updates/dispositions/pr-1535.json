@@ -1,10 +1,12 @@
 {
   "key": "pr:1535",
-  "classification": "other",
+  "classification": "omit",
   "entry_ids": [],
-  "summary": "Workflows can read a file and its version in one call with files.read_versioned, ready to pass as expected_version on the next write.",
+  "reason": "Small SDK efficiency improvement for workflows that already use version-checked writes.",
   "review": {
     "status": "approved",
-    "evidence": ["https://github.com/gobifrost/bifrost/pull/1535"]
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1535"
+    ]
   }
 }
