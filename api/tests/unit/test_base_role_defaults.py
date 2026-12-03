@@ -107,6 +107,28 @@ async def test_privileged_role_cannot_be_configured_as_a_default(db_session):
     assert "cannot grant privileged" in refused.value.detail
 
 
+async def test_role_that_inherits_privilege_cannot_be_configured_as_a_default(db_session):
+    from src.models.orm.users import RoleInclusion
+
+    parent = await _role(db_session)
+    included = await _role(db_session, privileged=True)
+    db_session.add(RoleInclusion(role_id=parent.id, included_role_id=included.id))
+    await db_session.flush()
+
+    with pytest.raises(BaseRoleDefaultError) as refused:
+        await set_default_base_role(
+            db_session,
+            organization_id=None,
+            default_base_role_id=parent.id,
+            updated_by="test",
+        )
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        422,
+        "A default base role cannot grant privileged access",
+    )
+
+
 async def test_setting_org_default_preserves_latest_other_org_settings(db_session):
     from sqlalchemy import update
     from src.models import Organization
@@ -166,6 +188,33 @@ async def test_referenced_default_role_cannot_be_made_privileged(db_session):
         )
 
     assert refused.value.status_code == 409
+
+
+async def test_referenced_default_parent_cannot_gain_inherited_privilege(db_session):
+    from src.models.orm.users import RoleInclusion
+    from src.services.role_permissions import RolePermissionError, set_role_permissions
+
+    parent, included = await _role(db_session), await _role(db_session)
+    db_session.add(RoleInclusion(role_id=parent.id, included_role_id=included.id))
+    await db_session.flush()
+    await set_default_base_role(
+        db_session,
+        organization_id=None,
+        default_base_role_id=parent.id,
+        updated_by="test",
+    )
+
+    with pytest.raises(RolePermissionError) as refused:
+        await set_role_permissions(
+            db_session,
+            role_id=included.id,
+            permissions=frozenset({"configs.readwrite"}),
+        )
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        409,
+        "A configured default base role cannot grant privileged access",
+    )
 
 
 async def test_new_users_and_custom_identities_use_the_resolved_default(db_session):

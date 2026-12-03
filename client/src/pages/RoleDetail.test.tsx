@@ -5,6 +5,7 @@ import { renderWithProviders, screen } from "@/test-utils";
 const state = vi.hoisted(() => ({
 	role: undefined as Record<string, unknown> | undefined,
 	canManage: true,
+	isPlatformAdmin: true,
 	canViewPeople: true,
 	deleteError: undefined as unknown,
 }));
@@ -28,6 +29,7 @@ vi.mock("@/hooks/useRoles", () => ({
 
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => ({
+		isPlatformAdmin: state.isPlatformAdmin,
 		meets: ({ permission }: { permission: string }) =>
 			permission === "roleassignments.read"
 				? state.canViewPeople
@@ -43,6 +45,12 @@ vi.mock("@/components/roles/RolePermissionsPanel", () => ({
 
 vi.mock("@/components/roles/RolePeoplePanel", () => ({
 	RolePeoplePanel: () => <p>People panel</p>,
+}));
+
+vi.mock("@/components/roles/RoleInclusionsPanel", () => ({
+	RoleInclusionsPanel: ({ canManage }: { canManage: boolean }) => (
+		<p>Inclusions panel{canManage ? " (admin)" : ""}</p>
+	),
 }));
 
 vi.mock("@/components/roles/RoleDialog", () => ({
@@ -82,6 +90,7 @@ const customRole = {
 beforeEach(() => {
 	state.role = customRole;
 	state.canManage = true;
+	state.isPlatformAdmin = true;
 	state.canViewPeople = true;
 	state.deleteError = undefined;
 });
@@ -122,6 +131,18 @@ describe("RoleDetail", () => {
 		expect(screen.getByText("Permissions panel")).toBeInTheDocument();
 		expect(
 			screen.getByRole("button", { name: "Edit" }),
+		).toBeInTheDocument();
+	});
+
+	it("adds an Inclusions tab with platform-admin-only management", () => {
+		renderAt("/roles/role-1/inclusions");
+
+		expect(screen.getByRole("tab", { name: "Inclusions" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		expect(
+			screen.getByText("Inclusions panel (admin)"),
 		).toBeInTheDocument();
 	});
 

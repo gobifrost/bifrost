@@ -208,6 +208,7 @@ export function RolePermissionsPanel({
 	const update = useUpdateRolePermissions();
 	const data = query.data;
 	const catalog = catalogQuery.data;
+	const inheritedPermissions = data?.inherited_permissions ?? [];
 	const [draft, setDraft] = useState<Set<string> | null>(null);
 	const [runtimeDraft, setRuntimeDraft] = useState<Set<string> | null>(null);
 	const [saveError, setSaveError] = useState<string | null>(null);
@@ -456,6 +457,45 @@ export function RolePermissionsPanel({
 				account: only a Platform Admin can change their profile,
 				sign-in, or roles.
 			</p>
+			{inheritedPermissions.length > 0 && (
+				<section
+					aria-labelledby="inherited-permissions-heading"
+					className="space-y-3"
+				>
+					<div className="space-y-1">
+						<h2
+							id="inherited-permissions-heading"
+							className="text-base font-semibold"
+						>
+							Inherited Permissions
+						</h2>
+						<p className="text-sm text-muted-foreground">
+							Granted through included roles. Manage the
+							relationship in the Inclusions tab.
+						</p>
+					</div>
+					<ul className="flex flex-wrap gap-2 rounded-[var(--bf-radius-surface)] border border-border/70 p-3">
+						{inheritedPermissions.map((permission) => (
+							<li key={permission.permission}>
+								<Badge
+									variant="secondary"
+									className="h-auto whitespace-normal py-1"
+								>
+									{runtimePermissionLabel(
+										permission.permission,
+										catalog,
+									)}
+									{permission.privileged && (
+										<span className="ml-1">
+											· Privileged
+										</span>
+									)}
+								</Badge>
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
 
 			{runtimeVocabulary.size > 0 && (
 				<section

@@ -19,6 +19,7 @@ from shared.file_policies import (
     select_longest_prefix,
 )
 from shared.policy_rules import PolicyRuleDomainMismatch, PolicyRuleNotFound, resolve_policy_refs
+from shared.role_membership import RoleMemberships, load_role_memberships
 from src.models.contracts.policies import FileAction, FilePolicies
 from src.models.orm.file_metadata import FileMetadata, FilePolicy
 from src.repositories.policy_rule import PolicyRuleRepository
@@ -41,19 +42,22 @@ class FilePolicyEvalCache:
 
     Used by the ``files.move`` enqueue, which runs up to three policy checks
     per item, and by directory listings, which check every listed path. It
-    memoizes the enforced policy principal per caller, the policy
+    memoizes the enforced policy principal per caller and its target-projected
+    policy principal per caller/organization/Solution target, the policy
     rows each cascade arm loads, each policy row's validated and ref-resolved
     policies, claim pre-resolution per (principal, policy row), and metadata
     rows per path. Decisions are identical to uncached evaluation: the
     canonical cascade and evaluator still run.
     """
 
-    principals: dict[int, tuple[Any, Any]] = field(default_factory=dict)
+    principals: dict[tuple[int, UUID | None, UUID | None], tuple[Any, Any]] = field(default_factory=dict)
+    enforced_principals: dict[int, tuple[Any, Any]] = field(default_factory=dict)
+    memberships: dict[UUID, RoleMemberships] = field(default_factory=dict)
     policy_rows: dict[tuple[Any, ...], list[FilePolicy]] = field(default_factory=dict)
     resolved: dict[
         tuple[UUID | None, UUID | None, UUID], tuple[FilePolicies, bool]
     ] = field(default_factory=dict)
-    preresolved: set[tuple[int, UUID]] = field(default_factory=set)
+    preresolved: set[tuple[int, UUID | None, UUID | None, UUID]] = field(default_factory=set)
     metadata: dict[tuple[Any, ...], FileMetadata | None] = field(default_factory=dict)
 
 
@@ -513,7 +517,7 @@ class FilePolicyService:
         solution_id: UUID | None = None,
         cache: "FilePolicyEvalCache | None" = None,
     ) -> FilePolicyDecision:
-        user = await self._enforced_principal(user, cache)
+        user = await self._enforced_principal(user, organization_id, solution_id, cache)
         empty_policies = FilePolicies.model_validate({"policies": []})
         policy_row = await self.load_policy(
             organization_id=organization_id,
@@ -539,7 +543,7 @@ class FilePolicyService:
 
         # Keyed by object identity: the cache holds the principal (see
         # ``_enforced_principal``), so the id cannot be reused while it lives.
-        preresolve_key = (id(user), policy_row.id)
+        preresolve_key = (id(user), organization_id, solution_id, policy_row.id)
         if cache is None or preresolve_key not in cache.preresolved:
             await preresolve_for_policies(
                 user,
@@ -580,18 +584,40 @@ class FilePolicyService:
         )
 
     async def _enforced_principal(
-        self, user: Any, cache: "FilePolicyEvalCache | None"
+        self,
+        user: Any,
+        organization_id: UUID | None,
+        solution_id: UUID | None,
+        cache: "FilePolicyEvalCache | None",
     ) -> Any:
-        """The policy principal for ``user``, built once per cache."""
-        from src.services.access_check_policies import enforced_policy_principal
+        """The policy principal for ``user`` projected at one file target."""
+        from src.services.access_check_policies import (
+            enforced_policy_principal,
+            project_policy_principal,
+        )
 
         if cache is None:
-            return await enforced_policy_principal(self.db, user)
-        entry = cache.principals.get(id(user))
+            enforced = await enforced_policy_principal(self.db, user)
+            return await project_policy_principal(self.db, enforced, organization_id)
+
+        cache_key = (id(user), organization_id, solution_id)
+        entry = cache.principals.get(cache_key)
         if entry is not None and entry[0] is user:
             return entry[1]
-        principal = await enforced_policy_principal(self.db, user)
-        cache.principals[id(user)] = (user, principal)
+        enforced_entry = cache.enforced_principals.get(id(user))
+        if enforced_entry is not None and enforced_entry[0] is user:
+            enforced = enforced_entry[1]
+        else:
+            enforced = await enforced_policy_principal(self.db, user)
+            cache.enforced_principals[id(user)] = (user, enforced)
+        memberships = cache.memberships.get(enforced.user_id)
+        if memberships is None:
+            memberships = await load_role_memberships(self.db, enforced.user_id)
+            cache.memberships[enforced.user_id] = memberships
+        principal = await project_policy_principal(
+            self.db, enforced, organization_id, memberships=memberships
+        )
+        cache.principals[cache_key] = (user, principal)
         return principal
 
     async def _resolved_policies(

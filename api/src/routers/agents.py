@@ -474,38 +474,38 @@ async def get_accessible_tools(
     to be in the caller's own org or global, so a role grant on another
     org's tool-type workflow never surfaces here.
     """
-    from src.models.orm.users import UserRole
+    from shared.role_membership import load_role_memberships
     from src.models.orm.workflow_roles import WorkflowRole
 
     caller = await load_caller(db, user)
     original_user_id = caller_user_id(caller)
     if original_user_id is None:
         return []
-    result = await db.execute(
-        select(UserRole.role_id).where(UserRole.user_id == original_user_id)
-    )
-    role_ids = list(result.scalars().all())
-
+    roles = await load_role_memberships(db, original_user_id)
+    role_ids = roles.all_role_ids
     if not role_ids:
         return []
 
     stmt = (
-        select(Workflow)
+        select(Workflow, WorkflowRole.role_id)
         .join(WorkflowRole, WorkflowRole.workflow_id == Workflow.id)
         .where(Workflow.type == "tool")
         .where(Workflow.is_active.is_(True))
         .where(WorkflowRole.role_id.in_(role_ids))
-        .distinct()
     )
     reach_clause = user_reach(caller).where(Workflow.organization_id)
     if reach_clause is not None:
         stmt = stmt.where(reach_clause)
     result = await db.execute(stmt)
-    tools = result.scalars().all()
+    tools = {
+        workflow.id: workflow
+        for workflow, role_id in result.all()
+        if role_id in roles.at_target(workflow.organization_id)
+    }
 
     return [
         AccessibleTool(id=str(t.id), name=t.name, description=t.tool_description or t.description)
-        for t in tools
+        for t in tools.values()
     ]
 
 

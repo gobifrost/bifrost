@@ -46,7 +46,7 @@ class TestEngineRequestRolesFacade:
         return client
 
     @pytest.mark.asyncio
-    async def test_all_nine_methods_use_exact_http_calls(self):
+    async def test_all_twelve_methods_use_exact_http_calls(self):
         from bifrost.roles import roles as roles_facade
 
         body = _role_body()
@@ -60,6 +60,9 @@ class TestEngineRequestRolesFacade:
             _response("GET", 200, {"form_ids": ["f-1"]}),
             _response("POST", 204, None),
             _response("POST", 204, None),
+            _response("GET", 200, {"role_id": body["id"], "includes": [], "included_by": [], "effective_roles": []}),
+            _response("PUT", 204, None),
+            _response("DELETE", 204, None),
         )
         with patch("bifrost.roles.get_client", return_value=client):
             created = await roles_facade.create(body["name"], description="d")
@@ -110,6 +113,30 @@ class TestEngineRequestRolesFacade:
             assert args == ("POST", f"/api/roles/{body['id']}/forms")
             assert kwargs["json"] == {"form_ids": ["f-1"]}
 
+            inclusions = await roles_facade.list_inclusions(body["id"])
+            assert inclusions == {
+                "role_id": body["id"],
+                "includes": [],
+                "included_by": [],
+                "effective_roles": [],
+            }
+            args, _ = client.engine_request.await_args_list[9]
+            assert args == ("GET", f"/api/roles/{body['id']}/inclusions")
+
+            assert await roles_facade.include(body["id"], "included-role") is None
+            args, _ = client.engine_request.await_args_list[10]
+            assert args == (
+                "PUT",
+                f"/api/roles/{body['id']}/inclusions/included-role",
+            )
+
+            assert await roles_facade.exclude(body["id"], "included-role") is None
+            args, _ = client.engine_request.await_args_list[11]
+            assert args == (
+                "DELETE",
+                f"/api/roles/{body['id']}/inclusions/included-role",
+            )
+
     @pytest.mark.asyncio
     async def test_status_mapping_matches_http(self):
         from bifrost.client import BifrostAPIError, BifrostAuthorizationError
@@ -124,6 +151,9 @@ class TestEngineRequestRolesFacade:
             lambda m: m.list_forms("missing"),
             lambda m: m.assign_users("missing", ["u-1"]),
             lambda m: m.assign_forms("missing", ["f-1"]),
+            lambda m: m.list_inclusions("missing"),
+            lambda m: m.include("missing", "included-role"),
+            lambda m: m.exclude("missing", "included-role"),
         ):
             client = self._client(
                 httpx.Response(404, json={"detail": "x"}, request=request)

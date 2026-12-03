@@ -34,6 +34,12 @@ async def test_human_table_policy_uses_signed_roles_and_fresh_custom_claims(monk
         yield db
 
     monkeypatch.setattr(websocket, "get_db_context", context)
+    async def project(_db, candidate, _target):
+        candidate.roles = list(candidate.role_names)
+        return candidate
+
+    project = AsyncMock(side_effect=project)
+    monkeypatch.setattr(websocket, "policy_principal_at_target", project)
 
     policy_user = await websocket._current_table_policy_user(principal, str(uuid4()))
 
@@ -43,5 +49,9 @@ async def test_human_table_policy_uses_signed_roles_and_fresh_custom_claims(monk
     assert policy_user.roles == principal.role_names
     assert getattr(policy_user, "claims") == {}
     assert getattr(principal, "claims") == {"previous_table": "must not cross the policy boundary"}
+    projected = project.await_args.args[1]
+    assert projected is not principal
+    assert getattr(projected, "claims") == {}
+    assert project.await_args.args[2] == principal.organization_id
     db.get.assert_awaited_once()
     db.execute.assert_not_awaited()

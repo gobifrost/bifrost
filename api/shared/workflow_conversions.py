@@ -48,7 +48,8 @@ from src.models.orm.workflow_conversions import (
 from src.models.orm.workflow_operation_usage import WorkflowOperationUsage
 from src.models.orm.workflow_permissions import WorkflowPermissionGrant
 from src.models.orm.tables import Table
-from src.models.orm.users import RolePermission, User, UserRole, UserRoleBoundary
+from shared.role_membership import direct_role_memberships, effective_permissions_by_role, role_closure
+from src.models.orm.users import User, UserRoleBoundary
 from src.models.orm.workflow_roles import WorkflowRole
 from src.models.orm.workflows import Workflow
 from src.models.contracts.workflow_permissions import (
@@ -339,13 +340,7 @@ async def _authority_snapshot(
 
     lineage = await unattended_lineage(db, workflow.id)
     identity = await db.get(User, lineage.run_user_id)
-    role_rows = list(
-        (
-            await db.execute(
-                select(UserRole.role_id).where(UserRole.user_id == lineage.run_user_id)
-            )
-        ).scalars()
-    )
+    role_rows, _ = await direct_role_memberships(db, lineage.run_user_id)
     boundaries = list(
         (
             await db.execute(
@@ -369,19 +364,8 @@ async def _authority_snapshot(
     role_ids = set(role_rows) | set(workflow_roles)
     if identity is not None:
         role_ids.add(identity.base_role_id)
-    role_permissions = (
-        list(
-            (
-                await db.execute(
-                    select(RolePermission.role_id, RolePermission.permission).where(
-                        RolePermission.role_id.in_(role_ids)
-                    )
-                )
-            ).all()
-        )
-        if role_ids
-        else []
-    )
+    role_permissions = await effective_permissions_by_role(db, role_ids)
+    included_roles = await role_closure(db, role_ids)
     snapshot = {
         "identity_id": str(lineage.run_user_id),
         "identity_updated_at": None
@@ -401,8 +385,13 @@ async def _authority_snapshot(
             for role_id, kind, org_id in boundaries
         ),
         "workflow_role_ids": sorted(str(value) for value in workflow_roles),
+        "included_roles": sorted(
+            (str(role_id), str(included_id))
+            for role_id, includes in included_roles.items() for included_id in includes - {role_id}
+        ),
         "role_permissions": sorted(
-            (str(role_id), permission) for role_id, permission in role_permissions
+            (str(role_id), permission)
+            for role_id, permissions in role_permissions.items() for permission in permissions
         ),
     }
     public = (

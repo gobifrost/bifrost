@@ -9,6 +9,7 @@ import {
 	LayoutGrid,
 	ShieldCheck,
 	Workflow,
+	GitFork,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ import { RoleDialog } from "@/components/roles/RoleDialog";
 import { NOT_ENFORCED_ROLE_NOTES } from "@/lib/builtin-roles";
 import { RolePeoplePanel } from "@/components/roles/RolePeoplePanel";
 import { RolePermissionsPanel } from "@/components/roles/RolePermissionsPanel";
+import { RoleInclusionsPanel } from "@/components/roles/RoleInclusionsPanel";
 import { getErrorMessage } from "@/lib/api-error";
 import { useAuthorization } from "@/services/authorization";
 import {
@@ -60,7 +62,7 @@ import {
 import type { components } from "@/lib/v1";
 
 type ConsumerKey = "users" | "forms" | "agents" | "apps" | "workflows";
-type TabKey = ConsumerKey | "permissions";
+type TabKey = ConsumerKey | "permissions" | "inclusions";
 
 const CONSUMER_TABS: {
 	key: ConsumerKey;
@@ -152,9 +154,11 @@ export function RoleDetail() {
 	const currentTab: TabKey =
 		tab === "permissions"
 			? "permissions"
-			: CONSUMER_TABS.some((t) => t.key === tab)
-				? (tab as ConsumerKey)
-				: "users";
+			: tab === "inclusions"
+				? "inclusions"
+				: CONSUMER_TABS.some((t) => t.key === tab)
+					? (tab as ConsumerKey)
+					: "users";
 	const canManage =
 		!isBuiltin &&
 		authorization.meets({ permission: "roles.readwrite", at: "global" });
@@ -250,7 +254,7 @@ export function RoleDetail() {
 					onValueChange={(v) => navigate(`/roles/${role.id}/${v}`)}
 					className="flex-1 min-h-0 flex flex-col"
 				>
-					<TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3 xl:grid-cols-6">
+					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:grid-cols-3 xl:grid-cols-7">
 						{CONSUMER_TABS.map(({ key, label, Icon }) => {
 							const count = role.consumer_counts?.[key];
 							return (
@@ -276,6 +280,13 @@ export function RoleDetail() {
 							<ShieldCheck className="h-4 w-4" />
 							Permissions
 						</TabsTrigger>
+						<TabsTrigger
+							value="inclusions"
+							className="min-h-11 min-w-0 gap-1.5 whitespace-normal"
+						>
+							<GitFork className="h-4 w-4" />
+							Inclusions
+						</TabsTrigger>
 					</TabsList>
 
 					<TabsContent
@@ -286,6 +297,19 @@ export function RoleDetail() {
 							<RolePermissionsPanel
 								roleId={role.id}
 								isBuiltin={isBuiltin}
+							/>
+						</PageScrollArea>
+					</TabsContent>
+
+					<TabsContent
+						value="inclusions"
+						className="flex min-h-0 flex-1 flex-col"
+					>
+						<PageScrollArea className="lg:overflow-auto">
+							<RoleInclusionsPanel
+								roleId={role.id}
+								roleName={role.name}
+								canManage={authorization.isPlatformAdmin}
 							/>
 						</PageScrollArea>
 					</TabsContent>

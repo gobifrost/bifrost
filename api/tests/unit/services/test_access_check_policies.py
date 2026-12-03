@@ -18,6 +18,7 @@ from src.models.orm.tables import Table
 from src.models.orm.users import Role, User, UserRole
 from src.services.access_check_policies import (
     enforced_policy_principal,
+    project_policy_principal,
     record_table_policy,
 )
 from src.services.authorization.context import AuthorizationContext
@@ -146,6 +147,40 @@ async def test_full_policy_authority_admits_admin_rules_without_a_role_or_actor_
     assert evaluate_action("create", _policies(AUTHORITY_RULE), {}, policy_principal)
     assert evaluate_action("create", _policies(ADMIN_RULE), {}, policy_principal)
     assert not evaluate_action("create", _policies(HR_RULE), {}, policy_principal)
+
+
+async def test_target_projection_keeps_full_authority_and_scopes_roles(
+    db_session, world, monkeypatch
+) -> None:
+    from src.services import access_check_policies
+
+    target = world["org"].id
+    inherited_role = uuid4()
+    principal = UserPrincipal(
+        user_id=world["original"].id,
+        email=world["original"].email,
+        organization_id=target,
+        role_ids=[uuid4()],
+        role_names=["stale"],
+        policy_authorities=frozenset({"platform_admin"}),
+    )
+    principal.claims = {"stale_scope": ["old"]}  # type: ignore[attr-defined]
+
+    async def memberships(_db, user_id, organization_id):
+        assert user_id == principal.user_id
+        assert organization_id == target
+        return [inherited_role], ["Inherited"]
+
+    monkeypatch.setattr(access_check_policies, "effective_role_memberships", memberships)
+    projected = await project_policy_principal(db_session, principal, target)
+
+    assert projected is not principal
+    assert projected.role_ids == [inherited_role]
+    assert projected.role_names == projected.roles == ["Inherited"]
+    assert projected.policy_authorities == frozenset({"platform_admin"})
+    assert projected.claims == {}
+    assert principal.role_names == ["stale"]
+    assert principal.claims == {"stale_scope": ["old"]}
 
 
 async def test_direct_policy_success_does_not_create_an_access_check(db_session, world) -> None:

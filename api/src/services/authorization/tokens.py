@@ -50,7 +50,8 @@ from src.core.principal import UserPrincipal
 from src.models.contracts.workflow_permissions import WorkflowGrant, WorkflowPermissionMode
 from src.models.orm.organizations import Organization
 from src.models.orm.federated_credentials import FederatedCredential
-from src.models.orm.users import Role, RolePermission, User, UserRole
+from shared.role_membership import direct_roles_by_user, effective_permissions_by_role
+from src.models.orm.users import User
 from src.services.authorization.authz import AuthorityStateMissing, read_authority_state, read_epoch
 from src.services.authorization.context import AuthorizationContext, Boundary, BoundaryKind, RoleGrant, build_authorization_context
 from src.services.authorization.explain import Powers, RunUser
@@ -643,6 +644,31 @@ async def issue_access_token(subject: RuntimeSubject | HumanSubject | WorkloadSu
     )
 
 
+async def _role_claims(
+    db: AsyncSession,
+    held_roles: list[tuple[UUID, str]],
+    context: AuthorizationContext,
+) -> list[RoleClaim]:
+    grants = {grant.role_id: grant for grant in context.role_grants}
+    unbounded = await effective_permissions_by_role(
+        db, (role_id for role_id, _ in held_roles if role_id not in grants)
+    )
+    claims = []
+    for role_id, name in held_roles:
+        grant = grants.get(role_id)
+        permissions = unbounded[role_id] if grant is None else grant.permissions
+        boundaries = () if grant is None else grant.boundaries
+        claims.append(RoleClaim(
+            id=role_id,
+            name=name,
+            perm=sorted(permissions),
+            bnd=[
+                (boundary.kind, boundary.organization_id) for boundary in boundaries
+            ],
+        ))
+    return claims
+
+
 async def _snapshot_human_claims(db: AsyncSession, subject: HumanSubject) -> HumanAccessTokenClaims:
     row = (
         await db.execute(
@@ -659,24 +685,8 @@ async def _snapshot_human_claims(db: AsyncSession, subject: HumanSubject) -> Hum
     context = await build_authorization_context(db, subject.user_id)
     if context.home_organization_id is None and not context.is_platform_admin:
         raise TokenSubjectUnavailable("A human account without an organization must be a Platform Admin.")
-    held_roles = (
-        await db.execute(
-            select(Role.id, Role.name)
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(UserRole.user_id == subject.user_id)
-            .order_by(Role.name, Role.id)
-        )
-    ).all()
-    permissions: dict[UUID, list[str]] = {role.id: [] for role in held_roles}
-    if permissions:
-        for role_id, permission in (
-            await db.execute(
-                select(RolePermission.role_id, RolePermission.permission)
-                .where(RolePermission.role_id.in_(permissions))
-            )
-        ).all():
-            permissions[role_id].append(permission)
-    boundaries = {grant.role_id: grant.boundaries for grant in context.role_grants}
+    held_roles = (await direct_roles_by_user(db, [subject.user_id]))[subject.user_id]
+    role_claims = await _role_claims(db, held_roles, context)
     settings = get_settings()
     now = _now()
     return HumanAccessTokenClaims(
@@ -688,10 +698,7 @@ async def _snapshot_human_claims(db: AsyncSession, subject: HumanSubject) -> Hum
             org=row.organization_id, ext=bool(row.is_external), prov=bool(row.is_provider),
             active=row.is_active,
             base=BaseRoleClaim(id=context.base_role_id, perm=sorted(context.base_permissions)),
-            roles=[RoleClaim(
-                id=role.id, name=role.name, perm=sorted(permissions[role.id]),
-                bnd=[(b.kind, b.organization_id) for b in boundaries.get(role.id, ())],
-            ) for role in held_roles],
+            roles=role_claims,
         ),
     )
 
@@ -723,21 +730,8 @@ async def _snapshot_workload_claims(db: AsyncSession, subject: WorkloadSubject) 
     if row is None or not row.is_active or row.is_system or row.identity_kind is None:
         raise TokenSubjectUnavailable("The federated identity is not available.")
     context = await build_authorization_context(db, row.id)
-    held_roles = (
-        await db.execute(
-            select(Role.id, Role.name)
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(UserRole.user_id == row.id)
-            .order_by(Role.name, Role.id)
-        )
-    ).all()
-    permissions: dict[UUID, list[str]] = {role.id: [] for role in held_roles}
-    if permissions:
-        for role_id, permission in (
-            await db.execute(select(RolePermission.role_id, RolePermission.permission).where(RolePermission.role_id.in_(permissions)))
-        ).all():
-            permissions[role_id].append(permission)
-    boundaries = {grant.role_id: grant.boundaries for grant in context.role_grants}
+    held_roles = (await direct_roles_by_user(db, [row.id]))[row.id]
+    role_claims = await _role_claims(db, held_roles, context)
     now = _now()
     settings = get_settings()
     return WorkloadAccessTokenClaims(
@@ -747,10 +741,7 @@ async def _snapshot_workload_claims(db: AsyncSession, subject: WorkloadSubject) 
             id=row.id, email=row.email, name=row.name, kind=row.identity_kind,
             org=row.organization_id, ext=bool(row.is_external), prov=bool(row.is_provider), active=row.is_active,
             base=BaseRoleClaim(id=context.base_role_id, perm=sorted(context.base_permissions)),
-            roles=[RoleClaim(
-                id=role.id, name=role.name, perm=sorted(permissions[role.id]),
-                bnd=[(boundary.kind, boundary.organization_id) for boundary in boundaries.get(role.id, ())],
-            ) for role in held_roles],
+            roles=role_claims,
         ),
         fed=FederatedCredentialClaims(id=credential.id, rev=credential.revision),
     )
@@ -824,29 +815,8 @@ async def _snapshot_claims(
     if user_ids - people.keys():
         raise TokenSubjectUnavailable("A run user or acting user no longer exists.")
 
-    held_roles: dict[UUID, list[tuple[UUID, str]]] = {user_id: [] for user_id in user_ids}
-    for user_id, role_id, role_name in (
-        await db.execute(
-            select(UserRole.user_id, Role.id, Role.name)
-            .join(Role, Role.id == UserRole.role_id)
-            .where(UserRole.user_id.in_(user_ids))
-        )
-    ).all():
-        held_roles[user_id].append((role_id, role_name))
-    for roles in held_roles.values():
-        roles.sort(key=lambda role: (role[1], str(role[0])))
-
-    run_user_roles = held_roles[run_user.user_id]
-    permissions: dict[UUID, list[str]] = {role_id: [] for role_id, _ in run_user_roles}
-    if permissions:
-        for role_id, permission in (
-            await db.execute(
-                select(RolePermission.role_id, RolePermission.permission).where(
-                    RolePermission.role_id.in_(permissions)
-                )
-            )
-        ).all():
-            permissions[role_id].append(permission)
+    held_roles = await direct_roles_by_user(db, user_ids)
+    role_claims = await _role_claims(db, held_roles[run_user.user_id], run_user.ctx)
 
     try:
         epoch = await read_epoch(db)
@@ -854,7 +824,6 @@ async def _snapshot_claims(
         logger.error("authz.epoch_missing: the global authority epoch row is missing; refusing to mint")
         raise
 
-    boundaries = {grant.role_id: grant.boundaries for grant in run_user.ctx.role_grants}
     user_row = people[run_user.user_id]
     usr = UserClaims(
         id=run_user.user_id,
@@ -866,15 +835,7 @@ async def _snapshot_claims(
         prov=bool(user_row.is_provider),
         active=run_user.is_active,
         base=BaseRoleClaim(id=run_user.ctx.base_role_id, perm=sorted(run_user.ctx.base_permissions)),
-        roles=[
-            RoleClaim(
-                id=role_id,
-                name=role_name,
-                perm=sorted(permissions[role_id]),
-                bnd=[(boundary.kind, boundary.organization_id) for boundary in boundaries.get(role_id, ())],
-            )
-            for role_id, role_name in run_user_roles
-        ],
+        roles=role_claims,
     )
     act = None
     if authority.acting_user_id != run_user.user_id:

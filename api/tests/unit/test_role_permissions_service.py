@@ -209,6 +209,25 @@ async def test_identity_permission_edit_retains_runtime_permissions_when_not_sup
 
 
 @pytest.mark.asyncio
+async def test_permission_editor_lists_inherited_permissions_separately(db_session):
+    from src.models.orm.users import RoleInclusion
+    from src.services.role_permissions import describe_role_permissions
+
+    parent, included = await _seed_role(db_session), await _seed_role(db_session)
+    await set_role_permissions(
+        db_session, role_id=included.id, permissions=frozenset({"agents.read"})
+    )
+    db_session.add(RoleInclusion(role_id=parent.id, included_role_id=included.id))
+    await db_session.flush()
+
+    described = await describe_role_permissions(db_session, role_id=parent.id)
+    assert described.permissions == []
+    assert [(item.permission, item.editable) for item in described.inherited_permissions] == [
+        ("agents.read", False)
+    ]
+
+
+@pytest.mark.asyncio
 async def test_runtime_permission_edit_rejects_non_runtime_grants(db_session):
     role = await _seed_role(db_session)
     with pytest.raises(RolePermissionError, match="not an editable runtime permission"):

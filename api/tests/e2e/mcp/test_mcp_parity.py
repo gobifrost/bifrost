@@ -488,6 +488,56 @@ class TestMcpParityRoles:
         )
         assert get_after.status_code == 404
 
+    async def test_role_inclusions_roundtrip(
+        self, admin_context, e2e_client, platform_admin
+    ) -> None:
+        """Role inclusion MCP tools resolve refs and use the REST graph routes."""
+        from src.services.mcp_server.tools.roles import (
+            bifrost_role_inclusion_grant,
+            bifrost_role_inclusion_list,
+            bifrost_role_inclusion_revoke,
+        )
+
+        parent_name = f"mcp-parity-parent-{uuid4().hex[:8]}"
+        child_name = f"mcp-parity-child-{uuid4().hex[:8]}"
+        parent = e2e_client.post(
+            "/api/roles", headers=platform_admin.headers, json={"name": parent_name}
+        )
+        child = e2e_client.post(
+            "/api/roles", headers=platform_admin.headers, json={"name": child_name}
+        )
+        assert parent.status_code == 201, parent.text
+        assert child.status_code == 201, child.text
+        parent_id = str(parent.json()["id"])
+        child_id = str(child.json()["id"])
+
+        try:
+            included = await bifrost_role_inclusion_grant(
+                admin_context, role_ref=parent_name, included_role_ref=child_name
+            )
+            assert included.structured_content == {
+                "role_id": parent_id,
+                "included_role_id": child_id,
+            }
+
+            inclusions = await bifrost_role_inclusion_list(
+                admin_context, role_ref=parent_name
+            )
+            payload = inclusions.structured_content or {}
+            assert payload["role_id"] == parent_id
+            assert [item["id"] for item in payload["includes"]] == [child_id]
+
+            excluded = await bifrost_role_inclusion_revoke(
+                admin_context, role_ref=parent_name, included_role_ref=child_name
+            )
+            assert excluded.structured_content == {
+                "role_id": parent_id,
+                "excluded_role_id": child_id,
+            }
+        finally:
+            e2e_client.delete(f"/api/roles/{parent_id}", headers=platform_admin.headers)
+            e2e_client.delete(f"/api/roles/{child_id}", headers=platform_admin.headers)
+
 
 # =============================================================================
 # Configs

@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from shared.builtin_roles import USER_BASE_PERMISSIONS, USER_ROLE_ID
 from src.models.contracts.role_assignments import RoleBoundaryInput
+from shared.role_membership import RoleMemberships
 from src.services.authorization.context import AuthorizationContext, Boundary, BoundaryKind, RoleGrant
 from src.services.authorization.explain import ALL_ORGS, RunUser
 from src.services.recommended_access import (
@@ -40,7 +41,7 @@ def _holder(*held: RoleRef, home: UUID | None = CONTOSO, placed_at: tuple[UUID, 
     )
     return Holder(
         run_user=RunUser(user_id=ctx.user_id, ctx=ctx, identity_kind="custom", is_active=True),
-        held_roles=frozenset(ref for role in held for ref in (role.name, str(role.id))),
+        memberships=RoleMemberships(direct={role.id: role.name for role in held}),
     )
 
 

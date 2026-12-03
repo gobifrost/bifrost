@@ -675,6 +675,11 @@ async def update_user(
         raise UserServiceError(403, "System user cannot be modified")
     refuse_identity_management(db_user)
     await _lock_user_row(session, db_user)
+    # Protection is based on effective role permissions. Keep inclusion edges
+    # stable while this locked-user update is authorized and applied.
+    from shared.role_membership import lock_role_graph
+
+    await lock_role_graph(session)
     if email is not None:
         refuse_reserved_email(email)
     _authorize_update(
@@ -941,6 +946,11 @@ async def bulk_update_users(
         .execution_options(populate_existing=True)
     )
     users_by_id = {u.id: u for u in rows.scalars().all()}
+    # Role-derived protection and grant ceilings below must see one stable
+    # inclusion graph for the whole batch.
+    from shared.role_membership import lock_role_graph
+
+    await lock_role_graph(session)
     held = await held_permissions_by_user(session, list(users_by_id))
     operators = (
         await _platform_operator_holders(session, list(users_by_id))

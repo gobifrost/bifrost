@@ -1,4 +1,34 @@
-# Nested Roles Spike
+# Nested Roles
+
+## Delivery
+
+Role Detail exposes direct Includes, reverse Included By, and effective
+roles. The Permissions tab shows inherited permissions as read-only.
+The CLI provides `bifrost roles inclusions <role>`,
+`bifrost roles include <role> <included-role>`, and
+`bifrost roles exclude <role> <included-role>`. Both role references
+accept names or UUIDs. The Python SDK and MCP use the same REST operations.
+
+An inclusion is deployment-local authorization state. Git sync and
+Solution packages continue to bind resources by role. Their manifest
+does not write the inclusion graph. A role participating in an inclusion
+must be detached before the role can be deleted, including through Git
+sync. This keeps role deletion from implicitly changing inherited access
+outside the Platform Admin mutation. PostgreSQL enforces the reference.
+
+Bring participating API and worker instances to the role-inclusion build
+before creating edges. PostgreSQL advances the authorization epoch when
+an edge changes. REST, SDK and socket delivery then use refreshed authority
+or a current database projection. File URLs issued before revocation use
+their signed expiry. Exact-path file moves admitted at enqueue use the
+existing move contract, and numbered destinations check current policy in
+the worker.
+
+[Shared role resolver](../../api/shared/role_membership.py) ·
+[Inclusion service](../../api/src/services/role_inclusions.py) ·
+[Policy projection](../../api/src/services/access_check_policies.py)
+
+## Data model
 
 A role inclusion is a saved instruction, such as “Lead includes Triage.”
 Store that instruction once, using role IDs as foreign keys. Compute the
@@ -13,23 +43,6 @@ Use the same transaction and a consistent locking order for checks that
 protect assignments, configured defaults, and externally provisioned
 users against concurrent changes to the graph or its permissions.
 
-## What the Prototype Exercises
-
-The test creates disposable Postgres tables with an organization-bound
-role assignment and two paths to an included role. It feeds the effective
-membership for each target into the real table and file policy engines.
-It exercises SQL compilation for table reads, the WebSocket subscription
-probe and message filter, and table mutations. It also runs the real file
-policy service against a Global policy document shared by two organizations
-and a Global file target, using the same request cache for the decisions.
-It checks that a Global target needs its own Platform assignment. It also
-exercises redundant and last-path removal, role rename, and role deletion
-with cascading foreign keys.
-
-The prototype models Organization and Platform boundaries. The production
-resolver also needs Managed Organizations boundaries, base-role permissions,
-and the direct role membership used by existing policies.
-
 ## Policy Semantics
 
 - For named permissions, evaluate each inherited permission at the
@@ -37,8 +50,10 @@ and the direct role membership used by existing policies.
   inherited permissions at the home boundary.
 - For existing `has_role` predicates, keep the direct-role facts they
   depend on and add only inherited memberships applicable at the policy
-  target. Treat any change to the scoping of direct assignments as a
-  separate compatibility decision. Resolve against the table's owning
+  target. The legacy ID/name check can match a direct role outside its
+  assignment boundary where the caller independently has reach. Scoping
+  existing direct checks would change positive and negated policies, so
+  it needs a separate compatibility decision. Resolve against the table's owning
   scope and, for files, the actual file scope or Solution install. An
   organization file may inherit its policy document from Global while
   retaining its organization as the subject of the check. A Global resource
@@ -64,9 +79,9 @@ and the direct role membership used by existing policies.
 | Authorization | The database context loader, bulk held-permission and privilege reads, human/runtime/federated token minting and reconstruction, impersonation, and the legacy role cache. Register the edge table as an authorization fact so a write invalidates claims in the committing transaction. Use the database or an epoch-validated snapshot for inherited authority. The existing role cache invalidates after a flush, so a reader can repopulate it from pre-commit data. |
 | Role-bound access | App, form, and agent readers, workflow and MCP discovery/execution, and their SDK and worker-local equivalents. Check list, detail, and invoke parity. Review built-in identity checks individually. |
 | Tables | Document get, query and count, single and batch create/update/delete, import/export, the access-check recorder and replay, and subscribe plus per-message reauthorization. Use one target-aware policy principal for each decision. |
-| Files | REST and SDK list/read/write/delete, editor and signed URL issue/finalize paths, manifests, file subscriptions, the deferred move worker, and policy probe/record/replay. Check each candidate scope separately when a read can fall back across scopes. Workspace files use named repository permissions. A signed URL already issued by object storage has its own expiry. An exact-path move accepted at enqueue can run later under today's contract, while numbered destinations are reauthorized in the worker. Decide whether inherited access requires a separate execution-time or immediate-revocation guarantee for these two cases. |
+| Files | REST and SDK list/read/write/delete, editor and signed URL issue/finalize paths, manifests, file subscriptions, the deferred move worker, and policy probe/record/replay. File policy decisions project roles for each candidate resource scope and isolate custom claims by organization and Solution. Workspace files use named repository permissions. |
 | Guarded mutations | Role permission edits, role assignments and removals, base-role changes/defaults, external-user transitions, SCIM mapping and provisioning, and role deletion. Validate privilege changes through every affected ancestor, including holders and configuration that predate the edge. Direct assignment editors and SCIM ownership checks must read direct rows so they can distinguish grants they can manage from inherited access. |
-| Definition lifecycle | Use a single graph service for REST, CLI and MCP writes. Show direct edges and inherited grants on Role Detail, and expose dependents before deleting a role. Git sync currently represents role identity, while Solutions can bind roles to resources. Decide whether Git sync should round-trip edges in the first release and preserve the same validation for any import path that writes them. |
+| Definition lifecycle | REST, CLI and MCP write through the same graph service. Role Detail shows direct dependencies. Git sync validates linked roles before deleting a role definition. Solution access summaries resolve inherited holders at the entity's scope. |
 
 Graph edits can also grant access through a role referenced in a policy
 whose role carries zero named permissions. Restrict inclusion writes to
@@ -101,20 +116,10 @@ accepted moves against the chosen contract.
 
 ## Verification
 
-The final focused run passed 25 tests. The prototype's file and table
-integration case took 0.61 seconds in the test body. The pre-existing
-WebSocket epoch cases accounted for 48.51 seconds of the run.
-API type checks and lint passed. The full backend and frontend suites
-were outside the scope of the spike.
-
-```bash
-BIFROST_CI_FIXTURES=1 ./test.sh \
-  tests/e2e/platform/test_nested_role_policy_spike.py \
-  tests/unit/policies/test_functions.py \
-  tests/unit/policies/test_file_policies.py \
-  tests/unit/policies/test_subscription_logic.py \
-  tests/e2e/api/test_websocket.py::TestWebSocketConnection::test_websocket_closes_before_input_or_delivery_after_epoch_change \
-  tests/e2e/platform/test_file_websocket_subscriptions.py::test_file_subscription_revoked_after_policy_delete \
-  --durations=0 -v
-BIFROST_CI_FIXTURES=1 ./test.sh quality api
-```
+The original temporary-table prototype supplied role facts directly to
+the file policy engine. Production file policy evaluation now resolves
+those facts through the database. The replacement test uses the actual
+role tables and the same target projection that table, file, and resource
+consumers use. It covers a Global file policy document applied to two
+independent organization targets, role removal, and negated table policy
+behavior. [Production tests](../../api/tests/e2e/api/test_role_inclusions.py)

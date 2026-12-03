@@ -462,15 +462,7 @@ class WorkflowRepository(OrgScopedRepository[Workflow]):
         then a single IN-filtered join for the role assignments of every
         role_based candidate in the input.
         """
-        from src.models.orm.users import UserRole
         from shared.workflow_access import user_can_access_workflow
-
-        user_role_ids: set[UUID] = set()
-        if self.user_id is not None:
-            result = await self.session.execute(
-                select(UserRole.role_id).where(UserRole.user_id == self.user_id)
-            )
-            user_role_ids = set(result.scalars().all())
 
         role_based_ids = [w.id for w in workflows if w.access_level == "role_based"]
         workflow_role_ids: dict[UUID, set[UUID]] = {}
@@ -489,7 +481,7 @@ class WorkflowRepository(OrgScopedRepository[Workflow]):
             if user_can_access_workflow(
                 access_level=w.access_level,
                 is_external=self.is_external,
-                user_role_ids=user_role_ids,
+                user_role_ids=await self._roles_at(w.organization_id) if w.id in workflow_role_ids else set(),
                 workflow_role_ids=workflow_role_ids.get(w.id, set()),
             )
         ]

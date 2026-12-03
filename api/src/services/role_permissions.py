@@ -58,6 +58,12 @@ async def set_role_permissions(
     session: AsyncSession, *, role_id: UUID, permissions: frozenset[str]
 ) -> None:
     """Replace a role's permission set wholesale. Refuses builtin roles (409)."""
+    from shared.role_membership import lock_role_graph
+
+    # Permission writes can lock a role and all of its ancestors. Serialize
+    # them before any row lock so no two writers acquire overlapping role rows
+    # in different orders, and so inclusion edges cannot change mid-write.
+    await lock_role_graph(session, exclusive=True)
     if role_id in BUILTIN_ROLE_IDS:
         raise RolePermissionError(409, "Builtin roles cannot be modified")
     for permission in permissions:
@@ -153,20 +159,24 @@ def _item(permission: str, *, editable: bool):
 
 
 async def describe_role_permissions(session: AsyncSession, *, role_id: UUID):
-    """Every permission the role holds, and the identity permissions an
-    editor may choose from. Builtin roles are listed read-only."""
+    """Direct and inherited permissions, plus the editor's vocabulary."""
     from src.models import Role as RoleORM
     from src.models.contracts.role_assignments import RolePermissionsResponse
+    from shared.role_membership import effective_permissions_by_role, lock_role_graph
 
     role = await session.get(RoleORM, role_id)
     if role is None:
         raise RolePermissionError(404, "Role not found")
     editable_vocabulary = set(identity_permissions()) | set(runtime_permissions()) if not role.is_builtin else set()
     held = await get_role_permissions(session, role_id=role_id)
+    await lock_role_graph(session)
+    effective = await effective_permissions_by_role(session, [role_id])
+    inherited = effective.get(role_id, frozenset()) - held
     return RolePermissionsResponse(
         role_id=role_id,
         is_builtin=role.is_builtin,
         permissions=[_item(p, editable=p in editable_vocabulary) for p in sorted(held)],
+        inherited_permissions=[_item(p, editable=False) for p in sorted(inherited)],
         identity_permissions=[
             _item(p, editable=not role.is_builtin) for p in identity_permissions()
         ],
@@ -188,10 +198,12 @@ async def replace_identity_permissions(
     from src.services.audit import emit_audit
     from src.services.authorization.enforce import require_permission
     from src.services.authorization.privilege import is_privileged_principal
+    from shared.role_membership import effective_permissions_by_role, lock_role_graph
 
     # Serialize this decision with permission writes before reading the current
     # set. ``set_role_permissions`` applies its holder invariant to the actual
     # resulting permissions under the same row lock.
+    await lock_role_graph(session, exclusive=True)
     role = (
         await session.execute(
             select(RoleORM).where(RoleORM.id == role_id).with_for_update()
@@ -208,8 +220,8 @@ async def replace_identity_permissions(
             raise RolePermissionError(
                 422, f"{permission!r} is not an identity permission editable here"
             )
-    held = await get_role_permissions(session, role_id=role_id)
-    kept = {p for p in held if parse_permission(p).domain not in IDENTITY_PERMISSION_DOMAINS}
+    direct_held = await get_role_permissions(session, role_id=role_id)
+    kept = {p for p in direct_held if parse_permission(p).domain not in IDENTITY_PERMISSION_DOMAINS}
     resulting = frozenset(kept | set(permissions))
     if runtime_permissions is not None:
         runtime_vocabulary = set(USER_BASE_PERMISSIONS)
@@ -218,14 +230,15 @@ async def replace_identity_permissions(
             if permission not in runtime_vocabulary:
                 raise RolePermissionError(422, f"{permission!r} is not an editable runtime permission")
         resulting = frozenset((resulting - runtime_vocabulary) | set(runtime_permissions))
-    if is_privileged_principal(held) or is_privileged_principal(resulting):
+    effective = await effective_permissions_by_role(session, [role_id])
+    if is_privileged_principal(effective.get(role_id, frozenset())) or is_privileged_principal(resulting):
         try:
             require_permission(caller, "privilegedaccess.readwrite", None)
         except HTTPException as exc:
             raise RolePermissionError(
                 exc.status_code, "Global privileged access is required to edit a privileged role"
             ) from None
-    before = sorted(held)
+    before = sorted(direct_held)
     await set_role_permissions(session, role_id=role_id, permissions=resulting)
     await emit_audit(
         session,

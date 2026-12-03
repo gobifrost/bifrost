@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import event
@@ -20,7 +20,7 @@ from src.services.file_policy_service import (
 
 def _user(org_id):
     return SimpleNamespace(
-        user_id=str(uuid4()), email="u@example.com", organization_id=str(org_id),
+        user_id=uuid4(), email="u@example.com", organization_id=org_id,
         is_platform_admin=False, role_ids=[], role_names=[], claims={},
     )
 
@@ -128,6 +128,107 @@ async def test_cache_builds_the_enforced_principal_once_per_caller(db_session, m
     assert [d.allowed for d in decisions] == [True] * 4
     assert decisions[0].principal is decisions[1].principal
     assert decisions[0].principal is not decisions[2].principal
+
+
+async def test_cache_projects_a_principal_per_file_target(db_session, monkeypatch) -> None:
+    """A global policy must not reuse one org's inherited roles in another."""
+    from shared.role_membership import RoleMemberships
+    from src.services import file_policy_service
+
+    org_a = Organization(id=uuid4(), name=f"CacheA-{uuid4().hex[:8]}", created_by="test")
+    org_b = Organization(id=uuid4(), name=f"CacheB-{uuid4().hex[:8]}", created_by="test")
+    db_session.add_all([org_a, org_b])
+    await db_session.flush()
+    role_id = uuid4()
+    location = f"target-{uuid4().hex[:8]}"
+    await FilePolicyService(db_session).upsert_policy(
+        organization_id=None,
+        location=location,
+        path="",
+        policies=FilePolicies.model_validate({"policies": [{
+            "name": "scoped", "actions": ["read"],
+            "when": {"call": "has_role", "args": ["Scoped role"]},
+        }]}),
+        seed_admin_bypass=False,
+    )
+    memberships = RoleMemberships(
+        inherited={("organization", org_a.id): {role_id: "Scoped role"}}
+    )
+    loaded: list[object] = []
+
+    async def load(_db, user_id):
+        loaded.append(user_id)
+        return memberships
+
+    monkeypatch.setattr(file_policy_service, "load_role_memberships", load)
+    user = _user(org_a.id)
+    service = FilePolicyService(db_session)
+    cache = FilePolicyEvalCache()
+
+    first = await service.evaluate(
+        "read", organization_id=org_a.id, location=location, path="report.txt", user=user, cache=cache
+    )
+    second = await service.evaluate(
+        "read", organization_id=org_b.id, location=location, path="report.txt", user=user, cache=cache
+    )
+
+    assert first.allowed is True
+    assert second.allowed is False
+    assert loaded == [user.user_id]
+    assert set(cache.principals) == {
+        (id(user), org_a.id, None),
+        (id(user), org_b.id, None),
+    }
+
+
+async def test_cache_keeps_solution_claims_on_distinct_policy_principals(
+    db_session, monkeypatch
+) -> None:
+    """One org can resolve the same claim differently for separate installs."""
+    from src.services import file_policy_service
+
+    org = Organization(id=uuid4(), name=f"Cache-{uuid4().hex[:8]}", created_by="test")
+    db_session.add(org)
+    await db_session.flush()
+    solution_a, solution_b = uuid4(), uuid4()
+    location = f"claims-{uuid4().hex[:8]}"
+    await FilePolicyService(db_session).upsert_policy(
+        organization_id=None,
+        location=location,
+        path="",
+        policies=FilePolicies.model_validate({"policies": [{
+            "name": "solution claim", "actions": ["read"],
+            "when": {"in": [str(solution_a), {"claims": "install"}]},
+        }]}),
+        seed_admin_bypass=False,
+    )
+    resolved_for: list[UUID | None] = []
+
+    async def resolve(user, _policies, _db, _org_id, solution_id):
+        resolved_for.append(solution_id)
+        user.claims["install"] = [str(solution_id)]
+
+    monkeypatch.setattr(file_policy_service, "preresolve_for_policies", resolve)
+    service = FilePolicyService(db_session)
+    cache = FilePolicyEvalCache()
+    user = _user(org.id)
+
+    allowed_a = await service.evaluate(
+        "read", organization_id=org.id, solution_id=solution_a,
+        location=location, path="report.txt", user=user, cache=cache,
+    )
+    allowed_b = await service.evaluate(
+        "read", organization_id=org.id, solution_id=solution_b,
+        location=location, path="report.txt", user=user, cache=cache,
+    )
+
+    assert allowed_a.allowed is True
+    assert allowed_b.allowed is False
+    assert resolved_for == [solution_a, solution_b]
+    assert set(cache.principals) == {
+        (id(user), org.id, solution_a),
+        (id(user), org.id, solution_b),
+    }
 
 
 async def test_resolution_memo_is_per_organization(db_session) -> None:

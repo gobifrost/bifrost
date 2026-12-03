@@ -13,6 +13,7 @@ import { test, expect, type AuthedApi } from "./fixtures/api-fixture";
 
 const SUFFIX = Math.random().toString(36).slice(2, 8);
 const ROLE_NAME = `RoleDetail ${SUFFIX}`;
+const INCLUDED_ROLE_NAME = `RoleDetail Included ${SUFFIX}`;
 const USER_EMAIL = `roledetail-${SUFFIX}@e2e.gobifrost.dev`;
 const FORM_NAME = `RoleDetail Form ${SUFFIX}`;
 const WORKFLOW_PATH = `e2e_role_detail_form_${SUFFIX}.py`;
@@ -58,6 +59,7 @@ async function readRoleForms(
 
 test.describe("Roles detail", () => {
 	let roleId: string;
+	let includedRoleId: string;
 	let userId: string;
 	let formId: string;
 
@@ -68,6 +70,14 @@ test.describe("Roles detail", () => {
 		});
 		await expectOk(r, "create role");
 		roleId = (await r.json()).id;
+		const includedRole = await api.post("/api/roles", {
+			data: {
+				name: INCLUDED_ROLE_NAME,
+				description: "Role inclusion target",
+			},
+		});
+		await expectOk(includedRole, "create included role");
+		includedRoleId = (await includedRole.json()).id;
 
 		// Find / create an org we can put the user in.
 		const orgsResp = await api.get("/api/organizations");
@@ -166,6 +176,11 @@ test.describe("Roles detail", () => {
 			await expectDeleted(
 				await api.delete(`/api/roles/${roleId}`),
 				"delete role",
+			);
+		if (includedRoleId)
+			await expectDeleted(
+				await api.delete(`/api/roles/${includedRoleId}`),
+				"delete included role",
 			);
 	});
 
@@ -349,6 +364,55 @@ test.describe("Roles detail", () => {
 		).toBeVisible();
 		await expect(
 			page.getByText(/no forms assigned to this role yet/i),
+		).toBeVisible();
+	});
+
+	test("inclusions tab adds and removes a direct role inclusion", async ({
+		page,
+	}) => {
+		await page.goto(`/roles/${roleId}/inclusions`);
+		await expect(
+			page.getByRole("tab", { name: "Inclusions" }),
+		).toHaveAttribute("aria-selected", "true");
+
+		await page.getByRole("combobox", { name: "Role to Include" }).click();
+		await page.getByText(INCLUDED_ROLE_NAME, { exact: true }).click();
+		const includeResponse = page.waitForResponse(
+			(response) =>
+				response
+					.url()
+					.includes(
+						`/api/roles/${roleId}/inclusions/${includedRoleId}`,
+					) && response.request().method() === "PUT",
+		);
+		await page.getByRole("button", { name: "Include Role" }).click();
+		expect((await includeResponse).status()).toBe(204);
+		await expect(
+			page
+				.getByRole("region", { name: "Includes" })
+				.getByText(INCLUDED_ROLE_NAME),
+		).toBeVisible();
+
+		await page
+			.getByRole("button", { name: `Remove ${INCLUDED_ROLE_NAME}` })
+			.click();
+		await expect(
+			page.getByRole("heading", { name: "Remove Role Inclusion" }),
+		).toBeVisible();
+		const removeResponse = page.waitForResponse(
+			(response) =>
+				response
+					.url()
+					.includes(
+						`/api/roles/${roleId}/inclusions/${includedRoleId}`,
+					) && response.request().method() === "DELETE",
+		);
+		await page.getByRole("button", { name: "Remove Inclusion" }).click();
+		expect((await removeResponse).status()).toBe(204);
+		await expect(
+			page
+				.getByRole("region", { name: "Includes" })
+				.getByText("No includes yet."),
 		).toBeVisible();
 	});
 });

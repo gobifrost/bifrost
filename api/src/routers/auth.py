@@ -1062,11 +1062,12 @@ async def refresh_frame_signin(
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_info(
     current_user: CurrentActiveUser,
+    db: DbSession,
 ) -> UserResponse:
     """
     Get current authenticated user information.
 
-    Returns user info including type, organization, and roles from the JWT token.
+    Returns user info, including roles effective in the user's current organization.
 
     Args:
         current_user: Current authenticated user (from JWT)
@@ -1074,6 +1075,14 @@ async def get_current_user_info(
     Returns:
         User information with roles
     """
+    from shared.role_membership import effective_role_memberships
+
+    roles = current_user.roles
+    if not current_user.embed:
+        _, effective_names = await effective_role_memberships(
+            db, current_user.user_id, current_user.organization_id
+        )
+        roles = list(dict.fromkeys([*roles, *effective_names]))
     return UserResponse(
         id=str(current_user.user_id),
         email=current_user.email,
@@ -1082,7 +1091,7 @@ async def get_current_user_info(
         is_superuser=current_user.is_superuser,
         is_verified=current_user.is_verified,
         organization_id=str(current_user.organization_id) if current_user.organization_id else None,
-        roles=current_user.roles,
+        roles=roles,
     )
 
 

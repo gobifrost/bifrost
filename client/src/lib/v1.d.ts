@@ -496,7 +496,7 @@ export interface paths {
          * Get Current User Info
          * @description Get current authenticated user information.
          *
-         *     Returns user info including type, organization, and roles from the JWT token.
+         *     Returns user info, including roles effective in the user's current organization.
          *
          *     Args:
          *         current_user: Current authenticated user (from JWT)
@@ -1909,6 +1909,41 @@ export interface paths {
          * @description Update a role
          */
         patch: operations["roles.update"];
+        trace?: never;
+    };
+    "/api/roles/{role_id}/inclusions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Role Inclusions */
+        get: operations["roles.inclusions.get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/roles/{role_id}/inclusions/{included_role_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Include a Role */
+        put: operations["roles.inclusions.add"];
+        post?: never;
+        /** Remove a Role Inclusion */
+        delete: operations["roles.inclusions.remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/roles/{role_id}/users": {
@@ -28178,6 +28213,20 @@ export interface components {
              */
             form_ids: string[];
         };
+        /** RoleInclusionsResponse */
+        RoleInclusionsResponse: {
+            /**
+             * Role Id
+             * Format: uuid
+             */
+            role_id: string;
+            /** Includes */
+            includes: components["schemas"]["RoleSummary"][];
+            /** Included By */
+            included_by: components["schemas"]["RoleSummary"][];
+            /** Effective Roles */
+            effective_roles: components["schemas"]["RoleSummary"][];
+        };
         /** RolePermissionItem */
         RolePermissionItem: {
             /** Permission */
@@ -28204,9 +28253,14 @@ export interface components {
             is_builtin: boolean;
             /**
              * Permissions
-             * @description Every permission the role holds.
+             * @description Permissions granted directly by this role and editable where indicated.
              */
             permissions: components["schemas"]["RolePermissionItem"][];
+            /**
+             * Inherited Permissions
+             * @description Permissions inherited through included roles; these are read-only here.
+             */
+            inherited_permissions?: components["schemas"]["RolePermissionItem"][];
             /**
              * Identity Permissions
              * @description The identity permissions an editor may choose from, held or not.
@@ -37026,6 +37080,97 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RolePublic"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "roles.inclusions.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleInclusionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "roles.inclusions.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+                included_role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "roles.inclusions.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+                included_role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

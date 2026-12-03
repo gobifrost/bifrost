@@ -83,7 +83,15 @@ PARITY_HANDLERS: dict[str, set[str]] = {
         "bifrost_agent_update",
         "bifrost_agent_delete",
     },
-    "roles": {"bifrost_role_list", "bifrost_role_create", "bifrost_role_update", "bifrost_role_delete"},
+    "roles": {
+        "bifrost_role_list",
+        "bifrost_role_create",
+        "bifrost_role_update",
+        "bifrost_role_delete",
+        "bifrost_role_inclusion_list",
+        "bifrost_role_inclusion_grant",
+        "bifrost_role_inclusion_revoke",
+    },
     "configs": {
         "bifrost_config_list",
         "bifrost_config_get",

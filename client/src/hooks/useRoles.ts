@@ -98,6 +98,62 @@ export function useRolePermissions(roleId: string | undefined) {
 	);
 }
 
+/** Direct and transitive role relationships for the Role Detail inclusions tab. */
+export function useRoleInclusions(roleId: string | undefined) {
+	return $api.useQuery(
+		"get",
+		"/api/roles/{role_id}/inclusions",
+		{ params: { path: { role_id: roleId ?? "" } } },
+		{ enabled: !!roleId },
+	);
+}
+
+function invalidateRoleInclusionDependents(
+	queryClient: ReturnType<typeof useQueryClient>,
+) {
+	return Promise.all([
+		queryClient.invalidateQueries({ queryKey: ["get", "/api/roles"] }),
+		queryClient.invalidateQueries({
+			queryKey: ["get", "/api/roles/{role_id}"],
+		}),
+		queryClient.invalidateQueries({
+			queryKey: ["get", "/api/roles/{role_id}/inclusions"],
+		}),
+		queryClient.invalidateQueries({
+			queryKey: ["get", "/api/roles/{role_id}/permissions"],
+		}),
+		queryClient.invalidateQueries({
+			queryKey: ["get", "/api/users/{user_id}/role-assignments"],
+		}),
+		queryClient.invalidateQueries({ queryKey: USER_ACCESS_QUERY_KEY }),
+		invalidateAuthorization(queryClient),
+	]);
+}
+
+/** Add a direct role inclusion. The endpoint is idempotent. */
+export function useIncludeRole() {
+	const queryClient = useQueryClient();
+	return $api.useMutation(
+		"put",
+		"/api/roles/{role_id}/inclusions/{included_role_id}",
+		{
+			onSuccess: () => invalidateRoleInclusionDependents(queryClient),
+		},
+	);
+}
+
+/** Remove a direct role inclusion. The endpoint is idempotent. */
+export function useExcludeRole() {
+	const queryClient = useQueryClient();
+	return $api.useMutation(
+		"delete",
+		"/api/roles/{role_id}/inclusions/{included_role_id}",
+		{
+			onSuccess: () => invalidateRoleInclusionDependents(queryClient),
+		},
+	);
+}
+
 /** Replace a role's identity permissions; its other permissions are kept. */
 export function useUpdateRolePermissions() {
 	const queryClient = useQueryClient();

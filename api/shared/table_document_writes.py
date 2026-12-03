@@ -44,7 +44,7 @@ from shared.table_documents import (
 from src.core.principal import UserPrincipal
 from src.models.orm.tables import Document, Table
 from src.services.access_check_policies import (
-    enforced_policy_principal,
+    policy_principal_at_target,
     record_table_policy,
 )
 from src.services.audit import emit_table_policy_deny
@@ -129,7 +129,7 @@ async def require_update_policy(
     single ``policy.deny`` audit row on either failure, generic 403 detail,
     and no uncommitted caller mutations allowed at call time.
     """
-    policy_user = await enforced_policy_principal(db, user)
+    policy_user = await policy_principal_at_target(db, user, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(
         policy_user,
@@ -421,7 +421,7 @@ async def batch_write_table_documents(
     commit, and single ``table_invalidated`` publication when state changed.
     Successful documents preserve submission order.
     """
-    policy_user = await enforced_policy_principal(db, user)
+    policy_user = await policy_principal_at_target(db, user, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(
         policy_user,
@@ -496,7 +496,7 @@ async def batch_delete_table_documents(
     least one row was removed. Deleted IDs return in input order.
     """
     repo = DocumentRepository(db, table)
-    policy_user = await enforced_policy_principal(db, user)
+    policy_user = await policy_principal_at_target(db, user, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(
         policy_user,

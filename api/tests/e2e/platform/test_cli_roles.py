@@ -159,3 +159,46 @@ class TestCliRoles:
 
         # Cleanup to keep fixtures clean across the session.
         _invoke(["--json", "delete", str(role_id)])
+
+    def test_inclusions_include_exclude_roundtrip(
+        self, cli_client, _invoke, e2e_client, platform_admin
+    ) -> None:
+        """Nested-role commands resolve names and expose the REST graph."""
+        parent_name = f"cli-role-parent-{uuid4().hex[:8]}"
+        child_name = f"cli-role-child-{uuid4().hex[:8]}"
+        parent = e2e_client.post(
+            "/api/roles", headers=platform_admin.headers, json={"name": parent_name}
+        )
+        child = e2e_client.post(
+            "/api/roles", headers=platform_admin.headers, json={"name": child_name}
+        )
+        assert parent.status_code == 201, parent.text
+        assert child.status_code == 201, child.text
+        parent_id = str(parent.json()["id"])
+        child_id = str(child.json()["id"])
+
+        try:
+            include = _invoke(["--json", "include", parent_name, child_name])
+            assert include.exit_code == 0, include.output
+            assert json.loads(include.output) == {
+                "included_role_id": child_id,
+                "role_id": parent_id,
+            }
+
+            inclusions = _invoke(["--json", "inclusions", parent_name])
+            assert inclusions.exit_code == 0, inclusions.output
+            payload = json.loads(inclusions.output)
+            assert payload["role_id"] == parent_id
+            assert [item["id"] for item in payload["includes"]] == [child_id]
+            assert payload["included_by"] == []
+            assert [item["id"] for item in payload["effective_roles"]] == [child_id]
+
+            exclude = _invoke(["--json", "exclude", parent_name, child_name])
+            assert exclude.exit_code == 0, exclude.output
+            assert json.loads(exclude.output) == {
+                "excluded_role_id": child_id,
+                "role_id": parent_id,
+            }
+        finally:
+            e2e_client.delete(f"/api/roles/{parent_id}", headers=platform_admin.headers)
+            e2e_client.delete(f"/api/roles/{child_id}", headers=platform_admin.headers)

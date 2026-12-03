@@ -30,7 +30,7 @@ from src.models.contracts.export_import import (
     OAuthProviderExportItem, TableExportFile, TableExportItem,
 )
 from src.services.authorization.enforce import Caller, require_permission, user_reach, permitted_organizations
-from src.services.access_check_policies import enforced_policy_principal
+from src.services.access_check_policies import policy_principal_at_target
 from src.services.table_policy_loader import load_resolved_table_policies
 from src.core.pubsub import publish_table_invalidated
 from src.repositories.integrations import retype_integration_config_values
@@ -1189,7 +1189,7 @@ async def _preflight_integration(db, caller: Caller, item: IntegrationExportItem
 
 
 async def _write_imported_documents(db, caller: Caller, table: Table, documents: list[DocumentExportItem]) -> None:
-    principal = await enforced_policy_principal(db, caller.principal)
+    principal = await policy_principal_at_target(db, caller.principal, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(principal, policies, db, table.organization_id, table.solution_id)
     actor = str(caller.principal.user_id)

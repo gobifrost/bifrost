@@ -179,28 +179,3 @@ async def ensure_user_provisioned(
         organization_id=matched_org.id,
         was_created=True,
     )
-
-
-async def get_user_roles(
-    db: AsyncSession,
-    user_id: UUID,
-) -> list[str]:
-    """
-    Get all role names for a user.
-
-    Args:
-        db: Database session
-        user_id: User UUID
-
-    Returns:
-        List of role names
-    """
-    from sqlalchemy import select
-    from src.models import Role, UserRole
-
-    result = await db.execute(
-        select(Role.name)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(UserRole.user_id == user_id)
-    )
-    return list(result.scalars().all())

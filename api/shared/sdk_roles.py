@@ -220,18 +220,12 @@ async def get_role_holders(
 async def get_role_permissions(
     session: AsyncSession, role_ids: list[UUID]
 ) -> dict[UUID, list[str]]:
-    """Each global role definition's granted permissions, sorted."""
-    from src.models.orm.users import RolePermission as RolePermissionORM
+    """Each role's effective grants, including its included roles."""
+    from shared.role_membership import effective_permissions_by_role, lock_role_graph
 
-    rows = await session.execute(
-        select(RolePermissionORM.role_id, RolePermissionORM.permission)
-        .where(RolePermissionORM.role_id.in_(role_ids))
-        .order_by(RolePermissionORM.permission)
-    )
-    permissions: dict[UUID, list[str]] = {role_id: [] for role_id in role_ids}
-    for role_id, permission in rows.all():
-        permissions[role_id].append(permission)
-    return permissions
+    await lock_role_graph(session)
+    permissions = await effective_permissions_by_role(session, role_ids)
+    return {role_id: sorted(held) for role_id, held in permissions.items()}
 
 
 async def get_role_placements(
@@ -503,7 +497,11 @@ async def delete_role(
     from src.services.solutions.guard import (
         assert_role_not_bound_to_solution_managed,
     )
+    from shared.role_membership import direct_role_inclusion_edges, lock_role_graph
 
+    # Inclusion mutations take this graph lock exclusively. Acquire it before
+    # the role row so a delete cannot race a newly attached inclusion.
+    await lock_role_graph(session)
     result = await session.execute(select(RoleORM).where(RoleORM.id == role_id).with_for_update())
     role = result.scalar_one_or_none()
 
@@ -511,6 +509,8 @@ async def delete_role(
         raise RoleServiceError(404, "Role not found")
     if role.is_builtin:
         raise RoleServiceError(409, "Builtin roles cannot be deleted")
+    if await direct_role_inclusion_edges(session, [role_id]):
+        raise RoleServiceError(409, "Remove this role's inclusions before deleting it")
     from shared.base_role_defaults import BaseRoleDefaultError, refuse_referenced_default_base_role_deletion
 
     try:
