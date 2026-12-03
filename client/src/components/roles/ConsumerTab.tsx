@@ -2,7 +2,7 @@ import { getErrorMessage } from "@/lib/api-error";
 import { ConsumerCards } from "./ConsumerCards";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useDialogReturnFocus } from "@/hooks/useDialogReturnFocus";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Building2, Plus, Star, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -95,6 +95,7 @@ export interface ConsumerTabProps {
 	candidatesLoading: boolean;
 	candidatesReadState?: ConsumerReadState;
 	consumerLabel: string;
+	sectionTitle?: string;
 	emptyHint: string;
 	/** Header label for the primary column (defaults to "Name"). */
 	primaryColumnLabel?: string;
@@ -133,6 +134,7 @@ export function ConsumerTab({
 	candidatesLoading,
 	candidatesReadState,
 	consumerLabel,
+	sectionTitle,
 	emptyHint,
 	primaryColumnLabel = "Name",
 	secondaryColumnLabel = "Description",
@@ -147,6 +149,7 @@ export function ConsumerTab({
 	onAssign,
 	onUnassign,
 }: ConsumerTabProps) {
+	const headingId = useId();
 	const desktop = useMediaQuery("(min-width: 1024px)");
 	const [internalSearch, setInternalSearch] = useState("");
 	const search = searchValue ?? internalSearch;
@@ -231,24 +234,43 @@ export function ConsumerTab({
 		}
 	};
 
+	const assignButton = (
+		<Button
+			size={sectionTitle ? "sm" : "default"}
+			variant={sectionTitle ? "outline" : "default"}
+			className={sectionTitle ? "max-sm:h-11" : "min-h-11"}
+			onClick={() => {
+				onRequestCandidates?.();
+				setDrawerOpen(true);
+			}}
+		>
+			<Plus aria-hidden="true" />
+			Assign {sectionTitle ?? consumerLabel}
+		</Button>
+	);
+
 	return (
-		<div className="flex min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1">
-			<div className="flex flex-col gap-3 sm:flex-row sm:items-center [&_input]:min-h-11 [&>button]:min-h-11">
+		<div
+			role={sectionTitle ? "region" : undefined}
+			aria-labelledby={sectionTitle ? headingId : undefined}
+			className={sectionTitle
+				? "flex min-w-0 flex-col gap-3 lg:min-h-56 lg:flex-1"
+				: "flex min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1"}
+		>
+			{sectionTitle && (
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h2 id={headingId} className="text-base font-semibold">{sectionTitle}</h2>
+					{assignButton}
+				</div>
+			)}
+			<div className="flex flex-col gap-3 sm:flex-row sm:items-center [&_input]:min-h-11">
 				<SearchBox
 					value={search}
 					onChange={onSearchChange ?? setInternalSearch}
 					placeholder={`Search ${consumerLabel}...`}
 					className="flex-1"
 				/>
-				<Button
-					onClick={() => {
-						onRequestCandidates?.();
-						setDrawerOpen(true);
-					}}
-				>
-					<Plus className="h-4 w-4 mr-1.5" />
-					Assign {consumerLabel}
-				</Button>
+				{!sectionTitle && assignButton}
 			</div>
 
 			<ConsumerReadError

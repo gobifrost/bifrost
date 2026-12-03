@@ -229,16 +229,23 @@ BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-l
 
 ### Role detail membership
 
-The Members tab shows roles that directly inherit access from the current role,
-followed by users assigned directly to it. Existing user assignment links open
-Members. The Inclusions tab shows where the current role gets its access.
-Both tabs read the same role relationship endpoint.
+Members brings both directions of role membership together. Roles lists the
+roles that directly inherit access from the current role. Member Of lists the
+roles it directly inherits access from and has a searchable Add Role dialog.
+Nested Roles reveals additional roles reached through those relationships.
+Users appears underneath with its existing assignment flow. Existing user and
+inclusion links open Members, and the count badge links to Member Of.
+
+The browser paths cover user assignment and removal, role membership in both
+directions, and navigation from the count badge to Member Of.
 
 ```bash
-./test.sh client unit src/components/roles/RoleInclusionsPanel.test.tsx \
-  src/pages/RoleDetail.test.tsx src/pages/Roles.test.tsx
+./test.sh client unit src/components/roles/RoleRelationships.test.tsx \
+  src/components/roles/RolePermissionsPanel.test.tsx \
+  src/components/roles/ConsumerTab.test.tsx src/pages/RoleDetail.test.tsx \
+  src/pages/Roles.test.tsx
 
 BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local \
   BIFROST_TEST_USE_CLIENT_IMAGE=1 ./test.sh client e2e e2e/roles.detail.admin.spec.ts \
-  --grep 'members → users drawer|inclusions tab adds and removes'
+  --grep 'members → users drawer|members adds and removes'
 ```

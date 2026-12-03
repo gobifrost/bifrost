@@ -370,16 +370,19 @@ test.describe("Roles detail", () => {
 		).toBeVisible();
 	});
 
-	test("inclusions tab adds and removes a direct role inclusion", async ({
+	test("members adds and removes a direct role membership", async ({
 		page,
 	}) => {
-		await page.goto(`/roles/${roleId}/inclusions`);
+		await page.goto(`/roles/${roleId}/users`);
 		await expect(
-			page.getByRole("tab", { name: "Inclusions" }),
+			page.getByRole("tab", { name: "Members" }),
 		).toHaveAttribute("aria-selected", "true");
 
-		await page.getByRole("combobox", { name: "Role to Include" }).click();
-		await page.getByText(INCLUDED_ROLE_NAME, { exact: true }).click();
+		const memberOf = page.getByRole("region", { name: "Member Of" });
+		await memberOf.getByRole("button", { name: "Add Role" }).click();
+		const addRole = page.getByRole("dialog", { name: "Add Role" });
+		await addRole.getByRole("combobox", { name: "Search roles" }).fill(INCLUDED_ROLE_NAME);
+		await addRole.getByRole("option", { name: INCLUDED_ROLE_NAME, exact: true }).click();
 		const includeResponse = page.waitForResponse(
 			(response) =>
 				response
@@ -388,11 +391,10 @@ test.describe("Roles detail", () => {
 						`/api/roles/${roleId}/inclusions/${includedRoleId}`,
 					) && response.request().method() === "PUT",
 		);
-		await page.getByRole("button", { name: "Include Role" }).click();
+		await addRole.getByRole("button", { name: "Add Role" }).click();
 		expect((await includeResponse).status()).toBe(204);
 		await expect(
-			page
-				.getByRole("region", { name: "Includes" })
+			memberOf
 				.getByText(INCLUDED_ROLE_NAME),
 		).toBeVisible();
 
@@ -404,16 +406,15 @@ test.describe("Roles detail", () => {
 		});
 		await backToRoles.click();
 		await inclusionBadge.click();
-		await expect(page.getByRole("tab", { name: "Inclusions" })).toHaveAttribute(
+		await expect(memberOf).toBeFocused();
+		await expect(page.getByRole("tab", { name: "Members" })).toHaveAttribute(
 			"aria-selected",
 			"true",
 		);
 
-		await page
-			.getByRole("region", { name: "Includes" })
+		await memberOf
 			.getByRole("link", { name: INCLUDED_ROLE_NAME, exact: true })
 			.click();
-		await page.getByRole("tab", { name: "Members" }).click();
 		await page
 			.getByRole("region", { name: "Roles" })
 			.getByRole("link", { name: ROLE_NAME, exact: true })
@@ -423,7 +424,7 @@ test.describe("Roles detail", () => {
 			.getByRole("button", { name: `Remove ${INCLUDED_ROLE_NAME}` })
 			.click();
 		await expect(
-			page.getByRole("heading", { name: "Remove Role Inclusion" }),
+			page.getByRole("heading", { name: "Remove Role" }),
 		).toBeVisible();
 		const removeResponse = page.waitForResponse(
 			(response) =>
@@ -433,12 +434,11 @@ test.describe("Roles detail", () => {
 						`/api/roles/${roleId}/inclusions/${includedRoleId}`,
 					) && response.request().method() === "DELETE",
 		);
-		await page.getByRole("button", { name: "Remove Inclusion" }).click();
+		await page.getByRole("button", { name: "Remove Role" }).click();
 		expect((await removeResponse).status()).toBe(204);
 		await expect(
-			page
-				.getByRole("region", { name: "Includes" })
-				.getByText("This role has no direct inclusions."),
+			memberOf
+				.getByText("No roles added."),
 		).toBeVisible();
 
 		await backToRoles.click();

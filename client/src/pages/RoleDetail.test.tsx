@@ -64,10 +64,13 @@ vi.mock("@/hooks/useOrganizations", () => ({
 	useOrganizations: () => ({ data: [] }),
 }));
 
-vi.mock("@/components/roles/RoleInclusionsPanel", () => ({
-	RoleMemberRoles: () => <h2>Roles</h2>,
-	RoleInclusionsPanel: ({ canManage }: { canManage: boolean }) => (
-		<p>Inclusions panel{canManage ? " (admin)" : ""}</p>
+vi.mock("@/components/roles/RoleRelationships", () => ({
+	RoleRelationships: ({ canManage }: { canManage: boolean }) => (
+		<>
+			<h2>Roles</h2>
+			<h2>Member Of</h2>
+			{canManage && <button type="button">Add Role</button>}
+		</>
 	),
 }));
 
@@ -162,21 +165,21 @@ describe("RoleDetail", () => {
 		const sections = screen.getAllByRole("heading", { level: 2 });
 		expect(sections.map((section) => section.textContent)).toEqual([
 			"Roles",
+			"Member Of",
 			"Users",
 		]);
 		expect(screen.getByText("Avery Chen")).toBeInTheDocument();
 	});
 
-	it("adds an Inclusions tab with platform-admin-only management", () => {
+	it("opens Members from older inclusion links", () => {
 		renderAt("/roles/role-1/inclusions");
 
-		expect(screen.getByRole("tab", { name: "Inclusions" })).toHaveAttribute(
+		expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
 			"aria-selected",
 			"true",
 		);
-		expect(
-			screen.getByText("Inclusions panel (admin)"),
-		).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add Role" })).toBeInTheDocument();
+		expect(screen.queryByRole("tab", { name: "Inclusions" })).not.toBeInTheDocument();
 	});
 
 	it("hides edit and delete from callers who can only view roles", () => {

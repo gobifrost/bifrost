@@ -323,7 +323,7 @@ describe("Roles", () => {
 	});
 
 	it.each([false, true])(
-		"links included role counts to the Inclusions tab (compact layout: %s)",
+		"links included role counts to Member Of (compact layout: %s)",
 		(compact) => {
 			mockUseMediaQuery.mockReturnValue(compact);
 			mockUseRolesPage.mockReturnValue(page([
@@ -335,7 +335,7 @@ describe("Roles", () => {
 
 			expect(screen.getByRole("link", {
 				name: `2 included roles in ${role.name}`,
-			})).toHaveAttribute("href", `/roles/${role.id}/inclusions`);
+			})).toHaveAttribute("href", `/roles/${role.id}/users#member-of`);
 			expect(screen.queryByText("0 Included")).not.toBeInTheDocument();
 		},
 	);

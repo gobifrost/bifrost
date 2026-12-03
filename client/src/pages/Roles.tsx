@@ -258,7 +258,7 @@ function RoleInclusionBadge({ role }: { role: Role }) {
 
 	return (
 		<Link
-			to={`/roles/${role.id}/inclusions`}
+			to={`/roles/${role.id}/users#member-of`}
 			aria-label={`${count} included ${count === 1 ? "role" : "roles"} in ${role.name}`}
 			className="group/inclusion inline-flex min-h-11 shrink-0 items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
 			onClick={(event) => event.stopPropagation()}

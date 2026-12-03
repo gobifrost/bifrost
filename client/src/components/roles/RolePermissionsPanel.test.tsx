@@ -323,10 +323,8 @@ describe("RolePermissionsPanel", () => {
 		});
 		expect(within(inherited).getByText("Read Configuration")).toBeVisible();
 		expect(
-			within(inherited).getByText(
-				/manage the relationship in the inclusions tab/i,
-			),
-		).toBeVisible();
+			within(inherited).getByRole("link", { name: "Member Of" }),
+		).toHaveAttribute("href", "/roles/role-1/users#member-of");
 	});
 
 	it("says once on an area when every domain there takes effect with R3b", () => {

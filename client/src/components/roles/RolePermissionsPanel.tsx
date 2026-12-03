@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { AlertCircle, Loader2, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -470,8 +471,11 @@ export function RolePermissionsPanel({
 							Inherited Permissions
 						</h2>
 						<p className="text-sm text-muted-foreground">
-							Granted through included roles. Manage the
-							relationship in the Inclusions tab.
+							Granted through roles listed under{" "}
+						<Link to={`/roles/${roleId}/users#member-of`} className="underline">
+							Member Of
+						</Link>
+						.
 						</p>
 					</div>
 					<ul className="flex flex-wrap gap-2 rounded-sm border border-border/70 p-3">

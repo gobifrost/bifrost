@@ -98,7 +98,7 @@ export function useRolePermissions(roleId: string | undefined) {
 	);
 }
 
-/** Direct and transitive role relationships for the Members and Inclusions tabs. */
+/** Direct and transitive role relationships for role membership management. */
 export function useRoleInclusions(roleId: string | undefined) {
 	return $api.useQuery(
 		"get",

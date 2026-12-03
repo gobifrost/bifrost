@@ -9,7 +9,6 @@ import {
 	LayoutGrid,
 	ShieldCheck,
 	Workflow,
-	GitFork,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -51,10 +50,7 @@ import { RoleDialog } from "@/components/roles/RoleDialog";
 import { NOT_ENFORCED_ROLE_NOTES } from "@/lib/builtin-roles";
 import { RolePeoplePanel } from "@/components/roles/RolePeoplePanel";
 import { RolePermissionsPanel } from "@/components/roles/RolePermissionsPanel";
-import {
-	RoleInclusionsPanel,
-	RoleMemberRoles,
-} from "@/components/roles/RoleInclusionsPanel";
+import { RoleRelationships } from "@/components/roles/RoleRelationships";
 import { getErrorMessage } from "@/lib/api-error";
 import { useAuthorization } from "@/services/authorization";
 import {
@@ -65,7 +61,7 @@ import {
 import type { components } from "@/lib/v1";
 
 type ConsumerKey = "users" | "forms" | "agents" | "apps" | "workflows";
-type TabKey = ConsumerKey | "permissions" | "inclusions";
+type TabKey = ConsumerKey | "permissions";
 
 const CONSUMER_TABS: {
 	key: ConsumerKey;
@@ -157,11 +153,9 @@ export function RoleDetail() {
 	const currentTab: TabKey =
 		tab === "permissions"
 			? "permissions"
-			: tab === "inclusions"
-				? "inclusions"
-				: CONSUMER_TABS.some((t) => t.key === tab)
-					? (tab as ConsumerKey)
-					: "users";
+			: CONSUMER_TABS.some((t) => t.key === tab)
+				? (tab as ConsumerKey)
+				: "users";
 	const canManage =
 		!isBuiltin &&
 		authorization.meets({ permission: "roles.readwrite", at: "global" });
@@ -257,7 +251,7 @@ export function RoleDetail() {
 					onValueChange={(v) => navigate(`/roles/${role.id}/${v}`)}
 					className="flex-1 min-h-0 flex flex-col"
 				>
-					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:grid-cols-3 xl:grid-cols-7">
+					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:grid-cols-3 xl:grid-cols-6">
 						{CONSUMER_TABS.map(({ key, label, Icon }) => {
 							const count =
 								key === "users" ? undefined : role.consumer_counts?.[key];
@@ -284,13 +278,6 @@ export function RoleDetail() {
 							<ShieldCheck className="h-4 w-4" />
 							Permissions
 						</TabsTrigger>
-						<TabsTrigger
-							value="inclusions"
-							className="min-h-11 min-w-0 whitespace-normal"
-						>
-							<GitFork className="h-4 w-4" />
-							Inclusions
-						</TabsTrigger>
 					</TabsList>
 
 					<TabsContent
@@ -306,36 +293,17 @@ export function RoleDetail() {
 					</TabsContent>
 
 					<TabsContent
-						value="inclusions"
-						className="flex min-h-0 flex-1 flex-col"
-					>
-						<PageScrollArea className="lg:overflow-auto">
-							<RoleInclusionsPanel
-								roleId={role.id}
-								roleName={role.name}
-								canManage={authorization.isPlatformAdmin}
-							/>
-						</PageScrollArea>
-					</TabsContent>
-
-					<TabsContent
 						value="users"
 						className="flex min-h-0 flex-1 flex-col"
 					>
 						<PageScrollArea className="flex flex-col gap-6">
-							<RoleMemberRoles roleId={role.id} />
-							<section
-								aria-labelledby="role-user-members-heading"
-								className="flex flex-col gap-3 lg:min-h-56 lg:flex-1"
-							>
-								<h2
-									id="role-user-members-heading"
-									className="text-base font-semibold"
-								>
-									Users
-								</h2>
-								<UsersTab roleId={role.id} />
-							</section>
+							<RoleRelationships
+								key={role.id}
+								roleId={role.id}
+								roleName={role.name}
+								canManage={authorization.isPlatformAdmin}
+							/>
+							<UsersTab roleId={role.id} />
 						</PageScrollArea>
 					</TabsContent>
 					<TabsContent
@@ -531,6 +499,7 @@ function UsersTab({ roleId }: { roleId: string }) {
 				onRetry: () => void retryCandidates(),
 			}}
 			consumerLabel="users"
+			sectionTitle="Users"
 			emptyHint={
 				search
 					? "No assigned users match your search."
