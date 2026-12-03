@@ -236,3 +236,70 @@ async def test_runtime_permission_edit_rejects_non_runtime_grants(db_session):
             runtime_permissions=["roles.readwrite"],
         )
     assert await get_role_permissions(db_session, role_id=role.id) == set()
+
+
+def _role_manager_caller():
+    """A caller who can manage roles but holds no privileged access."""
+    from src.core.principal import UserPrincipal
+    from src.services.authorization.context import (
+        AuthorizationContext,
+        Boundary,
+        BoundaryKind,
+        RoleGrant,
+    )
+    from src.services.authorization.enforce import Caller
+
+    principal = UserPrincipal(
+        user_id=uuid4(),
+        email="roles@example.com",
+        organization_id=None,
+        name="Role Manager",
+        is_superuser=False,
+        is_verified=True,
+    )
+    return Caller(
+        principal,
+        AuthorizationContext(
+            user_id=principal.user_id,
+            home_organization_id=None,
+            base_role_id=USER_ROLE_ID,
+            is_external=False,
+            base_permissions=frozenset(),
+            role_grants=(
+                RoleGrant(
+                    uuid4(),
+                    frozenset({"roles.readwrite"}),
+                    (Boundary(BoundaryKind.PLATFORM),),
+                ),
+            ),
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_editing_a_role_included_by_a_privileged_role_requires_privileged_access(db_session):
+    from src.models.orm.users import RoleInclusion
+
+    privileged, included = await _seed_role(db_session), await _seed_role(db_session)
+    await set_role_permissions(
+        db_session, role_id=privileged.id, permissions=frozenset({"users.impersonate"})
+    )
+    db_session.add(RoleInclusion(role_id=privileged.id, included_role_id=included.id))
+    await db_session.flush()
+
+    with pytest.raises(RolePermissionError) as exc_info:
+        await replace_identity_permissions(
+            db_session, caller=_role_manager_caller(), role_id=included.id,
+            permissions=["users.read"],
+        )
+    assert exc_info.value.status_code == 403
+    assert await get_role_permissions(db_session, role_id=included.id) == set()
+
+
+@pytest.mark.asyncio
+async def test_editing_an_ordinary_role_needs_only_role_management(db_session):
+    role = await _seed_role(db_session)
+    await replace_identity_permissions(
+        db_session, caller=_role_manager_caller(), role_id=role.id, permissions=["users.read"],
+    )
+    assert await get_role_permissions(db_session, role_id=role.id) == {"users.read"}

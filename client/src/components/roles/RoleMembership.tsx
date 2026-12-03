@@ -757,7 +757,7 @@ function RemoveMembersDialog({
 	roleId: string;
 	roleName: string;
 	onClose: () => void;
-	onRemoved: () => void;
+	onRemoved: (removed: MemberRow[]) => void;
 }) {
 	const unassign = useBulkUnassignUsers();
 	const exclude = useExcludeRole();
@@ -790,7 +790,7 @@ function RemoveMembersDialog({
 				});
 			}
 			toast.success(`Removed ${label}`);
-			onRemoved();
+			onRemoved(target.rows);
 			onClose();
 		} catch (err) {
 			setError(getErrorMessage(err, `Could not remove ${label}.`));
@@ -871,6 +871,20 @@ export function RoleMembership({
 	);
 	const ready = !!inclusions.data;
 
+	const userTotalLoaded = users.data?.total;
+	useEffect(() => {
+		// Removing the last rows of a later page leaves it empty; step back.
+		if (
+			userTotalLoaded !== undefined &&
+			offset > 0 &&
+			offset >= userTotalLoaded
+		)
+			setOffset(
+				Math.max(0, Math.ceil(userTotalLoaded / PAGE_SIZE) - 1) *
+					PAGE_SIZE,
+			);
+	}, [userTotalLoaded, offset]);
+
 	useEffect(() => {
 		if (hash === "#member-of" && ready) {
 			memberOfRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -903,6 +917,10 @@ export function RoleMembership({
 		rows.filter((row) => keys.has(rowKey(row)));
 	const pickedMembers = chosen(memberRows, selectedMembers);
 	const pickedParents = chosen(parentRows, selectedParents);
+	const changePage = (next: number) => {
+		setOffset(next);
+		setSelectedMembers(new Set());
+	};
 
 	return (
 		<div className="flex flex-col gap-8">
@@ -926,6 +944,7 @@ export function RoleMembership({
 					onSearch={(value) => {
 						setSearch(value);
 						setOffset(0);
+						setSelectedMembers(new Set());
 					}}
 					placeholder="Search members..."
 					onAdd={() => setAddOpen("members")}
@@ -985,9 +1004,9 @@ export function RoleMembership({
 									page + 1 >= pages || users.isFetching
 								}
 								onPrevious={() =>
-									setOffset(Math.max(0, offset - PAGE_SIZE))
+									changePage(Math.max(0, offset - PAGE_SIZE))
 								}
-								onNext={() => setOffset(offset + PAGE_SIZE)}
+								onNext={() => changePage(offset + PAGE_SIZE)}
 							/>
 						}
 					/>
@@ -1024,7 +1043,10 @@ export function RoleMembership({
 				</div>
 				<SectionToolbar
 					search={parentSearch}
-					onSearch={setParentSearch}
+					onSearch={(value) => {
+						setParentSearch(value);
+						setSelectedParents(new Set());
+					}}
 					placeholder="Search roles..."
 					onAdd={canManage ? () => setAddOpen("memberOf") : undefined}
 				/>
@@ -1069,11 +1091,16 @@ export function RoleMembership({
 				roleId={roleId}
 				roleName={roleName}
 				onClose={() => setRemoveTarget(null)}
-				onRemoved={() =>
-					removeTarget?.direction === "memberOf"
-						? setSelectedParents(new Set())
-						: setSelectedMembers(new Set())
-				}
+				onRemoved={(removed) => {
+					const drop = (prev: Set<string>) => {
+						const next = new Set(prev);
+						for (const row of removed) next.delete(rowKey(row));
+						return next;
+					};
+					if (removeTarget?.direction === "memberOf")
+						setSelectedParents(drop);
+					else setSelectedMembers(drop);
+				}}
 			/>
 
 			{addOpen && (

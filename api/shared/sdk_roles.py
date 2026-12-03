@@ -220,10 +220,13 @@ async def get_role_holders(
 async def get_role_permissions(
     session: AsyncSession, role_ids: list[UUID]
 ) -> dict[UUID, list[str]]:
-    """Each role's effective grants, including its included roles."""
-    from shared.role_membership import effective_permissions_by_role, lock_role_graph
+    """Each role's effective grants, including its included roles.
 
-    await lock_role_graph(session)
+    Display-only: one statement reads a consistent snapshot, so this does not
+    take the role graph lock and never queues behind a pending graph write.
+    """
+    from shared.role_membership import effective_permissions_by_role
+
     permissions = await effective_permissions_by_role(session, role_ids)
     return {role_id: sorted(held) for role_id, held in permissions.items()}
 

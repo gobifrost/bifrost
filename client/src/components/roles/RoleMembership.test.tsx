@@ -275,4 +275,27 @@ describe("RoleMembership", () => {
 			params: { path: { role_id: "role-3", included_role_id: "role-1" } },
 		});
 	});
+
+	it("keeps other selections after removing one row", async () => {
+		const { user } = render();
+		const members = screen.getByRole("region", { name: "Members" });
+		await user.click(
+			within(members).getByRole("checkbox", { name: "Select all" }),
+		);
+		await user.click(
+			within(members).getByRole("button", {
+				name: "Remove Avery Morgan",
+			}),
+		);
+		await user.click(
+			within(
+				screen.getByRole("alertdialog", {
+					name: "Remove Avery Morgan",
+				}),
+			).getByRole("button", { name: "Remove" }),
+		);
+		expect(
+			await screen.findByRole("button", { name: "Remove 1" }),
+		).toBeVisible();
+	});
 });

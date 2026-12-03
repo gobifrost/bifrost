@@ -162,14 +162,15 @@ async def describe_role_permissions(session: AsyncSession, *, role_id: UUID):
     """Direct and inherited permissions, plus the editor's vocabulary."""
     from src.models import Role as RoleORM
     from src.models.contracts.role_assignments import RolePermissionsResponse
-    from shared.role_membership import effective_permissions_by_role, lock_role_graph
+    from shared.role_membership import effective_permissions_by_role
 
     role = await session.get(RoleORM, role_id)
     if role is None:
         raise RolePermissionError(404, "Role not found")
     editable_vocabulary = set(identity_permissions()) | set(runtime_permissions()) if not role.is_builtin else set()
     held = await get_role_permissions(session, role_id=role_id)
-    await lock_role_graph(session)
+    # Display-only read; it takes no graph lock so it never queues behind a
+    # pending graph write.
     effective = await effective_permissions_by_role(session, [role_id])
     inherited = effective.get(role_id, frozenset()) - held
     return RolePermissionsResponse(
@@ -198,8 +199,12 @@ async def replace_identity_permissions(
     from src.services.audit import emit_audit
     from src.services.authorization.enforce import require_permission
     from src.services.authorization.privilege import is_privileged_principal
-    from shared.role_membership import effective_permissions_by_role, lock_role_graph
+    from shared.role_membership import effective_permissions_by_role, lock_role_graph, role_closure
 
+    # Refuse built-in ids before taking any lock, so a built-in edit never
+    # queues behind (or ahead of) guards that lock built-in role rows.
+    if role_id in BUILTIN_ROLE_IDS:
+        raise RolePermissionError(409, "Builtin roles cannot be modified")
     # Serialize this decision with permission writes before reading the current
     # set. ``set_role_permissions`` applies its holder invariant to the actual
     # resulting permissions under the same row lock.
@@ -211,7 +216,7 @@ async def replace_identity_permissions(
     ).scalar_one_or_none()
     if role is None:
         raise RolePermissionError(404, "Role not found")
-    if role_id in BUILTIN_ROLE_IDS or role.is_builtin:
+    if role.is_builtin:
         raise RolePermissionError(409, "Builtin roles cannot be modified")
     vocabulary = set(identity_permissions())
     for permission in permissions:
@@ -230,8 +235,13 @@ async def replace_identity_permissions(
             if permission not in runtime_vocabulary:
                 raise RolePermissionError(422, f"{permission!r} is not an editable runtime permission")
         resulting = frozenset((resulting - runtime_vocabulary) | set(runtime_permissions))
-    effective = await effective_permissions_by_role(session, [role_id])
-    if is_privileged_principal(effective.get(role_id, frozenset())) or is_privileged_principal(resulting):
+    # Editing this role changes the effective permissions of every role that
+    # includes it, so a privileged ancestor makes this a privileged edit too.
+    affected = (await role_closure(session, [role_id], reverse=True))[role_id]
+    effective = await effective_permissions_by_role(session, affected)
+    if is_privileged_principal(resulting) or any(
+        is_privileged_principal(permissions) for permissions in effective.values()
+    ):
         try:
             require_permission(caller, "privilegedaccess.readwrite", None)
         except HTTPException as exc:
