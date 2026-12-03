@@ -633,9 +633,12 @@ _run_failed = None
 
 # The SDK's default histogram boundaries (0, 5, 10, 25, ... 10000) are sized
 # for milliseconds; against a seconds histogram nearly every dispatch lands
-# in (0, 5], so percentiles are meaningless.
+# in (0, 5], so percentiles are meaningless. Workflow hand-offs take well under
+# a second; agent runs are recorded through completion, so the upper buckets
+# reach past the default 1800 s agent run timeout.
 DISPATCH_DURATION_BUCKETS_S = (
-    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0,
+    120.0, 300.0, 600.0, 1800.0, 3600.0,
 )
 
 
