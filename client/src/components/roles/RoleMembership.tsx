@@ -105,7 +105,14 @@ function userRow(user: {
 }
 
 /** Static indent classes so Tailwind can see them; deeper levels share the last. */
-const INDENTS = ["pl-0", "pl-6", "pl-12", "pl-18", "pl-24", "pl-30"];
+const INDENTS = [
+	"pl-0",
+	"pl-3 sm:pl-6",
+	"pl-6 sm:pl-12",
+	"pl-9 sm:pl-18",
+	"pl-12 sm:pl-24",
+	"pl-15 sm:pl-30",
+];
 const indent = (depth: number) => INDENTS[Math.min(depth, INDENTS.length - 1)];
 
 const rowKey = (row: MemberRow) => `${row.kind}:${row.id}`;
@@ -165,7 +172,7 @@ function MemberTreeRow({
 						/>
 					)}
 				</DataTableCell>
-				<DataTableCell className="w-0 whitespace-nowrap">
+				<DataTableCell className="w-0 whitespace-nowrap max-sm:hidden">
 					{depth === 0 && (
 						<span className="text-sm">
 							{row.kind === "role" ? (
@@ -198,15 +205,28 @@ function MemberTreeRow({
 								/>
 							</Button>
 						) : (
-							<span className="w-6 shrink-0" />
+							<span className="w-6 shrink-0 max-sm:w-11" />
 						)}
 						<KindIcon kind={row.kind} />
-						<Link
-							to={href}
-							className="font-medium [overflow-wrap:anywhere] hover:underline"
-						>
-							{row.name}
-						</Link>
+						<span className="min-w-0">
+							<Link
+								to={href}
+								className="block font-medium break-words hover:underline"
+							>
+								{row.name}
+							</Link>
+							<span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground sm:hidden">
+								{[
+									row.kind === "user" && depth === 0
+										? row.org?.name
+										: null,
+									via ? `Via ${via}` : null,
+									row.detail,
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+						</span>
 						{via && (
 							<span className="hidden shrink-0 rounded-full border px-2 py-0.5 text-xs text-muted-foreground sm:inline">
 								Via {via}
@@ -302,7 +322,7 @@ function NestedRows({
 		return (
 			<DataTableRow nested>
 				<DataTableCell />
-				<DataTableCell />
+				<DataTableCell className="max-sm:hidden" />
 				<DataTableCell colSpan={3}>
 					<span
 						className={`block text-sm text-muted-foreground ${indent(depth + 1)}`}
@@ -329,7 +349,7 @@ function NestedRows({
 			{hiddenUsers > 0 && (
 				<DataTableRow nested>
 					<DataTableCell />
-					<DataTableCell />
+					<DataTableCell className="max-sm:hidden" />
 					<DataTableCell colSpan={3}>
 						<Link
 							to={`/roles/${roleId}/users`}
@@ -400,7 +420,7 @@ function MembershipTable({
 							/>
 						)}
 					</DataTableHead>
-					<DataTableHead className="w-0 whitespace-nowrap">
+					<DataTableHead className="w-0 whitespace-nowrap max-sm:hidden">
 						Organization
 					</DataTableHead>
 					<DataTableHead>Name</DataTableHead>
