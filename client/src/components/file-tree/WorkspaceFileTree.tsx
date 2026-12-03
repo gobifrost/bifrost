@@ -6,13 +6,9 @@
  * - useEditorStore for tab management and file opening
  * - fileService for workspace-specific operations
  * - Organization-scoped file filtering (flat folder hierarchy with org filter)
- *
- * Note: Desktop file upload functionality is handled separately in the
- * original FileTree component. This modular version focuses on the core
- * file tree functionality without the upload features for now.
  */
 
-import { useState, useMemo, useCallback, useId } from "react";
+import { useState, useMemo, useCallback, useEffect, useId } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { FileTree } from "./FileTree";
@@ -102,6 +98,12 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 	// Same-scope refresh preserves cached files; changing scope starts a fresh tree.
 	const [manualRefreshTick, setManualRefreshTick] = useState(0);
 	const scopeKey = `${selectedOrgId === undefined ? "all" : selectedOrgId === null ? "global" : selectedOrgId}:${includeGlobal}`;
+
+	useEffect(() => {
+		const refreshTree = () => setManualRefreshTick((tick) => tick + 1);
+		window.addEventListener("focus", refreshTree);
+		return () => window.removeEventListener("focus", refreshTree);
+	}, []);
 
 	// Create org-scoped file operations adapter with current filter settings
 	const operations = useMemo(
@@ -230,7 +232,7 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 	// Configuration for workspace file tree
 	const config = useMemo<FileTreeConfig>(
 		() => ({
-			enableUpload: false, // Upload handled in original FileTree for now
+			enableUpload: false,
 			enableDragMove: true,
 			enableCreate: true,
 			enableRename: true,

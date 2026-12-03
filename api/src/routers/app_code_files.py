@@ -31,12 +31,14 @@ from src.core.log_safety import log_safe
 from src.services.audit import emit_audit
 from src.services.solutions.guard import assert_entity_id_not_solution_managed
 from src.models.contracts.applications import (
+    AppFileMoveRequest,
     AppFileUpdate,
     AppRenderResponse,
     RenderFileResponse,
     SimpleFileListResponse,
     SimpleFileResponse,
 )
+from shared.file_access import lock_file_mutation
 from src.models.orm.applications import Application
 from src.routers.applications import (
     get_application_by_id_or_404 as _get_application_by_id_or_404,
@@ -403,11 +405,16 @@ async def write_app_file(
     source = data.source or ""
 
     storage = get_file_storage_service(ctx.db)
-    await storage.write_file(
-        path=full_path,
-        content=source.encode("utf-8"),
-        updated_by=user.email or "unknown",
-    )
+    await lock_file_mutation(ctx.db, location="workspace", scope=None, path=full_path)
+    try:
+        await storage.write_file(
+            path=full_path,
+            content=source.encode("utf-8"),
+            updated_by=user.email or "unknown",
+            create_only=data.create_only,
+        )
+    except FileExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     # Compile server-side and return compiled code in the response
     compiled_js: str | None = None
@@ -420,6 +427,45 @@ async def write_app_file(
 
     logger.info(f"Wrote app file '{log_safe(file_path)}' for app {log_safe(app_id)} (slug={log_safe(app.slug)})")
     return SimpleFileResponse(path=file_path, source=source, compiled=compiled_js)
+
+
+@router.post(
+    "/move",
+    response_model=SimpleFileResponse,
+    summary="Move an app file",
+)
+async def move_app_file(
+    data: AppFileMoveRequest,
+    app_id: UUID = Path(..., description="Application UUID"),
+    *,
+    ctx: Context,
+    user: CurrentUser,
+) -> SimpleFileResponse:
+    """Move app source under both path locks without overwriting a destination."""
+    app = await get_application_for_write_or_404(ctx, app_id)
+    await assert_entity_id_not_solution_managed(ctx.db, Application, app_id)
+    validate_file_path(data.source_path)
+    validate_file_path(data.destination_path)
+    if data.source_path == data.destination_path:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Source and destination must differ")
+    prefix = _server_source_prefix(app)
+    source = f"{prefix}{data.source_path}"
+    destination = f"{prefix}{data.destination_path}"
+    for path in sorted({source, destination}):
+        await lock_file_mutation(ctx.db, location="workspace", scope=None, path=path)
+    storage = get_file_storage_service(ctx.db)
+    try:
+        await storage.move_file(source, destination)
+        contents, _ = await storage.read_file(destination)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File '{data.source_path}' not found") from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    moved_source = contents.decode("utf-8", errors="replace")
+    await storage.refresh_moved_app_preview(app, source, destination, moved_source, user.email or "unknown")
+    await ctx.db.commit()
+    await storage.notify_workspace_move(source, destination)
+    return SimpleFileResponse(path=data.destination_path, source=moved_source)
 
 
 @router.delete(
@@ -446,6 +492,7 @@ async def delete_app_file(
     full_path = f"{prefix}{file_path}"
 
     storage = get_file_storage_service(ctx.db)
+    await lock_file_mutation(ctx.db, location="workspace", scope=None, path=full_path)
     await storage.delete_file(full_path)
 
     logger.info(f"Deleted app file '{log_safe(file_path)}' from app {log_safe(app_id)} (slug={log_safe(app.slug)})")

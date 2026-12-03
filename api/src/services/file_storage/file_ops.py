@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import Settings
 from .object_storage import FileObjectStorage
 from src.core.log_safety import log_safe
-from src.core.storage.contracts import ContentProperties, WriteOptions
+from src.core.storage.contracts import (
+    ContentProperties, CopyConditionFailed, CopyOptions, ObjectInfo,
+    StorageError, WriteOptions,
+)
 from src.models import Workflow
 from src.models.orm.file_index import FileIndex
 from src.services.file_index_service import FileIndexService
@@ -31,6 +34,9 @@ if TYPE_CHECKING:
     from .deactivation import DeactivationProtectionService
 
 logger = logging.getLogger(__name__)
+
+MOVE_PATHS = "bifrost_editor_move_paths"
+MOVE_VERSION = "bifrost_editor_move_version"
 
 
 def compute_git_blob_sha(content: bytes) -> str:
@@ -125,6 +131,8 @@ class FileOperationsService:
         replacements: dict[str, str] | None = None,
         workflows_to_deactivate: list[str] | None = None,
         skip_dirty_flag: bool = False,
+        *,
+        create_only: bool = False,
     ) -> WriteResult:
         """
         Write file content to storage and update index.
@@ -243,7 +251,15 @@ class FileOperationsService:
         # Platform entities also go to S3 so the Redis→S3 fallback works for workers.
         s3_key = f"{REPO_PREFIX}{path}"
         async with self._object_storage.get_store() as store:
-            await store.write(s3_key, content, options=WriteOptions(properties=ContentProperties(content_type=content_type)))
+            try:
+                await store.write(s3_key, content, options=WriteOptions(
+                    properties=ContentProperties(content_type=content_type),
+                    create_only=create_only,
+                ))
+            except StorageError as exc:
+                if create_only and exc.kind in ("precondition_failed", "conflict"):
+                    raise FileExistsError(f"File already exists: {path}") from exc
+                raise
 
         # Update module cache in Redis for immediate availability in virtual imports.
         # Both workflows and modules need caching — workers load code via Redis→S3.
@@ -618,60 +634,123 @@ class FileOperationsService:
         """
         now = datetime.now(timezone.utc)
 
-        # Check old path exists in file_index
+        # A retry after source deletion can already have re-keyed the index.
+        # In that state the marked destination is the only safe witness that
+        # this request owns; an ordinary destination is never adopted.
         fi_stmt = select(FileIndex).where(FileIndex.path == old_path)
         fi_result = await self.db.execute(fi_stmt)
         old_record = fi_result.scalar_one_or_none()
-        if not old_record:
-            raise FileNotFoundError(f"File not found: {old_path}")
-
-        # Check new path doesn't exist
         fi_stmt2 = select(FileIndex).where(FileIndex.path == new_path)
         fi_result2 = await self.db.execute(fi_stmt2)
-        if fi_result2.scalar_one_or_none():
+        destination_record = fi_result2.scalar_one_or_none()
+        if not old_record and not destination_record:
+            raise FileNotFoundError(f"File not found: {old_path}")
+        if old_record and destination_record:
             raise FileExistsError(f"File already exists: {new_path}")
 
-        # Move file in S3 _repo/ prefix for all file types
+        # Copy first with a destination precondition. The caller holds both
+        # file-mutation locks, so API writes cannot replace either path during
+        # the move; create_only also protects against storage clients that do
+        # not participate in those locks.
         old_s3_key = f"{REPO_PREFIX}{old_path}"
         new_s3_key = f"{REPO_PREFIX}{new_path}"
-        storage_completed = False
+        paths_marker = hashlib.sha256(f"{old_s3_key}\0{new_s3_key}".encode()).hexdigest()
+        source_info = None
+        move_completed = False
         try:
             async with self._object_storage.get_store() as store:
-                await store.copy(await store.stat(old_s3_key), new_s3_key)
-                await store.delete(old_s3_key)
-            storage_completed = True
+                try:
+                    source_info = await store.stat(old_s3_key)
+                except StorageError as exc:
+                    if exc.kind != "not_found":
+                        raise
+                    # The object delete can finish before the index transaction
+                    # commits. Adopt only this move's marked destination.
+                    try:
+                        landed = await store.stat(new_s3_key)
+                    except StorageError as missing:
+                        if missing.kind != "not_found":
+                            raise
+                        raise FileNotFoundError(f"File not found: {old_path}") from missing
+                    if not self._is_our_move(landed, paths_marker, None):
+                        raise FileExistsError(f"File already exists: {new_path}")
+                    destination_version = landed.version
+                else:
+                    if destination_record:
+                        raise FileExistsError(f"File already exists: {new_path}")
+                    source_version = store.serialize_version(source_info.version)
+                    markers = {
+                        **source_info.metadata,
+                        MOVE_PATHS: paths_marker,
+                        MOVE_VERSION: source_version,
+                    }
+                    try:
+                        copied = await store.copy(source_info, new_s3_key, options=CopyOptions(metadata=markers, create_only=True))
+                        destination_version = copied.version
+                    except CopyConditionFailed as exc:
+                        if exc.side != "destination":
+                            raise FileExistsError(f"Source changed during move: {old_path}") from exc
+                        landed = await store.stat(new_s3_key)
+                        if not self._is_our_move(landed, paths_marker, source_version):
+                            raise FileExistsError(f"File already exists: {new_path}") from exc
+                        destination_version = landed.version
+
+            # Update entity table paths for Python files. Scope to _repo/ rows
+            # (solution_id IS NULL): renaming a WORKSPACE file must never rewrite the
+            # path of a solution-managed workflow at the same path — deploy owns those
+            # rows and their paths are install-relative, not workspace-relative.
+            if old_record and old_path.endswith(".py"):
+                stmt = update(Workflow).where(
+                    Workflow.path == old_path,
+                    Workflow.solution_id.is_(None),
+                ).values(
+                    path=new_path,
+                    updated_at=now,
+                )
+                await self.db.execute(stmt)
+
+            if old_record:
+                await FileIndexService(self.db).move_index(old_path, new_path)
+
+            # Stage metadata before removing the source. If the database work
+            # fails, the source remains authoritative and the destination copy is
+            # harmlessly visible rather than losing the only bytes.
+            await self.db.flush()
+            if source_info is not None:
+                async with self._object_storage.get_store() as store:
+                    if (await store.stat(new_s3_key)).version != destination_version:
+                        raise FileExistsError(f"Destination changed during move: {new_path}")
+                    try:
+                        await store.delete(old_s3_key, expected_version=source_info.version)
+                    except StorageError as exc:
+                        if exc.kind == "precondition_failed":
+                            raise FileExistsError(f"Source changed during move: {old_path}") from exc
+                        raise
+            move_completed = True
         finally:
-            # Cleanup also runs during cancellation, without intercepting the
-            # original exception. Invalidate before fallible DB maintenance.
+            # The old path can be read until the source is deleted. Evict it
+            # after the delete so an in-flight read cannot repopulate stale
+            # code, and also evict both paths after partial failures.
             try:
                 if old_path.endswith(".py"):
                     await invalidate_module(old_path)
                 if new_path.endswith(".py"):
                     await invalidate_module(new_path)
             except Exception:
-                if storage_completed:
+                if move_completed:
                     raise
                 logger.exception(
                     "Module cache invalidation failed after storage move failure: %s -> %s",
                     log_safe(old_path), log_safe(new_path),
                 )
 
-        # Update entity table paths for Python files. Scope to _repo/ rows
-        # (solution_id IS NULL): renaming a WORKSPACE file must never rewrite the
-        # path of a solution-managed workflow at the same path — deploy owns those
-        # rows and their paths are install-relative, not workspace-relative.
-        if old_path.endswith(".py"):
-            stmt = update(Workflow).where(
-                Workflow.path == old_path,
-                Workflow.solution_id.is_(None),
-            ).values(
-                path=new_path,
-                updated_at=now,
-            )
-            await self.db.execute(stmt)
-
-        await FileIndexService(self.db).move_index(old_path, new_path)
-
         logger.info(
             f"File moved: {log_safe(old_path)} -> {log_safe(new_path)}"
         )
+
+    @staticmethod
+    def _is_our_move(landed: ObjectInfo, paths_marker: str, version: str | None) -> bool:
+        source_version = landed.metadata.get(MOVE_VERSION)
+        return (landed.metadata.get(MOVE_PATHS) == paths_marker
+                and bool(source_version)
+                and (version is None or source_version == version))

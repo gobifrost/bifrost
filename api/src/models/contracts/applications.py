@@ -353,6 +353,17 @@ class AppFileUpdate(BaseModel):
         default=None,
         description="Compiled output",
     )
+    create_only: bool = Field(
+        default=False,
+        description="Create the file only when its path does not already exist",
+    )
+
+
+class AppFileMoveRequest(BaseModel):
+    """Move one app source file without replacing its destination."""
+
+    source_path: str = Field(min_length=1, max_length=500)
+    destination_path: str = Field(min_length=1, max_length=500)
 
 
 class AppFileResponse(AppFileBase):

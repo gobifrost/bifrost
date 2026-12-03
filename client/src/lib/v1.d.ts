@@ -11477,6 +11477,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/applications/{app_id}/files/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move an app file
+         * @description Move app source under both path locks without overwriting a destination.
+         */
+        post: operations["move_app_file_api_applications__app_id__files_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/applications/{app_id}/render": {
         parameters: {
             query?: never;
@@ -14271,6 +14291,16 @@ export interface components {
             notification_created: boolean;
         };
         /**
+         * AppFileMoveRequest
+         * @description Move one app source file without replacing its destination.
+         */
+        AppFileMoveRequest: {
+            /** Source Path */
+            source_path: string;
+            /** Destination Path */
+            destination_path: string;
+        };
+        /**
          * AppFileUpdate
          * @description Input for updating a code file.
          */
@@ -14285,6 +14315,12 @@ export interface components {
              * @description Compiled output
              */
             compiled?: string | null;
+            /**
+             * Create Only
+             * @description Create the file only when its path does not already exist
+             * @default false
+             */
+            create_only: boolean;
         };
         /** AppFrameSigninCode */
         AppFrameSigninCode: {
@@ -19750,6 +19786,12 @@ export interface components {
              * @description Expected ETag for conflict detection (optional)
              */
             expected_etag?: string | null;
+            /**
+             * Create Only
+             * @description Create the file only when its path does not already exist
+             * @default false
+             */
+            create_only: boolean;
             /**
              * Force Deactivation
              * @description Skip deactivation protection and allow workflows to be deactivated
@@ -55385,6 +55427,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_app_file_api_applications__app_id__files_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Application UUID */
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppFileMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimpleFileResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -85,6 +85,7 @@ export interface FileOperations {
 		content: string,
 		encoding?: "utf-8" | "base64",
 		etag?: string,
+		createOnly?: boolean,
 	): Promise<void>;
 
 	/**

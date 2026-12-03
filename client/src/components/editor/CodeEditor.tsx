@@ -7,6 +7,7 @@ import { useEditorStore } from "@/stores/editorStore";
 import { useEditorSession } from "@/hooks/useEditorSession";
 import { useAutoSave } from "@/hooks/useAutoSave";
 import { useWindowFocusRefresh } from "@/hooks/useWindowFocusRefresh";
+import { reconcileActiveEditorConflict } from "@/lib/reconcile-editor-conflict";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useCmdCtrlShortcut } from "@/contexts/KeyboardContext";
 import { fileService } from "@/services/fileService";
@@ -41,7 +42,6 @@ export function CodeEditor() {
 		setCursorPosition,
 		setSelectedLanguage,
 		markSaved,
-		setConflictState,
 	} = useEditorSession();
 
 	useAutoSave(); // Still use auto-save for debounced saving
@@ -150,52 +150,6 @@ export function CodeEditor() {
 		},
 		[registerDialog, reloadWorkflows],
 	);
-
-	// Check for conflicts by comparing etags
-	const checkForConflict = useCallback(async () => {
-		// Get fresh state from store (not from closure)
-		const state = useEditorStore.getState();
-		const freshTab = state.tabs[state.activeTabIndex];
-
-		if (
-			!freshTab ||
-			!freshTab.file ||
-			!freshTab.etag ||
-			freshTab.saveState === "conflict" ||
-			freshTab.saveState === "saving" ||
-			state.isIndexing
-		) {
-			return; // Skip if no file, no etag, already in conflict, saving, or indexing
-		}
-
-		try {
-			const serverFile = await fileService.readFile(freshTab.file.path);
-
-			// Check if server content changed
-			if (serverFile.etag !== freshTab.etag) {
-				// If there are no unsaved changes, just accept the server version silently
-				if (!freshTab.unsavedChanges) {
-					const newTabs = [...state.tabs];
-					newTabs[state.activeTabIndex] = {
-						...freshTab,
-						content: serverFile.content,
-						etag: serverFile.etag,
-						encoding: serverFile.encoding as "utf-8" | "base64",
-					};
-					useEditorStore.setState({ tabs: newTabs });
-				} else {
-					// Only show conflict if we have unsaved local changes
-					setConflictState(state.activeTabIndex, "content_changed");
-				}
-			}
-		} catch (error: unknown) {
-			// Check if file was deleted (404)
-			if (error instanceof Error && error.message.includes("404")) {
-				setConflictState(state.activeTabIndex, "path_not_found");
-			}
-			// Ignore other errors (network issues, etc.)
-		}
-	}, [setConflictState]);
 
 	// Manual save handler
 	const handleManualSave = useCallback(async () => {
@@ -338,7 +292,7 @@ export function CodeEditor() {
 
 		// Check for conflicts when editor gains focus
 		editor.onDidFocusEditorText(() => {
-			checkForConflict();
+			void reconcileActiveEditorConflict();
 		});
 
 		// Listen for Cmd+Enter or Cmd+Shift+Enter using Monaco's onKeyDown event

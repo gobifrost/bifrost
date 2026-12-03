@@ -199,8 +199,9 @@ export function createOrgScopedFileOperations(
 			content: string,
 			encoding?: "utf-8" | "base64",
 			etag?: string,
+			createOnly?: boolean,
 		): Promise<void> {
-			await fileService.writeFile(path, content, encoding, etag);
+			await fileService.writeFile(path, content, encoding, etag, false, undefined, undefined, undefined, undefined, createOnly);
 		},
 
 		async createFolder(path: string): Promise<void> {

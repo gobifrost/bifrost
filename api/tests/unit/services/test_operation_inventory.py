@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 188,  # Includes four Git connection and source commands.
         "manifest": 16,
         "mcp": 105,  # Includes four instance management tools.
-        "rest": 778,  # Includes two GitHub App credential removal routes.
+        "rest": 779,  # Includes the inline App file move route.
         "sdk": 21,
     }
     for surface, rows in inventory["uncataloged"].items():

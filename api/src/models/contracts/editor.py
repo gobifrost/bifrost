@@ -55,6 +55,10 @@ class FileContentRequest(BaseModel):
     content: str = Field(..., description="File content (plain text or base64 encoded)")
     encoding: str = Field(default="utf-8", description="Content encoding (utf-8 or base64)")
     expected_etag: str | None = Field(default=None, description="Expected ETag for conflict detection (optional)")
+    create_only: bool = Field(
+        default=False,
+        description="Create the file only when its path does not already exist",
+    )
     force_deactivation: bool = Field(
         default=False,
         description="Skip deactivation protection and allow workflows to be deactivated"

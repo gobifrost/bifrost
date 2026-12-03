@@ -59,8 +59,12 @@ export const workspaceOperations: FileOperations = {
 		content: string,
 		encoding: "utf-8" | "base64" = "utf-8",
 		etag?: string,
+		createOnly?: boolean,
 	): Promise<void> {
-		await fileService.writeFile(path, content, encoding, etag);
+		await fileService.writeFile(
+			path, content, encoding, etag, false,
+			undefined, undefined, undefined, undefined, createOnly,
+		);
 	},
 
 	async createFolder(path: string): Promise<void> {

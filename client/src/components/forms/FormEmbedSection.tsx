@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 
 import { authFetch } from "@/lib/api-client";
 import { toast } from "sonner";
+import { embedIframeSnippet } from "@/lib/embed-snippet";
 
 // ============================================================================
 // Types
@@ -46,6 +47,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 	const [createName, setCreateName] = useState("");
 	const [createSecret, setCreateSecret] = useState("");
 	const [createScheme, setCreateScheme] = useState<HmacScheme>("shopify");
+	const [snippetScheme, setSnippetScheme] = useState<HmacScheme>("shopify");
 	const [isCreating, setIsCreating] = useState(false);
 	const [createError, setCreateError] = useState(false);
 
@@ -176,11 +178,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 
 	const embedUrl = `${window.location.origin}/embed/forms/${formId}`;
 
-	const iframeSnippet = `<iframe
-  src="${embedUrl}?param1=value1&hmac=COMPUTED_HMAC"
-  style="width: 100%; height: 600px; border: none;"
-  allow="clipboard-write"
-></iframe>`;
+	const iframeSnippet = embedIframeSnippet(embedUrl, snippetScheme);
 	// ========================================================================
 	// Render
 	// ========================================================================
@@ -221,7 +219,13 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 					)}
 				</div>
 
-				<FormEmbedCodePanel code={iframeSnippet} />
+				<div className="space-y-2">
+					<label className="text-sm font-medium" htmlFor="form-embed-scheme">Embed scheme</label>
+					<select id="form-embed-scheme" className="min-h-11 w-full rounded border bg-background px-3" value={snippetScheme} onChange={(event) => setSnippetScheme(event.target.value as HmacScheme)}>
+						<option value="shopify">Standard</option><option value="halopsa">HaloPSA</option>
+					</select>
+					<FormEmbedCodePanel code={iframeSnippet} />
+				</div>
 			</div>
 
 			{/* ============ Delete Confirmation ============ */}
