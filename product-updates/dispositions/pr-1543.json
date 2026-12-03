@@ -1,0 +1,10 @@
+{
+  "key": "pr:1543",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal client type-checking tooling.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1543"]
+  }
+}
