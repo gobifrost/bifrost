@@ -29,6 +29,11 @@ class _FakeDb:
         self.rolled_back = True
 
 
+async def _same_principal(db, user, organization_id):
+    """These tables carry no policies, so role projection is irrelevant here."""
+    return user
+
+
 @pytest.mark.asyncio
 async def test_batch_upsert_rolls_back_and_409s_on_guarded_count_mismatch(monkeypatch):
     import shared.table_document_writes as writes
@@ -74,6 +79,7 @@ async def test_batch_upsert_rolls_back_and_409s_on_guarded_count_mismatch(monkey
     monkeypatch.setattr(router, "get_table_or_404", fake_get_table_or_404)
     monkeypatch.setattr(router, "_assert_solution_write_targets_owned_table", fake_solution_gate)
     monkeypatch.setattr(writes, "load_resolved_table_policies", fake_load_policies)
+    monkeypatch.setattr(writes, "policy_principal_at_target", _same_principal)
     monkeypatch.setattr(writes, "preresolve_for_policies", fake_preresolve)
     monkeypatch.setattr(writes, "write_table_batch", fake_write_table_batch)
 
@@ -168,6 +174,7 @@ async def test_batch_documents_invalidates_table_once_after_commit(monkeypatch):
     monkeypatch.setattr(router, "get_table_or_404", fake_get_table_or_404)
     monkeypatch.setattr(router, "_assert_solution_write_targets_owned_table", fake_solution_gate)
     monkeypatch.setattr(writes, "load_resolved_table_policies", fake_load_policies)
+    monkeypatch.setattr(writes, "policy_principal_at_target", _same_principal)
     monkeypatch.setattr(writes, "preresolve_for_policies", fake_preresolve)
     monkeypatch.setattr(writes, "write_table_batch", fake_write_table_batch)
     monkeypatch.setattr(writes, "publish_table_invalidated", fake_publish_table_invalidated)
@@ -240,6 +247,7 @@ async def test_batch_documents_does_not_invalidate_for_conflict_only_no_change(m
     monkeypatch.setattr(router, "get_table_or_404", fake_get_table_or_404)
     monkeypatch.setattr(router, "_assert_solution_write_targets_owned_table", fake_solution_gate)
     monkeypatch.setattr(writes, "load_resolved_table_policies", fake_load_policies)
+    monkeypatch.setattr(writes, "policy_principal_at_target", _same_principal)
     monkeypatch.setattr(writes, "preresolve_for_policies", fake_preresolve)
     monkeypatch.setattr(writes, "write_table_batch", fake_write_table_batch)
     monkeypatch.setattr(writes, "publish_table_invalidated", fake_publish_table_invalidated)
@@ -337,6 +345,7 @@ async def test_batch_delete_documents_invalidates_table_once_after_commit(monkey
     monkeypatch.setattr(router, "_assert_solution_write_targets_owned_table", fake_solution_gate)
     monkeypatch.setattr(writes, "DocumentRepository", FakeRepo)
     monkeypatch.setattr(writes, "load_resolved_table_policies", fake_load_policies)
+    monkeypatch.setattr(writes, "policy_principal_at_target", _same_principal)
     monkeypatch.setattr(writes, "preresolve_for_policies", fake_preresolve)
     monkeypatch.setattr(writes, "evaluate_action", lambda *args, **kwargs: True)
     monkeypatch.setattr(writes, "publish_table_invalidated", fake_publish_table_invalidated)
@@ -414,6 +423,7 @@ async def test_batch_delete_documents_does_not_invalidate_noop(monkeypatch):
     monkeypatch.setattr(router, "_assert_solution_write_targets_owned_table", fake_solution_gate)
     monkeypatch.setattr(writes, "DocumentRepository", FakeRepo)
     monkeypatch.setattr(writes, "load_resolved_table_policies", fake_load_policies)
+    monkeypatch.setattr(writes, "policy_principal_at_target", _same_principal)
     monkeypatch.setattr(writes, "preresolve_for_policies", fake_preresolve)
     monkeypatch.setattr(writes, "publish_table_invalidated", fake_publish_table_invalidated)
 
