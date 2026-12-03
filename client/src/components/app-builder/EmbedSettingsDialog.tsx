@@ -92,6 +92,7 @@ export function EmbedSettingsDialog({
   const [createName, setCreateName] = useState("");
   const [createSecret, setCreateSecret] = useState("");
   const [createScheme, setCreateScheme] = useState<HmacScheme>("shopify");
+  const [snippetScheme, setSnippetScheme] = useState<HmacScheme>("shopify");
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const createInFlightRef = useRef(false);
@@ -273,7 +274,7 @@ export function EmbedSettingsDialog({
 
   const embedUrl = `${window.location.origin}/embed/apps/${appSlug}`;
 
-  const iframeSnippet = embedIframeSnippet(embedUrl);
+  const iframeSnippet = embedIframeSnippet(embedUrl, snippetScheme);
 
   // ========================================================================
   // Render
@@ -419,6 +420,13 @@ export function EmbedSettingsDialog({
               <p className="text-sm text-muted-foreground">
                 Embed this app in an iframe using HMAC-signed URLs.
               </p>
+              <div className="space-y-2">
+                <Label htmlFor="app-embed-scheme">Embed Scheme</Label>
+                <Select value={snippetScheme} onValueChange={(value: HmacScheme) => setSnippetScheme(value)}>
+                  <SelectTrigger id="app-embed-scheme"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="shopify">Standard</SelectItem><SelectItem value="halopsa">HaloPSA</SelectItem></SelectContent>
+                </Select>
+              </div>
               <div className="relative overflow-hidden rounded-[var(--bf-radius-control)] border">
                 <SyntaxHighlighter
                   language="html"

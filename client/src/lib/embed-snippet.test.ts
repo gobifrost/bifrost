@@ -3,9 +3,9 @@ import { embedIframeSnippet } from "./embed-snippet";
 
 describe("embedIframeSnippet", () => {
 	it("includes scheme-correct standard and HaloPSA URLs", () => {
-		const snippet = embedIframeSnippet("https://bifrost.test/embed/apps/example");
+		const snippet = embedIframeSnippet("https://bifrost.test/embed/apps/example", "shopify");
 		expect(snippet).toContain("?param1=value1&hmac=COMPUTED_HMAC");
-		expect(snippet).toContain("?agent_id=$LOGGEDINAGENTID&hmac=$_HMAC");
-		expect(snippet).toContain("base64");
+		expect(snippet).not.toContain("agent_id=$LOGGEDINAGENTID");
+		expect(embedIframeSnippet("https://bifrost.test/embed/apps/example", "halopsa")).toContain("?agent_id=$LOGGEDINAGENTID&hmac=$_HMAC");
 	});
 });
