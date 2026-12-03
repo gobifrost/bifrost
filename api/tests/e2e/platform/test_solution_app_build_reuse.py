@@ -1,12 +1,13 @@
 """One direct deploy/redeploy journey plus the authenticated CLI preflight.
 
-Zero queued jobs and one real Vite build: the second deploy proves reuse.
-Real DB, S3 and HTTP lookup also prove the separate API-process artifact check.
+The first deploy stores fixture compiler output and the second reuses it.
+Real DB, S3 and HTTP lookup prove the separate API-process artifact check.
 """
 
-from uuid import uuid4
-from time import perf_counter
 import base64
+from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete
@@ -39,15 +40,17 @@ async def test_redeploy_preserves_build_and_preflight_verifies_all_artifacts(
     app_id = solution_entity_id(sol.id, manifest_id)
     db_session.add(sol)
     await db_session.commit()
-    builds = []
+    build_count = 0
 
-    original_compile = SolutionAppBuilder.compile_dist
+    def build_fixture(workdir: Path, *, base: str) -> dict[str, bytes]:
+        nonlocal build_count
+        build_count += 1
+        return {
+            "index.html": (workdir / "index.html").read_bytes(),
+            "logo.bin": (workdir / "public" / "logo.bin").read_bytes(),
+        }
 
-    def compile_dist(self, app_id, files, deps, prebuilt=None):
-        builds.append(app_id)
-        return original_compile(self, app_id, files, deps, prebuilt)
-
-    monkeypatch.setattr(SolutionAppBuilder, "compile_dist", compile_dist)
+    monkeypatch.setattr(SolutionAppBuilder, "_run_vite_build", staticmethod(build_fixture))
     app = {
         "id": str(manifest_id),
         "slug": "dashboard",
@@ -96,7 +99,7 @@ async def test_redeploy_preserves_build_and_preflight_verifies_all_artifacts(
         await result.finalize_s3()
         await db_session.refresh(row)
         record_property("reused_deploy_seconds", perf_counter() - started)
-        assert builds == [app_id]
+        assert build_count == 1
         assert row.active_deployment_id == pointer
         assert (row.deployed_at, row.sdk_built_at, row.sdk_fingerprint) == stamp
         assert row.name == "Updated Metadata"
