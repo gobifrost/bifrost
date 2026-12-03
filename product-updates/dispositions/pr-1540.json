@@ -1,0 +1,10 @@
+{
+  "key": "pr:1540",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine corrections to MCP batch status, app authoring guidance, and form and event source updates.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1540"]
+  }
+}
