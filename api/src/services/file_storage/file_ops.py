@@ -32,6 +32,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+MOVE_SOURCE = "bifrost-editor-move-source"
+MOVE_DESTINATION = "bifrost-editor-move-destination"
+MOVE_VERSION = "bifrost-editor-move-version"
+
 
 def compute_git_blob_sha(content: bytes) -> str:
     """
@@ -618,18 +622,17 @@ class FileOperationsService:
         """
         now = datetime.now(timezone.utc)
 
-        # Check old path exists in file_index
+        # A retry after source deletion can already have re-keyed the index.
+        # In that state the marked destination is the only safe witness that
+        # this request owns; an ordinary destination is never adopted.
         fi_stmt = select(FileIndex).where(FileIndex.path == old_path)
         fi_result = await self.db.execute(fi_stmt)
         old_record = fi_result.scalar_one_or_none()
-        if not old_record:
-            raise FileNotFoundError(f"File not found: {old_path}")
-
-        # Check new path doesn't exist
         fi_stmt2 = select(FileIndex).where(FileIndex.path == new_path)
         fi_result2 = await self.db.execute(fi_stmt2)
-        if fi_result2.scalar_one_or_none():
-            raise FileExistsError(f"File already exists: {new_path}")
+        destination_record = fi_result2.scalar_one_or_none()
+        if not old_record and not destination_record:
+            raise FileNotFoundError(f"File not found: {old_path}")
 
         # Copy first with a destination precondition. The caller holds both
         # file-mutation locks, so API writes cannot replace either path during
@@ -640,12 +643,32 @@ class FileOperationsService:
         source_info = None
         try:
             async with self._object_storage.get_store() as store:
-                source_info = await store.stat(old_s3_key)
-                await store.copy(source_info, new_s3_key, options=CopyOptions(create_only=True))
-        except CopyConditionFailed as exc:
-            if exc.side == "destination":
-                raise FileExistsError(f"File already exists: {new_path}") from exc
-            raise FileNotFoundError(f"File not found: {old_path}") from exc
+                try:
+                    source_info = await store.stat(old_s3_key)
+                except Exception:
+                    # A completed source delete is retried only through a
+                    # marked destination and already-rekeyed index.
+                    if not destination_record:
+                        raise FileNotFoundError(f"File not found: {old_path}")
+                    landed = await store.stat(new_s3_key)
+                    if not self._is_our_move(landed, old_s3_key, new_s3_key, None):
+                        raise FileExistsError(f"File already exists: {new_path}")
+                else:
+                    source_metadata = source_info.metadata if isinstance(source_info.metadata, dict) else {}
+                    markers = {
+                        **source_metadata,
+                        MOVE_SOURCE: old_s3_key,
+                        MOVE_DESTINATION: new_s3_key,
+                        MOVE_VERSION: store.serialize_version(source_info.version),
+                    }
+                    try:
+                        await store.copy(source_info, new_s3_key, options=CopyOptions(metadata=markers, create_only=True))
+                    except CopyConditionFailed as exc:
+                        if exc.side != "destination":
+                            raise FileNotFoundError(f"File not found: {old_path}") from exc
+                        landed = await store.stat(new_s3_key)
+                        if not self._is_our_move(landed, old_s3_key, new_s3_key, store.serialize_version(source_info.version)):
+                            raise FileExistsError(f"File already exists: {new_path}") from exc
         finally:
             # Cleanup also runs during cancellation, without intercepting the
             # original exception. Invalidate before fallible DB maintenance.
@@ -666,7 +689,7 @@ class FileOperationsService:
         # (solution_id IS NULL): renaming a WORKSPACE file must never rewrite the
         # path of a solution-managed workflow at the same path — deploy owns those
         # rows and their paths are install-relative, not workspace-relative.
-        if old_path.endswith(".py"):
+        if old_record and old_path.endswith(".py"):
             stmt = update(Workflow).where(
                 Workflow.path == old_path,
                 Workflow.solution_id.is_(None),
@@ -676,15 +699,26 @@ class FileOperationsService:
             )
             await self.db.execute(stmt)
 
-        await FileIndexService(self.db).move_index(old_path, new_path)
+        if old_record:
+            await FileIndexService(self.db).move_index(old_path, new_path)
 
         # Stage metadata before removing the source. If the database work
         # fails, the source remains authoritative and the destination copy is
         # harmlessly visible rather than losing the only bytes.
         await self.db.flush()
-        async with self._object_storage.get_store() as store:
-            await store.delete(old_s3_key, expected_version=source_info.version if source_info else None)
+        if source_info is not None:
+            async with self._object_storage.get_store() as store:
+                await store.delete(old_s3_key, expected_version=source_info.version)
 
         logger.info(
             f"File moved: {log_safe(old_path)} -> {log_safe(new_path)}"
+        )
+
+    @staticmethod
+    def _is_our_move(landed, source_key: str, destination_key: str, version: str | None) -> bool:
+        metadata = landed.metadata if isinstance(landed.metadata, dict) else {}
+        return (
+            metadata.get(MOVE_SOURCE) == source_key
+            and metadata.get(MOVE_DESTINATION) == destination_key
+            and (version is None or metadata.get(MOVE_VERSION) == version)
         )

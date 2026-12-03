@@ -458,23 +458,15 @@ async def move_app_file(
         await lock_file_mutation(ctx.db, location="workspace", scope=None, path=path)
     storage = get_file_storage_service(ctx.db)
     try:
-        contents, _ = await storage.read_file(source)
-    except FileNotFoundError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File '{data.source_path}' not found")
-    try:
-        await storage.read_file(destination)
-    except FileNotFoundError:
-        pass
-    else:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"File already exists: {data.destination_path}")
-    # The locks make this source snapshot and destination absence stable for API writers.
-    await storage.write_file(destination, contents, user.email or "unknown")
-    try:
-        await storage.delete_file(source)
-    except Exception:
-        # Do not claim success: the source remains intact and the caller can resolve
-        # the now-visible destination rather than silently losing edits.
-        raise
+        await storage.move_file(source, destination)
+        contents, _ = await storage.read_file(destination)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File '{data.source_path}' not found") from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"File already exists: {data.destination_path}") from exc
+    # Rebuild the app preview from the moved source, then retire its old preview.
+    await storage._file_ops._handle_app_file_cleanup(source)
+    await storage._file_ops._rebuild_app_bundle(app, destination, contents.decode("utf-8", errors="replace"), user.email or "unknown")
     return SimpleFileResponse(path=data.destination_path, source=contents.decode("utf-8", errors="replace"))
 
 

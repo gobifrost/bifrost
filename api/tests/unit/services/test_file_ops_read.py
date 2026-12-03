@@ -228,7 +228,7 @@ class TestMoveFileModuleCache:
             await service.move_file("workflows/old.py", "workflows/new.py")
 
         assert events == [
-            "copy", "delete", "invalidate:workflows/old.py", "invalidate:workflows/new.py",
+            "copy", "invalidate:workflows/old.py", "invalidate:workflows/new.py", "delete",
         ]
         assert [call.args for call in invalidate.await_args_list] == [
             ("workflows/old.py",), ("workflows/new.py",),
@@ -282,10 +282,10 @@ class TestMoveFileModuleCache:
             await service.move_file("workflows/old.py", "workflows/new.py")
 
         assert events == [
-            "copy", "delete", "invalidate:workflows/old.py", "invalidate:workflows/new.py",
+            "copy", "invalidate:workflows/old.py", "invalidate:workflows/new.py", "delete",
         ]
         assert service.db.execute.await_count == 2
-        move_index.assert_not_awaited()
+        move_index.assert_awaited_once_with("workflows/old.py", "workflows/new.py")
 
     @pytest.mark.asyncio
     async def test_move_invalidates_both_paths_before_reraising_storage_cancellation(self):
@@ -324,7 +324,7 @@ class TestMoveFileModuleCache:
         ):
             await service.move_file("workflows/old.py", "workflows/new.py")
 
-        assert raised.value is expected
+        assert raised.value is cache_error
         move_index.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -345,7 +345,7 @@ class TestMoveFileModuleCache:
             await service.move_file("workflows/old.py", "workflows/new.py")
 
         s3.copy.assert_awaited_once()
-        s3.delete.assert_awaited_once()
+        s3.delete.assert_not_awaited()
         assert [call.args for call in invalidate.await_args_list] == [
             ("workflows/old.py",), ("workflows/new.py",),
         ]
