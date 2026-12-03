@@ -1,0 +1,10 @@
+{
+  "key": "pr:1536",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Performance fix to file listing; responses and authorization decisions are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1536"]
+  }
+}
