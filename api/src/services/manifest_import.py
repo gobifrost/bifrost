@@ -1872,7 +1872,11 @@ class ManifestResolver:
                             path=".bifrost/roles.yaml",
                             location=(),
                             code="role_has_inclusions",
-                            message=f"Remove the inclusions involving {name} before deleting that role.",
+                            message=(
+                                f"{name} is still linked to other roles. Role inclusions are not stored "
+                                "in .bifrost/, so remove them on the instance first (the role's Members "
+                                "tab, or `bifrost roles exclude <role> <included-role>`), then sync again."
+                            ),
                         )
                         for name in sorted(stale_roles[role_id] for role_id in linked_roles)
                     ])

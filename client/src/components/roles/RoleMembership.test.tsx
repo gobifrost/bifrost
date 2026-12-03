@@ -298,4 +298,31 @@ describe("RoleMembership", () => {
 			await screen.findByRole("button", { name: "Remove 1" }),
 		).toBeVisible();
 	});
+
+	it("keeps only unfinished rows after a partial bulk removal", async () => {
+		state.exclude.mockRejectedValue({ detail: "Role edge is locked" });
+		const { user } = render();
+		const members = screen.getByRole("region", { name: "Members" });
+		await user.click(
+			within(members).getByRole("checkbox", { name: "Select all" }),
+		);
+		await user.click(screen.getByRole("button", { name: "Remove 2" }));
+		await user.click(
+			within(
+				screen.getByRole("alertdialog", { name: "Remove 2 members" }),
+			).getByRole("button", { name: "Remove" }),
+		);
+
+		const dialog = await screen.findByRole("alertdialog", {
+			name: "Remove Operations",
+		});
+		expect(within(dialog).getByRole("alert")).toHaveTextContent(
+			"Role edge is locked",
+		);
+		expect(state.unassign).toHaveBeenCalledTimes(1);
+		// The selection bar sits behind the open dialog.
+		expect(
+			screen.getByRole("button", { name: "Remove 1", hidden: true }),
+		).toBeInTheDocument();
+	});
 });

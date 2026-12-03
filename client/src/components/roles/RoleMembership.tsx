@@ -772,12 +772,15 @@ function RemoveMembersDialog({
 	roleName,
 	onClose,
 	onRemoved,
+	onRemaining,
 }: {
 	target: RemoveTarget | null;
 	roleId: string;
 	roleName: string;
 	onClose: () => void;
 	onRemoved: (removed: MemberRow[]) => void;
+	/** The rows still to remove after a partial failure. */
+	onRemaining: (rows: MemberRow[]) => void;
 }) {
 	const unassign = useBulkUnassignUsers();
 	const exclude = useExcludeRole();
@@ -790,15 +793,16 @@ function RemoveMembersDialog({
 		if (!target || pending) return;
 		setPending(true);
 		setError(null);
+		const done: MemberRow[] = [];
 		try {
-			const userIds = target.rows
-				.filter((row) => row.kind === "user")
-				.map((row) => row.id);
-			if (userIds.length > 0)
+			const users = target.rows.filter((row) => row.kind === "user");
+			if (users.length > 0) {
 				await unassign.mutateAsync({
 					params: { path: { role_id: roleId } },
-					body: { user_ids: userIds },
+					body: { user_ids: users.map((row) => row.id) },
 				});
+				done.push(...users);
+			}
 			for (const row of target.rows.filter((r) => r.kind === "role")) {
 				await exclude.mutateAsync({
 					params: {
@@ -808,11 +812,17 @@ function RemoveMembersDialog({
 								: { role_id: roleId, included_role_id: row.id },
 					},
 				});
+				done.push(row);
 			}
 			toast.success(`Removed ${label}`);
-			onRemoved(target.rows);
+			onRemoved(done);
 			onClose();
 		} catch (err) {
+			// Keep the dialog open for what's left; forget what already went.
+			if (done.length > 0) {
+				onRemoved(done);
+				onRemaining(target.rows.filter((row) => !done.includes(row)));
+			}
 			setError(getErrorMessage(err, `Could not remove ${label}.`));
 		} finally {
 			setPending(false);
@@ -1111,6 +1121,11 @@ export function RoleMembership({
 				roleId={roleId}
 				roleName={roleName}
 				onClose={() => setRemoveTarget(null)}
+				onRemaining={(rows) =>
+					setRemoveTarget(
+						(current) => current && { ...current, rows },
+					)
+				}
 				onRemoved={(removed) => {
 					const drop = (prev: Set<string>) => {
 						const next = new Set(prev);
