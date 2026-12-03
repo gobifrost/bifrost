@@ -165,6 +165,23 @@ class Role(Base):
     )
 
 
+class RoleInclusion(Base):
+    """A direct edge from a role to a role it includes."""
+
+    __tablename__ = "role_inclusions"
+
+    role_id: Mapped[UUID] = mapped_column(
+        ForeignKey("roles.id", ondelete="RESTRICT"), primary_key=True
+    )
+    included_role_id: Mapped[UUID] = mapped_column(
+        ForeignKey("roles.id", ondelete="RESTRICT"), primary_key=True, index=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("role_id <> included_role_id", name="ck_role_inclusions_distinct"),
+    )
+
+
 class UserRole(Base):
     """User-Role association table."""
 

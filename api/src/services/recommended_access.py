@@ -33,7 +33,7 @@ from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.access_checks import ALL_ORGS, NoteTarget
-from shared.role_cache import get_user_roles
+from shared.role_membership import RoleMemberships, load_role_memberships
 from src.models.contracts.role_assignments import RoleBoundaryInput
 from src.models.contracts.recommended_access import (
     RecommendedAccess,
@@ -79,7 +79,7 @@ class Holder:
     them."""
 
     run_user: RunUser
-    held_roles: frozenset[str]
+    memberships: RoleMemberships
 
 
 def _place(holder: Holder, target: NoteTarget) -> RoleBoundaryInput:
@@ -116,12 +116,14 @@ def _reach_items(
 def _policy_items(
     actions: Sequence[CheckedAction], holder: Holder, roles_by_ref: Mapping[str, RoleRef]
 ) -> list[RecommendedAccessItem]:
-    held = holder.held_roles
     seen: set[tuple[str, str]] = set()
     items = []
     for action in actions:
         if action.kind != "policy":
             continue
+        target = action.target if isinstance(action.target, UUID) else None
+        roles = holder.memberships.at_target(target)
+        held = set(roles.values()) | {str(role_id) for role_id in roles}
         for entry in action.missing:
             if not entry.startswith(_ROLE_PREFIX) or entry[len(_ROLE_PREFIX):] in held:
                 continue
@@ -235,7 +237,7 @@ async def recommended_access(db: AsyncSession, workflow: Workflow, identity_id: 
     run_user = await load_run_user(db, identity_id)
     assert run_user is not None
     # The same membership the policy observer and workflow access checks read.
-    held_ids, held_names = await get_user_roles(identity_id, db)
+    memberships = await load_role_memberships(db, identity_id)
     referenced = {entry[len(_ROLE_PREFIX):] for action in actions for entry in action.missing if entry.startswith(_ROLE_PREFIX)}
     referenced_ids = {UUID(ref) for ref in referenced if _is_uuid(ref)}
     roles = (
@@ -274,7 +276,7 @@ async def recommended_access(db: AsyncSession, workflow: Workflow, identity_id: 
     )
     items = build_recommendations(
         actions,
-        holder=Holder(run_user=run_user, held_roles=frozenset(held_names) | {str(role_id) for role_id in held_ids}),
+        holder=Holder(run_user=run_user, memberships=memberships),
         roles_by_ref=roles_by_ref,
         organization_names=organization_names,
         workflow_roles=workflow_roles,

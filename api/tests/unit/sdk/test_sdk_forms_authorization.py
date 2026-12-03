@@ -74,7 +74,8 @@ async def test_role_only_grant_reads_a_role_shared_form_at_its_placement():
     form = _form(organization_id=target)
     session = AsyncMock()
     session.execute.side_effect = (
-        SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [role_id])),
+        # Role memberships: (role id, name, boundary kind, boundary org).
+        SimpleNamespace(all=lambda: [(role_id, "Form Readers", None, None)]),
         SimpleNamespace(scalar_one_or_none=lambda: form.id),
     )
 
@@ -91,7 +92,7 @@ async def test_readbasic_does_not_bypass_an_unshared_role_form_acl():
     )
     session = AsyncMock()
     session.execute.return_value = SimpleNamespace(
-        scalars=lambda: SimpleNamespace(all=lambda: [])
+        all=lambda: [], scalars=lambda: SimpleNamespace(all=lambda: [])
     )
 
     assert not await check_form_access(session, _form(organization_id=org), caller)

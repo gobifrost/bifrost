@@ -156,4 +156,87 @@ async def delete_role(
     output_result({"deleted": role_uuid}, ctx=ctx)
 
 
+@roles_group.command("inclusions")
+@click.argument("ref", metavar="REF")
+@click.pass_context
+@pass_resolver
+@run_async
+async def list_role_inclusions(
+    ctx: click.Context,
+    ref: str,
+    *,
+    client: BifrostClient,
+    resolver: RefResolver,
+) -> None:
+    """Show roles directly and transitively included by REF.
+
+    ``REF`` is a UUID or role name. The response includes direct inclusions,
+    roles that include this role, and effective roles (excluding REF itself).
+    """
+    role_uuid = await resolver.resolve("role", ref)
+    response = await client.get(f"/api/roles/{role_uuid}/inclusions")
+    response.raise_for_status()
+    output_result(response.json(), ctx=ctx)
+
+
+@roles_group.command("include")
+@click.argument("ref", metavar="REF")
+@click.argument("included_ref", metavar="INCLUDED_REF")
+@click.pass_context
+@pass_resolver
+@run_async
+async def include_role(
+    ctx: click.Context,
+    ref: str,
+    included_ref: str,
+    *,
+    client: BifrostClient,
+    resolver: RefResolver,
+) -> None:
+    """Include INCLUDED_REF in REF.
+
+    Both arguments accept a UUID or role name. Repeating the command is
+    idempotent.
+    """
+    role_uuid = await resolver.resolve("role", ref)
+    included_role_uuid = await resolver.resolve("role", included_ref)
+    response = await client.put(
+        f"/api/roles/{role_uuid}/inclusions/{included_role_uuid}"
+    )
+    response.raise_for_status()
+    output_result(
+        {"role_id": role_uuid, "included_role_id": included_role_uuid}, ctx=ctx
+    )
+
+
+@roles_group.command("exclude")
+@click.argument("ref", metavar="REF")
+@click.argument("included_ref", metavar="INCLUDED_REF")
+@click.pass_context
+@pass_resolver
+@run_async
+async def exclude_role(
+    ctx: click.Context,
+    ref: str,
+    included_ref: str,
+    *,
+    client: BifrostClient,
+    resolver: RefResolver,
+) -> None:
+    """Stop including INCLUDED_REF in REF.
+
+    Both arguments accept a UUID or role name. Repeating the command is
+    idempotent.
+    """
+    role_uuid = await resolver.resolve("role", ref)
+    included_role_uuid = await resolver.resolve("role", included_ref)
+    response = await client.delete(
+        f"/api/roles/{role_uuid}/inclusions/{included_role_uuid}"
+    )
+    response.raise_for_status()
+    output_result(
+        {"role_id": role_uuid, "excluded_role_id": included_role_uuid}, ctx=ctx
+    )
+
+
 __all__ = ["roles_group"]

@@ -20,7 +20,7 @@ from src.core.principal import UserPrincipal
 from src.core.security import create_access_token
 from src.models.orm.users import User
 from src.services.authorization.impersonation import RunAsError, authorize_run_as
-from src.services.user_provisioning import get_user_roles
+from shared.role_membership import direct_role_memberships
 
 IMPERSONATION_TTL_SECONDS = 30 * 60
 IMPERSONATION_COOKIE_NAME = "impersonation_token"
@@ -74,7 +74,7 @@ async def create_browser_impersonation(
         # ``authorize_run_as`` has already hidden unknown targets from callers.
         raise BrowserImpersonationError("The impersonation target is unavailable")
 
-    role_names = await get_user_roles(db, user.id)
+    _, role_names = await direct_role_memberships(db, user.id)
     session_id = uuid4()
     claims = {
         "sub": str(user.id),

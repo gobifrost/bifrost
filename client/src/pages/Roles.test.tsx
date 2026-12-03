@@ -322,6 +322,24 @@ describe("Roles", () => {
 		).toBeTruthy();
 	});
 
+	it.each([false, true])(
+		"links included role counts to Member Of (compact layout: %s)",
+		(compact) => {
+			mockUseMediaQuery.mockReturnValue(compact);
+			mockUseRolesPage.mockReturnValue(page([
+				{ ...role, included_role_count: 2 },
+				{ ...role, id: "standalone", name: "Standalone Role", included_role_count: 0 },
+			]));
+
+			renderWithProviders(<Roles />);
+
+			expect(screen.getByRole("link", {
+				name: `2 included roles in ${role.name}`,
+			})).toHaveAttribute("href", `/roles/${role.id}/users#member-of`);
+			expect(screen.queryByText("0 Included")).not.toBeInTheDocument();
+		},
+	);
+
 	it("shows what each role grants in plain words, four at a time", () => {
 		mockUseRolesPage.mockReturnValue(
 			page([

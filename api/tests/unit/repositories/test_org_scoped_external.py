@@ -68,6 +68,12 @@ def _rows_result(values):
     return result
 
 
+def _membership_result(role_id, *, kind=None, organization_id=None):
+    result = MagicMock()
+    result.all.return_value = [(role_id, "Sharing Role", kind, organization_id)]
+    return result
+
+
 class TestExternalScopeUnchanged:
     """The cascade is identical for externals — scope is org-keyed, not
     user-keyed. (The old external scope-drop broke role grants on global
@@ -144,7 +150,7 @@ class TestAuthenticatedTierDenial:
         entity = _entity(org_id=uuid4(), access_level="role_based")
         # First query: user's role ids. Second: entity's role ids.
         session.execute.side_effect = [
-            _rows_result([role_id]),
+            _membership_result(role_id),
             _rows_result([role_id]),
         ]
         repo = _FakeRbacRepo(
@@ -158,7 +164,7 @@ class TestAuthenticatedTierDenial:
         role_id = uuid4()
         entity = _entity(org_id=None, access_level="role_based")
         session.execute.side_effect = [
-            _rows_result([role_id]),
+            _membership_result(role_id),
             _rows_result([role_id]),
         ]
         repo = _FakeRbacRepo(
@@ -169,13 +175,24 @@ class TestAuthenticatedTierDenial:
     async def test_external_user_denied_role_based_entity_without_role(self, session):
         entity = _entity(org_id=uuid4(), access_level="role_based")
         session.execute.side_effect = [
-            _rows_result([uuid4()]),  # user has a role...
+            _membership_result(uuid4()),  # user has a role...
             _rows_result([uuid4()]),  # ...but not one assigned to the entity
         ]
         repo = _FakeRbacRepo(
             session, org_id=entity.organization_id, user_id=uuid4(), is_external=True
         )
         assert await repo._can_access_entity(entity) is False
+
+    async def test_inherited_role_only_grants_at_its_assignment_scope(self, session):
+        area, other = uuid4(), uuid4()
+        inherited_role_id = uuid4()
+        session.execute.side_effect = [
+            _membership_result(inherited_role_id, kind="organization", organization_id=area),
+            _rows_result([inherited_role_id]),
+        ]
+        repo = _FakeRbacRepo(session, org_id=area, user_id=uuid4())
+        assert await repo._can_access_entity(_entity(area, access_level="role_based"))
+        assert not await repo._can_access_entity(_entity(other, access_level="role_based"))
 
     async def test_external_superuser_granted_authenticated_entity(self, session):
         entity = _entity(org_id=uuid4(), access_level="authenticated")

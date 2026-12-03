@@ -32,7 +32,7 @@ from src.models.contracts.tables import (
 )
 from src.models.orm.tables import Document, Table
 from src.services.access_check_policies import (
-    enforced_policy_principal,
+    policy_principal_at_target,
     record_table_policy,
 )
 from src.services.audit import emit_table_policy_deny
@@ -60,7 +60,7 @@ async def check_table_action_or_403(
     of the deny. All current call sites either run this before any
     mutation or only after read-only operations.
     """
-    user = await enforced_policy_principal(db, user)
+    user = await policy_principal_at_target(db, user, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(
         user,
@@ -503,7 +503,7 @@ async def query_table_documents(
     Returns an empty result when no read policy grants access (avoids
     leaking the table's existence to unauthorized callers).
     """
-    user = await enforced_policy_principal(db, user)
+    user = await policy_principal_at_target(db, user, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(
         user,
@@ -559,7 +559,7 @@ async def count_table_documents(
     Returns zero when no read policy grants access. Same existence-leak
     rationale as :func:`query_table_documents`.
     """
-    user = await enforced_policy_principal(db, user)
+    user = await policy_principal_at_target(db, user, table.organization_id)
     policies = await load_resolved_table_policies(table, db)
     await preresolve_for_policies(
         user,

@@ -46,6 +46,13 @@ class RoleSummary(BaseModel):
     is_builtin: bool
 
 
+class RoleInclusionsResponse(BaseModel):
+    role_id: UUID
+    includes: list[RoleSummary]
+    included_by: list[RoleSummary]
+    effective_roles: list[RoleSummary]
+
+
 class AssignedRole(BaseModel):
     role_id: UUID
     name: str
@@ -128,7 +135,13 @@ class RolePermissionItem(BaseModel):
 class RolePermissionsResponse(BaseModel):
     role_id: UUID
     is_builtin: bool
-    permissions: list[RolePermissionItem] = Field(description="Every permission the role holds.")
+    permissions: list[RolePermissionItem] = Field(
+        description="Permissions granted directly by this role and editable where indicated."
+    )
+    inherited_permissions: list[RolePermissionItem] = Field(
+        default_factory=list,
+        description="Permissions inherited through included roles; these are read-only here.",
+    )
     identity_permissions: list[RolePermissionItem] = Field(
         description="The identity permissions an editor may choose from, held or not."
     )

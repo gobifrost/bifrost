@@ -294,3 +294,47 @@ class roles:
         if response.status_code == 404:
             raise ValueError(f"Role not found: {role_id}")
         raise_for_status_with_detail(response)
+
+    @staticmethod
+    async def list_inclusions(role_id: str) -> dict[str, Any]:
+        """List direct, reverse, and effective role inclusions for a role.
+
+        ``effective_roles`` contains roles reachable through inclusions and
+        does not include ``role_id`` itself.
+        """
+        client = get_client()
+        response = await client.engine_request(
+            "GET", f"/api/roles/{role_id}/inclusions"
+        )
+        if response.status_code == 404:
+            raise ValueError(f"Role not found: {role_id}")
+        raise_for_status_with_detail(response)
+        return response.json()
+
+    @staticmethod
+    async def include(role_id: str, included_role_id: str) -> None:
+        """Include a role in another role.
+
+        Repeating the operation is idempotent.
+        """
+        client = get_client()
+        response = await client.engine_request(
+            "PUT", f"/api/roles/{role_id}/inclusions/{included_role_id}"
+        )
+        if response.status_code == 404:
+            raise ValueError(f"Role not found: {role_id}")
+        raise_for_status_with_detail(response)
+
+    @staticmethod
+    async def exclude(role_id: str, included_role_id: str) -> None:
+        """Remove an included role from another role.
+
+        Repeating the operation is idempotent.
+        """
+        client = get_client()
+        response = await client.engine_request(
+            "DELETE", f"/api/roles/{role_id}/inclusions/{included_role_id}"
+        )
+        if response.status_code == 404:
+            raise ValueError(f"Role not found: {role_id}")
+        raise_for_status_with_detail(response)

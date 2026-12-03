@@ -26,7 +26,8 @@ from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.exceptions import AccessDeniedError
-from src.models import Base, UserRole
+from shared.role_membership import RoleMemberships, load_role_memberships
+from src.models import Base
 
 ModelT = TypeVar("ModelT", bound=Base)
 
@@ -141,6 +142,7 @@ class OrgScopedRepository(Generic[ModelT]):
         self.user_id = UUID(user_id) if isinstance(user_id, str) else user_id
         self.is_superuser = is_superuser
         self.is_external = is_external
+        self._memberships: RoleMemberships | None = None
 
     @property
     def external_restricted(self) -> bool:
@@ -456,14 +458,8 @@ class OrgScopedRepository(Generic[ModelT]):
         if not self._has_role_table():
             return True
 
-        # Get user's role IDs
-        user_roles_query = select(UserRole.role_id).where(
-            UserRole.user_id == self.user_id
-        )
-        result = await self.session.execute(user_roles_query)
-        user_role_ids = list(result.scalars().all())
-
-        if not user_role_ids:
+        roles = await self._roles_at(entity.organization_id)
+        if not roles:
             return False
 
         # Get entity's role IDs from the role junction table
@@ -486,7 +482,14 @@ class OrgScopedRepository(Generic[ModelT]):
         entity_role_ids = list(result.scalars().all())
 
         # Check intersection
-        return any(role_id in entity_role_ids for role_id in user_role_ids)
+        return not roles.isdisjoint(entity_role_ids)
+
+    async def _roles_at(self, organization_id: UUID | None) -> set[UUID]:
+        if self.user_id is None:
+            return set()
+        if self._memberships is None:
+            self._memberships = await load_role_memberships(self.session, self.user_id)
+        return set(self._memberships.at_target(organization_id))
 
     # =========================================================================
     # Utility Properties

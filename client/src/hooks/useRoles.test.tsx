@@ -15,6 +15,8 @@ vi.mock("@/lib/api-client", () => ({
 
 import {
 	useAssignUsersToRole,
+	useExcludeRole,
+	useIncludeRole,
 	useRoleUsersPage,
 	useUpdateRolePermissions,
 } from "./useRoles";
@@ -94,5 +96,36 @@ describe("useRoleUsersPage", () => {
 		expect(invalidate).toHaveBeenCalledWith({
 			queryKey: ["get", "/api/users/{user_id}/access"],
 		});
+	});
+
+	it("invalidates role and authorization readers after an inclusion changes", async () => {
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		mockUseMutation.mockReturnValue({ mutate: vi.fn() });
+
+		renderHook(() => useIncludeRole(), { wrapper });
+		const includeOptions = mockUseMutation.mock.calls[0][2];
+		await includeOptions.onSuccess(undefined, {
+			params: {
+				path: { role_id: "role-1", included_role_id: "role-2" },
+			},
+		});
+
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: ["get", "/api/roles/{role_id}/inclusions"],
+		});
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: ["get", "/api/users/{user_id}/access"],
+		});
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: ["authorization"],
+		});
+
+		mockUseMutation.mockClear();
+		renderHook(() => useExcludeRole(), { wrapper });
+		expect(mockUseMutation).toHaveBeenCalledWith(
+			"delete",
+			"/api/roles/{role_id}/inclusions/{included_role_id}",
+			expect.any(Object),
+		);
 	});
 });

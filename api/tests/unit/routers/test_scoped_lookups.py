@@ -831,7 +831,8 @@ class TestOrgScopedRepositoryRegularUserAccess:
 
         # Second query (user roles) returns the user's roles
         mock_result_user_roles = MagicMock()
-        mock_result_user_roles.scalars.return_value.all.return_value = [role_id]
+        # Role memberships: (role id, name, boundary kind, boundary org).
+        mock_result_user_roles.all.return_value = [(role_id, "Workflow Users", None, None)]
 
         # Third query (workflow roles) returns the workflow's roles
         mock_result_workflow_roles = MagicMock()
@@ -870,7 +871,7 @@ class TestOrgScopedRepositoryRegularUserAccess:
 
         # Second query (user roles) returns the user's roles (different from workflow)
         mock_result_user_roles = MagicMock()
-        mock_result_user_roles.scalars.return_value.all.return_value = [user_role_id]
+        mock_result_user_roles.all.return_value = [(user_role_id, "Other Users", None, None)]
 
         # Third query (workflow roles) returns the workflow's roles
         mock_result_workflow_roles = MagicMock()
@@ -908,7 +909,7 @@ class TestOrgScopedRepositoryRegularUserAccess:
 
         # Second query (user roles) returns empty list (user has no roles)
         mock_result_user_roles = MagicMock()
-        mock_result_user_roles.scalars.return_value.all.return_value = []
+        mock_result_user_roles.all.return_value = []
 
         mock_session.execute.side_effect = [
             mock_result_workflow,

@@ -52,7 +52,7 @@ from src.models.contracts.role_assignments import (
 )
 from src.models.enums import IdentityKind
 from src.models.orm.organizations import Organization
-from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
+from src.models.orm.users import Role, User, UserRole, UserRoleBoundary
 from src.services.authorization.context import (
     Boundary,
     BoundaryKind,
@@ -195,24 +195,21 @@ async def load_roles(session: AsyncSession, role_ids: Iterable[UUID]) -> dict[UU
     ids = set(role_ids)
     if not ids:
         return {}
+    # Assignment decisions use a role's inherited permissions. Stabilize the
+    # graph before reading those permissions (and before any caller takes
+    # role row locks through the assignment guards).
+    from shared.role_membership import effective_permissions_by_role, lock_role_graph
+
+    await lock_role_graph(session)
     roles = (await session.execute(select(Role).where(Role.id.in_(ids)))).scalars().all()
-    permission_rows = (
-        await session.execute(
-            select(RolePermission.role_id, RolePermission.permission).where(
-                RolePermission.role_id.in_(ids)
-            )
-        )
-    ).all()
-    permissions: dict[UUID, set[str]] = {}
-    for role_id, permission in permission_rows:
-        permissions.setdefault(role_id, set()).add(permission)
+    permissions = await effective_permissions_by_role(session, ids)
     return {
         role.id: RoleInfo(
             id=role.id,
             name=role.name,
             description=role.description,
             is_builtin=role.is_builtin,
-            permissions=frozenset(permissions.get(role.id, ())),
+            permissions=permissions.get(role.id, frozenset()),
         )
         for role in roles
     }

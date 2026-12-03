@@ -452,6 +452,18 @@ ROLE_OPERATIONS = {
         ("roles", "delete"),
         "bifrost_role_delete",
     ),
+    "roles.inclusions.get": (
+        "GET", "/api/roles/{role_id}/inclusions",
+        ("roles", "inclusions"), "bifrost_role_inclusion_list", False,
+    ),
+    "roles.inclusions.add": (
+        "PUT", "/api/roles/{role_id}/inclusions/{included_role_id}",
+        ("roles", "include"), "bifrost_role_inclusion_grant", False,
+    ),
+    "roles.inclusions.remove": (
+        "DELETE", "/api/roles/{role_id}/inclusions/{included_role_id}",
+        ("roles", "exclude"), "bifrost_role_inclusion_revoke", False,
+    ),
 }
 
 ROLE_USER_ASSIGNMENT_OPERATIONS = {

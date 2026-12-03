@@ -189,12 +189,136 @@ async def bifrost_role_delete(context: Any, role_ref: str) -> ToolResult:
     return success_result(f"Deleted role {role_uuid}", {"deleted": role_uuid})
 
 
+async def bifrost_role_inclusion_list(context: Any, role_ref: str) -> ToolResult:
+    """Show roles directly and transitively included by a role.
+
+    ``role_ref`` is a UUID or role name. The returned graph includes direct
+    inclusions, reverse inclusions, and effective roles excluding the root.
+    """
+    if not role_ref:
+        return error_result("role_ref is required")
+
+    from bifrost.refs import RefResolver
+
+    async with rest_client(context) as http:
+        resolver = RefResolver(http)
+        try:
+            role_uuid = await resolver.resolve("role", role_ref)
+        except Exception as exc:
+            return error_result(
+                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
+            )
+
+    status_code, body = await call_rest(
+        context, "GET", f"/api/roles/{role_uuid}/inclusions"
+    )
+    if status_code != 200:
+        return error_result(
+            f"bifrost_role_inclusion_list failed: HTTP {status_code}", {"body": body}
+        )
+    return success_result(
+        f"Role inclusions for {role_uuid}",
+        body if isinstance(body, dict) else {"body": body},
+    )
+
+
+async def bifrost_role_inclusion_grant(
+    context: Any,
+    role_ref: str,
+    included_role_ref: str,
+) -> ToolResult:
+    """Include one role in another role; repeating it is idempotent."""
+    if not role_ref:
+        return error_result("role_ref is required")
+    if not included_role_ref:
+        return error_result("included_role_ref is required")
+
+    from bifrost.refs import RefResolver
+
+    async with rest_client(context) as http:
+        resolver = RefResolver(http)
+        try:
+            role_uuid = await resolver.resolve("role", role_ref)
+        except Exception as exc:
+            return error_result(
+                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
+            )
+        try:
+            included_role_uuid = await resolver.resolve("role", included_role_ref)
+        except Exception as exc:
+            return error_result(
+                f"could not resolve role {included_role_ref!r}",
+                _ref_error_payload(exc),
+            )
+
+    status_code, body = await call_rest(
+        context,
+        "PUT",
+        f"/api/roles/{role_uuid}/inclusions/{included_role_uuid}",
+    )
+    if status_code != 204:
+        return error_result(
+            f"bifrost_role_inclusion_grant failed: HTTP {status_code}", {"body": body}
+        )
+    return success_result(
+        f"Included role {included_role_uuid} in {role_uuid}",
+        {"role_id": role_uuid, "included_role_id": included_role_uuid},
+    )
+
+
+async def bifrost_role_inclusion_revoke(
+    context: Any,
+    role_ref: str,
+    included_role_ref: str,
+) -> ToolResult:
+    """Remove one role from another role; repeating it is idempotent."""
+    if not role_ref:
+        return error_result("role_ref is required")
+    if not included_role_ref:
+        return error_result("included_role_ref is required")
+
+    from bifrost.refs import RefResolver
+
+    async with rest_client(context) as http:
+        resolver = RefResolver(http)
+        try:
+            role_uuid = await resolver.resolve("role", role_ref)
+        except Exception as exc:
+            return error_result(
+                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
+            )
+        try:
+            included_role_uuid = await resolver.resolve("role", included_role_ref)
+        except Exception as exc:
+            return error_result(
+                f"could not resolve role {included_role_ref!r}",
+                _ref_error_payload(exc),
+            )
+
+    status_code, body = await call_rest(
+        context,
+        "DELETE",
+        f"/api/roles/{role_uuid}/inclusions/{included_role_uuid}",
+    )
+    if status_code != 204:
+        return error_result(
+            f"bifrost_role_inclusion_revoke failed: HTTP {status_code}", {"body": body}
+        )
+    return success_result(
+        f"Excluded role {included_role_uuid} from {role_uuid}",
+        {"role_id": role_uuid, "excluded_role_id": included_role_uuid},
+    )
+
+
 TOOLS = [
     ("bifrost_role_list", "List Roles", "List all roles in the platform."),
     ("bifrost_role_get", "Get Role", "Get a single role by UUID or name."),
     ("bifrost_role_create", "Create Role", "Create a new role."),
     ("bifrost_role_update", "Update Role", "Update a role (name, description)."),
     ("bifrost_role_delete", "Delete Role", "Delete a role (CASCADE removes all assignments)."),
+    ("bifrost_role_inclusion_list", "List Role Inclusions", "List direct, reverse, and effective inclusions for a role."),
+    ("bifrost_role_inclusion_grant", "Grant Role Inclusion", "Include a role in another role."),
+    ("bifrost_role_inclusion_revoke", "Revoke Role Inclusion", "Remove an included role from another role."),
 ]
 
 
@@ -210,6 +334,9 @@ def register_tools(mcp: Any, get_context_fn: Any) -> None:
         "bifrost_role_create": bifrost_role_create,
         "bifrost_role_update": bifrost_role_update,
         "bifrost_role_delete": bifrost_role_delete,
+        "bifrost_role_inclusion_list": bifrost_role_inclusion_list,
+        "bifrost_role_inclusion_grant": bifrost_role_inclusion_grant,
+        "bifrost_role_inclusion_revoke": bifrost_role_inclusion_revoke,
     }
 
     for tool_id, _name, description in TOOLS:
@@ -222,6 +349,9 @@ __all__ = [
     "TOOLS",
     "bifrost_role_create",
     "bifrost_role_delete",
+    "bifrost_role_inclusion_grant",
+    "bifrost_role_inclusion_list",
+    "bifrost_role_inclusion_revoke",
     "bifrost_role_get",
     "bifrost_role_list",
     "register_tools",

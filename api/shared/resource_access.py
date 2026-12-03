@@ -9,12 +9,12 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.role_membership import RoleMemberships, load_role_memberships
 from shared.scope_resolver import UNSET, RequestedScope, shared_read_organization
 from src.models.orm.agents import Agent, AgentRole
 from src.models.orm.app_roles import AppRole
 from src.models.orm.applications import Application
 from src.models.orm.forms import Form, FormRole
-from src.models.orm.users import UserRole
 from src.services.authorization.enforce import Caller, allows_permission, user_reach
 
 
@@ -70,7 +70,7 @@ class ResourceAccessResolver:
     def __init__(self, session: AsyncSession, caller: Caller) -> None:
         self.session = session
         self.caller = caller
-        self._role_ids: list[UUID] | None = None
+        self._memberships: RoleMemberships | None = None
 
     async def can_read(
         self,
@@ -164,15 +164,10 @@ class ResourceAccessResolver:
         user_id = _original_user_id(self.caller)
         if user_id is None:
             return False
-        if self._role_ids is None:
-            self._role_ids = list(
-                (
-                    await self.session.execute(
-                        select(UserRole.role_id).where(UserRole.user_id == user_id)
-                    )
-                ).scalars().all()
-            )
-        if not self._role_ids:
+        if self._memberships is None:
+            self._memberships = await load_role_memberships(self.session, user_id)
+        roles = self._memberships.at_target(resource.organization_id)
+        if not roles:
             return False
         role_model, resource_column = {
             ResourceKind.APP: (AppRole, AppRole.app_id),
@@ -184,7 +179,7 @@ class ResourceAccessResolver:
                 select(role_model.role_id)
                 .where(
                     resource_column == resource.id,
-                    role_model.role_id.in_(self._role_ids),
+                    role_model.role_id.in_(roles),
                 )
                 .limit(1)
             )

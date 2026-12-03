@@ -5,6 +5,7 @@ import { renderWithProviders, screen } from "@/test-utils";
 const state = vi.hoisted(() => ({
 	role: undefined as Record<string, unknown> | undefined,
 	canManage: true,
+	isPlatformAdmin: true,
 	canViewPeople: true,
 	deleteError: undefined as unknown,
 }));
@@ -17,6 +18,15 @@ vi.mock("@/hooks/useRoles", () => ({
 		isFetching: false,
 		refetch: vi.fn(),
 	}),
+	useRoleUsersPage: () => ({
+		data: {
+			users: [{ id: "user-1", name: "Avery Chen", email: "avery@example.com" }],
+			total: 1,
+		},
+		isLoading: false,
+	}),
+	useAssignUsersToRole: () => ({ mutateAsync: vi.fn() }),
+	useBulkUnassignUsers: () => ({ mutateAsync: vi.fn() }),
 	useDeleteRole: () => ({
 		mutate: vi.fn(),
 		reset: vi.fn(),
@@ -28,6 +38,7 @@ vi.mock("@/hooks/useRoles", () => ({
 
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => ({
+		isPlatformAdmin: state.isPlatformAdmin,
 		meets: ({ permission }: { permission: string }) =>
 			permission === "roleassignments.read"
 				? state.canViewPeople
@@ -43,6 +54,25 @@ vi.mock("@/components/roles/RolePermissionsPanel", () => ({
 
 vi.mock("@/components/roles/RolePeoplePanel", () => ({
 	RolePeoplePanel: () => <p>People panel</p>,
+}));
+
+vi.mock("@/hooks/useUsers", () => ({
+	useUsersFiltered: () => ({ data: [] }),
+}));
+
+vi.mock("@/hooks/useOrganizations", () => ({
+	useOrganizations: () => ({ data: [] }),
+	useOrgLookup: () => () => ({ id: null, name: "Platform" }),
+}));
+
+vi.mock("@/components/roles/RoleMembership", () => ({
+	RoleMembership: ({ canManage }: { canManage: boolean }) => (
+		<>
+			<h2>Members</h2>
+			<h2>Member Of</h2>
+			{canManage && <button type="button">Add Member Of</button>}
+		</>
+	),
 }));
 
 vi.mock("@/components/roles/RoleDialog", () => ({
@@ -82,6 +112,7 @@ const customRole = {
 beforeEach(() => {
 	state.role = customRole;
 	state.canManage = true;
+	state.isPlatformAdmin = true;
 	state.canViewPeople = true;
 	state.deleteError = undefined;
 });
@@ -115,7 +146,7 @@ describe("RoleDetail", () => {
 	it("adds a Permissions tab beside a custom role's consumers", () => {
 		renderAt("/roles/role-1/permissions");
 
-		expect(screen.getByRole("tab", { name: /Users/ })).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Members" })).toBeInTheDocument();
 		expect(
 			screen.getByRole("tab", { name: "Permissions" }),
 		).toHaveAttribute("aria-selected", "true");
@@ -123,6 +154,31 @@ describe("RoleDetail", () => {
 		expect(
 			screen.getByRole("button", { name: "Edit" }),
 		).toBeInTheDocument();
+	});
+
+	it("shows members and member of on existing user assignment links", () => {
+		renderAt("/roles/role-1/users");
+
+		expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		const sections = screen.getAllByRole("heading", { level: 2 });
+		expect(sections.map((section) => section.textContent)).toEqual([
+			"Members",
+			"Member Of",
+		]);
+	});
+
+	it("opens Members from older inclusion links", () => {
+		renderAt("/roles/role-1/inclusions");
+
+		expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		expect(screen.getByRole("button", { name: "Add Member Of" })).toBeInTheDocument();
+		expect(screen.queryByRole("tab", { name: "Inclusions" })).not.toBeInTheDocument();
 	});
 
 	it("hides edit and delete from callers who can only view roles", () => {

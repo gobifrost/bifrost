@@ -87,6 +87,7 @@ AUTHZ_FACTS: tuple[FactTable, ...] = (
     FactTable("user_roles", insert=True, update=ANY_COLUMN, delete=True),
     FactTable("user_role_boundaries", insert=True, update=ANY_COLUMN, delete=True),
     FactTable("role_permissions", insert=True, update=ANY_COLUMN, delete=True),
+    FactTable("role_inclusions", insert=True, update=ANY_COLUMN, delete=True),
     FactTable("roles", insert=False, update=frozenset({"id", "name"}), delete=True),
     FactTable("federated_credentials", insert=True, update=ANY_COLUMN, delete=True),
     FactTable("workflows", insert=False, update=frozenset({"id", "solution_id", "permission_mode", "is_active"}), delete=True),

@@ -114,6 +114,7 @@ function permissionsOf(
 		),
 		identity_permissions: IDENTITY.map((p) => item(p, !isBuiltin)),
 		runtime_permissions: RUNTIME.map((p) => item(p, !isBuiltin)),
+		inherited_permissions: [],
 	};
 }
 
@@ -306,6 +307,24 @@ describe("RolePermissionsPanel", () => {
 			within(domain("Agents")).getByText("Read and Write Agents"),
 		).toBeVisible();
 		expect(within(domain("Tables")).getByText("No Access")).toBeVisible();
+	});
+
+	it("shows inherited permissions as read-only, using the catalog labels", () => {
+		state.data = {
+			...permissionsOf(["users.read"]),
+			inherited_permissions: [item("configs.read", false)],
+		};
+		renderWithProviders(
+			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
+		);
+
+		const inherited = screen.getByRole("region", {
+			name: "Inherited Permissions",
+		});
+		expect(within(inherited).getByText("Read Configuration")).toBeVisible();
+		expect(
+			within(inherited).getByRole("link", { name: "Member Of" }),
+		).toHaveAttribute("href", "/roles/role-1/users#member-of");
 	});
 
 	it("says once on an area when every domain there takes effect with R3b", () => {

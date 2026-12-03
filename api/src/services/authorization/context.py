@@ -26,7 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.builtin_roles import WILDCARD_PERMISSION
-from src.models.orm.users import RolePermission, User, UserRole, UserRoleBoundary
+from shared.role_membership import effective_permissions_by_role
+from src.models.orm.users import User, UserRoleBoundary
 
 
 class BoundaryKind(StrEnum):
@@ -151,11 +152,6 @@ async def authorization_context_for_user_row(
     boundary_rows = (
         await db.execute(
             select(UserRoleBoundary.role_id, UserRoleBoundary.kind, UserRoleBoundary.organization_id)
-            .join(
-                UserRole,
-                (UserRole.user_id == UserRoleBoundary.user_id)
-                & (UserRole.role_id == UserRoleBoundary.role_id),
-            )
             .where(UserRoleBoundary.user_id == user_id)
         )
     ).all()
@@ -163,22 +159,13 @@ async def authorization_context_for_user_row(
     for role_id, kind, organization_id in boundary_rows:
         boundaries_by_role.setdefault(role_id, []).append(Boundary(BoundaryKind(kind), organization_id))
 
-    permission_rows = (
-        await db.execute(
-            select(RolePermission.role_id, RolePermission.permission).where(
-                RolePermission.role_id.in_([base_role_id, *boundaries_by_role])
-            )
-        )
-    ).all()
-    permissions_by_role: dict[UUID, set[str]] = {}
-    for role_id, permission in permission_rows:
-        permissions_by_role.setdefault(role_id, set()).add(permission)
+    permissions_by_role = await effective_permissions_by_role(db, [base_role_id, *boundaries_by_role])
 
-    base_permissions = frozenset(permissions_by_role.get(base_role_id, ()))
+    base_permissions = permissions_by_role[base_role_id]
     role_grants = tuple(
         RoleGrant(
             role_id=role_id,
-            permissions=frozenset(permissions_by_role.get(role_id, ())),
+            permissions=permissions_by_role[role_id],
             boundaries=tuple(boundaries),
         )
         for role_id, boundaries in boundaries_by_role.items()

@@ -33,7 +33,8 @@ import {
 	useUserRoleAssignments,
 } from "@/hooks/useUsers";
 import { getErrorMessage } from "@/lib/api-error";
-import { orgTarget } from "@/lib/authorization";
+import { GLOBAL_TARGET, orgTarget } from "@/lib/authorization";
+import { RoleInheritanceTree } from "@/components/roles/RoleInheritanceTree";
 import { PLATFORM_ADMIN_ROLE_ID } from "@/lib/builtin-roles";
 import { motionSeconds } from "@/lib/motion";
 import { permissionDisplayName, permissionParts } from "@/lib/permission-words";
@@ -343,6 +344,8 @@ interface AdditionalRoleCardProps {
 	permissions: string[];
 	catalog: Map<string, PermissionCatalogEntry>;
 	canEdit: boolean;
+	/** Whether the caller may read role inheritance. */
+	canReadRoles: boolean;
 	providerOrgId: string;
 	userOrganizationId: string | null | undefined;
 	orgName: (id: string) => string;
@@ -372,6 +375,7 @@ function AdditionalRoleCard({
 	permissions,
 	catalog,
 	canEdit,
+	canReadRoles,
 	providerOrgId,
 	userOrganizationId,
 	orgName,
@@ -450,6 +454,12 @@ function AdditionalRoleCard({
 						permissions={permissions}
 						catalog={catalog}
 					/>
+					{canReadRoles && !info?.is_builtin && (
+						<RoleInheritanceTree
+							roleId={role.roleId}
+							roleName={name}
+						/>
+					)}
 				</div>
 				{removable && (
 					<Button
@@ -559,6 +569,7 @@ export function UserRoleAssignmentsPanel({
 	isSelf: boolean;
 }) {
 	const authorization = useAuthorization();
+	const canReadRoles = authorization.canAt("roles.read", GLOBAL_TARGET);
 	const target = orgTarget(user.organization_id);
 	const canRead = authorization.canAt("roleassignments.read", target);
 	const assignmentsQuery = useUserRoleAssignments(user.id, canRead);
@@ -896,9 +907,9 @@ export function UserRoleAssignmentsPanel({
 						id="base-role-help"
 						className="text-xs leading-5 text-muted-foreground"
 					>
-						What the account can do in its home organization.
-						Every account has exactly one. A custom base role
-						replaces the User role's defaults.
+						What the account can do in its home organization. Every
+						account has exactly one. A custom base role replaces the
+						User role's defaults.
 					</p>
 					<div className="space-y-3 rounded-[var(--bf-radius-surface)] border border-border/60 bg-muted/30 p-3 sm:p-4">
 						{canChangeBase ? (
@@ -990,6 +1001,7 @@ export function UserRoleAssignmentsPanel({
 										}
 										info={roleInfo.get(role.roleId)}
 										grantable={assignable.get(role.roleId)}
+										canReadRoles={canReadRoles}
 										permissions={
 											rolePermissions.get(role.roleId) ??
 											[]
