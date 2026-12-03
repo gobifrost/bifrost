@@ -406,18 +406,15 @@ async def write_app_file(
 
     storage = get_file_storage_service(ctx.db)
     await lock_file_mutation(ctx.db, location="workspace", scope=None, path=full_path)
-    if data.create_only:
-        try:
-            await storage.read_file(full_path)
-        except FileNotFoundError:
-            pass
-        else:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="File already exists")
-    await storage.write_file(
-        path=full_path,
-        content=source.encode("utf-8"),
-        updated_by=user.email or "unknown",
-    )
+    try:
+        await storage.write_file(
+            path=full_path,
+            content=source.encode("utf-8"),
+            updated_by=user.email or "unknown",
+            create_only=data.create_only,
+        )
+    except FileExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     # Compile server-side and return compiled code in the response
     compiled_js: str | None = None
@@ -463,11 +460,10 @@ async def move_app_file(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File '{data.source_path}' not found") from exc
     except FileExistsError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"File already exists: {data.destination_path}") from exc
-    # Rebuild the app preview from the moved source, then retire its old preview.
-    await storage._file_ops._handle_app_file_cleanup(source)
-    await storage._file_ops._rebuild_app_bundle(app, destination, contents.decode("utf-8", errors="replace"), user.email or "unknown")
-    return SimpleFileResponse(path=data.destination_path, source=contents.decode("utf-8", errors="replace"))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    moved_source = contents.decode("utf-8", errors="replace")
+    await storage.refresh_moved_app_preview(app, source, destination, moved_source, user.email or "unknown")
+    return SimpleFileResponse(path=data.destination_path, source=moved_source)
 
 
 @router.delete(

@@ -5,6 +5,7 @@ Tests workspace file listing, reading, writing, and folder operations.
 """
 
 import hashlib
+from uuid import uuid4
 
 import pytest
 
@@ -235,6 +236,63 @@ class TestFileOperations:
             "/api/files/editor?path=e2e_folder_with_contents",
             headers=platform_admin.headers,
         )
+
+    def test_create_only_preserves_existing_workspace_file(self, e2e_client, platform_admin):
+        path = f"create-only-{uuid4().hex}.txt"
+        endpoint = "/api/files/editor/content"
+        headers = platform_admin.headers
+        try:
+            created = e2e_client.put(endpoint, headers=headers, json={
+                "path": path, "content": "original", "create_only": True,
+            })
+            assert created.status_code == 200, created.text
+            duplicate = e2e_client.put(endpoint, headers=headers, json={
+                "path": path, "content": "", "create_only": True,
+            })
+            assert duplicate.status_code == 409, duplicate.text
+            saved = e2e_client.get(endpoint, headers=headers, params={"path": path})
+            assert saved.json()["content"] == "original"
+        finally:
+            e2e_client.delete("/api/files/editor", headers=headers, params={"path": path})
+
+    async def test_rename_retry_recovers_after_storage_delete_and_database_rollback(
+        self, e2e_client, platform_admin, async_session_factory, monkeypatch,
+    ):
+        from src.core.storage.s3 import S3ObjectStore
+        from src.services.file_storage import FileStorageService
+
+        prefix = f"rename-recovery-{uuid4().hex}"
+        original, destination = f"{prefix}/old.txt", f"{prefix}/new.txt"
+        headers = platform_admin.headers
+        written = e2e_client.put("/api/files/editor/content", headers=headers, json={
+            "path": original, "content": "script contents",
+        })
+        assert written.status_code == 200, written.text
+        original_delete = S3ObjectStore.delete
+
+        async def delete_then_lose_response(store, key, **kwargs):
+            await original_delete(store, key, **kwargs)
+            if key == f"_repo/{original}":
+                raise OSError("lost acknowledgement for deleted source")
+
+        try:
+            async with async_session_factory() as db:
+                with monkeypatch.context() as failure:
+                    failure.setattr(S3ObjectStore, "delete", delete_then_lose_response)
+                    with pytest.raises(OSError, match="lost acknowledgement"):
+                        await FileStorageService(db).move_file(original, destination)
+                await db.rollback()
+
+            moved = e2e_client.post("/api/files/editor/rename", headers=headers, params={
+                "old_path": original, "new_path": destination,
+            })
+            assert moved.status_code == 200, moved.text
+            saved = e2e_client.get("/api/files/editor/content", headers=headers, params={"path": destination})
+            assert saved.json()["content"] == "script contents"
+            listed = e2e_client.get("/api/files/editor", headers=headers, params={"path": prefix})
+            assert [item["path"] for item in listed.json()] == [destination]
+        finally:
+            e2e_client.delete("/api/files/editor", headers=headers, params={"path": prefix})
 
     def test_rename_file(self, e2e_client, platform_admin):
         """Platform admin can rename a file."""

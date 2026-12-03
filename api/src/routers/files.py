@@ -1523,17 +1523,12 @@ async def put_file_content_editor(
         else:
             content = request.content.encode("utf-8")
 
+        if request.create_only and request.expected_etag:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Create-only and expected ETag cannot be combined",
+            )
         # Handle etag validation
-        if request.create_only:
-            try:
-                await storage.read_file(request.path)
-            except FileNotFoundError:
-                pass
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={"reason": "path_exists", "message": "File already exists"},
-                )
         if request.expected_etag:
             try:
                 existing_content, _ = await storage.read_file(request.path)
@@ -1551,14 +1546,21 @@ async def put_file_content_editor(
 
         # Write file with deactivation protection
         updated_by = user.email if user else "system"
-        write_result = await storage.write_file(
-            request.path,
-            content,
-            updated_by,
-            force_deactivation=request.force_deactivation,
-            replacements=request.replacements,
-            workflows_to_deactivate=request.workflows_to_deactivate,
-        )
+        try:
+            write_result = await storage.write_file(
+                request.path,
+                content,
+                updated_by,
+                force_deactivation=request.force_deactivation,
+                replacements=request.replacements,
+                workflows_to_deactivate=request.workflows_to_deactivate,
+                create_only=request.create_only,
+            )
+        except FileExistsError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"reason": "path_exists", "message": str(exc)},
+            ) from exc
 
         # Check for pending deactivations - return 409 if any
         if write_result.pending_deactivations:
@@ -1817,8 +1819,8 @@ async def rename_file_editor(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Not found: {old_path}")
-    except FileExistsError:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Already exists: {new_path}")
+    except FileExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.post(

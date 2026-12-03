@@ -9,6 +9,7 @@ import ast
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,9 @@ from .entity_resolution import EntityResolutionService
 from .deactivation import DeactivationProtectionService
 from .file_ops import FileOperationsService
 from .folder_ops import FolderOperationsService
+
+if TYPE_CHECKING:
+    from src.models.orm.applications import Application
 from .indexers import WorkflowIndexer
 
 logger = logging.getLogger(__name__)
@@ -107,6 +111,8 @@ class FileStorageService:
         replacements: dict[str, str] | None = None,
         workflows_to_deactivate: list[str] | None = None,
         skip_dirty_flag: bool = False,
+        *,
+        create_only: bool = False,
     ) -> WriteResult:
         """Write file content to storage and update index."""
         return await self._file_ops.write_file(
@@ -117,6 +123,7 @@ class FileStorageService:
             replacements=replacements,
             workflows_to_deactivate=workflows_to_deactivate,
             skip_dirty_flag=skip_dirty_flag,
+            create_only=create_only,
         )
 
     async def delete_file(self, path: str) -> None:
@@ -126,6 +133,17 @@ class FileStorageService:
     async def move_file(self, old_path: str, new_path: str) -> None:
         """Move/rename a file."""
         await self._file_ops.move_file(old_path, new_path)
+
+    async def refresh_moved_app_preview(
+        self, app: "Application", old_path: str, new_path: str,
+        source: str, updated_by: str,
+    ) -> None:
+        """Refresh the application preview from the new source path."""
+        try:
+            await self._file_ops._handle_app_file_cleanup(old_path)
+        except Exception:
+            logger.warning("Could not notify preview of moved app file", exc_info=True)
+        await self._file_ops._rebuild_app_bundle(app, new_path, source, updated_by)
 
     # ========================================================================
     # Folder Operations (delegate to FolderOperationsService)

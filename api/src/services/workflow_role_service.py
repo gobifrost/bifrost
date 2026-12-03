@@ -2,7 +2,7 @@
 Workflow Role Service
 
 Manages workflow role assignments, including automatic sync from
-forms/apps/agents to workflows.
+forms and agents to workflows.
 
 This service implements Phase 3 of the workflow-role-access plan:
 auto-assignment of roles to workflows when entities are saved.
@@ -17,7 +17,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm.agents import Agent, AgentRole
-from src.models.orm.app_roles import AppRole
 from src.models.orm.forms import Form, FormField, FormRole
 from src.models.orm.workflow_roles import WorkflowRole
 
@@ -88,24 +87,6 @@ def extract_agent_workflow_ids(agent: Agent) -> list[UUID]:
     return [tool.id for tool in agent.tools]
 
 
-def extract_app_workflow_ids() -> list[UUID]:
-    """
-    Extract all workflow IDs from app pages and components.
-
-    Note: The component engine has been removed. Apps no longer reference
-    workflows through pages/components. Code engine apps reference workflows
-    through their code files, which is not tracked in the database.
-
-    This function now always returns an empty list.
-
-    Returns:
-        Empty list (app workflow references are no longer tracked)
-    """
-    # Component engine removed - apps no longer have pages/components
-    # that reference workflows in a trackable way
-    return []
-
-
 # =============================================================================
 # WorkflowRoleService
 # =============================================================================
@@ -171,13 +152,6 @@ class WorkflowRoleService:
         """Get all role IDs assigned to an agent."""
         result = await self.db.execute(
             select(AgentRole.role_id).where(AgentRole.agent_id == agent_id)
-        )
-        return list(result.scalars().all())
-
-    async def get_app_role_ids(self, app_id: UUID) -> list[UUID]:
-        """Get all role IDs assigned to an application."""
-        result = await self.db.execute(
-            select(AppRole.role_id).where(AppRole.app_id == app_id)
         )
         return list(result.scalars().all())
 
@@ -263,27 +237,3 @@ async def sync_agent_roles_to_workflows(
         role_ids=role_ids,
         assigned_by=assigned_by,
     )
-
-
-async def sync_app_roles_to_workflows(
-    db: AsyncSession,
-    app_id: UUID,
-    assigned_by: str = "system",
-) -> None:
-    """
-    Sync app's roles to all workflows referenced by the app.
-
-    Note: The component engine has been removed. Apps no longer reference
-    workflows through pages/components. Code engine apps reference workflows
-    through their code files, which is not tracked in the database.
-
-    This function is now a no-op but kept for API compatibility.
-
-    Args:
-        db: Database session
-        app_id: The Application UUID
-        assigned_by: Email of the user performing the assignment
-    """
-    # Component engine removed - apps no longer have pages/components
-    # that reference workflows in a trackable way. This is now a no-op.
-    pass

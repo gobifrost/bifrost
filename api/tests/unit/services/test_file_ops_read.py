@@ -1,12 +1,15 @@
 """Unit tests for read_file module cache guard."""
 
 import asyncio
+import hashlib
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
 from bifrost.definition_validation import DefinitionValidationError
+from src.core.storage.contracts import CopyConditionFailed, ObjectVersion, StorageError, WriteResult
+from src.services.file_storage.file_ops import MOVE_PATHS, MOVE_VERSION
 
 
 class TestReadFileModuleCacheGuard:
@@ -190,6 +193,9 @@ class TestMoveFileModuleCache:
         service.db = AsyncMock()
         service.settings = SimpleNamespace(s3_bucket="test-bucket")
         s3 = AsyncMock()
+        s3.stat.return_value = SimpleNamespace(version=ObjectVersion("v1"), metadata={})
+        s3.copy.return_value = WriteResult(ObjectVersion("v1"))
+        s3.serialize_version = Mock(side_effect=str)
         context = MagicMock()
         context.__aenter__ = AsyncMock(return_value=s3)
         context.__aexit__ = AsyncMock(return_value=None)
@@ -212,6 +218,7 @@ class TestMoveFileModuleCache:
 
         async def copied(*_args, **_kwargs):
             events.append("copy")
+            return WriteResult(ObjectVersion("v1"))
 
         async def deleted(*_args, **_kwargs):
             events.append("delete")
@@ -264,6 +271,7 @@ class TestMoveFileModuleCache:
 
         async def copied(*_args, **_kwargs):
             events.append("copy")
+            return WriteResult(ObjectVersion("v1"))
 
         async def delete_failed(*_args, **_kwargs):
             events.append("delete")
@@ -284,7 +292,6 @@ class TestMoveFileModuleCache:
         assert events == [
             "copy", "invalidate:workflows/old.py", "invalidate:workflows/new.py", "delete",
         ]
-        assert service.db.execute.await_count == 2
         move_index.assert_awaited_once_with("workflows/old.py", "workflows/new.py")
 
     @pytest.mark.asyncio
@@ -306,14 +313,14 @@ class TestMoveFileModuleCache:
         assert [call.args for call in invalidate.await_args_list] == [
             ("workflows/old.py",), ("workflows/new.py",),
         ]
-        move_index.assert_not_awaited()
+        move_index.assert_awaited_once_with("workflows/old.py", "workflows/new.py")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("storage_error_type", [None, RuntimeError, asyncio.CancelledError])
     async def test_move_preserves_storage_failure_when_cache_cleanup_also_fails(self, storage_error_type):
         service, s3 = self._service(SimpleNamespace(content=None, content_hash="source-hash"))
         storage_error = storage_error_type() if storage_error_type else None
-        s3.delete.side_effect = storage_error
+        s3.copy.side_effect = storage_error
         cache_error = RuntimeError("cache unavailable")
         expected = storage_error if storage_error is not None else cache_error
         with (
@@ -324,8 +331,42 @@ class TestMoveFileModuleCache:
         ):
             await service.move_file("workflows/old.py", "workflows/new.py")
 
-        assert raised.value is cache_error
+        assert raised.value is expected
         move_index.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_move_recovers_index_when_source_delete_outlived_its_transaction(self):
+        service, s3 = self._service(SimpleNamespace(content=None, content_hash="source-hash"))
+        marker = hashlib.sha256(b"_repo/workflows/old.py\0_repo/workflows/new.py").hexdigest()
+        s3.stat.side_effect = [
+            StorageError("not_found", provider_code="NoSuchKey"),
+            SimpleNamespace(version=ObjectVersion("destination"), metadata={
+                MOVE_PATHS: marker, MOVE_VERSION: "original",
+            }),
+        ]
+        with (
+            patch("src.services.file_storage.file_ops.invalidate_module", new_callable=AsyncMock),
+            patch("src.services.file_storage.file_ops.FileIndexService.move_index", new_callable=AsyncMock) as move_index,
+        ):
+            await service.move_file("workflows/old.py", "workflows/new.py")
+
+        move_index.assert_awaited_once_with("workflows/old.py", "workflows/new.py")
+        s3.copy.assert_not_awaited()
+        s3.delete.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_move_keeps_source_when_destination_belongs_to_another_write(self):
+        service, s3 = self._service(SimpleNamespace(content=None, content_hash="source-hash"))
+        s3.copy.side_effect = CopyConditionFailed("destination")
+        with (
+            patch("src.services.file_storage.file_ops.invalidate_module", new_callable=AsyncMock),
+            patch("src.services.file_storage.file_ops.FileIndexService.move_index", new_callable=AsyncMock) as move_index,
+            pytest.raises(FileExistsError, match="File already exists"),
+        ):
+            await service.move_file("workflows/old.py", "workflows/new.py")
+
+        move_index.assert_not_awaited()
+        s3.delete.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_move_invalidates_before_database_failure(self):

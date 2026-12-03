@@ -5,6 +5,7 @@
 
 import type { components } from "@/lib/v1";
 import { authFetch } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-error";
 
 // Auto-generated types from OpenAPI spec
 export type FileMetadata = components["schemas"]["FileMetadata"];
@@ -59,7 +60,7 @@ export const fileService = {
 		);
 
 		if (!response.ok) {
-			throw new Error(`Failed to read file: ${response.statusText}`);
+			throw new ApiError(`Failed to read file: ${response.statusText}`, response.status);
 		}
 
 		return response.json();
@@ -90,7 +91,6 @@ export const fileService = {
 			force_deactivation?: boolean;
 			replacements?: Record<string, string> | null;
 			workflows_to_deactivate?: string[] | null;
-			create_only?: boolean;
 		} = {
 			path,
 			content,

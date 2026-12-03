@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import Settings
 from .object_storage import FileObjectStorage
 from src.core.log_safety import log_safe
-from src.core.storage.contracts import CopyConditionFailed, CopyOptions, ContentProperties, WriteOptions
+from src.core.storage.contracts import (
+    ContentProperties, CopyConditionFailed, CopyOptions, ObjectInfo,
+    StorageError, WriteOptions,
+)
 from src.models import Workflow
 from src.models.orm.file_index import FileIndex
 from src.services.file_index_service import FileIndexService
@@ -32,9 +35,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MOVE_SOURCE = "bifrost-editor-move-source"
-MOVE_DESTINATION = "bifrost-editor-move-destination"
-MOVE_VERSION = "bifrost-editor-move-version"
+MOVE_PATHS = "bifrost_editor_move_paths"
+MOVE_VERSION = "bifrost_editor_move_version"
 
 
 def compute_git_blob_sha(content: bytes) -> str:
@@ -129,6 +131,8 @@ class FileOperationsService:
         replacements: dict[str, str] | None = None,
         workflows_to_deactivate: list[str] | None = None,
         skip_dirty_flag: bool = False,
+        *,
+        create_only: bool = False,
     ) -> WriteResult:
         """
         Write file content to storage and update index.
@@ -247,7 +251,15 @@ class FileOperationsService:
         # Platform entities also go to S3 so the Redis→S3 fallback works for workers.
         s3_key = f"{REPO_PREFIX}{path}"
         async with self._object_storage.get_store() as store:
-            await store.write(s3_key, content, options=WriteOptions(properties=ContentProperties(content_type=content_type)))
+            try:
+                await store.write(s3_key, content, options=WriteOptions(
+                    properties=ContentProperties(content_type=content_type),
+                    create_only=create_only,
+                ))
+            except StorageError as exc:
+                if create_only and exc.kind in ("precondition_failed", "conflict"):
+                    raise FileExistsError(f"File already exists: {path}") from exc
+                raise
 
         # Update module cache in Redis for immediate availability in virtual imports.
         # Both workflows and modules need caching — workers load code via Redis→S3.
@@ -633,6 +645,8 @@ class FileOperationsService:
         destination_record = fi_result2.scalar_one_or_none()
         if not old_record and not destination_record:
             raise FileNotFoundError(f"File not found: {old_path}")
+        if old_record and destination_record:
+            raise FileExistsError(f"File already exists: {new_path}")
 
         # Copy first with a destination precondition. The caller holds both
         # file-mutation locks, so API writes cannot replace either path during
@@ -640,35 +654,47 @@ class FileOperationsService:
         # not participate in those locks.
         old_s3_key = f"{REPO_PREFIX}{old_path}"
         new_s3_key = f"{REPO_PREFIX}{new_path}"
+        paths_marker = hashlib.sha256(f"{old_s3_key}\0{new_s3_key}".encode()).hexdigest()
         source_info = None
+        copy_ready = False
         try:
             async with self._object_storage.get_store() as store:
                 try:
                     source_info = await store.stat(old_s3_key)
-                except Exception:
-                    # A completed source delete is retried only through a
-                    # marked destination and already-rekeyed index.
-                    if not destination_record:
-                        raise FileNotFoundError(f"File not found: {old_path}")
-                    landed = await store.stat(new_s3_key)
-                    if not self._is_our_move(landed, old_s3_key, new_s3_key, None):
+                except StorageError as exc:
+                    if exc.kind != "not_found":
+                        raise
+                    # The object delete can finish before the index transaction
+                    # commits. Adopt only this move's marked destination.
+                    try:
+                        landed = await store.stat(new_s3_key)
+                    except StorageError as missing:
+                        if missing.kind != "not_found":
+                            raise
+                        raise FileNotFoundError(f"File not found: {old_path}") from missing
+                    if not self._is_our_move(landed, paths_marker, None):
                         raise FileExistsError(f"File already exists: {new_path}")
+                    destination_version = landed.version
                 else:
-                    source_metadata = source_info.metadata if isinstance(source_info.metadata, dict) else {}
+                    if destination_record:
+                        raise FileExistsError(f"File already exists: {new_path}")
+                    source_version = store.serialize_version(source_info.version)
                     markers = {
-                        **source_metadata,
-                        MOVE_SOURCE: old_s3_key,
-                        MOVE_DESTINATION: new_s3_key,
-                        MOVE_VERSION: store.serialize_version(source_info.version),
+                        **source_info.metadata,
+                        MOVE_PATHS: paths_marker,
+                        MOVE_VERSION: source_version,
                     }
                     try:
-                        await store.copy(source_info, new_s3_key, options=CopyOptions(metadata=markers, create_only=True))
+                        copied = await store.copy(source_info, new_s3_key, options=CopyOptions(metadata=markers, create_only=True))
+                        destination_version = copied.version
                     except CopyConditionFailed as exc:
                         if exc.side != "destination":
-                            raise FileNotFoundError(f"File not found: {old_path}") from exc
+                            raise FileExistsError(f"Source changed during move: {old_path}") from exc
                         landed = await store.stat(new_s3_key)
-                        if not self._is_our_move(landed, old_s3_key, new_s3_key, store.serialize_version(source_info.version)):
+                        if not self._is_our_move(landed, paths_marker, source_version):
                             raise FileExistsError(f"File already exists: {new_path}") from exc
+                        destination_version = landed.version
+                copy_ready = True
         finally:
             # Cleanup also runs during cancellation, without intercepting the
             # original exception. Invalidate before fallible DB maintenance.
@@ -678,7 +704,7 @@ class FileOperationsService:
                 if new_path.endswith(".py"):
                     await invalidate_module(new_path)
             except Exception:
-                if source_info is not None:
+                if copy_ready:
                     raise
                 logger.exception(
                     "Module cache invalidation failed after storage move failure: %s -> %s",
@@ -708,17 +734,22 @@ class FileOperationsService:
         await self.db.flush()
         if source_info is not None:
             async with self._object_storage.get_store() as store:
-                await store.delete(old_s3_key, expected_version=source_info.version)
+                if (await store.stat(new_s3_key)).version != destination_version:
+                    raise FileExistsError(f"Destination changed during move: {new_path}")
+                try:
+                    await store.delete(old_s3_key, expected_version=source_info.version)
+                except StorageError as exc:
+                    if exc.kind == "precondition_failed":
+                        raise FileExistsError(f"Source changed during move: {old_path}") from exc
+                    raise
 
         logger.info(
             f"File moved: {log_safe(old_path)} -> {log_safe(new_path)}"
         )
 
     @staticmethod
-    def _is_our_move(landed, source_key: str, destination_key: str, version: str | None) -> bool:
-        metadata = landed.metadata if isinstance(landed.metadata, dict) else {}
-        return (
-            metadata.get(MOVE_SOURCE) == source_key
-            and metadata.get(MOVE_DESTINATION) == destination_key
-            and (version is None or metadata.get(MOVE_VERSION) == version)
-        )
+    def _is_our_move(landed: ObjectInfo, paths_marker: str, version: str | None) -> bool:
+        source_version = landed.metadata.get(MOVE_VERSION)
+        return (landed.metadata.get(MOVE_PATHS) == paths_marker
+                and bool(source_version)
+                and (version is None or source_version == version))
