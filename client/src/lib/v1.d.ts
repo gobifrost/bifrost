@@ -20318,6 +20318,11 @@ export interface components {
              * @default false
              */
             binary: boolean;
+            /**
+             * Version
+             * @description Opaque version of exactly these bytes; the value files.stat reports and expected_version accepts
+             */
+            version: string;
         };
         /**
          * FileStatResponse

@@ -54,6 +54,7 @@ from shared.file_access import (
     FileCaller,
     FileServiceError,
     authorize_file_policy as _authorize_file_policy,
+    content_version,
     ctx_solution_id as _ctx_solution_id,
     deny_file_policy as _deny_file_policy,
     file_org_id as _file_org_id,
@@ -197,6 +198,10 @@ class FileReadResponse(BaseModel):
     """Response for file read."""
     content: str = Field(..., description="File content (text or base64)")
     binary: bool = Field(default=False, description="True if content is base64-encoded")
+    version: str = Field(
+        ...,
+        description="Opaque version of exactly these bytes; the value files.stat reports and expected_version accepts",
+    )
 
 
 class FileListMetadataItem(BaseModel):
@@ -851,9 +856,12 @@ async def read_file(
         )
     except FileServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from e
+    version = content_version(result.content)
     if request.binary:
-        return FileReadResponse(content=base64.b64encode(result.content).decode(), binary=True)
-    return FileReadResponse(content=result.content.decode("utf-8"), binary=False)
+        return FileReadResponse(
+            content=base64.b64encode(result.content).decode(), binary=True, version=version
+        )
+    return FileReadResponse(content=result.content.decode("utf-8"), binary=False, version=version)
 
 
 @router.post("/write", status_code=status.HTTP_204_NO_CONTENT, **operation_route("workspace.files.write"))

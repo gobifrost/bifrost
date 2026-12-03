@@ -55,7 +55,7 @@ def capture_file_sdk_urls(monkeypatch):
                 return {"path": "x.txt", "exists": True}
             if captured_urls[-1].startswith("/api/files/signed-url"):
                 return {"url": "https://example.invalid/signed", "path": "finance/abc/x.txt"}
-            return {"content": ""}
+            return {"content": "", "version": "sha256:0"}
 
         def raise_for_status(self):
             return None
@@ -73,6 +73,7 @@ def capture_file_sdk_urls(monkeypatch):
     ("method_name", "args", "kwargs"),
     [
         ("read", ("x.txt",), {"location": "finance"}),
+        ("read_versioned", ("x.txt",), {"location": "finance"}),
         ("read_bytes", ("x.bin",), {"location": "finance"}),
         ("write", ("x.txt", "hi"), {"location": "finance"}),
         ("write_bytes", ("x.bin", b"hi"), {"location": "finance"}),
@@ -97,6 +98,7 @@ async def test_file_sdk_appends_solution_query(method_name, args, kwargs, captur
     ("method_name", "args", "kwargs"),
     [
         ("read", ("x.txt",), {"location": "finance"}),
+        ("read_versioned", ("x.txt",), {"location": "finance"}),
         ("read_bytes", ("x.bin",), {"location": "finance"}),
         ("write", ("x.txt", "hi"), {"location": "finance"}),
         ("write_bytes", ("x.bin", b"hi"), {"location": "finance"}),
@@ -154,3 +156,33 @@ async def test_file_sdk_forwards_signed_url_expiration(monkeypatch):
 
     assert captured_json["expires_in"] == 604800
     assert result["expires_in"] == 604800
+
+
+@pytest.mark.asyncio
+async def test_read_versioned_returns_content_and_version_from_one_read(monkeypatch):
+    """One /api/files/read request yields both the text and its version, so a
+    conflict-safe reader no longer brackets the read with two stat calls."""
+    requests: list[tuple[str, str, dict]] = []
+
+    class FakeResponse:
+        status_code = 200
+        is_success = True
+
+        def json(self):
+            return {"content": "{\"a\":1}", "binary": False, "version": "sha256:abc"}
+
+    class FakeClient:
+        async def engine_request(self, method, url, json=None):
+            requests.append((method, url, json))
+            return FakeResponse()
+
+    monkeypatch.setattr(files_sdk, "get_client", lambda: FakeClient())
+    set_execution_context(_make_context(solution_id=None))
+
+    snapshot = await files_sdk.files.read_versioned("state.json", location="finance")
+
+    assert snapshot == {"content": "{\"a\":1}", "version": "sha256:abc"}
+    assert [(method, url) for method, url, _ in requests] == [("POST", "/api/files/read")]
+    assert requests[0][2]["binary"] is False
+    assert requests[0][2]["path"] == "state.json"
+    assert requests[0][2]["location"] == "finance"

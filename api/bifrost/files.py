@@ -189,6 +189,48 @@ class files:
         return response.json()["content"]
 
     @staticmethod
+    async def read_versioned(
+        path: str,
+        location: str = "workspace",
+        mode: Mode = "cloud",
+        scope: str | None = None,
+        solution: str | None = None,
+    ) -> dict[str, str]:
+        """
+        Read a text file together with the version of exactly those bytes.
+
+        One request replaces the ``stat`` / ``read`` / ``stat`` sequence a
+        conflict-safe caller would otherwise need: the returned ``version`` is
+        the value ``files.stat`` reports for the same content, so it can be
+        passed as ``expected_version`` to ``files.write`` or ``files.delete``.
+
+        Args:
+            path: File path relative to location root
+            location: Storage location (special or freeform)
+            mode: Storage mode (local or cloud, default: cloud)
+            scope: Org scope; provider-org override allowed.
+
+        Returns:
+            dict with keys: content, version
+
+        Example:
+            >>> snapshot = await files.read_versioned("state.json", location="reports")
+            >>> state = json.loads(snapshot["content"])
+            >>> await files.write("state.json", json.dumps(state), location="reports",
+            ...                   expected_version=snapshot["version"])
+        """
+        effective_scope = resolve_scope(scope)
+        client = get_client()
+        response = await client.engine_request(
+            "POST",
+            f"/api/files/read{_solution_query(solution)}",
+            json={"path": path, "location": location, "mode": mode, "binary": False, "scope": effective_scope},
+        )
+        raise_for_status_with_detail(response)
+        body = response.json()
+        return {"content": body["content"], "version": body["version"]}
+
+    @staticmethod
     async def read_bytes(
         path: str,
         location: str = "workspace",
