@@ -1,0 +1,10 @@
+{
+  "key": "pr:1537",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Extends histogram bucket boundaries for opt-in operator telemetry without changing the product experience.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1537"]
+  }
+}
