@@ -1,11 +1,10 @@
-import { RuleTester } from "eslint";
-import tseslint from "typescript-eslint";
-import { local } from "./eslint.config.js";
+import { RuleTester } from "oxlint/plugins-dev";
+import { local } from "./local-rules.js";
 
 const tester = new RuleTester({
+	eslintCompat: true,
 	languageOptions: {
-		parser: tseslint.parser,
-		parserOptions: { ecmaFeatures: { jsx: true } },
+		parserOptions: { lang: "tsx", ecmaFeatures: { jsx: true } },
 	},
 });
 const filename = "src/pages/Example.tsx";

@@ -1,0 +1,327 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": [],
+	"categories": {
+		"correctness": "off"
+	},
+	"env": {
+		"builtin": true
+	},
+	"ignorePatterns": [
+		"dist"
+	],
+	"overrides": [
+		{
+			"files": [
+				"**/*.{ts,tsx}"
+			],
+			"rules": {
+				"constructor-super": "off",
+				"for-direction": "error",
+				"getter-return": "off",
+				"no-async-promise-executor": "error",
+				"no-case-declarations": "error",
+				"no-class-assign": "off",
+				"no-compare-neg-zero": "error",
+				"no-cond-assign": "error",
+				"no-const-assign": "off",
+				"no-constant-binary-expression": "error",
+				"no-constant-condition": "error",
+				"no-control-regex": "error",
+				"no-debugger": "error",
+				"no-delete-var": "error",
+				"no-dupe-class-members": "off",
+				"no-dupe-else-if": "error",
+				"no-dupe-keys": "off",
+				"no-duplicate-case": "error",
+				"no-empty": "error",
+				"no-empty-character-class": "error",
+				"no-empty-pattern": "error",
+				"no-empty-static-block": "error",
+				"no-ex-assign": "error",
+				"no-extra-boolean-cast": "error",
+				"no-fallthrough": "error",
+				"no-func-assign": "off",
+				"no-global-assign": "error",
+				"no-import-assign": "off",
+				"no-invalid-regexp": "error",
+				"no-irregular-whitespace": "error",
+				"no-loss-of-precision": "error",
+				"no-misleading-character-class": "error",
+				"no-new-native-nonconstructor": "off",
+				"no-nonoctal-decimal-escape": "error",
+				"no-obj-calls": "off",
+				"no-prototype-builtins": "error",
+				"no-redeclare": "off",
+				"no-regex-spaces": "error",
+				"no-self-assign": "error",
+				"no-setter-return": "off",
+				"no-shadow-restricted-names": "error",
+				"no-sparse-arrays": "error",
+				"no-this-before-super": "off",
+				"no-unexpected-multiline": "error",
+				"no-unreachable": "off",
+				"no-unsafe-finally": "error",
+				"no-unsafe-negation": "off",
+				"no-unsafe-optional-chaining": "error",
+				"no-unused-labels": "error",
+				"no-unused-private-class-members": "error",
+				"no-unused-vars": [
+					"error",
+					{
+						"argsIgnorePattern": "^_",
+						"varsIgnorePattern": "^_"
+					}
+				],
+				"no-useless-backreference": "error",
+				"no-useless-catch": "error",
+				"no-useless-escape": "error",
+				"no-with": "off",
+				"require-yield": "error",
+				"use-isnan": "error",
+				"valid-typeof": "error",
+				"no-var": "error",
+				"prefer-const": "error",
+				"prefer-rest-params": "error",
+				"prefer-spread": "error",
+				"no-array-constructor": "error",
+				"no-unused-expressions": "error",
+				"typescript/ban-ts-comment": "error",
+				"typescript/no-duplicate-enum-values": "error",
+				"typescript/no-empty-object-type": "error",
+				"typescript/no-explicit-any": "error",
+				"typescript/no-extra-non-null-assertion": "error",
+				"typescript/no-misused-new": "error",
+				"typescript/no-namespace": "error",
+				"typescript/no-non-null-asserted-optional-chain": "error",
+				"typescript/no-require-imports": "error",
+				"typescript/no-this-alias": "error",
+				"typescript/no-unnecessary-type-constraint": "error",
+				"typescript/no-unsafe-declaration-merging": "error",
+				"typescript/no-unsafe-function-type": "error",
+				"typescript/no-wrapper-object-types": "error",
+				"typescript/prefer-as-const": "error",
+				"typescript/prefer-namespace-keyword": "error",
+				"typescript/triple-slash-reference": "error",
+				"no-console": [
+					"warn",
+					{
+						"allow": [
+							"warn",
+							"error"
+						]
+					}
+				],
+				"shadcn/no-restyle": [
+					"warn",
+					{
+						"allow": [
+							"layout"
+						],
+						"contracts": [
+							{
+								"pattern": "^CardTitle$",
+								"allow": [
+									"layout",
+									"typography"
+								]
+							},
+							{
+								"pattern": "(Content|Header|Footer|Group|Panel)$",
+								"allow": [
+									"layout",
+									"spacing"
+								]
+							}
+						]
+					}
+				],
+				"shadcn/no-raw-colors": "error",
+				"shadcn/no-arbitrary-values": [
+					"warn",
+					{
+						"allow": [
+							"layout"
+						]
+					}
+				],
+				"shadcn/no-inline-styles": "warn",
+				"shadcn/require-static-classes": "warn",
+				"shadcn/no-unknown-classes": "error",
+				"react/rules-of-hooks": "error",
+				"react/exhaustive-deps": "warn",
+				"react/static-components": "error",
+				"react/use-memo": "error",
+				"react/preserve-manual-memoization": "error",
+				"react/incompatible-library": "warn",
+				"react/immutability": "error",
+				"react/globals": "error",
+				"react/refs": "error",
+				"react/set-state-in-effect": "error",
+				"react/error-boundaries": "error",
+				"react/purity": "error",
+				"react/set-state-in-render": "error",
+				"react/unsupported-syntax": "warn",
+				"react/only-export-components": "off",
+				"local/one-primary-action": "error",
+				"local/require-motion-reduce": "error",
+				"local/viewport-height-requires-scroll": "error",
+				"local/no-custom-overlay": "error",
+				"local/no-fixed-width-without-max": "error"
+			},
+			"plugins": [
+				"typescript",
+				"react"
+			],
+			"env": {
+				"es2020": true,
+				"browser": true
+			}
+		},
+		{
+			"files": [
+				"src/components/ui/**"
+			],
+			"rules": {
+				"shadcn/no-restyle": "off",
+				"shadcn/no-arbitrary-values": "off",
+				"shadcn/require-static-classes": "off"
+			}
+		},
+		{
+			"files": [
+				"**/*.test.{ts,tsx}"
+			],
+			"rules": {
+				"shadcn/no-unknown-classes": "off"
+			}
+		},
+		{
+			"files": [
+				"src/components/agents/AgentOverviewTab.tsx",
+				"src/components/agents/AgentRunsTab.tsx"
+			],
+			"rules": {
+				"shadcn/no-unknown-classes": [
+					"warn",
+					{
+						"allow": [
+							"agent-*"
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": [
+				"src/components/integrations/IntegrationSetupNotes.tsx"
+			],
+			"rules": {
+				"shadcn/no-unknown-classes": [
+					"warn",
+					{
+						"allow": [
+							"integration-setup-notes",
+							"integration-setup-notes-empty",
+							"integration-setup-notes-content",
+							"integration-setup-notes-container",
+							"integration-setup-notes-context",
+							"integration-setup-notes-work"
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": [
+				"src/pages/Home.tsx"
+			],
+			"rules": {
+				"shadcn/no-unknown-classes": [
+					"warn",
+					{
+						"allow": [
+							"home-search"
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": [
+				"src/components/dependencies/DependencyGraph.tsx"
+			],
+			"rules": {
+				"shadcn/no-unknown-classes": [
+					"warn",
+					{
+						"allow": [
+							"bf-dependency-graph"
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": [
+				"src/lib/app-sdk/**"
+			],
+			"rules": {
+				"shadcn/no-restyle": "off",
+				"shadcn/no-raw-colors": "off",
+				"shadcn/no-arbitrary-values": "off",
+				"shadcn/no-inline-styles": "off",
+				"shadcn/require-static-classes": "off",
+				"shadcn/no-unknown-classes": "off"
+			}
+		},
+		{
+			"files": [
+				"src/components/execution/**",
+				"src/pages/ExecutionDetails.tsx"
+			],
+			"rules": {
+				"shadcn/no-unknown-classes": [
+					"warn",
+					{
+						"allow": [
+							"execution-detail-card",
+							"execution-live-row",
+							"execution-shell"
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": [
+				"src/pages/ROIReports.tsx",
+				"src/pages/diagnostics/components/WorkerInstances.tsx",
+				"src/components/execution/ScheduleControls.tsx",
+				"src/pages/UsageReports.tsx",
+				"src/pages/WorkflowResourcesReport.tsx"
+			],
+			"rules": {
+				"react/purity": "warn"
+			},
+			"plugins": [
+				"react"
+			]
+		}
+	],
+	"jsPlugins": [
+		{
+			"name": "shadcn",
+			"specifier": "./lint/shadcn.js"
+		},
+		{
+			"name": "local",
+			"specifier": "./lint/local-rules.js"
+		}
+	],
+	"settings": {
+		"shadcn": {
+			"note": "See DESIGN.md for design rules and approved exceptions."
+		}
+	}
+}

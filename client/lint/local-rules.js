@@ -1,18 +1,4 @@
-import js from "@eslint/js";
-import globals from "globals";
-import reactHooks from "eslint-plugin-react-hooks";
-import reactRefresh from "eslint-plugin-react-refresh";
-import tseslint from "typescript-eslint";
-import { plugin as shadcn } from "@shadcn/lint";
-
-/**
- * Local design-governance rules, mapped from upstream review feedback:
- * - one-primary-action: one decisive action per surface (DESIGN.md composition).
- * - require-motion-reduce: every animation declares reduced-motion behavior.
- * - viewport-height-requires-scroll: full-viewport containers must scroll.
- * - no-custom-overlay: reuse Dialog/Sheet/Popover instead of fixed overlays.
- * - no-fixed-width-without-max: fixed widths must survive mobile viewports.
- */
+/* Local design-governance rules (moved verbatim from eslint.config.js). */
 function staticClassString(node) {
 	const value = node.value;
 	if (!value) return null;
@@ -28,6 +14,7 @@ function staticClassString(node) {
 }
 
 export const local = {
+	meta: { name: "local" },
 	rules: {
 		"one-primary-action": {
 			meta: {
@@ -269,150 +256,4 @@ export const local = {
 	},
 };
 
-export default tseslint.config(
-	{ ignores: ["dist"] },
-	{
-		extends: [js.configs.recommended, ...tseslint.configs.recommended],
-		files: ["**/*.{ts,tsx}"],
-		languageOptions: {
-			ecmaVersion: 2020,
-			globals: globals.browser,
-		},
-		plugins: {
-			"react-hooks": reactHooks,
-			"react-refresh": reactRefresh,
-			shadcn,
-			local,
-		},
-		settings: {
-			shadcn: {
-				note: "See DESIGN.md for design rules and approved exceptions.",
-			},
-		},
-		rules: {
-			...reactHooks.configs.recommended.rules,
-			"react-refresh/only-export-components": "off",
-			"no-console": ["warn", { allow: ["warn", "error"] }], // Allow console.warn and console.error, but warn about console.log
-			// Allow underscore-prefixed unused variables
-			"@typescript-eslint/no-unused-vars": [
-				"error",
-				{
-					argsIgnorePattern: "^_",
-					varsIgnorePattern: "^_",
-				},
-			],
-			"shadcn/no-restyle": [
-				"warn",
-				{
-					allow: ["layout"],
-					contracts: [
-						{
-							pattern: "^CardTitle$",
-							allow: ["layout", "typography"],
-						},
-						{
-							pattern: "(Content|Header|Footer|Group|Panel)$",
-							allow: ["layout", "spacing"],
-						},
-					],
-				},
-			],
-			"shadcn/no-raw-colors": "error",
-			"shadcn/no-arbitrary-values": ["warn", { allow: ["layout"] }],
-			"shadcn/no-inline-styles": "warn",
-			"shadcn/require-static-classes": "warn",
-			"shadcn/no-unknown-classes": "error",
-			"local/one-primary-action": "error",
-			"local/require-motion-reduce": "error",
-			"local/viewport-height-requires-scroll": "error",
-			"local/no-custom-overlay": "error",
-			"local/no-fixed-width-without-max": "error",
-		},
-	},
-	{
-		files: ["src/components/ui/**"],
-		rules: {
-			"shadcn/no-restyle": "off",
-			"shadcn/no-arbitrary-values": "off",
-			"shadcn/require-static-classes": "off",
-		},
-	},
-	{
-		// Test fixtures intentionally use fake classes (e.g. passthrough
-		// assertions); the existence check does not apply to them.
-		files: ["**/*.test.{ts,tsx}"],
-		rules: {
-			"shadcn/no-unknown-classes": "off",
-		},
-	},
-	{
-		// Semantic hooks with plain-CSS or test-anchor roles live outside
-		// the Tailwind theme build. Listed here so they stay intentional.
-		files: [
-			"src/components/agents/AgentOverviewTab.tsx",
-			"src/components/agents/AgentRunsTab.tsx",
-		],
-		rules: {
-			"shadcn/no-unknown-classes": ["warn", { allow: ["agent-*"] }],
-		},
-	},
-	{
-		files: ["src/components/integrations/IntegrationSetupNotes.tsx"],
-		rules: {
-			"shadcn/no-unknown-classes": [
-				"warn",
-				{
-					allow: [
-						"integration-setup-notes",
-						"integration-setup-notes-empty",
-						"integration-setup-notes-content",
-						"integration-setup-notes-container",
-						"integration-setup-notes-context",
-						"integration-setup-notes-work",
-					],
-				},
-			],
-		},
-	},
-	{
-		files: ["src/pages/Home.tsx"],
-		rules: {
-			"shadcn/no-unknown-classes": ["warn", { allow: ["home-search"] }],
-		},
-	},
-	{
-		files: ["src/components/dependencies/DependencyGraph.tsx"],
-		rules: {
-			"shadcn/no-unknown-classes": [
-				"warn",
-				{ allow: ["bf-dependency-graph"] },
-			],
-		},
-	},
-	{
-		// Customer-app runtime: dynamic styles and injected CSS are the product,
-		// not design-system UI. Exempt from class-governance rules.
-		files: ["src/lib/app-sdk/**"],
-		rules: {
-			"shadcn/no-restyle": "off",
-			"shadcn/no-raw-colors": "off",
-			"shadcn/no-arbitrary-values": "off",
-			"shadcn/no-inline-styles": "off",
-			"shadcn/require-static-classes": "off",
-			"shadcn/no-unknown-classes": "off",
-		},
-	},
-	{
-		// Plain-CSS companions (not Tailwind utilities) that the linter cannot
-		// see through the Tailwind theme build.
-		files: ["src/components/execution/**", "src/pages/ExecutionDetails.tsx"],
-		rules: {
-			"shadcn/no-unknown-classes": [
-				"warn",
-				{
-					allow: ["execution-detail-card", "execution-live-row", "execution-shell"],
-				},
-			],
-		},
-	},
-);
+export default local;
