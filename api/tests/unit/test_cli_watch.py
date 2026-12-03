@@ -1,13 +1,15 @@
 """Unit tests for CLI watch mode logic."""
+import asyncio
 import pathlib
 import threading
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
-from bifrost.cli import _WatchChangeHandler, _WatchState, _process_watch_batch
+from bifrost.cli import _WatchChangeHandler, _WatchState, _process_watch_batch, _watch_loop
 
 
 def test_read_only_events_are_ignored():
@@ -144,22 +146,53 @@ def test_observer_death_detected_and_restart_attempted():
     observer.start.assert_called_once()
 
 
-def test_transient_push_error_requeues_changes():
-    """On push error, changes and deletes should be re-queued for retry."""
-    pending_changes: set[str] = set()
-    pending_deletes: set[str] = set()
-    lock = threading.Lock()
+@pytest.mark.asyncio
+async def test_watch_retries_only_unacknowledged_transient_mutations(tmp_path, monkeypatch, capsys):
+    paths = {name: tmp_path / name for name in ("written.txt", "retry.txt", "deleted.txt", "denied.txt")}
+    for name in ("written.txt", "retry.txt"):
+        paths[name].write_text(name)
 
-    changes = {"/workspace/apps/my-app/index.tsx"}
-    deletes = {"/workspace/apps/my-app/old.tsx"}
+    responses = {
+        "written.txt": iter([204]),
+        "retry.txt": iter([503, 204]),
+        "deleted.txt": iter([httpx.ReadTimeout("response lost"), 404]),
+        "denied.txt": iter([403]),
+    }
 
-    # Simulate: error during push processing — re-queue
-    with lock:
-        pending_changes.update(changes)
-        pending_deletes.update(deletes)
+    async def post(_url, *, json, **_kwargs):
+        response = next(responses[json["path"]])
+        if isinstance(response, Exception):
+            raise response
+        return httpx.Response(response)
 
-    assert "/workspace/apps/my-app/index.tsx" in pending_changes
-    assert "/workspace/apps/my-app/old.tsx" in pending_deletes
+    client = SimpleNamespace(post=AsyncMock(side_effect=post))
+    state = _WatchState(tmp_path)
+    state.pending_changes = {str(paths["written.txt"]), str(paths["retry.txt"])}
+    state.pending_deletes = {str(paths["deleted.txt"]), str(paths["denied.txt"])}
+    observer = MagicMock()
+
+    # Drive the original batch and its retry before cancelling the watcher.
+    monkeypatch.setattr("bifrost.cli.asyncio.sleep", AsyncMock(side_effect=[
+        None, None, asyncio.CancelledError,
+    ]))
+    await _watch_loop(tmp_path, "", client, state, observer, None, None)
+
+    assert client.post.await_count == 6
+    assert state.drain() == (set(), set())
+    output = capsys.readouterr().out
+    assert "retry.txt: HTTP 503" in output
+    assert "Delete denied.txt: HTTP 403" in output
+    assert "Delete deleted.txt: response lost" in output
+
+
+def test_retry_keeps_newer_observer_event(tmp_path):
+    state = _WatchState(tmp_path)
+    path = str(tmp_path / "file.txt")
+    state.pending_deletes.add(path)
+
+    state.requeue({path}, set())
+
+    assert state.drain() == (set(), {path})
 
 
 def test_consecutive_error_counter_and_backoff():

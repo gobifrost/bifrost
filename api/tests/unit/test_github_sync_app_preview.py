@@ -57,7 +57,7 @@ async def test_authored_preview_error_makes_final_publication_nonretryable(tmp_p
     service = _service()
     service.repo_manager = SimpleNamespace(
         sync_up=AsyncMock(),
-        delete_workspace_checkpoint=AsyncMock(),
+        verify_publication=AsyncMock(),
     )
     service._do_push = AsyncMock(return_value=PushResult(success=True, commit_sha="abc", pushed_commits=1))
     service._sync_app_previews = AsyncMock(
@@ -69,7 +69,10 @@ async def test_authored_preview_error_makes_final_publication_nonretryable(tmp_p
             commit=SimpleNamespace(hexsha="abc"),
         )
     )
-    plan = WorkspaceSyncPlan(merge_sha="abc", workspace_fingerprint="fingerprint", db_applied=True)
+    plan = WorkspaceSyncPlan(
+        merge_sha="abc", workspace_fingerprint="fingerprint", db_applied=True,
+        checkpoint_id="c93086a0-e5e8-4de2-b8da-f540368de7bb",
+    )
 
     with patch("src.services.github_sync._workspace_fingerprint", return_value="fingerprint"), patch(
         "src.core.module_cache.refresh_modules_from_directory", new=AsyncMock()

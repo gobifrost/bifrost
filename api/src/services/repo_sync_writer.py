@@ -71,15 +71,9 @@ class RepoSyncWriter:
         # Remove split files for now-empty entity types
         for filename in MANIFEST_FILES.values():
             if filename not in files:
-                try:
-                    await self._file_index.delete(f".bifrost/{filename}")
-                except Exception:
-                    pass  # File didn't exist
+                await self._file_index.delete(f".bifrost/{filename}")
         # Clean up legacy single-file manifest
-        try:
-            await self._file_index.delete(f".bifrost/{MANIFEST_LEGACY_FILE}")
-        except Exception:
-            pass  # Already gone
+        await self._file_index.delete(f".bifrost/{MANIFEST_LEGACY_FILE}")
         # Inline manifest content superseded UUID-named form/agent companions.
         # Remove only that historical shape so ordinary user YAML is preserved.
         for directory in LEGACY_ENTITY_SUFFIXES:

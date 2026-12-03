@@ -234,6 +234,7 @@ class SyncObjectStore(Protocol):
 
 
 SnapshotGuard = Callable[[Mapping[str, ObjectVersion]], None]
+WriteMetadata = Callable[[str], Mapping[str, str]]
 
 
 class WorkspaceMirror(Protocol):
@@ -249,7 +250,10 @@ class WorkspaceMirror(Protocol):
         raise NotImplementedError
 
     @abstractmethod
-    async def upload(self, source: Path, prefix: str, *, validate_snapshot: SnapshotGuard | None = None) -> None:
+    async def upload(
+        self, source: Path, prefix: str, *, validate_snapshot: SnapshotGuard | None = None,
+        write_metadata: WriteMetadata | None = None,
+    ) -> Mapping[str, ObjectVersion]:
         raise NotImplementedError
 
     @abstractmethod
