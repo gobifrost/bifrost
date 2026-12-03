@@ -11674,7 +11674,7 @@
     "cli": 188,
     "manifest": 16,
     "mcp": 105,
-    "rest": 778,
+    "rest": 779,
     "sdk": 21
   },
   "schema_version": 1,
@@ -13353,6 +13353,13 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/applications/{app_id}/files",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/applications/{app_id}/files/move",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
