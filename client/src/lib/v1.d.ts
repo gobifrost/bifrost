@@ -28350,6 +28350,11 @@ export interface components {
              * @description Permissions the role grants, sorted. Populated with consumer_counts.
              */
             grants?: string[] | null;
+            /**
+             * Included Role Count
+             * @description Distinct roles included directly or transitively. Populated with consumer_counts.
+             */
+            included_role_count?: number | null;
             /** @description Where the role's assignments are placed. Populated with consumer_counts. */
             placements?: components["schemas"]["RolePlacementSummary"] | null;
         };

@@ -214,14 +214,14 @@ export function RoleDetail() {
 					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:w-80">
 						<TabsTrigger
 							value="permissions"
-							className="min-h-11 gap-1.5"
+							className="min-h-11"
 						>
 							<ShieldCheck className="h-4 w-4" />
 							Permissions
 						</TabsTrigger>
 						<TabsTrigger
 							value="people"
-							className="min-h-11 gap-1.5"
+							className="min-h-11"
 						>
 							<Users className="h-4 w-4" />
 							People
@@ -261,7 +261,7 @@ export function RoleDetail() {
 								<TabsTrigger
 									key={key}
 									value={key}
-									className="min-h-11 min-w-0 gap-1.5 whitespace-normal"
+									className="min-h-11 min-w-0 whitespace-normal"
 								>
 									<Icon className="h-4 w-4" />
 									{label}
@@ -275,14 +275,14 @@ export function RoleDetail() {
 						})}
 						<TabsTrigger
 							value="permissions"
-							className="min-h-11 min-w-0 gap-1.5 whitespace-normal"
+							className="min-h-11 min-w-0 whitespace-normal"
 						>
 							<ShieldCheck className="h-4 w-4" />
 							Permissions
 						</TabsTrigger>
 						<TabsTrigger
 							value="inclusions"
-							className="min-h-11 min-w-0 gap-1.5 whitespace-normal"
+							className="min-h-11 min-w-0 whitespace-normal"
 						>
 							<GitFork className="h-4 w-4" />
 							Inclusions

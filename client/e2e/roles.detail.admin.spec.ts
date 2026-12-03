@@ -393,6 +393,19 @@ test.describe("Roles detail", () => {
 				.getByText(INCLUDED_ROLE_NAME),
 		).toBeVisible();
 
+		const backToRoles = page
+			.getByRole("main")
+			.getByRole("link", { name: "Roles", exact: true });
+		const inclusionBadge = page.getByRole("link", {
+			name: `1 included role in ${ROLE_NAME}`,
+		});
+		await backToRoles.click();
+		await inclusionBadge.click();
+		await expect(page.getByRole("tab", { name: "Inclusions" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+
 		await page
 			.getByRole("button", { name: `Remove ${INCLUDED_ROLE_NAME}` })
 			.click();
@@ -412,7 +425,13 @@ test.describe("Roles detail", () => {
 		await expect(
 			page
 				.getByRole("region", { name: "Includes" })
-				.getByText("No includes yet."),
+				.getByText("This role has no direct inclusions."),
 		).toBeVisible();
+
+		await backToRoles.click();
+		await expect(
+			page.getByRole("link", { name: ROLE_NAME, exact: true }),
+		).toBeVisible();
+		await expect(inclusionBadge).toHaveCount(0);
 	});
 });

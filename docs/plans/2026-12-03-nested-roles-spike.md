@@ -205,3 +205,24 @@ docker run --rm --user 0:0 -v "$PWD/api:/workspace/api:ro" --entrypoint sh \
   bifrost-test-api-dev:nested-roles-local \
   -c 'cp -a /workspace/api/. /app/ && sh /app/scripts/quality_api.sh'
 ```
+
+### Roles table count
+
+The Roles table shows an Included badge when a role includes other roles.
+The API counts each distinct role reached through a direct or nested inclusion.
+The badge links to Inclusions, where administrators can see direct relationships
+and all effective roles.
+
+The API test covers overlapping paths and deduplication. The browser test
+uses the badge to open Inclusions and checks that the badge disappears when
+the last inclusion is removed. Verification was scoped to the role surfaces.
+
+``bash
+BIFROST_CI_FIXTURES=1 BIFROST_SKIP_BUILD=1 BIFROST_TEST_IMAGE_TAG=nested-roles-local ./test.sh \
+  tests/unit/test_contract_version.py tests/unit/test_dto_flags.py \
+  tests/e2e/api/test_role_inclusions.py::test_inclusions_are_idempotent_and_prevent_cycles --durations=3 -v
+
+./test.sh client unit src/pages/Roles.test.tsx src/pages/RoleDetail.test.tsx \
+  src/components/roles/RoleInclusionsPanel.test.tsx \
+  src/components/roles/RolePermissionsPanel.test.tsx
+```

@@ -474,7 +474,7 @@ export function RolePermissionsPanel({
 							relationship in the Inclusions tab.
 						</p>
 					</div>
-					<ul className="flex flex-wrap gap-2 rounded-[var(--bf-radius-surface)] border border-border/70 p-3">
+					<ul className="flex flex-wrap gap-2 rounded-sm border border-border/70 p-3">
 						{inheritedPermissions.map((permission) => (
 							<li key={permission.permission}>
 								<Badge

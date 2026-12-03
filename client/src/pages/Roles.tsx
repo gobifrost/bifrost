@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Plus, RefreshCw, UserCog } from "lucide-react";
 
 import { GrantChip } from "@/components/access/GrantChip";
 import { ReachChip } from "@/components/access/ReachChip";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -251,6 +252,26 @@ function RolePlaces({ role }: { role: Role }) {
 	);
 }
 
+function RoleInclusionBadge({ role }: { role: Role }) {
+	const count = role.included_role_count ?? 0;
+	if (count === 0) return null;
+
+	return (
+		<Link
+			to={`/roles/${role.id}/inclusions`}
+			aria-label={`${count} included ${count === 1 ? "role" : "roles"} in ${role.name}`}
+			className="group/inclusion inline-flex min-h-11 shrink-0 items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
+			onClick={(event) => event.stopPropagation()}
+		>
+			<Badge variant="secondary">
+				<span className="tabular-nums group-hover/inclusion:underline">
+					{count} Included
+				</span>
+			</Badge>
+		</Link>
+	);
+}
+
 function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
 	return (
 		<h2
@@ -281,12 +302,15 @@ function RoleMobileRecord({
 		<li className="rounded-[var(--bf-radius-surface)] border border-border bg-card p-4">
 			<article className="space-y-4">
 				<div className="min-w-0 space-y-1.5">
-					<Link
-						to={`/roles/${role.id}`}
-						className="-my-2.5 block py-2.5 text-base font-semibold leading-6 [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						{role.name}
-					</Link>
+					<div className="flex flex-wrap items-center gap-x-2">
+						<Link
+							to={`/roles/${role.id}`}
+							className="-my-2.5 block min-w-0 py-2.5 text-base font-semibold leading-6 [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							{role.name}
+						</Link>
+						<RoleInclusionBadge role={role} />
+					</div>
 					<p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
 						{role.description || "No description"}
 					</p>
@@ -733,13 +757,16 @@ function RoleRow({
 			className="group/row"
 		>
 			<DataTableCell className="min-w-48 max-w-xs">
-				<Link
-					to={`/roles/${role.id}`}
-					className="block truncate font-medium hover:underline"
-					onClick={(e) => e.stopPropagation()}
-				>
-					{role.name}
-				</Link>
+				<div className="flex items-center gap-2">
+					<Link
+						to={`/roles/${role.id}`}
+						className="block min-w-0 truncate font-medium hover:underline"
+						onClick={(e) => e.stopPropagation()}
+					>
+						{role.name}
+					</Link>
+					<RoleInclusionBadge role={role} />
+				</div>
 				{role.description && (
 					<p className="truncate text-xs text-muted-foreground">
 						{role.description}

@@ -26,23 +26,21 @@ import {
 	useRoles,
 } from "@/hooks/useRoles";
 import { getErrorMessage } from "@/lib/api-error";
+import type { components } from "@/lib/v1";
 import { useDialogReturnFocus } from "@/hooks/useDialogReturnFocus";
 
-type RoleSummary = {
-	id: string;
-	name: string;
-	description: string | null;
-	is_builtin: boolean;
-};
+type RoleSummary = components["schemas"]["RoleSummary"];
 
 function RoleList({
 	title,
 	description,
+	emptyMessage,
 	roles,
 	remove,
 }: {
 	title: string;
 	description: string;
+	emptyMessage: string;
 	roles: RoleSummary[];
 	remove?: (role: RoleSummary) => void;
 }) {
@@ -62,11 +60,11 @@ function RoleList({
 			{roles.length === 0 ? (
 				<EmptyState
 					icon={GitFork}
-					title={`No ${title.toLowerCase()} yet.`}
+					title={emptyMessage}
 					className="mt-3 py-6"
 				/>
 			) : (
-				<ul className="mt-3 divide-y rounded-[var(--bf-radius-surface)] border bg-card">
+				<ul className="mt-3 divide-y rounded-sm border bg-card">
 					{roles.map((role) => (
 						<li
 							key={role.id}
@@ -254,26 +252,28 @@ export function RoleInclusionsPanel({
 			{inclusions.isError && (
 				<Alert>
 					<AlertCircle className="size-4" />
-					<AlertDescription className="flex flex-wrap items-center gap-2">
-						<span>
-							Could not refresh role inclusions. Previously loaded
-							relationships are still shown.
-						</span>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							disabled={inclusions.isFetching}
-							onClick={() => void inclusions.refetch()}
-						>
-							Retry
-						</Button>
+					<AlertDescription>
+						<div className="flex flex-wrap items-center gap-2">
+							<span>
+								Could not refresh role inclusions. Previously loaded
+								relationships are still shown.
+							</span>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={inclusions.isFetching}
+								onClick={() => void inclusions.refetch()}
+							>
+								Retry
+							</Button>
+						</div>
 					</AlertDescription>
 				</Alert>
 			)}
 
 			{canManage ? (
-				<div className="space-y-3 rounded-[var(--bf-radius-surface)] border bg-card p-4">
+				<div className="space-y-3 rounded-sm border bg-card p-4">
 					<div className="space-y-1">
 						<Label htmlFor="role-inclusion-picker">
 							Include a Role
@@ -355,6 +355,7 @@ export function RoleInclusionsPanel({
 			<RoleList
 				title="Includes"
 				description="Roles directly included by this role."
+				emptyMessage="This role has no direct inclusions."
 				roles={data.includes}
 				remove={
 					canManage && !busy
@@ -368,11 +369,13 @@ export function RoleInclusionsPanel({
 			<RoleList
 				title="Included By"
 				description="Roles that directly include this role."
+				emptyMessage="No other roles include this role."
 				roles={data.included_by}
 			/>
 			<RoleList
 				title="Effective Roles"
-				description="Direct and nested roles whose permissions this role receives. This role is not included."
+				description="Roles whose permissions this role inherits directly or through another role."
+				emptyMessage="This role inherits no other roles."
 				roles={data.effective_roles}
 			/>
 

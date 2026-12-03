@@ -266,17 +266,21 @@ async def attach_role_summaries(
     session: AsyncSession, roles: list[RolePublic], caller: "Caller"
 ) -> None:
     """Fill role summaries with original-reach SQL predicates before aggregation."""
+    from shared.role_membership import role_closure
+
     if not roles:
         return
     role_ids = [role.id for role in roles]
     counts = await get_consumer_counts(session, role_ids, caller)
     holders = await get_role_holders(session, role_ids, caller)
     permissions = await get_role_permissions(session, role_ids)
+    inclusions = await role_closure(session, role_ids)
     placements = await get_role_placements(session, role_ids, caller)
     for role in roles:
         role.consumer_counts = counts[role.id]
         role.holders = holders.get(role.id, 0)
         role.grants = permissions[role.id]
+        role.included_role_count = len(inclusions[role.id] - {role.id})
         role.placements = placements[role.id]
 
 

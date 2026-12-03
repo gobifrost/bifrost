@@ -49,6 +49,13 @@ def test_inclusions_are_idempotent_and_prevent_cycles(e2e_client, platform_admin
         assert response.status_code == 200, response.text
         assert [role["id"] for role in response.json()["includes"]] == [triage]
         assert {role["id"] for role in response.json()["effective_roles"]} == {triage, viewer}
+        redundant_edge = f"/api/roles/{lead}/inclusions/{viewer}"
+        assert e2e_client.put(redundant_edge, headers=admin).status_code == 204
+        response = e2e_client.get("/api/roles", headers=admin)
+        assert response.status_code == 200, response.text
+        counts = {role["id"]: role["included_role_count"] for role in response.json()}
+        assert {role_id: counts[role_id] for role_id in roles} == {lead: 2, triage: 1, viewer: 0}
+        assert e2e_client.delete(redundant_edge, headers=admin).status_code == 204
         response = e2e_client.get(f"/api/roles/{viewer}/inclusions", headers=admin)
         assert response.status_code == 200, response.text
         assert [role["id"] for role in response.json()["included_by"]] == [triage]
@@ -69,7 +76,7 @@ def test_inclusions_are_idempotent_and_prevent_cycles(e2e_client, platform_admin
         assert viewer_name not in profile.json()["roles"]
     finally:
         if len(roles) == 3:
-            for parent, child in ((roles[0], roles[1]), (roles[1], roles[2])):
+            for parent, child in ((roles[0], roles[1]), (roles[1], roles[2]), (roles[0], roles[2])):
                 e2e_client.delete(f"/api/roles/{parent}/inclusions/{child}", headers=admin)
         for role_id in roles:
             e2e_client.delete(f"/api/roles/{role_id}", headers=admin)

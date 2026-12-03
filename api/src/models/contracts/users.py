@@ -309,6 +309,10 @@ class RolePublic(RoleBase):
         default=None,
         description="Permissions the role grants, sorted. Populated with consumer_counts.",
     )
+    included_role_count: int | None = Field(
+        default=None,
+        description="Distinct roles included directly or transitively. Populated with consumer_counts.",
+    )
     placements: RolePlacementSummary | None = Field(
         default=None,
         description="Where the role's assignments are placed. Populated with consumer_counts.",
