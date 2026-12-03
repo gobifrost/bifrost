@@ -1,0 +1,12 @@
+{
+  "key": "pr:1541",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine reliability fixes for editor drafts, file operations, and embed snippets, plus unused code removal.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1541"
+    ]
+  }
+}
