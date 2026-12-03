@@ -1,0 +1,14 @@
+{
+  "key": "pr:1552",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine Pydantic AI and Harness dependency maintenance for the agent runtime. Customers can continue using their existing workflows, configuration, custom code, and integrations.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1552",
+      "https://github.com/gobifrost/bifrost/blob/9ae2699afb23d3731f6204c6c99ef44daa2106d8/docs/product-updates-authoring.md",
+      "https://github.com/pydantic/pydantic-ai/releases/tag/v2.77.0"
+    ]
+  }
+}
