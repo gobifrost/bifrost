@@ -1,0 +1,10 @@
+{
+  "key": "pr:1556",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance of the existing PyOTP dependency.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1556"]
+  }
+}
