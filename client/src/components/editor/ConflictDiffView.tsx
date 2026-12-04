@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
-import { DiffEditor } from "@monaco-editor/react";
 import { AlertTriangle } from "lucide-react";
-import { useBifrostMonacoTheme } from "@/hooks/useBifrostMonacoTheme";
 import { useComparisonLayout } from "@/hooks/useComparisonLayout";
 import { Button } from "@/components/ui/button";
+import { ReadOnlyDiffEditor } from "./ReadOnlyDiffEditor";
 import { SourceOperationDialog } from "./SourceOperationDialog";
 
 interface ConflictInfo {
@@ -22,7 +21,6 @@ export function ConflictDiffView({
 	filePath,
 	onResolve,
 }: ConflictDiffViewProps) {
-	const appearance = useBifrostMonacoTheme();
 	const { containerRef, wide } = useComparisonLayout();
 	const [choice, setChoice] = useState<"current" | "incoming" | null>(null);
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -59,8 +57,7 @@ export function ConflictDiffView({
 				)}
 			</div>
 			<div className="min-h-0 min-w-0 flex-1">
-				<DiffEditor
-					height="100%"
+				<ReadOnlyDiffEditor
 					language={
 						filePath.endsWith(".py")
 							? "python"
@@ -68,21 +65,9 @@ export function ConflictDiffView({
 								? "json"
 								: "plaintext"
 					}
-					theme={appearance.theme}
-					beforeMount={appearance.beforeMount}
-					onMount={appearance.onMount}
 					original={conflict.current_content}
 					modified={conflict.incoming_content}
-					options={{
-						...appearance.options,
-						readOnly: true,
-						minimap: { enabled: false },
-						scrollBeyondLastLine: false,
-						renderSideBySide: wide,
-						wordWrap: "on",
-						diffWordWrap: "on",
-						lineNumbersMinChars: 3,
-					}}
+					sideBySide={wide}
 				/>
 			</div>
 			<footer className="flex shrink-0 flex-wrap gap-2 border-t p-3">
