@@ -7,7 +7,17 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackendDate } from "./utils";
+import { cn, parseBackendDate } from "./utils";
+
+describe("cn", () => {
+	it("keeps explicit line height when a later font size has no line-height modifier", () => {
+		expect(cn("text-xs leading-6", "text-lg")).toBe("leading-6 text-lg");
+	});
+
+	it("replaces explicit line height when a later font size sets its own", () => {
+		expect(cn("text-xs leading-6", "text-lg/7")).toBe("text-lg/7");
+	});
+});
 
 describe("parseBackendDate", () => {
 	it("treats a bare backend timestamp as UTC", () => {

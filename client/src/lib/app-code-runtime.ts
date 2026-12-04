@@ -147,7 +147,6 @@ const reactRouterExports = {
 // Utilities
 import * as utils from "./utils";
 import { clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
 
 // UI Components - import entire modules
 import * as ButtonModule from "@/components/ui/button";
@@ -233,7 +232,6 @@ export const $: Record<string, unknown> = {
 	// Utilities
 	...utils,
 	clsx,
-	twMerge,
 
 	// UI Components - spread all exports from each module
 	...ButtonModule,

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1564",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine client dependency maintenance. The host preserves its existing Tailwind line-height behavior for platform components and hosted apps.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1564"
+    ]
+  }
+}

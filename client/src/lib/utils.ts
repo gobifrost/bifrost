@@ -1,5 +1,14 @@
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+// Preserve Tailwind v4 line-height behavior for platform components and hosted apps.
+export const twMerge = extendTailwindMerge({
+	override: {
+		conflictingClassGroups: {
+			"font-size": [],
+		},
+	},
+});
 
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));

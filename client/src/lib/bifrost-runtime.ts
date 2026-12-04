@@ -124,7 +124,6 @@ export { useFiles } from "./app-sdk/use-files";
 // Utilities
 export * from "./utils";
 export { clsx } from "clsx";
-export { twMerge } from "tailwind-merge";
 export { format } from "date-fns";
 
 // shadcn UI components
