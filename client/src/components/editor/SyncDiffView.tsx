@@ -1,9 +1,8 @@
 import { useComparisonLayout } from "@/hooks/useComparisonLayout";
-import { DiffEditor } from "@monaco-editor/react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useBifrostMonacoTheme } from "@/hooks/useBifrostMonacoTheme";
 import { useEditorStore, type DiffPreviewState } from "@/stores/editorStore";
+import { ReadOnlyDiffEditor } from "./ReadOnlyDiffEditor";
 import { SyncDiffHeader, SyncDiffResolution } from "./SyncDiffControls";
 
 function getLanguage(path: string): string {
@@ -16,7 +15,6 @@ function getLanguage(path: string): string {
 }
 
 export function SyncDiffView({ preview }: { preview: DiffPreviewState }) {
-	const appearance = useBifrostMonacoTheme();
 	const clearDiffPreview = useEditorStore((state) => state.clearDiffPreview);
 	const { containerRef, wide } = useComparisonLayout();
 	const isDeleteConflict =
@@ -73,25 +71,12 @@ export function SyncDiffView({ preview }: { preview: DiffPreviewState }) {
 						Loading comparison…
 					</p>
 				) : (
-					<DiffEditor
-						height="100%"
+					<ReadOnlyDiffEditor
 						language={getLanguage(preview.path)}
-						theme={appearance.theme}
-						beforeMount={appearance.beforeMount}
-						onMount={appearance.onMount}
 						original={preview.remoteContent ?? ""}
 						modified={preview.localContent ?? ""}
-						options={{
-							...appearance.options,
-							readOnly: true,
-							minimap: { enabled: false },
-							scrollBeyondLastLine: false,
-							renderSideBySide: sideBySide,
-							wordWrap: "on",
-							diffWordWrap: "on",
-							lineNumbersMinChars: 3,
-							scrollbar: { alwaysConsumeMouseWheel: false },
-						}}
+						sideBySide={sideBySide}
+						scrollbar={{ alwaysConsumeMouseWheel: false }}
 					/>
 				)}
 			</div>

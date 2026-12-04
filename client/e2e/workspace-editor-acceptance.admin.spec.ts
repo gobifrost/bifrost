@@ -176,4 +176,107 @@ test.describe("Workspace editor acceptance (admin)", () => {
 			await deleteEditorPath(api, folderName);
 		}
 	});
+
+	test("opens and closes a source control comparison without editor errors", async ({
+		page,
+	}) => {
+		const path = "workflows/comparison.py";
+		const remote = 'message = "server version"';
+		const local = 'message = "local version"';
+		const pageErrors: string[] = [];
+		page.on("pageerror", (error) => pageErrors.push(error.message));
+		const conflict = { path, theirs_content: remote, ours_content: local };
+
+		// Supply a Git status snapshot so this browser test can exercise the real
+		// editor without configuring a remote or starting a merge.
+		await page.route("**/api/github/status", (route) =>
+			route.fulfill({
+				json: {
+					success: true,
+					initialized: true,
+					configured: true,
+					current_branch: "main",
+				},
+			}),
+		);
+		await page.route("**/api/github/commits?*", (route) =>
+			route.fulfill({
+				json: { commits: [], total_commits: 0, has_more: false },
+			}),
+		);
+		await page.route("**/api/github/changes", async (route) => {
+			const { job_id } = route.request().postDataJSON() as {
+				job_id: string;
+			};
+			await page.route(`**/api/platform-jobs/${job_id}`, (snapshot) =>
+				snapshot.fulfill({
+					json: {
+						id: job_id,
+						status: "succeeded",
+						progress: {},
+						result: {
+							changed_files: [],
+							conflicts: [conflict],
+							commits_ahead: 0,
+							commits_behind: 0,
+						},
+					},
+				}),
+			);
+			await route.fulfill({
+				status: 202,
+				json: { job_id, status: "queued" },
+			});
+		});
+
+		await page.goto("/");
+		await openGlobalEditor(page);
+		await page
+			.getByRole("button", { name: "Source Control", exact: true })
+			.click();
+		const openComparison = page.getByRole("button", {
+			name: `Review conflict for ${path}`,
+		});
+		const comparison = page.getByRole("region", {
+			name: "File comparison",
+		});
+		const closeComparison = comparison.getByRole("button", {
+			name: "Close diff view",
+		});
+		await openComparison.click();
+		await expect(
+			comparison.getByText("server version", { exact: false }),
+		).toBeVisible();
+		await expect(
+			comparison.getByText("local version", { exact: false }),
+		).toBeVisible();
+		const modifiedEditor = comparison.locator(
+			".editor.modified .monaco-editor",
+		);
+		expect(await readEditorContent(modifiedEditor)).toBe(local);
+		await page.keyboard.press("X");
+		expect(await readEditorContent(modifiedEditor)).toBe(local);
+		const origin = new URL(page.url()).origin;
+		await expect
+			.poll(() =>
+				page.workers().some((worker) => {
+					const url = new URL(worker.url());
+					return (
+						url.origin === origin &&
+						/\/editor\.worker[.?-]/.test(url.pathname)
+					);
+				}),
+			)
+			.toBe(true);
+
+		await closeComparison.click();
+		await expect(comparison).toBeHidden();
+		await openComparison.click();
+		await expect(
+			comparison.getByText("local version", { exact: false }),
+		).toBeVisible();
+		await closeComparison.click();
+		await expect(comparison).toBeHidden();
+		expect(pageErrors).toEqual([]);
+	});
 });

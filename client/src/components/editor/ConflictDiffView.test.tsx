@@ -2,8 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConflictDiffView } from "./ConflictDiffView";
-vi.mock("@monaco-editor/react",()=>({DiffEditor:()=> <div>Comparison</div>}));
-vi.mock("@/hooks/useBifrostMonacoTheme",()=>({useBifrostMonacoTheme:()=>({theme:"test",options:{}})}));
+vi.mock("./ReadOnlyDiffEditor", () => ({
+	ReadOnlyDiffEditor: () => <div>Comparison</div>,
+}));
 afterEach(()=>vi.unstubAllGlobals());
 it("preserves the chosen local version across a failed resolution and allows explicit retry", async()=>{
  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){} });

@@ -1,30 +1,22 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SyncDiffView } from "./SyncDiffView";
-vi.mock("@monaco-editor/react", () => ({
-	DiffEditor: ({
+vi.mock("./ReadOnlyDiffEditor", () => ({
+	ReadOnlyDiffEditor: ({
 		original,
 		modified,
-		options,
+		sideBySide,
 	}: {
 		original: string;
 		modified: string;
-		options: { renderSideBySide: boolean };
+		sideBySide: boolean;
 	}) => (
 		<div aria-label="Comparison model">
 			<span>{original}</span>
 			<span>{modified}</span>
-			<span>{options.renderSideBySide ? "Two panes" : "One pane"}</span>
+			<span>{sideBySide ? "Two panes" : "One pane"}</span>
 		</div>
 	),
-}));
-vi.mock("@/hooks/useBifrostMonacoTheme", () => ({
-	useBifrostMonacoTheme: () => ({
-		theme: "test",
-		options: {},
-		beforeMount: vi.fn(),
-		onMount: vi.fn(),
-	}),
 }));
 afterEach(() => vi.unstubAllGlobals());
 it("uses actual container width for split views and labels remote original before local modified", () => {
