@@ -14,6 +14,9 @@ from src.services.authorization.privilege import is_privileged_principal
 
 LAST_ACTIVE_PLATFORM_ADMIN_MESSAGE = "At least one active person must hold the Platform Admin role"
 EXTERNAL_PRIVILEGED_ROLE_MESSAGE = "External users cannot hold privileged roles"
+IDENTITY_PROVIDER_PRIVILEGED_ROLE_MESSAGE = (
+    "Identity-provider-managed roles cannot gain privileged access"
+)
 
 
 class AccountGuardError(Exception):
@@ -122,21 +125,71 @@ async def assert_role_permissions_allowed(
     writing. Query holders only after acquiring it, so a mutation that commits
     while we wait is included in the decision. No user locks are needed here.
     """
-    await _lock_roles(session, {role_id})
+    from shared.role_membership import (
+        effective_permissions_by_role,
+        lock_role_graph,
+        role_closure,
+    )
+
+    # A permission change can elevate every role that includes ``role``.
+    # Keep that relation stable before locking the affected role rows.
+    await lock_role_graph(session)
+    affected_by_root = await role_closure(session, {role_id}, reverse=True)
+    affected = affected_by_root.get(role_id, {role_id})
+    await _lock_roles(session, affected)
     external_holders = await _external_role_holders(session, role_id)
     current = await _role_permissions(session, {role_id})
     added = permissions - current
-    if not is_privileged_principal(added):
-        return
-    if external_holders:
+    # Preserve the direct-role rule: an external direct holder prevents any
+    # newly added privileged permission, even if the role was already
+    # privileged through another grant.
+    if is_privileged_principal(added) and external_holders:
         raise AccountGuardError(EXTERNAL_PRIVILEGED_ROLE_MESSAGE)
+
+    effective = await effective_permissions_by_role(session, affected)
+    newly_privileged = {
+        root_id
+        for root_id, held in effective.items()
+        if not is_privileged_principal(held)
+        and is_privileged_principal(held | permissions)
+    }
+    if newly_privileged:
+        await assert_roles_can_gain_privilege(session, newly_privileged)
+
+
+async def assert_roles_can_gain_privilege(
+    session: AsyncSession, role_ids: Iterable[UUID]
+) -> None:
+    """Refuse newly privileged roles with protected managed consumers.
+
+    Callers pass only roots whose effective permission sets transition from
+    ordinary to privileged.  Direct permission edits retain their stricter
+    per-added-permission check above; inclusion writes use this helper for
+    the roots they have established as newly privileged.
+    """
+    from shared.base_role_defaults import default_base_role_reference_count
+    from shared.role_membership import lock_role_graph
+
+    roots = set(role_ids)
+    if not roots:
+        return
+    await lock_role_graph(session)
+    for role_id in sorted(roots, key=str):
+        if await _external_role_holders(session, role_id):
+            raise AccountGuardError(EXTERNAL_PRIVILEGED_ROLE_MESSAGE)
+        if await default_base_role_reference_count(session, role_id=role_id):
+            raise AccountGuardError("A configured default base role cannot grant privileged access")
+    if await _identity_provider_managed_role_ids(session, roots):
+        raise AccountGuardError(IDENTITY_PROVIDER_PRIVILEGED_ROLE_MESSAGE)
 
 
 async def _lock_roles(session: AsyncSession, role_ids: Iterable[UUID]) -> None:
     from src.models import Role as RoleORM
+    from shared.role_membership import lock_role_graph
 
     ids = sorted(set(role_ids), key=str)
     if ids:
+        await lock_role_graph(session)
         await session.execute(
             select(RoleORM.id)
             .where(RoleORM.id.in_(ids))
@@ -151,9 +204,15 @@ async def share_lock_roles(session: AsyncSession, role_ids: Iterable[UUID]) -> N
     waits for the reader; readers don't wait for each other, and a reader
     never needs to upgrade, which two readers of one role would deadlock on.
     """
+    from shared.role_membership import lock_role_graph, role_closure
     from src.models import Role as RoleORM
 
-    ids = set(role_ids)
+    roots = set(role_ids)
+    if not roots:
+        return
+    await lock_role_graph(session)
+    closure = await role_closure(session, roots)
+    ids = set().union(*closure.values())
     if ids:
         await session.execute(
             select(RoleORM.id)
@@ -181,6 +240,28 @@ async def _external_role_holders(session: AsyncSession, role_id: UUID) -> set[UU
     return set(rows.scalars())
 
 
+async def _identity_provider_managed_role_ids(
+    session: AsyncSession, role_ids: set[UUID]
+) -> set[UUID]:
+    """Role roots managed by a current mapping or a pending SCIM assignment."""
+    from src.models.orm.identity_providers import (
+        IdentityProviderGroupMapping,
+        IdentityProviderGroupRole,
+    )
+    from src.models import UserRole as UserRoleORM
+
+    mapped = select(IdentityProviderGroupRole.role_id).join(
+        IdentityProviderGroupMapping,
+        IdentityProviderGroupMapping.group_id == IdentityProviderGroupRole.group_id,
+    ).where(IdentityProviderGroupRole.role_id.in_(role_ids))
+    owned = select(UserRoleORM.role_id).where(
+        UserRoleORM.role_id.in_(role_ids),
+        UserRoleORM.identity_provider_id.is_not(None),
+    )
+    rows = await session.execute(mapped.union(owned))
+    return set(rows.scalars())
+
+
 async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> frozenset[str]:
     from src.models import RolePermission as RolePermissionORM
 
@@ -194,4 +275,7 @@ async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> 
 
 
 async def _roles_are_privileged(session: AsyncSession, role_ids: Iterable[UUID]) -> bool:
-    return is_privileged_principal(await _role_permissions(session, role_ids))
+    from shared.role_membership import effective_permissions_by_role
+
+    permissions = await effective_permissions_by_role(session, role_ids)
+    return any(is_privileged_principal(held) for held in permissions.values())

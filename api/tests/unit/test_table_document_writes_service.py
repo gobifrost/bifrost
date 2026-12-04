@@ -62,6 +62,9 @@ def _current_role_context(monkeypatch):
         context = _role_context(user) if user.runtime_authority is None else user.runtime_authority.run_user.ctx
         return Caller(user, context)
     monkeypatch.setattr("src.services.authorization.enforce.load_caller", caller_for)
+    async def project(_db, user, _organization_id):
+        return user
+    monkeypatch.setattr(writes, "policy_principal_at_target", project)
 
 
 def _engine_user() -> UserPrincipal:

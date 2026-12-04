@@ -2,10 +2,7 @@
 Unit tests for the per-user role cache.
 
 The role cache stores `(role_ids, role_names)` per user under
-`bifrost:role_cache:user:{user_id}`. It backs the table-policy evaluator's
-`has_role` lookups and replaces the per-request `JOIN UserRole ON Role`
-queries that used to fire from `get_execution_context` and the WS
-`_populate_user_roles` hook.
+`bifrost:role_cache:user:{user_id}` for direct identity metadata.
 """
 
 from __future__ import annotations
@@ -25,23 +22,11 @@ from shared.role_cache import (
 )
 
 
-class _Row:
-    """Minimal stand-in for SQLAlchemy `Row` with `.id` / `.name` attrs."""
-
-    def __init__(self, role_id, name):
-        self.id = role_id
-        self.name = name
-
-
 def _make_db_returning(rows: list[tuple]) -> AsyncMock:
-    """Return a fake AsyncSession whose `.execute()` yields rows.
-
-    `rows` is the list of tuples that `result.all()` should return — each
-    tuple is `(role_id, role_name)`.
-    """
+    """Return a fake AsyncSession whose membership query yields rows."""
     db = AsyncMock()
     result = MagicMock()
-    result.all = MagicMock(return_value=[_Row(r[0], r[1]) for r in rows])
+    result.all = MagicMock(return_value=rows)
     db.execute = AsyncMock(return_value=result)
     return db
 
@@ -54,7 +39,7 @@ class TestGetUserRoles:
         """Cache empty -> DB query fires -> cache populated with TTL."""
         user_id = uuid4()
         role_id = uuid4()
-        db = _make_db_returning([(role_id, "admin")])
+        db = _make_db_returning([(user_id, role_id, "admin")])
 
         mock_redis = AsyncMock()
         mock_redis.get = AsyncMock(return_value=None)  # cache miss
@@ -169,7 +154,7 @@ class TestInvalidateUser:
         # Stage 2: after invalidation, read sees miss and queries DB
         mock_redis.get = AsyncMock(return_value=None)
         mock_redis.set = AsyncMock()
-        db = _make_db_returning([(role_id, "admin")])
+        db = _make_db_returning([(user_id, role_id, "admin")])
 
         with patch("shared.role_cache.get_shared_redis", return_value=mock_redis):
             role_ids, role_names = await get_user_roles(user_id, db)

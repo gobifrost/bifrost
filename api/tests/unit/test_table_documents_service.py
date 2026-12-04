@@ -14,6 +14,14 @@ from src.models.orm.tables import Document, Table
 from src.models.contracts.policies import TablePolicies
 
 
+@pytest.fixture(autouse=True)
+def _project_policy_principal(monkeypatch):
+    async def project(_db, user, _organization_id):
+        return user
+
+    monkeypatch.setattr(table_documents, "policy_principal_at_target", project)
+
+
 def _user() -> UserPrincipal:
     uid = uuid4()
     return UserPrincipal(
@@ -75,6 +83,24 @@ async def test_query_returns_empty_without_touching_repo(monkeypatch):
     assert result.total == 0
     assert result.limit == 7
     assert result.offset == 3
+
+
+@pytest.mark.asyncio
+async def test_query_projects_roles_at_the_persisted_table_owner(monkeypatch):
+    table = _table()
+    user = _user()
+    db = AsyncMock()
+    project = AsyncMock(return_value=user)
+    monkeypatch.setattr(table_documents, "policy_principal_at_target", project)
+    monkeypatch.setattr(
+        table_documents, "load_resolved_table_policies", AsyncMock(return_value=TablePolicies())
+    )
+    monkeypatch.setattr(table_documents, "preresolve_for_policies", AsyncMock())
+    monkeypatch.setattr(table_documents, "compile_read_filter", lambda _policies, _user: None)
+
+    await table_documents.query_table_documents(db, table, DocumentQuery(), user)
+
+    project.assert_awaited_once_with(db, user, table.organization_id)
 
 
 @pytest.mark.asyncio

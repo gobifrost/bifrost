@@ -20,12 +20,12 @@ jobs:
     steps:
       # The pull-request candidate is untrusted data. Run the validator from
       # the trusted base commit, persist no checkout credentials, and pass no
-      # secrets to shell steps. Merge-group candidates use the queue base,
-      # never the synthetic candidate SHA, as their validator ref.
+      # secrets to shell steps. Merge groups use the protected main checkout,
+      # since the event base can include an unmerged PR.
       - name: Checkout trusted validator
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || (github.event_name == 'merge_group' && 'refs/heads/main') || github.sha }}
           path: validator
           persist-credentials: false
 
@@ -57,10 +57,14 @@ jobs:
         with:
           script: |
             const fs = require("fs");
-            const { normalizeMergeGroup } = require(`${process.env.GITHUB_WORKSPACE}/validator/scripts/product_updates_scope.cjs`);
+            const { execFileSync } = require("node:child_process");
+            const validator = `${process.env.GITHUB_WORKSPACE}/validator`;
+            const { normalizeMergeGroup } = require(`${validator}/scripts/product_updates_scope.cjs`);
             try {
+              const mergeGroup = context.payload.merge_group;
+              const landedBase = execFileSync("git", ["-C", validator, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
               const normalized = await normalizeMergeGroup({
-                mergeGroup: context.payload.merge_group,
+                mergeGroup: { ...mergeGroup, base_sha: landedBase },
                 listQueueEntries: async (base) => {
                   const query = `query($owner: String!, $repo: String!, $base: String!, $cursor: String) {
                     repository(owner: $owner, name: $repo) {
@@ -99,7 +103,7 @@ jobs:
               });
               fs.writeFileSync("/tmp/product-updates-event.json", JSON.stringify({
                 ...context.payload,
-                merge_group: normalized,
+                merge_group: { ...normalized, base_sha: mergeGroup.base_sha, landed_base_sha: landedBase },
               }));
             } catch (error) {
               core.setFailed(error.message);

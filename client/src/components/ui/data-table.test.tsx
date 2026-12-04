@@ -165,3 +165,26 @@ describe("DataTable footer placement", () => {
 		expect(footerShell).toHaveTextContent("Persistent footer");
 	});
 });
+
+describe("DataTableRow nested", () => {
+	it("tints only rows marked as nested", () => {
+		renderWithProviders(
+			<DataTable>
+				<DataTableBody>
+					<DataTableRow>
+						<DataTableCell>Parent</DataTableCell>
+					</DataTableRow>
+					<DataTableRow nested>
+						<DataTableCell>Child</DataTableCell>
+					</DataTableRow>
+				</DataTableBody>
+			</DataTable>,
+		);
+		expect(screen.getByRole("row", { name: "Parent" })).not.toHaveClass(
+			"bg-muted/30",
+		);
+		expect(screen.getByRole("row", { name: "Child" })).toHaveClass(
+			"bg-muted/30",
+		);
+	});
+});

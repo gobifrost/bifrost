@@ -1842,6 +1842,10 @@ class ManifestResolver:
         # Helper: query stale IDs (+ names when available) and bulk-delete
         async def _bulk_delete(model: type, base_filter: list, present: list[UUID], entity_type: str) -> int:
             """Find IDs not in present list and delete them. Returns count."""
+            from shared.role_membership import direct_role_inclusion_edges, lock_role_graph
+
+            if model is Role and not dry_run:
+                await lock_role_graph(self.db)
             has_name = "name" in model.__table__.columns  # type: ignore[attr-defined]
             if has_name:
                 q = select(model.id, model.name).where(*base_filter)  # type: ignore[attr-defined]
@@ -1858,6 +1862,24 @@ class ManifestResolver:
                 rows = [row for row in rows if (entity_type, str(row[0])) in approved_deletes]
             if not rows:
                 return 0
+            if model is Role:
+                stale_roles = {row[0]: row[1] for row in rows}
+                edges = await direct_role_inclusion_edges(self.db, stale_roles)
+                linked_roles = {role_id for edge in edges for role_id in edge} & stale_roles.keys()
+                if linked_roles:
+                    raise DefinitionValidationError([
+                        DefinitionIssue(
+                            path=".bifrost/roles.yaml",
+                            location=(),
+                            code="role_has_inclusions",
+                            message=(
+                                f"{name} is still linked to other roles. Role inclusions are not stored "
+                                "in .bifrost/, so remove them on the instance first (the role's Members "
+                                "tab, or `bifrost roles exclude <role> <included-role>`), then sync again."
+                            ),
+                        )
+                        for name in sorted(stale_roles[role_id] for role_id in linked_roles)
+                    ])
             stale_ids = []
             for row in rows:
                 sid = row[0]

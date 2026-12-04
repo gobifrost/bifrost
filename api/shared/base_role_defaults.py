@@ -99,6 +99,12 @@ async def set_default_base_role(
     built-in User role. A null organization value removes its override, making
     it inherit the global setting again.
     """
+    # Defaults consult a role's effective permission set. Hold the graph lock
+    # before the role/default-slot locks so an inclusion cannot change that
+    # set while the configuration is being decided.
+    from shared.role_membership import lock_role_graph
+
+    await lock_role_graph(session)
     if organization_id is None:
         await _lock_global_default_slot(session)
     if default_base_role_id is not None:
@@ -137,20 +143,16 @@ async def set_default_base_role(
 async def base_role_is_privileged(session: AsyncSession, role_id: UUID) -> bool:
     """Whether an eligible base role grants any privileged permission."""
     await _require_base_role(session, role_id)
+    from shared.role_membership import effective_permissions_by_role, lock_role_graph
     from src.models import Role as RoleORM
-    from src.models import RolePermission as RolePermissionORM
 
     # Permission replacement takes this same lock before changing a role. A
     # newly created account must not observe an ordinary role while another
     # transaction is elevating it.
+    await lock_role_graph(session)
     await session.execute(select(RoleORM.id).where(RoleORM.id == role_id).with_for_update())
-
-    permissions = frozenset(
-        (await session.execute(
-            select(RolePermissionORM.permission).where(RolePermissionORM.role_id == role_id)
-        )).scalars()
-    )
-    return is_privileged_principal(permissions)
+    permissions = await effective_permissions_by_role(session, [role_id])
+    return is_privileged_principal(permissions.get(role_id, frozenset()))
 
 
 async def refuse_referenced_default_base_role_deletion(
@@ -207,9 +209,11 @@ async def _require_base_role(session: AsyncSession, role_id: UUID):
 
 async def _require_configurable_default_role(session: AsyncSession, role_id: UUID):
     from src.models import Role as RoleORM
+    from shared.role_membership import lock_role_graph
 
     # This locks the same row that role deletion and permission writes lock.
     # A default cannot race with removing or elevating its selected role.
+    await lock_role_graph(session)
     role = (await session.execute(
         select(RoleORM).where(RoleORM.id == role_id).with_for_update()
     )).scalar_one_or_none()
@@ -249,10 +253,12 @@ async def _require_organization(
 async def _lock_global_default_slot(session: AsyncSession) -> None:
     """Serialize writes to the one global setting, including first inserts."""
     from src.models import Role as RoleORM
+    from shared.role_membership import lock_role_graph
 
     # The seeded User role is present in every supported database and is also
     # the fallback selected when no global configuration row exists. Lock it
     # before a selected custom role so concurrent writes select the same order.
+    await lock_role_graph(session)
     await session.execute(
         select(RoleORM.id).where(RoleORM.id == USER_ROLE_ID).with_for_update()
     )

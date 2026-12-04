@@ -41,9 +41,9 @@ from src.models.orm.platform_jobs import PlatformJob
 from src.models.orm.services import ServiceDefinition
 from src.models.orm.events import EventSource
 from src.models.orm.tables import Table as TableOrm
-from src.models.orm.users import Role, UserRole
 from src.repositories.applications import ApplicationRepository
 from src.services.access_check_writer import flush_detached
+from src.services.access_check_policies import policy_principal_at_target
 from src.services.audit import emit_file_policy_deny, emit_table_policy_deny
 from src.services.audit_context import ActorContext
 from src.services.authorization.callers import CallerUnavailable, refresh_caller
@@ -318,19 +318,9 @@ async def _current_table_policy_user(user: UserPrincipal, table_id: str) -> User
         table = await db.get(TableOrm, table_uuid)
         if caller is None or table is None or not user_reach(caller).covers(table.organization_id):
             return None
-        policy_user = _fresh_table_policy_user(caller.principal)
-        if user.authorization_context is None:
-            role_rows = (
-                await db.execute(
-                    select(Role.id, Role.name)
-                    .join(UserRole, UserRole.role_id == Role.id)
-                    .where(UserRole.user_id == caller.ctx.user_id)
-                )
-            ).all()
-            policy_user.role_ids = [row.id for row in role_rows]
-            policy_user.role_names = [row.name for row in role_rows]
-        policy_user.roles = list(policy_user.role_names)
-        return policy_user
+        return await policy_principal_at_target(
+            db, _fresh_table_policy_user(caller.principal), table.organization_id
+        )
 
 
 async def _handle_table_message(

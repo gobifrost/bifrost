@@ -368,40 +368,26 @@ async def held_permissions_by_user(
     deciding whether someone is protected, an assignment that applies
     nowhere yet still counts.
     """
-    from src.models.orm.users import RolePermission, User, UserRole
+    from shared.role_membership import direct_roles_by_user, effective_permissions_by_role
+    from src.models.orm.users import User
 
     if not user_ids:
         return {}
     base_rows = (
         await db.execute(select(User.id, User.base_role_id).where(User.id.in_(user_ids)))
     ).all()
-    role_rows = (
-        await db.execute(
-            select(UserRole.user_id, UserRole.role_id).where(UserRole.user_id.in_(user_ids))
-        )
-    ).all()
-    roles_by_user: dict[UUID, set[UUID]] = {user_id: {base} for user_id, base in base_rows}
-    for user_id, role_id in role_rows:
-        roles_by_user.setdefault(user_id, set()).add(role_id)
-    all_role_ids = {role_id for roles in roles_by_user.values() for role_id in roles}
-    permission_rows = (
-        await db.execute(
-            select(RolePermission.role_id, RolePermission.permission).where(
-                RolePermission.role_id.in_(all_role_ids)
-            )
-        )
-    ).all() if all_role_ids else []
-    permissions_by_role: dict[UUID, set[str]] = {}
-    for role_id, permission in permission_rows:
-        permissions_by_role.setdefault(role_id, set()).add(permission)
-
-    held: dict[UUID, frozenset[str]] = {}
-    for user_id, roles in roles_by_user.items():
-        permissions: set[str] = set()
-        for role_id in roles:
-            permissions |= permissions_by_role.get(role_id, set())
-        held[user_id] = frozenset(permissions)
-    return held
+    direct = await direct_roles_by_user(db, user_ids)
+    roles_by_user = {
+        user_id: {base, *(role_id for role_id, _ in direct[user_id])}
+        for user_id, base in base_rows
+    }
+    permissions = await effective_permissions_by_role(
+        db, {role_id for roles in roles_by_user.values() for role_id in roles}
+    )
+    return {
+        user_id: frozenset(permission for role_id in roles for permission in permissions[role_id])
+        for user_id, roles in roles_by_user.items()
+    }
 
 
 async def privileged_user_ids(db: AsyncSession, user_ids: list[UUID]) -> frozenset[UUID]:

@@ -2043,6 +2043,9 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.services.execution.worker.run_service": (2, "actor_facts"),
     "src.services.manifest_import.ManifestResolver._resolve_file_policy": (1, "internal_authorized_resource"),
     "src.services.manifest_import.ManifestResolver._resolve_table": (1, "internal_authorized_resource"),
+    # Changing a global role relationship can change resource-policy access even
+    # when both roles grant zero named permissions.
+    "src.services.role_inclusions.change_role_inclusion": (1, "route"),
     "src.services.mcp_server.auth.BifrostAuthProvider.verify_token": (4, "actor_facts"),
     "src.services.mcp_server.gateway.MCPAgentGatewayService._dispatch_delegation": (2, "actor_facts"),
     "src.services.mcp_server.server._get_context_from_token": (3, "actor_facts"),

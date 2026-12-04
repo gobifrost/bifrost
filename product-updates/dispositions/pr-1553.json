@@ -1,0 +1,13 @@
+{
+  "key": "pr:1553",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal CI repair for Product Updates source resolution on chained merge-queue candidates.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1553",
+      "https://github.com/gobifrost/bifrost/actions/runs/47223702801"
+    ]
+  }
+}

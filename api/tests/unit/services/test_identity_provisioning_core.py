@@ -174,6 +174,67 @@ async def test_mapped_group_grants_tagged_roles_and_removing_it_revokes_access(s
 
 
 @pytest.mark.asyncio
+async def test_mapped_role_cannot_inherit_privileged_access(setup):
+    from src.models.orm.users import RoleInclusion
+    from src.services.role_permissions import RolePermissionError, set_role_permissions
+
+    session, role = setup["session"], setup["role"]
+    included = Role(name=f"Mapped Included {uuid4().hex[:8]}", created_by="test")
+    session.add(included)
+    await session.flush()
+    session.add(RoleInclusion(role_id=role.id, included_role_id=included.id))
+    await session.flush()
+    provisioner = Provisioner(session, setup["connection"])
+    group = await provisioner.create_group(
+        GroupRecord(display_name="Mapped Techs", external_id="mapped-techs", attributes={}), []
+    )
+    await _map(session, group.id, [role.id])
+
+    with pytest.raises(RolePermissionError) as refused:
+        await set_role_permissions(
+            session, role_id=included.id, permissions=frozenset({"users.readwrite"})
+        )
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        409,
+        "Identity-provider-managed roles cannot gain privileged access",
+    )
+
+
+@pytest.mark.asyncio
+async def test_scim_owned_assignment_blocks_inherited_privilege_after_mapping_is_revoked(setup):
+    from src.models.orm.users import RoleInclusion
+    from src.services.role_permissions import RolePermissionError, set_role_permissions
+
+    session, role = setup["session"], setup["role"]
+    included = Role(name=f"Owned Included {uuid4().hex[:8]}", created_by="test")
+    session.add(included)
+    await session.flush()
+    session.add(RoleInclusion(role_id=role.id, included_role_id=included.id))
+    await session.flush()
+    provisioner = Provisioner(session, setup["connection"])
+    link = await provisioner.create_user(_record(f"owned@{setup['domain']}"))
+    group = await provisioner.create_group(
+        GroupRecord(display_name="Owned Techs", external_id="owned-techs", attributes={}), [link.id]
+    )
+    await _map_and_apply(session, setup["connection"], group.id, [role.id])
+    mapping = await session.get(IdentityProviderGroupMapping, group.id)
+    assert mapping is not None
+    await session.delete(mapping)
+    await session.flush()
+
+    with pytest.raises(RolePermissionError) as refused:
+        await set_role_permissions(
+            session, role_id=included.id, permissions=frozenset({"users.readwrite"})
+        )
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        409,
+        "Identity-provider-managed roles cannot gain privileged access",
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_manual_grant_of_a_mapped_role_survives_unmapping(setup):
     session, role = setup["session"], setup["role"]
     provisioner = Provisioner(session, setup["connection"])

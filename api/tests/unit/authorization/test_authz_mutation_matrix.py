@@ -31,7 +31,7 @@ from src.models.orm.organizations import Organization
 from src.models.orm.services import ServiceAttempt, ServiceDefinition
 from src.models.orm.solution_workflow_permission_requests import SolutionWorkflowPermissionRequest
 from src.models.orm.solutions import Solution
-from src.models.orm.users import Role, User, UserRoleBoundary
+from src.models.orm.users import Role, RoleInclusion, User, UserRoleBoundary
 from src.models.orm.workflow_permissions import WorkflowPermissionGrant
 from src.models.orm.workflows import Workflow
 from src.services.authorization.authz import read_epoch
@@ -43,9 +43,11 @@ from src.services.authorization.tokens import (
     issue_access_token,
 )
 from src.services.role_permissions import set_role_permissions
+from src.services.role_inclusions import change_role_inclusion
 from src.services.user_role_assignments import insert_assignment
 from src.services.workflow_permissions import request_digest
 from shared.sdk_users import set_user_base_role
+from tests.helpers.authorization import admin_caller
 from tests.unit.authorization.committed_runs import World, committed_world, token_accepted
 
 Mutation = Callable[[AsyncSession], Awaitable[None]]
@@ -225,6 +227,32 @@ async def test_role_permissions(async_engine: AsyncEngine) -> None:
 
         _, after = await _change(async_engine, subject, regrant)
     assert after.usr.roles[0].perm == ["tables.read", "workflows.read"]
+
+
+async def test_role_inclusion_revises_runtime_permissions_and_revokes_old_claims(async_engine: AsyncEngine) -> None:
+    async with committed_world(async_engine) as world:
+        parent = await world.role("tables.read")
+        child = await world.role("workflows.read")
+        subject, organization, user, _ = await _workflow_run(world)
+        await world.assign(user, parent.id, ("organization", organization.id))
+        await world.session.commit()
+
+        async def include(session: AsyncSession) -> None:
+            await change_role_inclusion(session, admin_caller(), role_id=parent.id, included_role_id=child.id, include=True)
+
+        async def exclude(session: AsyncSession) -> None:
+            await change_role_inclusion(session, admin_caller(), role_id=parent.id, included_role_id=child.id, include=False)
+
+        try:
+            _, inherited = await _change(async_engine, subject, include)
+            assert inherited.usr.roles[0].perm == ["tables.read", "workflows.read"]
+            assert inherited.usr.roles[0].bnd == [(BoundaryKind.ORGANIZATION, organization.id)]
+            _, removed = await _change(async_engine, subject, exclude)
+            assert removed.usr.roles[0].perm == ["tables.read"]
+        finally:
+            async with AsyncSession(async_engine) as cleanup:
+                await cleanup.execute(delete(RoleInclusion).where(RoleInclusion.role_id == parent.id))
+                await cleanup.commit()
 
 
 async def test_role_name(async_engine: AsyncEngine) -> None:

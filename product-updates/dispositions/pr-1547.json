@@ -1,0 +1,14 @@
+{
+  "key": "pr:1547",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Updates Sharp and its bundled image libraries for the internal documentation screenshot pipeline. Customers do not need to change workflows, configuration, custom code, or integrations.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1547",
+      "https://github.com/gobifrost/bifrost/blob/9ae2699afb23d3731f6204c6c99ef44daa2106d8/docs/product-updates-authoring.md",
+      "https://github.com/lovell/sharp/releases/tag/v0.35.6"
+    ]
+  }
+}

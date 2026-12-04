@@ -1,0 +1,13 @@
+{
+  "key": "pr:1546",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal GitHub release publishing action update. Bifrost supplies its reviewed release body and customers need no changes to their deployments or workflows.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1546",
+      "https://github.com/softprops/action-gh-release/releases/tag/v3.0.5"
+    ]
+  }
+}

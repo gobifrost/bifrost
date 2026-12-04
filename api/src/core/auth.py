@@ -504,12 +504,8 @@ async def get_execution_context(
     Returns:
         ExecutionContext with user and organization scope
     """
-    # Populate role_ids / role_names. The table-policy evaluator's
-    # `has_role` function reads these (the JWT claims do not carry the post-
-    # token role assignments needed by row-level policies). Reads go through
-    # the per-user role cache (Redis); DB is fallback on miss. A runtime
-    # principal already carries its actor's current roles: from its claims,
-    # or from the database on the legacy path.
+    # Legacy principals carry direct role metadata. Policy enforcement
+    # resolves live membership for each authorization target.
     if user.runtime_authority is None and user.authorization_context is None and not user.role_ids and not user.role_names:
         role_ids, role_names = await get_user_roles(user.user_id, db)
         user.role_ids = role_ids

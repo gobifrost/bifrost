@@ -24,32 +24,29 @@ import { RoleDeleteDialog } from "@/components/roles/RoleDeleteDialog";
 import {
 	useRole,
 	useDeleteRole,
-	useRoleUsersPage,
 	useRoleForms,
 	useRoleAgents,
 	useRoleApps,
 	useRoleWorkflows,
-	useAssignUsersToRole,
 	useAssignFormsToRole,
 	useAssignAgentsToRole,
 	useAssignAppsToRole,
 	useAssignWorkflowsToRole,
-	useBulkUnassignUsers,
 	useBulkUnassignForms,
 	useBulkUnassignAgents,
 	useBulkUnassignApps,
 	useBulkUnassignWorkflows,
 } from "@/hooks/useRoles";
-import { useUsersFiltered } from "@/hooks/useUsers";
 import { useForms } from "@/hooks/useForms";
 import { useAgents } from "@/hooks/useAgents";
 import { useApplications } from "@/hooks/useApplications";
 import { useWorkflows } from "@/hooks/useWorkflows";
-import { useOrganizations } from "@/hooks/useOrganizations";
+import { useOrgLookup } from "@/hooks/useOrganizations";
 import { RoleDialog } from "@/components/roles/RoleDialog";
 import { NOT_ENFORCED_ROLE_NOTES } from "@/lib/builtin-roles";
 import { RolePeoplePanel } from "@/components/roles/RolePeoplePanel";
 import { RolePermissionsPanel } from "@/components/roles/RolePermissionsPanel";
+import { RoleMembership } from "@/components/roles/RoleMembership";
 import { getErrorMessage } from "@/lib/api-error";
 import { useAuthorization } from "@/services/authorization";
 import {
@@ -67,7 +64,7 @@ const CONSUMER_TABS: {
 	label: string;
 	Icon: React.ComponentType<{ className?: string }>;
 }[] = [
-	{ key: "users", label: "Users", Icon: Users },
+	{ key: "users", label: "Members", Icon: Users },
 	{ key: "forms", label: "Forms", Icon: FileText },
 	{ key: "agents", label: "Agents", Icon: Bot },
 	{ key: "apps", label: "Apps", Icon: LayoutGrid },
@@ -208,17 +205,11 @@ export function RoleDetail() {
 					className="flex-1 min-h-0 flex flex-col"
 				>
 					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:w-80">
-						<TabsTrigger
-							value="permissions"
-							className="min-h-11 gap-1.5"
-						>
+						<TabsTrigger value="permissions" className="min-h-11">
 							<ShieldCheck className="h-4 w-4" />
 							Permissions
 						</TabsTrigger>
-						<TabsTrigger
-							value="people"
-							className="min-h-11 gap-1.5"
-						>
+						<TabsTrigger value="people" className="min-h-11">
 							<Users className="h-4 w-4" />
 							People
 						</TabsTrigger>
@@ -250,14 +241,17 @@ export function RoleDetail() {
 					onValueChange={(v) => navigate(`/roles/${role.id}/${v}`)}
 					className="flex-1 min-h-0 flex flex-col"
 				>
-					<TabsList className="grid h-auto group-data-horizontal/tabs:h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3 xl:grid-cols-6">
+					<TabsList className="grid h-auto w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:grid-cols-3 xl:grid-cols-6">
 						{CONSUMER_TABS.map(({ key, label, Icon }) => {
-							const count = role.consumer_counts?.[key];
+							const count =
+								key === "users"
+									? undefined
+									: role.consumer_counts?.[key];
 							return (
 								<TabsTrigger
 									key={key}
 									value={key}
-									className="min-h-11 min-w-0 gap-1.5 whitespace-normal"
+									className="min-h-11 min-w-0 whitespace-normal"
 								>
 									<Icon className="h-4 w-4" />
 									{label}
@@ -271,7 +265,7 @@ export function RoleDetail() {
 						})}
 						<TabsTrigger
 							value="permissions"
-							className="min-h-11 min-w-0 gap-1.5 whitespace-normal"
+							className="min-h-11 min-w-0 whitespace-normal"
 						>
 							<ShieldCheck className="h-4 w-4" />
 							Permissions
@@ -294,8 +288,13 @@ export function RoleDetail() {
 						value="users"
 						className="flex min-h-0 flex-1 flex-col"
 					>
-						<PageScrollArea className="lg:flex lg:flex-col lg:overflow-hidden">
-							<UsersTab roleId={role.id} />
+						<PageScrollArea className="flex flex-col gap-6">
+							<RoleMembership
+								key={role.id}
+								roleId={role.id}
+								roleName={role.name}
+								canManage={authorization.isPlatformAdmin}
+							/>
 						</PageScrollArea>
 					</TabsContent>
 					<TabsContent
@@ -393,142 +392,6 @@ function RoleReadError({
 // =============================================================================
 // Tab implementations
 // =============================================================================
-
-/**
- * Look up an organization by id and return the {id, name, isProvider} triple
- * the ConsumerTab OrgBadge expects. Shared by every tab so the lookup
- * happens once per role-detail render.
- */
-function useOrgLookup() {
-	const { data: orgs } = useOrganizations();
-	return useMemo(() => {
-		const byId = new Map<
-			string,
-			components["schemas"]["OrganizationPublic"]
-		>();
-		for (const o of orgs ?? []) byId.set(o.id, o);
-		return (orgId: string | null | undefined) => {
-			if (!orgId)
-				return { id: null, name: "Platform", isProvider: false };
-			const o = byId.get(orgId);
-			return {
-				id: orgId,
-				name: o?.name ?? orgId,
-				isProvider: o?.is_provider ?? false,
-			};
-		};
-	}, [orgs]);
-}
-
-function UsersTab({ roleId }: { roleId: string }) {
-	const navigate = useNavigate();
-	const [search, setSearch] = useState("");
-	const [offset, setOffset] = useState(0);
-	const pageSize = 25;
-	const {
-		data: assigned,
-		isLoading,
-		isFetching,
-		isError: assignedError,
-		refetch: retryAssigned,
-	} = useRoleUsersPage(roleId, {
-		search,
-		limit: pageSize,
-		offset,
-	});
-	const [candidatesRequested, setCandidatesRequested] = useState(false);
-	const {
-		data: allUsers,
-		isLoading: loadingAll,
-		isError: candidatesError,
-		isFetching: fetchingCandidates,
-		refetch: retryCandidates,
-	} = useUsersFiltered(undefined, false, candidatesRequested);
-	const assignMut = useAssignUsersToRole();
-	const unassignMut = useBulkUnassignUsers();
-	const orgFor = useOrgLookup();
-
-	const items: ConsumerTabItem[] = useMemo(
-		() =>
-			(assigned?.users ?? []).map((u) => ({
-				id: u.id,
-				primary: u.name || u.email,
-				secondary: u.name && u.name !== u.email ? u.email : null,
-				org: {
-					id: u.organization_id ?? null,
-					name: u.organization_name ?? "Platform",
-					isProvider: u.organization_is_provider,
-				},
-			})),
-		[assigned],
-	);
-
-	const candidates: ConsumerTabItem[] = useMemo(
-		() =>
-			(allUsers ?? []).map((u) => ({
-				id: u.id,
-				primary: u.name || u.email,
-				secondary: u.email && u.name !== u.email ? u.email : null,
-				org: orgFor(u.organization_id),
-			})),
-		[allUsers, orgFor],
-	);
-
-	return (
-		<ConsumerTab
-			items={items}
-			isLoading={isLoading}
-			readState={{
-				isError: assignedError,
-				isFetching,
-				onRetry: () => void retryAssigned(),
-			}}
-			candidates={candidates}
-			candidatesLoading={loadingAll}
-			candidatesReadState={{
-				isError: candidatesError,
-				isFetching: fetchingCandidates,
-				onRetry: () => void retryCandidates(),
-			}}
-			consumerLabel="users"
-			emptyHint={
-				search
-					? "No assigned users match your search."
-					: "No users assigned to this role yet."
-			}
-			primaryColumnLabel="Name"
-			secondaryColumnLabel="Email"
-			showOrgColumn
-			searchValue={search}
-			onSearchChange={(value) => {
-				setSearch(value);
-				setOffset(0);
-			}}
-			pagination={{
-				offset,
-				limit: pageSize,
-				total: assigned?.total ?? 0,
-				isFetching,
-				onPageChange: setOffset,
-			}}
-			onItemClick={(item) => navigate(`/users/${item.id}`)}
-			getItemHref={(item) => `/users/${item.id}`}
-			onRequestCandidates={() => setCandidatesRequested(true)}
-			onAssign={async (ids) => {
-				await assignMut.mutateAsync({
-					params: { path: { role_id: roleId } },
-					body: { user_ids: ids },
-				});
-			}}
-			onUnassign={async (ids) => {
-				await unassignMut.mutateAsync({
-					params: { path: { role_id: roleId } },
-					body: { user_ids: ids },
-				});
-			}}
-		/>
-	);
-}
 
 function FormsTab({ roleId }: { roleId: string }) {
 	const {

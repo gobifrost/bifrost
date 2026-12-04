@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from src.core.constants import PROVIDER_ORG_ID
+from shared.role_membership import boundary_covers
 from src.models.contracts.access_list import (
     AccessClass,
     AccessEntry,
@@ -121,11 +121,7 @@ def _covers(boundary: Boundary, entry: AccessEntry, ctx: AuthorizationContext, t
     if entry.boundary == "platform":
         return boundary.kind == BoundaryKind.PLATFORM
     org = ctx.home_organization_id if target.kind == TargetKind.HOME else target.organization_id
-    if boundary.kind == BoundaryKind.ORGANIZATION:
-        return org is not None and boundary.organization_id == org
-    if boundary.kind == BoundaryKind.MANAGED_ORGANIZATIONS:
-        return org is not None and org != PROVIDER_ORG_ID
-    return org is None
+    return boundary_covers(boundary.kind, boundary.organization_id, org)
 
 
 def decide(ctx: AuthorizationContext | None, entry: AccessEntry, target: Target) -> Decision:

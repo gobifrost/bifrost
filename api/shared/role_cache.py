@@ -1,10 +1,8 @@
 """
 Per-user role cache (write-through).
 
-Backs `has_role` lookups in the table-policy evaluator. Replaces the
-per-request `select(Role.id, Role.name) JOIN UserRole WHERE user_id=...`
-queries previously fired from `get_execution_context` (HTTP) and
-`_populate_user_roles` (WebSocket).
+Caches the direct role names and IDs used as identity metadata. Effective
+roles for authorization come from the database-backed role membership resolver.
 
 Cache shape
 -----------
@@ -33,6 +31,7 @@ import logging
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from shared.role_membership import direct_role_memberships
 from src.core.cache.redis_client import get_shared_redis
 from src.core.log_safety import log_safe
 
@@ -88,19 +87,7 @@ async def get_user_roles(
         except (ValueError, TypeError) as e:
             logger.warning("Role cache entry for %s unparseable; refetching: %s", log_safe(user_id), log_safe(e))
 
-    # Miss -> DB
-    from sqlalchemy import select
-
-    from src.models.orm.users import Role, UserRole
-
-    result = await db.execute(
-        select(Role.id, Role.name)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(UserRole.user_id == user_id)
-    )
-    rows = result.all()
-    role_ids = [r.id for r in rows]
-    role_names = [r.name for r in rows]
+    role_ids, role_names = await direct_role_memberships(db, user_id)
 
     # Populate cache (best-effort)
     payload = {

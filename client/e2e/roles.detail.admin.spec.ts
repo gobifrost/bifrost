@@ -13,6 +13,7 @@ import { test, expect, type AuthedApi } from "./fixtures/api-fixture";
 
 const SUFFIX = Math.random().toString(36).slice(2, 8);
 const ROLE_NAME = `RoleDetail ${SUFFIX}`;
+const INCLUDED_ROLE_NAME = `RoleDetail Included ${SUFFIX}`;
 const USER_EMAIL = `roledetail-${SUFFIX}@e2e.gobifrost.dev`;
 const FORM_NAME = `RoleDetail Form ${SUFFIX}`;
 const WORKFLOW_PATH = `e2e_role_detail_form_${SUFFIX}.py`;
@@ -31,10 +32,7 @@ type StatusResponse = {
 	status(): number;
 };
 
-async function expectOk(
-	response: StatusResponse,
-	label: string,
-) {
+async function expectOk(response: StatusResponse, label: string) {
 	expect(response.ok(), `${label}: ${response.status()}`).toBe(true);
 }
 
@@ -58,6 +56,7 @@ async function readRoleForms(
 
 test.describe("Roles detail", () => {
 	let roleId: string;
+	let includedRoleId: string;
 	let userId: string;
 	let formId: string;
 
@@ -68,6 +67,14 @@ test.describe("Roles detail", () => {
 		});
 		await expectOk(r, "create role");
 		roleId = (await r.json()).id;
+		const includedRole = await api.post("/api/roles", {
+			data: {
+				name: INCLUDED_ROLE_NAME,
+				description: "Role inclusion target",
+			},
+		});
+		await expectOk(includedRole, "create included role");
+		includedRoleId = (await includedRole.json()).id;
 
 		// Find / create an org we can put the user in.
 		const orgsResp = await api.get("/api/organizations");
@@ -167,11 +174,14 @@ test.describe("Roles detail", () => {
 				await api.delete(`/api/roles/${roleId}`),
 				"delete role",
 			);
+		if (includedRoleId)
+			await expectDeleted(
+				await api.delete(`/api/roles/${includedRoleId}`),
+				"delete included role",
+			);
 	});
 
-	test("card → users chip → drawer → assigned → unassign", async ({
-		page,
-	}) => {
+	test("members adds and removes a user", async ({ page }) => {
 		await page.goto("/roles");
 
 		// The card for our role is rendered with name visible.
@@ -184,7 +194,9 @@ test.describe("Roles detail", () => {
 		// re-validating the chip nav.
 		await page.goto(`/roles/${roleId}/users`);
 
-		// We're on the detail page.
+		await expect(
+			page.getByRole("tab", { name: "Members" }),
+		).toHaveAttribute("aria-selected", "true");
 		await expect(
 			page.getByRole("heading", { name: ROLE_NAME }),
 		).toBeVisible();
@@ -196,77 +208,59 @@ test.describe("Roles detail", () => {
 		).toBeVisible();
 		await expect(page.getByText(userId, { exact: true })).toHaveCount(0);
 		await expect(
-			page.getByRole("navigation", { name: "List pagination" }),
-		).toHaveText("1–1 of 1 · Page 1 of 1");
+			page.getByRole("navigation", { name: "Members pagination" }),
+		).toHaveText("1 member");
+
+		const members = page.getByRole("region", { name: "Members" });
+		const userName = new RegExp(`RoleDetail User ${SUFFIX}`);
 
 		// Remove the seeded assignment so the rest of the test exercises the
-		// empty → assign → assigned lifecycle.
-		await page
-			.getByLabel(new RegExp(`Select RoleDetail User ${SUFFIX}`))
+		// empty → add → assigned lifecycle.
+		await members
+			.getByRole("button", {
+				name: new RegExp(`Remove RoleDetail User ${SUFFIX}`),
+			})
 			.click();
-		await page.getByRole("button", { name: /unassign from role/i }).click();
-		await expect(
-			page.getByText(/no users assigned to this role yet/i),
-		).toBeVisible();
+		await page
+			.getByRole("alertdialog")
+			.getByRole("button", { name: "Remove" })
+			.click();
+		await expect(members.getByText("No members yet.")).toBeVisible();
 
-		// Open the drawer.
-		await page.getByRole("button", { name: /assign users/i }).click();
-		await expect(
-			page.getByText(/pick the users you want to add/i),
-		).toBeVisible();
-
-		// Tick our seeded user (drawer renders candidates).
-		const pickRow = page.getByLabel(new RegExp(`Pick .*${SUFFIX}`));
-		await pickRow.first().click();
-
-		await page.getByRole("button", { name: /assign 1/i }).click();
-
-		// Toast confirms.
-		await expect(page.getByText(/assigned 1 users/i)).toBeVisible({
+		await members.getByRole("button", { name: "Add", exact: true }).click();
+		const addMembers = page.getByRole("dialog", { name: "Add Members" });
+		await addMembers
+			.getByRole("combobox", { name: "Search users" })
+			.fill(SUFFIX);
+		await addMembers
+			.getByRole("option", { name: userName })
+			.first()
+			.click();
+		await addMembers.getByRole("button", { name: "Add 1" }).click();
+		await expect(page.getByText(/added 1 user/i)).toBeVisible({
 			timeout: 10000,
 		});
+		await expect(addMembers).toHaveCount(0);
 
-		// Close the drawer (it stays open after submit per design) so the
-		// underlying tab's checkbox isn't ambiguous with the drawer's.
-		// Use the SheetClose icon-button (the dialog's primary close), not our
-		// outline footer Close button — there are two "Close" buttons in the
-		// drawer DOM.
-		await page
-			.getByRole("dialog")
-			.getByRole("button", { name: /^close$/i })
-			.last()
-			.click();
-
-		// User is now in the assigned list.
-		await expect(
-			page.getByText(new RegExp(`RoleDetail User ${SUFFIX}`)),
-		).toBeVisible();
-
-		// Assigned users open the same detail route as rows on the Users page.
-		await page.getByText(new RegExp(`RoleDetail User ${SUFFIX}`)).click();
+		// Assigned users link to the same detail route as rows on the Users page.
+		await members.getByRole("link", { name: userName }).click();
 		await expect(page).toHaveURL(new RegExp(`/users/${userId}$`));
 		await page.goBack();
 		await expect(page).toHaveURL(new RegExp(`/roles/${roleId}/users$`));
-		await expect(
-			page.getByRole("heading", { name: ROLE_NAME }),
-		).toBeVisible();
 
-		// Tick + unassign.
-		await page
-			.getByLabel(new RegExp(`Select RoleDetail User ${SUFFIX}`))
+		await members
+			.getByRole("button", {
+				name: new RegExp(`Remove RoleDetail User ${SUFFIX}`),
+			})
 			.click();
-		await page.getByRole("button", { name: /unassign from role/i }).click();
-
-		// This flow removes the user twice; target the newest toast so the earlier
-		// notification still fading out does not make the locator ambiguous.
+		await page
+			.getByRole("alertdialog")
+			.getByRole("button", { name: "Remove" })
+			.click();
 		await expect(
 			page.locator('[data-sonner-toast][data-front="true"]'),
-		).toContainText(/removed 1 users/i, {
-			timeout: 10000,
-		});
-		await expect(
-			page.getByText(/no users assigned to this role yet/i),
-		).toBeVisible();
+		).toContainText(/removed/i, { timeout: 10000 });
+		await expect(members.getByText("No members yet.")).toBeVisible();
 	});
 
 	test("forms tab assigns, reloads, unassigns, and persists role membership", async ({
@@ -350,5 +344,87 @@ test.describe("Roles detail", () => {
 		await expect(
 			page.getByText(/no forms assigned to this role yet/i),
 		).toBeVisible();
+	});
+
+	test("members adds and removes a direct role membership", async ({
+		page,
+	}) => {
+		await page.goto(`/roles/${roleId}/users`);
+		await expect(
+			page.getByRole("tab", { name: "Members" }),
+		).toHaveAttribute("aria-selected", "true");
+
+		const memberOf = page.getByRole("region", { name: "Member Of" });
+		await memberOf
+			.getByRole("button", { name: "Add", exact: true })
+			.click();
+		const addRole = page.getByRole("dialog", { name: "Add Member Of" });
+		await addRole
+			.getByRole("combobox", { name: "Search roles" })
+			.fill(INCLUDED_ROLE_NAME);
+		await addRole
+			.getByRole("option", { name: new RegExp(INCLUDED_ROLE_NAME) })
+			.click();
+		const includeResponse = page.waitForResponse(
+			(response) =>
+				response
+					.url()
+					.includes(
+						`/api/roles/${roleId}/inclusions/${includedRoleId}`,
+					) && response.request().method() === "PUT",
+		);
+		await addRole.getByRole("button", { name: "Add 1" }).click();
+		expect((await includeResponse).status()).toBe(204);
+		await expect(memberOf.getByText(INCLUDED_ROLE_NAME)).toBeVisible();
+
+		const backToRoles = page
+			.getByRole("main")
+			.getByRole("link", { name: "Roles", exact: true });
+		const inclusionBadge = page.getByRole("link", {
+			name: `1 included role in ${ROLE_NAME}`,
+		});
+		await backToRoles.click();
+		await inclusionBadge.click();
+		await expect(memberOf).toBeFocused();
+		await expect(
+			page.getByRole("tab", { name: "Members" }),
+		).toHaveAttribute("aria-selected", "true");
+
+		await memberOf
+			.getByRole("link", { name: INCLUDED_ROLE_NAME, exact: true })
+			.click();
+		await page
+			.getByRole("region", { name: "Members" })
+			.getByRole("link", { name: ROLE_NAME, exact: true })
+			.click();
+
+		await page
+			.getByRole("button", { name: `Remove ${INCLUDED_ROLE_NAME}` })
+			.click();
+		await expect(
+			page.getByRole("heading", { name: `Remove ${INCLUDED_ROLE_NAME}` }),
+		).toBeVisible();
+		const removeResponse = page.waitForResponse(
+			(response) =>
+				response
+					.url()
+					.includes(
+						`/api/roles/${roleId}/inclusions/${includedRoleId}`,
+					) && response.request().method() === "DELETE",
+		);
+		await page
+			.getByRole("alertdialog")
+			.getByRole("button", { name: "Remove" })
+			.click();
+		expect((await removeResponse).status()).toBe(204);
+		await expect(
+			memberOf.getByText("This role doesn't inherit from any roles."),
+		).toBeVisible();
+
+		await backToRoles.click();
+		await expect(
+			page.getByRole("link", { name: ROLE_NAME, exact: true }),
+		).toBeVisible();
+		await expect(inclusionBadge).toHaveCount(0);
 	});
 });

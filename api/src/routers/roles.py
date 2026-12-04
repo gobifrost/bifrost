@@ -17,6 +17,7 @@ from sqlalchemy import select, delete
 from src.core.auth import CurrentActiveUser
 from src.core.db_deps import DbSession
 from src.models.contracts.role_assignments import (
+    RoleInclusionsResponse,
     RolePermissionsResponse,
     RolePermissionsUpdate,
 )
@@ -304,6 +305,60 @@ async def delete_role(
         await delete_role_service(db, role_id=role_id)
     except RoleServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+
+
+# =============================================================================
+# Role Inclusions
+# =============================================================================
+
+
+@router.get(
+    "/{role_id}/inclusions",
+    response_model=RoleInclusionsResponse,
+    summary="Get Role Inclusions",
+    **operation_route("roles.inclusions.get"),
+)
+async def get_role_inclusions(role_id: UUID, user: CurrentActiveUser, db: DbSession) -> RoleInclusionsResponse:
+    from src.services.role_inclusions import RoleInclusionError, describe_role_inclusions
+
+    await authorize_operation(db, user, "roles.inclusions.get", GLOBAL)
+    try:
+        return await describe_role_inclusions(db, role_id)
+    except RoleInclusionError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+
+
+async def _change_role_inclusion(
+    db: DbSession, caller: Caller, role_id: UUID, included_role_id: UUID, *, include: bool,
+) -> None:
+    from src.services.role_inclusions import RoleInclusionError, change_role_inclusion
+
+    try:
+        await change_role_inclusion(db, caller, role_id=role_id, included_role_id=included_role_id, include=include)
+    except RoleInclusionError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+
+
+@router.put(
+    "/{role_id}/inclusions/{included_role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Include a Role",
+    **operation_route("roles.inclusions.add"),
+)
+async def include_role(role_id: UUID, included_role_id: UUID, user: CurrentActiveUser, db: DbSession) -> None:
+    caller = await authorize_operation(db, user, "roles.inclusions.add", GLOBAL)
+    await _change_role_inclusion(db, caller, role_id, included_role_id, include=True)
+
+
+@router.delete(
+    "/{role_id}/inclusions/{included_role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a Role Inclusion",
+    **operation_route("roles.inclusions.remove"),
+)
+async def exclude_role(role_id: UUID, included_role_id: UUID, user: CurrentActiveUser, db: DbSession) -> None:
+    caller = await authorize_operation(db, user, "roles.inclusions.remove", GLOBAL)
+    await _change_role_inclusion(db, caller, role_id, included_role_id, include=False)
 
 
 # =============================================================================

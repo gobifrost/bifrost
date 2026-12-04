@@ -7,6 +7,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { $api } from "@/lib/api-client";
 import { getErrorMessage } from "@/lib/api-error";
 import { toast } from "sonner";
+import { useMemo } from "react";
+import type { components } from "@/lib/v1";
 
 /**
  * Fetch active organizations visible to the current user, optionally including inactive ones
@@ -48,9 +50,7 @@ export function useOrganization(orgId: string | undefined) {
 /**
  * Create a new organization
  */
-export function useCreateOrganization(options?: {
-	toastOnError?: boolean;
-}) {
+export function useCreateOrganization(options?: { toastOnError?: boolean }) {
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("post", "/api/organizations", {
@@ -65,7 +65,10 @@ export function useCreateOrganization(options?: {
 		onError: (error) => {
 			if (options?.toastOnError !== false) {
 				toast.error("Failed to create organization", {
-					description: getErrorMessage(error, "Unknown error occurred"),
+					description: getErrorMessage(
+						error,
+						"Unknown error occurred",
+					),
 				});
 			}
 		},
@@ -75,9 +78,7 @@ export function useCreateOrganization(options?: {
 /**
  * Update an existing organization
  */
-export function useUpdateOrganization(options?: {
-	toastOnError?: boolean;
-}) {
+export function useUpdateOrganization(options?: { toastOnError?: boolean }) {
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("patch", "/api/organizations/{org_id}", {
@@ -102,7 +103,10 @@ export function useUpdateOrganization(options?: {
 		onError: (error) => {
 			if (options?.toastOnError !== false) {
 				toast.error("Failed to update organization", {
-					description: getErrorMessage(error, "Unknown error occurred"),
+					description: getErrorMessage(
+						error,
+						"Unknown error occurred",
+					),
 				});
 			}
 		},
@@ -123,4 +127,29 @@ export function useBulkUpdateOrganizationTags() {
 			});
 		},
 	});
+}
+
+/**
+ * Look up an organization by id and return the {id, name, isProvider} triple
+ * the ConsumerTab OrgBadge expects.
+ */
+export function useOrgLookup() {
+	const { data: orgs } = useOrganizations();
+	return useMemo(() => {
+		const byId = new Map<
+			string,
+			components["schemas"]["OrganizationPublic"]
+		>();
+		for (const o of orgs ?? []) byId.set(o.id, o);
+		return (orgId: string | null | undefined) => {
+			if (!orgId)
+				return { id: null, name: "Platform", isProvider: false };
+			const o = byId.get(orgId);
+			return {
+				id: orgId,
+				name: o?.name ?? orgId,
+				isProvider: o?.is_provider ?? false,
+			};
+		};
+	}, [orgs]);
 }

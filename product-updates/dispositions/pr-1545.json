@@ -1,0 +1,12 @@
+{
+  "key": "pr:1545",
+  "classification": "highlight",
+  "entry_ids": ["8081b358-251e-430b-b1f7-f039f9401c7e"],
+  "reason": "New user-facing feature: nested roles with Members and inherited-role views.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1545"
+    ]
+  }
+}

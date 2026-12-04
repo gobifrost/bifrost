@@ -313,6 +313,9 @@ async def _managed_identity(session: AsyncSession, caller: Caller, identity_id: 
     if identity is None or not is_identity(identity):
         raise IdentityError(404, "Identity not found")
     require_operation(caller, operation, org_target(identity.organization_id))
+    from shared.role_membership import lock_role_graph
+
+    await lock_role_graph(session)
     if identity.id in await privileged_user_ids(session, [identity.id]):
         require_permission(caller, "privilegedaccess.readwrite", identity.organization_id)
     return identity

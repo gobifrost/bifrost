@@ -475,18 +475,12 @@ async def get_user_roles(
     db: DbSession,
 ) -> UserRolesResponse:
     """Get all roles assigned to a user."""
-    from src.models import UserRole as UserRoleORM
+    from shared.role_membership import direct_role_memberships
 
     caller = await load_caller(db, user)
     db_user = await _require_assignment_reader(db, caller, user_id, operation="users.roles.list")
-    user_uuid = db_user.id
-
-    result = await db.execute(
-        select(UserRoleORM.role_id).where(UserRoleORM.user_id == user_uuid)
-    )
-    role_ids = [str(rid) for rid in result.scalars().all()]
-
-    return UserRolesResponse(role_ids=role_ids)
+    role_ids, _ = await direct_role_memberships(db, db_user.id)
+    return UserRolesResponse(role_ids=[str(role_id) for role_id in role_ids])
 
 
 @router.get(
@@ -502,7 +496,8 @@ async def get_user_forms(
 ) -> UserFormsResponse:
     """Get all forms a user can access."""
     from shared import access_checks
-    from src.models import FormRole as FormRoleORM, UserRole as UserRoleORM
+    from shared.role_membership import load_role_memberships
+    from src.models import Form as FormORM, FormRole as FormRoleORM
 
     caller = await load_caller(db, user)
     db_user = await _require_assignment_reader(db, caller, user_id, operation="users.forms.list")
@@ -519,24 +514,18 @@ async def get_user_forms(
             form_ids=[],
         )
 
-    # Get user's roles
-    role_result = await db.execute(
-        select(UserRoleORM.role_id).where(UserRoleORM.user_id == db_user.id)
-    )
-    role_ids = list(role_result.scalars().all())
-
-    if not role_ids:
-        return UserFormsResponse(
-            is_superuser=False,
-            has_access_to_all_forms=False,
-            form_ids=[],
+    roles = await load_role_memberships(db, db_user.id)
+    rows = (
+        await db.execute(
+            select(FormORM.id, FormORM.organization_id, FormRoleORM.role_id)
+            .join(FormRoleORM, FormRoleORM.form_id == FormORM.id)
+            .where(FormRoleORM.role_id.in_(roles.all_role_ids))
         )
-
-    # Get forms for those roles
-    form_result = await db.execute(
-        select(FormRoleORM.form_id).where(FormRoleORM.role_id.in_(role_ids))
-    )
-    form_ids = list(set(str(fid) for fid in form_result.scalars().all()))
+    ).all() if roles.all_role_ids else []
+    form_ids = sorted({
+        str(form_id) for form_id, organization_id, role_id in rows
+        if role_id in roles.at_target(organization_id)
+    })
 
     return UserFormsResponse(
         is_superuser=False,
