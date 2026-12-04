@@ -1,0 +1,12 @@
+{
+  "key": "pr:1566",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores the original error message for pre-chain chat failures. Routine error-reporting repair with no customer action or announcement.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1566"
+    ]
+  }
+}
