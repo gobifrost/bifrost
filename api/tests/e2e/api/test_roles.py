@@ -163,6 +163,31 @@ class TestRoleCRUD:
         assert searched.json()["total"] == 1
         assert searched.json()["users"][0]["email"] == org2_user.email
 
+    def test_role_membership_changes_write_audit_events(
+        self, e2e_client, platform_admin, org1_user, test_role
+    ):
+        role_id = test_role["id"]
+        user_id = str(org1_user.user_id)
+        members = f"/api/roles/{role_id}/users"
+        headers = platform_admin.headers
+
+        assigned = e2e_client.post(members, headers=headers, json={"user_ids": [user_id]})
+        assert assigned.status_code == 204, assigned.text
+        removed = e2e_client.delete(f"{members}/{user_id}", headers=headers)
+        assert removed.status_code == 204, removed.text
+
+        response = e2e_client.get("/api/audit", headers=headers, params={"action": "role.user"})
+        assert response.status_code == 200, response.text
+        events = {
+            entry["action"]: entry["details"]
+            for entry in response.json()["entries"]
+            if entry["resource_id"] == role_id
+        }
+        assert events == {
+            "role.user_assigned": {"user_ids": [user_id]},
+            "role.user_unassigned": {"user_id": user_id},
+        }
+
     def test_assign_role_to_system_account_refused(
         self, e2e_client, platform_admin, test_role
     ):

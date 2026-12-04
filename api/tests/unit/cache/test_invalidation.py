@@ -4,7 +4,7 @@ Unit tests for cache invalidation functions.
 Tests the invalidation functions used by API routes after write operations.
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 
@@ -177,11 +177,7 @@ class TestFormInvalidation:
         mock_r = AsyncMock()
         mock_r.delete = AsyncMock()
 
-        async def empty_iter():
-            return
-            yield  # Makes this an async generator that yields nothing
-
-        mock_r.scan_iter = lambda pattern: empty_iter()
+        mock_r.scan_iter = Mock()
         return mock_r
 
     @pytest.mark.asyncio
@@ -190,7 +186,11 @@ class TestFormInvalidation:
         with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
             await invalidate_form("org-123", "form-abc")
 
-            assert mock_redis.delete.call_count == 2
+        assert mock_redis.delete.await_args_list == [
+            call("bifrost:org:org-123:forms"),
+            call("bifrost:org:org-123:forms:form-abc"),
+        ]
+        mock_redis.scan_iter.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_invalidate_form_all_forms(self, mock_redis):
@@ -199,22 +199,6 @@ class TestFormInvalidation:
             await invalidate_form("org-456", form_id=None)
 
             assert mock_redis.delete.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_invalidate_form_clears_user_forms(self, mock_redis):
-        """invalidate_form also clears user-specific form lists."""
-
-        async def user_forms_iter():
-            yield "bifrost:org:org-123:user_forms:user-1"
-            yield "bifrost:org:org-123:user_forms:user-2"
-
-        mock_redis.scan_iter = lambda pattern: user_forms_iter()
-
-        with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
-            await invalidate_form("org-123", "form-abc")
-
-            # 2 for hash + form, plus 2 for user_forms keys
-            assert mock_redis.delete.call_count == 4
 
     @pytest.mark.asyncio
     async def test_invalidate_form_assignment(self, mock_redis):
@@ -234,11 +218,7 @@ class TestRoleInvalidation:
         mock_r = AsyncMock()
         mock_r.delete = AsyncMock()
 
-        async def empty_iter():
-            return
-            yield
-
-        mock_r.scan_iter = lambda pattern: empty_iter()
+        mock_r.scan_iter = Mock()
         return mock_r
 
     @pytest.mark.asyncio
@@ -260,21 +240,21 @@ class TestRoleInvalidation:
 
     @pytest.mark.asyncio
     async def test_invalidate_role_users(self, mock_redis):
-        """invalidate_role_users deletes role users key and user_forms."""
+        """invalidate_role_users deletes the role users key."""
         with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
             await invalidate_role_users("org-789", "role-xyz")
 
-            # At least the role_users key
-            assert mock_redis.delete.call_count >= 1
+        mock_redis.delete.assert_awaited_once_with("bifrost:org:org-789:roles:role-xyz:users")
+        mock_redis.scan_iter.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_invalidate_role_forms(self, mock_redis):
-        """invalidate_role_forms deletes role forms key and user_forms."""
+        """invalidate_role_forms deletes the role forms key."""
         with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
             await invalidate_role_forms("org-111", "role-222")
 
-            # At least the role_forms key
-            assert mock_redis.delete.call_count >= 1
+        mock_redis.delete.assert_awaited_once_with("bifrost:org:org-111:roles:role-222:forms")
+        mock_redis.scan_iter.assert_not_called()
 
 
 class TestOrgInvalidation:

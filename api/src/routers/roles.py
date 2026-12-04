@@ -416,10 +416,11 @@ async def assign_users_to_role(
     from shared.sdk_roles import (
         RoleServiceError,
         assign_users_to_role as assign_users_to_role_service,
+        invalidate_role_membership_caches,
     )
 
     try:
-        await assign_users_to_role_service(
+        assigned = await assign_users_to_role_service(
             db,
             await load_caller(db, user),
             role_id=role_id,
@@ -427,6 +428,9 @@ async def assign_users_to_role(
         )
     except RoleServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+
+    await db.commit()
+    await invalidate_role_membership_caches(role_id, assigned)
 
 
 @router.delete(
@@ -442,7 +446,11 @@ async def remove_user_from_role(
     db: DbSession,
 ) -> None:
     """Remove a user from a role."""
-    from shared.sdk_roles import RoleServiceError, remove_users_from_role
+    from shared.sdk_roles import (
+        RoleServiceError,
+        invalidate_role_membership_caches,
+        remove_users_from_role,
+    )
 
     operation = "roles.users.remove"
     caller = await load_caller(db, user)
@@ -479,6 +487,8 @@ async def remove_user_from_role(
         resource_id=role_id,
         details={"user_id": str(user_uuid)},
     )
+    await db.commit()
+    await invalidate_role_membership_caches(role_id, removed)
 
 
 # =============================================================================
@@ -734,7 +744,11 @@ async def bulk_unassign_users(
     db: DbSession,
 ) -> None:
     """Remove multiple users from a role in one statement."""
-    from shared.sdk_roles import RoleServiceError, remove_users_from_role
+    from shared.sdk_roles import (
+        RoleServiceError,
+        invalidate_role_membership_caches,
+        remove_users_from_role,
+    )
 
     caller = await load_caller(db, user)
     operation_reach(caller, "roles.users.bulk_remove")
@@ -749,7 +763,7 @@ async def bulk_unassign_users(
         return
 
     try:
-        await remove_users_from_role(
+        removed = await remove_users_from_role(
             db, caller, role_id=role_id, user_ids=uuids, operation="roles.users.bulk_remove"
         )
     except RoleServiceError as e:
@@ -763,6 +777,9 @@ async def bulk_unassign_users(
         resource_id=role_id,
         details={"user_ids": [str(u) for u in uuids]},
     )
+    await db.commit()
+    if removed:
+        await invalidate_role_membership_caches(role_id, removed)
 
 
 @router.delete(

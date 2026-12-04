@@ -724,8 +724,8 @@ async def assign_users_to_role(
     *,
     role_id: UUID,
     user_ids: list[str],
-) -> None:
-    """Assign users to a role (batch; skips unknown and already-assigned).
+) -> list[UUID]:
+    """Assign users to a role and return the newly assigned user IDs.
 
     Each entry is a user UUID or an email address (resolved to a UUID;
     unresolvable entries are skipped with a warning, exactly like the
@@ -811,17 +811,6 @@ async def assign_users_to_role(
     await session.flush()
     logger.info(f"Assigned users to role {log_safe(role_id)}")
 
-    from src.core.cache import invalidate_role_users
-    from shared.role_cache import invalidate_user as invalidate_user_role_cache
-
-    # Invalidate cache (roles are global, no org_id needed)
-    await invalidate_role_users(None, str(role_id))
-
-    # Per-user role cache: drop entries for each newly-assigned user so the
-    # next read sees the new role membership.
-    for affected in affected_user_ids:
-        await invalidate_user_role_cache(affected)
-
     await emit_audit(
         session,
         "role.user_assigned",
@@ -829,6 +818,7 @@ async def assign_users_to_role(
         resource_id=role_id,
         details={"user_ids": user_ids},
     )
+    return affected_user_ids
 
 
 async def remove_users_from_role(
@@ -846,8 +836,6 @@ async def remove_users_from_role(
     protected users); one refusal refuses the whole call. The assignment's
     boundary rows go with it (database cascade).
     """
-    from src.core.cache import invalidate_role_users
-    from shared.role_cache import invalidate_user as invalidate_user_role_cache
     from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
     from src.models import UserRole as UserRoleORM
     from src.services.authorization.enforce import operation_reach
@@ -885,10 +873,17 @@ async def remove_users_from_role(
         )
     )
     await session.flush()
-    await invalidate_role_users(None, str(role_id))
-    for user_id in holders:
-        await invalidate_user_role_cache(user_id)
     return holders
+
+
+async def invalidate_role_membership_caches(role_id: UUID, user_ids: list[UUID]) -> None:
+    """Invalidate the role and affected user caches after membership commits."""
+    from src.core.cache import invalidate_role_users
+    from shared.role_cache import invalidate_user
+
+    await invalidate_role_users(None, str(role_id))
+    for user_id in user_ids:
+        await invalidate_user(user_id)
 
 
 async def list_role_forms(

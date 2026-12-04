@@ -155,16 +155,6 @@ def form_key(org_id: str | None, form_id: str) -> str:
     return f"bifrost:{scope}:forms:{form_id}"
 
 
-def user_forms_key(org_id: str | None, user_id: str) -> str:
-    """
-    Key for the set of form IDs accessible by a specific user.
-
-    Structure: SET of form UUIDs
-    """
-    scope = _get_scope(org_id)
-    return f"bifrost:{scope}:user_forms:{user_id}"
-
-
 # =============================================================================
 # Role Keys
 # =============================================================================

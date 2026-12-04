@@ -27,7 +27,6 @@ from src.core.cache.keys import (
     role_key,
     role_users_key,
     roles_hash_key,
-    user_forms_key,
 )
 
 
@@ -101,16 +100,6 @@ class TestFormsKeys:
         """Individual form key for global scope."""
         key = form_key(None, "form-def")
         assert key == "bifrost:global:forms:form-def"
-
-    def test_user_forms_key(self):
-        """User forms key for tracking user-accessible forms."""
-        key = user_forms_key("org-123", "user-456")
-        assert key == "bifrost:org:org-123:user_forms:user-456"
-
-    def test_user_forms_key_global(self):
-        """User forms key in global scope."""
-        key = user_forms_key(None, "user-789")
-        assert key == "bifrost:global:user_forms:user-789"
 
 
 class TestRolesKeys:
@@ -219,7 +208,6 @@ class TestKeyPatternConsistency:
             org_key("org-5"),
             orgs_list_key(),
             execution_logs_stream_key("exec-2"),
-            user_forms_key("org-6", "user-1"),
             role_users_key("org-7", "role-1"),
             role_forms_key("org-8", "role-2"),
         ]

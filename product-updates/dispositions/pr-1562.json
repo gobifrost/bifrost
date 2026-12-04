@@ -1,0 +1,10 @@
+{
+  "key": "pr:1562",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix that prevents Redis eviction from rolling back role membership changes.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1562"]
+  }
+}

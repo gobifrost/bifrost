@@ -500,8 +500,8 @@ class TestRolesRouterBoundary:
         role_id = uuid4()
         request = AssignUsersToRoleRequest(user_ids=["u1"])
         with patch(
-            "shared.sdk_roles.assign_users_to_role", new=AsyncMock()
-        ) as mock_assign:
+            "shared.sdk_roles.assign_users_to_role", new=AsyncMock(return_value=[])
+        ) as mock_assign, patch("shared.sdk_roles.invalidate_role_membership_caches", new_callable=AsyncMock):
             assert (
                 await assign_users_to_role(role_id, request, _stub_user("m@t.local"), AsyncMock())
                 is None
@@ -509,6 +509,59 @@ class TestRolesRouterBoundary:
         assert mock_assign.call_args[0][1] is router_admin
         kwargs = mock_assign.call_args[1]
         assert kwargs == {"role_id": role_id, "user_ids": ["u1"]}
+
+    @pytest.mark.parametrize("operation", ["assign", "remove", "bulk_remove"])
+    async def test_role_membership_commits_before_cache_failure(
+        self, async_engine, router_admin, operation
+    ):
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        from shared.sdk_roles import assign_users_to_role, create_role, list_role_users
+        from src.models import AssignUsersToRoleRequest, UnassignUsersFromRoleRequest
+        from src.routers import roles
+
+        async with async_engine.connect() as connection, connection.begin() as transaction:
+            async with AsyncSession(
+                connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+            ) as session:
+                role = await create_role(
+                    session, caller=router_admin, name="Cache order", description=None,
+                    actor_email="a@t.local",
+                )
+                user_id = str((await _seed_user(session)).id)
+                if operation != "assign":
+                    await assign_users_to_role(
+                        session, router_admin, role_id=role.id, user_ids=[user_id]
+                    )
+
+                transactions_at_eviction = []
+
+                async def fail_delete(key):
+                    transactions_at_eviction.append(session.in_transaction())
+                    raise ConnectionError(f"Cannot delete {key}")
+
+                redis = AsyncMock(delete=AsyncMock(side_effect=fail_delete))
+                with (
+                    patch("src.core.cache.invalidation.get_shared_redis", return_value=redis),
+                    patch("shared.role_cache.get_shared_redis", return_value=redis),
+                ):
+                    if operation == "assign":
+                        await roles.assign_users_to_role(
+                            role.id, AssignUsersToRoleRequest(user_ids=[user_id]),
+                            _stub_user(), session,
+                        )
+                    elif operation == "remove":
+                        await roles.remove_user_from_role(role.id, user_id, _stub_user(), session)
+                    else:
+                        await roles.bulk_unassign_users(
+                            role.id, UnassignUsersFromRoleRequest(user_ids=[user_id]),
+                            _stub_user(), session,
+                        )
+
+                assert transactions_at_eviction == [False, False]
+                listed = await list_role_users(session, role_id=role.id, reach=EVERYTHING)
+                assert listed.user_ids == ([user_id] if operation == "assign" else [])
+            await transaction.rollback()
 
     async def test_list_users_delegates(self):
         from src.routers.roles import get_role_users
