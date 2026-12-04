@@ -49,8 +49,8 @@ def test_global_npm_installer_verifies_the_primary_registry_tarball_before_insta
 def test_api_images_use_the_same_verified_node_and_npm_toolchain(path):
     dockerfile = _find_api_file(path).read_text()
     assert (
-        "FROM node:26.13.1-bookworm-slim@sha256:"
-        "0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 "
+        "FROM node:26.14.0-bookworm-slim@sha256:"
+        "c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c "
         "AS node-toolchain"
     ) in dockerfile
     assert "libatomic1" in dockerfile
