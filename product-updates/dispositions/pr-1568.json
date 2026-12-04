@@ -1,0 +1,12 @@
+{
+  "key": "pr:1568",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Documentation copy rename with no customer-facing product change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1568"
+    ]
+  }
+}
