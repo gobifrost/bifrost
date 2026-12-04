@@ -670,7 +670,7 @@ def _family_rows(routes: list[RouteRecord]) -> list[FamilyRecord]:
         ),
         FamilyRecord(
             scope="dependencies",
-            source_evidence="client/src/hooks/useDependencyGraph.ts; client/src/components/dependencies/DependencyGraph.tsx; client/src/components/dependencies/EntityNode.tsx; client/src/components/entity-management/DependencyGraphDialog.tsx; client/src/components/dependencies/dependency-graph.css; client/src/pages/EntityManagement.tsx; client/src/pages/Integrations.tsx; client/src/pages/MCPServers.tsx; client/src/pages/Events.tsx; client/src/pages/Knowledge.tsx; client/src/pages/Tables.tsx; client/src/pages/Files.tsx; client/src/pages/Solutions.tsx; client/src/pages/Config.tsx",
+            source_evidence="client/src/hooks/useDependencyGraph.ts; client/src/components/entity-management/ResourceTreeTable.tsx; client/src/pages/EntityManagement.tsx; client/src/pages/Integrations.tsx; client/src/pages/MCPServers.tsx; client/src/pages/Events.tsx; client/src/pages/Knowledge.tsx; client/src/pages/Tables.tsx; client/src/pages/Files.tsx; client/src/pages/Solutions.tsx; client/src/pages/Config.tsx",
             destination_rule="Pending",
             behavior_to_preserve="Dependency-management lists, detail panes, and cross-entity navigation.",
             themes="Pending",
