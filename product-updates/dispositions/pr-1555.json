@@ -1,0 +1,10 @@
+{
+  "key": "pr:1555",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine dependency maintenance for the existing TOTP enrollment image.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1555"]
+  }
+}

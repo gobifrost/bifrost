@@ -1,12 +1,5 @@
-/**
- * QR Code Component
- *
- * Generates QR codes locally using the qrcode library.
- * No external service dependencies, better privacy.
- */
-
 import { useEffect, useState, useMemo } from "react";
-import QRCodeLib from "qrcode";
+import { renderSVG } from "uqr";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle } from "lucide-react";
 
@@ -38,26 +31,28 @@ function QRCodeInner({
 	useEffect(() => {
 		let cancelled = false;
 
-		QRCodeLib.toDataURL(data, {
-			width: size,
-			margin: 2,
-			color: {
-				dark: "#000000",
-				light: "#FFFFFF",
-			},
-			errorCorrectionLevel: "M",
-		})
-			.then((url) => {
-				if (!cancelled) {
-					setDataUrl(url);
-				}
-			})
-			.catch((err) => {
-				if (!cancelled) {
-					console.error("QR code generation failed:", err);
-					setError("Failed to generate QR code");
-				}
-			});
+		queueMicrotask(() => {
+			if (cancelled) return;
+
+			try {
+				const svg = renderSVG(data, {
+					ecc: "M",
+					border: 2,
+					pixelSize: 1,
+				});
+				// Keep module edges sharp when the browser scales the SVG to the image size.
+				const crispSvg = svg.replace(
+					"<svg ",
+					'<svg shape-rendering="crispEdges" ',
+				);
+				setDataUrl(
+					`data:image/svg+xml,${encodeURIComponent(crispSvg)}`,
+				);
+			} catch (err) {
+				console.error("QR code generation failed:", err);
+				setError("Failed to generate QR code");
+			}
+		});
 
 		return () => {
 			cancelled = true;
