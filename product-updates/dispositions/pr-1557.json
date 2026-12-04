@@ -1,0 +1,10 @@
+{
+  "key": "pr:1557",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Removes retired client code and its install-time dependencies.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1557"]
+  }
+}

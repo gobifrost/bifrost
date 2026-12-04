@@ -1,8 +1,0 @@
-/* Scope overrides to this graph; tokens are complete CSS colors. */
-.bf-dependency-graph .react-flow__minimap {
-	background: var(--background);
-	border: 1px solid var(--border);
-	border-radius: var(--bf-radius-control);
-	box-shadow: none;
-	overflow: hidden;
-}

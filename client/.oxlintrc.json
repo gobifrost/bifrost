@@ -249,21 +249,6 @@
 		},
 		{
 			"files": [
-				"src/components/dependencies/DependencyGraph.tsx"
-			],
-			"rules": {
-				"shadcn/no-unknown-classes": [
-					"warn",
-					{
-						"allow": [
-							"bf-dependency-graph"
-						]
-					}
-				]
-			}
-		},
-		{
-			"files": [
 				"src/lib/app-sdk/**"
 			],
 			"rules": {
