@@ -42,7 +42,6 @@ from .keys import (
     role_key,
     role_users_key,
     roles_hash_key,
-    user_forms_key,
 )
 
 # Redis client
@@ -85,7 +84,6 @@ __all__ = [
     "config_key",
     "forms_hash_key",
     "form_key",
-    "user_forms_key",
     "roles_hash_key",
     "role_key",
     "role_users_key",

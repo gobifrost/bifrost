@@ -159,22 +159,9 @@ async def invalidate_form(org_id: str | None, form_id: str | None = None) -> Non
         if form_id:
             await r.delete(form_key(org_id, form_id))
 
-        # Invalidate user-specific form lists (use pattern delete)
-        # This is needed because form-role assignments affect which forms users can see
-        pattern = f"bifrost:{_get_scope(org_id)}:user_forms:*"
-        async for key in r.scan_iter(pattern):
-            await r.delete(key)
-
         logger.debug(f"Invalidated form cache: org={log_safe(org_id)}, form_id={log_safe(form_id)}")
     except Exception as e:
         logger.warning(f"Failed to invalidate form cache: {e}")
-
-
-def _get_scope(org_id: str | None) -> str:
-    """Get the scope prefix for a key."""
-    if org_id and org_id != "GLOBAL":
-        return f"org:{org_id}"
-    return "global"
 
 
 async def invalidate_form_assignment(org_id: str | None, form_id: str) -> None:
@@ -217,10 +204,6 @@ async def invalidate_role_users(org_id: str | None, role_id: str) -> None:
     try:
         r = await get_shared_redis()
         await r.delete(role_users_key(org_id, role_id))
-        # Also invalidate user_forms since role assignment affects form access
-        pattern = f"bifrost:{_get_scope(org_id)}:user_forms:*"
-        async for key in r.scan_iter(pattern):
-            await r.delete(key)
         logger.debug(f"Invalidated role users cache: org={log_safe(org_id)}, role_id={log_safe(role_id)}")
     except Exception as e:
         logger.warning(f"Failed to invalidate role users cache: {e}")
@@ -231,10 +214,6 @@ async def invalidate_role_forms(org_id: str | None, role_id: str) -> None:
     try:
         r = await get_shared_redis()
         await r.delete(role_forms_key(org_id, role_id))
-        # Also invalidate user_forms since role-form assignment affects form access
-        pattern = f"bifrost:{_get_scope(org_id)}:user_forms:*"
-        async for key in r.scan_iter(pattern):
-            await r.delete(key)
         logger.debug(f"Invalidated role forms cache: org={log_safe(org_id)}, role_id={log_safe(role_id)}")
     except Exception as e:
         logger.warning(f"Failed to invalidate role forms cache: {e}")
