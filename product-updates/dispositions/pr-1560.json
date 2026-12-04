@@ -1,0 +1,10 @@
+{
+  "key": "pr:1560",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores normal behavior when closing a workspace comparison.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1560"]
+  }
+}
