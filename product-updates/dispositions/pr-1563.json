@@ -1,0 +1,14 @@
+{
+  "key": "pr:1563",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine update to the Node runtime used for server-side App compilation, bundling, and SDK packaging. Customers need no upgrade steps.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1563",
+      "https://github.com/nodejs/node/releases/tag/v26.14.0",
+      "https://hub.docker.com/_/node"
+    ]
+  }
+}
