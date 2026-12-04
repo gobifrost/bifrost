@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { $ } from "./app-code-runtime";
+import { twMerge as hostedTwMerge } from "./bifrost-runtime";
+import { twMerge } from "./utils";
+
+it("shares the configured Tailwind merge function with hosted apps", () => {
+  expect($.twMerge).toBe(twMerge);
+  expect(hostedTwMerge).toBe(twMerge);
+});
 
 describe("app-code-runtime $ scope", () => {
   describe("global built-ins not shadowed by Lucide icons", () => {
