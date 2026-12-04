@@ -1,0 +1,13 @@
+{
+  "key": "pr:1548",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine client dependency maintenance with no customer upgrade steps or product capability to announce.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1548",
+      "https://github.com/gobifrost/bifrost/pull/1548/commits/2b4a2152fc7466206194e1cd77d7f0111fdd3146"
+    ]
+  }
+}
