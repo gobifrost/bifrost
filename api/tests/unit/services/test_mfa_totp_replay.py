@@ -4,8 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import pyotp
 import pytest
+from pyotp import random_base32
+from pyotp.totp import TOTP
 
 from src.core.security import encrypt_secret
 from src.services import mfa_service as mfa_module
@@ -16,7 +17,7 @@ STEP = int(NOW // 30)
 
 
 def test_counter_identifies_the_matching_step_and_rejects_non_codes():
-    totp = pyotp.TOTP(pyotp.random_base32())
+    totp = TOTP(random_base32())
 
     current = totp.at(STEP * 30)
     previous = totp.at((STEP - 1) * 30)
@@ -34,8 +35,8 @@ def test_counter_identifies_the_matching_step_and_rejects_non_codes():
 
 @pytest.mark.asyncio
 async def test_replaying_an_accepted_code_is_rejected(monkeypatch):
-    secret = pyotp.random_base32()
-    totp = pyotp.TOTP(secret)
+    secret = random_base32()
+    totp = TOTP(secret)
     monkeypatch.setattr(mfa_module.time, "time", lambda: NOW)
     method = SimpleNamespace(
         encrypted_secret=encrypt_secret(secret),
@@ -60,7 +61,7 @@ async def test_replaying_an_accepted_code_is_rejected(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_invalid_code_does_not_advance_the_counter(monkeypatch):
-    secret = pyotp.random_base32()
+    secret = random_base32()
     monkeypatch.setattr(mfa_module.time, "time", lambda: NOW)
     method = SimpleNamespace(
         encrypted_secret=encrypt_secret(secret),

@@ -10,7 +10,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-import pyotp
+from pyotp import random_base32
+from pyotp.totp import TOTP
 from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +23,7 @@ from src.models.enums import MFAMethodStatus, MFAMethodType
 
 
 def _totp_counter_for_code(
-    totp: pyotp.TOTP,
+    totp: TOTP,
     code: str,
     valid_window: int,
     now: float | None = None,
@@ -83,7 +84,7 @@ class MFAService:
                     # Return existing pending setup instead of regenerating
                     if existing.encrypted_secret:
                         secret = decrypt_secret(existing.encrypted_secret)
-                        totp = pyotp.TOTP(secret)
+                        totp = TOTP(secret)
                         provisioning_uri = totp.provisioning_uri(
                             name=user.email,
                             issuer_name=self.settings.mfa_totp_issuer
@@ -101,7 +102,7 @@ class MFAService:
         await self._delete_pending_totp(user.id)
 
         # Generate new secret
-        secret = pyotp.random_base32()
+        secret = random_base32()
 
         # Create pending MFA method
         mfa_method = UserMFAMethod(
@@ -114,7 +115,7 @@ class MFAService:
         await self.db.flush()
 
         # Generate provisioning URI
-        totp = pyotp.TOTP(secret)
+        totp = TOTP(secret)
         provisioning_uri = totp.provisioning_uri(
             name=user.email,
             issuer_name=self.settings.mfa_totp_issuer
@@ -152,7 +153,7 @@ class MFAService:
         if not mfa_method.encrypted_secret:
             raise ValueError("MFA method has no encrypted secret")
         secret = decrypt_secret(mfa_method.encrypted_secret)
-        totp = pyotp.TOTP(secret)
+        totp = TOTP(secret)
 
         # Use wider window for enrollment to accommodate clock skew
         enrollment_window = self.settings.mfa_totp_enrollment_window
@@ -198,7 +199,7 @@ class MFAService:
         if not mfa_method.encrypted_secret:
             raise ValueError("MFA method has no encrypted secret")
         secret = decrypt_secret(mfa_method.encrypted_secret)
-        totp = pyotp.TOTP(secret)
+        totp = TOTP(secret)
 
         # Use standard window for login verification
         login_window = self.settings.mfa_totp_login_window

@@ -7,7 +7,7 @@ Provides utilities for generating TOTP codes during E2E testing.
 import time
 
 import httpx
-import pyotp
+from pyotp.totp import TOTP
 
 LOGIN_FORM_HEADERS = {"Content-Type": "application/x-www-form-urlencoded"}
 
@@ -31,10 +31,10 @@ def generate_totp_code(secret: str) -> str:
     Returns:
         6-digit TOTP code as string
     """
-    return pyotp.TOTP(secret).now()
+    return TOTP(secret).now()
 
 
-def create_totp(secret: str) -> pyotp.TOTP:
+def create_totp(secret: str) -> TOTP:
     """
     Create a TOTP instance for repeated code generation.
 
@@ -42,9 +42,9 @@ def create_totp(secret: str) -> pyotp.TOTP:
         secret: Base32-encoded TOTP secret from MFA setup
 
     Returns:
-        pyotp.TOTP instance
+        TOTP instance
     """
-    return pyotp.TOTP(secret)
+    return TOTP(secret)
 
 
 def verify_totp_code(secret: str, code: str) -> bool:
@@ -58,7 +58,7 @@ def verify_totp_code(secret: str, code: str) -> bool:
     Returns:
         True if valid, False otherwise
     """
-    return pyotp.TOTP(secret).verify(code)
+    return TOTP(secret).verify(code)
 
 
 def record_accepted_totp_code(secret: str, code: str) -> None:
@@ -74,7 +74,7 @@ def complete_mfa_login(
     """Submit once, waiting beforehand only for a known consumed code."""
     code = generate_totp_code(secret)
     if code == last_accepted_totp_code(secret):
-        interval = pyotp.TOTP(secret).interval
+        interval = TOTP(secret).interval
         time.sleep(interval - (time.time() % interval) + 0.5)
         code = generate_totp_code(secret)
     response = client.post(

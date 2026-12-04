@@ -8,8 +8,9 @@ import asyncio
 from datetime import datetime, timezone
 from uuid import uuid4
 
-import pyotp
 import pytest
+from pyotp import random_base32
+from pyotp.totp import TOTP
 from sqlalchemy import delete, select
 
 from src.core.security import encrypt_secret
@@ -23,7 +24,7 @@ async def _seed_method(
     *,
     status: MFAMethodStatus,
 ) -> tuple[User, str, UserMFAMethod]:
-    secret = pyotp.random_base32()
+    secret = random_base32()
     user = User(
         id=uuid4(),
         email=f"totp-replay-{uuid4().hex[:8]}@example.com",
@@ -62,7 +63,7 @@ async def test_accepted_code_is_rejected_from_a_new_transaction(
     user, secret, _method = await _seed_method(
         db_session, status=MFAMethodStatus.ACTIVE
     )
-    code = pyotp.TOTP(secret).now()
+    code = TOTP(secret).now()
 
     try:
         async with async_session_factory() as session:
@@ -83,7 +84,7 @@ async def test_concurrent_same_code_authenticates_exactly_once(
     user, secret, _method = await _seed_method(
         db_session, status=MFAMethodStatus.ACTIVE
     )
-    code = pyotp.TOTP(secret).now()
+    code = TOTP(secret).now()
 
     async def attempt() -> bool:
         async with async_session_factory() as session:
@@ -106,7 +107,7 @@ async def test_enrollment_consumes_the_code_step(db_session, async_session_facto
     user, secret, method = await _seed_method(
         db_session, status=MFAMethodStatus.PENDING
     )
-    code = pyotp.TOTP(secret).now()
+    code = TOTP(secret).now()
 
     try:
         async with async_session_factory() as session:

@@ -1,5 +1,6 @@
 """The E2E helper schedules fresh proofs without retrying rejected requests."""
 
+from base64 import b32encode
 from unittest.mock import Mock
 
 import httpx
@@ -8,7 +9,7 @@ from tests.helpers import totp
 
 
 def test_known_consumed_code_waits_before_single_submission(monkeypatch):
-    secret = "known-consumed-secret"
+    secret = b32encode(b"known-consumed-test!").decode("ascii")
     totp.record_accepted_totp_code(secret, "123456")
     codes = iter(["123456", "654321"])
     monkeypatch.setattr(totp, "generate_totp_code", lambda _: next(codes))
