@@ -261,6 +261,21 @@ test.describe("Roles detail", () => {
 			page.locator('[data-sonner-toast][data-front="true"]'),
 		).toContainText(/removed/i, { timeout: 10000 });
 		await expect(members.getByText("No members yet.")).toBeVisible();
+
+		await page.getByRole("tab", { name: "Permissions" }).click();
+		const workflowWrite = page
+			.getByRole("group", { name: "Workflows", exact: true })
+			.getByRole("radio", { name: "Read and Write Workflows" });
+		await workflowWrite.click();
+		const savePermissions = page.getByRole("button", {
+			name: "Save Permissions",
+		});
+		await savePermissions.click();
+		await expect(
+			page.getByText("Permissions saved", { exact: true }),
+		).toBeVisible();
+		await page.reload();
+		await expect(workflowWrite).toBeChecked();
 	});
 
 	test("forms tab assigns, reloads, unassigns, and persists role membership", async ({

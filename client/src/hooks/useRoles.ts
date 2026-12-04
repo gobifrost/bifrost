@@ -87,8 +87,7 @@ export function useRole(roleId: string | undefined) {
 	);
 }
 
-/** Every permission a role holds, and the identity permissions an editor
- * may choose from. */
+/** The role's held permissions and the editor's grant vocabulary. */
 export function useRolePermissions(roleId: string | undefined) {
 	return $api.useQuery(
 		"get",
@@ -154,7 +153,7 @@ export function useExcludeRole() {
 	);
 }
 
-/** Replace a role's identity permissions; its other permissions are kept. */
+/** Save a role's editable grants. */
 export function useUpdateRolePermissions() {
 	const queryClient = useQueryClient();
 	return $api.useMutation("put", "/api/roles/{role_id}/permissions", {

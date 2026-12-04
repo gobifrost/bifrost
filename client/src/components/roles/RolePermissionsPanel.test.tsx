@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils";
+import { USER_ROLE_ID } from "@/lib/builtin-roles";
 import type { components } from "@/lib/v1";
 import type { PermissionCatalogEntry } from "@/services/access";
 
@@ -24,6 +25,8 @@ const PRIVILEGED = new Set([
 	"roleassignments.readwrite",
 	"organizations.readwrite",
 	"configs.readwrite",
+	"repository.read",
+	"secrets.read",
 ]);
 
 function entry(
@@ -33,6 +36,7 @@ function entry(
 	{
 		enforced = false,
 		description = `What ${title} covers.`,
+		scope = "per_organization",
 		names = {
 			[`${domain}.read`]: `Read ${title}`,
 			[`${domain}.readwrite`]: `Read and Write ${title}`,
@@ -40,6 +44,7 @@ function entry(
 	}: {
 		enforced?: boolean;
 		description?: string;
+		scope?: PermissionCatalogEntry["scope"];
 		names?: Record<string, string>;
 	} = {},
 ): PermissionCatalogEntry {
@@ -49,10 +54,12 @@ function entry(
 		area,
 		description,
 		who_should_hold: "Anyone who needs it.",
-		actions: ["read", "readwrite"],
+		actions: Object.keys(names).map((permission) =>
+			permission.slice(domain.length + 1),
+		),
 		names,
 		privileged: [...PRIVILEGED].filter((p) => p.startsWith(`${domain}.`)),
-		scope: "per_organization",
+		scope,
 		enforced,
 	};
 }
@@ -69,11 +76,17 @@ const CATALOG: PermissionCatalogEntry[] = [
 	}),
 	entry("agents", "Agents", "Automation", {
 		names: {
+			"agents.readbasic": "Read Basic Agents",
 			"agents.read": "Read Agents",
 			"agents.execute": "Run Agents",
 			"agents.readwrite": "Read and Write Agents",
 			"agents.read.all": "Read All Agents",
 		},
+	}),
+	entry("workflows", "Workflows", "Automation", { enforced: true }),
+	entry("repository", "Workspace Files", "Data & Content", {
+		scope: "platform_wide",
+		enforced: true,
 	}),
 	entry("tables", "Tables", "Data & Content"),
 	entry("userlifecycle", "User Lifecycle", "Identity & Access", {
@@ -96,7 +109,14 @@ const CATALOG: PermissionCatalogEntry[] = [
 	entry("configs", "Configuration", "Integrations & Secrets", {
 		description: "Configuration values and secret references.",
 	}),
+	entry("secrets", "Secret Values", "Integrations & Secrets", {
+		names: { "secrets.read": "Read Secret Values" },
+	}),
 ];
+
+const GRANTABLE = CATALOG.flatMap(({ domain, actions }) =>
+	actions.map((action) => `${domain}.${action}`),
+).filter((permission) => permission !== "secrets.read");
 
 function item(permission: string, editable: boolean) {
 	return { permission, editable, privileged: PRIVILEGED.has(permission) };
@@ -110,24 +130,26 @@ function permissionsOf(
 		role_id: "role-1",
 		is_builtin: isBuiltin,
 		permissions: held.map((p) =>
-			item(p, !isBuiltin && IDENTITY.includes(p)),
+			item(p, !isBuiltin && GRANTABLE.includes(p)),
 		),
 		identity_permissions: IDENTITY.map((p) => item(p, !isBuiltin)),
 		runtime_permissions: RUNTIME.map((p) => item(p, !isBuiltin)),
+		grantable_permissions: GRANTABLE.map((p) => item(p, !isBuiltin)),
 		inherited_permissions: [],
 	};
 }
 
 const state = vi.hoisted(() => ({
 	data: undefined as Permissions | undefined,
+	userData: undefined as Permissions | undefined,
 	canManage: true,
 	catalog: [] as PermissionCatalogEntry[],
 	mutateAsync: vi.fn(),
 }));
 
 vi.mock("@/hooks/useRoles", () => ({
-	useRolePermissions: () => ({
-		data: state.data,
+	useRolePermissions: (roleId: string) => ({
+		data: roleId === USER_ROLE_ID ? state.userData : state.data,
 		isError: false,
 		isFetching: false,
 		refetch: vi.fn(),
@@ -170,13 +192,14 @@ function areaHeadings() {
 beforeEach(() => {
 	state.catalog = CATALOG;
 	state.data = permissionsOf(["users.read", "agents.readwrite"]);
+	state.userData = permissionsOf(RUNTIME, { isBuiltin: true });
 	state.canManage = true;
 	state.mutateAsync.mockReset();
 	state.mutateAsync.mockResolvedValue(state.data);
 });
 
 describe("RolePermissionsPanel", () => {
-	it("groups every catalog domain by area, editable areas first", () => {
+	it("groups every catalog domain by area, with Identity & Access first", () => {
 		renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
@@ -201,72 +224,104 @@ describe("RolePermissionsPanel", () => {
 		).toBeVisible();
 	});
 
-	it("offers a choice per identity domain and saves only identity permissions", async () => {
+	it("saves the full grant draft after editing a non-identity domain", async () => {
 		const { user } = renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
 
-		expect(
-			within(domain("Users")).getByRole("radio", { name: "Read Users" }),
-		).toBeChecked();
-		expect(
-			within(domain("Organizations")).getByRole("radio", {
-				name: "No Access",
-			}),
-		).toBeChecked();
+		const workflows = within(domain("Workflows"));
 		const save = screen.getByRole("button", { name: "Save Permissions" });
+		expect(workflows.getByRole("radio", { name: "None" })).toBeChecked();
 		expect(save).toBeDisabled();
 
 		await user.click(
-			within(domain("Users")).getByRole("radio", {
-				name: "Read and Write Users",
-			}),
-		);
-		await user.click(
-			within(domain("Organizations")).getByRole("radio", {
-				name: "Read Organizations",
-			}),
+			workflows.getByRole("radio", { name: "Read and Write Workflows" }),
 		);
 		await user.click(save);
 
-		await waitFor(() => expect(state.mutateAsync).toHaveBeenCalled());
-		expect(state.mutateAsync.mock.calls[0][0]).toEqual({
+		expect(state.mutateAsync).toHaveBeenCalledWith({
 			params: { path: { role_id: "role-1" } },
 			body: {
-				permissions: [
-					"organizations.read",
+				grants: [
+					"agents.readwrite",
 					"users.read",
-					"users.readwrite",
+					"workflows.read",
+					"workflows.readwrite",
 				],
 			},
 		});
 	});
 
-	it("edits everyday runtime permissions separately from identity permissions", async () => {
-		state.data = permissionsOf(["users.read", "agents.execute"]);
+	it("grants the available lower levels when selecting Read and Write", async () => {
+		state.data = permissionsOf([]);
 		const { user } = renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
 
-		expect(
-			screen.getByRole("checkbox", { name: "Run Agents" }),
-		).toBeChecked();
-		expect(
-			screen.getByRole("checkbox", { name: "Use Chat" }),
-		).not.toBeChecked();
-		await user.click(screen.getByRole("checkbox", { name: "Use Chat" }));
+		await user.click(
+			within(domain("Agents")).getByRole("radio", {
+				name: "Read and Write Agents",
+			}),
+		);
 		await user.click(
 			screen.getByRole("button", { name: "Save Permissions" }),
 		);
 
-		await waitFor(() => expect(state.mutateAsync).toHaveBeenCalled());
-		expect(state.mutateAsync).toHaveBeenCalledWith({
-			params: { path: { role_id: "role-1" } },
-			body: {
-				permissions: ["users.read"],
-				runtime_permissions: ["agents.execute", "chat.execute"],
-			},
-		});
+		expect(state.mutateAsync.mock.calls[0][0].body.grants).toEqual([
+			"agents.read",
+			"agents.readbasic",
+			"agents.readwrite",
+		]);
+	});
+
+	it("toggles verbs and All permissions independently", async () => {
+		state.data = permissionsOf(["agents.execute", "agents.readbasic"]);
+		const { user } = renderWithProviders(
+			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
+		);
+
+		const agents = within(domain("Agents"));
+		const run = agents.getByRole("checkbox", { name: "Run Agents" });
+		expect(run).toBeChecked();
+		await user.click(run);
+		await user.click(
+			agents.getByRole("checkbox", { name: "Read All Agents" }),
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Save Permissions" }),
+		);
+
+		expect(state.mutateAsync.mock.calls[0][0].body.grants).toEqual([
+			"agents.read.all",
+			"agents.readbasic",
+		]);
+	});
+
+	it("uses User defaults while keeping other choices in the draft", async () => {
+		state.data = permissionsOf(["users.read"]);
+		const { user } = renderWithProviders(
+			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
+		);
+
+		await user.click(
+			within(domain("Workflows")).getByRole("radio", {
+				name: "Read Workflows",
+			}),
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Use User Defaults" }),
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Save Permissions" }),
+		);
+
+		expect(state.mutateAsync.mock.calls[0][0].body.grants).toEqual([
+			"agents.execute",
+			"ai.execute",
+			"chat.execute",
+			"users.read",
+			"workflows.read",
+		]);
 	});
 
 	it("offers only the actions a domain has", () => {
@@ -281,32 +336,56 @@ describe("RolePermissionsPanel", () => {
 		).toEqual(["none", "readwrite"]);
 	});
 
-	it("is editable exactly where the server says", () => {
+	it("offers editable permissions alongside a read-only held grant in the same domain", async () => {
 		state.data = {
-			...permissionsOf(["users.read"]),
-			identity_permissions: IDENTITY.map((p) =>
-				item(p, !p.startsWith("roles.")),
+			...permissionsOf(["roles.readwrite"]),
+			grantable_permissions: GRANTABLE.map((p) =>
+				item(p, p !== "roles.readwrite"),
 			),
 		};
+		const { user } = renderWithProviders(
+			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
+		);
+
+		const roles = within(domain("Roles"));
+		expect(roles.getByText("Read and Write Roles")).toBeVisible();
+		expect(
+			roles.queryByRole("radio", { name: "Read and Write Roles" }),
+		).toBeNull();
+		await user.click(roles.getByRole("radio", { name: "Read Roles" }));
+		await user.click(
+			screen.getByRole("button", { name: "Save Permissions" }),
+		);
+
+		expect(state.mutateAsync.mock.calls[0][0].body.grants).toEqual([
+			"roles.read",
+			"roles.readwrite",
+		]);
+	});
+
+	it("shows held decryption access as read-only", () => {
+		state.data = permissionsOf(["secrets.read"]);
 		renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
 
-		expect(within(domain("Roles")).queryByRole("radio")).toBeNull();
-		expect(within(domain("Roles")).getByText("No Access")).toBeVisible();
-		expect(within(domain("Users")).getAllByRole("radio")).toHaveLength(3);
-		expect(within(domain("Agents")).queryByRole("radio")).toBeNull();
+		const secrets = within(domain("Secret Values"));
+		expect(secrets.getByText("Read Secret Values")).toBeVisible();
+		expect(secrets.queryByRole("radio")).toBeNull();
+		expect(secrets.queryByRole("checkbox")).toBeNull();
 	});
 
-	it("names what the role holds in a read-only domain", () => {
+	it("labels Platform scope where the catalog specifies it", () => {
 		renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
 
 		expect(
-			within(domain("Agents")).getByText("Read and Write Agents"),
+			within(domain("Workspace Files")).getByText("Platform"),
 		).toBeVisible();
-		expect(within(domain("Tables")).getByText("No Access")).toBeVisible();
+		expect(
+			within(domain("Workflows")).getByText("Organization"),
+		).toBeVisible();
 	});
 
 	it("shows inherited permissions as read-only, using the catalog labels", () => {
@@ -375,22 +454,8 @@ describe("RolePermissionsPanel", () => {
 		expect(roles.textContent).not.toContain("`");
 	});
 
-	it("offers a choice only where every permission behind it is editable", () => {
-		state.data = {
-			...permissionsOf(["users.read"]),
-			identity_permissions: IDENTITY.map((p) =>
-				item(p, p !== "roles.readwrite"),
-			),
-		};
-		renderWithProviders(
-			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
-		);
-
-		expect(within(domain("Roles")).queryByRole("radio")).toBeNull();
-		expect(within(domain("Roles")).getByText("No Access")).toBeVisible();
-	});
-
-	it("lists every permission held in a read-only domain, since none implies another", () => {
+	it("lists every permission held in a read-only domain", () => {
+		state.canManage = false;
 		state.data = permissionsOf([
 			"agents.read",
 			"agents.readwrite",
@@ -484,7 +549,8 @@ describe("RolePermissionsPanel", () => {
 		);
 
 		await waitFor(() => expect(state.mutateAsync).toHaveBeenCalled());
-		expect(state.mutateAsync.mock.calls[0][0].body.permissions).toEqual([
+		expect(state.mutateAsync.mock.calls[0][0].body.grants).toEqual([
+			"agents.readwrite",
 			"organizations.read",
 			"users.read",
 		]);
@@ -501,7 +567,9 @@ describe("RolePermissionsPanel", () => {
 
 		expect(screen.queryByRole("radio")).not.toBeInTheDocument();
 		expect(
-			within(domain("Users")).getByText("Read and Write Users"),
+			within(domain("Users")).getByText(
+				"Read Users, Read and Write Users",
+			),
 		).toBeVisible();
 		expect(
 			within(domain("Configuration")).getByText("Read Configuration"),
@@ -540,10 +608,11 @@ describe("RolePermissionsPanel", () => {
 		expect(within(domain("Users")).getByText("Read Users")).toBeVisible();
 	});
 
-	it("shows the server's refusal inline", async () => {
-		state.mutateAsync.mockRejectedValue({
-			detail: "Built-in roles can't be changed",
-		});
+	it.each([
+		"Global privileged access is required to edit a privileged role",
+		"A configured default base role cannot grant privileged access",
+	])("shows the server refusal inline: %s", async (detail) => {
+		state.mutateAsync.mockRejectedValue({ detail });
 		const { user } = renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
@@ -554,8 +623,6 @@ describe("RolePermissionsPanel", () => {
 			screen.getByRole("button", { name: "Save Permissions" }),
 		);
 
-		expect(
-			await screen.findByText("Built-in roles can't be changed"),
-		).toBeInTheDocument();
+		expect(await screen.findByRole("alert")).toHaveTextContent(detail);
 	});
 });

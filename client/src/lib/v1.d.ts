@@ -2137,12 +2137,12 @@ export interface paths {
         };
         /**
          * Get a role's permissions
-         * @description Every permission the role holds, marked editable (identity permissions on custom roles) and privileged, plus the identity permissions an editor offers.
+         * @description The role's direct and inherited permissions, plus every grant the editor offers. Permissions include editability and privilege indicators.
          */
         get: operations["get_role_permissions_api_roles__role_id__permissions_get"];
         /**
          * Set a role's editable permissions
-         * @description Replace the role's identity permissions (users, userlifecycle, organizations, roleassignments, roles) and optionally its everyday runtime permissions; other permissions are kept. Builtin roles can't be changed.
+         * @description Replace all editable grants, or replace the legacy identity and optional runtime subset. Grants outside the requested subset are retained.
          */
         put: operations["set_role_permissions_api_roles__role_id__permissions_put"];
         post?: never;
@@ -28271,19 +28271,29 @@ export interface components {
              * @description Everyday runtime permissions a custom role may grant, held or not.
              */
             runtime_permissions: components["schemas"]["RolePermissionItem"][];
+            /**
+             * Grantable Permissions
+             * @description The full vocabulary a custom role can grant through this editor, held or not.
+             */
+            grantable_permissions: components["schemas"]["RolePermissionItem"][];
         };
         /**
          * RolePermissionsUpdate
-         * @description Replace identity permissions and optionally everyday runtime permissions.
+         * @description Replace all editable grants or the legacy identity and runtime subset.
          */
         RolePermissionsUpdate: {
             /** Permissions */
-            permissions: string[];
+            permissions?: string[] | null;
             /**
              * Runtime Permissions
              * @description Replace everyday runtime permissions when supplied; omitted leaves them unchanged.
              */
             runtime_permissions?: string[] | null;
+            /**
+             * Grants
+             * @description Replace all editable grants and keep any grants outside the editor's vocabulary.
+             */
+            grants?: string[] | null;
         };
         /**
          * RolePlacementSummary

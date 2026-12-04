@@ -20,30 +20,12 @@ import {
 	type PermissionCatalogEntry,
 } from "@/services/access";
 import { useAuthorization } from "@/services/authorization";
-import type { components } from "@/lib/v1";
-
-type PermissionItem = components["schemas"]["RolePermissionItem"];
-
-type Level = "none" | "read" | "readwrite";
-
-function levelOf(domain: string, held: Set<string>): Level {
-	if (held.has(`${domain}.readwrite`)) return "readwrite";
-	if (held.has(`${domain}.read`)) return "read";
-	return "none";
-}
-
-function permissionsFor(domain: string, level: Level, vocabulary: Set<string>) {
-	const read = `${domain}.read`;
-	const readwrite = `${domain}.readwrite`;
-	if (level === "none") return [];
-	if (level === "read") return [read];
-	// Changing includes viewing wherever the domain has a view permission.
-	return vocabulary.has(read) ? [read, readwrite] : [readwrite];
-}
+const LEVELS = ["readbasic", "read", "readwrite"] as const;
+type Level = (typeof LEVELS)[number];
 
 const NO_ACCESS = "No Access";
 
-function runtimePermissionLabel(
+function catalogPermissionLabel(
 	permission: string,
 	catalog: PermissionCatalogEntry[],
 ) {
@@ -53,13 +35,6 @@ function runtimePermissionLabel(
 			(entry) => entry.domain === permissionParts(permission).domain,
 		),
 	);
-}
-
-/** "No Access", or the name of the level's permission ("Read and Write Roles"). */
-function levelLabel(entry: PermissionCatalogEntry, level: Level) {
-	return level === "none"
-		? NO_ACCESS
-		: permissionDisplayName(`${entry.domain}.${level}`, entry);
 }
 
 function matchesSearch(entry: PermissionCatalogEntry, term: string) {
@@ -159,6 +134,13 @@ function DomainRow({
 						>
 							{entry.title}
 						</h3>
+						{entry.scope !== "varies" && (
+							<Badge variant="secondary">
+								{entry.scope === "platform_wide"
+									? "Platform"
+									: "Organization"}
+							</Badge>
+						)}
 						{noteLater && <TakesEffectLater />}
 					</div>
 					<Description text={entry.description} />
@@ -189,12 +171,6 @@ function HeldValue({
 	);
 }
 
-/**
- * Every permission domain in the catalog, grouped by area and searchable,
- * with what the role holds in each. Identity domains are a choice wherever
- * the server says they are editable; saving replaces only the identity
- * permissions and the server keeps the rest.
- */
 export function RolePermissionsPanel({
 	roleId,
 	isBuiltin,
@@ -211,7 +187,6 @@ export function RolePermissionsPanel({
 	const catalog = catalogQuery.data;
 	const inheritedPermissions = data?.inherited_permissions ?? [];
 	const [draft, setDraft] = useState<Set<string> | null>(null);
-	const [runtimeDraft, setRuntimeDraft] = useState<Set<string> | null>(null);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 
@@ -260,41 +235,27 @@ export function RolePermissionsPanel({
 	}
 
 	const vocabulary = new Set(
-		data.identity_permissions.map((p) => p.permission),
+		data.grantable_permissions.map((p) => p.permission),
 	);
 	const runtimeVocabulary = new Set(
 		data.runtime_permissions.map((p) => p.permission),
 	);
 	const editableVocabulary = new Set(
-		data.identity_permissions
-			.filter((p) => p.editable)
+		data.grantable_permissions
+			.filter((p) => canEdit && p.editable)
 			.map((p) => p.permission),
 	);
 	const identityDomains = new Set(
-		[...vocabulary].map((permission) => permissionParts(permission).domain),
+		data.identity_permissions.map(
+			(p) => permissionParts(p.permission).domain,
+		),
 	);
-	const privileged = new Set(
-		[...data.permissions, ...data.identity_permissions]
-			.filter((p) => p.privileged)
-			.map((p) => p.permission),
-	);
-	const savedIdentity = new Set(
+	const saved = new Set(
 		data.permissions
 			.map((p) => p.permission)
 			.filter((permission) => vocabulary.has(permission)),
 	);
-	const selected = draft ?? savedIdentity;
-	const savedRuntime = new Set(
-		data.permissions
-			.map((p) => p.permission)
-			.filter((permission) => runtimeVocabulary.has(permission)),
-	);
-	const selectedRuntime = runtimeDraft ?? savedRuntime;
-	const heldByDomain = new Map<string, PermissionItem[]>();
-	for (const held of data.permissions) {
-		const { domain } = permissionParts(held.permission);
-		heldByDomain.set(domain, [...(heldByDomain.get(domain) ?? []), held]);
-	}
+	const selected = draft ?? saved;
 	// Areas where nothing is enforced yet say so once, on the area.
 	const laterAreas = new Set<string>(
 		[...new Set(catalog.map((entry) => entry.area))].filter((area) =>
@@ -307,31 +268,10 @@ export function RolePermissionsPanel({
 		catalog.filter((entry) => matchesSearch(entry, search)),
 		identityDomains,
 	);
-	const identityDirty =
+	const dirty =
 		draft !== null &&
-		(draft.size !== savedIdentity.size ||
-			[...draft].some((permission) => !savedIdentity.has(permission)));
-	const runtimeDirty =
-		runtimeDraft !== null &&
-		(runtimeDraft.size !== savedRuntime.size ||
-			[...runtimeDraft].some(
-				(permission) => !savedRuntime.has(permission),
-			));
-	const dirty = identityDirty || runtimeDirty;
-
-	const setLevel = (domain: string, level: Level) => {
-		const next = new Set(
-			[...selected].filter(
-				(permission) =>
-					permission !== `${domain}.read` &&
-					permission !== `${domain}.readwrite`,
-			),
-		);
-		for (const permission of permissionsFor(domain, level, vocabulary)) {
-			next.add(permission);
-		}
-		setDraft(next);
-	};
+		(draft.size !== saved.size ||
+			[...draft].some((permission) => !saved.has(permission)));
 
 	const handleSave = async () => {
 		if (!dirty || update.isPending) return;
@@ -339,15 +279,9 @@ export function RolePermissionsPanel({
 		try {
 			await update.mutateAsync({
 				params: { path: { role_id: roleId } },
-				body: {
-					permissions: [...selected].sort(),
-					...(runtimeDirty
-						? { runtime_permissions: [...selectedRuntime].sort() }
-						: {}),
-				},
+				body: { grants: [...selected].sort() },
 			});
 			setDraft(null);
-			setRuntimeDraft(null);
 			toast.success("Permissions saved");
 		} catch (error) {
 			setSaveError(
@@ -356,92 +290,157 @@ export function RolePermissionsPanel({
 		}
 	};
 
-	const toggleRuntimePermission = (permission: string, checked: boolean) => {
-		const next = new Set(selectedRuntime);
-		if (checked) next.add(permission);
-		else next.delete(permission);
-		setRuntimeDraft(next);
+	const useUserDefaults = () => {
+		const baseline = userPermissionsQuery.data?.permissions;
+		if (!baseline) return;
+
+		const next = new Set(selected);
+		for (const permission of runtimeVocabulary) {
+			if (editableVocabulary.has(permission)) next.delete(permission);
+		}
+		for (const { permission } of baseline) {
+			if (
+				runtimeVocabulary.has(permission) &&
+				editableVocabulary.has(permission)
+			) {
+				next.add(permission);
+			}
+		}
+		setDraft(next);
 	};
 
-	const useUserRuntimePermissions = () => {
-		const baseline = userPermissionsQuery.data?.permissions
-			.map((item) => item.permission)
-			.filter((permission) => runtimeVocabulary.has(permission));
-		if (baseline) setRuntimeDraft(new Set(baseline));
-	};
-
-	const identityControl = (entry: PermissionCatalogEntry) => {
+	const domainControl = (entry: PermissionCatalogEntry) => {
 		const { domain } = entry;
-		const level = levelOf(domain, selected);
-		const choices: Level[] = [
-			"none",
-			...(["read", "readwrite"] as const).filter((choice) =>
-				vocabulary.has(`${domain}.${choice}`),
-			),
-		];
-		const isPrivileged = (choice: Level) =>
-			permissionsFor(domain, choice, vocabulary).some((p) =>
-				privileged.has(p),
-			);
-		// A domain is a choice only when the server accepts every change to it.
-		const editable =
-			canEdit &&
-			[...vocabulary]
-				.filter(
-					(permission) =>
-						permissionParts(permission).domain === domain,
-				)
-				.every((permission) => editableVocabulary.has(permission));
-		if (!editable)
-			return (
-				<HeldValue
-					label={levelLabel(entry, level)}
-					privileged={isPrivileged(level)}
-				/>
-			);
-		return (
-			<RadioGroup
-				value={level}
-				onValueChange={(value) => setLevel(domain, value as Level)}
-				className="flex flex-wrap gap-x-6 gap-y-1 sm:justify-end"
-				aria-label={entry.title}
-			>
-				{choices.map((choice) => {
-					const id = `${domain}-${choice}`;
-					return (
-						<div
-							key={choice}
-							className="flex min-h-11 items-center gap-2"
-						>
-							<RadioGroupItem id={id} value={choice} />
-							<Label htmlFor={id}>
-								{levelLabel(entry, choice)}
-							</Label>
-							{isPrivileged(choice) && <PrivilegedMark />}
-						</div>
-					);
-				})}
-			</RadioGroup>
+		const editable = data.grantable_permissions.filter(
+			({ permission }) =>
+				permissionParts(permission).domain === domain &&
+				editableVocabulary.has(permission),
 		);
-	};
-
-	// Every held permission is listed: none implies another (Read and Write
-	// does not include Read, Read All does not include Read).
-	const heldControl = (entry: PermissionCatalogEntry) => {
-		const held = heldByDomain.get(entry.domain) ?? [];
-		return (
+		const held = data.permissions.filter(
+			({ permission }) =>
+				permissionParts(permission).domain === domain &&
+				!editableVocabulary.has(permission),
+		);
+		const heldValue = (
 			<HeldValue
 				label={
 					held.length > 0
 						? held
-								.map((p) =>
-									permissionDisplayName(p.permission, entry),
+								.map(({ permission }) =>
+									permissionDisplayName(permission, entry),
 								)
 								.join(", ")
 						: NO_ACCESS
 				}
-				privileged={held.some((p) => p.privileged)}
+				privileged={held.some((item) => item.privileged)}
 			/>
+		);
+		if (editable.length === 0) return heldValue;
+
+		const levels = LEVELS.filter((level) =>
+			editableVocabulary.has(`${domain}.${level}`),
+		);
+		const activeLevel = levels
+			.filter((level) => selected.has(`${domain}.${level}`))
+			.at(-1);
+		const checkboxes = editable.filter(({ permission }) => {
+			const { action, all } = permissionParts(permission);
+			return all || !LEVELS.includes(action as Level);
+		});
+
+		return (
+			<div className="space-y-1">
+				{levels.length > 0 && (
+					<RadioGroup
+						value={activeLevel ?? "none"}
+						onValueChange={(value) => {
+							const next = new Set(selected);
+							const selectedIndex = levels.indexOf(
+								value as Level,
+							);
+							for (const [index, level] of levels.entries()) {
+								const permission = `${domain}.${level}`;
+								if (index <= selectedIndex)
+									next.add(permission);
+								else next.delete(permission);
+							}
+							setDraft(next);
+						}}
+						className="flex flex-wrap gap-x-6 gap-y-1 sm:justify-end"
+						aria-label={entry.title}
+					>
+						<div className="flex min-h-11 items-center gap-2">
+							<RadioGroupItem
+								id={`${domain}-none`}
+								value="none"
+							/>
+							<Label htmlFor={`${domain}-none`}>None</Label>
+						</div>
+						{levels.map((level, index) => {
+							const id = `${domain}-${level}`;
+							const permission = `${domain}.${level}`;
+							const privileged = levels
+								.slice(0, index + 1)
+								.some((included) =>
+									editable.some(
+										(item) =>
+											item.permission ===
+												`${domain}.${included}` &&
+											item.privileged,
+									),
+								);
+							return (
+								<div
+									key={level}
+									className="flex min-h-11 items-center gap-2"
+								>
+									<RadioGroupItem id={id} value={level} />
+									<Label htmlFor={id}>
+										{permissionDisplayName(
+											permission,
+											entry,
+										)}
+									</Label>
+									{privileged && <PrivilegedMark />}
+								</div>
+							);
+						})}
+					</RadioGroup>
+				)}
+				{checkboxes.length > 0 && (
+					<div className="flex flex-wrap gap-x-6 gap-y-1 sm:justify-end">
+						{checkboxes.map(({ permission, privileged }) => {
+							const id = `permission-choice-${permission}`;
+							return (
+								<div
+									key={permission}
+									className="flex min-h-11 items-center gap-2"
+								>
+									<Checkbox
+										id={id}
+										checked={selected.has(permission)}
+										onCheckedChange={(checked) => {
+											const next = new Set(selected);
+											if (checked === true)
+												next.add(permission);
+											else next.delete(permission);
+											setDraft(next);
+										}}
+									/>
+									<Label htmlFor={id}>
+										{permissionDisplayName(
+											permission,
+											entry,
+										)}
+									</Label>
+									{privileged && <PrivilegedMark />}
+								</div>
+							);
+						})}
+					</div>
+				)}
+				{held.length > 0 && heldValue}
+			</div>
 		);
 	};
 
@@ -452,6 +451,10 @@ export function RolePermissionsPanel({
 					You can view this role's permissions but not change them.
 				</p>
 			)}
+			<p className="text-sm text-muted-foreground">
+				Platform permissions take effect only when the role is assigned
+				at the Platform boundary.
+			</p>
 			<p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 				<PrivilegedMark />
 				Anyone holding a privileged permission becomes a protected
@@ -472,10 +475,13 @@ export function RolePermissionsPanel({
 						</h2>
 						<p className="text-sm text-muted-foreground">
 							Granted through roles listed under{" "}
-						<Link to={`/roles/${roleId}/users#member-of`} className="underline">
-							Member Of
-						</Link>
-						.
+							<Link
+								to={`/roles/${roleId}/users#member-of`}
+								className="underline"
+							>
+								Member Of
+							</Link>
+							.
 						</p>
 					</div>
 					<ul className="flex flex-wrap gap-2 rounded-sm border border-border/70 p-3">
@@ -485,7 +491,7 @@ export function RolePermissionsPanel({
 									variant="secondary"
 									className="h-auto whitespace-normal py-1"
 								>
-									{runtimePermissionLabel(
+									{catalogPermissionLabel(
 										permission.permission,
 										catalog,
 									)}
@@ -528,52 +534,11 @@ export function RolePermissionsPanel({
 									userPermissionsQuery.isLoading ||
 									!userPermissionsQuery.data
 								}
-								onClick={useUserRuntimePermissions}
+								onClick={useUserDefaults}
 							>
-								Use User Permissions
+								Use User Defaults
 							</Button>
 						)}
-					</div>
-					<div className="divide-y rounded-[var(--bf-radius-surface)] border border-border/70">
-						{data.runtime_permissions.map((item) => {
-							const checked = selectedRuntime.has(
-								item.permission,
-							);
-							const editable = canEdit && item.editable;
-							return (
-								<label
-									key={item.permission}
-									className="flex min-h-11 cursor-pointer items-center gap-3 p-4 has-[:disabled]:cursor-default"
-								>
-									<Checkbox
-										checked={checked}
-										disabled={!editable}
-										onCheckedChange={(next) =>
-											toggleRuntimePermission(
-												item.permission,
-												next === true,
-											)
-										}
-										aria-label={runtimePermissionLabel(
-											item.permission,
-											catalog,
-										)}
-									/>
-									<span
-										className={
-											checked
-												? "font-medium"
-												: "text-muted-foreground"
-										}
-									>
-										{runtimePermissionLabel(
-											item.permission,
-											catalog,
-										)}
-									</span>
-								</label>
-							);
-						})}
 					</div>
 				</section>
 			)}
@@ -624,9 +589,7 @@ export function RolePermissionsPanel({
 												!laterAreas.has(area)
 											}
 										>
-											{identityDomains.has(entry.domain)
-												? identityControl(entry)
-												: heldControl(entry)}
+											{domainControl(entry)}
 										</DomainRow>
 									))}
 								</ul>
@@ -651,7 +614,6 @@ export function RolePermissionsPanel({
 							disabled={!dirty || update.isPending}
 							onClick={() => {
 								setDraft(null);
-								setRuntimeDraft(null);
 								setSaveError(null);
 							}}
 						>

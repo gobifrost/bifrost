@@ -155,3 +155,21 @@ This is user-visible. Add `product-updates/dispositions/pr-<number>.json` with a
 Append progress and the final report to this file under `## Progress`: the commands run with their results, the files changed, deviations, and open questions. Open the PR with the repo template and link #1567. Don't merge.
 
 ## Progress
+
+### Implementation
+
+- Verified the supplied worktree and baseline `317f575e1`, linked issue #1567 to the T3 thread, and committed the approved plan first in `bc93b884c`.
+- Added the full-catalog save to the existing role permission service. Both request shapes use its original privilege gate, protected-holder checks, and audit event. Legacy saves replace only their vocabulary. The role assignment and evaluator code required zero changes.
+- Jack confirmed that higher radio levels should select the available lower levels. The panel uses one grant draft, with the User defaults shortcut updating only the baseline subset. Verb and All permissions have independent checkboxes.
+- Switched the workflow-access E2E fixture to the public permissions endpoint. The test user lives in Org B so the denial there proves a missing permission on a reachable workflow. The same user can update an Org A workflow through the custom grant.
+- Type generation used this worktree's debug stack. The status output exposed its temporary login credential, and I stopped the public NetBird sidecar after type generation.
+
+### Local verification
+
+| Command | Result |
+|---|---|
+| `./test.sh quality api` | Passed. Pyright reported zero issues and Ruff passed. |
+| `./test.sh tests/unit/test_role_permissions_service.py tests/unit/test_identity_authorization.py tests/unit/authorization/test_evaluator.py tests/unit/test_dto_flags.py tests/unit/test_contract_version.py tests/e2e/api/test_workflow_access_panel.py -v --durations=0` | 219 passed, including 15 workflow-access E2E tests. The new cross-org case took 0.06 seconds in its call and queued zero jobs. Both tripwires passed with the existing contract fingerprint and `MIN_CLI_VERSION`. The first invocation was refused before collection because API quality owned the test-stack lock. This run started after quality released it. |
+| `(cd client && OPENAPI_URL=<worktree-debug-url>/openapi.json npm run generate:types)` | Passed. The generated diff is limited to the role permission contract and route descriptions. The generator warned about existing application route templates that differ only by parameter name. |
+| `(cd client && npm run tsc && npm run lint)` | Passed using Node 26, with lint within the existing warning budget. |
+| `./test.sh client unit src/components/roles/RolePermissionsPanel.test.tsx` | 22 passed. |
