@@ -1,8 +1,8 @@
 name: Normalize Product Updates merge group
-description: Resolve the exact queued PRs using the validator from the queue base.
+description: Resolve the exact queued PRs from the checked-out main tip.
 inputs:
   validator:
-    description: Absolute path to the trusted base checkout.
+    description: Absolute path to the trusted main checkout.
     required: true
   output:
     description: Absolute path for the normalized event.
@@ -17,10 +17,14 @@ runs:
       with:
         script: |
           const fs = require("fs");
+          const { execFileSync } = require("node:child_process");
           const { normalizeMergeGroup } = require(`${process.env.PRODUCT_UPDATES_VALIDATOR}/scripts/product_updates_scope.cjs`);
           try {
+            const mergeGroup = context.payload.merge_group;
+            const landedBase = execFileSync("git", ["-C", process.env.PRODUCT_UPDATES_VALIDATOR, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+            // GitHub's event base can be another queued PR's squash commit.
             const normalized = await normalizeMergeGroup({
-              mergeGroup: context.payload.merge_group,
+              mergeGroup: { ...mergeGroup, base_sha: landedBase },
               listQueueEntries: async (base) => {
                 const query = `query($owner: String!, $repo: String!, $base: String!, $cursor: String) {
                   repository(owner: $owner, name: $repo) {
@@ -59,7 +63,7 @@ runs:
             });
             fs.writeFileSync(process.env.PRODUCT_UPDATES_EVENT, JSON.stringify({
               ...context.payload,
-              merge_group: normalized,
+              merge_group: { ...normalized, base_sha: mergeGroup.base_sha, landed_base_sha: landedBase },
             }));
           } catch (error) {
             core.setFailed(error.message);

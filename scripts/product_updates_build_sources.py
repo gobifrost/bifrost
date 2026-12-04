@@ -38,7 +38,7 @@ def resolve_build_inventory(
     metadata: dict, candidate_inventory: dict, target: str, schema: Path
 ) -> dict:
     group = metadata["merge_group"]
-    base = group["base_sha"]
+    base = group["landed_base_sha"]
     if (
         group["head_sha"] != target
         or group["base_ref"] != "refs/heads/main"
@@ -131,7 +131,7 @@ def resolve_build_inventory(
 
 def collect(event: dict, repository: str, target: str) -> dict:
     group = event["merge_group"]
-    base = group["base_sha"]
+    base = group["landed_base_sha"]
     if (
         group["head_sha"] != target
         or group["base_ref"] != "refs/heads/main"
