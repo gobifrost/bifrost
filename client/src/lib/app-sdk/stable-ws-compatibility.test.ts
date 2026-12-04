@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import ts from "typescript";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import stableSource from "./fixtures/stable-1.4.1-ws-client.ts.txt?raw";
 import provenance from "./fixtures/stable-1.4.1-ws-client.ts.provenance.json";
 import { webSocketService } from "@/services/websocket";
@@ -35,8 +37,14 @@ class Socket {
 }
 
 const previousLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
+let stableDir: string | undefined;
 afterEach(async () => {
 	await webSocketService.disconnect();
+	if (stableDir) {
+		vi.doUnmock(join(stableDir, "transport.ts"));
+		rmSync(stableDir, { recursive: true, force: true });
+		stableDir = undefined;
+	}
 	if (previousLocks) Object.defineProperty(navigator, "locks", previousLocks);
 	else delete (navigator as unknown as { locks?: unknown }).locks;
 	vi.useRealTimers();
@@ -45,7 +53,7 @@ afterEach(async () => {
 	localStorage.clear();
 });
 
-it("the immutable1.4.1 SDK resubscribes with the host's refreshed token after1012", async () => {
+it("the immutable 1.4.1 SDK resubscribes with the host's refreshed token after 1012", async () => {
 	expect(createHash("sha256").update(stableSource).digest("hex")).toBe(provenance.sha256);
 	vi.useFakeTimers();
 	vi.spyOn(Math, "random").mockReturnValue(0.5);
@@ -60,18 +68,26 @@ it("the immutable1.4.1 SDK resubscribes with the host's refreshed token after101
 		status: 200, headers: { "Content-Type": "application/json" },
 	}));
 	vi.stubGlobal("fetch", fetch);
-	// Transpile the frozen source without changing its URL, terminal-close or
-	// retry logic. Supply only the original provider's live token transport.
-	const output = ts.transpileModule(stableSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-	const exports: { subscribeToTable?: (id: string, filter: null, event: () => void, reconnect: () => void) => () => void } = {};
-	new Function("require", "exports", output)(() => ({
+	// Keep the frozen bytes intact and let Vitest compile a temporary copy.
+	// Use its original relative transport import to supply the host's live token.
+	const cacheDir = join(process.cwd(), "node_modules", ".cache");
+	mkdirSync(cacheDir, { recursive: true });
+	stableDir = mkdtempSync(join(cacheDir, "stable-ws-"));
+	const fixture = join(stableDir, "ws-client.ts");
+	const transport = join(stableDir, "transport.ts");
+	writeFileSync(fixture, stableSource);
+	writeFileSync(transport, "");
+	vi.doMock(transport, () => ({
 		getBifrostTransport: () => ({ baseUrl: window.location.origin, getToken: getActiveToken }),
-	}), exports);
+	}));
+	const { subscribeToTable }: {
+		subscribeToTable: (id: string, filter: null, onEvent: () => void, onReconnect: () => void) => () => void;
+	} = await import(/* @vite-ignore */ pathToFileURL(fixture).href);
 	const connecting = webSocketService.connect();
 	await vi.runAllTicks();
 	await connecting;
 	const restored = vi.fn();
-	const stop = exports.subscribeToTable!("stable-table", null, () => {}, restored);
+	const stop = subscribeToTable("stable-table", null, () => {}, restored);
 	await vi.runAllTicks();
 	const host = Socket.all[0];
 	const legacy = Socket.all[1];
