@@ -649,3 +649,32 @@ async def test_chat_uses_persisted_user_message_without_duplication(
     done = next(chunk for chunk in chunks if chunk.type == "done")
     assert done.message_id is not None
     assert next(call for call in executor._save_message.await_args_list if call.kwargs.get("role") == MessageRole.ASSISTANT)
+
+
+@pytest.mark.asyncio
+async def test_chat_reports_pre_chain_failure_without_masking(
+    executor: AgentExecutor,
+    conversation,
+    caller: Caller,
+) -> None:
+    message = "Model profile 'Everyday' is not configured for PDF input."
+    with patch(
+        "src.services.agent_executor.AIModelService.resolve_chat_profile",
+        new=AsyncMock(side_effect=ValueError(message)),
+    ):
+        chunks = [
+            chunk
+            async for chunk in executor.chat(
+                None,
+                conversation,
+                "Hello",
+                stream=True,
+                enable_routing=False,
+                caller=caller,
+                run_user_id=None,
+            )
+        ]
+
+    error = next(chunk for chunk in chunks if chunk.type == "error")
+    assert error.error == message
+    assert error.run_status == "failed"

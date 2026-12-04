@@ -1159,7 +1159,7 @@ class AgentExecutor:
             self._active_llm_model = model_name
             self._active_failover_path = (
                 chain.failover.fallback_path()
-                if chain.failover is not None
+                if chain is not None and chain.failover is not None
                 else None
             )
             yield ChatStreamChunk(
