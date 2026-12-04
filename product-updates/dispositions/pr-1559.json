@@ -1,0 +1,10 @@
+{
+  "key": "pr:1559",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Removes redundant client dependency declarations.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1559"]
+  }
+}
