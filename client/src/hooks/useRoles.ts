@@ -176,7 +176,7 @@ export function useUpdateRolePermissions() {
 				queryKey: ["get", "/api/users/{user_id}/role-assignments"],
 			});
 			queryClient.invalidateQueries({ queryKey: USER_ACCESS_QUERY_KEY });
-			void invalidateAuthorization(queryClient);
+			return invalidateAuthorization(queryClient);
 		},
 	});
 }

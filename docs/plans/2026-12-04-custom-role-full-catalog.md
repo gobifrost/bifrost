@@ -173,3 +173,5 @@ Append progress and the final report to this file under `## Progress`: the comma
 | `(cd client && OPENAPI_URL=<worktree-debug-url>/openapi.json npm run generate:types)` | Passed. The generated diff is limited to the role permission contract and route descriptions. The generator warned about existing application route templates that differ only by parameter name. |
 | `(cd client && npm run tsc && npm run lint)` | Passed using Node 26, with lint within the existing warning budget. |
 | `./test.sh client unit src/components/roles/RolePermissionsPanel.test.tsx` | 22 passed. |
+
+The first targeted Playwright run passed setup and two of three role-detail cases. The new persistence assertion reached sign-in on reload. The trace showed a 200 role-permissions PUT, then a session refresh aborted by reload and two 401 refresh responses. The save now awaits its existing authorization invalidation before the success toast. The test still reloads immediately after success.
