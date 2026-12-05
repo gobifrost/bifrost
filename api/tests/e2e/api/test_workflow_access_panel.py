@@ -114,7 +114,7 @@ def _check(workflow_id: str, kind: str, outcome: str, *, organization_id: str | 
 
 
 @pytest.fixture(scope="module")
-def world(e2e_client, platform_admin, async_session_factory):
+def world(e2e_client, platform_admin):
     tag = uuid.uuid4().hex[:8]
     admin = platform_admin.headers
     contoso = _ok(e2e_client.post("/api/organizations", headers=admin, json={"name": f"Contoso-{tag}"}), 201)
@@ -130,17 +130,13 @@ def world(e2e_client, platform_admin, async_session_factory):
         )
     )
 
-    async def grant_workflow_management(session) -> None:
-        from src.models.orm.users import RolePermission
-
-        session.add(
-            RolePermission(
-                role_id=uuid.UUID(workflow_manager_role["id"]),
-                permission="workflows.readwrite",
-            )
+    _ok(
+        e2e_client.put(
+            f"/api/roles/{workflow_manager_role['id']}/permissions",
+            headers=admin,
+            json={"grants": ["workflows.readwrite"]},
         )
-
-    asyncio.run(_with_session(async_session_factory, grant_workflow_management))
+    )
     custom = _create_identity(e2e_client, admin, f"Nightly {tag}", contoso["id"])
     powerful = _create_identity(e2e_client, admin, f"Powerful {tag}", contoso["id"])
     _grant(
@@ -155,13 +151,13 @@ def world(e2e_client, platform_admin, async_session_factory):
         email=f"panel-operator-{tag}@example.com",
         password="PanelOperator123!",
         name="Panel Operator",
-        organization_id=PROVIDER_ORG_ID,
+        organization_id=uuid.UUID(fabrikam["id"]),
     )
     created = _ok(
         e2e_client.post(
             "/api/users",
             headers=admin,
-            json={"email": operator.email, "name": operator.name, "organization_id": str(PROVIDER_ORG_ID)},
+            json={"email": operator.email, "name": operator.name, "organization_id": fabrikam["id"]},
         ),
         201,
     )
@@ -242,6 +238,18 @@ def test_platform_admin_may_set_any_allowed_identity(e2e_client, platform_admin,
             e2e_client.patch(f"/api/workflows/{workflow['id']}", headers=admin, json={"run_identity_id": identity["id"]})
         )
         assert patched["run_identity_id"] == identity["id"]
+
+
+def test_custom_workflow_write_grant_applies_only_at_its_organization(e2e_client, platform_admin, world) -> None:
+    admin, operator = platform_admin.headers, world["operator"].headers
+    allowed = _register(e2e_client, admin, world["contoso"]["id"])
+    denied = _register(e2e_client, admin, world["fabrikam"]["id"])
+    payload = {"description": "Updated by a workflow author"}
+
+    updated = _ok(e2e_client.patch(f"/api/workflows/{allowed['id']}", headers=operator, json=payload))
+    assert updated["description"] == payload["description"]
+    # The user can reach their home organization, but holds write access only in Contoso.
+    _ok(e2e_client.patch(f"/api/workflows/{denied['id']}", headers=operator, json=payload), 403)
 
 
 def test_setting_an_identity_takes_the_powers_it_holds(e2e_client, platform_admin, world) -> None:

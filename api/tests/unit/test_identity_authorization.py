@@ -620,12 +620,14 @@ class TestRolePermissions:
             )
         assert exc_info.value.status_code == 403
 
-    async def test_identity_edit_keeps_other_permissions(self, db_session) -> None:
+    @pytest.mark.parametrize("runtime_permissions", [None, []])
+    async def test_legacy_edit_keeps_other_permissions(self, db_session, runtime_permissions) -> None:
         from src.services.role_permissions import get_role_permissions, replace_identity_permissions
 
         role = await _role(db_session, "agents.readwrite", "users.read")
         response = await replace_identity_permissions(
-            db_session, caller=admin_caller(), role_id=role.id, permissions=["users.readwrite", "organizations.read"]
+            db_session, caller=admin_caller(), role_id=role.id,
+            permissions=["users.readwrite", "organizations.read"], runtime_permissions=runtime_permissions,
         )
         assert await get_role_permissions(db_session, role_id=role.id) == {
             "agents.readwrite",
@@ -633,20 +635,41 @@ class TestRolePermissions:
             "organizations.read",
         }
         items = {item.permission: item for item in response.permissions}
-        assert items["agents.readwrite"].editable is False
+        assert items["agents.readwrite"].editable
         assert items["users.readwrite"].editable and items["users.readwrite"].privileged
         assert not items["organizations.read"].privileged
 
-    async def test_non_identity_permissions_are_refused(self, db_session) -> None:
+    @pytest.mark.parametrize("permission", ["agents.readwrite", "secrets.read", "userlifecycle.read"])
+    async def test_legacy_identity_update_only_accepts_identity_vocabulary(self, db_session, permission) -> None:
         from src.services.role_permissions import RolePermissionError, replace_identity_permissions
 
         role = await _role(db_session)
-        for permission in ("agents.readwrite", "secrets.read", "userlifecycle.read"):
-            with pytest.raises(RolePermissionError) as exc_info:
-                await replace_identity_permissions(db_session, caller=admin_caller(), role_id=role.id, permissions=[permission])
-            assert exc_info.value.status_code == 422, permission
+        with pytest.raises(RolePermissionError) as exc_info:
+            await replace_identity_permissions(db_session, caller=admin_caller(), role_id=role.id, permissions=[permission])
+        assert exc_info.value.status_code == 422
 
-    async def test_builtin_roles_are_read_only(self, db_session) -> None:
+    async def test_privileged_grant_requires_platform_privileged_access(self, db_session) -> None:
+        from src.services.role_permissions import RolePermissionError, replace_identity_permissions
+
+        role = await _role(db_session)
+        with pytest.raises(RolePermissionError) as exc_info:
+            await replace_identity_permissions(
+                db_session, caller=_delegate(), role_id=role.id, grants=["repository.readwrite"]
+            )
+        assert exc_info.value.status_code == 403
+
+        response = await replace_identity_permissions(
+            db_session,
+            caller=_delegate(
+                ({"privilegedaccess.readwrite"}, (Boundary(BoundaryKind.PLATFORM),)),
+            ),
+            role_id=role.id,
+            grants=["repository.readwrite"],
+        )
+        assert [item.permission for item in response.permissions] == ["repository.readwrite"]
+
+    @pytest.mark.parametrize("request_body", [{"permissions": []}, {"grants": []}])
+    async def test_builtin_roles_are_read_only(self, db_session, request_body) -> None:
         from src.services.role_permissions import (
             RolePermissionError,
             describe_role_permissions,
@@ -654,11 +677,14 @@ class TestRolePermissions:
         )
 
         with pytest.raises(RolePermissionError) as exc_info:
-            await replace_identity_permissions(db_session, caller=admin_caller(), role_id=PLATFORM_OPERATOR_ROLE_ID, permissions=[])
+            await replace_identity_permissions(db_session, caller=admin_caller(), role_id=PLATFORM_OPERATOR_ROLE_ID, **request_body)
         assert exc_info.value.status_code == 409
         described = await describe_role_permissions(db_session, role_id=PLATFORM_OPERATOR_ROLE_ID)
         assert described.is_builtin
-        assert not any(item.editable for item in described.permissions + described.identity_permissions)
+        assert not any(
+            item.editable
+            for item in described.permissions + described.identity_permissions + described.grantable_permissions
+        )
 
     async def test_role_with_external_holders_cannot_gain_a_privileged_permission(self, db_session) -> None:
         from src.models import UserRole

@@ -1110,8 +1110,8 @@ async def bulk_unassign_workflows(
     response_model=RolePermissionsResponse,
     summary="Get a role's permissions",
     description=(
-        "Every permission the role holds, marked editable (identity permissions on "
-        "custom roles) and privileged, plus the identity permissions an editor offers."
+        "The role's direct and inherited permissions, plus every grant the editor offers. "
+        "Permissions include editability and privilege indicators."
     ),
 )
 async def get_role_permissions(
@@ -1133,9 +1133,8 @@ async def get_role_permissions(
     response_model=RolePermissionsResponse,
     summary="Set a role's editable permissions",
     description=(
-        "Replace the role's identity permissions (users, userlifecycle, organizations, "
-        "roleassignments, roles) and optionally its everyday runtime permissions; "
-        "other permissions are kept. Builtin roles can't be changed."
+        "Replace all editable grants, or replace the legacy identity and optional runtime subset. "
+        "Grants outside the requested subset are retained."
     ),
 )
 async def set_role_permissions(
@@ -1150,7 +1149,7 @@ async def set_role_permissions(
     try:
         return await replace_identity_permissions(
             db, caller=caller, role_id=role_id, permissions=request.permissions,
-            runtime_permissions=request.runtime_permissions,
+            runtime_permissions=request.runtime_permissions, grants=request.grants,
         )
     except RolePermissionError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None

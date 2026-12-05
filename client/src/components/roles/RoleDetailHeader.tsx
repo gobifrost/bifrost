@@ -9,6 +9,7 @@ export function RoleDetailHeader({
 	isBuiltin,
 	note,
 	canManage,
+	showAssignmentHint,
 	onEdit,
 	onDelete,
 }: {
@@ -19,6 +20,7 @@ export function RoleDetailHeader({
 	note?: string;
 	/** Edit and delete controls (roles.readwrite, custom roles only). */
 	canManage: boolean;
+	showAssignmentHint: boolean;
 	onEdit: () => void;
 	onDelete: () => void;
 }) {
@@ -47,11 +49,13 @@ export function RoleDetailHeader({
 							{note}
 						</p>
 					)}
-					<p className="mt-2 text-sm text-muted-foreground">
-						{isBuiltin
-							? "Built-in roles come with Bifrost. Their permissions are fixed, and they can't be edited or deleted."
-							: "Users assigned to this role can access the forms, agents, apps, workflows, and knowledge namespaces assigned below."}
-					</p>
+					{(isBuiltin || showAssignmentHint) && (
+						<p className="mt-2 text-sm text-muted-foreground">
+							{isBuiltin
+								? "Built-in roles come with Bifrost. Their permissions are fixed, and they can't be edited or deleted."
+								: "Users assigned to this role can access the forms, agents, apps, workflows, and knowledge namespaces assigned below."}
+						</p>
+					)}
 				</div>
 				{canManage && (
 					<div className="flex shrink-0 gap-2 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:flex-none">

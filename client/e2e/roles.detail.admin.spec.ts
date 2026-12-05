@@ -261,6 +261,34 @@ test.describe("Roles detail", () => {
 			page.locator('[data-sonner-toast][data-front="true"]'),
 		).toContainText(/removed/i, { timeout: 10000 });
 		await expect(members.getByText("No members yet.")).toBeVisible();
+
+		await page.getByRole("tab", { name: "Permissions" }).click();
+		const search = page.getByRole("textbox", {
+			name: "Search permissions",
+		});
+		const workflowWrite = page.getByRole("checkbox", {
+			name: "Read and Write Workflows",
+		});
+		await search.fill("Workflows");
+		await workflowWrite.check();
+		const savePermissions = page.getByRole("button", {
+			name: "Save Permissions",
+		});
+		await savePermissions.click();
+		await expect(
+			page.getByText("Permissions saved", { exact: true }),
+		).toBeVisible();
+		await page.reload();
+		await search.fill("Workflows");
+		const permissions = page.getByRole("table", { name: "Permissions" });
+		const workflows = permissions.getByRole("row").nth(1);
+		await expect(
+			workflows.getByRole("heading", { name: "Workflows" }),
+		).toBeVisible();
+		await expect(
+			workflows.getByText(/Workflow definitions: registration/),
+		).toBeVisible();
+		await expect(workflowWrite).toBeChecked();
 	});
 
 	test("forms tab assigns, reloads, unassigns, and persists role membership", async ({

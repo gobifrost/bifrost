@@ -148,16 +148,33 @@ class RolePermissionsResponse(BaseModel):
     runtime_permissions: list[RolePermissionItem] = Field(
         description="Everyday runtime permissions a custom role may grant, held or not.",
     )
+    grantable_permissions: list[RolePermissionItem] = Field(
+        description="The full vocabulary a custom role can grant through this editor, held or not."
+    )
 
 
 class RolePermissionsUpdate(BaseModel):
-    """Replace identity permissions and optionally everyday runtime permissions."""
+    """Replace all editable grants or the legacy identity and runtime subset."""
 
-    permissions: list[str]
+    permissions: list[str] | None = None
     runtime_permissions: list[str] | None = Field(
         default=None,
         description="Replace everyday runtime permissions when supplied; omitted leaves them unchanged.",
     )
+
+    grants: list[str] | None = Field(
+        default=None,
+        description="Replace all editable grants and keep any grants outside the editor's vocabulary.",
+    )
+
+    @model_validator(mode="after")
+    def _one_replacement_mode(self) -> "RolePermissionsUpdate":
+        if self.grants is not None:
+            if self.permissions is not None or self.runtime_permissions is not None:
+                raise ValueError("Supply grants or permissions with optional runtime_permissions")
+        elif self.permissions is None:
+            raise ValueError("Supply grants or permissions with optional runtime_permissions")
+        return self
 
 
 class AuthorizationBoundary(BaseModel):

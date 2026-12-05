@@ -9,17 +9,46 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID, USER_ROLE_ID, WILDCARD_PERMISSION
+from src.models.contracts.permissions import DECRYPT_PERMISSION
+from src.models.contracts.role_assignments import RolePermissionsUpdate
+from src.services.permission_catalog import build_catalog
 from src.services.role_permissions import (
     RolePermissionError,
     get_role_permissions,
+    grantable_permissions,
+    identity_permissions,
     replace_identity_permissions,
     role_has_permission,
+    runtime_permissions,
     set_role_permissions,
     validate_permission,
 )
 from tests.helpers.authorization import admin_caller
+
+
+def test_grantable_permissions_cover_the_catalog_and_legacy_vocabularies():
+    catalog = {
+        f"{entry.domain}.{action}" for entry in build_catalog() for action in entry.actions
+    }
+    grants = set(grantable_permissions())
+
+    assert grants == catalog - {WILDCARD_PERMISSION, DECRYPT_PERMISSION}
+    assert set(identity_permissions()) <= grants
+    assert set(runtime_permissions()) <= grants
+    assert {WILDCARD_PERMISSION, DECRYPT_PERMISSION}.isdisjoint(grants)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"runtime_permissions": []}, {"grants": [], "permissions": []},
+     {"grants": [], "runtime_permissions": []}],
+)
+def test_permission_update_requires_one_replacement_mode(payload):
+    with pytest.raises(ValidationError, match="Supply grants or permissions"):
+        RolePermissionsUpdate.model_validate(payload)
 
 
 def test_validate_permission_accepts_known_domain_and_action():
@@ -168,6 +197,51 @@ async def test_role_has_permission_checks_across_multiple_roles(db_session):
 @pytest.mark.asyncio
 async def test_role_has_permission_false_for_empty_role_list(db_session):
     assert not await role_has_permission(db_session, role_ids=[], permission="agents.read")
+
+
+@pytest.mark.asyncio
+async def test_grants_replace_the_full_editable_set(db_session):
+    role = await _seed_role(db_session)
+    await set_role_permissions(
+        db_session, role_id=role.id, permissions=frozenset({"agents.execute", "users.read"})
+    )
+
+    described = await replace_identity_permissions(
+        db_session, caller=_role_manager_caller(), role_id=role.id, grants=["workflows.readwrite"]
+    )
+
+    assert await get_role_permissions(db_session, role_id=role.id) == {"workflows.readwrite"}
+    assert any(
+        item.permission == "workflows.readwrite" and item.editable
+        for item in described.grantable_permissions
+    )
+
+
+@pytest.mark.asyncio
+async def test_grants_keep_existing_decryption_access_read_only(db_session):
+    role = await _seed_role(db_session)
+    await set_role_permissions(
+        db_session, role_id=role.id, permissions=frozenset({DECRYPT_PERMISSION})
+    )
+
+    described = await replace_identity_permissions(
+        db_session, caller=admin_caller(), role_id=role.id, grants=[]
+    )
+
+    assert [(item.permission, item.editable) for item in described.permissions] == [
+        (DECRYPT_PERMISSION, False)
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("permission", [WILDCARD_PERMISSION, DECRYPT_PERMISSION])
+async def test_grants_reject_reserved_permissions(db_session, permission):
+    role = await _seed_role(db_session)
+    with pytest.raises(RolePermissionError) as exc_info:
+        await replace_identity_permissions(
+            db_session, caller=admin_caller(), role_id=role.id, grants=[permission]
+        )
+    assert exc_info.value.status_code == 422
 
 
 @pytest.mark.asyncio
