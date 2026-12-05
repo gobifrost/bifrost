@@ -10,6 +10,7 @@ case "${1:-}" in
     lint)
         python3 -m unittest \
             scripts.test_e2e_shard scripts.test_preflight scripts.test_dependency_advisories \
+            scripts.test_generate_types \
             scripts.test_codeql_changed_lines scripts.test_stack_lifecycle scripts.test_memory_sampler \
             scripts.test_stable_2_upgrade_rehearsal scripts.test_stable_2_upgrade_population
         bash scripts/lib/test_stack_lock_test.sh
