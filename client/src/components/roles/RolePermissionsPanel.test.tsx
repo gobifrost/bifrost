@@ -195,7 +195,7 @@ beforeEach(() => {
 });
 
 describe("RolePermissionsPanel", () => {
-	it("puts assignable permissions in a single table with a checkbox per grant", () => {
+	it("puts a resource description and its grant choices in the same row", () => {
 		renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
@@ -204,9 +204,12 @@ describe("RolePermissionsPanel", () => {
 			screen.getByRole("table", { name: "Permissions" }),
 		);
 		expect(table.getAllByRole("checkbox")).toHaveLength(GRANTABLE.length);
+		const workflows = within(permissionRow("Run Workflows"));
 		expect(
-			table.getByRole("checkbox", { name: "Run Workflows" }),
+			workflows.getByRole("heading", { name: "Workflows" }),
 		).toBeVisible();
+		expect(workflows.getByText("What Workflows covers.")).toBeVisible();
+		expect(workflows.getAllByRole("checkbox")).toHaveLength(3);
 		expect(
 			table.queryByRole("checkbox", { name: "Read Secret Values" }),
 		).toBeNull();
@@ -294,9 +297,7 @@ describe("RolePermissionsPanel", () => {
 		);
 
 		expect(
-			within(permissionRow("Read and Write Roles")).queryByRole(
-				"checkbox",
-			),
+			screen.queryByRole("checkbox", { name: "Read and Write Roles" }),
 		).toBeNull();
 		await user.click(grant("Read Roles"));
 		await user.click(
@@ -323,7 +324,7 @@ describe("RolePermissionsPanel", () => {
 		);
 	});
 
-	it("shows scope for each permission", () => {
+	it("shows scope at the resource level", () => {
 		renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
@@ -347,7 +348,9 @@ describe("RolePermissionsPanel", () => {
 		);
 
 		const row = within(permissionRow("Read Configuration"));
-		expect(row.getByRole("checkbox")).not.toBeChecked();
+		expect(
+			row.getByRole("checkbox", { name: "Read Configuration" }),
+		).not.toBeChecked();
 		expect(
 			row.getByRole("link", {
 				name: "Inherited Read Configuration, view Member Of",
@@ -355,7 +358,7 @@ describe("RolePermissionsPanel", () => {
 		).toHaveAttribute("href", "/roles/role-1/users#member-of");
 	});
 
-	it("shows enforcement status on the affected permission", () => {
+	it("shows enforcement status on the affected resource", () => {
 		renderWithProviders(
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
@@ -373,10 +376,12 @@ describe("RolePermissionsPanel", () => {
 			<RolePermissionsPanel roleId="role-1" isBuiltin={false} />,
 		);
 
-		expect(permissionRow("Read and Write Users")).toHaveTextContent(
-			"Privileged",
-		);
-		expect(permissionRow("Read Users")).not.toHaveTextContent("Privileged");
+		expect(
+			grant("Read and Write Users").closest("label")?.parentElement,
+		).toHaveTextContent("Privileged");
+		expect(
+			grant("Read Users").closest("label")?.parentElement,
+		).not.toHaveTextContent("Privileged");
 		expect(
 			screen.queryByText(/makes holders protected accounts/),
 		).toBeNull();
@@ -470,7 +475,7 @@ describe("RolePermissionsPanel", () => {
 		);
 
 		expect(screen.queryByRole("checkbox")).toBeNull();
-		expect(screen.getAllByRole("row")).toHaveLength(4);
+		expect(screen.getAllByRole("row")).toHaveLength(3);
 		expect(permissionRow("Read Users")).toBeVisible();
 		expect(permissionRow("Read and Write Users")).toBeVisible();
 		expect(

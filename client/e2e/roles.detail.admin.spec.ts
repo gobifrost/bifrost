@@ -281,9 +281,13 @@ test.describe("Roles detail", () => {
 		await page.reload();
 		await search.fill("Workflows");
 		const permissions = page.getByRole("table", { name: "Permissions" });
-		await expect(permissions.getByRole("row").nth(1)).toContainText(
-			"Read and Write Workflows",
-		);
+		const workflows = permissions.getByRole("row").nth(1);
+		await expect(
+			workflows.getByRole("heading", { name: "Workflows" }),
+		).toBeVisible();
+		await expect(
+			workflows.getByText(/Workflow definitions: registration/),
+		).toBeVisible();
 		await expect(workflowWrite).toBeChecked();
 	});
 

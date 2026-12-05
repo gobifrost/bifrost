@@ -33,6 +33,18 @@ const SCOPE_LABELS: Record<PermissionCatalogEntry["scope"], string> = {
 	varies: "Varies",
 };
 
+function PermissionDescription({ description }: { description: string }) {
+	return (
+		<p className="text-xs leading-5 text-muted-foreground">
+			{description
+				.split("`")
+				.map((part, index) =>
+					index % 2 === 1 ? <code key={index}>{part}</code> : part,
+				)}
+		</p>
+	);
+}
+
 export function RolePermissionsPanel({
 	roleId,
 	isBuiltin,
@@ -163,6 +175,14 @@ export function RolePermissionsPanel({
 				a.name.localeCompare(b.name),
 		);
 
+	const resources = new Map<string, typeof rows>();
+	for (const row of rows) {
+		const key = row.entry?.domain ?? row.permission;
+		const grants = resources.get(key);
+		if (grants) grants.push(row);
+		else resources.set(key, [row]);
+	}
+
 	const handleSave = async () => {
 		if (!dirty || update.isPending) return;
 		setSaveError(null);
@@ -267,13 +287,15 @@ export function RolePermissionsPanel({
 			</div>
 
 			<div className="rounded-sm border">
-				<Table aria-label="Permissions">
+				<Table aria-label="Permissions" className="table-fixed">
 					<TableHeader>
 						<TableRow>
-							<TableHead scope="col">Permission</TableHead>
+							<TableHead scope="col">
+								Resource and Permissions
+							</TableHead>
 							<TableHead
 								scope="col"
-								className="w-28"
+								className="hidden w-28 sm:table-cell"
 								title="Platform permissions require a role assignment at the Platform boundary."
 								aria-description="Platform permissions require a role assignment at the Platform boundary."
 							>
@@ -282,94 +304,144 @@ export function RolePermissionsPanel({
 						</TableRow>
 					</TableHeader>
 					<TableBody>
-						{rows.map(({ permission, name, entry, privileged }) => {
-							const id = `grant-${permission}`;
-							const canToggle = editable.has(permission);
-							const isInherited = inherited.has(permission);
+						{[...resources].map(([key, grants]) => {
+							const entry = grants[0].entry;
+							const title = entry?.title ?? grants[0].name;
+							const titleId = `permission-resource-${key}`;
+							const scope = entry
+								? SCOPE_LABELS[entry.scope]
+								: "Unspecified";
 							return (
-								<TableRow key={permission}>
+								<TableRow key={key}>
 									<TableCell className="whitespace-normal">
-										<div className="flex min-h-7 items-center gap-x-3">
-											{canToggle && (
-												<Checkbox
-													id={id}
-													checked={selected.has(
-														permission,
-													)}
-													disabled={update.isPending}
-													onCheckedChange={(
-														checked,
-													) =>
-														toggleGrant(
-															permission,
-															checked === true,
-														)
-													}
-												/>
-											)}
-											{canEdit && !canToggle && (
-												<span
-													aria-hidden="true"
-													className="size-4 shrink-0"
-												/>
-											)}
-											<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-												{canToggle ? (
-													<label
-														htmlFor={id}
-														className="cursor-pointer font-medium"
+										<div className="grid items-start gap-2 py-1 lg:grid-cols-2 lg:gap-4">
+											<div className="min-w-0 space-y-1">
+												<div className="flex flex-wrap items-baseline gap-x-2">
+													<h3
+														id={titleId}
+														className="font-medium"
 													>
-														{name}
-													</label>
-												) : (
-													<span className="font-medium">
-														{name}
+														{title}
+													</h3>
+													<span className="text-xs text-muted-foreground sm:hidden">
+														{scope}
 													</span>
-												)}
-												{privileged && (
-													<Badge variant="warning">
-														Privileged
-													</Badge>
-												)}
-												{isInherited && (
-													<Badge
-														asChild
-														variant="outline"
-													>
-														<Link
-															to={`/roles/${roleId}/users#member-of`}
-															aria-label={`Inherited ${name}, view Member Of`}
-														>
-															Inherited
-														</Link>
-													</Badge>
-												)}
-												{canEdit &&
-													!canToggle &&
-													!isInherited && (
+													{entry?.enforced ===
+														false && (
 														<span className="text-xs text-muted-foreground">
-															Read Only
+															Not Enforced Yet
 														</span>
 													)}
-												{entry?.enforced === false && (
-													<span className="text-xs text-muted-foreground">
-														Not Enforced Yet
-													</span>
+												</div>
+												{entry && (
+													<PermissionDescription
+														description={
+															entry.description
+														}
+													/>
+												)}
+											</div>
+											<div
+												role="group"
+												aria-labelledby={titleId}
+												className="flex flex-wrap items-start gap-x-4 gap-y-1"
+											>
+												{grants.map(
+													({
+														permission,
+														name,
+														privileged,
+													}) => {
+														const id = `grant-${permission}`;
+														const canToggle =
+															editable.has(
+																permission,
+															);
+														const isInherited =
+															inherited.has(
+																permission,
+															);
+														return (
+															<div
+																key={permission}
+																className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+															>
+																{canToggle ? (
+																	<label
+																		htmlFor={
+																			id
+																		}
+																		className="flex min-h-8 cursor-pointer items-center gap-2"
+																	>
+																		<Checkbox
+																			id={
+																				id
+																			}
+																			checked={selected.has(
+																				permission,
+																			)}
+																			disabled={
+																				update.isPending
+																			}
+																			onCheckedChange={(
+																				checked,
+																			) =>
+																				toggleGrant(
+																					permission,
+																					checked ===
+																						true,
+																				)
+																			}
+																		/>
+																		{name}
+																	</label>
+																) : (
+																	<span className="flex min-h-8 items-center">
+																		{name}
+																	</span>
+																)}
+																{privileged && (
+																	<Badge variant="warning">
+																		Privileged
+																	</Badge>
+																)}
+																{isInherited && (
+																	<Badge
+																		asChild
+																		variant="outline"
+																	>
+																		<Link
+																			to={`/roles/${roleId}/users#member-of`}
+																			aria-label={`Inherited ${name}, view Member Of`}
+																		>
+																			Inherited
+																		</Link>
+																	</Badge>
+																)}
+																{canEdit &&
+																	!canToggle &&
+																	!isInherited && (
+																		<span className="text-xs text-muted-foreground">
+																			Read
+																			Only
+																		</span>
+																	)}
+															</div>
+														);
+													},
 												)}
 											</div>
 										</div>
 									</TableCell>
-									<TableCell>
+									<TableCell className="hidden sm:table-cell">
 										<span className="text-muted-foreground">
-											{entry
-												? SCOPE_LABELS[entry.scope]
-												: "Unspecified"}
+											{scope}
 										</span>
 									</TableCell>
 								</TableRow>
 							);
 						})}
-						{rows.length === 0 && (
+						{resources.size === 0 && (
 							<TableRow>
 								<TableCell
 									colSpan={2}
