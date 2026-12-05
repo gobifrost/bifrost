@@ -2202,6 +2202,8 @@ async def update_solution(
                 and fields["organization_id"] != sol.organization_id
             )
             new_org = fields.get("organization_id", sol.organization_id)
+            if scope_changing:
+                await _require_run_identities_fit(ctx.db, solution_id, new_org)
             for key, value in fields.items():
                 setattr(sol, key, value)
             if scope_changing:
@@ -2220,6 +2222,53 @@ async def update_solution(
         ) from exc
     await ctx.db.refresh(sol)
     return SolutionDTO.model_validate(sol)
+
+
+async def _require_run_identities_fit(
+    db: AsyncSession, solution_id: UUID, organization_id: UUID | None
+) -> None:
+    """Refuse a scope change that would leave a workflow on an identity that
+    can't run workflows of the new organization.
+
+    A run identity is install-local: deploy never sets or clears it, so the
+    scope change is the one place it could stop fitting. The operator moves
+    those workflows to a fitting identity (or back to the default) first.
+    """
+    from shared.identities import run_identity_allowed
+
+    rows = (
+        await db.execute(
+            select(Workflow.name, Workflow.run_identity_id)
+            .where(Workflow.solution_id == solution_id)
+            .order_by(Workflow.id)
+            # Include unbound workflows so an identity cannot be assigned
+            # between validating the move and changing the workflow's scope.
+            .with_for_update(of=Workflow, key_share=True)
+        )
+    ).all()
+    identity_ids = {identity_id for _, identity_id in rows if identity_id is not None}
+    if not identity_ids:
+        return
+    identities = {
+        identity.id: identity
+        for identity in await db.scalars(select(User).where(User.id.in_(identity_ids)))
+    }
+    unfit = [
+        name
+        for name, identity_id in rows
+        if identity_id is not None
+        and not run_identity_allowed(
+            workflow_organization_id=organization_id, identity=identities[identity_id]
+        )
+    ]
+    if unfit:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Change these workflows' run identity before moving the install: "
+                + ", ".join(sorted(unfit))
+            ),
+        )
 
 
 async def _validate_solution_git_connection_source(

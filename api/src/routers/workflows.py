@@ -92,6 +92,20 @@ router = APIRouter(prefix="/api/workflows", tags=["Workflows"])
 # =============================================================================
 
 
+def _sets_only_run_identity(request: WorkflowUpdateRequest) -> bool:
+    """True when the request changes nothing but the run identity.
+
+    The access panel sends ``clear_roles: false`` with the identity; that leaves
+    role assignments untouched, so it does not make the request a broader edit.
+    """
+    fields = request.model_fields_set
+    return (
+        "run_identity_id" in fields
+        and fields - {"run_identity_id"} <= {"clear_roles"}
+        and not request.clear_roles
+    )
+
+
 def _convert_workflow_orm_to_schema(
     workflow: WorkflowORM,
     default_permission_mode: WorkflowPermissionMode,
@@ -924,11 +938,11 @@ async def update_workflow(
     Requires platform admin access.
     """
     try:
-        # Find the workflow
-        result = await db.execute(
-            select(WorkflowORM).where(WorkflowORM.id == workflow_id)
-        )
-        workflow = result.scalar_one_or_none()
+        workflow_query = select(WorkflowORM).where(WorkflowORM.id == workflow_id)
+        if {"run_identity_id", "organization_id"} & request.model_fields_set:
+            # Serialize scope and identity changes, including moves of a Solution.
+            workflow_query = workflow_query.with_for_update(key_share=True)
+        workflow = (await db.execute(workflow_query)).scalar_one_or_none()
 
         if not workflow:
             raise HTTPException(
@@ -938,7 +952,10 @@ async def update_workflow(
         await _require_workflow_permission(db, user, workflow, "workflows.readwrite")
 
         # Solution-managed workflows are read-only here; deploy is the writer.
-        assert_not_solution_managed(workflow)
+        # Who a workflow runs as is install-local, like its endpoint keys, so a
+        # request that sets only that may change a managed workflow.
+        if not _sets_only_run_identity(request):
+            assert_not_solution_managed(workflow)
 
         # Update organization_id - use model_fields_set to distinguish "not provided" from "explicitly null"
         if "organization_id" in request.model_fields_set:
@@ -1172,6 +1189,19 @@ async def update_workflow(
             except ServiceConflictError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+        await db.flush()
+        await emit_audit(
+            db,
+            "workflow.update",
+            resource_type="workflow",
+            resource_id=workflow.id,
+            details={
+                "name": workflow.name,
+                "organization_id": str(workflow.organization_id) if workflow.organization_id else None,
+                "access_level": workflow.access_level,
+                "run_identity_id": str(workflow.run_identity_id) if workflow.run_identity_id else None,
+            },
+        )
         await db.commit()
         await db.refresh(workflow)
 
@@ -1192,17 +1222,6 @@ async def update_workflow(
             logger.warning(f"Failed to refresh MCP workflow tools: {e}")
 
         logger.info(f"Updated workflow '{log_safe(workflow.name)}' organization_id={log_safe(workflow.organization_id)}, access_level={log_safe(workflow.access_level)}")
-        await emit_audit(
-            db,
-            "workflow.update",
-            resource_type="workflow",
-            resource_id=workflow.id,
-            details={
-                "name": workflow.name,
-                "organization_id": str(workflow.organization_id) if workflow.organization_id else None,
-                "access_level": workflow.access_level,
-            },
-        )
         role_ids = (await _get_workflow_role_ids(db, [workflow.id])).get(workflow.id, [])
         return _convert_workflow_orm_to_schema(
             workflow, await get_default_workflow_permission_mode(db), role_ids=role_ids,

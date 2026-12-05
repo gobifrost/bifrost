@@ -1,0 +1,20 @@
+{
+  "key": "pr:1577",
+  "classification": "highlight",
+  "entry_ids": [
+    "6d92f9d2-740e-4309-8d1c-e120ddd5c877"
+  ],
+  "reason": "Operators can choose the Bifrost identity for unattended runs of an installed Solution workflow.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1577",
+      "https://github.com/gobifrost/bifrost/issues/1575",
+      "Jack Musick approved the exact title and body in the native issue-owner thread on December 5, 2026."
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1577"
+  }
+}

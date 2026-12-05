@@ -269,6 +269,55 @@ def test_setting_an_identity_takes_the_powers_it_holds(e2e_client, platform_admi
     assert unchanged.status_code == 200, unchanged.text
 
 
+def test_solution_workflow_cannot_run_as_an_identity_the_operator_cannot_delegate(
+    e2e_client, platform_admin, world, async_session_factory
+) -> None:
+    from sqlalchemy import delete
+
+    from src.models.orm.solutions import Solution
+    from src.models.orm.workflows import Workflow
+
+    organization_id = uuid.UUID(world["contoso"]["id"])
+    workflow_id = uuid.uuid4()
+    solution_id = uuid.uuid4()
+
+    async def seed(session) -> None:
+        solution = Solution(
+            id=solution_id,
+            slug=f"delegation-{world['tag']}",
+            name="Delegation Test",
+            organization_id=organization_id,
+        )
+        session.add(solution)
+        await session.flush()
+        session.add(Workflow(
+            id=workflow_id,
+            solution_id=solution.id,
+            organization_id=organization_id,
+            name=f"delegation_{world['tag']}",
+            function_name="run",
+            path="workflows/delegation.py",
+            type="workflow",
+        ))
+
+    async def cleanup(session) -> None:
+        await session.execute(delete(Solution).where(Solution.id == solution_id))
+
+    asyncio.run(_with_session(async_session_factory, seed))
+    try:
+        url = f"/api/workflows/{workflow_id}"
+        refused = e2e_client.patch(
+            url,
+            headers=world["operator"].headers,
+            json={"run_identity_id": world["powerful"]["id"]},
+        )
+        assert refused.status_code == 403, refused.text
+        assert "holds powers you don't" in refused.json()["detail"]
+        assert _ok(e2e_client.get(url, headers=platform_admin.headers))["run_identity_id"] is None
+    finally:
+        asyncio.run(_with_session(async_session_factory, cleanup))
+
+
 def test_recommended_access_are_empty_until_runs_are_observed(e2e_client, platform_admin, world) -> None:
     workflow = _register(e2e_client, platform_admin.headers, world["contoso"]["id"])
 

@@ -348,8 +348,8 @@ export function WorkflowAccessPanel({ workflow }: { workflow: Workflow }) {
 	const permissionCatalog = usePermissionCatalog().data;
 	const currentLabel = current ? identityLabel(current) : "The identity";
 
-	// A Solution's deployment owns the workflow, so who it runs as stays
-	// put; granting the identity access doesn't change the workflow.
+	// Who a workflow runs as belongs to this install, even when a Solution's
+	// deployment owns the workflow: deploys keep the choice and exports omit it.
 	const isSolutionManaged = workflow.is_solution_managed;
 	const solutionPermissionRequest = workflow.solution_permission_request;
 	const hasUnapprovedSolutionPermissionRequest =
@@ -388,8 +388,7 @@ export function WorkflowAccessPanel({ workflow }: { workflow: Workflow }) {
 			!identity ||
 			!current ||
 			identity.id === current.id ||
-			busy ||
-			isSolutionManaged
+			busy
 		)
 			return;
 		setIdentityError(null);
@@ -409,7 +408,7 @@ export function WorkflowAccessPanel({ workflow }: { workflow: Workflow }) {
 	};
 
 	const handleCreateDedicated = async () => {
-		if (busy || isSolutionManaged) return;
+		if (busy) return;
 		setConfirming(null);
 		setIdentityError(null);
 		setCreating(true);
@@ -487,7 +486,7 @@ export function WorkflowAccessPanel({ workflow }: { workflow: Workflow }) {
 						onValueChange={(value) => void handleChoose(value)}
 						isLoading={identitiesQuery.isLoading}
 						showSelectedDescription
-						disabled={busy || !current || isSolutionManaged}
+						disabled={busy || !current}
 						aria-describedby={
 							isSolutionManaged
 								? "workflow-run-identity-managed"
@@ -497,31 +496,30 @@ export function WorkflowAccessPanel({ workflow }: { workflow: Workflow }) {
 						searchPlaceholder="Search identities"
 						emptyText="No identity found."
 					/>
-					{!isSolutionManaged && (
-						<Button
-							type="button"
-							variant="link"
-							className="h-auto min-h-11 px-0 sm:min-h-8"
-							disabled={busy}
-							onClick={() => void handleCreateDedicated()}
-						>
-							{creating && (
-								<Loader2
-									aria-hidden="true"
-									className="size-4 animate-spin motion-reduce:animate-none"
-								/>
-							)}
-							Create a dedicated identity for this workflow
-						</Button>
-					)}
+					<Button
+						type="button"
+						variant="link"
+						className="h-auto min-h-11 px-0 sm:min-h-8"
+						disabled={busy}
+						onClick={() => void handleCreateDedicated()}
+					>
+						{creating && (
+							<Loader2
+								aria-hidden="true"
+								className="size-4 animate-spin motion-reduce:animate-none"
+							/>
+						)}
+						Create a dedicated identity for this workflow
+					</Button>
 				</div>
 				{isSolutionManaged && (
 					<p
 						id="workflow-run-identity-managed"
 						className="text-xs text-muted-foreground"
 					>
-						This workflow is managed by a Solution. Re-deploy the
-						Solution to change who it runs as.
+						This workflow is managed by a Solution. The identity chosen
+						here belongs to this install: deploys keep it, and exports
+						leave it out.
 					</p>
 				)}
 				{current && (
@@ -704,24 +702,21 @@ export function WorkflowAccessPanel({ workflow }: { workflow: Workflow }) {
 						</AlertDialogTitle>
 						<AlertDialogDescription>
 							{current && defaultIdentityReach(current)}.
-							{!isSolutionManaged &&
-								` To give ${confirming?.roleName} to this workflow alone, create a dedicated identity and grant it there.`}
+							{` To give ${confirming?.roleName} to this workflow alone, create a dedicated identity and grant it there.`}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel className="min-h-11 sm:min-h-9">
 							Cancel
 						</AlertDialogCancel>
-						{!isSolutionManaged && (
-							<Button
-								type="button"
-								variant="outline"
-								className="min-h-11 sm:min-h-9"
-								onClick={() => void handleCreateDedicated()}
-							>
-								Create a Dedicated Identity Instead
-							</Button>
-						)}
+						<Button
+							type="button"
+							variant="outline"
+							className="min-h-11 sm:min-h-9"
+							onClick={() => void handleCreateDedicated()}
+						>
+							Create a Dedicated Identity Instead
+						</Button>
 						<AlertDialogAction
 							className="min-h-11 sm:min-h-9"
 							onClick={() => {

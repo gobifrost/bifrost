@@ -475,7 +475,7 @@ describe("WorkflowAccessPanel", () => {
 		expect(refetchRecommendations).toHaveBeenCalled();
 	});
 
-	it("keeps a Solution's workflow on its identity, while still granting it access", async () => {
+	it("lets a Solution's workflow choose its own identity, which deploys keep", async () => {
 		state.recommendations = recommendations([POLICY_ROLE]);
 		const user = userEvent.setup();
 		render(
@@ -491,14 +491,14 @@ describe("WorkflowAccessPanel", () => {
 			within(section).getByRole("combobox", {
 				name: "Runs Unattended As",
 			}),
-		).toBeDisabled();
+		).toBeEnabled();
 		expect(
-			within(section).queryByRole("button", {
+			within(section).getByRole("button", {
 				name: "Create a dedicated identity for this workflow",
 			}),
-		).not.toBeInTheDocument();
+		).toBeEnabled();
 		expect(section).toHaveTextContent(
-			"This workflow is managed by a Solution. Re-deploy the Solution to change who it runs as.",
+			"This workflow is managed by a Solution. The identity chosen here belongs to this install: deploys keep it, and exports leave it out.",
 		);
 
 		await user.click(
@@ -506,13 +506,19 @@ describe("WorkflowAccessPanel", () => {
 		);
 		const dialog = await screen.findByRole("alertdialog");
 		expect(
-			within(dialog).queryByRole("button", {
+			within(dialog).getByRole("button", {
 				name: "Create a Dedicated Identity Instead",
 			}),
-		).not.toBeInTheDocument();
+		).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: "Grant" }));
 		expect(grantToIdentity.grant).toHaveBeenCalledWith(POLICY_ROLE.grant);
 		expect(screen.getByTestId("test-access")).toBeInTheDocument();
+
+		await chooseIdentity(user, /Contoso Sync/);
+		expect(setRunIdentity.mutateAsync).toHaveBeenLastCalledWith({
+			params: { path: { workflow_id: "wf-1" } },
+			body: { run_identity_id: "identity-sync", clear_roles: false },
+		});
 	});
 
 	it("creates a dedicated identity named for the workflow and runs as it", async () => {

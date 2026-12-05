@@ -14,12 +14,14 @@ import { Lock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export interface SolutionManagedBannerProps {
-	/** Entity noun for the message, e.g. "workflow", "form", "agent". */
+	/** Entity noun for the default message, e.g. "workflow", "form", "agent". */
 	entityLabel?: string;
+	description?: string;
 }
 
 export function SolutionManagedBanner({
 	entityLabel = "entity",
+	description = `This ${entityLabel} is read-only here. Re-deploy the Solution to make changes on the platform.`,
 }: SolutionManagedBannerProps) {
 	return (
 		<Alert
@@ -29,8 +31,7 @@ export function SolutionManagedBanner({
 			<Lock aria-hidden="true" className="size-4 text-[var(--bf-info)]" />
 			<AlertTitle>Managed by a Solution</AlertTitle>
 			<AlertDescription>
-				This {entityLabel} is read-only here. Re-deploy the Solution to make
-				changes on the platform.
+				{description}
 			</AlertDescription>
 		</Alert>
 	);

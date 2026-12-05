@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 
 import { test, expect, type AuthedApi } from "./fixtures/api-fixture";
+import { buildSolutionZip } from "./fixtures/solution-zip";
 
 const SUFFIX = randomUUID().replaceAll("-", "").slice(0, 12);
 const ORG_NAME = `Contoso ${SUFFIX}`;
@@ -115,10 +116,14 @@ test.describe("Workflow access panel", () => {
 			name: "Edit Workflow Settings",
 		});
 		await dialog.getByRole("tab", { name: "Access", exact: true }).click();
-		await expect(dialog.getByText("Full Access", { exact: true })).toBeVisible();
-		await expect(dialog.getByText(
-			"Full Access adds every permission, including Secrets, within the run user's organization reach.",
-		)).toBeVisible();
+		await expect(
+			dialog.getByText("Full Access", { exact: true }),
+		).toBeVisible();
+		await expect(
+			dialog.getByText(
+				"Full Access adds every permission, including Secrets, within the run user's organization reach.",
+			),
+		).toBeVisible();
 
 		const runsAs = dialog.getByRole("combobox", {
 			name: "Runs Unattended As",
@@ -156,4 +161,126 @@ test.describe("Workflow access panel", () => {
 				.getByText("No Runs Observed Yet"),
 		).toBeVisible();
 	});
+});
+
+test("chooses an unattended identity for an installed Solution workflow", async ({
+	page,
+	api,
+}) => {
+	const slug = `e2e-run-as-${randomUUID()}`;
+	const workflowName = `solution_run_as_${slug.slice(-12)}`;
+	const workflowPath = "workflows/run.py";
+	const identityName = `Solution Runner ${slug.slice(-12)}`;
+	const solution = await api.post("/api/solutions", {
+		data: { slug, name: slug, organization_id: null },
+	});
+	expect(solution.ok(), await solution.text()).toBe(true);
+	const { id: solutionId } = (await solution.json()) as { id: string };
+	let identityId: string | undefined;
+
+	try {
+		const manifestId = randomUUID();
+		const bundle = buildSolutionZip([
+			{
+				path: "bifrost.solution.yaml",
+				content: JSON.stringify({
+					slug,
+					name: slug,
+					global_repo_access: false,
+				}),
+			},
+			{
+				path: workflowPath,
+				content:
+					"from bifrost import workflow\n@workflow\nasync def run():\n    return {}\n",
+			},
+			{
+				path: ".bifrost/workflows.yaml",
+				content: JSON.stringify({
+					workflows: {
+						[manifestId]: {
+							id: manifestId,
+							name: workflowName,
+							function_name: "run",
+							path: workflowPath,
+							type: "workflow",
+						},
+					},
+				}),
+			},
+		]);
+		const deploy = await api.post(`/api/solutions/${solutionId}/deploy`, {
+			multipart: {
+				file: {
+					name: `${slug}.zip`,
+					mimeType: "application/zip",
+					buffer: bundle,
+				},
+			},
+		});
+		expect(deploy.status(), await deploy.text()).toBe(202);
+		const { deploy_job_id: jobId } = (await deploy.json()) as {
+			deploy_job_id: string;
+		};
+		await expect
+			.poll(
+				async () => {
+					const job = await api.get(
+						`/api/solutions/deploy-jobs/${jobId}`,
+					);
+					expect(job.ok(), await job.text()).toBe(true);
+					const { status, error } = (await job.json()) as {
+						status: string;
+						error?: string;
+					};
+					if (status === "failed")
+						throw new Error(error || "Solution deployment failed");
+					return status;
+				},
+				{ timeout: 30_000 },
+			)
+			.toBe("succeeded");
+
+		const identity = await api.post("/api/identities", {
+			data: { name: identityName, organization_id: null },
+		});
+		expect(identity.status(), await identity.text()).toBe(201);
+		identityId = ((await identity.json()) as { id: string }).id;
+
+		await page.goto("/workflows");
+		await page
+			.getByPlaceholder("Search by name, description, or category...")
+			.fill(workflowName);
+		await page
+			.getByRole("button", {
+				name: `${workflowName} actions`,
+				exact: true,
+			})
+			.click();
+		await page
+			.getByRole("menuitem", { name: "View Settings", exact: true })
+			.click();
+		const dialog = page.getByRole("dialog", {
+			name: "Edit Workflow Settings",
+		});
+		await dialog.getByRole("tab", { name: "Access", exact: true }).click();
+		const identityPicker = dialog.getByRole("combobox", {
+			name: "Runs Unattended As",
+		});
+		await expect(identityPicker).toContainText("Default Identity");
+		await identityPicker.click();
+		await page.getByPlaceholder("Search identities").fill(identityName);
+		await page.getByRole("option", { name: identityName }).click();
+		await expect(page.getByText("Identity changed")).toBeVisible();
+		await expect(identityPicker).toContainText(identityName);
+	} finally {
+		const deleted = await api.delete(`/api/solutions/${solutionId}`, {
+			params: { confirm: slug },
+		});
+		expect(deleted.ok(), await deleted.text()).toBe(true);
+		if (identityId) {
+			const removed = await api.delete(`/api/identities/${identityId}`);
+			expect(removed.ok(), await removed.text()).toBe(true);
+		}
+	}
 });
