@@ -92,6 +92,20 @@ router = APIRouter(prefix="/api/workflows", tags=["Workflows"])
 # =============================================================================
 
 
+def _sets_only_run_identity(request: WorkflowUpdateRequest) -> bool:
+    """True when the request changes nothing but the run identity.
+
+    The access panel sends ``clear_roles: false`` with the identity; that leaves
+    role assignments untouched, so it does not make the request a broader edit.
+    """
+    fields = request.model_fields_set
+    return (
+        "run_identity_id" in fields
+        and fields - {"run_identity_id"} <= {"clear_roles"}
+        and not request.clear_roles
+    )
+
+
 def _convert_workflow_orm_to_schema(
     workflow: WorkflowORM,
     default_permission_mode: WorkflowPermissionMode,
@@ -938,7 +952,10 @@ async def update_workflow(
         await _require_workflow_permission(db, user, workflow, "workflows.readwrite")
 
         # Solution-managed workflows are read-only here; deploy is the writer.
-        assert_not_solution_managed(workflow)
+        # Who a workflow runs as is install-local, like its endpoint keys, so a
+        # request that sets only that may change a managed workflow.
+        if not _sets_only_run_identity(request):
+            assert_not_solution_managed(workflow)
 
         # Update organization_id - use model_fields_set to distinguish "not provided" from "explicitly null"
         if "organization_id" in request.model_fields_set:
@@ -1201,6 +1218,7 @@ async def update_workflow(
                 "name": workflow.name,
                 "organization_id": str(workflow.organization_id) if workflow.organization_id else None,
                 "access_level": workflow.access_level,
+                "run_identity_id": str(workflow.run_identity_id) if workflow.run_identity_id else None,
             },
         )
         role_ids = (await _get_workflow_role_ids(db, [workflow.id])).get(workflow.id, [])

@@ -7,10 +7,13 @@ MCP tools, CLI mutation commands — must refuse to change it (success-criteria
 loading the target row, before applying any change.
 
 The instance still owns the few things that cannot be portable — OAuth token
-mappings, secret config *values*, and workflow endpoint API keys (criterion 7).
-OAuth/config values live on their own records, so they never call this guard.
-Workflow keys predate Solutions and are columns on Workflow; the backstop allows
-only those runtime key columns to change on a managed Workflow.
+mappings, secret config *values*, workflow endpoint API keys (criterion 7), and
+the identity a workflow runs as when no person starts it. OAuth/config values
+live on their own records, so they never call this guard. Workflow keys and the
+run identity are columns on Workflow; the backstop allows only those
+install-local columns to change on a managed Workflow. The portable manifest
+has no run identity, and deploy preserves the column, so an operator's choice
+survives redeployment and never travels with the Solution.
 """
 
 from __future__ import annotations
@@ -85,6 +88,10 @@ _WORKFLOW_RUNTIME_KEY_FIELDS = {
     "api_key_expires_at",
 }
 
+# Columns an instance may set on a managed Workflow outside deploy: the
+# runtime keys above, plus the identity it runs as when no person starts it.
+WORKFLOW_INSTALL_LOCAL_FIELDS = _WORKFLOW_RUNTIME_KEY_FIELDS | {"run_identity_id"}
+
 
 def _instance_is_managed(obj: Any) -> bool:
     if obj.__class__.__name__ in _OPERATIONAL_SOLUTION_ROW_NAMES:
@@ -105,7 +112,7 @@ def _managed_dirty_change_is_allowed(obj: Any) -> bool:
     if obj.__class__.__name__ != "Workflow":
         return False
     changed = _changed_column_fields(obj)
-    return bool(changed) and changed <= _WORKFLOW_RUNTIME_KEY_FIELDS
+    return bool(changed) and changed <= WORKFLOW_INSTALL_LOCAL_FIELDS
 
 
 def install_solution_write_guard() -> None:
