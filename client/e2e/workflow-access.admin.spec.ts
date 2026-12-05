@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 
 import { test, expect, type AuthedApi } from "./fixtures/api-fixture";
+import { buildSolutionZip } from "./fixtures/solution-zip";
 
 const SUFFIX = randomUUID().replaceAll("-", "").slice(0, 12);
 const ORG_NAME = `Contoso ${SUFFIX}`;
@@ -115,10 +116,14 @@ test.describe("Workflow access panel", () => {
 			name: "Edit Workflow Settings",
 		});
 		await dialog.getByRole("tab", { name: "Access", exact: true }).click();
-		await expect(dialog.getByText("Full Access", { exact: true })).toBeVisible();
-		await expect(dialog.getByText(
-			"Full Access adds every permission, including Secrets, within the run user's organization reach.",
-		)).toBeVisible();
+		await expect(
+			dialog.getByText("Full Access", { exact: true }),
+		).toBeVisible();
+		await expect(
+			dialog.getByText(
+				"Full Access adds every permission, including Secrets, within the run user's organization reach.",
+			),
+		).toBeVisible();
 
 		const runsAs = dialog.getByRole("combobox", {
 			name: "Runs Unattended As",
@@ -174,21 +179,43 @@ test("chooses an unattended identity for an installed Solution workflow", async 
 	let identityId: string | undefined;
 
 	try {
-		const deploy = await api.post(`/api/solutions/${solutionId}/deploy`, {
-			data: {
-				python_files: {
-					[workflowPath]:
-						"from bifrost import workflow\n@workflow\nasync def run():\n    return {}\n",
-				},
-				workflows: [
-					{
-						id: randomUUID(),
-						name: workflowName,
-						function_name: "run",
-						path: workflowPath,
-						type: "workflow",
+		const manifestId = randomUUID();
+		const bundle = buildSolutionZip([
+			{
+				path: "bifrost.solution.yaml",
+				content: JSON.stringify({
+					slug,
+					name: slug,
+					global_repo_access: false,
+				}),
+			},
+			{
+				path: workflowPath,
+				content:
+					"from bifrost import workflow\n@workflow\nasync def run():\n    return {}\n",
+			},
+			{
+				path: ".bifrost/workflows.yaml",
+				content: JSON.stringify({
+					workflows: {
+						[manifestId]: {
+							id: manifestId,
+							name: workflowName,
+							function_name: "run",
+							path: workflowPath,
+							type: "workflow",
+						},
 					},
-				],
+				}),
+			},
+		]);
+		const deploy = await api.post(`/api/solutions/${solutionId}/deploy`, {
+			multipart: {
+				file: {
+					name: `${slug}.zip`,
+					mimeType: "application/zip",
+					buffer: bundle,
+				},
 			},
 		});
 		expect(deploy.status(), await deploy.text()).toBe(202);
