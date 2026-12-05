@@ -1,0 +1,12 @@
+{
+  "key": "pr:1573",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Fix execution admission for a stale learned memory request; no customer-facing change.",
+  "review": {
+    "status": "draft",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1573"
+    ]
+  }
+}
