@@ -21,7 +21,7 @@
  */
 
 import type { Plugin } from "vite";
-import { PLATFORM_MODULES, stubUrlFor } from "../lib/platform-modules";
+import { PLATFORM_MODULES, stubUrlFor } from "../lib/platform-modules.ts";
 
 const VALID_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 

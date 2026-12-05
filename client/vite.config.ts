@@ -2,7 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
-import { bifrostModuleStubs } from "./src/build-plugins/bifrost-module-stubs";
+import { bifrostModuleStubs } from "./src/build-plugins/bifrost-module-stubs.ts";
 
 function embeddedFramePolicy(): Plugin {
 	return {
@@ -70,7 +70,7 @@ export default defineConfig({
 	],
 	resolve: {
 		alias: {
-			"@": path.resolve(__dirname, "./src"),
+			"@": path.resolve(import.meta.dirname, "./src"),
 		},
 	},
 	build: {
