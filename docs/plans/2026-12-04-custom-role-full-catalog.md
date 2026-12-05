@@ -215,3 +215,7 @@ After the second preview, Jack asked for descriptions and a denser layout. The c
 - `./test.sh client unit src/components/roles/RolePermissionsPanel.test.tsx` passed all 17 tests.
 - `(cd client && npm run tsc && npm run lint)` passed under Node 26.
 - `./test.sh client e2e --screenshots e2e/roles.detail.admin.spec.ts -g 'members adds and removes a user'` passed setup and the role case. The browser capture shows the Workflow description and the persisted write grant in the same resource row.
+
+### Merge authorization
+
+The maintainer authorized the merge after reviewing the compact layout. The canonical disposition records the two-sentence Product Update previously presented in the thread. `scripts/product_updates.py validate-event` passed with a normalized merge-group event for this PR, and `scripts/product_updates.py validate` passed against the frozen inventory.

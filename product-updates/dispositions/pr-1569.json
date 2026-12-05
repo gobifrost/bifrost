@@ -2,12 +2,13 @@
   "key": "pr:1569",
   "classification": "other",
   "entry_ids": [],
-  "summary": "Custom roles can now grant any permission in the catalog; privileged permissions still require Privileged Access.",
+  "summary": "You can now grant workflow write access and other catalog permissions from a custom role’s Permissions tab. Granting privileged permissions still requires Privileged Access.",
   "review": {
-    "status": "draft",
+    "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/issues/1567",
-      "https://github.com/gobifrost/bifrost/pull/1569"
+      "https://github.com/gobifrost/bifrost/pull/1569",
+      "The revised summary was presented in the implementation thread before the maintainer authorized the merge. “If you’re happy I say we can merge.”"
     ]
   }
 }
