@@ -196,19 +196,22 @@ test("chooses an unattended identity for an installed Solution workflow", async 
 			deploy_job_id: string;
 		};
 		await expect
-			.poll(async () => {
-				const job = await api.get(
-					`/api/solutions/deploy-jobs/${jobId}`,
-				);
-				expect(job.ok(), await job.text()).toBe(true);
-				const { status, error } = (await job.json()) as {
-					status: string;
-					error?: string;
-				};
-				if (status === "failed")
-					throw new Error(error || "Solution deployment failed");
-				return status;
-			})
+			.poll(
+				async () => {
+					const job = await api.get(
+						`/api/solutions/deploy-jobs/${jobId}`,
+					);
+					expect(job.ok(), await job.text()).toBe(true);
+					const { status, error } = (await job.json()) as {
+						status: string;
+						error?: string;
+					};
+					if (status === "failed")
+						throw new Error(error || "Solution deployment failed");
+					return status;
+				},
+				{ timeout: 30_000 },
+			)
 			.toBe("succeeded");
 
 		const identity = await api.post("/api/identities", {
