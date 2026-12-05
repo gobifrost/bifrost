@@ -75,6 +75,7 @@ async def test_config_metadata_redacts_a_secret_without_decrypting(monkeypatch) 
 async def test_an_integration_call_is_noted_once_with_the_secrets_it_read(collector) -> None:
     org = uuid4()
     provider = SimpleNamespace(
+        id=uuid4(),
         encrypted_client_secret=encrypt_secret("PLAIN-CLIENT"),
         provider_name="Example",
         client_id="client-id",

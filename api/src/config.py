@@ -8,9 +8,48 @@ All configuration is centralized here for easy management.
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
+from uuid import UUID
 
-from pydantic import AliasChoices, Field, SecretStr, computed_field, field_validator
+from pydantic import (
+    AliasChoices, BaseModel, ConfigDict, Field, SecretStr, computed_field, field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class OutboundOAuthAssertion(BaseModel):
+    """A deployment-owned binding for one provider and credential scope."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    organization_id: UUID | None
+    client_id: str = Field(min_length=1)
+    token_url: str
+    token_file: Path
+    scopes: tuple[str, ...] = ()
+    audience: str | None = None
+
+    @field_validator("token_url")
+    @classmethod
+    def validate_token_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.fragment
+            or any(char.isspace() or char in "{}" for char in value)
+        ):
+            raise ValueError("Expected a fixed HTTPS OAuth token URL without credentials or a fragment")
+        return value
+
+    @field_validator("token_file")
+    @classmethod
+    def validate_token_file(cls, path: Path) -> Path:
+        if not path.is_absolute():
+            raise ValueError("Expected an absolute path to the projected OAuth assertion")
+        return path
 
 
 class Settings(BaseSettings):
@@ -32,6 +71,11 @@ class Settings(BaseSettings):
 
     worker_capacity_url: str | None = Field(default=None, description="External physical-capacity provider HTTPS endpoint")
     worker_capacity_token: SecretStr | None = Field(default=None, repr=False, exclude=True)
+
+    outbound_oauth_assertions: dict[UUID, OutboundOAuthAssertion] = Field(
+        default_factory=dict, repr=False, exclude=True,
+        description="Deployment-owned projected JWT bindings keyed by OAuth provider ID",
+    )
 
     # ==========================================================================
     # Environment

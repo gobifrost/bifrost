@@ -38,6 +38,7 @@ from src.jobs.platform.system_maintenance import (
     OAuthRefreshPayload,
 )
 from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
+from src.services.oauth_assertion import assertion_binding
 from src.services.oauth_entity_id import extract_entity_id
 from src.services.oauth_provider import (
     append_query_params,
@@ -578,17 +579,25 @@ async def refresh_token(
         ctx.db, org_id=provider.organization_id, is_superuser=False
     )
 
-    # For authorization_code flows we need the stored token up front.
+    # Include the existing row for assertion mode to check its MCP bindings
+    # before replacing its access token.
+    binding = assertion_binding(provider.id)
     stored_token: OAuthToken | None = None
-    if provider.oauth_flow_type != "client_credentials":
+    if provider.oauth_flow_type != "client_credentials" or binding is not None:
         stored_token = await token_repo.get_token(connection_name)
-        if not stored_token or not stored_token.encrypted_refresh_token:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No refresh token available for this connection",
-            )
+    if provider.oauth_flow_type != "client_credentials" and (
+        not stored_token or not stored_token.encrypted_refresh_token
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No refresh token available for this connection",
+        )
 
-    if provider.oauth_flow_type == "client_credentials" and not provider.encrypted_client_secret:
+    if (
+        provider.oauth_flow_type == "client_credentials"
+        and not provider.encrypted_client_secret
+        and binding is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Client secret is required for client_credentials flow",

@@ -1,5 +1,8 @@
 # Workload Identity Federation
 
+For application credentials used by Bifrost when it calls external services,
+see [Outbound OAuth Client Assertions](outbound-oauth-assertions.md).
+
 Federated credentials let an external workload exchange a signed JWT for a short-lived Bifrost access token acting as an existing non-human Identity. They do not create a human session or a refresh token.
 
 The RFC 8693 grant issues tokens for this Bifrost API only. Explicit target

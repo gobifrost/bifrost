@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import aiohttp
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from src.core.security import decrypt_secret, encrypt_secret
+from src.services.oauth_assertion import AssertionExchangeError, assertion_binding, exchange_assertion
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -459,6 +460,26 @@ async def get_url_resolution_defaults(
     return defaults
 
 
+async def _assertion_token_conflicts(
+    db: "AsyncSession", token: "OAuthToken", client_id: str,
+) -> bool:
+    from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
+
+    # A service token can have been provisioned using the MCP connection's
+    # own client ID rather than the OAuth provider's client ID.
+    mismatched_service = select(MCPConnection.id).where(
+        MCPConnection.service_oauth_token_id == token.id,
+        or_(
+            MCPConnection.client_id != client_id,
+            MCPConnection.organization_id.is_distinct_from(token.organization_id),
+        ),
+    )
+    delegated = select(UserMCPCredential.id).where(UserMCPCredential.oauth_token_id == token.id)
+    return token.user_id is not None or await db.scalar(
+        mismatched_service.union_all(delegated).limit(1)
+    ) is not None
+
+
 async def build_token_refresh_context(
     db: "AsyncSession",
     provider: "OAuthProvider",
@@ -580,9 +601,17 @@ async def build_token_refresh_context(
                 "entity_id"
             )
 
+    binding = assertion_binding(provider.id)
+    if not context_error and binding is not None and token is not None:
+        if token.provider_id != provider.id or token.organization_id != org_id:
+            context_error = "OAuth assertion cannot replace a token from a different provider or organization"
+        elif await _assertion_token_conflicts(db, token, binding.client_id):
+            context_error = "OAuth assertion cannot replace a token bound to a different client or a user"
+
     return {
         "token_id": token.id if token else None,
         "provider_id": provider.id,
+        "organization_id": effective_org_id,
         "provider_name": provider.provider_name,
         "oauth_flow_type": provider.oauth_flow_type,
         "client_id": provider.client_id,
@@ -632,13 +661,18 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
         )
         return outcome
 
+    binding = None
     try:
         if td.get("context_error"):
             outcome["error"] = td["context_error"]
             return outcome
 
+        binding = assertion_binding(td["provider_id"])
+        if binding is not None and td["oauth_flow_type"] != "client_credentials":
+            raise AssertionExchangeError("OAuth assertions require client_credentials")
+
         client_secret: str | None = None
-        if td["encrypted_client_secret"]:
+        if binding is None and td["encrypted_client_secret"]:
             raw = td["encrypted_client_secret"]
             client_secret = decrypt_secret(
                 raw.decode() if isinstance(raw, bytes) else raw
@@ -660,7 +694,20 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
 
         oauth_client = OAuthProviderClient()
 
-        if td["oauth_flow_type"] == "client_credentials":
+        if binding is not None:
+            if (
+                binding.organization_id != td["organization_id"]
+                or binding.client_id != td["client_id"]
+                or binding.token_url != token_url
+                or binding.scopes != tuple(td["scopes"] or ())
+                or binding.audience != td["audience"]
+            ):
+                raise AssertionExchangeError("OAuth request does not match the deployed assertion binding")
+            result = await exchange_assertion(
+                binding, timeout=oauth_client.timeout, max_attempts=oauth_client.max_retries,
+            )
+            success = True
+        elif td["oauth_flow_type"] == "client_credentials":
             if not client_secret:
                 outcome["error"] = (
                     f"No client secret for client_credentials provider "
@@ -738,7 +785,13 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
 
         return outcome
 
+    except AssertionExchangeError as e:
+        outcome["error"] = str(e)
+        return outcome
     except Exception as e:
+        if binding is not None:
+            outcome["error"] = "OAuth assertion exchange failed unexpectedly"
+            return outcome
         logger.exception(f"Error refreshing OAuth token: {e}", exc_info=True)
         outcome["error"] = f"Token refresh failed: {str(e)[:200]}"
         return outcome

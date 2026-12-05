@@ -164,6 +164,7 @@ async def build_oauth_data(
     oauth_scope: str | None = None,
     external: bool = False,
     can_read_secrets: bool = False,
+    organization_id: UUID | None = None,
 ) -> dict[str, Any]:
     """Build the OAuth data dict from provider and token.
 
@@ -198,13 +199,20 @@ async def build_oauth_data(
     # Secrets this call decrypts, noted once per call for the run's access checks.
     secrets_read: list[str] = []
     from src.core.security import SECRET_PLACEHOLDER
+    from src.services.oauth_assertion import assertion_binding
+
+    binding = assertion_binding(provider.id)
+    uses_assertion = binding is not None
+    if uses_assertion and oauth_scope:
+        raise IntegrationServiceError(400, "OAuth assertion connections do not support scope overrides")
+    has_client_secret = bool(provider.encrypted_client_secret) and not uses_assertion
 
     client_secret = (
         SECRET_PLACEHOLDER
-        if provider.encrypted_client_secret and not external and not can_read_secrets
+        if has_client_secret and not external and not can_read_secrets
         else None
     )
-    if provider.encrypted_client_secret and not external and can_read_secrets:
+    if has_client_secret and not external and can_read_secrets:
         secrets_read.append("client_secret")
         try:
             raw = provider.encrypted_client_secret
@@ -223,6 +231,19 @@ async def build_oauth_data(
             defaults=provider.token_url_defaults,
         )
 
+    if binding is not None and token is not None:
+        if (
+            token.provider_id != provider.id
+            or token.user_id is not None
+            or token.organization_id != binding.organization_id
+            or binding.token_url != resolved_token_url
+            or binding.client_id != provider.client_id
+            or binding.scopes != tuple(provider.scopes or ())
+            or binding.audience != provider.audience
+            or ("{entity_id}" in provider.token_url and token.organization_id != organization_id)
+        ):
+            token = None
+
     access_token = (
         SECRET_PLACEHOLDER
         if token is not None and token.encrypted_access_token and not can_read_secrets
@@ -236,7 +257,7 @@ async def build_oauth_data(
     expires_at = None
 
     # Check if we should auto-fetch a fresh token
-    if should_auto_refresh_token(provider, entity_id, oauth_scope):
+    if not uses_assertion and should_auto_refresh_token(provider, entity_id, oauth_scope):
         if not can_read_secrets:
             if oauth_scope:
                 raise IntegrationServiceError(
@@ -247,7 +268,7 @@ async def build_oauth_data(
                 "client_id": provider.client_id,
                 "client_secret": (
                     SECRET_PLACEHOLDER
-                    if provider.encrypted_client_secret and not external
+                    if has_client_secret and not external
                     else None
                 ),
                 "authorization_url": provider.authorization_url,
@@ -466,6 +487,7 @@ async def get_sdk_integration_dict(
                     oauth_scope=oauth_scope,
                     external=external,
                     can_read_secrets=can_read_secrets,
+                    organization_id=org_id,
                 )
 
         logger.info(f"SDK retrieved integration '{log_safe(name)}' (org mapping)")
@@ -516,6 +538,7 @@ async def get_sdk_integration_dict(
                 _decrypt_secret,
                 oauth_scope=oauth_scope,
                 can_read_secrets=can_read_secrets,
+                organization_id=org_id,
             )
 
     logger.info(f"SDK retrieved integration '{log_safe(name)}' (defaults)")
@@ -1055,6 +1078,8 @@ async def refresh_sdk_oauth_token(
             provider.id, for_update=True,
         )
 
+    from src.services.oauth_assertion import assertion_binding
+
     # Build the context dict and delegate to the shared primitive.
     # An authorization-code refresh uses the selected credential's scope.
     # Client credentials mint afresh from the caller-authorized configuration;
@@ -1062,7 +1087,11 @@ async def refresh_sdk_oauth_token(
     td = await build_token_refresh_context(
         db=session,
         provider=provider,
-        token=stored_token if provider.oauth_flow_type == "authorization_code" else None,
+        token=(
+            stored_token
+            if provider.oauth_flow_type == "authorization_code" or assertion_binding(provider.id) is not None
+            else None
+        ),
         org_id=org_id,
     )
     outcome = await refresh_oauth_token_http(td)

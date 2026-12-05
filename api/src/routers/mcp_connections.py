@@ -54,6 +54,7 @@ from src.services.mcp_client.oauth_state import (
     generate_pkce_verifier,
     remember_nonce,
 )
+from src.services.oauth_assertion import assertion_binding
 from src.services.oauth_provider import (
     OAuthProviderClient,
     append_query_params,
@@ -302,6 +303,11 @@ async def _activate_client_credentials(
     call site rather than using ``provider.client_id`` /
     ``provider.encrypted_client_secret``.
     """
+    if assertion_binding(provider.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Use scoped OAuth refresh for assertion-bound MCP service credentials",
+        )
     if not provider.token_url:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

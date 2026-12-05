@@ -42,6 +42,7 @@ from src.core.security import decrypt_secret
 from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
 from src.models.orm.oauth import OAuthProvider, OAuthToken
 from src.services.mcp_client.errors import MisconfigError, NeedsReauthError
+from src.services.oauth_assertion import assertion_binding
 from src.services.oauth_provider import (
     build_token_refresh_context,
     refresh_oauth_token_http,
@@ -158,6 +159,12 @@ def service_token_binding_error(
         return "connection server has no OAuth provider"
     if token.provider_id != provider_id:
         return "service OAuth token uses a different OAuth provider"
+    binding = assertion_binding(provider_id)
+    if binding is not None and (
+        binding.client_id != connection.client_id
+        or binding.organization_id != connection.organization_id
+    ):
+        return "service OAuth token does not match the deployed assertion binding"
     return None
 
 

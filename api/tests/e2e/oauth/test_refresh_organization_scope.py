@@ -166,3 +166,88 @@ async def test_new_acquisition_preserves_shared_defaults_without_mapping(
         assert auth.organization_id == c.org
         assert auth.entity_id == "shared-tenant"
         assert auth.access_token == "new-access"
+
+
+@pytest.mark.parametrize("same_client", [True, False])
+async def test_mcp_assertion_refresh_preserves_client_and_org(
+    db_session, credentials, monkeypatch, tmp_path, same_client,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from src.config import OutboundOAuthAssertion
+    from src.models.orm.external_mcp import MCPConnection, MCPServer
+    from src.services.mcp_client.auth_resolution import (
+        _refresh_token_in_place,
+        service_token_binding_error,
+    )
+
+    c = credentials
+    selected = c.foreign_token
+    selected_id = selected.id
+    provider_org = selected.organization_id
+    binding = OutboundOAuthAssertion(
+        organization_id=provider_org,
+        client_id=c.provider.client_id,
+        token_url="https://login.example.test/tenant-1/token",
+        token_file=tmp_path / "assertion.jwt",
+    )
+    server = MCPServer(
+        name=f"assertion-{uuid4()}",
+        server_url="https://mcp.example.test",
+        oauth_provider_id=c.provider_id,
+    )
+    connection = MCPConnection(
+        server=server,
+        organization_id=provider_org,
+        client_id=binding.client_id if same_client else "different-client",
+        encrypted_client_secret="old-ciphertext",
+        service_oauth_token_id=selected_id,
+    )
+    db_session.add(connection)
+    await db_session.commit()
+    monkeypatch.setattr(
+        "src.config.get_settings",
+        lambda: SimpleNamespace(outbound_oauth_assertions={c.provider_id: binding}),
+    )
+    exchange = AsyncMock(return_value={
+        "access_token": "new-mcp-token",
+        "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+    })
+    monkeypatch.setattr("src.services.oauth_provider.exchange_assertion", exchange)
+
+    try:
+        binding_error = service_token_binding_error(connection, selected)
+        assert (binding_error is None) is same_client
+        assert await _refresh_token_in_place(selected, c.provider, db_session) is same_client
+        assert selected.id == selected_id and selected.organization_id == provider_org
+        if same_client:
+            exchange.assert_awaited_once()
+            assert exchange.call_args.args == (binding,)
+            assert selected.encrypted_access_token != b"foreign"
+        else:
+            exchange.assert_not_called()
+            assert selected.encrypted_access_token == b"foreign"
+        await db_session.refresh(c.global_token)
+        assert c.global_token.encrypted_access_token == b"global"
+    finally:
+        await db_session.delete(server)
+        await db_session.commit()
+
+
+async def test_assertion_context_refuses_mapping_to_global_token(db_session, credentials, monkeypatch, tmp_path):
+    from src.config import OutboundOAuthAssertion
+
+    c = credentials
+    binding = OutboundOAuthAssertion(
+        organization_id=c.org,
+        client_id=c.provider.client_id,
+        token_url="https://login.example.test/tenant-0/token",
+        token_file=tmp_path / "assertion.jwt",
+    )
+    monkeypatch.setattr("src.services.oauth_provider.assertion_binding", lambda _: binding)
+
+    td = await build_token_refresh_context(db_session, c.provider, c.global_token, org_id=c.org)
+
+    assert td["context_error"] == (
+        "OAuth assertion cannot replace a token from a different provider or organization"
+    )
