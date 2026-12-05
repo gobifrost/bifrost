@@ -26,6 +26,8 @@ from src.models.enums import ExecutionStatus
 from src.models.orm.config import SystemConfig
 from src.models.orm.execution_workers import ExecutionWorker
 from src.models.orm.executions import Execution
+from src.models.orm.file_index import FileIndex, SolutionFileIndex
+from src.models.orm.solutions import Solution
 from src.models.orm.work_dispatches import WorkDispatch
 from src.models.orm.workflows import Workflow
 from src.services import work_dispatch
@@ -2238,6 +2240,107 @@ async def test_a_workflow_run_requests_its_learned_peak_or_the_default(db) -> No
                 delete(Execution).where(Execution.workflow_id.in_((learned.id, new.id)))
             )
             await session.execute(delete(Workflow).where(Workflow.id.in_((learned.id, new.id))))
+            await session.commit()
+
+
+@pytest.mark.parametrize("installed", [False, True], ids=["workspace", "solution"])
+async def test_a_redeployed_entry_source_drops_the_old_learned_peak(db, installed: bool) -> None:
+    path = f"workflows/stale-{uuid4().hex}.py"
+    solution = Solution(id=uuid4(), slug=f"memory-{uuid4().hex[:8]}", name="Memory test") if installed else None
+    workflow = Workflow(
+        id=uuid4(), name=f"stale-{uuid4().hex[:8]}", function_name="main",
+        path=path, type="workflow", is_active=True,
+        solution_id=solution.id if solution else None,
+        learned_memory_bytes=GIB, learned_memory_code_hash="old-digest",
+    )
+    async with db.sessions() as session:
+        if solution:
+            session.add(solution)
+            await session.flush()
+            session.add(SolutionFileIndex(solution_id=solution.id, path=path, content_hash="new-digest"))
+        session.add(workflow)
+        session.add(
+            FileIndex(path=path, content_hash="old-digest" if solution else "new-digest")
+        )
+        await session.commit()
+
+    execution_id = str(uuid4())
+    try:
+        await _publish_pending(
+            execution_id=execution_id, workflow_id=str(workflow.id), parameters={}, org_id=None,
+            user_id="00000000-0000-0000-0000-000000000001", user_name="Dev", user_email="",
+            form_id=None, startup=None, form_inputs={}, embed={}, api_key_id=None,
+            sync=False, is_platform_admin=True, file_path=None, lineage=None,
+        )
+        async with db.sessions() as session:
+            request = await session.scalar(
+                select(WorkDispatch.memory_request_bytes).where(
+                    WorkDispatch.subject_id == UUID(execution_id)
+                )
+            )
+            stored = await session.get(Workflow, workflow.id)
+        assert request == DEFAULT_WORKFLOW_REQUEST_BYTES
+        assert stored.learned_memory_bytes is None
+        assert stored.learned_memory_code_hash == "new-digest"
+    finally:
+        async with db.sessions() as session:
+            await session.execute(
+                delete(WorkDispatch).where(WorkDispatch.subject_id == UUID(execution_id))
+            )
+            await session.execute(
+                delete(Execution).where(Execution.workflow_id == workflow.id)
+            )
+            await session.execute(
+                delete(FileIndex).where(FileIndex.path == path)
+            )
+            await session.execute(delete(Workflow).where(Workflow.id == workflow.id))
+            if solution:
+                await session.execute(delete(Solution).where(Solution.id == solution.id))
+            await session.commit()
+
+
+async def test_a_declared_request_survives_a_source_change(db) -> None:
+    workflow = Workflow(
+        id=uuid4(), name=f"declared-{uuid4().hex[:8]}", function_name="main",
+        path="workflows/declared.py", type="workflow", is_active=True,
+        learned_memory_bytes=GIB, learned_memory_code_hash="old-digest",
+        memory_request_mib=512,
+    )
+    async with db.sessions() as session:
+        session.add(workflow)
+        session.add(
+            FileIndex(path="workflows/declared.py", content_hash="new-digest")
+        )
+        await session.commit()
+
+    execution_id = str(uuid4())
+    try:
+        await _publish_pending(
+            execution_id=execution_id, workflow_id=str(workflow.id), parameters={}, org_id=None,
+            user_id="00000000-0000-0000-0000-000000000001", user_name="Dev", user_email="",
+            form_id=None, startup=None, form_inputs={}, embed={}, api_key_id=None,
+            sync=False, is_platform_admin=True, file_path=None, lineage=None,
+        )
+        async with db.sessions() as session:
+            request = await session.scalar(
+                select(WorkDispatch.memory_request_bytes).where(
+                    WorkDispatch.subject_id == UUID(execution_id)
+                )
+            )
+            stored = await session.get(Workflow, workflow.id)
+        assert request == 512 * MIB
+        assert stored.learned_memory_bytes == GIB
+        assert stored.learned_memory_code_hash == "old-digest"
+    finally:
+        async with db.sessions() as session:
+            await session.execute(delete(WorkDispatch))
+            await session.execute(
+                delete(Execution).where(Execution.workflow_id == workflow.id)
+            )
+            await session.execute(
+                delete(FileIndex).where(FileIndex.path == "workflows/declared.py")
+            )
+            await session.execute(delete(Workflow).where(Workflow.id == workflow.id))
             await session.commit()
 
 

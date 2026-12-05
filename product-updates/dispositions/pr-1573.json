@@ -1,0 +1,12 @@
+{
+  "key": "pr:1573",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine bug fix for workflow admission after redeploying source with a stale learned memory estimate.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1573"
+    ]
+  }
+}
