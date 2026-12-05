@@ -180,7 +180,7 @@ async def test_moving_an_install_refuses_a_run_identity_that_would_not_fit(
             f"/api/solutions/{solution_id}", headers=headers, json={"organization_id": org1["id"]}
         )
         assert moved.status_code == 409, moved.text
-        assert f"move_{suffix} runs as" in moved.json()["detail"]
+        assert f"move_{suffix}" in moved.json()["detail"]
         shown = e2e_client.get(f"/api/workflows/{workflow_id}", headers=headers)
         assert shown.json()["organization_id"] in (None, "")
 

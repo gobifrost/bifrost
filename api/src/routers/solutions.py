@@ -2234,7 +2234,7 @@ async def _require_run_identities_fit(
     scope change is the one place it could stop fitting. The operator moves
     those workflows to a fitting identity (or back to the default) first.
     """
-    from shared.identities import identity_label, organization_name, run_identity_allowed
+    from shared.identities import run_identity_allowed
 
     rows = (
         await db.execute(
@@ -2254,11 +2254,11 @@ async def _require_run_identities_fit(
         for identity in await db.scalars(select(User).where(User.id.in_(identity_ids)))
     }
     unfit = [
-        f"{name} runs as {identity_label(identity, await organization_name(db, identity))}"
+        name
         for name, identity_id in rows
-        if (identity := identities.get(identity_id)) is not None
+        if identity_id is not None
         and not run_identity_allowed(
-            workflow_organization_id=organization_id, identity=identity
+            workflow_organization_id=organization_id, identity=identities[identity_id]
         )
     ]
     if unfit:
@@ -2266,7 +2266,7 @@ async def _require_run_identities_fit(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 "Change these workflows' run identity before moving the install: "
-                + "; ".join(sorted(unfit))
+                + ", ".join(sorted(unfit))
             ),
         )
 
