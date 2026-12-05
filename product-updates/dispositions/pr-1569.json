@@ -1,0 +1,13 @@
+{
+  "key": "pr:1569",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Custom roles can now grant any permission in the catalog; privileged permissions still require Privileged Access.",
+  "review": {
+    "status": "draft",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/issues/1567",
+      "https://github.com/gobifrost/bifrost/pull/1569"
+    ]
+  }
+}

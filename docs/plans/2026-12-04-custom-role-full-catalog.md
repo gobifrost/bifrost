@@ -175,3 +175,22 @@ Append progress and the final report to this file under `## Progress`: the comma
 | `./test.sh client unit src/components/roles/RolePermissionsPanel.test.tsx` | 22 passed. |
 
 The first targeted Playwright run passed setup and two of three role-detail cases. The new persistence assertion reached sign-in on reload. The trace showed a 200 role-permissions PUT, then a session refresh aborted by reload and two 401 refresh responses. The save now awaits its existing authorization invalidation before the success toast. The test still reloads immediately after success.
+
+### Final report
+
+- `./test.sh client e2e e2e/roles.detail.admin.spec.ts` passed after the save began awaiting the authorization refresh. All three role-detail cases and global setup passed. The client type, lint, and 22 focused Vitest checks passed again with that change.
+- `python3 scripts/product_updates.py validate-event --event-path <pr-event.json> --content-dir product-updates --schema product-updates/schema.json --dispositions product-updates/dispositions.json` passed for the draft disposition and an open PR event.
+- `git diff origin/main...HEAD --check` passed, and `git ls-remote origin refs/heads/main` confirmed the baseline before opening [PR #1569](https://github.com/gobifrost/bifrost/pull/1569). The PR links #1567 with `Fixes #1567`.
+- Verification covered the focused suites in this plan. The full backend, Vitest, and Playwright suites and the all-in-one preflight were outside this run.
+
+#### Files changed
+
+| Area | Files |
+|---|---|
+| API | `api/src/models/contracts/permissions.py`, `api/src/models/contracts/role_assignments.py`, `api/src/routers/roles.py`, `api/src/services/role_permissions.py` |
+| Backend tests | `api/tests/unit/test_role_permissions_service.py`, `api/tests/unit/test_identity_authorization.py`, `api/tests/e2e/api/test_workflow_access_panel.py` |
+| Client | `client/src/components/roles/RolePermissionsPanel.tsx`, `client/src/hooks/useRoles.ts`, `client/src/lib/v1.d.ts` |
+| Client tests | `client/src/components/roles/RolePermissionsPanel.test.tsx`, `client/e2e/roles.detail.admin.spec.ts` |
+| Delivery | `product-updates/dispositions/pr-1569.json` and this plan |
+
+The scoped browser run prompted the authorization refresh ordering change in the save hook. The existing backend guards remained in force throughout both save paths. The only open decision is Jack's approval of the draft Product Updates summary.
