@@ -766,7 +766,7 @@ export function EntityManagement() {
 						} else if (entity.entityType === "app") {
 							const app = entity.original as ApplicationPublic;
 							await updateApplication.mutateAsync({
-								params: { path: { app_id: app.id } },
+								params: { path: { application_ref: app.id } },
 								body: { scope: orgId ?? "global" },
 							});
 						}
@@ -897,7 +897,7 @@ export function EntityManagement() {
 							const app = entity.original as ApplicationPublic;
 							if (clearRoles) {
 								await updateApplication.mutateAsync({
-									params: { path: { app_id: app.id } },
+									params: { path: { application_ref: app.id } },
 									body: {
 										access_level: accessLevel ?? "role_based",
 										role_ids: [],
@@ -905,7 +905,7 @@ export function EntityManagement() {
 								});
 							} else if (accessLevel || addRoleId) {
 								await updateApplication.mutateAsync({
-									params: { path: { app_id: app.id } },
+									params: { path: { application_ref: app.id } },
 									body: {
 										access_level:
 											accessLevel ??

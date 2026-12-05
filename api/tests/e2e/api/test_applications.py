@@ -142,6 +142,29 @@ class TestApplicationCRUD:
         finally:
             _delete_app(e2e_client, platform_admin.headers, app["id"])
 
+    def test_openapi_uses_one_application_detail_path(self, e2e_client):
+        response = e2e_client.get("/openapi.json")
+        assert response.status_code == 200, response.text
+        paths = response.json()["paths"]
+        detail_paths = {
+            path for path in paths
+            if path.startswith("/api/applications/{") and path.count("/") == 3
+        }
+        path = "/api/applications/{application_ref}"
+        assert detail_paths == {path}
+        for method, action, path_format in (
+            ("get", "get", None),
+            ("patch", "update", "uuid"),
+            ("delete", "delete", "uuid"),
+        ):
+            operation = paths[path][method]
+            assert operation["operationId"] == f"apps.{action}"
+            (param,) = [item for item in operation["parameters"] if item["in"] == "path"]
+            assert param["name"] == "application_ref"
+            assert param["required"]
+            assert param["schema"]["type"] == "string"
+            assert param["schema"].get("format") == path_format
+
     def test_get_application_by_slug(self, e2e_client, platform_admin):
         """Get application by slug."""
         app = _create_app(e2e_client, platform_admin.headers, "get-test-app", name="Get Test App")

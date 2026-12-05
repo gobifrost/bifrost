@@ -654,19 +654,19 @@ async def batch_update_application_sdks(
 
 
 @router.get(
-    "/{slug}",
+    "/{application_ref}",
     response_model=ApplicationPublic,
     summary="Get application metadata",
 **operation_route("apps.get"))
 async def get_application(
-    slug: str,
+    application_ref: str,
     ctx: Context,
     user: CurrentUser,
 ) -> ApplicationPublic:
     """Get application metadata by slug (globally unique)."""
     caller = await load_caller(ctx.db, user)
     repo = await _application_repository(ctx, caller)
-    application = await get_application_or_404(ctx, slug)
+    application = await get_application_or_404(ctx, application_ref)
     current_sdk = await load_current_sdk_metadata()
     return await application_to_public(
         application,
@@ -677,17 +677,18 @@ async def get_application(
 
 
 @router.patch(
-    "/{app_id}",
+    "/{application_ref}",
     response_model=ApplicationPublic,
     summary="Update application metadata",
 **operation_route("apps.update"))
 async def update_application(
-    app_id: UUID,
+    application_ref: UUID,
     data: ApplicationUpdate,
     ctx: Context,
     user: CurrentUser,
 ) -> ApplicationPublic:
     """Update application metadata and access control by ID."""
+    app_id = application_ref
     await assert_entity_id_not_solution_managed(ctx.db, Application, app_id)
     existing = await get_application_for_write_or_404(ctx, app_id)
     caller = await load_caller(ctx.db, user)
@@ -760,16 +761,17 @@ async def update_application(
 
 
 @router.delete(
-    "/{app_id}",
+    "/{application_ref}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete application",
 **operation_route("apps.delete"))
 async def delete_application(
-    app_id: UUID,
+    application_ref: UUID,
     ctx: Context,
     user: CurrentUser,
 ) -> None:
     """Delete an application by ID."""
+    app_id = application_ref
     await assert_entity_id_not_solution_managed(ctx.db, Application, app_id)
     application = await get_application_for_write_or_404(ctx, app_id)
     active_deployment_id = application.active_deployment_id

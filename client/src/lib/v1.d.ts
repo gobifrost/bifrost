@@ -11112,7 +11112,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/applications/{slug}": {
+    "/api/applications/{application_ref}": {
         parameters: {
             query?: never;
             header?: never;
@@ -11124,22 +11124,6 @@ export interface paths {
          * @description Get application metadata by slug (globally unique).
          */
         get: operations["apps.get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/applications/{app_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
         put?: never;
         post?: never;
         /**
@@ -54832,7 +54816,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slug: string;
+                application_ref: string;
             };
             cookie?: never;
         };
@@ -54863,7 +54847,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                app_id: string;
+                application_ref: string;
             };
             cookie?: never;
         };
@@ -54892,7 +54876,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                app_id: string;
+                application_ref: string;
             };
             cookie?: never;
         };

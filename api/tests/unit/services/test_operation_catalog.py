@@ -107,7 +107,7 @@ APP_OPERATIONS = {
     ),
     "apps.get": (
         "GET",
-        "/api/applications/{slug}",
+        "/api/applications/{application_ref}",
         ("apps", "get"),
         "bifrost_app_get",
     ),
@@ -119,13 +119,13 @@ APP_OPERATIONS = {
     ),
     "apps.update": (
         "PATCH",
-        "/api/applications/{app_id}",
+        "/api/applications/{application_ref}",
         ("apps", "update"),
         "bifrost_app_update",
     ),
     "apps.delete": (
         "DELETE",
-        "/api/applications/{app_id}",
+        "/api/applications/{application_ref}",
         ("apps", "delete"),
         "bifrost_app_delete",
     ),

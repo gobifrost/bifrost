@@ -133,7 +133,7 @@ export function useAppCodeUpdates(options: UseAppCodeUpdatesOptions) {
 					return (
 						Array.isArray(key) &&
 						key[0] === "get" &&
-						(key[1] === "/api/applications/{slug}" ||
+						(key[1] === "/api/applications/{application_ref}" ||
 							key[1] === "/api/applications")
 					);
 				},

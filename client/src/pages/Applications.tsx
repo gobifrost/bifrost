@@ -259,7 +259,7 @@ export function Applications() {
 		setDeleteError(false);
 		try {
 			await deleteApplication.mutateAsync({
-				params: { path: { app_id: selectedApp.id } },
+				params: { path: { application_ref: selectedApp.id } },
 			});
 			setIsDeleteDialogOpen(false);
 			setSelectedApp(null);

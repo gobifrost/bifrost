@@ -210,9 +210,9 @@ Component-level CRUD:
 ### Applications
 - `POST /api/applications` - Create app
 - `GET /api/applications` - List apps
-- `GET /api/applications/{slug}` - Get metadata
-- `PATCH /api/applications/{slug}` - Update metadata
-- `DELETE /api/applications/{slug}` - Delete app
+- `GET /api/applications/{application_ref}` - Get metadata by slug
+- `PATCH /api/applications/{application_ref}` - Update metadata by UUID
+- `DELETE /api/applications/{application_ref}` - Delete app by UUID
 
 ### Draft/Publish
 - `GET /api/applications/{app_id}/draft` - Get draft definition

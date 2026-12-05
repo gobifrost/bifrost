@@ -1222,34 +1222,6 @@
     "inline_effect": null,
     "intended_change": null,
     "mcp_tool": null,
-    "method": "DELETE",
-    "operation_id": "apps.delete",
-    "path": "/api/applications/{app_id}",
-    "permission": "apps.readwrite",
-    "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "PATCH",
-    "operation_id": "apps.update",
-    "path": "/api/applications/{app_id}",
-    "permission": "apps.readwrite",
-    "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
     "method": "GET",
     "operation_id": null,
     "path": "/api/applications/{app_id}/bundle-asset/{filename}",
@@ -1642,10 +1614,38 @@
     "inline_effect": null,
     "intended_change": null,
     "mcp_tool": null,
+    "method": "DELETE",
+    "operation_id": "apps.delete",
+    "path": "/api/applications/{application_ref}",
+    "permission": "apps.readwrite",
+    "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
     "method": "GET",
     "operation_id": "apps.get",
-    "path": "/api/applications/{slug}",
+    "path": "/api/applications/{application_ref}",
     "permission": "apps.readbasic",
+    "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "PATCH",
+    "operation_id": "apps.update",
+    "path": "/api/applications/{application_ref}",
+    "permission": "apps.readwrite",
     "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
   },
   {
@@ -11190,7 +11190,7 @@
     "operation_id": "apps.delete",
     "path": null,
     "permission": "apps.readwrite",
-    "reason": "Thin MCP wrapper over DELETE /api/applications/{app_id}; inherits that route's entry."
+    "reason": "Thin MCP wrapper over DELETE /api/applications/{application_ref}; inherits that route's entry."
   },
   {
     "access_class": "permission",
@@ -11232,7 +11232,7 @@
     "operation_id": "apps.get",
     "path": null,
     "permission": "apps.readbasic",
-    "reason": "Thin MCP wrapper over GET /api/applications/{slug}; inherits that route's entry."
+    "reason": "Thin MCP wrapper over GET /api/applications/{application_ref}; inherits that route's entry."
   },
   {
     "access_class": "permission",
@@ -11288,7 +11288,7 @@
     "operation_id": "apps.update",
     "path": null,
     "permission": "apps.readwrite",
-    "reason": "Thin MCP wrapper over PATCH /api/applications/{app_id}; inherits that route's entry."
+    "reason": "Thin MCP wrapper over PATCH /api/applications/{application_ref}; inherits that route's entry."
   },
   {
     "access_class": "permission",
