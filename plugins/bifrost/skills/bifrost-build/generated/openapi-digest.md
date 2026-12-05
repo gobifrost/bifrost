@@ -85,8 +85,6 @@
 | POST | `/api/applications` |
 | POST | `/api/applications/sdk/update` |
 | POST | `/api/applications/swap-slugs` |
-| DELETE | `/api/applications/{app_id}` |
-| PATCH | `/api/applications/{app_id}` |
 | GET | `/api/applications/{app_id}/bundle-asset/{filename}` |
 | GET | `/api/applications/{app_id}/bundle-manifest` |
 | GET | `/api/applications/{app_id}/dependencies` |
@@ -115,7 +113,9 @@
 | POST | `/api/applications/{app_id}/sdk/update` |
 | GET | `/api/applications/{app_id}/source` |
 | POST | `/api/applications/{app_id}/validate` |
-| GET | `/api/applications/{slug}` |
+| DELETE | `/api/applications/{application_ref}` |
+| GET | `/api/applications/{application_ref}` |
+| PATCH | `/api/applications/{application_ref}` |
 | GET | `/api/audit` |
 | POST | `/api/audit/exports` |
 | GET | `/api/audit/exports/{job_id}/download` |

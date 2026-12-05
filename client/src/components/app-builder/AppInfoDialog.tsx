@@ -291,7 +291,7 @@ export function AppInfoDialog({
 
 				await updateApplication.mutateAsync({
 					params: {
-						path: { app_id: existingApp.id },
+						path: { application_ref: existingApp.id },
 					},
 					body: {
 						name: values.name,
@@ -362,8 +362,8 @@ export function AppInfoDialog({
 		void queryClient.invalidateQueries({
 			queryKey: [
 				"get",
-				"/api/applications/{slug}",
-				{ params: { path: { slug: existingApp.slug } } },
+				"/api/applications/{application_ref}",
+				{ params: { path: { application_ref: existingApp.slug } } },
 			],
 		});
 		void queryClient.invalidateQueries({ queryKey: ["get", "/api/home"] });
@@ -960,7 +960,7 @@ export function AppInfoDialog({
 										await deleteApplication.mutateAsync({
 											params: {
 												path: {
-													app_id: existingApp.id,
+													application_ref: existingApp.id,
 												},
 											},
 										});

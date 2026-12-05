@@ -130,8 +130,8 @@ describe("AppInfoDialog", () => {
 			["get", "/api/applications"],
 			[
 				"get",
-				"/api/applications/{slug}",
-				{ params: { path: { slug: "logo-app" } } },
+				"/api/applications/{application_ref}",
+				{ params: { path: { application_ref: "logo-app" } } },
 			],
 			["get", "/api/home"],
 		];

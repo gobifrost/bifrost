@@ -122,7 +122,7 @@ export function useAppLiveUpdates(options: UseAppLiveUpdatesOptions) {
 						return (
 							Array.isArray(key) &&
 							key[0] === "get" &&
-							(key[1] === "/api/applications/{slug}" ||
+							(key[1] === "/api/applications/{application_ref}" ||
 								key[1] === "/api/applications")
 						);
 					},
@@ -163,7 +163,7 @@ export function useAppLiveUpdates(options: UseAppLiveUpdatesOptions) {
 				return (
 					Array.isArray(key) &&
 					key[0] === "get" &&
-					(key[1] === "/api/applications/{slug}" ||
+					(key[1] === "/api/applications/{application_ref}" ||
 						key[1] === "/api/applications" ||
 						key[1] === "/api/applications/{app_id}/pages" ||
 						key[1] === "/api/applications/{app_id}/pages/{page_id}")

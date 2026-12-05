@@ -82,10 +82,10 @@ export function useApplications(scope?: string) {
 export function useApplication(slug: string | undefined) {
 	return $api.useQuery(
 		"get",
-		"/api/applications/{slug}",
+		"/api/applications/{application_ref}",
 		{
 			params: {
-				path: { slug: slug ?? "" },
+				path: { application_ref: slug ?? "" },
 			},
 		},
 		{ enabled: !!slug, staleTime: 60_000 },
@@ -126,13 +126,13 @@ export function useUpdateApplication({
 }: { errorToast?: boolean } = {}) {
 	const queryClient = useQueryClient();
 
-	return $api.useMutation("patch", "/api/applications/{app_id}", {
+	return $api.useMutation("patch", "/api/applications/{application_ref}", {
 		onSuccess: (data) => {
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/applications"],
 			});
 			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/applications/{slug}"],
+				queryKey: ["get", "/api/applications/{application_ref}"],
 			});
 			toast.success("Application updated", {
 				description: `Application "${data.name}" has been updated`,
@@ -161,7 +161,7 @@ export function useReplaceApplication({
 				queryKey: ["get", "/api/applications"],
 			});
 			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/applications/{slug}"],
+				queryKey: ["get", "/api/applications/{application_ref}"],
 			});
 			if (!toastNotifications) return;
 			toast.success("Path replaced", {
@@ -192,7 +192,7 @@ export function useDeleteApplication({
 }: { errorToast?: boolean } = {}) {
 	const queryClient = useQueryClient();
 
-	return $api.useMutation("delete", "/api/applications/{app_id}", {
+	return $api.useMutation("delete", "/api/applications/{application_ref}", {
 		onSuccess: () => {
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/applications"],
@@ -314,11 +314,14 @@ export async function listApplications(
  * Get an application by slug (imperative)
  */
 export async function getApplication(slug: string): Promise<ApplicationPublic> {
-	const { data, error } = await apiClient.GET("/api/applications/{slug}", {
-		params: {
-			path: { slug },
+	const { data, error } = await apiClient.GET(
+		"/api/applications/{application_ref}",
+		{
+			params: {
+				path: { application_ref: slug },
+			},
 		},
-	});
+	);
 	if (error)
 		throw new Error(getErrorMessage(error, "Failed to get application"));
 	return data;
@@ -346,10 +349,10 @@ export async function updateApplication(
 	appData: ApplicationUpdate,
 ): Promise<ApplicationPublic> {
 	const { data, error } = await apiClient.PATCH(
-		"/api/applications/{app_id}",
+		"/api/applications/{application_ref}",
 		{
 			params: {
-				path: { app_id: appId },
+				path: { application_ref: appId },
 			},
 			body: appData,
 		},
@@ -363,11 +366,14 @@ export async function updateApplication(
  * Delete an application (imperative)
  */
 export async function deleteApplication(appId: string): Promise<void> {
-	const { error } = await apiClient.DELETE("/api/applications/{app_id}", {
-		params: {
-			path: { app_id: appId },
+	const { error } = await apiClient.DELETE(
+		"/api/applications/{application_ref}",
+		{
+			params: {
+				path: { application_ref: appId },
+			},
 		},
-	});
+	);
 	if (error)
 		throw new Error(getErrorMessage(error, "Failed to delete application"));
 }

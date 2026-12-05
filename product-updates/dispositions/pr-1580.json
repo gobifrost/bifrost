@@ -1,0 +1,12 @@
+{
+  "key": "pr:1580",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine OpenAPI schema correction with the same application URLs and methods.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1580"
+    ]
+  }
+}

@@ -84,7 +84,7 @@ describe("useAppCodeUpdates", () => {
 		);
 		expect(
 			predicate?.({
-				queryKey: ["get", "/api/applications/{slug}"],
+				queryKey: ["get", "/api/applications/{application_ref}"],
 			} as never),
 		).toBe(true);
 	});

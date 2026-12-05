@@ -556,7 +556,7 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         target_kind=OperationTargetKind.RESOURCE,
         rest=RestOperationBinding(
             method="GET",
-            path="/api/applications/{slug}",
+            path="/api/applications/{application_ref}",
             response_model="ApplicationPublic",
         ),
         cli=CliOperationBinding(path=("apps", "get")),
@@ -599,7 +599,7 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         target_kind=OperationTargetKind.RESOURCE,
         rest=RestOperationBinding(
             method="PATCH",
-            path="/api/applications/{app_id}",
+            path="/api/applications/{application_ref}",
             request_model="ApplicationUpdate",
             response_model="ApplicationPublic",
         ),
@@ -623,7 +623,7 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         target_kind=OperationTargetKind.RESOURCE,
         rest=RestOperationBinding(
             method="DELETE",
-            path="/api/applications/{app_id}",
+            path="/api/applications/{application_ref}",
         ),
         cli=CliOperationBinding(path=("apps", "delete")),
         mcp=McpOperationBinding(name="bifrost_app_delete"),

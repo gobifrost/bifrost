@@ -1302,7 +1302,7 @@
         "operation_id": "apps.get",
         "rest": {
           "method": "GET",
-          "path": "/api/applications/{slug}",
+          "path": "/api/applications/{application_ref}",
           "request_model": null,
           "response_model": "ApplicationPublic"
         },
@@ -1430,7 +1430,7 @@
         "operation_id": "apps.update",
         "rest": {
           "method": "PATCH",
-          "path": "/api/applications/{app_id}",
+          "path": "/api/applications/{application_ref}",
           "request_model": "ApplicationUpdate",
           "response_model": "ApplicationPublic"
         },
@@ -1496,7 +1496,7 @@
         "operation_id": "apps.delete",
         "rest": {
           "method": "DELETE",
-          "path": "/api/applications/{app_id}",
+          "path": "/api/applications/{application_ref}",
           "request_model": null,
           "response_model": null
         },

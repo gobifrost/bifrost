@@ -19,8 +19,8 @@ export function agentDetailQueryOptions(agentId: string) {
 export function applicationDetailQueryOptions(slug: string) {
 	return $api.queryOptions(
 		"get",
-		"/api/applications/{slug}",
-		{ params: { path: { slug } } },
+		"/api/applications/{application_ref}",
+		{ params: { path: { application_ref: slug } } },
 		{ staleTime: DETAIL_STALE_TIME_MS },
 	);
 }
