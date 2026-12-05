@@ -1,0 +1,10 @@
+{
+  "key": "pr:1570",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Keeps the client build and test configuration compatible with native config loading.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1570"]
+  }
+}
