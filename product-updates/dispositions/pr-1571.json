@@ -1,0 +1,10 @@
+{
+  "key": "pr:1571",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Repairs the developer command for regenerating OpenAPI types.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1571"]
+  }
+}
