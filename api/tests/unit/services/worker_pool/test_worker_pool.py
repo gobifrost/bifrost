@@ -1967,6 +1967,15 @@ async def test_a_platform_job_no_executor_can_hold_fails_visibly(db) -> None:
     assert statuses == {large.id: ("failed", "too_large"), small.id: ("queued", None)}
 
 
+def test_too_large_message_shows_exact_bytes_when_mib_values_tie() -> None:
+    from src.services.worker_pool.unfit import too_large_message
+
+    assert too_large_message(3129 * MIB + 1, 3129 * MIB) == (
+        "This work needs 3,280,994,305 bytes of memory. "
+        "The largest executor can hold 3,280,994,304 bytes."
+    )
+
+
 async def test_an_isolated_job_no_pod_can_hold_fails_visibly(db) -> None:
     """Compared with a pod at Largest worker, even before any executor has
     reported; one already placed in Kubernetes is left to its pod."""
@@ -2005,7 +2014,7 @@ async def test_an_isolated_job_no_pod_can_hold_fails_visibly(db) -> None:
     assert rows[large.id] == (
         "failed",
         "too_large",
-        "This work needs 7168 MiB of memory; the largest executor can hold 6144 MiB.",
+        "This work needs 7168 MiB of memory. The largest executor can hold 6144 MiB.",
     )
     assert rows[small.id][:2] == ("queued", None)
     assert rows[placed.id][:2] == ("running", None)
