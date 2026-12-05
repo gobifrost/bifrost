@@ -27,7 +27,7 @@ from src.core.database import get_db_context
 from src.models.orm.platform_jobs import PlatformJob
 from src.models.orm.services import ServiceDefinition
 from src.models.orm.workflows import Workflow
-from src.services.memory_requests import workflow_request_sql
+from src.services.memory_requests import MIB, workflow_request_sql
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +35,15 @@ TOO_LARGE = "too_large"
 
 
 def too_large_message(request_bytes: int, largest_bytes: int) -> str:
-    return (
-        f"This work needs {request_bytes // 2**20} MiB of memory; "
-        f"the largest executor can hold {largest_bytes // 2**20} MiB."
-    )
+    request_mib = request_bytes // MIB
+    largest_mib = largest_bytes // MIB
+    if request_mib == largest_mib:
+        request = f"{request_bytes:,} bytes"
+        capacity = f"{largest_bytes:,} bytes"
+    else:
+        request = f"{request_mib} MiB"
+        capacity = f"{largest_mib} MiB"
+    return f"This work needs {request} of memory. The largest executor can hold {capacity}."
 
 
 async def settle_work_that_never_fits() -> None:
