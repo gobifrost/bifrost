@@ -90,7 +90,7 @@ _WORKFLOW_RUNTIME_KEY_FIELDS = {
 
 # Columns an instance may set on a managed Workflow outside deploy: the
 # runtime keys above, plus the identity it runs as when no person starts it.
-WORKFLOW_INSTALL_LOCAL_FIELDS = _WORKFLOW_RUNTIME_KEY_FIELDS | {"run_identity_id"}
+_WORKFLOW_INSTALL_LOCAL_FIELDS = _WORKFLOW_RUNTIME_KEY_FIELDS | {"run_identity_id"}
 
 
 def _instance_is_managed(obj: Any) -> bool:
@@ -112,7 +112,7 @@ def _managed_dirty_change_is_allowed(obj: Any) -> bool:
     if obj.__class__.__name__ != "Workflow":
         return False
     changed = _changed_column_fields(obj)
-    return bool(changed) and changed <= WORKFLOW_INSTALL_LOCAL_FIELDS
+    return bool(changed) and changed <= _WORKFLOW_INSTALL_LOCAL_FIELDS
 
 
 def install_solution_write_guard() -> None:

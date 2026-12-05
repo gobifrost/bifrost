@@ -477,7 +477,7 @@ export function WorkflowEditDialog({
 				</DialogHeader>
 
 				{isSolutionManaged && (
-					<SolutionManagedBanner entityLabel="workflow" />
+					<SolutionManagedBanner description="Redeploy the Solution to change workflow settings defined in its source." />
 				)}
 
 				<Tabs inert={isSaving || keyBusy} aria-busy={isSaving || keyBusy} value={activeTab} onValueChange={setActiveTab} className="flex-1 overflow-hidden flex flex-col">

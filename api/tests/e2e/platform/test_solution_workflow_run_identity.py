@@ -14,10 +14,11 @@ import uuid
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from src.core.constants import PROVIDER_ORG_ID
 from src.models.enums import IdentityKind
+from src.models.orm.audit import AuditLog
 from src.models.orm.solutions import Solution
 from src.models.orm.users import User
 from src.services.solutions.capture import SolutionCaptureService
@@ -99,6 +100,14 @@ async def test_managed_workflow_takes_only_an_install_local_run_identity(
     chosen = _patch(e2e_client, headers, workflow_id, {"run_identity_id": provider})
     assert chosen.status_code == 200, chosen.text
     assert chosen.json()["run_identity_id"] == provider
+    audit = await db_session.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "workflow.update",
+            AuditLog.resource_id == UUID(workflow_id),
+        )
+    )
+    assert audit is not None and audit.details is not None
+    assert audit.details["run_identity_id"] == provider
 
     # The access panel sends clear_roles=false with the identity.
     again = _patch(
@@ -143,23 +152,46 @@ async def test_moving_an_install_refuses_a_run_identity_that_would_not_fit(
     e2e_client, platform_admin, org1, db_session
 ) -> None:
     headers = platform_admin.headers
-    solution_id, workflow_id, _ = _install(e2e_client, headers)
-    provider = await _provider_identity(db_session)
-    assert _patch(e2e_client, headers, workflow_id, {"run_identity_id": provider}).status_code == 200
+    # The move validates database state before it writes anything. Seed those
+    # rows directly so the separate redeploy test owns the deployment boundary.
+    from src.models.orm.workflows import Workflow
 
-    moved = e2e_client.patch(
-        f"/api/solutions/{solution_id}", headers=headers, json={"organization_id": org1["id"]}
+    suffix = uuid.uuid4().hex[:8]
+    solution = Solution(id=uuid.uuid4(), slug=f"move-{suffix}", name=f"Move {suffix}")
+    workflow = Workflow(
+        id=uuid.uuid4(),
+        solution_id=solution.id,
+        name=f"move_{suffix}",
+        function_name="w",
+        path="workflows/w.py",
+        type="workflow",
     )
-    assert moved.status_code == 409, moved.text
-    assert "run identity" in moved.json()["detail"]
-    shown = e2e_client.get(f"/api/workflows/{workflow_id}", headers=headers)
-    assert shown.json()["organization_id"] in (None, "")
+    persisted_solution_id = solution.id
+    db_session.add(solution)
+    await db_session.flush()
+    db_session.add(workflow)
+    solution_id, workflow_id = str(solution.id), str(workflow.id)
+    await db_session.commit()
+    try:
+        provider = await _provider_identity(db_session)
+        assert _patch(e2e_client, headers, workflow_id, {"run_identity_id": provider}).status_code == 200
 
-    # Back on the default identity, the install moves and the workflow follows.
-    assert _patch(e2e_client, headers, workflow_id, {"run_identity_id": None}).status_code == 200
-    moved = e2e_client.patch(
-        f"/api/solutions/{solution_id}", headers=headers, json={"organization_id": org1["id"]}
-    )
-    assert moved.status_code == 200, moved.text
-    shown = e2e_client.get(f"/api/workflows/{workflow_id}", headers=headers)
-    assert shown.json()["organization_id"] == org1["id"]
+        moved = e2e_client.patch(
+            f"/api/solutions/{solution_id}", headers=headers, json={"organization_id": org1["id"]}
+        )
+        assert moved.status_code == 409, moved.text
+        assert f"move_{suffix} runs as" in moved.json()["detail"]
+        shown = e2e_client.get(f"/api/workflows/{workflow_id}", headers=headers)
+        assert shown.json()["organization_id"] in (None, "")
+
+        # Back on the default identity, the install moves and the workflow follows.
+        assert _patch(e2e_client, headers, workflow_id, {"run_identity_id": None}).status_code == 200
+        moved = e2e_client.patch(
+            f"/api/solutions/{solution_id}", headers=headers, json={"organization_id": org1["id"]}
+        )
+        assert moved.status_code == 200, moved.text
+        shown = e2e_client.get(f"/api/workflows/{workflow_id}", headers=headers)
+        assert shown.json()["organization_id"] == org1["id"]
+    finally:
+        await db_session.execute(delete(Solution).where(Solution.id == persisted_solution_id))
+        await db_session.commit()

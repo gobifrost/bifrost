@@ -2238,16 +2238,26 @@ async def _require_run_identities_fit(
 
     rows = (
         await db.execute(
-            select(Workflow.name, User)
-            .join(User, User.id == Workflow.run_identity_id)
+            select(Workflow.name, Workflow.run_identity_id)
             .where(Workflow.solution_id == solution_id)
-            .order_by(Workflow.name)
+            .order_by(Workflow.id)
+            # Include unbound workflows so an identity cannot be assigned
+            # between validating the move and changing the workflow's scope.
+            .with_for_update(of=Workflow, key_share=True)
         )
     ).all()
+    identity_ids = {identity_id for _, identity_id in rows if identity_id is not None}
+    if not identity_ids:
+        return
+    identities = {
+        identity.id: identity
+        for identity in await db.scalars(select(User).where(User.id.in_(identity_ids)))
+    }
     unfit = [
         f"{name} runs as {identity_label(identity, await organization_name(db, identity))}"
-        for name, identity in rows
-        if not run_identity_allowed(
+        for name, identity_id in rows
+        if (identity := identities.get(identity_id)) is not None
+        and not run_identity_allowed(
             workflow_organization_id=organization_id, identity=identity
         )
     ]
@@ -2256,7 +2266,7 @@ async def _require_run_identities_fit(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 "Change these workflows' run identity before moving the install: "
-                + "; ".join(unfit)
+                + "; ".join(sorted(unfit))
             ),
         )
 
