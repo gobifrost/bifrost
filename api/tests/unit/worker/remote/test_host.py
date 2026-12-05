@@ -858,6 +858,7 @@ async def test_each_lane_reconciles_inventory_before_opening_claims(lane) -> Non
     executor.execution_lane = lane
     executor.admission = object()
     executor._admission_prepared = False
+    executor._boot_packages_current = True
     executor.bridge = SimpleNamespace(admission=None, reconciliation_complete=AsyncMock())
     executor._reconcile_transport_inventory = AsyncMock(return_value={})
     executor._apply_reconciled_snapshot = AsyncMock()
@@ -873,6 +874,38 @@ async def test_each_lane_reconciles_inventory_before_opening_claims(lane) -> Non
     await executor.reconcile_transport_inventory()
     executor._reconcile_transport_inventory.assert_awaited_once_with(None)
     assert executor.bridge.reconciliation_complete.await_count == 2
+
+
+@pytest.mark.parametrize("has_adopted_work", [False, True])
+async def test_static_normal_boot_replays_packages_before_opening_claims(has_adopted_work: bool) -> None:
+    bridge = Bridge(Mock(), {"current": 1, "limit": 100, "hostname": "runner", "requirements": {}}, LEASE)
+    worker = ApiExecutor(bridge, LEASE.worker_id, remote_static=True)
+    worker.admission = Mock()
+    snapshot = {"workflow_requests": {"owned-workflow": 20} if has_adopted_work else {}}
+
+    async def mark_reconciled() -> None:
+        bridge.reconciliation_ready.set()
+        assert not worker._claims_open()
+
+    async def apply_packages() -> bool:
+        assert bridge.reconciliation_ready.is_set()
+        assert not worker._claims_open()
+        return apply.await_count == 2
+
+    apply = AsyncMock(side_effect=apply_packages)
+    with (
+        patch.object(worker, "_reconcile_transport_inventory", new=AsyncMock(return_value=snapshot)),
+        patch.object(worker, "_apply_reconciled_snapshot", new=AsyncMock()),
+        patch.object(worker, "_start_service_claim_loop", new=AsyncMock()),
+        patch.object(bridge, "reconciliation_complete", side_effect=mark_reconciled),
+        patch.object(worker, "_apply_pending_package_changes", new=apply),
+        patch.object(worker, "_wait_for_package_changes", new_callable=AsyncMock) as wait,
+    ):
+        await worker._prepare_admission()
+
+    assert worker._claims_open()
+    assert apply.await_count == (0 if has_adopted_work else 2)
+    assert wait.await_count == (0 if has_adopted_work else 1)
 
 
 @pytest.mark.asyncio

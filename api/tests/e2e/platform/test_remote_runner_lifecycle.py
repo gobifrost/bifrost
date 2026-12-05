@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,9 +21,11 @@ from sqlalchemy import delete, func, select, update
 
 from shared.policies.probe import make_seed_admin_bypass
 from src.config import get_settings
+from src.core.redis_client import get_redis_client
 from src.models.enums import ExecutionStatus
 from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerClaim
 from src.models.orm.executions import Execution
+from src.models.orm.package_changes import PackageChange
 from src.models.orm.tables import Document, Table
 from src.worker.remote.identity import LauncherIdentity
 from src.worker.remote.launcher import Launcher
@@ -63,7 +66,7 @@ class _TestLauncher:
         assert self._launcher is not None
         return self._launcher.session_generation
 
-    async def connect(self) -> None:
+    async def connect(self, *, before_inventory: Callable[[], Awaitable[None]] | None = None) -> None:
         from websockets.asyncio.client import connect
 
         socket = await connect(self._control_url, max_size=2**20, open_timeout=10)
@@ -74,13 +77,16 @@ class _TestLauncher:
                     identity=self._identity,
                     secret=get_settings().secret_key,
                 )
+                await self._launcher.hello({})
                 await self._launcher.start()
-                await self._launcher.hello(self._launcher.requirements)
+                if before_inventory is not None:
+                    await before_inventory()
             else:
                 await self._launcher.reconnect(socket, self._launcher.requirements)
-            await self._launcher.send(
-                {"event": "inventory", "inventory": self._launcher.inventory()}
-            )
+            await self._launcher.send({
+                "event": "inventory", "inventory": self._launcher.inventory(),
+                "requirements": self._launcher.requirements,
+            })
             for event in self._launcher.pending_terminal.values():
                 await self._launcher.send(event)
         except BaseException:
@@ -247,6 +253,60 @@ async def remote_launcher(async_session_factory, e2e_api_url):
                 await db.execute(
                     delete(ExecutionWorker).where(ExecutionWorker.id == identity.incarnation_id)
                 )
+                await db.commit()
+
+
+async def test_remote_launcher_replays_a_package_change_before_ready(async_session_factory, e2e_api_url) -> None:
+    identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname=f"e2e-package-{uuid4().hex[:8]}", form="static",
+    )
+    launcher = _TestLauncher(api_url=e2e_api_url, identity=identity)
+    run_id = str(uuid4())
+    change = PackageChange(action="uninstall", package=f"bifrost-fixture-{uuid4().hex}", run_id=run_id)
+
+    async def record_after_requirements() -> None:
+        # This synthetic package is absent. Its uninstall exercises the real
+        # launcher command and recycle without a package download.
+        async with async_session_factory() as db:
+            db.add(change)
+            await db.flush()
+            await db.commit()
+
+    async def ready_generation() -> int | None:
+        async with async_session_factory() as db:
+            worker = await db.get(ExecutionWorker, identity.incarnation_id)
+            if worker is not None and worker.state == "ready":
+                return worker.package_generation
+        return None
+
+    try:
+        await launcher.connect(before_inventory=record_after_requirements)
+        # Read progress at the first ready observation. Merely advancing the
+        # durable cursor (the old behavior) cannot satisfy this assertion.
+        await _wait_for(ready_generation, timeout=35, description="package startup readiness")
+        redis = await get_redis_client()._get_redis()
+        progress = await cast(Awaitable[str | None], redis.hget(
+            f"bifrost:pkg-install:{run_id}", str(identity.incarnation_id),
+        ))
+        assert progress is not None
+        assert json.loads(progress)["phase"] == "recycled"
+    finally:
+        try:
+            if launcher._socket is not None:
+                await launcher.request_drain()
+
+                async def retired() -> bool | None:
+                    async with async_session_factory() as db:
+                        worker = await db.get(ExecutionWorker, identity.incarnation_id)
+                        return True if worker is None or worker.state == "retired" else None
+
+                await _wait_for(retired, timeout=20, description="package test launcher retirement")
+        finally:
+            await launcher.stop()
+            async with async_session_factory() as db:
+                await db.execute(delete(PackageChange).where(PackageChange.run_id == run_id))
+                await db.execute(delete(ExecutionWorker).where(ExecutionWorker.id == identity.incarnation_id))
                 await db.commit()
 
 
