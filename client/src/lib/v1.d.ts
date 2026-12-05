@@ -4845,6 +4845,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/oauth/assertion-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Oauth Assertion Sources */
+        get: operations["list_oauth_assertion_sources_api_oauth_assertion_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oauth/connections": {
         parameters: {
             query?: never;
@@ -12274,6 +12291,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp-connections/assertion-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Mcp Assertion Sources */
+        get: operations["list_mcp_assertion_sources_api_mcp_connections_assertion_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp-connections/{connection_id}": {
         parameters: {
             query?: never;
@@ -17252,6 +17286,8 @@ export interface components {
              * @description Optional runtime identity tenant ID (not secret)
              */
             tenant_id?: string | null;
+            /** Assertion Source Id */
+            assertion_source_id?: string | null;
         };
         /**
          * CreateRepoRequest
@@ -23974,7 +24010,9 @@ export interface components {
             /** Client Id */
             client_id: string;
             /** Client Secret */
-            client_secret: string;
+            client_secret?: string | null;
+            /** Assertion Source Id */
+            assertion_source_id?: string | null;
             /** Server Url Override */
             server_url_override?: string | null;
             /**
@@ -24010,6 +24048,8 @@ export interface components {
             organization_id: string;
             /** Client Id */
             client_id: string;
+            /** Assertion Source Id */
+            assertion_source_id?: string | null;
             /** Server Url Override */
             server_url_override: string | null;
             /** Available In Chat */
@@ -24143,6 +24183,8 @@ export interface components {
             client_id?: string | null;
             /** Client Secret */
             client_secret?: string | null;
+            /** Assertion Source Id */
+            assertion_source_id?: string | null;
             /** Server Url Override */
             server_url_override?: string | null;
             /** Available In Chat */
@@ -25181,6 +25223,19 @@ export interface components {
          * @enum {string}
          */
         NotificationStatus: "pending" | "running" | "awaiting_action" | "completed" | "failed" | "cancelled";
+        /** OAuthAssertionSourcePublic */
+        OAuthAssertionSourcePublic: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Client Id */
+            client_id: string;
+            /** Token Endpoint */
+            token_endpoint: string;
+            /** Scope */
+            scope: string;
+        };
         /**
          * OAuthAuthorizeResponse
          * @description Response model for OAuth authorization URL.
@@ -25511,6 +25566,8 @@ export interface components {
              * @description Optional runtime identity tenant ID (not secret)
              */
             tenant_id?: string | null;
+            /** Assertion Source Id */
+            assertion_source_id?: string | null;
             /**
              * Status
              * @enum {string}
@@ -31955,6 +32012,8 @@ export interface components {
             audience?: string | null;
             /** Tenant Id */
             tenant_id?: string | null;
+            /** Assertion Source Id */
+            assertion_source_id?: string | null;
         };
         /**
          * UpdatePropertiesRequest
@@ -42856,6 +42915,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_oauth_assertion_sources_api_oauth_assertion_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAssertionSourcePublic"][];
                 };
             };
         };
@@ -57001,6 +57080,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MCPConnectionPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mcp_assertion_sources_api_mcp_connections_assertion_sources_get: {
+        parameters: {
+            query: {
+                organization_id: string;
+                mcp_server_id: string;
+                server_url_override?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAssertionSourcePublic"][];
                 };
             };
             /** @description Validation Error */

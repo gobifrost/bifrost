@@ -330,6 +330,9 @@ export function MCPServerDetail() {
 				open={createOpen}
 				onOpenChange={setCreateOpen}
 				serverId={server.id}
+				isClientCredentials={
+					server.oauth_flow_type === "client_credentials"
+				}
 			/>
 
 			<AlertDialog

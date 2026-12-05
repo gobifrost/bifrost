@@ -133,6 +133,8 @@ class MCPConnection(Base):
     )
     client_id: Mapped[str] = mapped_column(String(512), nullable=False)
     encrypted_client_secret: Mapped[str] = mapped_column(Text, nullable=False)
+    assertion_source_id: Mapped[str | None] = mapped_column(String(100), default=None)
+    assertion_resource_url: Mapped[str | None] = mapped_column(String(2048), default=None)
     server_url_override: Mapped[str | None] = mapped_column(
         String(2048), default=None, nullable=True
     )

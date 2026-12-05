@@ -580,13 +580,52 @@ async def build_token_refresh_context(
                 "entity_id"
             )
 
+    client_id = provider.client_id
+    encrypted_secret = provider.encrypted_client_secret
+    source_id = (provider.provider_metadata or {}).get("assertion_source_id")
+    kind = "integration"
+    mcp_connection = None
+    resource_url = None
+    if token is not None and provider.integration_id is None and provider.oauth_flow_type == "client_credentials":
+        from src.models.orm.external_mcp import MCPConnection, MCPServer
+
+        bindings = (
+            await db.execute(
+                select(MCPConnection, MCPServer.oauth_provider_id, MCPServer.server_url)
+                .join(MCPServer, MCPServer.id == MCPConnection.server_id)
+                .where(MCPConnection.service_oauth_token_id == token.id)
+            )
+        ).all()
+        if bindings:
+            mcp_connection, bound_provider_id, template_url = bindings[0]
+            resource_url = mcp_connection.server_url_override or template_url
+            if (
+                len(bindings) != 1
+                or mcp_connection.organization_id != token.organization_id
+                or token.user_id is not None
+                or bound_provider_id != provider.id
+                or (mcp_connection.assertion_source_id and mcp_connection.assertion_resource_url != resource_url)
+            ):
+                context_error = "Invalid or ambiguous MCP service token binding."
+            kind = "mcp"
+            client_id = mcp_connection.client_id
+            encrypted_secret = mcp_connection.encrypted_client_secret
+            source_id = mcp_connection.assertion_source_id
+
     return {
         "token_id": token.id if token else None,
         "provider_id": provider.id,
+        "token_updated_at": token.updated_at if token else None,
+        "mcp_connection_id": mcp_connection.id if mcp_connection else None,
+        "mcp_resource_url": resource_url,
+        "mcp_updated_at": mcp_connection.updated_at if mcp_connection else None,
+        "assertion_source_id": source_id,
+        "assertion_target_kind": kind,
+        "organization_id": effective_org_id,
         "provider_name": provider.provider_name,
         "oauth_flow_type": provider.oauth_flow_type,
-        "client_id": provider.client_id,
-        "encrypted_client_secret": provider.encrypted_client_secret,
+        "client_id": client_id,
+        "encrypted_client_secret": encrypted_secret,
         "token_url": provider.token_url,
         "token_url_defaults": token_url_defaults,
         "scopes": provider.scopes,
@@ -638,7 +677,7 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
             return outcome
 
         client_secret: str | None = None
-        if td["encrypted_client_secret"]:
+        if td["encrypted_client_secret"] and not td.get("assertion_source_id"):
             raw = td["encrypted_client_secret"]
             client_secret = decrypt_secret(
                 raw.decode() if isinstance(raw, bytes) else raw
@@ -661,21 +700,41 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
         oauth_client = OAuthProviderClient()
 
         if td["oauth_flow_type"] == "client_credentials":
-            if not client_secret:
+            source_id = td.get("assertion_source_id")
+            if source_id:
+                from shared.oauth_assertion_sources import AssertionSourceError
+                from src.services.oauth_assertion_bindings import exchange_bound_source
+
+                try:
+                    _, result = await exchange_bound_source(
+                        source_id,
+                        td["organization_id"],
+                        td["assertion_target_kind"],
+                        client_id=td["client_id"],
+                        token_endpoint=token_url,
+                        scope=" ".join(td["scopes"] or []),
+                        resource_url=td.get("mcp_resource_url"),
+                    )
+                except AssertionSourceError as exc:
+                    outcome["error"] = str(exc)
+                    return outcome
+                success = True
+            elif not client_secret:
                 outcome["error"] = (
                     f"No client secret for client_credentials provider "
                     f"{td['provider_name']}"
                 )
                 return outcome
 
-            scopes = " ".join(td["scopes"]) if td["scopes"] else ""
-            success, result = await oauth_client.get_client_credentials_token(
-                token_url=token_url,
-                client_id=td["client_id"],
-                client_secret=client_secret,
-                scopes=scopes,
-                audience=td["audience"],
-            )
+            else:
+                scopes = " ".join(td["scopes"]) if td["scopes"] else ""
+                success, result = await oauth_client.get_client_credentials_token(
+                    token_url=token_url,
+                    client_id=td["client_id"],
+                    client_secret=client_secret,
+                    scopes=scopes,
+                    audience=td["audience"],
+                )
         else:
             if not td["encrypted_refresh_token"]:
                 outcome["error"] = (
@@ -739,6 +798,9 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
         return outcome
 
     except Exception as e:
+        if td.get("assertion_source_id"):
+            outcome["error"] = "Could not renew the Workload JWT connection."
+            return outcome
         logger.exception(f"Error refreshing OAuth token: {e}", exc_info=True)
         outcome["error"] = f"Token refresh failed: {str(e)[:200]}"
         return outcome

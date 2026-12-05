@@ -46,6 +46,9 @@ from src.services.oauth_provider import (
     refresh_oauth_token_http,
     resolve_url_template,
 )
+from shared.oauth_assertion_sources import AssertionSourceError
+from src.models.contracts.oauth import OAuthAssertionSourcePublic
+from src.services.oauth_assertion_bindings import available_sources, exchange_bound_source
 from src.repositories.oauth import OAuthProviderRepository
 from src.services.oauth_state import consume_nonce, decode_state, OAuthStateError
 from src.services.authorization.enforce import Caller, load_caller, require_permission, user_reach
@@ -188,6 +191,17 @@ async def get_connection(
     return await repo.to_detail(provider)
 
 
+@router.get("/assertion-sources", response_model=list[OAuthAssertionSourcePublic])
+async def list_oauth_assertion_sources(
+    ctx: Context, user: CurrentActiveUser,
+) -> list[OAuthAssertionSourcePublic]:
+    require_permission(await load_caller(ctx.db, user), "integrations.readwrite", None)
+    try:
+        return available_sources(None, "integration")
+    except AssertionSourceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post(
     "/connections",
     response_model=OAuthConnectionDetail,
@@ -234,6 +248,24 @@ async def create_connection(
             detail=f"OAuth connection for integration '{integration.name}' already exists",
         )
 
+    assertion = None
+    if request.assertion_source_id is not None:
+        try:
+            source, assertion = await exchange_bound_source(
+                request.assertion_source_id,
+                None,
+                "integration",
+                client_id=request.client_id or None,
+                token_endpoint=request.token_url,
+                scope=request.scopes or None,
+            )
+        except AssertionSourceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        request.client_id = str(source.client_id)
+        request.token_url = str(source.token_endpoint)
+        request.scopes = source.scope
+        request.audience = None
+
     # Create OAuth provider with integration_id
     encrypted_secret = b""
     if request.client_secret:
@@ -265,6 +297,15 @@ async def create_connection(
     await ctx.db.flush()
     await ctx.db.refresh(provider)
 
+    if assertion is not None:
+        provider.provider_metadata = {
+            **provider.provider_metadata, "assertion_source_id": request.assertion_source_id
+        }
+        await repo.store_token(
+            str(provider.integration_id or provider.provider_name),
+            assertion["access_token"], None, assertion["expires_at"], provider.scopes
+        )
+
     logger.info(f"Created OAuth connection for integration: {integration.name}")
 
     # Invalidate cache
@@ -291,9 +332,51 @@ async def update_connection(
     _, provider, repo = await _connection_for_caller(
         ctx, user, connection_name, "integrations.readwrite"
     )
+    # Serialize connection edits before validating a replacement credential.
+    provider = (await ctx.db.execute(
+        select(OAuthProvider).where(OAuthProvider.id == provider.id)
+        .with_for_update().execution_options(populate_existing=True)
+    )).scalar_one()
+    prior_source = provider.provider_metadata.get("assertion_source_id")
+    source_id = (
+        request.assertion_source_id if "assertion_source_id" in request.model_fields_set
+        else prior_source
+    )
+    effective_flow = request.oauth_flow_type or provider.oauth_flow_type
+    if effective_flow != "client_credentials":
+        if request.assertion_source_id:
+            raise HTTPException(status_code=422, detail="Workload JWT requires Client Credentials.")
+        source_id = None
+    assertion = None
+    if source_id:
+        if request.client_secret:
+            raise HTTPException(status_code=422, detail="Choose one client authentication method.")
+        try:
+            source, assertion = await exchange_bound_source(
+                source_id,
+                provider.organization_id,
+                "integration",
+                client_id=request.client_id,
+                token_endpoint=request.token_url,
+                scope=" ".join(request.scopes) if request.scopes is not None else None,
+            )
+        except AssertionSourceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        request.client_id = str(source.client_id)
+        request.token_url = str(source.token_endpoint)
+        request.scopes = [source.scope]
+        provider.audience = None
+        provider.encrypted_client_secret = b""
+        provider.token_url_defaults = {}
+    elif prior_source and effective_flow == "client_credentials" and not request.client_secret:
+        raise HTTPException(status_code=422, detail="Enter a client secret to change authentication.")
+    provider.provider_metadata = {**provider.provider_metadata}
+    if source_id:
+        provider.provider_metadata["assertion_source_id"] = source_id
+    else:
+        provider.provider_metadata.pop("assertion_source_id", None)
     if request.name is not None:
         provider.display_name = request.name
-    effective_flow = request.oauth_flow_type or provider.oauth_flow_type
     if effective_flow == "workload_identity":
         if provider.oauth_flow_type != "workload_identity":
             token_ids = list(
@@ -369,7 +452,7 @@ async def update_connection(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="authorization_url is required for authorization_code flow",
             )
-        if changing_flow and effective_flow == "client_credentials" and not has_client_secret:
+        if changing_flow and effective_flow == "client_credentials" and not (has_client_secret or assertion):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="client_secret is required for client_credentials flow",
@@ -398,6 +481,12 @@ async def update_connection(
     provider.updated_at = datetime.now(timezone.utc)
     await ctx.db.flush()
     await ctx.db.refresh(provider)
+
+    if assertion is not None:
+        await repo.store_token(
+            str(provider.integration_id or provider.provider_name),
+            assertion["access_token"], None, assertion["expires_at"], provider.scopes
+        )
 
     logger.info(f"Updated OAuth connection: {log_safe(connection_name)}")
 

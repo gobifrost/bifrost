@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { $api } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,10 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import {
+	AssertionSourceSelector,
+	type AssertionSource,
+} from "./AssertionSourceSelector";
 
 /**
  * Lightweight new-connection dialog: pick org + initial credentials.
@@ -32,10 +37,12 @@ export function NewConnectionDialog({
 	open,
 	onOpenChange,
 	serverId,
+	isClientCredentials = false,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	serverId: string;
+	isClientCredentials?: boolean;
 }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -56,31 +63,52 @@ export function NewConnectionDialog({
 	const [orgId, setOrgId] = useState<string>("");
 	const [clientId, setClientId] = useState("");
 	const [clientSecret, setClientSecret] = useState("");
+	const [clientAuthentication, setClientAuthentication] = useState<
+		"client_secret" | "workload_jwt"
+	>("client_secret");
+	const [assertionSource, setAssertionSource] =
+		useState<AssertionSource | null>(null);
+	const usingWorkloadJwt =
+		isClientCredentials && clientAuthentication === "workload_jwt";
 
 	const create = $api.useMutation("post", "/api/mcp-connections");
 
 	const handleCreate = async () => {
 		if (busy.current || orgLoading || orgError) return;
 		setCreateError(null);
-		if (!orgId || !clientId || !clientSecret) {
+		if (
+			!orgId ||
+			(usingWorkloadJwt ? !assertionSource : !clientId || !clientSecret)
+		) {
 			setCreateError(
-				"Organization, client ID, and client secret are required",
+				usingWorkloadJwt
+					? "Organization and identity source are required"
+					: "Organization, client ID, and client secret are required",
 			);
 			return;
 		}
 		busy.current = true;
 		try {
+			const body: components["schemas"]["MCPConnectionCreateRequest"] = {
+				server_id: serverId,
+				organization_id: orgId,
+				client_id: usingWorkloadJwt
+					? assertionSource!.client_id
+					: clientId,
+				...(usingWorkloadJwt
+					? { assertion_source_id: assertionSource!.id }
+					: { client_secret: clientSecret }),
+				available_in_chat: false,
+				available_to_autonomous: false,
+			};
 			const result = await create.mutateAsync({
-				body: {
-					server_id: serverId,
-					organization_id: orgId,
-					client_id: clientId,
-					client_secret: clientSecret,
-					available_in_chat: false,
-					available_to_autonomous: false,
-				},
+				body,
 			});
-			toast.success("Connection created");
+			toast.success(
+				usingWorkloadJwt
+					? "Connection verified and saved"
+					: "Connection created",
+			);
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/mcp-servers/{server_id}"],
 			});
@@ -116,8 +144,8 @@ export function NewConnectionDialog({
 				<DialogHeader className="shrink-0">
 					<DialogTitle>New MCP Connection</DialogTitle>
 					<DialogDescription>
-						Link this server template to an organization. You'll
-						configure availability and OAuth on the next page.
+						Link this server template to an organization and choose how it
+						authenticates.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -190,31 +218,77 @@ export function NewConnectionDialog({
 							</Select>
 						</div>
 
-						<div className="space-y-2">
-							<Label htmlFor="client_id">Client ID</Label>
-							<Input
-								id="client_id"
-								value={clientId}
-								onChange={(e) => setClientId(e.target.value)}
-								placeholder="abc123..."
-								className="min-h-11 font-mono"
-							/>
-						</div>
+						{isClientCredentials ? (
+							<div className="space-y-2">
+								<Label htmlFor="client_authentication">
+									Client Authentication
+								</Label>
+								<Select
+									value={clientAuthentication}
+									onValueChange={(value) => {
+										setClientAuthentication(
+											value as
+												| "client_secret"
+												| "workload_jwt",
+										);
+										setCreateError(null);
+									}}
+								>
+									<SelectTrigger
+										id="client_authentication"
+										className="min-h-11 w-full"
+									>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="client_secret">
+											Client Secret
+										</SelectItem>
+										<SelectItem value="workload_jwt">
+											Workload JWT
+										</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+						) : null}
 
-						<div className="space-y-2">
-							<Label htmlFor="client_secret">Client Secret</Label>
-							<Input
-								id="client_secret"
-								className="min-h-11"
-								autoComplete="new-password"
-								type="password"
-								value={clientSecret}
-								onChange={(e) =>
-									setClientSecret(e.target.value)
-								}
-								placeholder="••••••••••••••••"
+						{usingWorkloadJwt ? (
+							<AssertionSourceSelector
+								mcpServerId={serverId}
+								organizationId={orgId || null}
+								value={assertionSource?.id ?? null}
+								onValueChange={setAssertionSource}
+								disabled={create.isPending}
 							/>
-						</div>
+						) : (
+							<>
+								<div className="space-y-2">
+									<Label htmlFor="client_id">Client ID</Label>
+									<Input
+										id="client_id"
+										value={clientId}
+										onChange={(e) => setClientId(e.target.value)}
+										placeholder="abc123..."
+										className="min-h-11 font-mono"
+									/>
+								</div>
+
+								<div className="space-y-2">
+									<Label htmlFor="client_secret">Client Secret</Label>
+									<Input
+										id="client_secret"
+										className="min-h-11"
+										autoComplete="new-password"
+										type="password"
+										value={clientSecret}
+										onChange={(e) =>
+											setClientSecret(e.target.value)
+										}
+										placeholder="••••••••••••••••"
+									/>
+								</div>
+							</>
+						)}
 					</fieldset>
 				</div>
 				{createError && (
@@ -254,6 +328,8 @@ export function NewConnectionDialog({
 							? "Creating..."
 							: createError
 								? "Retry create"
+							: usingWorkloadJwt
+								? "Verify and Save"
 								: "Create"}
 					</Button>
 				</DialogFooter>

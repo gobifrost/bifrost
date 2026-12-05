@@ -5,6 +5,14 @@ import { toast } from "sonner";
 
 import { OAuthProviderEditor } from "./OAuthProviderEditor";
 
+const { mockGetAssertionSources } = vi.hoisted(() => ({
+	mockGetAssertionSources: vi.fn(),
+}));
+
+vi.mock("@/lib/api-client", () => ({
+	apiClient: { GET: mockGetAssertionSources },
+}));
+
 vi.mock("@/lib/clipboard", () => ({
 	copyToClipboard: vi.fn(),
 }));
@@ -21,6 +29,7 @@ describe("OAuthProviderEditor", () => {
 		vi.mocked(copyToClipboard).mockResolvedValue(true);
 		vi.mocked(toast.success).mockClear();
 		vi.mocked(toast.error).mockClear();
+		mockGetAssertionSources.mockResolvedValue({ data: [] });
 	});
 
 	it("renders the redirect guidance with an accessible copy button", async () => {
@@ -144,6 +153,115 @@ describe("OAuthProviderEditor", () => {
 				audience: "https://api.example.com",
 			}),
 		);
+	});
+
+	it("selects a deployment-managed identity and submits its source binding", async () => {
+		const onSubmit = vi.fn();
+		mockGetAssertionSources.mockResolvedValue({
+			data: [
+				{
+					id: "entra-attendance",
+					name: "Teams Attendance",
+					client_id: "registered-client-id",
+					token_endpoint: "https://login.example.test/token",
+					scope: "https://graph.example.test/.default",
+				},
+			],
+		});
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					flowTypeSwitchable={false}
+					onSubmit={onSubmit}
+					formId="oauth-provider-form"
+				/>
+				<button type="submit" form="oauth-provider-form">
+					Verify and Save
+				</button>
+			</>,
+		);
+
+		await screen.findByText(
+			"Use a client secret unless your deployment administrator registered a workload identity source.",
+		);
+		await user.click(screen.getByLabelText("Client Authentication"));
+		await user.click(screen.getByRole("option", { name: "Workload JWT" }));
+		await user.click(screen.getByLabelText("Identity Source"));
+		await user.click(
+			screen.getByRole("option", { name: "Teams Attendance" }),
+		);
+
+		expect(screen.getByLabelText("Client ID")).toHaveValue(
+			"registered-client-id",
+		);
+		expect(screen.getByLabelText("Token Endpoint")).toHaveValue(
+			"https://login.example.test/token",
+		);
+		expect(screen.getByLabelText("Scope")).toHaveValue(
+			"https://graph.example.test/.default",
+		);
+		expect(screen.getByLabelText("Client ID")).toHaveAttribute(
+			"readonly",
+		);
+		expect(
+			screen.getByText(
+				"Your deployment administrator configures these sources.",
+			),
+		).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Verify and Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				assertion_source_id: "entra-attendance",
+				client_id: "registered-client-id",
+				client_secret: "",
+				token_url: "https://login.example.test/token",
+				scopes: "https://graph.example.test/.default",
+			}),
+		);
+	});
+
+	it("shows an unavailable saved identity source without discarding its selection", async () => {
+		const { user } = renderWithProviders(
+			<OAuthProviderEditor
+				flowType="client_credentials"
+				flowTypeSwitchable={false}
+				initialValues={{
+					assertion_source_id: "removed-source",
+					assertion_source_name: "Retired Teams Identity",
+				}}
+				onSubmit={vi.fn()}
+			/>,
+		);
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Identity Source Unavailable",
+		);
+		await user.click(screen.getByLabelText("Identity Source"));
+		expect(
+			screen.getByRole("option", {
+				name: /Identity Source Unavailable — Retired Teams Identity/,
+			}),
+		).toHaveAttribute("data-disabled");
+	});
+
+	it("keeps Client Secret available when the identity source lookup fails", async () => {
+		mockGetAssertionSources.mockRejectedValue(new Error("deployment unavailable"));
+		renderWithProviders(
+			<OAuthProviderEditor
+				flowType="client_credentials"
+				flowTypeSwitchable={false}
+				onSubmit={vi.fn()}
+			/>,
+		);
+
+		expect(
+			await screen.findByText(
+				"Could not load identity sources. Client Secret remains available; try again before switching authentication methods.",
+			),
+		).toBeInTheDocument();
+		expect(screen.getByLabelText(/Client Secret/)).toBeInTheDocument();
 	});
 
 	it("offers workload identity only when explicitly enabled", async () => {

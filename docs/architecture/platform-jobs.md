@@ -158,6 +158,14 @@ start replacements. Cancellation and exhausted/non-retryable attempts retain
 their normal terminal outcomes. Concurrent API and worker recovery passes use
 the existing row locks and lease checks.
 
+The API host also supervises jobs placed on the `trusted` backend. These
+attempts use the shared subprocess runner and lease recovery. They can access
+credentials mounted on the API deployment when their definition needs them.
+Physical workflow launchers claim only the `local` backend. OAuth token
+refresh and webhook renewal use trusted placement so their token exchanges
+can use deployment-provided assertions without putting files on workflow
+workers.
+
 The API's normal shutdown budget allows active agent work to drain for 300
 seconds; supported API deployments give the pod/process 310 seconds. Uvicorn
 may close WebSockets before lifespan shutdown begins. In that case the remote

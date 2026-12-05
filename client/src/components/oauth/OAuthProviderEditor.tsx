@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Copy, Check, Info } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -33,6 +34,8 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { copyToClipboard } from "@/lib/clipboard";
+import { apiClient } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 import { toast } from "sonner";
 
 export type OAuthFlowType =
@@ -49,7 +52,13 @@ export interface OAuthProviderData {
 	scopes: string;
 	audience: string | null;
 	tenant_id: string | null;
+	/** Deployment-managed client assertion source, if selected. */
+	assertion_source_id: string | null;
+	/** Display-only name retained when a saved source is no longer available. */
+	assertion_source_name?: string | null;
 }
+
+type OAuthAssertionSource = components["schemas"]["OAuthAssertionSourcePublic"];
 
 export interface OAuthProviderEditorProps {
 	flowType: OAuthFlowType;
@@ -67,6 +76,8 @@ export interface OAuthProviderEditorProps {
 	disabled?: boolean;
 	/** Integration-only: host runtime supplies the provider identity. */
 	allowWorkloadIdentity?: boolean;
+	/** Lets a parent name the verification action while assertion auth is selected. */
+	onAssertionAuthenticationChange?: (selected: boolean) => void;
 }
 
 const DEFAULT_VALUES: OAuthProviderData = {
@@ -78,7 +89,14 @@ const DEFAULT_VALUES: OAuthProviderData = {
 	scopes: "",
 	audience: "",
 	tenant_id: "",
+	assertion_source_id: null,
 };
+
+async function getAssertionSources(): Promise<OAuthAssertionSource[]> {
+	const { data, error } = await apiClient.GET("/api/oauth/assertion-sources");
+	if (error) throw error;
+	return data ?? [];
+}
 
 /**
  * Standalone OAuth provider editor used by both the integrations dialog
@@ -94,6 +112,7 @@ export function OAuthProviderEditor({
 	formId,
 	disabled = false,
 	allowWorkloadIdentity = false,
+	onAssertionAuthenticationChange,
 }: OAuthProviderEditorProps) {
 	const computedInitial = useMemo<OAuthProviderData>(
 		() => ({
@@ -105,6 +124,16 @@ export function OAuthProviderEditor({
 	);
 
 	const [data, setData] = useState<OAuthProviderData>(computedInitial);
+	const [clientAuthentication, setClientAuthentication] = useState<
+		"client_secret" | "workload_jwt"
+	>(
+		computedInitial.assertion_source_id
+			? "workload_jwt"
+			: "client_secret",
+	);
+	const [identitySourceError, setIdentitySourceError] = useState<string | null>(
+		null,
+	);
 	const [copiedRedirect, setCopiedRedirect] = useState(false);
 	const [copyError, setCopyError] = useState<string | null>(null);
 	const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -113,6 +142,12 @@ export function OAuthProviderEditor({
 	if (previousInitial !== computedInitial) {
 		setPreviousInitial(computedInitial);
 		setData(computedInitial);
+		setClientAuthentication(
+			computedInitial.assertion_source_id
+				? "workload_jwt"
+				: "client_secret",
+		);
+		setIdentitySourceError(null);
 	}
 	const [previousUri, setPreviousUri] = useState(redirectUri);
 	if (previousUri !== redirectUri) {
@@ -125,6 +160,40 @@ export function OAuthProviderEditor({
 		copyGeneration.current += 1;
 		if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
 	}, [redirectUri]);
+
+	const assertionSourcesQuery = useQuery({
+		queryKey: ["oauth-assertion-sources"],
+		queryFn: getAssertionSources,
+		enabled: data.oauth_flow_type === "client_credentials",
+	});
+	const assertionSources = assertionSourcesQuery.data ?? [];
+	const selectedAssertionSource = assertionSources.find(
+		(source) => source.id === data.assertion_source_id,
+	);
+	const isAssertionAuthentication =
+		data.oauth_flow_type === "client_credentials" &&
+		clientAuthentication === "workload_jwt";
+	const hasSavedAssertionSource = Boolean(data.assertion_source_id);
+	const canSelectAssertionAuthentication =
+		assertionSources.length > 0 || hasSavedAssertionSource;
+	const sourceUnavailable =
+		hasSavedAssertionSource &&
+		!selectedAssertionSource &&
+		!assertionSourcesQuery.isLoading &&
+		!assertionSourcesQuery.isError;
+
+	useEffect(() => {
+		onAssertionAuthenticationChange?.(
+			data.oauth_flow_type === "client_credentials" &&
+				clientAuthentication === "workload_jwt" &&
+				Boolean(data.assertion_source_id),
+		);
+	}, [
+		clientAuthentication,
+		data.assertion_source_id,
+		data.oauth_flow_type,
+		onAssertionAuthenticationChange,
+	]);
 
 	const handleCopyRedirectUri = async () => {
 		if (!redirectUri) return;
@@ -154,6 +223,12 @@ export function OAuthProviderEditor({
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
+		if (isAssertionAuthentication && !data.assertion_source_id) {
+			setIdentitySourceError(
+				"Select an identity source before verifying this connection.",
+			);
+			return;
+		}
 		onSubmit({
 			...data,
 			authorization_url:
@@ -161,7 +236,10 @@ export function OAuthProviderEditor({
 					? data.authorization_url
 					: null,
 			client_secret:
-				data.oauth_flow_type === "workload_identity" ? "" : data.client_secret,
+				data.oauth_flow_type === "workload_identity" ||
+				isAssertionAuthentication
+					? ""
+					: data.client_secret,
 			token_url:
 				data.oauth_flow_type === "workload_identity" ? "" : data.token_url,
 		});
@@ -229,15 +307,24 @@ export function OAuthProviderEditor({
 					<Label htmlFor="oauth_flow_type">OAuth Flow Type *</Label>
 					<Select
 						value={data.oauth_flow_type}
-						onValueChange={(value) =>
+						onValueChange={(value) => {
+							const oauthFlowType = value as OAuthFlowType;
 							setData({
 								...data,
-								oauth_flow_type: value as OAuthFlowType,
-							})
-						}
+								oauth_flow_type: oauthFlowType,
+								assertion_source_id:
+									oauthFlowType === "client_credentials"
+										? data.assertion_source_id
+										: null,
+							});
+							if (oauthFlowType !== "client_credentials") {
+								setClientAuthentication("client_secret");
+								setIdentitySourceError(null);
+							}
+						}}
 						disabled={disabled}
 					>
-						<SelectTrigger className="h-11 w-full rounded-[var(--bf-radius-control)]">
+						<SelectTrigger id="oauth_flow_type" className="h-11 w-full rounded-[var(--bf-radius-control)]">
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
@@ -297,10 +384,143 @@ export function OAuthProviderEditor({
 				</Alert>
 			)}
 
+			{data.oauth_flow_type === "client_credentials" && (
+				<div className="space-y-2">
+					<Label htmlFor="client_authentication">
+						Client Authentication
+					</Label>
+					{canSelectAssertionAuthentication ? (
+						<>
+							<Select
+								value={clientAuthentication}
+								onValueChange={(value) => {
+									const authentication = value as
+										| "client_secret"
+										| "workload_jwt";
+									setClientAuthentication(authentication);
+									setIdentitySourceError(null);
+									setData({
+										...data,
+										assertion_source_id:
+											authentication === "client_secret"
+												? null
+												: data.assertion_source_id,
+										client_secret:
+											authentication === "workload_jwt" ? "" : data.client_secret,
+									});
+								}}
+								disabled={disabled}
+							>
+								<SelectTrigger
+									id="client_authentication"
+									className="h-11 w-full rounded-[var(--bf-radius-control)]"
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="client_secret">Client Secret</SelectItem>
+									<SelectItem value="workload_jwt">Workload JWT</SelectItem>
+								</SelectContent>
+							</Select>
+							<p className="text-xs leading-5 text-muted-foreground">
+								{isAssertionAuthentication
+									? "Bifrost verifies this deployment-managed identity before saving the connection."
+									: "Use a client secret unless your deployment administrator registered a workload identity source."}
+							</p>
+						</>
+					) : assertionSourcesQuery.isLoading ? (
+						<p className="text-sm text-muted-foreground">
+							Loading identity sources…
+						</p>
+					) : assertionSourcesQuery.isError ? (
+						<Alert variant="destructive">
+							<AlertDescription>
+								Could not load identity sources. Client Secret remains available;
+								try again before switching authentication methods.
+							</AlertDescription>
+						</Alert>
+					) : (
+						<p className="text-xs leading-5 text-muted-foreground">
+							No identity sources are available for this connection. Ask your
+							deployment administrator to register one.
+						</p>
+					)}
+				</div>
+			)}
+
+			{isAssertionAuthentication && (
+				<div className="space-y-2">
+					<Label htmlFor="assertion_source_id">Identity Source</Label>
+					<Select
+						value={data.assertion_source_id ?? undefined}
+						onValueChange={(sourceId) => {
+							const source = assertionSources.find(
+								(item) => item.id === sourceId,
+							);
+							if (!source) return;
+							setIdentitySourceError(null);
+							setData({
+								...data,
+								assertion_source_id: source.id,
+								assertion_source_name: source.name,
+								client_id: source.client_id,
+								token_url: source.token_endpoint,
+								scopes: source.scope,
+							});
+						}}
+						disabled={disabled || assertionSourcesQuery.isLoading}
+					>
+						<SelectTrigger
+							id="assertion_source_id"
+							className="h-11 w-full rounded-[var(--bf-radius-control)]"
+						>
+							<SelectValue placeholder="Select an identity source" />
+						</SelectTrigger>
+						<SelectContent>
+							{sourceUnavailable && (
+								<SelectItem value={data.assertion_source_id!} disabled>
+									Identity Source Unavailable — {data.assertion_source_name ?? data.assertion_source_id}
+								</SelectItem>
+							)}
+							{assertionSources.map((source) => (
+								<SelectItem key={source.id} value={source.id}>
+									{source.name}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+					<p className="text-xs leading-5 text-muted-foreground">
+						Your deployment administrator configures these sources.
+					</p>
+					{identitySourceError && (
+						<p role="alert" className="text-sm text-destructive">
+							{identitySourceError}
+						</p>
+					)}
+					{sourceUnavailable && (
+						<Alert variant="destructive">
+							<AlertDescription>
+								Identity Source Unavailable. The saved source is no longer
+								available from this deployment. Select an authorized source
+								before verifying the connection.
+							</AlertDescription>
+						</Alert>
+					)}
+					{assertionSourcesQuery.isError && (
+						<Alert variant="destructive">
+							<AlertDescription>
+								Could not load identity sources. Keep this form open and try
+								again after the deployment configuration is available.
+							</AlertDescription>
+						</Alert>
+					)}
+				</div>
+			)}
+
 			<div className="grid gap-4 md:grid-cols-2">
 				<div className="space-y-2">
 					<Label htmlFor="client_id">
-						Client ID {isWorkloadIdentity ? "(optional)" : "*"}
+						Client ID {isWorkloadIdentity ? "(optional)" : isAssertionAuthentication ? "" : "*"}
 					</Label>
 					<Input
 						id="client_id"
@@ -311,11 +531,12 @@ export function OAuthProviderEditor({
 						placeholder="abc123..."
 						required={!isWorkloadIdentity}
 						className="h-11 font-mono text-xs"
+						readOnly={isAssertionAuthentication}
 						disabled={disabled}
 					/>
 				</div>
 
-				{!isWorkloadIdentity && <div className="space-y-2">
+				{!isWorkloadIdentity && !isAssertionAuthentication && <div className="space-y-2">
 					<Label htmlFor="client_secret">
 						Client Secret{" "}
 						{data.oauth_flow_type === "client_credentials" && "*"}
@@ -389,7 +610,9 @@ export function OAuthProviderEditor({
 			{!isWorkloadIdentity && (
 				<>
 					<div className="space-y-2">
-						<Label htmlFor="token_url">Token URL *</Label>
+						<Label htmlFor="token_url">
+							{isAssertionAuthentication ? "Token Endpoint" : "Token URL *"}
+						</Label>
 						<Input
 							id="token_url"
 							value={data.token_url}
@@ -400,30 +623,35 @@ export function OAuthProviderEditor({
 							pattern="https://.*"
 							required
 							className="h-11 font-mono text-xs"
+						readOnly={isAssertionAuthentication}
 							disabled={disabled}
 						/>
 					</div>
 
-					<div className="space-y-2">
-						<Label htmlFor="audience">Audience</Label>
-						<Input
-							id="audience"
-							value={data.audience ?? ""}
-							onChange={(e) =>
-								setData({ ...data, audience: e.target.value })
-							}
-							placeholder="https://api.example.com"
-							className="h-11 font-mono text-xs"
-							disabled={disabled}
-						/>
-						<p className="text-xs leading-5 text-muted-foreground">
-							Target API identifier sent with token requests. Required by
-							some providers (e.g., Pax8, Auth0).
-						</p>
-					</div>
+					{!isAssertionAuthentication && (
+						<div className="space-y-2">
+							<Label htmlFor="audience">Audience</Label>
+							<Input
+								id="audience"
+								value={data.audience ?? ""}
+								onChange={(e) =>
+									setData({ ...data, audience: e.target.value })
+								}
+								placeholder="https://api.example.com"
+								className="h-11 font-mono text-xs"
+								disabled={disabled}
+							/>
+							<p className="text-xs leading-5 text-muted-foreground">
+								Target API identifier sent with token requests. Required by
+								some providers (e.g., Pax8, Auth0).
+							</p>
+						</div>
+					)}
 
 					<div className="space-y-2">
-						<Label htmlFor="scopes">Scopes (comma or space separated)</Label>
+						<Label htmlFor="scopes">
+							{isAssertionAuthentication ? "Scope" : "Scopes (comma or space separated)"}
+						</Label>
 						<Textarea
 							id="scopes"
 							value={data.scopes}
@@ -431,13 +659,16 @@ export function OAuthProviderEditor({
 								setData({ ...data, scopes: e.target.value })
 							}
 							placeholder="read,write or https://graph.microsoft.com/.default"
-							rows={2}
+							rows={isAssertionAuthentication ? 1 : 2}
 							className="font-mono text-xs"
+						readOnly={isAssertionAuthentication}
 							disabled={disabled}
 						/>
-						<p className="text-xs leading-5 text-muted-foreground">
-							OAuth permissions to request. Leave empty for default scopes.
-						</p>
+						{!isAssertionAuthentication && (
+							<p className="text-xs leading-5 text-muted-foreground">
+								OAuth permissions to request. Leave empty for default scopes.
+							</p>
+						)}
 					</div>
 				</>
 			)}

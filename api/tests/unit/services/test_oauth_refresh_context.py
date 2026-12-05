@@ -319,6 +319,9 @@ class TestBuildTokenRefreshContextShape:
         token.encrypted_refresh_token = b"encrypted-refresh"
 
         db = AsyncMock()
+        result = MagicMock()
+        result.all.return_value = []
+        db.execute.return_value = result
         td = await build_token_refresh_context(
             db=db, provider=provider, token=token, org_id=None
         )
@@ -327,6 +330,13 @@ class TestBuildTokenRefreshContextShape:
         required = {
             "token_id",
             "provider_id",
+            "token_updated_at",
+            "mcp_connection_id",
+            "mcp_resource_url",
+            "mcp_updated_at",
+            "assertion_source_id",
+            "assertion_target_kind",
+            "organization_id",
             "provider_name",
             "oauth_flow_type",
             "client_id",

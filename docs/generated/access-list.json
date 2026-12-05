@@ -5515,6 +5515,20 @@
     "inline_effect": null,
     "intended_change": null,
     "mcp_tool": null,
+    "method": "GET",
+    "operation_id": null,
+    "path": "/api/mcp-connections/assertion-sources",
+    "permission": "mcp.readwrite",
+    "reason": "Same organization and server-template permissions as creating an MCP connection."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "evaluator",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
     "method": "DELETE",
     "operation_id": null,
     "path": "/api/mcp-connections/{connection_id}",
@@ -6206,6 +6220,20 @@
     "path": "/api/notifications/{notification_id}",
     "permission": "platform.read",
     "reason": "one-hop named permission/reach decision in the route or shared service. Original-user notification ownership."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "GET",
+    "operation_id": null,
+    "path": "/api/oauth/assertion-sources",
+    "permission": "integrations.readwrite",
+    "reason": "Global integration write permission to enumerate eligible deployment credential names."
   },
   {
     "access_class": "permission",

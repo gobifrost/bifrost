@@ -563,6 +563,8 @@ async def decide_execution_backend(
     A build-class job runs isolated when isolated jobs are on and its type
     is enabled in Settings -> Kubernetes.
     """
+    if definition.policy.execution_class == "trusted":
+        return "trusted"
     if definition.policy.execution_class != "build":
         return "local"
     policy = await load_kubernetes_policy(db)

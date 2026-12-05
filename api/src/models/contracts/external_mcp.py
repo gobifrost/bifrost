@@ -228,6 +228,7 @@ class MCPConnectionPublic(BaseModel):
     server_id: UUID
     organization_id: UUID
     client_id: str
+    assertion_source_id: str | None = None
     server_url_override: str | None
     available_in_chat: bool
     available_to_autonomous: bool

@@ -1,6 +1,10 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { ConnectionToolCatalog } from "./mcp/components/ConnectionToolCatalog";
 import {
+	AssertionSourceSelector,
+	type AssertionSource,
+} from "./mcp/components/AssertionSourceSelector";
+import {
 	PageScrollArea,
 	PageWorkspace,
 } from "@/components/layout/PageWorkspace";
@@ -8,14 +12,14 @@ import {
  * MCPConnectionEdit — per-org connection edit (mockup §5).
  *
  * Panels:
- *   - OAuth credentials (this org)            — client_id + client_secret
+ *   - OAuth Credentials            — client_id + client_secret
  *   - Optional URL overrides                  — server_url_override
  *   - Availability                            — chat / autonomous flags
  *   - Shared service connection               — connect / reconnect / disconnect
  *   - Tool catalog                            — admin enable/disable per tool
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Eye, EyeOff, Loader2, Trash2 } from "lucide-react";
@@ -46,8 +50,16 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { $api, apiClient } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { toast } from "sonner";
@@ -134,6 +146,21 @@ export function MCPConnectionEdit() {
 	const [setNewSecret, setSetNewSecret] = useState(false);
 	const [clientSecret, setClientSecret] = useState("");
 	const [showSecret, setShowSecret] = useState(false);
+	const [clientAuthentication, setClientAuthentication] = useState<
+		"client_secret" | "workload_jwt"
+	>("client_secret");
+	const [assertionSourceId, setAssertionSourceId] = useState<string | null>(
+		null,
+	);
+	const [assertionSource, setAssertionSource] =
+		useState<AssertionSource | null>(null);
+	const sourceEligibilityKey = useRef<string | null>(null);
+	const handleResolvedAssertionSource = useCallback(
+		(source: AssertionSource) => {
+			setAssertionSource(source);
+		},
+		[],
+	);
 	const [serverUrlOverride, setServerUrlOverride] = useState("");
 	const [availableInChat, setAvailableInChat] = useState(false);
 	const [availableToAutonomous, setAvailableToAutonomous] = useState(false);
@@ -170,6 +197,12 @@ export function MCPConnectionEdit() {
 			setClientSecret("");
 			setShowSecret(false);
 			setSaveError(null);
+			const sourceId = connection.assertion_source_id ?? null;
+			setClientAuthentication(
+				sourceId ? "workload_jwt" : "client_secret",
+			);
+			setAssertionSourceId(sourceId);
+			setAssertionSource(null);
 			setClientId(connection.client_id);
 			setServerUrlOverride(connection.server_url_override ?? "");
 			setAvailableInChat(connection.available_in_chat);
@@ -182,6 +215,18 @@ export function MCPConnectionEdit() {
 		}, 0);
 		return () => clearTimeout(timeoutId);
 	}, [connection]);
+
+	useEffect(() => {
+		if (!connection || clientAuthentication !== "workload_jwt") return;
+		const nextKey = `${serverId ?? ""}\u0000${connection.organization_id}\u0000${serverUrlOverride}`;
+		if (
+			sourceEligibilityKey.current !== null &&
+			sourceEligibilityKey.current !== nextKey
+		) {
+			setAssertionSource(null);
+		}
+		sourceEligibilityKey.current = nextKey;
+	}, [clientAuthentication, connection, serverId, serverUrlOverride]);
 
 	if ((isLoading && !connection) || (serverLoading && !server)) {
 		return (
@@ -249,12 +294,33 @@ export function MCPConnectionEdit() {
 		setIsSaving(true);
 		setSaveError(null);
 		try {
-			const body: Record<string, unknown> = {
-				client_id: clientId,
+			const savedAssertionSourceId = connection.assertion_source_id ?? null;
+			const switchingToClientSecret =
+				clientAuthentication === "client_secret" &&
+				savedAssertionSourceId !== null;
+			let connectionClientId = clientId;
+			if (clientAuthentication === "workload_jwt") {
+				if (!assertionSource) {
+					throw new Error(
+						"Select an available identity source before verifying and saving.",
+					);
+				}
+				connectionClientId = assertionSource.client_id;
+			}
+			if (switchingToClientSecret && (!setNewSecret || !clientSecret)) {
+				throw new Error(
+					"Enter a new client secret before switching from Workload JWT.",
+				);
+			}
+			const body: components["schemas"]["MCPConnectionUpdateRequest"] = {
+				client_id: connectionClientId,
 				server_url_override: serverUrlOverride || null,
 				available_in_chat: availableInChat,
 				available_to_autonomous: availableToAutonomous,
 			};
+			if (assertionSourceId !== savedAssertionSourceId) {
+				body.assertion_source_id = assertionSourceId;
+			}
 			if (setNewSecret && clientSecret) {
 				body.client_secret = clientSecret;
 			}
@@ -308,7 +374,11 @@ export function MCPConnectionEdit() {
 					);
 				}
 			} else {
-				toast.success("Connection saved");
+				toast.success(
+					clientAuthentication === "workload_jwt"
+						? "Workload JWT verified and saved"
+						: "Connection saved",
+				);
 			}
 
 			queryClient.invalidateQueries({
@@ -385,7 +455,8 @@ export function MCPConnectionEdit() {
 
 	const isConnected = !!connection.service_oauth_token_id;
 	const isClientCredentials = server.oauth_flow_type === "client_credentials";
-
+	const isUsingWorkloadJwt =
+		isClientCredentials && clientAuthentication === "workload_jwt";
 	return (
 		<PageWorkspace className="max-w-5xl mx-auto">
 			{(connectionError || serverError) && (
@@ -430,90 +501,144 @@ export function MCPConnectionEdit() {
 					<Card>
 						<CardContent className="py-6 space-y-4">
 							<h2 className="text-lg font-semibold">
-								OAuth credentials (this org)
+								OAuth Credentials
 							</h2>
 							<p className="text-xs text-muted-foreground">
-								Register a confidential OAuth app in the vendor
-								with the redirect URL shown on the server
-								template, paste credentials here.
+								{isClientCredentials
+									? "Choose how this organization’s service connection authenticates."
+									: "Use the credentials from the vendor’s OAuth app for this organization."}
 							</p>
 
-							<div className="space-y-2">
-								<Label htmlFor="client_id">Client ID</Label>
-								<Input
-									id="client_id"
-									value={clientId}
-									onChange={(e) =>
-										setClientId(e.target.value)
-									}
-									className="min-h-11 font-mono"
-								/>
-							</div>
-
-							<div className="space-y-2">
-								<div className="flex items-center gap-2">
-									<Switch
-										id="set_new_secret"
-										checked={setNewSecret}
-										onCheckedChange={(v) =>
-											setSetNewSecret(v === true)
-										}
-									/>
-									<Label
-										htmlFor="set_new_secret"
-										className="flex min-h-11 cursor-pointer items-center"
-									>
-										Set new client secret
-									</Label>
-								</div>
-								<p className="text-xs text-muted-foreground">
-									Existing secret is preserved unless this is
-									checked.
-								</p>
-							</div>
-
-							{setNewSecret && (
+							{isClientCredentials ? (
 								<div className="space-y-2">
-									<Label htmlFor="client_secret">
-										New client secret
+									<Label htmlFor="client_authentication">
+										Client Authentication
 									</Label>
-									<div className="flex gap-2">
-										<Input
-											id="client_secret"
-											className="min-h-11 min-w-0 flex-1"
-											autoComplete="new-password"
-											type={
-												showSecret ? "text" : "password"
+									<Select
+										value={clientAuthentication}
+										onValueChange={(value) => {
+											const next = value as
+												| "client_secret"
+												| "workload_jwt";
+											setClientAuthentication(next);
+											setSaveError(null);
+											if (next === "client_secret") {
+												setAssertionSourceId(null);
+												setAssertionSource(null);
+												setSetNewSecret(true);
+											} else {
+												setSetNewSecret(false);
+												setClientSecret("");
 											}
-											value={clientSecret}
-											onChange={(e) =>
-												setClientSecret(e.target.value)
-											}
-											placeholder="••••••••••••••••"
-										/>
-										<Button
-											type="button"
-											variant="outline"
-											size="icon"
-											className="min-h-11 min-w-11 shrink-0"
-											aria-label={
-												showSecret
-													? "Hide client secret"
-													: "Show client secret"
-											}
-											aria-controls="client_secret"
-											onClick={() =>
-												setShowSecret((s) => !s)
-											}
+										}}
+									>
+										<SelectTrigger
+											id="client_authentication"
+											className="min-h-11 w-full"
 										>
-											{showSecret ? (
-												<EyeOff className="h-4 w-4" />
-											) : (
-												<Eye className="h-4 w-4" />
-											)}
-										</Button>
-									</div>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="client_secret">
+												Client Secret
+											</SelectItem>
+											<SelectItem value="workload_jwt">
+												Workload JWT
+											</SelectItem>
+										</SelectContent>
+									</Select>
 								</div>
+							) : null}
+
+							{isUsingWorkloadJwt ? (
+								<AssertionSourceSelector
+									mcpServerId={server.id}
+									organizationId={connection.organization_id}
+									serverUrlOverride={serverUrlOverride || null}
+									value={assertionSourceId}
+									onValueChange={(source) => {
+										setAssertionSource(source);
+										setAssertionSourceId(source?.id ?? null);
+										if (source) setClientId(source.client_id);
+									}}
+									onSourceResolved={handleResolvedAssertionSource}
+									disabled={pagePending}
+								/>
+							) : (
+								<>
+									<div className="space-y-2">
+										<Label htmlFor="client_id">Client ID</Label>
+										<Input
+											id="client_id"
+											value={clientId}
+											onChange={(e) =>
+												setClientId(e.target.value)
+											}
+											className="min-h-11 font-mono"
+										/>
+									</div>
+
+									<div className="space-y-2">
+										<div className="flex items-center gap-2">
+											<Switch
+												id="set_new_secret"
+												checked={setNewSecret}
+												onCheckedChange={(v) =>
+													setSetNewSecret(v === true)
+												}
+											/>
+											<Label
+												htmlFor="set_new_secret"
+												className="flex min-h-11 cursor-pointer items-center"
+											>
+												Set new client secret
+											</Label>
+										</div>
+										<p className="text-xs text-muted-foreground">
+											Existing secret is preserved unless this is checked.
+										</p>
+									</div>
+
+									{setNewSecret ? (
+										<div className="space-y-2">
+											<Label htmlFor="client_secret">
+												New client secret
+											</Label>
+											<div className="flex gap-2">
+												<Input
+													id="client_secret"
+													className="min-h-11 min-w-0 flex-1"
+													autoComplete="new-password"
+													type={showSecret ? "text" : "password"}
+													value={clientSecret}
+													onChange={(e) =>
+														setClientSecret(e.target.value)
+													}
+													placeholder="••••••••••••••••"
+												/>
+												<Button
+													type="button"
+													variant="outline"
+													size="icon"
+													className="min-h-11 min-w-11 shrink-0"
+													aria-label={
+														showSecret
+															? "Hide client secret"
+															: "Show client secret"
+													}
+													aria-controls="client_secret"
+													onClick={() => setShowSecret((s) => !s)}
+												>
+													{showSecret ? (
+														<EyeOff className="h-4 w-4" />
+													) : (
+														<Eye className="h-4 w-4" />
+													)}
+												</Button>
+											</div>
+										</div>
+									) : null}
+								</>
 							)}
 						</CardContent>
 					</Card>
@@ -633,12 +758,14 @@ export function MCPConnectionEdit() {
 												variant="default"
 												className="bg-[var(--bf-success-soft)] text-[var(--bf-success)]"
 											>
-												Connected
+											{isUsingWorkloadJwt
+												? "Verified and active"
+												: "Connected"}
 											</Badge>
 											<p className="text-xs text-muted-foreground mt-1">
-												Service token linked. Refresh
-												handled automatically by the
-												OAuth refresh job.
+											{isUsingWorkloadJwt
+												? "The selected workload identity was verified and its service token is renewed automatically."
+												: "Service token linked. Refresh handled automatically by the OAuth refresh job."}
 											</p>
 										</>
 									) : (
@@ -662,6 +789,7 @@ export function MCPConnectionEdit() {
 										<ActivateButton
 											connectionId={connection.id}
 											isConnected={isConnected}
+											usesWorkloadJwt={isUsingWorkloadJwt}
 										/>
 									) : (
 										<Button
@@ -865,7 +993,9 @@ export function MCPConnectionEdit() {
 							Saving...
 						</>
 					) : saveError ? (
-						"Retry save"
+						isUsingWorkloadJwt ? "Retry Verify and Save" : "Retry save"
+					) : isUsingWorkloadJwt ? (
+						"Verify and Save"
 					) : (
 						"Save"
 					)}
@@ -959,16 +1089,18 @@ export function MCPConnectionEdit() {
  * Activate button for ``client_credentials`` connections.
  *
  * Posts to ``/api/mcp-connections/{id}/connect`` synchronously — no popup.
- * The backend exchanges the connection's client_id+secret for a token and
- * persists it as ``service_oauth_token_id``. We refetch the connection on
- * success so ``isConnected`` flips to ``true``.
+ * The backend exchanges the connection's configured client credential for a
+ * token and persists it as ``service_oauth_token_id``. We refetch the
+ * connection on success so ``isConnected`` flips to ``true``.
  */
 function ActivateButton({
 	connectionId,
 	isConnected,
+	usesWorkloadJwt,
 }: {
 	connectionId: string;
 	isConnected: boolean;
+	usesWorkloadJwt: boolean;
 }) {
 	const queryClient = useQueryClient();
 	const [activating, setActivating] = useState(false);
@@ -991,7 +1123,11 @@ function ActivateButton({
 				return;
 			}
 			if (data && "flow" in data && data.flow === "client_credentials") {
-				toast.success("Connection activated");
+				toast.success(
+					usesWorkloadJwt
+						? "Workload JWT verified"
+						: "Connection activated",
+				);
 			} else {
 				// Backend returned an authorization_code response — the
 				// server is misconfigured (provider flow_type was changed
@@ -1041,9 +1177,13 @@ function ActivateButton({
 				) : activationError ? (
 					"Retry activation"
 				) : isConnected ? (
-					"Reactivate connection"
+					usesWorkloadJwt
+						? "Test Workload JWT"
+						: "Reactivate connection"
 				) : (
-					"Activate connection"
+					usesWorkloadJwt
+						? "Verify Workload JWT"
+						: "Activate connection"
 				)}
 			</Button>
 		</div>
