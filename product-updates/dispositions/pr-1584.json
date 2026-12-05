@@ -1,0 +1,13 @@
+{
+  "key": "pr:1584",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Workflow conversion analysis no longer proposes code.execute for workflows that dispatch named workflows through the SDK, which never sends inline code. Corrects a permission proposal; no new capability, setting, or breaking change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1584",
+      "https://github.com/gobifrost/bifrost/issues/1583"
+    ]
+  }
+}
