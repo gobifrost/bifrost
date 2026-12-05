@@ -194,3 +194,16 @@ The first targeted Playwright run passed setup and two of three role-detail case
 | Delivery | `product-updates/dispositions/pr-1569.json` and this plan |
 
 The scoped browser run prompted the authorization refresh ordering change in the save hook. The existing backend guards remained in force throughout both save paths. The only open decision is Jack's approval of the draft Product Updates summary.
+
+### Permissions editor revision after preview
+
+Jack asked for a flat permissions list closer to a scope picker. The Permissions tab now lists one permission per row with its scope. A checkbox changes exactly one grant, replacing the earlier radio levels and their cumulative selection. Search puts matches on permission names and keys ahead of matches found only in catalog descriptions.
+
+Use User Defaults now sits next to search and save. Privileged and inherited status appears on the relevant row. The protected-account explanation appears while adding a privileged grant. The Permissions tab hides the generic resource-assignment hint from the role header.
+
+The revision changes the client and its tests. Both legacy and full-grant API contracts, the authorization checks, and Product Updates approval still follow the implementation above.
+
+- `./test.sh client unit src/components/roles/RolePermissionsPanel.test.tsx src/pages/RoleDetail.test.tsx` passed, with 28 tests across two files.
+- `(cd client && npm run tsc && npm run lint)` passed under Node 26.
+- `./test.sh client e2e --screenshots e2e/roles.detail.admin.spec.ts` passed all three role-detail cases and setup against the revised editor.
+- `./test.sh client e2e --screenshots e2e/roles.detail.admin.spec.ts -g 'members adds and removes a user'` passed the save, reload, and search ordering check. The browser capture shows the checked workflow write permission beside its Organization scope.

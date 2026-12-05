@@ -152,6 +152,9 @@ describe("RoleDetail", () => {
 		).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByText("Permissions panel")).toBeInTheDocument();
 		expect(
+			screen.queryByText(/Users assigned to this role can access/),
+		).toBeNull();
+		expect(
 			screen.getByRole("button", { name: "Edit" }),
 		).toBeInTheDocument();
 	});
@@ -159,6 +162,9 @@ describe("RoleDetail", () => {
 	it("shows members and member of on existing user assignment links", () => {
 		renderAt("/roles/role-1/users");
 
+		expect(
+			screen.getByText(/Users assigned to this role can access/),
+		).toBeVisible();
 		expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
 			"aria-selected",
 			"true",

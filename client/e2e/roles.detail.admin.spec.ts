@@ -263,10 +263,14 @@ test.describe("Roles detail", () => {
 		await expect(members.getByText("No members yet.")).toBeVisible();
 
 		await page.getByRole("tab", { name: "Permissions" }).click();
-		const workflowWrite = page
-			.getByRole("group", { name: "Workflows", exact: true })
-			.getByRole("radio", { name: "Read and Write Workflows" });
-		await workflowWrite.click();
+		const search = page.getByRole("textbox", {
+			name: "Search permissions",
+		});
+		const workflowWrite = page.getByRole("checkbox", {
+			name: "Read and Write Workflows",
+		});
+		await search.fill("Workflows");
+		await workflowWrite.check();
 		const savePermissions = page.getByRole("button", {
 			name: "Save Permissions",
 		});
@@ -275,6 +279,11 @@ test.describe("Roles detail", () => {
 			page.getByText("Permissions saved", { exact: true }),
 		).toBeVisible();
 		await page.reload();
+		await search.fill("Workflows");
+		const permissions = page.getByRole("table", { name: "Permissions" });
+		await expect(permissions.getByRole("row").nth(1)).toContainText(
+			"Read and Write Workflows",
+		);
 		await expect(workflowWrite).toBeChecked();
 	});
 

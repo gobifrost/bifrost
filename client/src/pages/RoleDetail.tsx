@@ -182,6 +182,7 @@ export function RoleDetail() {
 				isBuiltin={isBuiltin}
 				note={NOT_ENFORCED_ROLE_NOTES[role.id]}
 				canManage={canManage}
+				showAssignmentHint={currentTab !== "permissions"}
 				onEdit={() => setEditOpen(true)}
 				onDelete={() => {
 					deleteRole.reset();
