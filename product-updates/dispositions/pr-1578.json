@@ -1,0 +1,12 @@
+{
+  "key": "pr:1578",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine repair to the reported memory request and executor capacity in rejection messages.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1578"
+    ]
+  }
+}
