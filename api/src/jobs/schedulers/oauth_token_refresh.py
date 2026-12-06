@@ -10,6 +10,7 @@ Ported from Azure Functions timer trigger: functions/timer/oauth_refresh_timer.p
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
@@ -47,6 +48,7 @@ async def run_refresh_job(
     trigger_type: str = "automatic",
     trigger_user: str | None = None,
     refresh_threshold_minutes: int | None = None,
+    token_id: UUID | None = None,
 ) -> dict[str, Any]:
     """
     Run the OAuth token refresh job.
@@ -123,6 +125,8 @@ async def run_refresh_job(
                     or_(Integration.id.is_(None), Integration.is_deleted.is_(False)),
                 )
             )
+            if token_id is not None:
+                query = query.where(OAuthToken.id == token_id)
             result = await db.execute(query)
             all_tokens = list(result.scalars().all())
 
@@ -165,11 +169,11 @@ async def run_refresh_job(
                 token_refresh_data.append(td)
 
         # Phase 2: Refresh tokens via HTTP (no DB connection held)
-        refresh_outcomes: list[dict] = []
+        refresh_outcomes: list[tuple[dict, dict]] = []
         for td in token_refresh_data:
             try:
                 outcome = await refresh_oauth_token_http(td)
-                refresh_outcomes.append(outcome)
+                refresh_outcomes.append((td, outcome))
 
                 if outcome["success"]:
                     results["refreshed_successfully"] += 1
@@ -192,10 +196,27 @@ async def run_refresh_job(
         # Phase 3: Persist refresh results (short-lived session)
         if refresh_outcomes:
             async with get_db_context() as db:
-                for outcome in refresh_outcomes:
-                    token = await db.get(OAuthToken, outcome["token_id"])
-                    provider = await db.get(OAuthProvider, outcome["provider_id"])
-                    if not token or not provider:
+                for td, outcome in refresh_outcomes:
+                    connection_id = td.get("mcp_connection_id")
+                    if connection_id is not None:
+                        connection = await db.get(
+                            MCPConnection, connection_id, with_for_update={"of": MCPConnection}
+                        )
+                        if not connection or connection.updated_at != td["mcp_updated_at"]:
+                            continue
+                    provider = await db.get(OAuthProvider, outcome["provider_id"], with_for_update=True)
+                    token = await db.get(OAuthToken, outcome["token_id"], with_for_update=True)
+                    if not token or not provider or token.updated_at != td["token_updated_at"]:
+                        continue
+                    if connection_id is None and (
+                        td["assertion_source_id"] != (provider.provider_metadata or {}).get("assertion_source_id")
+                        or (td["assertion_source_id"] and (
+                            provider.oauth_flow_type != td["oauth_flow_type"]
+                            or provider.client_id != td["client_id"]
+                            or provider.token_url != td["token_url"]
+                            or provider.scopes != td["scopes"]
+                        ))
+                    ):
                         continue
 
                     prior_status = token.status

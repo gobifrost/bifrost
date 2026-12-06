@@ -303,3 +303,49 @@ async def test_integration_level_token_failure_updates_provider_status(db_sessio
     # Token itself should also be marked failed
     await db_session.refresh(token)
     assert token.status == "failed"
+
+
+async def test_mcp_service_refresh_uses_connection_bound_assertion_source(db_session, monkeypatch):
+    from src.core.security import decrypt_secret
+    from src.models.orm.external_mcp import MCPConnection, MCPServer
+
+    org = await _make_org(db_session)
+    provider = await _make_provider(db_session, oauth_flow_type="client_credentials")
+    provider.scopes = ["https://graph.microsoft.com/.default"]
+    token = await _make_token(db_session, provider, organization_id=org.id)
+    server = MCPServer(
+        name="Test Assertion MCP Server",
+        server_url="https://example.test/mcp",
+        oauth_provider_id=provider.id,
+        organization_id=org.id,
+    )
+    db_session.add(server)
+    await db_session.flush()
+    connection = MCPConnection(
+        server_id=server.id,
+        organization_id=org.id,
+        client_id="connection-client",
+        encrypted_client_secret="",
+        service_oauth_token_id=token.id,
+        assertion_source_id="graph-source",
+        assertion_resource_url="https://example.test/mcp",
+    )
+    db_session.add(connection)
+    await db_session.flush()
+    token.mcp_workload_owner_id = connection.id
+    await db_session.commit()
+
+    async def exchange(db, source_id, organization_id, kind, **settings):
+        assert (source_id, organization_id, kind) == ("graph-source", org.id, "mcp")
+        assert settings["client_id"] == "connection-client"
+        assert settings["scope"] == "https://graph.microsoft.com/.default"
+        return None, {
+            "access_token": "new-assertion-access",
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+        }
+
+    monkeypatch.setattr("src.services.oauth_assertion_bindings.exchange_bound_source", exchange)
+    outcome = await mod.run_refresh_job(token_id=token.id)
+    assert outcome["refreshed_successfully"] == 1, outcome["errors"]
+    await db_session.refresh(token)
+    assert decrypt_secret(token.encrypted_access_token.decode()) == "new-assertion-access"

@@ -73,7 +73,7 @@ async def recover_expired_platform_jobs() -> tuple[int, int]:
                 await db.execute(
                     select(PlatformJob)
                     .where(
-                        PlatformJob.execution_backend == "local",
+                        PlatformJob.execution_backend.in_(("local", "trusted")),
                         PlatformJob.status.in_(("running", "cancel_requested")),
                         or_(
                             PlatformJob.lease_expires_at.is_(None),
@@ -210,8 +210,8 @@ async def claim_platform_job(
     pod's memory request and limit. One no pod can hold is left queued for
     the unfit sweep to fail visibly.
     """
-    if backend == "local" and fits_bytes is None:
-        raise ValueError("A local platform-job claim needs the executor's free budget")
+    if backend in ("local", "trusted") and fits_bytes is None:
+        raise ValueError("A subprocess platform-job claim needs the executor's free budget")
     if (backend == "kubernetes") != (isolated is not None):
         raise ValueError("An isolated platform-job claim, and only one, needs its pods")
     updated: list[PlatformJob] = []
@@ -262,6 +262,11 @@ async def claim_platform_job(
                 job.completed_at = _now()
                 job.revision += 1
                 updated.append(job)
+                continue
+            if metadata.policy.execution_class == "trusted" and backend == "local":
+                job.execution_backend = "trusted"
+                continue
+            if backend == "trusted" and metadata.policy.execution_class != "trusted":
                 continue
             # An isolated pod's memory, by the worker sizing rule.
             pod_memory: tuple[int, int] | None = None

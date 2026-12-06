@@ -16,4 +16,4 @@ class PlatformJobPolicy:
     min_memory_headroom_mb: int = 256
     hard_memory_ratio: float = 0.95
     allow_running_cancellation: bool = False
-    execution_class: Literal["default", "build"] = "default"
+    execution_class: Literal["default", "build", "trusted"] = "default"

@@ -43,6 +43,11 @@
 | PUT | `/api/admin/required-instructions/organizations/{organization_id}` |
 | GET | `/api/admin/roi/settings` |
 | POST | `/api/admin/roi/settings` |
+| GET | `/api/admin/workload-identities` |
+| POST | `/api/admin/workload-identities` |
+| GET | `/api/admin/workload-identities/discover` |
+| DELETE | `/api/admin/workload-identities/{source_id}` |
+| PATCH | `/api/admin/workload-identities/{source_id}` |
 | GET | `/api/agent-runs` |
 | GET | `/api/agent-runs/backfill-eligible` |
 | GET | `/api/agent-runs/backfill-jobs` |
@@ -384,6 +389,7 @@
 | GET | `/api/maintenance/status` |
 | GET | `/api/mcp-connections` |
 | POST | `/api/mcp-connections` |
+| GET | `/api/mcp-connections/assertion-sources` |
 | DELETE | `/api/mcp-connections/{connection_id}` |
 | GET | `/api/mcp-connections/{connection_id}` |
 | PATCH | `/api/mcp-connections/{connection_id}` |
@@ -433,6 +439,7 @@
 | GET | `/api/notifications/locks/upload` |
 | DELETE | `/api/notifications/{notification_id}` |
 | GET | `/api/notifications/{notification_id}` |
+| GET | `/api/oauth/assertion-sources` |
 | POST | `/api/oauth/callback/{connection_name}` |
 | POST | `/api/oauth/connections` |
 | DELETE | `/api/oauth/connections/{connection_name}` |

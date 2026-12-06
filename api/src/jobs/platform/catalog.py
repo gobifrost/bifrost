@@ -95,6 +95,7 @@ _METADATA = MappingProxyType(
                     max_attempts=2,
                     max_concurrency=1,
                     min_memory_headroom_mb=128,
+                    execution_class="trusted",
                 ),
             ),
             _metadata(
@@ -106,6 +107,7 @@ _METADATA = MappingProxyType(
                     max_attempts=2,
                     max_concurrency=1,
                     min_memory_headroom_mb=128,
+                    execution_class="trusted",
                 ),
             ),
             _metadata(

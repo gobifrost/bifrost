@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +23,7 @@ from src.services.platform_jobs import enqueue_platform_job, publish_platform_jo
 class OAuthRefreshPayload(BaseModel):
     trigger_type: str = "automatic"
     refresh_threshold_minutes: int | None = 20
+    token_id: UUID | None = None
 
 
 class EmptyMaintenancePayload(BaseModel):
@@ -38,6 +41,7 @@ async def run_oauth_refresh(
         trigger_type=payload.trigger_type,
         trigger_user=context.requested_by_email,
         refresh_threshold_minutes=payload.refresh_threshold_minutes,
+        token_id=payload.token_id,
     )
     await context.report("OAuth refresh sweep complete", percent=100)
     await context.log(

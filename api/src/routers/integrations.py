@@ -1372,6 +1372,10 @@ async def refresh_mapping_oauth(
         raise HTTPException(status_code=400, detail="Integration has no OAuth provider")
     provider = integration.oauth_provider
 
+    # Serialize against changes to the OAuth credential before reading it.
+    await ctx.db.refresh(provider, with_for_update=True)
+    await ctx.db.refresh(token, with_for_update=True)
+
     if provider.oauth_flow_type == "workload_identity":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

@@ -2,7 +2,7 @@
 
 Every API replica is a control replica: it competes for the trigger lease,
 reconciles accepted work, and runs the Kubernetes loops when it may manage
-Jobs, but never executes platform-job handlers. Startup does not wait for
+Jobs, and supervises trusted platform-job subprocesses. Startup does not wait for
 control; HTTP serving begins immediately and control joins once the database
 schema gate passes.
 
@@ -100,6 +100,10 @@ class ApiControlHost:
             ),
             name="api-control-heartbeat",
         )
+        trusted_jobs = asyncio.create_task(
+            self._run_trusted_jobs(), name="trusted-platform-jobs"
+        )
+        trusted_jobs.add_done_callback(self._trusted_jobs_done)
         try:
             await self.control.start()
             stop_waiter = asyncio.create_task(self._stop_event.wait())
@@ -113,6 +117,8 @@ class ApiControlHost:
                 stop_waiter.cancel()
                 failure_waiter.cancel()
         finally:
+            trusted_jobs.cancel()
+            await asyncio.gather(trusted_jobs, return_exceptions=True)
             await self.control.stop()
             heartbeat_stop.set()
             heartbeat.cancel()
@@ -121,6 +127,39 @@ class ApiControlHost:
                 await remove_scheduler_replica(self.control.owner_id)
             except Exception:
                 logger.exception("Failed to remove API control replica heartbeat")
+
+    def _trusted_jobs_done(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and not self._stop_event.is_set():
+            self._control_failed(task)
+
+    async def _run_trusted_jobs(self) -> None:
+        from src.config import get_settings
+        from src.jobs.schedulers.platform_jobs import claim_platform_job, run_claimed_platform_job
+        from src.services.execution.memory_monitor import get_cgroup_memory
+        from src.services.work_dispatch import WAKE_PLATFORM_JOB, listen_for_pool_wake
+
+        wake = asyncio.Event()
+        listener = asyncio.create_task(
+            listen_for_pool_wake(get_settings().redis_url, {WAKE_PLATFORM_JOB: wake}),
+            name="trusted-platform-job-wake",
+        )
+        try:
+            while not self._stop_event.is_set():
+                wake.clear()
+                current, limit = get_cgroup_memory()
+                fits = max(0, limit - current) if limit > 0 else 512 * 1024**2
+                claim = await claim_platform_job(backend="trusted", fits_bytes=fits)
+                if claim is not None:
+                    await run_claimed_platform_job(claim)
+                    continue
+                try:
+                    await asyncio.wait_for(wake.wait(), timeout=15.0)
+                except TimeoutError:
+                    # Poll for work even if the wake notification was missed.
+                    pass
+        finally:
+            listener.cancel()
+            await asyncio.gather(listener, return_exceptions=True)
 
     async def stop(self) -> None:
         """Stop control and wait until the lease is released."""

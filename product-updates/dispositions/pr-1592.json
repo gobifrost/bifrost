@@ -1,0 +1,14 @@
+{
+  "key": "pr:1592",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Use a mounted workload JWT to authenticate outbound OAuth for integration and MCP connections. Manage registrations in Settings → Security → Workload Identities.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1592",
+      "https://github.com/gobifrost/bifrost/issues/1576",
+      "Jack approved this exact Product Updates summary."
+    ]
+  }
+}

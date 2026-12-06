@@ -334,6 +334,12 @@ PERMISSION_DOMAINS: dict[str, PermissionDomain] = {
         who_should_hold="Members see the jobs they started. The All permissions: platform admins, or an admin-assigned role at a specific boundary; never the User base role.",
         private=True,
     ),
+    "workloadidentities": PermissionDomain(
+        title="Workload Identities",
+        area="Platform",
+        description="Approve mounted workload JWTs, their OAuth token destinations, and eligible connections.",
+        who_should_hold="Platform administrators and trusted credential administrators.",
+    ),
     "settings": PermissionDomain(
         title="Settings",
         area="Platform",
@@ -521,6 +527,7 @@ PRIVILEGED_PERMISSIONS: frozenset[str] = frozenset(
         "configs.readwrite",
         "integrations.readwrite",
         "settings.readwrite",
+        "workloadidentities.readwrite",
         "platform.read",
         "platform.readwrite",
         "repository.read",

@@ -1,10 +1,11 @@
 """Live API coverage for host-managed integration workload identity."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select
 
+from src.models.orm.config import SystemConfig
 from src.models.orm.external_mcp import MCPConnection, MCPServer
 from src.models.orm.integrations import Integration, IntegrationMapping
 from src.models.orm.oauth import OAuthProvider, OAuthToken
@@ -243,3 +244,85 @@ async def test_existing_oauth_shell_can_still_be_edited_incrementally(
         await db_session.execute(delete(OAuthProvider).where(OAuthProvider.integration_id == integration_id))
         await db_session.execute(delete(Integration).where(Integration.id == integration_id))
         await db_session.commit()
+
+
+@pytest.mark.e2e
+async def test_workload_identity_lifecycle_counts_dependencies_and_blocks_mutation(
+    db_session, e2e_client, platform_admin,
+):
+    """A global identity manager can rename, inspect, and safely retire sources."""
+    name = f"workload-lifecycle-{uuid4().hex[:8]}"
+    profile = e2e_client.post(
+        "/api/admin/workload-identities",
+        headers=platform_admin.headers,
+        json={
+            "name": name,
+            "file": "assertion.jwt",
+            "client_id": "lifecycle-client",
+            "token_endpoint": "https://fixture-oauth.example.test/oauth/token",
+            "allowed_targets": [{"organization_id": "GLOBAL", "kind": "integration"}],
+        },
+    )
+    assert profile.status_code == 201, profile.text
+    source_id = profile.json()["id"]
+    integration = Integration(name=f"{name}-integration")
+    db_session.add(integration)
+    await db_session.flush()
+    provider = OAuthProvider(
+        provider_name=integration.name,
+        integration_id=integration.id,
+        oauth_flow_type="client_credentials",
+        client_id="lifecycle-client",
+        encrypted_client_secret=b"",
+        provider_metadata={"assertion_source_id": source_id},
+    )
+    db_session.add(provider)
+    await db_session.commit()
+    try:
+        listed = e2e_client.get(
+            "/api/admin/workload-identities", headers=platform_admin.headers,
+        )
+        assert listed.status_code == 200, listed.text
+        listed_profile = next(item for item in listed.json() if item["id"] == source_id)
+        assert listed_profile["dependencies"] == {
+            "integration_connections": 1,
+            "mcp_connections": 0,
+            "links": [{
+                "kind": "integration",
+                "id": str(integration.id),
+                "name": integration.name,
+                "href": f"/integrations/{integration.id}",
+            }],
+        }
+
+        renamed = e2e_client.patch(
+            f"/api/admin/workload-identities/{source_id}",
+            headers=platform_admin.headers,
+            json={"name": f"{name} renamed"},
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["name"] == f"{name} renamed"
+
+        blocked_update = e2e_client.patch(
+            f"/api/admin/workload-identities/{source_id}",
+            headers=platform_admin.headers,
+            json={"client_id": "replacement-client"},
+        )
+        assert blocked_update.status_code == 409
+        assert "1 integration connection(s)" in blocked_update.json()["detail"]
+
+        blocked_delete = e2e_client.delete(
+            f"/api/admin/workload-identities/{source_id}", headers=platform_admin.headers,
+        )
+        assert blocked_delete.status_code == 409
+        assert "1 integration connection(s)" in blocked_delete.json()["detail"]
+    finally:
+        await db_session.execute(delete(OAuthProvider).where(OAuthProvider.id == provider.id))
+        await db_session.execute(delete(Integration).where(Integration.id == integration.id))
+        await db_session.commit()
+
+    deleted = e2e_client.delete(
+        f"/api/admin/workload-identities/{source_id}", headers=platform_admin.headers,
+    )
+    assert deleted.status_code == 204, deleted.text
+    assert await db_session.get(SystemConfig, UUID(source_id.removeprefix("source-"))) is None

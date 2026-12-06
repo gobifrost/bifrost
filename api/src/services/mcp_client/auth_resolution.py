@@ -102,6 +102,13 @@ async def _refresh_token_in_place(
         td = await build_token_refresh_context(
             db=db, provider=provider, token=token, org_id=token.organization_id
         )
+        if td.get("assertion_source_id") and not td.get("context_error"):
+            from src.services.oauth_assertion_bindings import request_trusted_renewal
+
+            if not await request_trusted_renewal(token.id, token.organization_id):
+                return False
+            await db.refresh(token)
+            return _is_token_fresh(token)
         outcome = await refresh_oauth_token_http(td)
     except Exception:
         # Don't log the exception verbatim — OAuth provider error responses
@@ -158,6 +165,16 @@ def service_token_binding_error(
         return "connection server has no OAuth provider"
     if token.provider_id != provider_id:
         return "service OAuth token uses a different OAuth provider"
+    if token.mcp_workload_owner_id is not None and (
+        token.mcp_workload_owner_id != connection.id or not connection.assertion_source_id
+    ):
+        return "service OAuth token belongs to a different workload binding"
+    if connection.assertion_source_id and token.mcp_workload_owner_id != connection.id:
+        return "service OAuth token is missing its workload owner"
+    if connection.assertion_source_id and connection.assertion_resource_url != (
+        connection.server_url_override or server.server_url
+    ):
+        return "service OAuth token is bound to a different MCP endpoint"
     return None
 
 

@@ -67,6 +67,10 @@ from src.services.authorization.enforce import (
     require_operation,
 )
 from src.services.authorization.reach import NOWHERE
+from shared.oauth_assertion_sources import AssertionSourceError
+from src.models.contracts.oauth import OAuthAssertionSourcePublic
+from src.services.oauth_assertion_bindings import available_sources, exchange_bound_source
+
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +94,8 @@ class MCPConnectionCreateRequest(BaseModel):
     server_id: UUID = Field(...)
     organization_id: UUID = Field(...)
     client_id: str = Field(..., min_length=1, max_length=512)
-    client_secret: str = Field(..., min_length=1)
+    client_secret: str | None = Field(default=None, min_length=1)
+    assertion_source_id: str | None = Field(default=None, min_length=1, max_length=100)
     server_url_override: str | None = Field(default=None, max_length=2048)
     available_in_chat: bool = Field(default=False)
     available_to_autonomous: bool = Field(default=False)
@@ -101,6 +106,7 @@ class MCPConnectionUpdateRequest(BaseModel):
 
     client_id: str | None = Field(default=None, min_length=1, max_length=512)
     client_secret: str | None = Field(default=None, min_length=1)
+    assertion_source_id: str | None = Field(default=None, min_length=1, max_length=100)
     server_url_override: str | None = Field(default=None, max_length=2048)
     available_in_chat: bool | None = Field(default=None)
     available_to_autonomous: bool | None = Field(default=None)
@@ -164,6 +170,22 @@ def _connection_to_public(connection: MCPConnection) -> MCPConnectionPublic:
     pydantic's ``from_attributes`` discards it during validation.
     """
     public = MCPConnectionPublic.model_validate(connection)
+    public.credentials_configured = bool(connection.assertion_source_id or connection.encrypted_client_secret)
+    if not public.credentials_configured:
+        public.service_oauth_status = "disconnected"
+    token = connection.service_oauth_token if connection.assertion_source_id else None
+    if token is not None:
+        if service_token_binding_error(connection, token):
+            public.service_oauth_status = "failed"
+            public.service_oauth_refresh_error = "The saved token does not match the connection."
+        elif token.status == "failed":
+            public.service_oauth_status = "failed"
+            public.service_oauth_refresh_error = token.status_message
+        elif token.expires_at is not None and token.expires_at <= datetime.now(timezone.utc):
+            public.service_oauth_status = "expired"
+        else:
+            public.service_oauth_status = token.status
+        public.service_oauth_last_refresh_attempt = token.last_refresh_at
     public.tools = [MCPConnectionToolPublic.model_validate(t) for t in connection.tools]
     return public
 
@@ -220,6 +242,21 @@ async def _load_service_token_for_connection_or_422(
         )
     assert token is not None
     return token
+
+
+async def _release_workload_binding(db: AsyncSession, connection: MCPConnection) -> None:
+    token_id = connection.service_oauth_token_id
+    connection.service_oauth_token = None
+    connection.service_oauth_token_id = None
+    connection.assertion_source_id = None
+    connection.assertion_resource_url = None
+    connection.updated_at = datetime.now(timezone.utc)
+    await db.flush()
+    if token_id is not None:
+        await db.execute(delete(OAuthToken).where(
+            OAuthToken.id == token_id,
+            OAuthToken.mcp_workload_owner_id == connection.id,
+        ))
 
 
 async def _load_provider_or_400(
@@ -288,6 +325,36 @@ async def _build_authorization_url(
     return append_query_params(resolved, params)
 
 
+async def _verify_mcp_assertion(
+    ctx: Context,
+    organization_id: UUID,
+    provider: OAuthProvider | None,
+    source_id: str,
+    client_id: str,
+    resource_url: str,
+    *,
+    lock_identity: bool = False,
+) -> dict:
+    if provider is None or provider.oauth_flow_type != "client_credentials" or not provider.token_url:
+        raise HTTPException(status_code=422, detail="Workload JWT requires a Client Credentials server.")
+    if provider.audience:
+        raise HTTPException(status_code=422, detail="This server uses an incompatible audience setting.")
+    defaults = await get_url_resolution_defaults(ctx.db, provider)
+    try:
+        _, token = await exchange_bound_source(
+            ctx.db,
+            source_id, organization_id, "mcp",
+            client_id=client_id,
+            token_endpoint=resolve_url_template(provider.token_url, defaults=defaults),
+            scope=" ".join(provider.scopes or []),
+            resource_url=resource_url,
+            lock_identity=lock_identity,
+        )
+    except AssertionSourceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return token
+
+
 async def _activate_client_credentials(
     ctx: Context,
     connection: MCPConnection,
@@ -318,49 +385,75 @@ async def _activate_client_credentials(
                 detail="Existing service OAuth token is not valid for this connection",
             )
 
-    # Decrypt the per-org client_secret from the connection row.
-    try:
-        client_secret = decrypt_secret(connection.encrypted_client_secret)
-    except Exception:
-        logger.exception(
-            "failed to decrypt client_secret for connection %s",
-            log_safe(str(connection.id)),
+    if connection.assertion_source_id:
+        result = await _verify_mcp_assertion(
+            ctx, connection.organization_id, provider, connection.assertion_source_id, connection.client_id,
+            connection.server_url_override or connection.server.server_url,
         )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Stored client_secret could not be decrypted",
+    else:
+        # Decrypt the per-org client_secret from the connection row.
+        try:
+            client_secret = decrypt_secret(connection.encrypted_client_secret)
+        except Exception:
+            logger.exception(
+                "failed to decrypt client_secret for connection %s",
+                log_safe(str(connection.id)),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Stored client_secret could not be decrypted",
+            )
+
+        defaults = await get_url_resolution_defaults(ctx.db, provider)
+        resolved_token_url = resolve_url_template(
+            provider.token_url, defaults=defaults
         )
 
-    defaults = await get_url_resolution_defaults(ctx.db, provider)
-    resolved_token_url = resolve_url_template(
-        provider.token_url, defaults=defaults
+        oauth_client = OAuthProviderClient()
+        scopes = " ".join(provider.scopes) if provider.scopes else ""
+        success, result = await oauth_client.get_client_credentials_token(
+            token_url=resolved_token_url,
+            client_id=connection.client_id,
+            client_secret=client_secret,
+            scopes=scopes,
+            audience=provider.audience,
+        )
+
+        if not success:
+            # Don't echo upstream raw text — we trust the parsed error fields.
+            error_msg = result.get("error_description") or result.get(
+                "error", "client_credentials exchange failed"
+            )
+            logger.warning(
+                "client_credentials exchange failed for connection %s: %s",
+                log_safe(str(connection.id)),
+                log_safe(str(error_msg)),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Token exchange failed: {error_msg}",
+            )
+
+    token_row = await _store_mcp_service_token(ctx, connection, provider, result)
+    logger.info(
+        "client_credentials connection %s activated (token=%s)",
+        log_safe(str(connection.id)),
+        log_safe(str(token_row.id)),
+    )
+    return MCPConnectActivateResponse(
+        flow="client_credentials",
+        success=True,
+        service_oauth_token_id=token_row.id,
     )
 
-    oauth_client = OAuthProviderClient()
-    scopes = " ".join(provider.scopes) if provider.scopes else ""
-    success, result = await oauth_client.get_client_credentials_token(
-        token_url=resolved_token_url,
-        client_id=connection.client_id,
-        client_secret=client_secret,
-        scopes=scopes,
-        audience=provider.audience,
-    )
 
-    if not success:
-        # Don't echo upstream raw text — we trust the parsed error fields.
-        error_msg = result.get("error_description") or result.get(
-            "error", "client_credentials exchange failed"
-        )
-        logger.warning(
-            "client_credentials exchange failed for connection %s: %s",
-            log_safe(str(connection.id)),
-            log_safe(str(error_msg)),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Token exchange failed: {error_msg}",
-        )
-
+async def _store_mcp_service_token(
+    ctx: Context, connection: MCPConnection, provider: OAuthProvider, result: dict,
+) -> OAuthToken:
+    if connection.service_oauth_token_id is not None and service_token_binding_error(
+        connection, await ctx.db.get(OAuthToken, connection.service_oauth_token_id)
+    ):
+        raise HTTPException(status_code=422, detail="Existing service token is invalid for this connection.")
     access_token = result.get("access_token")
     if not access_token:
         raise HTTPException(
@@ -395,6 +488,7 @@ async def _activate_client_credentials(
             organization_id=connection.organization_id,
             provider_id=provider.id,
             user_id=None,
+            mcp_workload_owner_id=connection.id if connection.assertion_source_id else None,
             encrypted_access_token=encrypted_access,
             encrypted_refresh_token=None,
             expires_at=expires_at,
@@ -402,6 +496,7 @@ async def _activate_client_credentials(
         )
         ctx.db.add(token_row)
         await ctx.db.flush()
+        connection.service_oauth_token = token_row
         connection.service_oauth_token_id = token_row.id
     else:
         token_row.encrypted_access_token = encrypted_access
@@ -410,19 +505,14 @@ async def _activate_client_credentials(
         token_row.scopes = response_scopes
         token_row.updated_at = datetime.now(timezone.utc)
 
-    connection.updated_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    token_row.status = "completed"
+    token_row.status_message = None
+    token_row.last_refresh_at = now
+    connection.updated_at = now
     await ctx.db.flush()
 
-    logger.info(
-        "client_credentials connection %s activated (token=%s)",
-        log_safe(str(connection.id)),
-        log_safe(str(token_row.id)),
-    )
-    return MCPConnectActivateResponse(
-        flow="client_credentials",
-        success=True,
-        service_oauth_token_id=token_row.id,
-    )
+    return token_row
 
 
 # =============================================================================
@@ -473,6 +563,38 @@ async def list_mcp_connections(
     return [MCPConnectionSummary.model_validate(c) for c in connections]
 
 
+@router.get("/assertion-sources", response_model=list[OAuthAssertionSourcePublic])
+async def list_mcp_assertion_sources(
+    organization_id: UUID, mcp_server_id: UUID, ctx: Context, user: CurrentActiveUser,
+    server_url_override: str | None = Query(default=None, max_length=2048),
+) -> list[OAuthAssertionSourcePublic]:
+    caller = await load_caller(ctx.db, user)
+    require_operation(caller, "GET /api/mcp-connections/assertion-sources", org_target(organization_id))
+    server = await MCPServerRepository(
+        session=ctx.db, org_id=organization_id, user_id=user.user_id
+    ).get_server(mcp_server_id, connection_reach=NOWHERE)
+    if server is None:
+        raise HTTPException(status_code=404, detail="MCP server template not found")
+    require_operation(
+        caller, "GET /api/mcp-servers/{server_id}",
+        org_target(shared_read_organization(caller, server.organization_id, selected_organization_id=organization_id)),
+    )
+    provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id) if server.oauth_provider_id else None
+    if not provider or provider.oauth_flow_type != "client_credentials" or not provider.token_url or provider.audience:
+        return []
+    defaults = await get_url_resolution_defaults(ctx.db, provider)
+    try:
+        return await available_sources(
+            ctx.db,
+            organization_id, "mcp",
+            token_endpoint=resolve_url_template(provider.token_url, defaults=defaults),
+            scope=" ".join(provider.scopes or []),
+            resource_url=server_url_override or server.server_url,
+        )
+    except AssertionSourceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post(
     "",
     response_model=MCPConnectionPublic,
@@ -517,17 +639,32 @@ async def create_mcp_connection(
         ),
     )
 
+    if bool(request.assertion_source_id) == bool(request.client_secret):
+        raise HTTPException(status_code=422, detail="Choose one client authentication method.")
+    assertion = None
+    provider = None
+    resource_url = request.server_url_override or server.server_url
+    if request.assertion_source_id:
+        provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id) if server.oauth_provider_id else None
+        assertion = await _verify_mcp_assertion(
+            ctx, request.organization_id, provider, request.assertion_source_id, request.client_id, resource_url, lock_identity=True,
+        )
     connection = MCPConnection(
         server_id=request.server_id,
         organization_id=request.organization_id,
         client_id=request.client_id,
-        encrypted_client_secret=encrypt_secret(request.client_secret),
+        encrypted_client_secret=encrypt_secret(request.client_secret) if request.client_secret else "",
+        assertion_source_id=request.assertion_source_id,
+        assertion_resource_url=resource_url if request.assertion_source_id else None,
         server_url_override=request.server_url_override,
         available_in_chat=request.available_in_chat,
         available_to_autonomous=request.available_to_autonomous,
     )
     ctx.db.add(connection)
     await ctx.db.flush()
+    if assertion is not None and provider is not None:
+        connection.server = server
+        await _store_mcp_service_token(ctx, connection, provider, assertion)
     # Reload via repo so all eager-load options are honored (server, tools).
     conn_repo = MCPConnectionRepository(
         session=ctx.db,
@@ -580,8 +717,46 @@ async def update_mcp_connection(
         ctx, user, connection_id, operation="PATCH /api/mcp-connections/{connection_id}"
     )
 
+    await ctx.db.execute(select(MCPConnection.id).where(
+        MCPConnection.id == connection.id
+    ).with_for_update())
+    await ctx.db.refresh(connection, ["assertion_source_id", "assertion_resource_url", "client_id", "server_url_override", "service_oauth_token_id"])
     update_fields = request.model_dump(exclude_unset=True)
+    prior_source = connection.assertion_source_id
+    if prior_source and update_fields == {"service_oauth_token_id": None}:
+        await _release_workload_binding(ctx.db, connection)
+        await ctx.db.flush()
+        return _connection_to_public(await _get_shared_connection_or_404(
+            ctx, user, connection_id, operation="GET /api/mcp-connections/{connection_id}",
+        ))
+    source_id = update_fields.get("assertion_source_id", prior_source)
+    client_id = update_fields.get("client_id", connection.client_id)
+    assertion = None
+    provider = None
+    if source_id and ({"assertion_source_id", "client_id", "client_secret", "server_url_override"} & update_fields.keys()):
+        if request.client_secret:
+            raise HTTPException(status_code=422, detail="Choose one client authentication method.")
+        if not client_id:
+            raise HTTPException(status_code=422, detail="Choose an identity source with a client ID.")
+        provider = await _load_provider_or_400(ctx, connection)
+        resource_url = update_fields.get("server_url_override", connection.server_url_override) or connection.server.server_url
+        assertion = await _verify_mcp_assertion(
+            ctx, connection.organization_id, provider, source_id, client_id, resource_url, lock_identity=True,
+        )
+        if not prior_source:
+            connection.service_oauth_token = None
+            connection.service_oauth_token_id = None
+        connection.assertion_resource_url = resource_url
+        connection.encrypted_client_secret = ""
+    elif prior_source and not source_id:
+        if not request.client_secret:
+            raise HTTPException(status_code=422, detail="Enter a client secret to change authentication.")
+        if request.service_oauth_token_id is not None:
+            raise HTTPException(status_code=422, detail="Reconnect the service after changing client authentication.")
+        await _release_workload_binding(ctx.db, connection)
     service_token_id = update_fields.get("service_oauth_token_id")
+    if source_id and "service_oauth_token_id" in update_fields:
+        raise HTTPException(status_code=422, detail="Workload JWT manages the service token for this connection.")
     if service_token_id is not None:
         await _load_service_token_for_connection_or_422(
             ctx.db, connection, service_token_id
@@ -590,12 +765,15 @@ async def update_mcp_connection(
     plaintext_secret = update_fields.pop("client_secret", None)
     if plaintext_secret is not None:
         connection.encrypted_client_secret = encrypt_secret(plaintext_secret)
+        connection.assertion_resource_url = None
 
     for key, value in update_fields.items():
         setattr(connection, key, value)
     connection.updated_at = datetime.now(timezone.utc)
 
     await ctx.db.flush()
+    if assertion is not None and provider is not None:
+        await _store_mcp_service_token(ctx, connection, provider, assertion)
     refreshed = await _get_shared_connection_or_404(
         ctx, user, connection_id, operation="GET /api/mcp-connections/{connection_id}"
     )
@@ -778,7 +956,27 @@ async def connect_service_token(
     provider = await _load_provider_or_400(ctx, connection)
 
     if provider.oauth_flow_type == "client_credentials":
-        return await _activate_client_credentials(ctx, connection, provider)
+        locked_id = await ctx.db.scalar(select(MCPConnection.id).where(
+            MCPConnection.id == connection.id,
+        ).with_for_update())
+        if locked_id is None:
+            raise HTTPException(status_code=404, detail="MCP connection not found")
+        await ctx.db.refresh(connection, [
+            "client_id", "encrypted_client_secret", "assertion_source_id", "assertion_resource_url",
+            "server_url_override", "service_oauth_token_id", "service_oauth_token",
+        ])
+        try:
+            return await _activate_client_credentials(ctx, connection, provider)
+        except HTTPException as exc:
+            token = connection.service_oauth_token
+            if connection.assertion_source_id and token and token.mcp_workload_owner_id == connection.id:
+                token.status = "failed"
+                token.status_message = str(exc.detail)[:200]
+                token.last_refresh_at = datetime.now(timezone.utc)
+                # Persist the attempt on the saved connection even when the
+                # exchange failed and the request returns an error.
+                await ctx.db.commit()
+            raise
 
     redirect_uri = _build_callback_redirect_uri()
     code_verifier = generate_pkce_verifier()

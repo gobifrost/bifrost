@@ -34,6 +34,7 @@ class TestSchedulerUsesSharedPrimitives:
         provider.provider_name = "TestProvider"
         provider.oauth_flow_type = "client_credentials"
         provider.integration_id = uuid4()
+        provider.provider_metadata = {}
         provider.client_id = "c"
         provider.encrypted_client_secret = b"s"
         provider.token_url = "https://login.example.com/{entity_id}/token"
@@ -49,7 +50,7 @@ class TestSchedulerUsesSharedPrimitives:
         mock_db.execute = AsyncMock(return_value=token_query_result)
         mock_db.commit = AsyncMock()
         # get returns either the token or the provider
-        mock_db.get = AsyncMock(side_effect=[token, provider, None])
+        mock_db.get = AsyncMock(side_effect=[provider, token, None])
 
         class _DbCtxManager:
             async def __aenter__(self):
@@ -75,6 +76,8 @@ class TestSchedulerUsesSharedPrimitives:
                 "token_id": token.id,
                 "provider_id": provider.id,
                 "provider_name": "TestProvider",
+                "token_updated_at": token.updated_at,
+                "assertion_source_id": None,
                 "oauth_flow_type": "client_credentials",
                 "client_id": "c",
                 "encrypted_client_secret": b"s",

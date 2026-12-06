@@ -103,6 +103,7 @@ ALLOW_LIST_INLINE_ORG: set[tuple[str, str, str]] = {
     ('routers/usage_reports.py', 'Organization, KnowledgeStorageDaily.organization_id == Organization.id', 'identity-entity scope filter (permanent)'),
     ('routers/websocket.py', '.where((TableOrm.organization_id == caller.ctx.home_organization_id) | TableOrm.organization_id.is_(None))', 'websocket name resolution is limited to the caller home organization plus its shared Global fallback, then rechecked against original-user reach'),
     ('routers/websocket.py', 'return execution is None or execution.organization_id == user.organization_id', 'verified embedded execution-session ownership is an exact persisted-row organization predicate; ordinary callers use the canonical execution-access helper'),
+    ('routers/workload_identities.py', '(target.kind == "integration") != (target.organization_id == "GLOBAL")', 'validates the request target kind against the Global marker without querying or filtering organizations'),
     ('routers/workflows.py', 'forms_query = forms_query.where(Form.organization_id == org_filter)', 'workflows inline cascade; phase 6 migrates'),
     ('routers/workflows.py', 'agents_query = agents_query.where(Agent.organization_id == org_filter)', 'workflows inline cascade; phase 6 migrates'),
     ('routers/workflows.py', 'apps_base_query = apps_base_query.where(Application.organization_id == org_filter)', 'workflows inline cascade; phase 6 migrates'),

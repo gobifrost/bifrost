@@ -176,6 +176,7 @@ class TestOAuthRefreshClientCredentials:
         from src.routers.oauth_connections import oauth_callback
 
         provider = MagicMock()
+        provider.provider_metadata = {}
         provider.token_url = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
         provider.client_id = "test-client-id"
         provider.encrypted_client_secret = b"encrypted-secret"

@@ -9,12 +9,14 @@ credential is involved.
 
 from __future__ import annotations
 
+import base64
 import json
 import ssl
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 from cryptography import x509
@@ -23,6 +25,15 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from scripts import scheduler_fixture_server
+
+WORKLOAD_CLIENT_ID = "fixture-workload-client"
+WORKLOAD_TOKEN_PATH = "/oauth/token"
+WORKLOAD_SCOPE = "reports.read reports.write"
+WORKLOAD_FIXTURE_PAYLOAD = base64.urlsafe_b64encode(json.dumps({
+    "iss": "https://issuer.example.test",
+    "sub": "system:serviceaccount:bifrost:api-fixture",
+}).encode()).decode().rstrip("=")
+WORKLOAD_FIXTURE_ASSERTION = f"eyJhbGciOiJSUzI1NiJ9.{WORKLOAD_FIXTURE_PAYLOAD}.c3ludGhldGlj"
 
 VIDEO_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
 
@@ -54,6 +65,30 @@ class VideoHandler(scheduler_fixture_server.FixtureHandler):
         super().do_GET()
 
 
+class OAuthAssertionFixtureHandler(scheduler_fixture_server.FixtureHandler):
+    def do_POST(self) -> None:  # noqa: N802
+        values = parse_qs(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode())
+        if self.path != WORKLOAD_TOKEN_PATH or values != {
+            "grant_type": ["client_credentials"],
+            "client_id": [WORKLOAD_CLIENT_ID],
+            "scope": [WORKLOAD_SCOPE],
+            "client_assertion_type": ["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"],
+            "client_assertion": [WORKLOAD_FIXTURE_ASSERTION],
+        }:
+            self._json(400, {"error": "invalid_fixture_request"})
+            return
+        self._json(200, {"access_token": "fixture-entra-access", "expires_in": 3600})
+
+
+def _serve_oauth_assertion_fixture(context: ssl.SSLContext, directory: Path) -> ThreadingHTTPServer:
+    directory.mkdir(exist_ok=True)
+    (directory / "assertion.jwt").write_text(WORKLOAD_FIXTURE_ASSERTION)
+    server = ThreadingHTTPServer(("0.0.0.0", 443), OAuthAssertionFixtureHandler)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 def main() -> None:
     directory = Path("/fixture-tls")
     directory.mkdir(exist_ok=True)
@@ -63,7 +98,10 @@ def main() -> None:
     certificate = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
                    .public_key(key.public_key()).serial_number(x509.random_serial_number())
                    .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=2))
-                   .add_extension(x509.SubjectAlternativeName([x509.DNSName("fixture.openrouter.ai")]), False)
+                   .add_extension(x509.SubjectAlternativeName([
+                       x509.DNSName("fixture.openrouter.ai"),
+                       x509.DNSName("fixture-oauth.example.test"),
+                   ]), False)
                    .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
                    .sign(key, hashes.SHA256()))
     key_path = directory / "key.pem"
@@ -82,11 +120,14 @@ def main() -> None:
     tls_server = ThreadingHTTPServer(("0.0.0.0", 8443), VideoHandler)
     tls_server.socket = context.wrap_socket(tls_server.socket, server_side=True)
     threading.Thread(target=tls_server.serve_forever, daemon=True).start()
+    assertion_fixture = _serve_oauth_assertion_fixture(context, Path("/oauth-assertion-fixture"))
     try:
         scheduler_fixture_server.main()
     finally:
         tls_server.shutdown()
         tls_server.server_close()
+        assertion_fixture.shutdown()
+        assertion_fixture.server_close()
 
 
 if __name__ == "__main__":

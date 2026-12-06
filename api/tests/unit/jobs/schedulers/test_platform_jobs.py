@@ -1318,3 +1318,31 @@ async def test_settings_concurrency_override_replaces_policy_default(
         "application.deploy", None, updated_by="test"
     )
     await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_oauth_refresh_is_claimed_only_by_the_trusted_runtime(
+    db_session: AsyncSession,
+) -> None:
+    from src.jobs.platform.system_maintenance import OAUTH_REFRESH_DEFINITION, OAuthRefreshPayload
+
+    await db_session.execute(delete(PlatformJob))
+    job, _ = await enqueue_platform_job(
+        db_session,
+        OAUTH_REFRESH_DEFINITION,
+        OAuthRefreshPayload(),
+        dedupe_key="test",
+        organization_id=None,
+        requested_by_user_id="system",
+        requested_by_email="system@example.test",
+        requested_by_name="Test",
+        resource_type="system",
+        resource_id="oauth.refresh",
+        title="Refresh expiring OAuth tokens",
+        action_url=None,
+    )
+    await db_session.commit()
+    assert job.execution_backend == "trusted"
+    assert await scheduler.claim_platform_job(fits_bytes=AMPLE) is None
+    claim = await scheduler.claim_platform_job(backend="trusted", fits_bytes=AMPLE)
+    assert claim is not None and claim.id == job.id

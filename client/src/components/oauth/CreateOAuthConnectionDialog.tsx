@@ -62,6 +62,8 @@ export function CreateOAuthConnectionDialog({
 		refetch: () => Promise<unknown>;
 	};
 	const [submitError, setSubmitError] = useState<string | null>(null);
+	const [usesAssertionAuthentication, setUsesAssertionAuthentication] =
+		useState(false);
 
 	const initialValues = useMemo<
 		Partial<OAuthProviderData> | undefined
@@ -85,6 +87,7 @@ export function CreateOAuthConnectionDialog({
 				scopes: existingConnection.scopes || "",
 				audience: existingConnection.audience || "",
 				tenant_id: existingConnection.tenant_id || "",
+				assertion_source_id: existingConnection.assertion_source_id ?? null,
 			};
 		}
 		return undefined;
@@ -99,9 +102,9 @@ export function CreateOAuthConnectionDialog({
 				? error.message
 				: fallback;
 
-	const normalizeScopesForUpdate = (scopes: string) => {
+	const normalizeScopesForUpdate = (scopes: string, usesAssertion: boolean) => {
 		const normalized = scopes
-			.split(/[,\s]+/)
+			.split(usesAssertion ? / +/ : /[,\s]+/)
 			.map((scope) => scope.trim())
 			.filter(Boolean);
 		return normalized.length ? normalized : null;
@@ -111,16 +114,22 @@ export function CreateOAuthConnectionDialog({
 		setSubmitError(null);
 		try {
 			if (isEditMode) {
+				const assertionSourceChanged =
+					data.assertion_source_id !==
+					(existingConnection?.assertion_source_id ?? null);
 				const updateData: UpdateOAuthConnectionRequest = {
 					oauth_flow_type: data.oauth_flow_type,
 					client_id: data.client_id,
 					client_secret: data.client_secret || null,
 					authorization_url: data.authorization_url || null,
 					token_url: data.token_url || null,
-					scopes: normalizeScopesForUpdate(data.scopes),
+					scopes: normalizeScopesForUpdate(data.scopes, Boolean(data.assertion_source_id)),
 					audience: data.audience || null,
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }
+						: {}),
+					...(assertionSourceChanged
+						? { assertion_source_id: data.assertion_source_id }
 						: {}),
 				};
 
@@ -141,6 +150,9 @@ export function CreateOAuthConnectionDialog({
 					audience: data.audience ?? "",
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }
+						: {}),
+					...(data.assertion_source_id
+						? { assertion_source_id: data.assertion_source_id }
 						: {}),
 				};
 
@@ -245,6 +257,9 @@ export function CreateOAuthConnectionDialog({
 								redirectUri={redirectUri}
 								isEditMode={isEditMode}
 								allowWorkloadIdentity
+								onAssertionAuthenticationChange={
+									setUsesAssertionAuthentication
+								}
 								formId={FORM_ID}
 								disabled={isPending}
 							/>
@@ -283,7 +298,11 @@ export function CreateOAuthConnectionDialog({
 								disabled={isPending}
 								className="min-h-11 w-full sm:w-auto"
 							>
-								{isEditMode
+								{usesAssertionAuthentication
+									? isPending
+										? "Verifying..."
+										: "Verify and Save"
+									: isEditMode
 									? updateMutation.isPending
 										? "Updating..."
 										: "Update Connection"

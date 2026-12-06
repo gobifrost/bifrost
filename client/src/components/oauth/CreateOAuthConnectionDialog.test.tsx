@@ -48,6 +48,26 @@ vi.mock("@/components/oauth/OAuthProviderEditor", () => ({
 			>
 				Submit
 			</button>
+			<button
+				type="button"
+				onClick={() =>
+					onSubmit({
+						oauth_flow_type: "client_credentials",
+						client_id: "client-1",
+						client_secret: "secret-1",
+						authorization_url: null,
+						token_url: "https://token.example.com",
+						scopes: "read write",
+						audience: "https://api.example.com",
+						assertion_source_id: null,
+					})
+				}
+			>
+				Switch to Client Secret
+			</button>
+			<button type="button" onClick={() => onSubmit(initialValues)}>
+				Save Current Identity
+			</button>
 		</div>
 	),
 }));
@@ -180,6 +200,81 @@ describe("CreateOAuthConnectionDialog", () => {
 			},
 		});
 		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it("keeps commas within registered OAuth scopes when saving Workload JWT", async () => {
+		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		mockUseOAuthConnection.mockReturnValue({
+			data: {
+				oauth_flow_type: "client_credentials",
+				client_id: "registered-client",
+				token_url: "https://token.example.com",
+				scopes: "reports.read,all reports.write",
+				assertion_source_id: "reports-identity",
+			},
+			isLoading: false,
+			error: null,
+		});
+		mockUseUpdateOAuthConnection.mockReturnValue({
+			mutateAsync: updateMutation,
+			isPending: false,
+		});
+
+		const { user } = renderWithProviders(
+			<CreateOAuthConnectionDialog
+				open
+				onOpenChange={vi.fn()}
+				integrationId="integration-1"
+				editConnectionName="connection-1"
+			/>,
+		);
+
+		await user.click(screen.getByRole("button", { name: "Save Current Identity" }));
+
+		expect(updateMutation).toHaveBeenCalledWith({
+			params: { path: { connection_name: "connection-1" } },
+			body: expect.objectContaining({ scopes: ["reports.read,all", "reports.write"] }),
+		});
+	});
+
+	it("explicitly clears an existing assertion source when switching to Client Secret", async () => {
+		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		mockUseOAuthConnection.mockReturnValue({
+			data: {
+				oauth_flow_type: "client_credentials",
+				client_id: "registered-client",
+				authorization_url: null,
+				token_url: "https://token.example.com",
+				scopes: "read write",
+				audience: "https://api.example.com",
+				assertion_source_id: "entra-attendance",
+			},
+			isLoading: false,
+			error: null,
+			refetch: vi.fn(),
+		});
+		mockUseUpdateOAuthConnection.mockReturnValue({
+			mutateAsync: updateMutation,
+			isPending: false,
+		});
+
+		const { user } = renderWithProviders(
+			<CreateOAuthConnectionDialog
+				open
+				onOpenChange={vi.fn()}
+				integrationId="integration-1"
+				editConnectionName="connection-1"
+			/>,
+		);
+
+		await user.click(
+			screen.getByRole("button", { name: "Switch to Client Secret" }),
+		);
+
+		expect(updateMutation).toHaveBeenCalledWith({
+			params: { path: { connection_name: "connection-1" } },
+			body: expect.objectContaining({ assertion_source_id: null }),
+		});
 	});
 
 	it("shows a loading state before editing an existing connection", () => {

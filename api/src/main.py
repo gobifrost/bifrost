@@ -78,6 +78,7 @@ from src.routers.model_catalog import router as model_catalog_router
 from src.routers.notifications import router as notifications_router
 from src.routers.oauth_config import router as oauth_config_router
 from src.routers.oauth_connections import router as oauth_connections_router
+from src.routers.workload_identities import router as workload_identities_router
 from src.routers.oauth_sso import router as oauth_router
 from src.routers.organizations import router as organizations_router
 from src.routers.packages import router as packages_router
@@ -490,6 +491,7 @@ def create_app() -> FastAPI:
     app.include_router(platform_jobs_router)
     app.include_router(scheduler_diagnostics_router)
     app.include_router(oauth_connections_router)
+    app.include_router(workload_identities_router)
     app.include_router(endpoints_router)
     app.include_router(cli_router)
     app.include_router(cli_install_router)

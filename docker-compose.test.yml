@@ -159,6 +159,7 @@ services:
       BIFROST_ALLOW_REGISTRATION: "true"
       EMBEDDING_ALLOWED_HOSTS: scheduler-fixtures
       SSL_CERT_FILE: /fixture-tls/trust.pem
+      BIFROST_OAUTH_ASSERTION_DIRECTORY: /oauth-assertion-fixture
       GIT_CONFIG_GLOBAL: /fixture-gitconfig
     # No ports exposed - all access via Docker network (test-runner connects to api:8000)
     volumes:
@@ -186,6 +187,7 @@ services:
       # no-op and never touches the LOG_DIR root.
       - ${LOG_DIR:-/tmp/bifrost}/solution-repo-fixtures:/tmp/bifrost/solution-repo-fixtures
       - thin-provider-tls:/fixture-tls:ro
+      - oauth-assertion-fixture:/oauth-assertion-fixture:ro
       - ./api/scripts/thin_fixture.gitconfig:/fixture-gitconfig:ro
     depends_on:
       pgbouncer:
@@ -385,13 +387,19 @@ services:
       dockerfile: api/Dockerfile.dev
     # One shared provider fixture: HTTP OAuth/embeddings/MCP and the local TLS
     # video endpoint used by the full platform-job suite.
-    command: ["python", "-m", "scripts.thin_provider_fixture"]
+    user: root
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown bifrost:bifrost /fixture-tls /oauth-assertion-fixture
+        exec gosu bifrost python -m scripts.thin_provider_fixture
     volumes:
       - ./api/scripts:/app/scripts:ro
       - thin-provider-tls:/fixture-tls
+      - oauth-assertion-fixture:/oauth-assertion-fixture
     networks:
       default:
-        aliases: [fixture.openrouter.ai]
+        aliases: [fixture.openrouter.ai, fixture-oauth.example.test]
     healthcheck:
       test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('http://localhost:8080/health'); urllib.request.urlopen('https://fixture.openrouter.ai:8443/health', context=ssl.create_default_context(cafile='/fixture-tls/trust.pem'))"]
       interval: 2s
@@ -592,6 +600,7 @@ services:
 volumes:
   test-mounts:  # File storage for uploads, branding, etc.
   thin-provider-tls:
+  oauth-assertion-fixture:
     driver_opts:
       type: tmpfs
       device: tmpfs
