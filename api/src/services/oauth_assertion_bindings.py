@@ -5,13 +5,36 @@ import time
 from typing import Literal
 from uuid import UUID
 
-from shared.oauth_assertion_sources import AssertionSourceError, exchange_assertion, load_sources
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from shared.oauth_assertion_sources import (
+    AssertionConfigurationError,
+    AssertionSourceError,
+    exchange_assertion,
+    parse_assertion_source,
+)
 from src.models.contracts.oauth import OAuthAssertionSourcePublic
+from src.models.orm.config import SystemConfig
 
 TargetKind = Literal["integration", "mcp"]
 
 
-def available_sources(
+IDENTITY_CATEGORY = "outbound_workload_identity"
+
+
+async def identity_rows(db: AsyncSession, source_id: str | None = None) -> list[SystemConfig]:
+    query = select(SystemConfig).where(
+        SystemConfig.category == IDENTITY_CATEGORY,
+        SystemConfig.organization_id.is_(None),
+    )
+    if source_id is not None:
+        query = query.where(SystemConfig.key == source_id)
+    return list((await db.scalars(query.order_by(SystemConfig.key))).all())
+
+
+async def available_sources(
+    db: AsyncSession,
     organization_id: UUID | None,
     kind: TargetKind,
     *,
@@ -19,6 +42,10 @@ def available_sources(
     scope: str | None = None,
     resource_url: str | None = None,
 ) -> list[OAuthAssertionSourcePublic]:
+    try:
+        sources = [parse_assertion_source(row.value_json) for row in await identity_rows(db)]
+    except AssertionConfigurationError as exc:
+        raise AssertionSourceError("Workload identity configuration is invalid.") from exc
     return [
         OAuthAssertionSourcePublic(
             id=source.id,
@@ -27,7 +54,7 @@ def available_sources(
             token_endpoint=str(source.token_endpoint),
             scope=source.scope,
         )
-        for source in sorted(load_sources().values(), key=lambda source: source.name.casefold())
+        for source in sorted(sources, key=lambda source: source.name.casefold())
         if source.allows(organization_id, kind)
         and (token_endpoint is None or str(source.token_endpoint) == token_endpoint)
         and (scope is None or source.scope == scope)
@@ -36,6 +63,7 @@ def available_sources(
 
 
 async def exchange_bound_source(
+    db: AsyncSession,
     source_id: str,
     organization_id: UUID | None,
     kind: TargetKind,
@@ -45,7 +73,11 @@ async def exchange_bound_source(
     scope: str | None = None,
     resource_url: str | None = None,
 ):
-    source = load_sources().get(source_id)
+    rows = await identity_rows(db, source_id)
+    try:
+        source = parse_assertion_source(rows[0].value_json) if rows else None
+    except AssertionConfigurationError as exc:
+        raise AssertionSourceError("Workload identity configuration is invalid.") from exc
     if source is None or not source.allows(organization_id, kind):
         raise AssertionSourceError("Identity source is unavailable for this connection.")
     if (

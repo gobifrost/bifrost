@@ -1,47 +1,29 @@
 # Configure Workload JWT authentication for outbound OAuth
 
-Workload JWT lets Bifrost authenticate an existing Client Credentials connection with a deployment-issued JWT. Bifrost exchanges the JWT for an access token and stores and renews the access token through the same OAuth connection. The token request uses [RFC 7523 JWT client authentication](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2) with the OAuth Client Credentials grant. The authorization server must trust the JWT provided by the deployment. The Entra example below shows one way to set up that trust.
+Bifrost reads a JWT mounted on the API and exchanges it for an access token using [RFC 7523 JWT client authentication](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2). The deployment rotates the JWT. The identity provider approves the JWT issuer, subject, and audience.
 
-## Configure the identity provider and API deployment
+## Provision the JWT
 
-1. Keep the existing OAuth client and its API grants. Configure trust for the workload JWT using the identity provider's supported method. For Entra, configure a federated credential for the workload's issuer, subject, and audience. For Kubernetes, use a dedicated service account and a projected token for the Bifrost API deployment.
-2. Mount a directory read-only on every Bifrost API replica. Put the rotating assertion file and `registry.json` in that directory, and set `BIFROST_OAUTH_ASSERTION_DIRECTORY` to the absolute mount directory **on the API deployment only**. Keep the volume and environment variable outside shared configuration inherited by execution workers. Use the issuer's supported rotation mechanism. For Kubernetes, project the token as a directory so the platform can replace the token file.
-3. Register a stable source ID and the exact client ID and HTTPS token endpoint. Include a space-separated scope string when required by the authorization server. Grant only the intended connection targets. Use `GLOBAL` for a Global integration OAuth connection. For an organization-managed MCP service connection, use the organization's UUID and set `resource_url` to the exact approved MCP endpoint.
+Mount a rotating token read-only on the API containers. With a Kubernetes service account token projection, mount the directory and configure the audience required by the external identity provider. Kubernetes replaces the projected token before it expires. Leave the mount out of workflow workers and shared container configuration.
 
-This Entra example registers one source for a Global integration.
+For a dedicated API-only directory, set `BIFROST_OAUTH_ASSERTION_DIRECTORY` to its absolute path. Bifrost discovers compact JWTs within that directory and shows their issuer and subject as setup hints. For AKS Workload Identity, Bifrost can discover the single file injected through `AZURE_FEDERATED_TOKEN_FILE` without a directory setting. The API uses the injected client, tenant, and authority values as hints when available. The identity provider verifies the JWT during the exchange.
 
-```json
-{
-  "sources": [
-    {
-      "id": "teams-attendance",
-      "name": "Teams Attendance",
-      "file": "entra/current.jwt",
-      "client_id": "11111111-1111-4111-8111-111111111111",
-      "token_endpoint": "https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/oauth2/v2.0/token",
-      "scope": "https://graph.microsoft.com/.default",
-      "allowed_targets": [
-        { "organization_id": "GLOBAL", "kind": "integration" }
-      ]
-    }
-  ]
-}
+## Approve an identity
+
+Open **Settings → Security → Workload Identities** with **Read and Write Workload Identities** at Global. Choose **Add Identity**, pick the mounted JWT, confirm the client ID, token endpoint and scopes, and choose the eligible connections. Approval applies to Global integration connections or MCP connections in the selected organization for the exact configured MCP endpoint. Grant this permission to credential administrators who are trusted to approve where Bifrost sends a JWT.
+
+The same actions are available through the CLI.
+
+```bash
+bifrost admin workload-identities discover
+bifrost admin workload-identities create --name "Teams Attendance"   --file entra/attendance.jwt --client-id 11111111-1111-4111-8111-111111111111   --token-endpoint https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/oauth2/v2.0/token   --scope https://graph.microsoft.com/.default
+bifrost admin workload-identities list
 ```
 
-For MCP, use `"kind": "mcp"` and an organization ID in `allowed_targets`. Add a `resource_url` such as `https://mcp.example.com/mcp` to the source. A source can authorize multiple organizations only when the same workload identity and endpoint are intended for all of them.
+For MCP, include both `--organization-id` and `--resource-url`.
 
-## Why the deployment registers sources
+## Verify the connection
 
-The API deployment controls which mounted files can serve as credentials, which HTTPS endpoint can receive each JWT, and which Bifrost connections can use it. Keep the registry in deployment configuration so operators can review and roll out those permissions with the mount across all API replicas. Bifrost rereads the registry and JWT at exchange time. The connection editor lists approved identities by name and exposes only connection metadata.
+Open a **Client Credentials** connection, select **Workload JWT**, and pick the approved identity by name. The editor's **Add Workload Identity** link opens settings in a new tab so you can keep your current form. Use **Verify and Save** to check the exchange before switching the connection.
 
-The registry file is Bifrost configuration. A platform-admin editor could manage the same policy if it could select only explicitly provisioned mounts and enforce the same destination and connection permissions. Mounting and rotating the credential would still belong to the deployment.
-
-## Connect and verify
-
-1. Open the existing Client Credentials connection, select **Workload JWT**, and pick the identity by name.
-2. Check the displayed client details and choose **Verify and Save**. Verification exchanges the current JWT for an access token. If it fails, the current connection stays active and the editor retains the pending changes.
-3. Confirm that the connection still works after an access-token renewal. Then revoke the previous client secret at the identity provider if nothing else uses it.
-
-Bifrost reads the current JWT for each new token exchange. The API runs trusted token renewal jobs through the platform job queue while ordinary workflow workers run without the assertion mount. Workflows that are authorized to use an integration can receive its resulting access token through the existing SDK permission checks.
-
-If a source is unavailable, check its target, mount and current file projection on every API replica. If the identity provider rejects the assertion, check the issuer, subject, audience and token expiry in the identity provider. The editor and platform job report credential availability and provider rejection without returning the JWT or raw upstream errors. An MCP endpoint change requires verification against a source registered for the new endpoint.
+On renewal, Bifrost reads the current file and requests a new access token. Workflows with integration access use the resulting OAuth access token through Bifrost's normal integration permission checks.

@@ -5022,6 +5022,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/workload-identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workload Identities */
+        get: operations["list_workload_identities_api_admin_workload_identities_get"];
+        put?: never;
+        /** Create Workload Identity */
+        post: operations["create_workload_identity_api_admin_workload_identities_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/workload-identities/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover Workload Identities */
+        get: operations["discover_workload_identities_api_admin_workload_identities_discover_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/endpoints/{workflow_id}": {
         parameters: {
             query?: never;
@@ -25134,6 +25169,19 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** MountedWorkloadIdentity */
+        MountedWorkloadIdentity: {
+            /** File */
+            file: string;
+            /** Issuer */
+            issuer: string | null;
+            /** Subject */
+            subject: string | null;
+            /** Client Id Hint */
+            client_id_hint: string | null;
+            /** Token Endpoint Hint */
+            token_endpoint_hint: string | null;
+        };
         /**
          * NotificationCategory
          * @description Categories for grouping notifications.
@@ -34157,6 +34205,58 @@ export interface components {
             /** @description Workflow metadata if valid */
             metadata?: components["schemas"]["WorkflowMetadata"] | null;
         };
+        /** WorkloadIdentityCreate */
+        WorkloadIdentityCreate: {
+            /** Name */
+            name: string;
+            /** File */
+            file: string;
+            /** Client Id */
+            client_id: string;
+            /** Token Endpoint */
+            token_endpoint: string;
+            /**
+             * Scope
+             * @default
+             */
+            scope: string;
+            /** Resource Url */
+            resource_url?: string | null;
+            /** Allowed Targets */
+            allowed_targets: components["schemas"]["WorkloadIdentityTarget"][];
+        };
+        /** WorkloadIdentityPublic */
+        WorkloadIdentityPublic: {
+            /** Name */
+            name: string;
+            /** File */
+            file: string;
+            /** Client Id */
+            client_id: string;
+            /** Token Endpoint */
+            token_endpoint: string;
+            /**
+             * Scope
+             * @default
+             */
+            scope: string;
+            /** Resource Url */
+            resource_url?: string | null;
+            /** Allowed Targets */
+            allowed_targets: components["schemas"]["WorkloadIdentityTarget"][];
+            /** Id */
+            id: string;
+        };
+        /** WorkloadIdentityTarget */
+        WorkloadIdentityTarget: {
+            /** Organization Id */
+            organization_id: string | "GLOBAL";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "integration" | "mcp";
+        };
         /** WorkspaceBundleDecision */
         WorkspaceBundleDecision: {
             /** Item Id */
@@ -43170,6 +43270,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlatformJobAccepted"];
+                };
+            };
+        };
+    };
+    list_workload_identities_api_admin_workload_identities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityPublic"][];
+                };
+            };
+        };
+    };
+    create_workload_identity_api_admin_workload_identities_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkloadIdentityCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_workload_identities_api_admin_workload_identities_discover_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MountedWorkloadIdentity"][];
                 };
             };
         };

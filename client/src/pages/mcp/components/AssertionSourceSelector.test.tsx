@@ -59,7 +59,7 @@ it("explains when the deployment no longer provides a saved source", async () =>
 	);
 	expect(
 		screen.getByText(
-			"No identity sources are available for this connection. Ask your deployment administrator to register one.",
+			"No workload identities are available for this connection.",
 		),
 	).toBeVisible();
 });
@@ -89,3 +89,8 @@ it("keeps the selected value available for correction when loading fails", async
 	await waitFor(() => expect(mocks.authFetch).toHaveBeenCalledTimes(2));
 	expect(mocks.change).not.toHaveBeenCalled();
 });
+
+
+vi.mock("@/services/authorization", () => ({
+	useAuthorization: () => ({ canAt: () => false }),
+}));

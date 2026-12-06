@@ -206,3 +206,8 @@ describe("Settings", () => {
 		).toBeVisible();
 	});
 });
+
+
+vi.mock("@/services/authorization", () => ({
+	useAuthorization: () => ({ canAt: () => false }),
+}));

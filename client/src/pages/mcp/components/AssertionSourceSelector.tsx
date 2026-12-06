@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { WorkloadIdentitySettingsLink } from "@/components/oauth/WorkloadIdentitySettingsLink";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -9,6 +10,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import { useWorkloadIdentityChanges } from "@/hooks/useWorkloadIdentityChanges";
 import { authFetch } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
@@ -103,6 +105,17 @@ export function AssertionSourceSelector({
 		return () => controller.abort();
 	}, [eligibilityKey, mcpServerId, organizationId, reloadToken, serverUrlOverride]);
 
+	const refreshSources = useCallback(() => setReloadToken((token) => token + 1), []);
+	useWorkloadIdentityChanges(refreshSources, !!organizationId);
+	useEffect(() => {
+		if (!organizationId) return;
+		function reloadWhenVisible() {
+			if (!document.hidden) refreshSources();
+		}
+		document.addEventListener("visibilitychange", reloadWhenVisible);
+		return () => document.removeEventListener("visibilitychange", reloadWhenVisible);
+	}, [organizationId, refreshSources]);
+
 	const selectedSource = useMemo(
 		() =>
 			loadedEligibilityKey === eligibilityKey
@@ -127,9 +140,7 @@ export function AssertionSourceSelector({
 		<div className="space-y-3">
 			<div className="space-y-2">
 				<Label htmlFor="assertion_source_id">Identity Source</Label>
-				<p className="text-xs text-muted-foreground">
-					Your deployment administrator configures these sources.
-				</p>
+
 				{isLoading ? (
 					<p role="status" className="text-sm text-muted-foreground">
 						Loading identity sources…
@@ -155,8 +166,7 @@ export function AssertionSourceSelector({
 					</p>
 				) : !isLoading && !activeError && visibleSources.length === 0 ? (
 					<p className="text-sm text-muted-foreground">
-						No identity sources are available for this connection. Ask
-						your deployment administrator to register one.
+						No workload identities are available for this connection.
 					</p>
 				) : null}
 				<Select
@@ -187,6 +197,7 @@ export function AssertionSourceSelector({
 						))}
 					</SelectContent>
 				</Select>
+				<WorkloadIdentitySettingsLink organizationId={organizationId} />
 			</div>
 
 			{savedSourceUnavailable ? (

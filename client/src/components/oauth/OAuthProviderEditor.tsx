@@ -11,10 +11,11 @@
  * whether to wrap in a dialog footer or a page-level Save button).
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, Check, Info } from "lucide-react";
 
+import { WorkloadIdentitySettingsLink } from "@/components/oauth/WorkloadIdentitySettingsLink";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useWorkloadIdentityChanges } from "@/hooks/useWorkloadIdentityChanges";
 import { copyToClipboard } from "@/lib/clipboard";
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
@@ -166,6 +168,11 @@ export function OAuthProviderEditor({
 		queryFn: getAssertionSources,
 		enabled: data.oauth_flow_type === "client_credentials",
 	});
+	const { refetch: refreshAssertionSources } = assertionSourcesQuery;
+	const handleIdentityRegistration = useCallback(() => {
+		void refreshAssertionSources();
+	}, [refreshAssertionSources]);
+	useWorkloadIdentityChanges(handleIdentityRegistration, data.oauth_flow_type === "client_credentials");
 	const assertionSources = assertionSourcesQuery.data ?? [];
 	const selectedAssertionSource = assertionSources.find(
 		(source) => source.id === data.assertion_source_id,
@@ -441,10 +448,10 @@ export function OAuthProviderEditor({
 						</Alert>
 					) : (
 						<p className="text-xs leading-5 text-muted-foreground">
-							No identity sources are available for this connection. Ask your
-							deployment administrator to register one.
+							No workload identities are available for this connection.
 						</p>
 					)}
+					{!isAssertionAuthentication && <WorkloadIdentitySettingsLink />}
 				</div>
 			)}
 
@@ -489,9 +496,7 @@ export function OAuthProviderEditor({
 							))}
 						</SelectContent>
 					</Select>
-					<p className="text-xs leading-5 text-muted-foreground">
-						Your deployment administrator configures these sources.
-					</p>
+					<WorkloadIdentitySettingsLink />
 					{identitySourceError && (
 						<p role="alert" className="text-sm text-destructive">
 							{identitySourceError}

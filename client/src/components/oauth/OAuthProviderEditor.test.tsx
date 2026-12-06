@@ -206,7 +206,7 @@ describe("OAuthProviderEditor", () => {
 		);
 		expect(
 			screen.getByText(
-				"Your deployment administrator configures these sources.",
+				"Bifrost verifies this deployment-managed identity before saving the connection.",
 			),
 		).toBeInTheDocument();
 
@@ -320,3 +320,8 @@ describe("OAuthProviderEditor", () => {
 	});
 
 });
+
+
+vi.mock("@/services/authorization", () => ({
+	useAuthorization: () => ({ canAt: () => false }),
+}));

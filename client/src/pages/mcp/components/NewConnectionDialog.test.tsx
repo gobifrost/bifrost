@@ -114,3 +114,8 @@ it("uses a selected workload source instead of a browser-provided secret", async
 		"client_secret",
 	);
 });
+
+
+vi.mock("@/services/authorization", () => ({
+	useAuthorization: () => ({ canAt: () => false }),
+}));

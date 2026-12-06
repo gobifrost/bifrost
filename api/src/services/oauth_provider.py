@@ -703,18 +703,21 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
             source_id = td.get("assertion_source_id")
             if source_id:
                 from shared.oauth_assertion_sources import AssertionSourceError
+                from src.core.database import get_db_context
                 from src.services.oauth_assertion_bindings import exchange_bound_source
 
                 try:
-                    _, result = await exchange_bound_source(
-                        source_id,
-                        td["organization_id"],
-                        td["assertion_target_kind"],
-                        client_id=td["client_id"],
-                        token_endpoint=token_url,
-                        scope=" ".join(td["scopes"] or []),
-                        resource_url=td.get("mcp_resource_url"),
-                    )
+                    async with get_db_context() as assertion_db:
+                        _, result = await exchange_bound_source(
+                            assertion_db,
+                            source_id,
+                            td["organization_id"],
+                            td["assertion_target_kind"],
+                            client_id=td["client_id"],
+                            token_endpoint=token_url,
+                            scope=" ".join(td["scopes"] or []),
+                            resource_url=td.get("mcp_resource_url"),
+                        )
                 except AssertionSourceError as exc:
                     outcome["error"] = str(exc)
                     return outcome

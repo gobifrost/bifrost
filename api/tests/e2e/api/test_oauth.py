@@ -73,11 +73,41 @@ class TestOAuthConnectionCRUD:
             headers=platform_admin.headers,
         )
 
+    def test_workload_identity_management_requires_global_permission(self, e2e_client, org1_user):
+        headers = org1_user.headers
+        for path in ("/api/admin/workload-identities", "/api/admin/workload-identities/discover"):
+            assert e2e_client.get(path, headers=headers).status_code == 403
+        created = e2e_client.post(
+            "/api/admin/workload-identities",
+            headers=headers,
+            json={
+                "name": "Fixture Workload Identity",
+                "file": "assertion.jwt",
+                "client_id": "fixture-workload-client",
+                "token_endpoint": "https://fixture-oauth.example.test/oauth/token",
+                "allowed_targets": [{"organization_id": "GLOBAL", "kind": "integration"}],
+            },
+        )
+        assert created.status_code == 403, created.text
+
     def test_refresh_workload_assertion(
         self, e2e_client, secrets_reader_platform_admin, test_integration,
     ):
         headers = secrets_reader_platform_admin.headers
         connection_url = f"/api/oauth/connections/{test_integration['id']}"
+        profile = e2e_client.post(
+            "/api/admin/workload-identities",
+            headers=headers,
+            json={
+                "name": "Fixture Workload Identity",
+                "file": "assertion.jwt",
+                "client_id": "fixture-workload-client",
+                "token_endpoint": "https://fixture-oauth.example.test/oauth/token",
+                "scope": "reports.read reports.write",
+                "allowed_targets": [{"organization_id": "GLOBAL", "kind": "integration"}],
+            },
+        )
+        assert profile.status_code == 201, profile.text
         created = e2e_client.post(
             "/api/oauth/connections",
             headers=headers,
@@ -85,7 +115,7 @@ class TestOAuthConnectionCRUD:
                 "integration_id": test_integration["id"],
                 "oauth_flow_type": "client_credentials",
                 "client_id": "fixture-workload-client",
-                "assertion_source_id": "workload-test",
+                "assertion_source_id": profile.json()["id"],
             },
         )
         assert created.status_code == 201, created.text

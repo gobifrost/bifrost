@@ -9,6 +9,7 @@ credential is involved.
 
 from __future__ import annotations
 
+import base64
 import json
 import ssl
 import threading
@@ -28,7 +29,11 @@ from scripts import scheduler_fixture_server
 WORKLOAD_CLIENT_ID = "fixture-workload-client"
 WORKLOAD_TOKEN_PATH = "/oauth/token"
 WORKLOAD_SCOPE = "reports.read reports.write"
-WORKLOAD_FIXTURE_ASSERTION = "synthetic-fixture-assertion"
+WORKLOAD_FIXTURE_PAYLOAD = base64.urlsafe_b64encode(json.dumps({
+    "iss": "https://issuer.example.test",
+    "sub": "system:serviceaccount:bifrost:api-fixture",
+}).encode()).decode().rstrip("=")
+WORKLOAD_FIXTURE_ASSERTION = f"eyJhbGciOiJSUzI1NiJ9.{WORKLOAD_FIXTURE_PAYLOAD}.c3ludGhldGlj"
 
 VIDEO_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
 
@@ -78,15 +83,6 @@ class OAuthAssertionFixtureHandler(scheduler_fixture_server.FixtureHandler):
 def _serve_oauth_assertion_fixture(context: ssl.SSLContext, directory: Path) -> ThreadingHTTPServer:
     directory.mkdir(exist_ok=True)
     (directory / "assertion.jwt").write_text(WORKLOAD_FIXTURE_ASSERTION)
-    (directory / "registry.json").write_text(json.dumps({"sources": [{
-        "id": "workload-test",
-        "name": "Test Workload Identity",
-        "file": "assertion.jwt",
-        "client_id": WORKLOAD_CLIENT_ID,
-        "token_endpoint": f"https://fixture-oauth.example.test{WORKLOAD_TOKEN_PATH}",
-        "scope": WORKLOAD_SCOPE,
-        "allowed_targets": [{"organization_id": "GLOBAL", "kind": "integration"}],
-    }]}))
     server = ThreadingHTTPServer(("0.0.0.0", 443), OAuthAssertionFixtureHandler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()

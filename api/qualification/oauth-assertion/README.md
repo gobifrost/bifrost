@@ -4,9 +4,9 @@
 
 The configuration format is documented in the [outbound OAuth assertion runbook](../../../docs/runbooks/outbound-oauth-assertions.md).
 
-## Register the identity at deployment
+## Provision the JWT and register the identity
 
-A deployment administrator projects the issuer's rotating file into a read-only credential volume on the API and registers the source in that volume. Each entry authorizes a client ID, exact HTTPS token endpoint, optional OAuth scope and connection target. The source ID stays stable across deployments. An explicit Global target serves a Global integration connection. Organization-scoped MCP connections bind at the connection and also pin the MCP resource URL. The runbook contains the configuration example.
+A deployment administrator projects the issuer's rotating file into a read-only credential volume on the API and registers the source in Bifrost Settings or the CLI. Each entry authorizes a client ID, exact HTTPS token endpoint, optional OAuth scope and connection target. The source ID stays stable across deployments. An explicit Global target serves a Global integration connection. Organization-scoped MCP connections bind at the connection and also pin the MCP resource URL. The runbook contains the configuration example.
 
 The application database stores the source ID on the authorized connection. Workflow configuration, SDK responses, job payloads, exports, diagnostics and editor responses contain no assertion or file path. Deployment-local bindings require explicit reconfiguration after import. The trusted runtime revalidates the bound source on every exchange so removing it or changing its allowed targets takes effect before the next token request.
 
@@ -17,7 +17,7 @@ The UI can use a read-only API that takes the authorized connection or its creat
 Principle: User intent and task success. An operator should be able to switch an existing connection, verify the new credential and recover from a deployment problem in the same OAuth editor.
 
 1. Keep **OAuth Flow Type** set to **Client Credentials (Service-to-Service)**. Add **Client Authentication** in the existing credential group with **Client Secret** and **Workload JWT**.
-2. On **Workload JWT**, show an **Identity Source** selector populated from the scoped API. The help text reads “Your deployment administrator configures these sources.” Show the selected source's client ID and token endpoint for review in the existing positions. Keep the connection name and existing consumer bindings.
+2. On **Workload JWT**, show an **Identity Source** selector populated from the scoped API. An authorized credential administrator can use **Add Workload Identity** to open registration. Show the selected source's client ID and token endpoint for review in the existing positions. Keep the connection name and existing consumer bindings.
 3. Use **Verify and Save** as the primary action for this authentication change. Obtain an access token with the selected source before replacing an active connection. A failed exchange keeps the previous connection active and retains the form. Commit the binding and verified access token together, fenced against concurrent edits and renewal. Existing connection status then reports the outcome. Confirm scheduled renewal before revoking the previous secret at the provider.
 4. Distinguish loading sources, no sources allowed for this connection, a previously selected source missing from the deployment, and a provider rejection. Keep the selected form state while the operator corrects anything. An empty picker says “No identity sources are available for this connection. Ask your deployment administrator to register one.” A missing saved source shows **Identity Source Unavailable** with the saved display name when available. Connection tests should distinguish unavailable files from identity-provider rejection without exposing credential material or raw provider responses.
 
@@ -52,4 +52,4 @@ A temporary OIDC issuer published discovery metadata and a synthetic RSA public 
 - The exchange after atomic replacement of the JWT file returned HTTP 200 with an access token.
 - An assertion signed by the same issuer for an unregistered workload subject returned HTTP 401 with Entra error AADSTS700213.
 
-The live retest used the same vendor-neutral registry parser and exchange function as the API. It read the original and replacement JWT from the credential directory, obtained access tokens from Entra, and rejected an unregistered subject. The retest used an Azure Resource Manager scope and removed the disposable identity afterwards.
+The live retest used the vendor-neutral JWT exchange function. It read the original and replacement JWT from the credential directory, obtained access tokens from Entra, and rejected an unregistered subject. The retest used an Azure Resource Manager scope and removed the disposable identity afterwards.

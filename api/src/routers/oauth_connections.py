@@ -197,7 +197,7 @@ async def list_oauth_assertion_sources(
 ) -> list[OAuthAssertionSourcePublic]:
     require_permission(await load_caller(ctx.db, user), "integrations.readwrite", None)
     try:
-        return available_sources(None, "integration")
+        return await available_sources(ctx.db, None, "integration")
     except AssertionSourceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -253,6 +253,7 @@ async def create_connection(
     if request.assertion_source_id is not None:
         try:
             source, assertion = await exchange_bound_source(
+                ctx.db,
                 request.assertion_source_id,
                 None,
                 "integration",
@@ -350,10 +351,13 @@ async def update_connection(
         source_id = None
     assertion = None
     if source_id:
+        if provider.integration_id is None:
+            raise HTTPException(status_code=422, detail="Workload JWT requires an integration connection.")
         if request.client_secret:
             raise HTTPException(status_code=422, detail="Choose one client authentication method.")
         try:
             source, assertion = await exchange_bound_source(
+                ctx.db,
                 source_id,
                 provider.organization_id,
                 "integration",

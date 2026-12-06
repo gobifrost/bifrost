@@ -309,6 +309,7 @@ async def _verify_mcp_assertion(
     defaults = await get_url_resolution_defaults(ctx.db, provider)
     try:
         _, token = await exchange_bound_source(
+            ctx.db,
             source_id, organization_id, "mcp",
             client_id=client_id,
             token_endpoint=resolve_url_template(provider.token_url, defaults=defaults),
@@ -543,7 +544,8 @@ async def list_mcp_assertion_sources(
         return []
     defaults = await get_url_resolution_defaults(ctx.db, provider)
     try:
-        return available_sources(
+        return await available_sources(
+            ctx.db,
             organization_id, "mcp",
             token_endpoint=resolve_url_template(provider.token_url, defaults=defaults),
             scope=" ".join(provider.scopes or []),

@@ -1,5 +1,6 @@
 """Tests for deployment-owned OAuth workload assertion sources."""
 
+import base64
 import json
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -17,7 +18,7 @@ ORG_ID = "33333333-3333-4333-8333-333333333333"
 TOKEN_ENDPOINT = "https://issuer.example.test/oauth/token?region=west"
 
 
-def _registry(
+def _profile(
     *,
     file: str = "current.jwt",
     targets: list[dict[str, str]] | None = None,
@@ -40,25 +41,18 @@ def _registry(
         source["scope"] = scope
     if resource_url is not None:
         source["resource_url"] = resource_url
-    return {"sources": [source]}
-
-
-def _write_registry(root: Path, registry: dict[str, object]) -> None:
-    (root / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
+    return source
 
 
 @pytest.fixture
 def credential_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("BIFROST_OAUTH_ASSERTION_DIRECTORY", str(tmp_path))
-    _write_registry(tmp_path, _registry())
     (tmp_path / "current.jwt").write_text("first-assertion", encoding="utf-8")
     return tmp_path
 
 
-def test_load_sources_exposes_only_safe_metadata_and_enforces_targets(
-    credential_root: Path,
-) -> None:
-    source = sources.load_sources()["attendance"]
+def test_profile_exposes_only_safe_metadata_and_enforces_targets() -> None:
+    source = sources.parse_assertion_source(_profile())
 
     assert source.id == "attendance"
     assert source.name == "Attendance Identity"
@@ -74,12 +68,13 @@ def test_load_sources_exposes_only_safe_metadata_and_enforces_targets(
     assert "current.jwt" not in repr(source)
 
 
-def test_load_sources_returns_no_sources_when_the_mount_is_not_configured(
+def test_discovery_returns_no_sources_when_the_mount_is_not_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("BIFROST_OAUTH_ASSERTION_DIRECTORY", raising=False)
 
-    assert sources.load_sources() == {}
+    monkeypatch.delenv("AZURE_FEDERATED_TOKEN_FILE", raising=False)
+    assert sources.discover_mounted_assertions() == []
 
 
 @pytest.mark.parametrize(
@@ -97,17 +92,9 @@ def test_load_sources_returns_no_sources_when_the_mount_is_not_configured(
         ("current.jwt", TOKEN_ENDPOINT + "&q=" + "a" * 500),
     ],
 )
-def test_load_sources_rejects_untrusted_file_or_endpoint(
-    credential_root: Path, file: str, endpoint: str,
-) -> None:
-    _write_registry(credential_root, _registry(file=file, endpoint=endpoint))
-
-    with pytest.raises(sources.AssertionSourceError) as error:
-        sources.load_sources()
-
-    assert str(error.value) == "Assertion source registry is invalid"
-    assert file not in str(error.value)
-    assert endpoint not in str(error.value)
+def test_parse_source_rejects_untrusted_file_or_endpoint(file: str, endpoint: str) -> None:
+    with pytest.raises(sources.AssertionConfigurationError):
+        sources.parse_assertion_source(_profile(file=file, endpoint=endpoint))
 
 
 @pytest.mark.parametrize(
@@ -119,29 +106,43 @@ def test_load_sources_rejects_untrusted_file_or_endpoint(
         "https://mcp.example.test/resource#fragment",
     ],
 )
-def test_load_sources_requires_a_safe_pinned_resource_url_for_mcp(
-    credential_root: Path, resource_url: str | None,
-) -> None:
-    _write_registry(credential_root, _registry(resource_url=resource_url))
-
-    with pytest.raises(sources.AssertionSourceError, match="registry is invalid"):
-        sources.load_sources()
+def test_parse_source_requires_a_safe_pinned_resource_url_for_mcp(resource_url: str | None) -> None:
+    with pytest.raises(sources.AssertionConfigurationError):
+        sources.parse_assertion_source(_profile(resource_url=resource_url))
 
 
-def test_load_sources_allows_integration_only_source_without_resource_url(
-    credential_root: Path,
-) -> None:
-    _write_registry(
-        credential_root,
-        _registry(
-            targets=[{"organization_id": ORG_ID, "kind": "integration"}],
-            resource_url=None,
-        ),
-    )
-
-    source = sources.load_sources()["attendance"]
-
+def test_parse_source_allows_integration_only_source_without_resource_url() -> None:
+    source = sources.parse_assertion_source(_profile(
+        targets=[{"organization_id": ORG_ID, "kind": "integration"}], resource_url=None,
+    ))
     assert source.resource_url is None
+
+
+def test_discovers_only_the_injected_aks_token_and_safe_hints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BIFROST_OAUTH_ASSERTION_DIRECTORY", raising=False)
+    monkeypatch.setenv("AZURE_FEDERATED_TOKEN_FILE", str(tmp_path / "azure-token"))
+    monkeypatch.setenv("AZURE_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("AZURE_TENANT_ID", ORG_ID)
+    monkeypatch.setenv("AZURE_AUTHORITY_HOST", "https://login.microsoftonline.com/")
+    rotated = tmp_path / "..projection"
+    rotated.mkdir()
+    claims = {"iss": "https://issuer.example.test", "sub": "system:serviceaccount:bifrost:api"}
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    token = f"header.{payload}.signature"
+    (rotated / "token").write_text(token)
+    (tmp_path / "azure-token").symlink_to("..projection/token")
+    (tmp_path / "other-token").write_text(token)
+
+    assert sources.discover_mounted_assertions() == [
+        sources.MountedAssertion(
+            file="azure-token", issuer=claims["iss"], subject=claims["sub"],
+            client_id_hint=CLIENT_ID,
+            token_endpoint_hint=f"https://login.microsoftonline.com/{ORG_ID}/oauth2/v2.0/token",
+        ),
+    ]
+    assert sources.is_mounted_assertion("other-token") is False
 
 
 @pytest.mark.asyncio
@@ -176,7 +177,7 @@ async def test_exchange_rereads_rotated_projected_file_and_posts_exact_form(
         return real_client(transport=httpx.MockTransport(handler), **kwargs)
 
     monkeypatch.setattr(sources.httpx, "AsyncClient", client)
-    source = sources.load_sources()["attendance"]
+    source = sources.parse_assertion_source(_profile())
 
     first_token = await sources.exchange_assertion(source)
     (credential_root / "..data").unlink()
@@ -208,7 +209,6 @@ async def test_exchange_rereads_rotated_projected_file_and_posts_exact_form(
 async def test_exchange_omits_optional_scope(
     credential_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _write_registry(credential_root, _registry(scope=None))
     real_client = httpx.AsyncClient
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -219,14 +219,14 @@ async def test_exchange_omits_optional_scope(
         return real_client(transport=httpx.MockTransport(handler), **kwargs)
 
     monkeypatch.setattr(sources.httpx, "AsyncClient", client)
-    await sources.exchange_assertion(sources.load_sources()["attendance"])
+    await sources.exchange_assertion(sources.parse_assertion_source(_profile(scope=None)))
 
 
 @pytest.mark.asyncio
-async def test_exchange_reloads_source_and_rejects_missing_or_unsafe_files(
+async def test_exchange_rejects_missing_file(
     credential_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = sources.load_sources()["attendance"]
+    source = sources.parse_assertion_source(_profile())
     (credential_root / "current.jwt").unlink()
 
     class UnexpectedClient:
@@ -255,7 +255,7 @@ async def test_exchange_rejects_nonregular_oversized_and_escaping_files(
         outside = credential_root.parent / "outside.jwt"
         outside.write_text("outside-assertion", encoding="utf-8")
         (credential_root / "current.jwt").symlink_to(outside)
-    source = sources.load_sources()["attendance"]
+    source = sources.parse_assertion_source(_profile())
 
     with pytest.raises(sources.AssertionSourceError) as error:
         await sources.exchange_assertion(source)
@@ -264,31 +264,10 @@ async def test_exchange_rejects_nonregular_oversized_and_escaping_files(
 
 
 @pytest.mark.asyncio
-async def test_exchange_rejects_a_registration_changed_after_eligibility_check(
-    credential_root: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = sources.load_sources()["attendance"]
-    _write_registry(
-        credential_root, _registry(resource_url="https://mcp.example.test/changed-resource")
-    )
-
-    class UnexpectedClient:
-        def __init__(self, **kwargs: object) -> None:
-            raise AssertionError("a changed registration must be rejected before HTTP")
-
-    monkeypatch.setattr(sources.httpx, "AsyncClient", UnexpectedClient)
-
-    with pytest.raises(sources.AssertionSourceError) as error:
-        await sources.exchange_assertion(source)
-
-    assert str(error.value) == "Assertion source is unavailable"
-
-
-@pytest.mark.asyncio
 async def test_exchange_sanitizes_provider_failure_and_invalid_ttl(
     credential_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = sources.load_sources()["attendance"]
+    source = sources.parse_assertion_source(_profile())
     dangerous_response = "provider detail containing first-assertion"
 
     def rejected(request: httpx.Request) -> httpx.Response:
@@ -326,7 +305,7 @@ async def test_exchange_sanitizes_provider_failure_and_invalid_ttl(
 
 @pytest.mark.asyncio
 async def test_exchange_refuses_redirects(credential_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source = sources.load_sources()["attendance"]
+    source = sources.parse_assertion_source(_profile())
     destination = "https://evil.example/token"
 
     def redirected(request: httpx.Request) -> httpx.Response:

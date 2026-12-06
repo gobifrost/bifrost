@@ -18,9 +18,12 @@ from bifrost.refs import RefResolver
 
 from .base import entity_group, output_result, pass_resolver, run_async
 
+from .workload_identities import workload_identities_group
+
 admin_group = entity_group("admin", "Platform administration.")
 authz_group = entity_group("authz", "Inspect runtime credentials and the authority version.")
 admin_group.add_command(authz_group)
+admin_group.add_command(workload_identities_group)
 
 
 def _print_legacy_status(status: dict[str, Any]) -> None:
