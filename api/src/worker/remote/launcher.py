@@ -20,7 +20,11 @@ from uuid import UUID, uuid4
 
 from shared.version import get_version
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
-from src.services.execution.memory_monitor import effective_memory_sample, memory_pressure_ratio
+from src.services.execution.memory_monitor import (
+    effective_memory_sample,
+    memory_pressure_ratio,
+    memory_stop_growth_bytes,
+)
 from src.services.execution.template_process import TemplateProcess
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
@@ -648,15 +652,11 @@ class Launcher:
         if isinstance(metrics, dict):
             metrics["peak_memory_growth_bytes"] = max(metrics.get("peak_memory_growth_bytes") or 0,
                                                        child.growth_peak)
-            if (
-                child.terminal_reason is not None
-                and child.terminal_reason[0] == "MemoryLimitExceeded"
-                and child.memory_stop_sole_workload
-            ):
-                # A child stopped alongside other work learns its sampled
-                # growth above, not the budget the others were sharing.
-                metrics["peak_memory_growth_bytes"] = max(
-                    metrics["peak_memory_growth_bytes"], child.memory_kill_growth_bytes or 0,
+            if child.terminal_reason is not None and child.terminal_reason[0] == "MemoryLimitExceeded":
+                metrics["peak_memory_growth_bytes"] = memory_stop_growth_bytes(
+                    metrics["peak_memory_growth_bytes"],
+                    sole_workload=child.memory_stop_sole_workload is True,
+                    budget_growth_bytes=child.memory_kill_growth_bytes,
                 )
             metrics["peak_process_rss_bytes"] = max(metrics.get("peak_process_rss_bytes") or 0,
                                                      child.rss_peak)

@@ -378,13 +378,15 @@ async def test_memory_terminate_beside_a_job_learns_sampled_growth():
                   growth_peak=40 * 2**20, memory_kill_growth_bytes=3_000 * 2**20)
     launcher.children = {"route": child}
     launcher.jobs = {"job": Mock()}
-    finish = AsyncMock()
-    with patch.object(launcher, "finish", finish), \
-            patch("src.worker.remote.launcher.os.kill"), \
-            patch("src.worker.remote.launcher.proc_stat", return_value=None):
+    child.result.fileno.return_value = 456
+    with (
+        patch.object(asyncio.get_running_loop(), "remove_reader"),
+        patch("src.worker.remote.launcher.os.kill"),
+    ):
         await launcher.terminate("route", "MemoryLimitExceeded", "Runner memory pressure", grace=0)
 
-    assert child.memory_stop_sole_workload is False
+    event = json.loads(launcher.socket.send.await_args.args[0])
+    assert event["payload"]["result"]["metrics"]["peak_memory_growth_bytes"] == 40 * 2**20
 
 
 def test_inventory_describes_only_physical_routes_and_terminal_replay_state() -> None:
