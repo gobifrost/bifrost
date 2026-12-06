@@ -20,7 +20,11 @@ from uuid import UUID, uuid4
 
 from shared.version import get_version
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
-from src.services.execution.memory_monitor import effective_memory_sample, memory_pressure_ratio
+from src.services.execution.memory_monitor import (
+    effective_memory_sample,
+    memory_pressure_ratio,
+    memory_stop_growth_bytes,
+)
 from src.services.execution.template_process import TemplateProcess
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
@@ -143,6 +147,9 @@ class Child:
     timeout: float
     service: dict[str, Any] | None = None
     memory_kill_growth_bytes: int = 0
+    # Whether this child was the launcher's only outstanding workload when it
+    # was stopped for memory. Only then does its run learn the full budget.
+    memory_stop_sole_workload: bool | None = None
     grace: float = 5
     rss_start: int = 0
     rss_peak: int = 0
@@ -646,8 +653,10 @@ class Launcher:
             metrics["peak_memory_growth_bytes"] = max(metrics.get("peak_memory_growth_bytes") or 0,
                                                        child.growth_peak)
             if child.terminal_reason is not None and child.terminal_reason[0] == "MemoryLimitExceeded":
-                metrics["peak_memory_growth_bytes"] = max(
-                    metrics["peak_memory_growth_bytes"], child.memory_kill_growth_bytes or 0,
+                metrics["peak_memory_growth_bytes"] = memory_stop_growth_bytes(
+                    metrics["peak_memory_growth_bytes"],
+                    sole_workload=child.memory_stop_sole_workload is True,
+                    budget_growth_bytes=child.memory_kill_growth_bytes,
                 )
             metrics["peak_process_rss_bytes"] = max(metrics.get("peak_process_rss_bytes") or 0,
                                                      child.rss_peak)
@@ -682,6 +691,8 @@ class Launcher:
         if child is None or child.stopping:
             return
         child.stopping = True
+        if error_type == "MemoryLimitExceeded" and child.memory_stop_sole_workload is None:
+            child.memory_stop_sole_workload = self._only_outstanding_workload(child)
         if child.service is None or error_type == "MemoryLimitExceeded":
             child.terminal_reason = (error_type, error)
         with contextlib.suppress(ProcessLookupError):
@@ -756,6 +767,10 @@ class Launcher:
             tick += 1
             await asyncio.sleep(.25)
 
+    def _only_outstanding_workload(self, child: Child) -> bool:
+        """Mirror the canonical pool: no other child or job shares the budget."""
+        return not self.jobs and all(other is child for other in self.children.values())
+
     def stop_largest_when_dangerous(
         self, current: int, limit: int, *, dangerous: bool | None = None
     ) -> None:
@@ -770,6 +785,7 @@ class Launcher:
             return
         child = max(candidates, key=lambda item: item.current_growth)
         reason = ("MemoryLimitExceeded", "Runner memory pressure")
+        child.memory_stop_sole_workload = self._only_outstanding_workload(child)
         child.terminal_reason = reason
         self.task(self.terminate(child.route_id, *reason, grace=0))
 

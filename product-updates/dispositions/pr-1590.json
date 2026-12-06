@@ -1,0 +1,12 @@
+{
+  "key": "pr:1590",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine repair: the remote launcher now learns a workflow's sampled memory growth after a shared memory-pressure stop instead of the whole executor budget, matching the local pool.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1590"
+    ]
+  }
+}
