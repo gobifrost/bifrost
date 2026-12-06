@@ -155,6 +155,7 @@ class ApiControlHost:
                 try:
                     await asyncio.wait_for(wake.wait(), timeout=15.0)
                 except TimeoutError:
+                    # Poll for work even if the wake notification was missed.
                     pass
         finally:
             listener.cancel()

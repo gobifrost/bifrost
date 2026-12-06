@@ -79,15 +79,18 @@ class TestOAuthConnectionCRUD:
             "/api/admin/workload-identities",
             "/api/admin/workload-identities/discover",
         ):
-            assert e2e_client.get(path, headers=headers).status_code == 403
-        assert e2e_client.patch(
+            response = e2e_client.get(path, headers=headers)
+            assert response.status_code == 403, response.text
+        updated = e2e_client.patch(
             "/api/admin/workload-identities/source-fixture",
             headers=headers,
             json={"name": "Renamed"},
-        ).status_code == 403
-        assert e2e_client.delete(
+        )
+        assert updated.status_code == 403, updated.text
+        deleted = e2e_client.delete(
             "/api/admin/workload-identities/source-fixture", headers=headers,
-        ).status_code == 403
+        )
+        assert deleted.status_code == 403, deleted.text
         created = e2e_client.post(
             "/api/admin/workload-identities",
             headers=headers,
@@ -140,7 +143,9 @@ class TestOAuthConnectionCRUD:
                 json={"code": "unused-test-code", "redirect_uri": "https://fixture-oauth.example.test/callback"},
             )
             assert stale_callback.status_code == 409, stale_callback.text
-            assert e2e_client.get(connection_url, headers=headers).json()["status"] == "completed"
+            saved = e2e_client.get(connection_url, headers=headers)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["status"] == "completed"
         finally:
             e2e_client.delete(connection_url, headers=headers)
 
