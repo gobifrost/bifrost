@@ -46,6 +46,8 @@
 | GET | `/api/admin/workload-identities` |
 | POST | `/api/admin/workload-identities` |
 | GET | `/api/admin/workload-identities/discover` |
+| DELETE | `/api/admin/workload-identities/{source_id}` |
+| PATCH | `/api/admin/workload-identities/{source_id}` |
 | GET | `/api/agent-runs` |
 | GET | `/api/agent-runs/backfill-eligible` |
 | GET | `/api/agent-runs/backfill-jobs` |

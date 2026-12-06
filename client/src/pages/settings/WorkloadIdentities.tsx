@@ -1,9 +1,22 @@
 import { useState, type FormEvent } from "react";
-import { Building2, Globe, KeyRound, Plus } from "lucide-react";
+import {
+	Building2,
+	Globe,
+	KeyRound,
+	Link as LinkIcon,
+	Pencil,
+	Plus,
+	Trash2,
+} from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Badge } from "@/components/ui/badge";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -22,6 +35,17 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -38,17 +62,116 @@ import { useOrganizations } from "@/hooks/useOrganizations";
 import { $api } from "@/lib/api-client";
 import { getErrorMessage } from "@/lib/api-error";
 import { GLOBAL_TARGET } from "@/lib/authorization";
+import type { components } from "@/lib/v1";
 import { useAuthorization } from "@/services/authorization";
 
 import { SettingsReadError } from "./SettingsReadError";
 
 const PATH = "/api/admin/workload-identities";
 
+type IdentityKind = "integration" | "mcp";
+
+type QuickAdd = {
+	kind?: IdentityKind;
+	organizationId?: string;
+	resourceUrl?: string;
+	tokenEndpoint?: string;
+	scope?: string;
+};
+
+type MountedIdentityCandidate = components["schemas"]["MountedWorkloadIdentity"];
+type WorkloadIdentity = components["schemas"]["WorkloadIdentityPublic"];
+
+function dependencyCount(identity: WorkloadIdentity) {
+	return (
+		identity.dependencies?.integration_connections ?? 0
+	) + (identity.dependencies?.mcp_connections ?? 0);
+}
+
+function AllowedUseFields({
+	idPrefix,
+	kind,
+	onKindChange,
+	organization,
+	onOrganizationChange,
+	resourceUrl,
+	onResourceUrlChange,
+	locked = false,
+	disabled = false,
+}: {
+	idPrefix: string;
+	kind: IdentityKind;
+	onKindChange: (kind: IdentityKind) => void;
+	organization: string;
+	onOrganizationChange: (organization: string) => void;
+	resourceUrl: string;
+	onResourceUrlChange: (resourceUrl: string) => void;
+	locked?: boolean;
+	disabled?: boolean;
+}) {
+	const kindId = `${idPrefix}-allowed-use`;
+	return (
+		<>
+			<div className="space-y-2">
+				<Label htmlFor={kindId}>Allowed Use</Label>
+				{locked ? (
+					<Input
+						id={kindId}
+						readOnly
+						value={kind === "integration" ? "Global Integrations" : "MCP for an Organization"}
+					/>
+				) : (
+					<Select value={kind} disabled={disabled} onValueChange={onKindChange}>
+						<SelectTrigger id={kindId}><SelectValue /></SelectTrigger>
+						<SelectContent>
+							<SelectItem value="integration">Global Integrations</SelectItem>
+							<SelectItem value="mcp">MCP for an Organization</SelectItem>
+						</SelectContent>
+					</Select>
+				)}
+				<p className="text-sm text-muted-foreground">
+					{locked ? "Set by the connection that opened this form." : "Choose one connection type for this identity."}
+				</p>
+			</div>
+			{kind === "mcp" && (
+				<>
+					<div className="space-y-2">
+						<Label htmlFor={`${idPrefix}-organization`}>Organization</Label>
+						<OrganizationSelect
+							id={`${idPrefix}-organization`}
+							label="Organization"
+							value={organization || undefined}
+							onChange={(value) => onOrganizationChange(value ?? "")}
+							showGlobal={false}
+							disabled={disabled || locked}
+						/>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor={`${idPrefix}-resource`}>MCP Endpoint</Label>
+						<Input
+							id={`${idPrefix}-resource`}
+							type="url"
+							required
+							value={resourceUrl}
+							readOnly={locked}
+							disabled={disabled}
+							onChange={(event) => onResourceUrlChange(event.target.value)}
+						/>
+					</div>
+				</>
+			)}
+		</>
+	);
+}
+
+
 function AddIdentityDialog({
 	organizationHint,
+	quickAdd,
 	onClose,
 }: {
 	organizationHint: string;
+	quickAdd?: QuickAdd;
 	onClose: () => void;
 }) {
 	const queryClient = useQueryClient();
@@ -60,14 +183,22 @@ function AddIdentityDialog({
 	const [file, setFile] = useState("");
 	const [name, setName] = useState("");
 	const [clientId, setClientId] = useState<string>();
-	const [tokenEndpoint, setTokenEndpoint] = useState<string>();
-	const [scope, setScope] = useState("");
-	const [kind, setKind] = useState<"integration" | "mcp">(
-		organizationHint ? "mcp" : "integration",
+	const [tokenEndpoint, setTokenEndpoint] = useState<string | undefined>(
+		quickAdd?.tokenEndpoint,
 	);
-	const [organization, setOrganization] = useState(organizationHint);
-	const [resourceUrl, setResourceUrl] = useState("");
-	const candidates = discovered.data ?? [];
+	const [scope, setScope] = useState(quickAdd?.scope ?? "");
+	const [kind, setKind] = useState<IdentityKind>(
+		quickAdd?.kind ?? (organizationHint ? "mcp" : "integration"),
+	);
+	const [organization, setOrganization] = useState(
+		quickAdd?.organizationId ?? organizationHint,
+	);
+	const [resourceUrl, setResourceUrl] = useState(
+		quickAdd?.resourceUrl ?? "",
+	);
+	const candidates = (discovered.data ?? []) as MountedIdentityCandidate[];
+	const allowedUseLocked = quickAdd?.kind !== undefined;
+	const providerValuesLocked = allowedUseLocked && kind === "mcp";
 	const selected = file
 		? candidates.find((candidate) => candidate.file === file)
 		: candidates.length === 1
@@ -106,6 +237,7 @@ function AddIdentityDialog({
 			});
 			notifyWorkloadIdentitiesChanged();
 			await queryClient.invalidateQueries({ queryKey: ["get", PATH] });
+			await discovered.refetch();
 			onClose();
 		} catch {
 			// The mutation retains the error and all form inputs for retry.
@@ -174,14 +306,16 @@ function AddIdentityDialog({
 								API, then check again.
 							</p>
 						)}
-						{(discovered.isError ||
-							(discovered.isSuccess && !candidates.length)) && (
+						{(discovered.isError || discovered.isSuccess) && (
 							<Button
 								type="button"
 								variant="outline"
-								onClick={() => void discovered.refetch()}
+								onClick={() => {
+									selectToken("");
+									void discovered.refetch();
+								}}
 							>
-								Check Again
+								{candidates.length ? "Rescan Mounted JWTs" : "Check Again"}
 							</Button>
 						)}
 						{selected?.subject && (
@@ -192,6 +326,12 @@ function AddIdentityDialog({
 						{selected?.issuer && (
 							<p className="break-all text-sm text-muted-foreground">
 								Issuer {selected.issuer}
+							</p>
+						)}
+						{selected && !selected.audience && (
+							<p className="text-sm text-muted-foreground">
+								Audience unverified. Confirm this mounted JWT is accepted
+								by the token provider before saving.
 							</p>
 						)}
 					</div>
@@ -231,6 +371,7 @@ function AddIdentityDialog({
 									id="workload-scopes"
 									rows={2}
 									value={scope}
+									readOnly={providerValuesLocked}
 									onChange={(event) =>
 										setScope(event.target.value)
 									}
@@ -245,79 +386,23 @@ function AddIdentityDialog({
 									type="url"
 									required
 									value={effectiveTokenEndpoint}
+									readOnly={providerValuesLocked}
 									onChange={(event) =>
 										setTokenEndpoint(event.target.value)
 									}
 								/>
 							</div>
-							<div className="space-y-2">
-								<Label htmlFor="workload-connection-kind">
-									Connection Type
-								</Label>
-								<Select
-									value={kind}
-									onValueChange={(
-										value: "integration" | "mcp",
-									) => setKind(value)}
-								>
-									<SelectTrigger
-										id="workload-connection-kind"
-										aria-describedby="workload-connection-help"
-									>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="integration">
-											Global Integrations
-										</SelectItem>
-										<SelectItem value="mcp">
-											MCP for an Organization
-										</SelectItem>
-									</SelectContent>
-								</Select>
-								<p
-									id="workload-connection-help"
-									className="text-sm text-muted-foreground"
-								>
-									Choose one connection type for this
-									identity.
-								</p>
-							</div>
-							{kind === "mcp" && (
-								<>
-									<div className="space-y-2">
-										<Label htmlFor="workload-organization">
-											Organization
-										</Label>
-										<OrganizationSelect
-											id="workload-organization"
-											label="Organization"
-											value={organization || undefined}
-											onChange={(value) =>
-												setOrganization(value ?? "")
-											}
-											showGlobal={false}
-											disabled={create.isPending}
-										/>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="workload-resource">
-											MCP Endpoint
-										</Label>
-										<Input
-											id="workload-resource"
-											type="url"
-											required
-											value={resourceUrl}
-											onChange={(event) =>
-												setResourceUrl(
-													event.target.value,
-												)
-											}
-										/>
-									</div>
-								</>
-							)}
+							<AllowedUseFields
+								idPrefix="workload"
+								kind={kind}
+								onKindChange={setKind}
+								organization={organization}
+								onOrganizationChange={setOrganization}
+								resourceUrl={resourceUrl}
+								onResourceUrlChange={setResourceUrl}
+								locked={allowedUseLocked}
+								disabled={create.isPending}
+							/>
 						</fieldset>
 					)}
 					{create.isError && (
@@ -358,13 +443,207 @@ function AddIdentityDialog({
 	);
 }
 
+function EditIdentityDialog({
+	identity,
+	onClose,
+}: {
+	identity: WorkloadIdentity;
+	onClose: () => void;
+}) {
+	const queryClient = useQueryClient();
+	const [name, setName] = useState(identity.name);
+	const [file, setFile] = useState(identity.file);
+	const [clientId, setClientId] = useState(identity.client_id);
+	const [tokenEndpoint, setTokenEndpoint] = useState(identity.token_endpoint);
+	const [scope, setScope] = useState(identity.scope);
+	const [resourceUrl, setResourceUrl] = useState(identity.resource_url ?? "");
+	const initialTarget = identity.allowed_targets[0];
+	const [kind, setKind] = useState<IdentityKind>(
+		initialTarget?.kind ?? "integration",
+	);
+	const [organization, setOrganization] = useState(
+		initialTarget?.kind === "mcp" ? initialTarget.organization_id : "",
+	);
+	const update = $api.useMutation(
+		"patch",
+		"/api/admin/workload-identities/{source_id}",
+	);
+	const hasDependencies = dependencyCount(identity) > 0;
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		try {
+			await update.mutateAsync({
+				params: { path: { source_id: identity.id } },
+				body: hasDependencies
+					? { name }
+					: {
+							name,
+							file,
+							client_id: clientId,
+							token_endpoint: tokenEndpoint,
+							scope: scope.trim().replace(/\s+/g, " "),
+							resource_url: kind === "mcp" ? resourceUrl : null,
+							allowed_targets:
+								kind === initialTarget?.kind &&
+								organization ===
+									(initialTarget.kind === "mcp"
+										? initialTarget.organization_id
+										: "")
+									? identity.allowed_targets
+									: [
+										{
+											kind,
+											organization_id:
+												kind === "mcp" ? organization : "GLOBAL",
+										},
+									],
+						},
+			});
+			notifyWorkloadIdentitiesChanged();
+			await queryClient.invalidateQueries({ queryKey: ["get", PATH] });
+			onClose();
+		} catch {
+			// The mutation retains the error and the draft for retry.
+		}
+	}
+
+	return (
+		<Dialog open onOpenChange={(open) => !open && !update.isPending && onClose()}>
+			<DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
+				<DialogHeader>
+					<DialogTitle>Edit Workload Identity</DialogTitle>
+					<DialogDescription>
+						Update where this mounted JWT can be exchanged.
+					</DialogDescription>
+				</DialogHeader>
+				<form onSubmit={submit} className="min-h-0 space-y-4 overflow-y-auto">
+					{hasDependencies && (
+						<Alert>
+							<AlertDescription>
+								This identity is used by {dependencyCount(identity)} connection
+								{dependencyCount(identity) === 1 ? "" : "s"}. Only its name can
+								be changed until those connections are updated.
+							</AlertDescription>
+						</Alert>
+					)}
+					<fieldset className="space-y-4" disabled={update.isPending}>
+						<div className="space-y-2">
+							<Label htmlFor="edit-workload-name">Name</Label>
+							<Input id="edit-workload-name" required maxLength={128} value={name} onChange={(event) => setName(event.target.value)} />
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="edit-workload-token">Mounted JWT</Label>
+							<Input id="edit-workload-token" required value={file} disabled={hasDependencies} onChange={(event) => setFile(event.target.value)} />
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="edit-workload-client">Client ID</Label>
+							<Input id="edit-workload-client" required value={clientId} disabled={hasDependencies} onChange={(event) => setClientId(event.target.value)} />
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="edit-workload-scopes">Scopes</Label>
+							<Textarea id="edit-workload-scopes" rows={2} value={scope} disabled={hasDependencies} onChange={(event) => setScope(event.target.value)} />
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="edit-workload-endpoint">Token Endpoint</Label>
+							<Input id="edit-workload-endpoint" type="url" required value={tokenEndpoint} disabled={hasDependencies} onChange={(event) => setTokenEndpoint(event.target.value)} />
+						</div>
+						<AllowedUseFields
+							idPrefix="edit-workload"
+							kind={kind}
+							onKindChange={setKind}
+							organization={organization}
+							onOrganizationChange={setOrganization}
+							resourceUrl={resourceUrl}
+							onResourceUrlChange={setResourceUrl}
+							disabled={hasDependencies || update.isPending}
+						/>
+					</fieldset>
+					{update.isError && (
+						<Alert variant="destructive">
+							<AlertDescription>{getErrorMessage(update.error, "Could not update the workload identity.")}</AlertDescription>
+						</Alert>
+					)}
+					<DialogFooter>
+						<Button type="button" variant="outline" disabled={update.isPending} onClick={onClose}>Cancel</Button>
+						<Button type="submit" disabled={update.isPending || (kind === "mcp" && !organization)}>{update.isPending ? "Saving…" : "Save Changes"}</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function IdentityActions({ identity }: { identity: WorkloadIdentity }) {
+	const queryClient = useQueryClient();
+	const [editing, setEditing] = useState(false);
+	const [removeOpen, setRemoveOpen] = useState(false);
+	const removeMutation = $api.useMutation(
+		"delete",
+		"/api/admin/workload-identities/{source_id}",
+	);
+	const hasDependencies = dependencyCount(identity) > 0;
+
+	async function remove() {
+		try {
+			await removeMutation.mutateAsync({
+				params: { path: { source_id: identity.id } },
+			});
+			notifyWorkloadIdentitiesChanged();
+			await queryClient.invalidateQueries({ queryKey: ["get", PATH] });
+			setRemoveOpen(false);
+		} catch {
+			// The mutation retains the error and the confirmation remains open.
+		}
+	}
+
+	return (
+		<>
+			<div className="flex flex-wrap gap-2">
+				<Button type="button" size="sm" variant="outline" aria-label={`Edit ${identity.name}`} onClick={() => setEditing(true)}>
+					<Pencil aria-hidden="true" /> Edit
+				</Button>
+				<AlertDialog open={removeOpen} onOpenChange={(open) => !removeMutation.isPending && setRemoveOpen(open)}>
+					<AlertDialogTrigger asChild>
+						<Button type="button" size="sm" variant="outline" aria-label={`Remove ${identity.name}`} disabled={hasDependencies || removeMutation.isPending}>
+							<Trash2 aria-hidden="true" /> Remove
+						</Button>
+					</AlertDialogTrigger>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>Remove Workload Identity?</AlertDialogTitle>
+							<AlertDialogDescription>
+								Bifrost will stop using <strong className="font-medium text-foreground">{identity.name}</strong> for future OAuth exchanges. This cannot be undone.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						{removeMutation.isError && <p role="alert" className="text-sm text-destructive">{getErrorMessage(removeMutation.error, "Could not remove the workload identity.")}</p>}
+						<AlertDialogFooter>
+							<AlertDialogCancel disabled={removeMutation.isPending}>Cancel</AlertDialogCancel>
+							<AlertDialogAction variant="destructive" disabled={removeMutation.isPending} onClick={(event) => { event.preventDefault(); void remove(); }}>
+								{removeMutation.isPending ? "Removing…" : "Remove Identity"}
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
+			</div>
+			{hasDependencies && (
+				<p className="text-sm text-muted-foreground">
+					Remove is unavailable while this identity has dependent connections.
+				</p>
+			)}
+			{editing && <EditIdentityDialog identity={identity} onClose={() => setEditing(false)} />}
+		</>
+	);
+}
+
 export function WorkloadIdentities() {
 	const { canAt } = useAuthorization();
 	const canManage = canAt("workloadidentities.readwrite", GLOBAL_TARGET);
 	const [params, setParams] = useSearchParams();
 	const identities = $api.useQuery("get", PATH, {}, { enabled: canManage });
+	const identityList = identities.data as WorkloadIdentity[] | undefined;
 	const hasMcpIdentity =
-		identities.data?.some((identity) =>
+		identityList?.some((identity) =>
 			identity.allowed_targets.some((target) => target.kind === "mcp"),
 		) ?? false;
 	const { data: organizations } = useOrganizations({
@@ -372,6 +651,17 @@ export function WorkloadIdentities() {
 	});
 	const getOrganizationName = useOrganizationName(organizations);
 	const adding = params.get("add") === "1";
+	const requestedKind = params.get("kind");
+	const quickAdd: QuickAdd = {
+		kind:
+			requestedKind === "mcp" || requestedKind === "integration"
+				? requestedKind
+				: undefined,
+		organizationId: params.get("organization") ?? undefined,
+		resourceUrl: params.get("resourceUrl") ?? undefined,
+		tokenEndpoint: params.get("tokenEndpoint") ?? undefined,
+		scope: params.get("scope") ?? undefined,
+	};
 
 	if (!canManage) {
 		return (
@@ -407,15 +697,15 @@ export function WorkloadIdentities() {
 						onRetry={() => void identities.refetch()}
 					/>
 				)}
-				{identities.data?.length === 0 && (
+				{identityList?.length === 0 && (
 					<EmptyState
 						icon={KeyRound}
 						title="No Workload Identities"
 					/>
 				)}
-				{identities.data && identities.data.length > 0 && (
+				{identityList && identityList.length > 0 && (
 					<ul className="space-y-3">
-						{identities.data.map((identity) => (
+						{identityList.map((identity) => (
 							<li key={identity.id}>
 								<Card size="sm">
 									<CardHeader className="gap-2">
@@ -451,7 +741,7 @@ export function WorkloadIdentities() {
 											)}
 										</div>
 									</CardHeader>
-									<CardContent>
+									<CardContent className="space-y-4">
 										<dl className="space-y-2 border-t pt-3 text-sm">
 											<div>
 												<dt className="text-muted-foreground">
@@ -472,6 +762,33 @@ export function WorkloadIdentities() {
 												</div>
 											)}
 										</dl>
+										<Collapsible>
+											<CollapsibleTrigger className="text-sm text-primary hover:underline">
+												Details
+											</CollapsibleTrigger>
+											<CollapsibleContent className="pt-3">
+												<dl className="space-y-2 text-sm">
+													<div><dt className="text-muted-foreground">Mounted JWT</dt><dd className="font-mono [overflow-wrap:anywhere]">{identity.file}</dd></div>
+													<div><dt className="text-muted-foreground">Client ID</dt><dd className="[overflow-wrap:anywhere]">{identity.client_id}</dd></div>
+													<div><dt className="text-muted-foreground">Scopes</dt><dd className="[overflow-wrap:anywhere]">{identity.scope || "None"}</dd></div>
+													<div><dt className="text-muted-foreground">Identity ID</dt><dd className="font-mono [overflow-wrap:anywhere]">{identity.id}</dd></div>
+												</dl>
+											</CollapsibleContent>
+										</Collapsible>
+										<div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+											{identity.dependencies?.links?.map((dependency) => (
+												<a key={`${dependency.kind}:${dependency.id}`} className="inline-flex items-center gap-1 text-primary hover:underline" href={dependency.href} aria-label={dependency.name}>
+													<LinkIcon aria-hidden="true" className="size-3" />
+													{dependency.name}
+												</a>
+											))}
+											{dependencyCount(identity) === 0 ? (
+												<span className="text-muted-foreground">No dependent connections</span>
+											) : !identity.dependencies?.links?.length ? (
+												<span className="text-muted-foreground">{dependencyCount(identity)} dependent connection{dependencyCount(identity) === 1 ? "" : "s"}</span>
+											) : null}
+										</div>
+										<IdentityActions identity={identity} />
 									</CardContent>
 								</Card>
 							</li>
@@ -482,6 +799,7 @@ export function WorkloadIdentities() {
 			{adding && (
 				<AddIdentityDialog
 					organizationHint={params.get("organization") ?? ""}
+					quickAdd={quickAdd}
 					onClose={() => setParams({})}
 				/>
 			)}

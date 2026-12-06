@@ -330,6 +330,14 @@ export function MCPServerDetail() {
 				open={createOpen}
 				onOpenChange={setCreateOpen}
 				serverId={server.id}
+				serverUrl={server.server_url}
+				workloadIdentityIncompatibility={
+					server.workload_identity_incompatibility
+				}
+				workloadIdentityTokenEndpoint={
+					server.workload_identity_token_endpoint
+				}
+				workloadIdentityScope={server.workload_identity_scope}
 				isClientCredentials={
 					server.oauth_flow_type === "client_credentials"
 				}

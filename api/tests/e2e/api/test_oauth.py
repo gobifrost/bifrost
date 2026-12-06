@@ -75,8 +75,19 @@ class TestOAuthConnectionCRUD:
 
     def test_workload_identity_management_requires_global_permission(self, e2e_client, org1_user):
         headers = org1_user.headers
-        for path in ("/api/admin/workload-identities", "/api/admin/workload-identities/discover"):
+        for path in (
+            "/api/admin/workload-identities",
+            "/api/admin/workload-identities/discover",
+        ):
             assert e2e_client.get(path, headers=headers).status_code == 403
+        assert e2e_client.patch(
+            "/api/admin/workload-identities/source-fixture",
+            headers=headers,
+            json={"name": "Renamed"},
+        ).status_code == 403
+        assert e2e_client.delete(
+            "/api/admin/workload-identities/source-fixture", headers=headers,
+        ).status_code == 403
         created = e2e_client.post(
             "/api/admin/workload-identities",
             headers=headers,
@@ -123,6 +134,13 @@ class TestOAuthConnectionCRUD:
             refreshed = e2e_client.post(f"{connection_url}/refresh", headers=headers)
             assert refreshed.status_code == 200, refreshed.text
             assert refreshed.json()["success"] is True
+            stale_callback = e2e_client.post(
+                f"{connection_url}/callback",
+                headers=headers,
+                json={"code": "unused-test-code", "redirect_uri": "https://fixture-oauth.example.test/callback"},
+            )
+            assert stale_callback.status_code == 409, stale_callback.text
+            assert e2e_client.get(connection_url, headers=headers).json()["status"] == "completed"
         finally:
             e2e_client.delete(connection_url, headers=headers)
 

@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.security import decrypt_secret, encrypt_secret
@@ -26,7 +26,10 @@ from src.models.orm.organizations import Organization
 from src.routers.mcp_connections import (
     MCPConnectActivateResponse,
     _activate_client_credentials,
+    _store_mcp_service_token,
 )
+
+from src.services.mcp_client.auth_resolution import service_token_binding_error
 
 
 async def _make_org(db: AsyncSession) -> Organization:
@@ -358,3 +361,26 @@ async def test_activate_client_credentials_rejects_invalid_existing_service_bind
     assert excinfo.value.status_code == 400
     assert excinfo.value.detail == "Existing service OAuth token is not valid for this connection"
     decrypt.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mcp_workload_token_lifecycle_is_owned_by_connection(db_session: AsyncSession):
+    provider = await _make_provider(db_session)
+    server = await _make_server(db_session, provider)
+    org = await _make_org(db_session)
+    owner = await _make_connection(db_session, server, org)
+    owner.assertion_source_id = "source-test"
+    owner.assertion_resource_url = server.server_url
+    owner.server = server
+    result = {"access_token": "fixture", "expires_at": datetime.now(timezone.utc) + timedelta(hours=1)}
+    token = await _store_mcp_service_token(_ctx(db_session), owner, provider, result)
+    token_id = token.id
+    assert service_token_binding_error(owner, token) is None
+
+    other_server = await _make_server(db_session, provider)
+    other_connection = await _make_connection(db_session, other_server, org)
+    other_connection.server = other_server
+    assert service_token_binding_error(other_connection, token)
+
+    await db_session.execute(delete(MCPConnection).where(MCPConnection.id == owner.id))
+    assert await db_session.scalar(select(OAuthToken.id).where(OAuthToken.id == token_id)) is None

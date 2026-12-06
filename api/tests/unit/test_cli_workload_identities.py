@@ -27,3 +27,49 @@ def test_create_sends_a_global_integration_target():
         "resource_url": None,
         "allowed_targets": [{"kind": "integration", "organization_id": "GLOBAL"}],
     })
+
+
+def test_update_sends_only_requested_identity_fields():
+    client = AsyncMock()
+    client.patch.return_value = Mock()
+    client.patch.return_value.json.return_value = {"id": "source-1", "name": "Renamed Reports"}
+    with patch("bifrost.client.BifrostClient.get_instance", return_value=client):
+        result = CliRunner().invoke(admin_group, [
+            "workload-identities", "update", "source-1", "--name", "Renamed Reports",
+        ])
+
+    assert result.exit_code == 0, result.output
+    client.patch.assert_awaited_once_with(
+        "/api/admin/workload-identities/source-1", json={"name": "Renamed Reports"},
+    )
+
+
+def test_delete_removes_identity_by_source_id():
+    client = AsyncMock()
+    client.delete.return_value = Mock()
+    with patch("bifrost.client.BifrostClient.get_instance", return_value=client):
+        result = CliRunner().invoke(admin_group, [
+            "workload-identities", "delete", "source-1",
+        ])
+
+    assert result.exit_code == 0, result.output
+    client.delete.assert_awaited_once_with("/api/admin/workload-identities/source-1")
+
+
+def test_update_global_target_clears_an_old_mcp_resource_url():
+    client = AsyncMock()
+    client.patch.return_value = Mock()
+    client.patch.return_value.json.return_value = {"id": "source-1", "name": "Reports"}
+    with patch("bifrost.client.BifrostClient.get_instance", return_value=client):
+        result = CliRunner().invoke(admin_group, [
+            "workload-identities", "update", "source-1", "--global-integration",
+        ])
+
+    assert result.exit_code == 0, result.output
+    client.patch.assert_awaited_once_with(
+        "/api/admin/workload-identities/source-1",
+        json={
+            "allowed_targets": [{"kind": "integration", "organization_id": "GLOBAL"}],
+            "resource_url": None,
+        },
+    )

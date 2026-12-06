@@ -583,6 +583,8 @@ async def build_token_refresh_context(
     client_id = provider.client_id
     encrypted_secret = provider.encrypted_client_secret
     source_id = (provider.provider_metadata or {}).get("assertion_source_id")
+    if source_id and provider.integration_id is None:
+        context_error = "Workload JWT requires an integration owner."
     kind = "integration"
     mcp_connection = None
     resource_url = None
@@ -604,13 +606,21 @@ async def build_token_refresh_context(
                 or mcp_connection.organization_id != token.organization_id
                 or token.user_id is not None
                 or bound_provider_id != provider.id
-                or (mcp_connection.assertion_source_id and mcp_connection.assertion_resource_url != resource_url)
+                or (token.mcp_workload_owner_id is not None and (
+                    token.mcp_workload_owner_id != mcp_connection.id or not mcp_connection.assertion_source_id
+                ))
+                or (mcp_connection.assertion_source_id and (
+                    token.mcp_workload_owner_id != mcp_connection.id
+                    or mcp_connection.assertion_resource_url != resource_url
+                ))
             ):
                 context_error = "Invalid or ambiguous MCP service token binding."
             kind = "mcp"
             client_id = mcp_connection.client_id
             encrypted_secret = mcp_connection.encrypted_client_secret
             source_id = mcp_connection.assertion_source_id
+        elif token.mcp_workload_owner_id is not None:
+            context_error = "Workload JWT service token has no MCP connection binding."
 
     return {
         "token_id": token.id if token else None,

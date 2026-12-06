@@ -29,8 +29,8 @@ beforeEach(() => {
 	mocks.orgError = true;
 	mocks.organizations = [];
 	mocks.mutate.mockResolvedValue({ id: "connection-1" });
-	mocks.authFetch.mockResolvedValue(
-		Response.json([
+	mocks.authFetch.mockImplementation(() =>
+		Promise.resolve(Response.json([
 			{
 				id: "entra-attendance",
 				name: "Teams Attendance",
@@ -38,7 +38,7 @@ beforeEach(() => {
 				token_endpoint: "https://login.example.test/token",
 				scope: "https://graph.microsoft.com/.default",
 			},
-		]),
+		])),
 	);
 });
 
@@ -113,6 +113,85 @@ it("uses a selected workload source instead of a browser-provided secret", async
 	expect(mocks.mutate.mock.calls[0][0].body).not.toHaveProperty(
 		"client_secret",
 	);
+});
+
+it("uses the endpoint override for workload identity eligibility and creation", async () => {
+	mocks.orgError = false;
+	mocks.organizations = [{ id: "org-1", name: "Acme" }];
+	const { user } = renderWithProviders(
+		<NewConnectionDialog
+			open
+			onOpenChange={vi.fn()}
+			serverId="server-1"
+			serverUrl="https://mcp.example.test/default"
+			isClientCredentials
+		/>,
+	);
+
+	await user.click(screen.getByRole("combobox", { name: "Organization" }));
+	await user.click(screen.getByRole("option", { name: "Acme" }));
+	await user.type(
+		screen.getByLabelText("Server URL override"),
+		"https://mcp.example.test/sovereign",
+	);
+	await user.click(
+		screen.getByRole("combobox", { name: "Client Authentication" }),
+	);
+	await user.click(screen.getByRole("option", { name: "Workload JWT" }));
+
+	await waitFor(() => expect(mocks.authFetch).toHaveBeenCalledOnce());
+	expect(mocks.authFetch.mock.calls[0][0]).toContain(
+		"server_url_override=https%3A%2F%2Fmcp.example.test%2Fsovereign",
+	);
+	await user.click(
+		screen.getByRole("combobox", { name: "Identity Source" }),
+	);
+	await user.click(screen.getByRole("option", { name: "Teams Attendance" }));
+	await user.click(screen.getByRole("button", { name: "Verify and Save" }));
+
+	await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
+	expect(mocks.mutate).toHaveBeenCalledWith({
+		body: expect.objectContaining({
+			server_url_override: "https://mcp.example.test/sovereign",
+		}),
+	});
+});
+
+it("clears a selected workload identity when its endpoint changes", async () => {
+	mocks.orgError = false;
+	mocks.organizations = [{ id: "org-1", name: "Acme" }];
+	const { user } = renderWithProviders(
+		<NewConnectionDialog
+			open
+			onOpenChange={vi.fn()}
+			serverId="server-1"
+			serverUrl="https://mcp.example.test/default"
+			isClientCredentials
+		/>,
+	);
+
+	await user.click(screen.getByRole("combobox", { name: "Organization" }));
+	await user.click(screen.getByRole("option", { name: "Acme" }));
+	await user.click(
+		screen.getByRole("combobox", { name: "Client Authentication" }),
+	);
+	await user.click(screen.getByRole("option", { name: "Workload JWT" }));
+	await waitFor(() => expect(mocks.authFetch).toHaveBeenCalledOnce());
+	await user.click(
+		screen.getByRole("combobox", { name: "Identity Source" }),
+	);
+	await user.click(screen.getByRole("option", { name: "Teams Attendance" }));
+
+	await user.type(
+		screen.getByLabelText("Server URL override"),
+		"https://mcp.example.test/sovereign",
+	);
+	await user.click(screen.getByRole("button", { name: "Verify and Save" }));
+
+	expect(
+		screen.getByText("Organization and identity source are required"),
+).toBeVisible();
+	expect(mocks.mutate).not.toHaveBeenCalled();
 });
 
 

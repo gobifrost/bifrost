@@ -101,6 +101,11 @@ class OAuthToken(Base):
     )
     provider_id: Mapped[UUID] = mapped_column(ForeignKey("oauth_providers.id"))
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), default=None)
+    mcp_workload_owner_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("mcp_connections.id", ondelete="CASCADE", name="fk_oauth_token_mcp_workload_owner"),
+        default=None,
+        index=True,
+    )
     encrypted_access_token: Mapped[bytes] = mapped_column(LargeBinary)
     encrypted_refresh_token: Mapped[bytes | None] = mapped_column(
         LargeBinary, default=None

@@ -138,6 +138,9 @@ class MCPServerPublic(BaseModel):
             "synchronous activate)."
         ),
     )
+    workload_identity_incompatibility: str | None = None
+    workload_identity_token_endpoint: str | None = None
+    workload_identity_scope: str | None = None
     redirect_url: str | None
     discovery_metadata: dict[str, Any] | None
     organization_id: UUID | None
@@ -233,6 +236,10 @@ class MCPConnectionPublic(BaseModel):
     available_in_chat: bool
     available_to_autonomous: bool
     service_oauth_token_id: UUID | None
+    credentials_configured: bool | None = None
+    service_oauth_status: str | None = None
+    service_oauth_refresh_error: str | None = None
+    service_oauth_last_refresh_attempt: datetime | None = None
     created_at: datetime
     updated_at: datetime
     tools: list["MCPConnectionToolPublic"] = Field(default_factory=list)

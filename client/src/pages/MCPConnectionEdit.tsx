@@ -64,6 +64,16 @@ import { useOrganizations } from "@/hooks/useOrganizations";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { toast } from "sonner";
 
+function formatRenewalAttempt(value: string | null | undefined) {
+	if (!value) return null;
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return value;
+	return new Intl.DateTimeFormat(undefined, {
+		dateStyle: "medium",
+		timeStyle: "short",
+	}).format(date);
+}
+
 export function MCPConnectionEdit() {
 	const { serverId, connectionId } = useParams<{
 		serverId: string;
@@ -224,6 +234,7 @@ export function MCPConnectionEdit() {
 			sourceEligibilityKey.current !== nextKey
 		) {
 			setAssertionSource(null);
+			setAssertionSourceId(null);
 		}
 		sourceEligibilityKey.current = nextKey;
 	}, [clientAuthentication, connection, serverId, serverUrlOverride]);
@@ -457,6 +468,18 @@ export function MCPConnectionEdit() {
 	const isClientCredentials = server.oauth_flow_type === "client_credentials";
 	const isUsingWorkloadJwt =
 		isClientCredentials && clientAuthentication === "workload_jwt";
+	const isPersistedWorkloadJwt = !!connection.assertion_source_id;
+	const renewalAttempt = formatRenewalAttempt(
+		connection.service_oauth_last_refresh_attempt,
+	);
+	const renewalNeedsAttention =
+		!!connection.service_oauth_refresh_error ||
+		["expired", "failed", "refresh_failed"].includes(
+			connection.service_oauth_status ?? "",
+		);
+	const credentialsNeedSetup =
+		connection.service_oauth_status === "disconnected" &&
+		connection.credentials_configured === false;
 	return (
 		<PageWorkspace className="max-w-5xl mx-auto">
 			{(connectionError || serverError) && (
@@ -554,7 +577,17 @@ export function MCPConnectionEdit() {
 								<AssertionSourceSelector
 									mcpServerId={server.id}
 									organizationId={connection.organization_id}
+									serverUrl={server.server_url}
 									serverUrlOverride={serverUrlOverride || null}
+									workloadIdentityIncompatibility={
+										server.workload_identity_incompatibility
+									}
+									workloadIdentityTokenEndpoint={
+										server.workload_identity_token_endpoint
+									}
+									workloadIdentityScope={
+										server.workload_identity_scope
+									}
 									value={assertionSourceId}
 									onValueChange={(source) => {
 										setAssertionSource(source);
@@ -755,17 +788,50 @@ export function MCPConnectionEdit() {
 									{isConnected ? (
 										<>
 											<Badge
-												variant="default"
-												className="bg-[var(--bf-success-soft)] text-[var(--bf-success)]"
+												variant={
+													renewalNeedsAttention
+														? "warning"
+														: "default"
+												}
+												className={
+													renewalNeedsAttention
+														? undefined
+														: "bg-[var(--bf-success-soft)] text-[var(--bf-success)]"
+												}
 											>
-											{isUsingWorkloadJwt
-												? "Verified and active"
-												: "Connected"}
+												{renewalNeedsAttention
+													? "Token renewal needs attention"
+													: isPersistedWorkloadJwt
+														? "Verified and active"
+														: "Connected"}
 											</Badge>
+											{renewalNeedsAttention ? (
+												<>
+													<p className="text-xs text-muted-foreground mt-1">
+														{connection.service_oauth_refresh_error ??
+															"The saved service token needs to be renewed before it can be used reliably."}
+													</p>
+													{renewalAttempt ? (
+														<p className="text-xs text-muted-foreground mt-1">
+															Last renewal attempt: {renewalAttempt}
+														</p>
+													) : null}
+												</>
+											) : (
+												<p className="text-xs text-muted-foreground mt-1">
+													{isPersistedWorkloadJwt
+														? "The selected workload identity was verified and its service token is renewed automatically."
+														: "Service token linked. Refresh handled automatically by the OAuth refresh job."}
+												</p>
+											)}
+										</>
+									) : credentialsNeedSetup ? (
+										<>
+											<Badge variant="warning">Disconnected — setup required</Badge>
 											<p className="text-xs text-muted-foreground mt-1">
-											{isUsingWorkloadJwt
-												? "The selected workload identity was verified and its service token is renewed automatically."
-												: "Service token linked. Refresh handled automatically by the OAuth refresh job."}
+												The credentials for the previous service token were cleared.
+												Choose a workload identity or set a new client secret, then
+												save before activating this connection.
 											</p>
 										</>
 									) : (
@@ -786,11 +852,15 @@ export function MCPConnectionEdit() {
 								</div>
 								<div className="flex gap-2">
 									{isClientCredentials ? (
-										<ActivateButton
-											connectionId={connection.id}
-											isConnected={isConnected}
-											usesWorkloadJwt={isUsingWorkloadJwt}
-										/>
+										credentialsNeedSetup ? null : (
+											<ActivateButton
+												connectionId={connection.id}
+												isConnected={isConnected}
+												usesWorkloadJwt={isUsingWorkloadJwt}
+												needsAttention={renewalNeedsAttention}
+												onDiagnosticsChange={refetchConnection}
+											/>
+										)
 									) : (
 										<Button
 											variant="outline"
@@ -799,7 +869,9 @@ export function MCPConnectionEdit() {
 											}
 										>
 											{isConnected
-												? "Reconnect"
+												? renewalNeedsAttention
+													? "Retry connection"
+													: "Reconnect"
 												: "Connect"}
 										</Button>
 									)}
@@ -1097,10 +1169,14 @@ function ActivateButton({
 	connectionId,
 	isConnected,
 	usesWorkloadJwt,
+	needsAttention,
+	onDiagnosticsChange,
 }: {
 	connectionId: string;
 	isConnected: boolean;
 	usesWorkloadJwt: boolean;
+	needsAttention: boolean;
+	onDiagnosticsChange: () => Promise<unknown>;
 }) {
 	const queryClient = useQueryClient();
 	const [activating, setActivating] = useState(false);
@@ -1120,6 +1196,7 @@ function ActivateButton({
 					(error as { detail?: string })?.detail ??
 					"Activation failed";
 				setActivationError(detail);
+				void onDiagnosticsChange();
 				return;
 			}
 			if (data && "flow" in data && data.flow === "client_credentials") {
@@ -1147,6 +1224,7 @@ function ActivateButton({
 			setActivationError(
 				err instanceof Error ? err.message : "Activation failed",
 			);
+			void onDiagnosticsChange();
 		} finally {
 			setActivating(false);
 		}
@@ -1174,7 +1252,7 @@ function ActivateButton({
 						<Loader2 className="h-4 w-4 mr-2 animate-spin motion-reduce:animate-none" />
 						Activating...
 					</>
-				) : activationError ? (
+				) : activationError || needsAttention ? (
 					"Retry activation"
 				) : isConnected ? (
 					usesWorkloadJwt

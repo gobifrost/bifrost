@@ -5057,6 +5057,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/workload-identities/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Workload Identity
+         * @description Delete an identity only after every connection has been unbound.
+         */
+        delete: operations["delete_workload_identity_api_admin_workload_identities__source_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Workload Identity
+         * @description Rename a bound identity or edit every field before it is in use.
+         */
+        patch: operations["update_workload_identity_api_admin_workload_identities__source_id__patch"];
+        trace?: never;
+    };
     "/api/endpoints/{workflow_id}": {
         parameters: {
             query?: never;
@@ -24093,6 +24117,14 @@ export interface components {
             available_to_autonomous: boolean;
             /** Service Oauth Token Id */
             service_oauth_token_id: string | null;
+            /** Credentials Configured */
+            credentials_configured?: boolean | null;
+            /** Service Oauth Status */
+            service_oauth_status?: string | null;
+            /** Service Oauth Refresh Error */
+            service_oauth_refresh_error?: string | null;
+            /** Service Oauth Last Refresh Attempt */
+            service_oauth_last_refresh_attempt?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -24581,6 +24613,12 @@ export interface components {
              * @description OAuth flow type of the linked provider, if any. One of ``authorization_code`` | ``client_credentials``. The frontend branches on this when rendering the connect button (popup vs synchronous activate).
              */
             oauth_flow_type?: string | null;
+            /** Workload Identity Incompatibility */
+            workload_identity_incompatibility?: string | null;
+            /** Workload Identity Token Endpoint */
+            workload_identity_token_endpoint?: string | null;
+            /** Workload Identity Scope */
+            workload_identity_scope?: string | null;
             /** Redirect Url */
             redirect_url: string | null;
             /** Discovery Metadata */
@@ -25181,6 +25219,8 @@ export interface components {
             client_id_hint: string | null;
             /** Token Endpoint Hint */
             token_endpoint_hint: string | null;
+            /** Audience */
+            audience?: string | string[] | null;
         };
         /**
          * NotificationCategory
@@ -34225,6 +34265,38 @@ export interface components {
             /** Allowed Targets */
             allowed_targets: components["schemas"]["WorkloadIdentityTarget"][];
         };
+        /**
+         * WorkloadIdentityDependencies
+         * @description Safe binding counts plus links filtered by the caller's read reach.
+         */
+        WorkloadIdentityDependencies: {
+            /** Integration Connections */
+            integration_connections: number;
+            /** Mcp Connections */
+            mcp_connections: number;
+            /** Links */
+            links?: components["schemas"]["WorkloadIdentityDependency"][];
+        };
+        /**
+         * WorkloadIdentityDependency
+         * @description A bound connection the current caller is also allowed to inspect.
+         */
+        WorkloadIdentityDependency: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "integration" | "mcp";
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Href */
+            href: string;
+        };
         /** WorkloadIdentityPublic */
         WorkloadIdentityPublic: {
             /** Name */
@@ -34246,6 +34318,7 @@ export interface components {
             allowed_targets: components["schemas"]["WorkloadIdentityTarget"][];
             /** Id */
             id: string;
+            dependencies?: components["schemas"]["WorkloadIdentityDependencies"];
         };
         /** WorkloadIdentityTarget */
         WorkloadIdentityTarget: {
@@ -34256,6 +34329,29 @@ export interface components {
              * @enum {string}
              */
             kind: "integration" | "mcp";
+        };
+        /**
+         * WorkloadIdentityUpdate
+         * @description Mutable workload identity fields.
+         *
+         *     A bound identity may only change its display name; lifecycle enforcement
+         *     belongs at the persistence boundary where current bindings are known.
+         */
+        WorkloadIdentityUpdate: {
+            /** Name */
+            name?: string | null;
+            /** File */
+            file?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
+            /** Scope */
+            scope?: string | null;
+            /** Resource Url */
+            resource_url?: string | null;
+            /** Allowed Targets */
+            allowed_targets?: components["schemas"]["WorkloadIdentityTarget"][] | null;
         };
         /** WorkspaceBundleDecision */
         WorkspaceBundleDecision: {
@@ -43343,6 +43439,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MountedWorkloadIdentity"][];
+                };
+            };
+        };
+    };
+    delete_workload_identity_api_admin_workload_identities__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_workload_identity_api_admin_workload_identities__source_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkloadIdentityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadIdentityPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

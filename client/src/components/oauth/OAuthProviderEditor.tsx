@@ -180,6 +180,13 @@ export function OAuthProviderEditor({
 	const isAssertionAuthentication =
 		data.oauth_flow_type === "client_credentials" &&
 		clientAuthentication === "workload_jwt";
+	const quickAddWorkloadIdentity = (
+		<WorkloadIdentitySettingsLink
+			allowedUse={{ kind: "integration" }}
+			tokenEndpoint={data.token_url}
+			scope={isAssertionAuthentication ? data.scopes : data.scopes.split(/[\s,]+/).filter(Boolean).join(" ")}
+		/>
+	);
 	const hasSavedAssertionSource = Boolean(data.assertion_source_id);
 	const canSelectAssertionAuthentication =
 		assertionSources.length > 0 || hasSavedAssertionSource;
@@ -343,7 +350,7 @@ export function OAuthProviderEditor({
 							</SelectItem>
 							{allowWorkloadIdentity && (
 								<SelectItem value="workload_identity">
-									Workload Identity
+									SDK-Managed Workload Identity
 								</SelectItem>
 							)}
 						</SelectContent>
@@ -385,7 +392,7 @@ export function OAuthProviderEditor({
 			{isWorkloadIdentity && isEditMode && (
 				<Alert variant="destructive">
 					<AlertDescription>
-						Switching to Workload Identity removes this connection’s stored
+						Switching to SDK-Managed Workload Identity removes this connection’s stored
 						OAuth credentials. Workflows must use their provider SDK.
 					</AlertDescription>
 				</Alert>
@@ -451,7 +458,7 @@ export function OAuthProviderEditor({
 							No workload identities are available for this connection.
 						</p>
 					)}
-					{!isAssertionAuthentication && <WorkloadIdentitySettingsLink />}
+					{!isAssertionAuthentication && quickAddWorkloadIdentity}
 				</div>
 			)}
 
@@ -496,7 +503,7 @@ export function OAuthProviderEditor({
 							))}
 						</SelectContent>
 					</Select>
-					<WorkloadIdentitySettingsLink />
+					{quickAddWorkloadIdentity}
 					{identitySourceError && (
 						<p role="alert" className="text-sm text-destructive">
 							{identitySourceError}

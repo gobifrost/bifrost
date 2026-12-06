@@ -39,12 +39,16 @@ from src.models.orm.oauth import OAuthProvider
 from src.repositories.external_mcp import MCPServerRepository
 from src.services.mcp_client.discovery import discover_oauth_metadata
 from src.services.authorization.enforce import (
+    decide_for,
     load_caller,
     operation_reach,
     org_target,
     require_operation,
 )
+from src.services.authorization.evaluator import GLOBAL
+from src.services.authorization.explain import permission_entry
 from src.services.authorization.reach import NOWHERE
+from src.services.oauth_provider import get_url_resolution_defaults, resolve_url_template
 
 logger = logging.getLogger(__name__)
 
@@ -221,8 +225,19 @@ async def get_mcp_server(
     """Get a server template with connections + tools."""
     server = await _readable_server(ctx, user, server_id)
 
-    flow_type = await _resolve_flow_type(ctx, server)
-    return _server_to_public(server, oauth_flow_type=flow_type)
+    provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id) if server.oauth_provider_id else None
+    public = _server_to_public(server, oauth_flow_type=provider.oauth_flow_type if provider else None)
+    if provider is None or provider.oauth_flow_type != "client_credentials":
+        return public
+    if provider.audience:
+        public.workload_identity_incompatibility = "This server uses an audience setting that Workload JWT cannot use."
+    elif not provider.token_url:
+        public.workload_identity_incompatibility = "This server has no OAuth token endpoint."
+    elif decide_for(await load_caller(ctx.db, user), permission_entry("workloadidentities.readwrite"), GLOBAL).allowed:
+        defaults = await get_url_resolution_defaults(ctx.db, provider)
+        public.workload_identity_token_endpoint = resolve_url_template(provider.token_url, defaults=defaults)
+        public.workload_identity_scope = " ".join(provider.scopes or [])
+    return public
 
 
 # =============================================================================

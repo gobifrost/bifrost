@@ -260,6 +260,7 @@ async def create_connection(
                 client_id=request.client_id or None,
                 token_endpoint=request.token_url,
                 scope=request.scopes or None,
+                lock_identity=True,
             )
         except AssertionSourceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -364,6 +365,7 @@ async def update_connection(
                 client_id=request.client_id,
                 token_endpoint=request.token_url,
                 scope=" ".join(request.scopes) if request.scopes is not None else None,
+                lock_identity=True,
             )
         except AssertionSourceError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -612,6 +614,9 @@ async def cancel_authorization(
     _, provider, repo = await _connection_for_caller(
         ctx, user, connection_name, "integrations.readwrite"
     )
+    await ctx.db.refresh(provider, with_for_update=True)
+    if provider.provider_metadata.get("assertion_source_id"):
+        raise HTTPException(status_code=409, detail="This connection now uses Workload JWT.")
     await _set_provider_status(
         ctx.db,
         provider,
@@ -651,6 +656,9 @@ async def refresh_token(
     # Token refresh decrypts a client or refresh secret.  This comes before
     # token lookup, template expansion, and provider I/O.
     require_permission(caller, "secrets.read", provider.organization_id)
+
+    # Keep a verified connection edit from racing this credential read and token write.
+    await ctx.db.refresh(provider, with_for_update=True)
 
     if provider.oauth_flow_type == "workload_identity":
         raise _workload_identity_error()
@@ -887,6 +895,10 @@ async def oauth_callback(
         raise _not_found(connection_name)
     require_permission(caller, "integrations.readwrite", provider.organization_id)
     require_permission(caller, "secrets.read", provider.organization_id)
+    # A delayed authorization-code callback must not replace a verified workload token.
+    await ctx.db.refresh(provider, with_for_update=True)
+    if provider.provider_metadata.get("assertion_source_id"):
+        raise HTTPException(status_code=409, detail="This connection now uses Workload JWT.")
     if provider.oauth_flow_type == "workload_identity":
         raise _workload_identity_error()
     if mapping_row is not None and mapping_row.integration_id != provider.integration_id:

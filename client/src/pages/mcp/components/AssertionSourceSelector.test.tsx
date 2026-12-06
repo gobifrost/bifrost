@@ -90,6 +90,26 @@ it("keeps the selected value available for correction when loading fails", async
 	expect(mocks.change).not.toHaveBeenCalled();
 });
 
+it("explains when the server's audience prevents workload JWT authentication", () => {
+	renderWithProviders(
+		<AssertionSourceSelector
+			mcpServerId="server-1"
+			serverUrl="https://mcp.example.test"
+			organizationId="org-1"
+			value={null}
+			onValueChange={mocks.change}
+			workloadIdentityIncompatibility="This server uses an OAuth audience that Workload JWT does not support."
+		/>,
+	);
+
+	expect(
+		screen.getByText(
+			"This server uses an OAuth audience that Workload JWT does not support.",
+		),
+	).toBeVisible();
+	expect(mocks.authFetch).not.toHaveBeenCalled();
+});
+
 
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => ({ canAt: () => false }),

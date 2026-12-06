@@ -275,9 +275,9 @@ describe("OAuthProviderEditor", () => {
 
 		await user.click(screen.getByRole("combobox"));
 		expect(
-			screen.getByRole("option", { name: "Workload Identity" }),
+			screen.getByRole("option", { name: "SDK-Managed Workload Identity" }),
 		).toBeInTheDocument();
-		await user.click(screen.getByRole("option", { name: "Workload Identity" }));
+		await user.click(screen.getByRole("option", { name: "SDK-Managed Workload Identity" }));
 
 		expect(screen.getByLabelText("Tenant ID")).toBeInTheDocument();
 		expect(screen.queryByLabelText(/client secret/i)).not.toBeInTheDocument();
@@ -300,11 +300,11 @@ describe("OAuthProviderEditor", () => {
 		);
 		await user.click(screen.getByRole("combobox"));
 		await user.click(
-			screen.getByRole("option", { name: "Workload Identity" }),
+			screen.getByRole("option", { name: "SDK-Managed Workload Identity" }),
 		);
 		expect(
 			screen.getByText(
-				"Switching to Workload Identity removes this connection’s stored OAuth credentials. Workflows must use their provider SDK.",
+				"Switching to SDK-Managed Workload Identity removes this connection’s stored OAuth credentials. Workflows must use their provider SDK.",
 			),
 		).toBeInTheDocument();
 	});

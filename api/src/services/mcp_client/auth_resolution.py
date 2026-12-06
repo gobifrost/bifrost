@@ -165,6 +165,12 @@ def service_token_binding_error(
         return "connection server has no OAuth provider"
     if token.provider_id != provider_id:
         return "service OAuth token uses a different OAuth provider"
+    if token.mcp_workload_owner_id is not None and (
+        token.mcp_workload_owner_id != connection.id or not connection.assertion_source_id
+    ):
+        return "service OAuth token belongs to a different workload binding"
+    if connection.assertion_source_id and token.mcp_workload_owner_id != connection.id:
+        return "service OAuth token is missing its workload owner"
     if connection.assertion_source_id and connection.assertion_resource_url != (
         connection.server_url_override or server.server_url
     ):

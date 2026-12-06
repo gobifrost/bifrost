@@ -20,7 +20,11 @@ export type AssertionSource =
 interface AssertionSourceSelectorProps {
 	mcpServerId: string;
 	organizationId: string | null;
+	serverUrl?: string;
 	serverUrlOverride?: string | null;
+	workloadIdentityIncompatibility?: string | null;
+	workloadIdentityTokenEndpoint?: string | null;
+	workloadIdentityScope?: string | null;
 	value: string | null;
 	onValueChange: (source: AssertionSource | null) => void;
 	onSourceResolved?: (source: AssertionSource) => void;
@@ -45,7 +49,11 @@ function sourceLoadError(response: Response): Promise<string> {
 export function AssertionSourceSelector({
 	mcpServerId,
 	organizationId,
+	serverUrl = "",
 	serverUrlOverride = null,
+	workloadIdentityIncompatibility = null,
+	workloadIdentityTokenEndpoint = null,
+	workloadIdentityScope = null,
 	value,
 	onValueChange,
 	onSourceResolved,
@@ -59,9 +67,11 @@ export function AssertionSourceSelector({
 	const [loadedEligibilityKey, setLoadedEligibilityKey] = useState<string | null>(
 		null,
 	);
+	const workloadIdentityUnavailable = !!workloadIdentityIncompatibility;
+	const effectiveServerUrl = serverUrlOverride || serverUrl;
 
 	useEffect(() => {
-		if (!organizationId) return;
+		if (!organizationId || workloadIdentityUnavailable) return;
 
 		const controller = new AbortController();
 		const params = new URLSearchParams({
@@ -103,18 +113,28 @@ export function AssertionSourceSelector({
 		void loadSources();
 
 		return () => controller.abort();
-	}, [eligibilityKey, mcpServerId, organizationId, reloadToken, serverUrlOverride]);
+	}, [
+		eligibilityKey,
+		mcpServerId,
+		organizationId,
+		reloadToken,
+		serverUrlOverride,
+		workloadIdentityUnavailable,
+	]);
 
 	const refreshSources = useCallback(() => setReloadToken((token) => token + 1), []);
-	useWorkloadIdentityChanges(refreshSources, !!organizationId);
+	useWorkloadIdentityChanges(
+		refreshSources,
+		!!organizationId && !workloadIdentityUnavailable,
+	);
 	useEffect(() => {
-		if (!organizationId) return;
+		if (!organizationId || workloadIdentityUnavailable) return;
 		function reloadWhenVisible() {
 			if (!document.hidden) refreshSources();
 		}
 		document.addEventListener("visibilitychange", reloadWhenVisible);
 		return () => document.removeEventListener("visibilitychange", reloadWhenVisible);
-	}, [organizationId, refreshSources]);
+	}, [organizationId, refreshSources, workloadIdentityUnavailable]);
 
 	const selectedSource = useMemo(
 		() =>
@@ -128,6 +148,7 @@ export function AssertionSourceSelector({
 	const activeError = organizationId ? error : null;
 	const savedSourceUnavailable =
 		!!value &&
+		!workloadIdentityUnavailable &&
 		loadedEligibilityKey === eligibilityKey &&
 		!isLoading &&
 		!activeError &&
@@ -140,13 +161,21 @@ export function AssertionSourceSelector({
 		<div className="space-y-3">
 			<div className="space-y-2">
 				<Label htmlFor="assertion_source_id">Identity Source</Label>
+				{workloadIdentityIncompatibility ? (
+					<Alert variant="destructive">
+						<AlertTitle>Workload JWT unavailable</AlertTitle>
+						<AlertDescription>
+							{workloadIdentityIncompatibility}
+						</AlertDescription>
+					</Alert>
+				) : null}
 
-				{isLoading ? (
+				{isLoading && !workloadIdentityUnavailable ? (
 					<p role="status" className="text-sm text-muted-foreground">
 						Loading identity sources…
 					</p>
 				) : null}
-				{activeError ? (
+				{activeError && !workloadIdentityUnavailable ? (
 					<Alert variant="destructive">
 						<AlertDescription>{activeError}</AlertDescription>
 						<Button
@@ -164,7 +193,10 @@ export function AssertionSourceSelector({
 					<p className="text-sm text-muted-foreground">
 						Select an organization to view available identity sources.
 					</p>
-				) : !isLoading && !activeError && visibleSources.length === 0 ? (
+				) : !workloadIdentityUnavailable &&
+				  !isLoading &&
+				  !activeError &&
+				  visibleSources.length === 0 ? (
 					<p className="text-sm text-muted-foreground">
 						No workload identities are available for this connection.
 					</p>
@@ -178,6 +210,7 @@ export function AssertionSourceSelector({
 					}
 					disabled={
 						disabled ||
+							workloadIdentityUnavailable ||
 						isLoading ||
 						!!activeError ||
 						visibleSources.length === 0
@@ -197,7 +230,17 @@ export function AssertionSourceSelector({
 						))}
 					</SelectContent>
 				</Select>
-				<WorkloadIdentitySettingsLink organizationId={organizationId} />
+				{!workloadIdentityUnavailable ? (
+					<WorkloadIdentitySettingsLink
+						allowedUse={{
+							kind: "mcp",
+							organizationId,
+							resourceUrl: effectiveServerUrl,
+						}}
+						tokenEndpoint={workloadIdentityTokenEndpoint}
+						scope={workloadIdentityScope}
+					/>
+				) : null}
 			</div>
 
 			{savedSourceUnavailable ? (

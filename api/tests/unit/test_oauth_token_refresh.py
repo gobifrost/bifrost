@@ -321,7 +321,7 @@ async def test_mcp_service_refresh_uses_connection_bound_assertion_source(db_ses
     )
     db_session.add(server)
     await db_session.flush()
-    db_session.add(MCPConnection(
+    connection = MCPConnection(
         server_id=server.id,
         organization_id=org.id,
         client_id="connection-client",
@@ -329,10 +329,13 @@ async def test_mcp_service_refresh_uses_connection_bound_assertion_source(db_ses
         service_oauth_token_id=token.id,
         assertion_source_id="graph-source",
         assertion_resource_url="https://example.test/mcp",
-    ))
+    )
+    db_session.add(connection)
+    await db_session.flush()
+    token.mcp_workload_owner_id = connection.id
     await db_session.commit()
 
-    async def exchange(source_id, organization_id, kind, **settings):
+    async def exchange(db, source_id, organization_id, kind, **settings):
         assert (source_id, organization_id, kind) == ("graph-source", org.id, "mcp")
         assert settings["client_id"] == "connection-client"
         assert settings["scope"] == "https://graph.microsoft.com/.default"

@@ -128,7 +128,11 @@ def test_discovers_only_the_injected_aks_token_and_safe_hints(
     monkeypatch.setenv("AZURE_AUTHORITY_HOST", "https://login.microsoftonline.com/")
     rotated = tmp_path / "..projection"
     rotated.mkdir()
-    claims = {"iss": "https://issuer.example.test", "sub": "system:serviceaccount:bifrost:api"}
+    claims = {
+        "iss": "https://issuer.example.test",
+        "sub": "system:serviceaccount:bifrost:api",
+        "aud": ["api://bifrost", "api://token-exchange"],
+    }
     payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     token = f"header.{payload}.signature"
     (rotated / "token").write_text(token)
@@ -140,6 +144,7 @@ def test_discovers_only_the_injected_aks_token_and_safe_hints(
             file="azure-token", issuer=claims["iss"], subject=claims["sub"],
             client_id_hint=CLIENT_ID,
             token_endpoint_hint=f"https://login.microsoftonline.com/{ORG_ID}/oauth2/v2.0/token",
+            audience=claims["aud"],
         ),
     ]
     assert sources.is_mounted_assertion("other-token") is False

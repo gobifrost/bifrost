@@ -69,6 +69,7 @@ class MountedAssertion:
     subject: str | None
     client_id_hint: str | None = None
     token_endpoint_hint: str | None = None
+    audience: str | list[str] | None = None
 
 
 def discover_mounted_assertions() -> list[MountedAssertion]:
@@ -122,6 +123,7 @@ def _describe_mount(root: Path, file: str) -> MountedAssertion | None:
         subject=_display_claim(claims.get("sub")),
         client_id_hint=client_id,
         token_endpoint_hint=endpoint,
+        audience=_audience_claim(claims.get("aud")),
     )
 
 
@@ -155,6 +157,19 @@ def _mounted_claims(root: Path, file: str) -> dict[str, Any] | None:
 def _display_claim(value: object) -> str | None:
     if isinstance(value, str) and value.isprintable():
         return value[:512]
+    return None
+
+
+def _audience_claim(value: object) -> str | list[str] | None:
+    """Return only compact, printable audience hints from an unverified JWT."""
+    if isinstance(value, str):
+        return _display_claim(value)
+    if isinstance(value, list):
+        audiences = [
+            claim for item in value[:16]
+            if (claim := _display_claim(item)) is not None
+        ]
+        return audiences or None
     return None
 
 

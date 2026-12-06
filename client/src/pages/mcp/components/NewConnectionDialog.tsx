@@ -37,11 +37,19 @@ export function NewConnectionDialog({
 	open,
 	onOpenChange,
 	serverId,
+	serverUrl = "",
+	workloadIdentityIncompatibility = null,
+	workloadIdentityTokenEndpoint = null,
+	workloadIdentityScope = null,
 	isClientCredentials = false,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	serverId: string;
+	serverUrl?: string;
+	workloadIdentityIncompatibility?: string | null;
+	workloadIdentityTokenEndpoint?: string | null;
+	workloadIdentityScope?: string | null;
 	isClientCredentials?: boolean;
 }) {
 	const navigate = useNavigate();
@@ -61,6 +69,7 @@ export function NewConnectionDialog({
 		if (createError) errorRef.current?.focus();
 	}, [createError]);
 	const [orgId, setOrgId] = useState<string>("");
+	const [serverUrlOverride, setServerUrlOverride] = useState("");
 	const [clientId, setClientId] = useState("");
 	const [clientSecret, setClientSecret] = useState("");
 	const [clientAuthentication, setClientAuthentication] = useState<
@@ -92,6 +101,7 @@ export function NewConnectionDialog({
 			const body: components["schemas"]["MCPConnectionCreateRequest"] = {
 				server_id: serverId,
 				organization_id: orgId,
+				server_url_override: serverUrlOverride.trim() || null,
 				client_id: usingWorkloadJwt
 					? assertionSource!.client_id
 					: clientId,
@@ -195,7 +205,11 @@ export function NewConnectionDialog({
 								)}
 							<Select
 								value={orgId}
-								onValueChange={setOrgId}
+								onValueChange={(nextOrgId) => {
+									setOrgId(nextOrgId);
+									setAssertionSource(null);
+									setCreateError(null);
+								}}
 								disabled={orgLoading || orgError}
 							>
 								<SelectTrigger
@@ -216,6 +230,27 @@ export function NewConnectionDialog({
 									))}
 								</SelectContent>
 							</Select>
+						</div>
+
+						<div className="space-y-2">
+							<Label htmlFor="server_url_override">
+								Server URL override
+							</Label>
+							<Input
+								id="server_url_override"
+								value={serverUrlOverride}
+								onChange={(event) => {
+									setServerUrlOverride(event.target.value);
+									setAssertionSource(null);
+									setCreateError(null);
+								}}
+								placeholder={`Uses server template: ${serverUrl}`}
+								className="min-h-11 font-mono text-xs"
+							/>
+							<p className="text-xs text-muted-foreground">
+								Use this only when the organization connects to a different
+								vendor deployment.
+							</p>
 						</div>
 
 						{isClientCredentials ? (
@@ -256,6 +291,15 @@ export function NewConnectionDialog({
 							<AssertionSourceSelector
 								mcpServerId={serverId}
 								organizationId={orgId || null}
+								serverUrl={serverUrl}
+								serverUrlOverride={serverUrlOverride.trim() || null}
+								workloadIdentityIncompatibility={
+									workloadIdentityIncompatibility
+								}
+								workloadIdentityTokenEndpoint={
+									workloadIdentityTokenEndpoint
+								}
+								workloadIdentityScope={workloadIdentityScope}
 								value={assertionSource?.id ?? null}
 								onValueChange={setAssertionSource}
 								disabled={create.isPending}

@@ -2,6 +2,8 @@
 
 import asyncio
 import time
+from collections import defaultdict
+from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
@@ -16,6 +18,8 @@ from shared.oauth_assertion_sources import (
 )
 from src.models.contracts.oauth import OAuthAssertionSourcePublic
 from src.models.orm.config import SystemConfig
+from src.models.orm.external_mcp import MCPConnection, MCPServer
+from src.models.orm.oauth import OAuthProvider
 
 TargetKind = Literal["integration", "mcp"]
 
@@ -23,14 +27,82 @@ TargetKind = Literal["integration", "mcp"]
 IDENTITY_CATEGORY = "outbound_workload_identity"
 
 
-async def identity_rows(db: AsyncSession, source_id: str | None = None) -> list[SystemConfig]:
+@dataclass(frozen=True, slots=True)
+class IdentityDependent:
+    """A reference to a configured consumer of a workload identity."""
+
+    kind: TargetKind
+    id: UUID
+    name: str
+    organization_id: UUID | None
+    server_id: UUID | None = None
+
+
+async def identity_rows(
+    db: AsyncSession,
+    source_id: str | None = None,
+    *,
+    for_update: bool = False,
+) -> list[SystemConfig]:
     query = select(SystemConfig).where(
         SystemConfig.category == IDENTITY_CATEGORY,
         SystemConfig.organization_id.is_(None),
     )
     if source_id is not None:
         query = query.where(SystemConfig.key == source_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
     return list((await db.scalars(query.order_by(SystemConfig.key))).all())
+
+
+async def identity_dependents(
+    db: AsyncSession, source_ids: list[str],
+) -> dict[str, list[IdentityDependent]]:
+    """Resolve configured consumers without taking their locks.
+
+    Identity lifecycle operations lock the identity row first.  Binding routes
+    lock their consumer first and then opt into the same identity lock, so this
+    read deliberately never locks providers or MCP connections in reverse.
+    """
+    result: dict[str, list[IdentityDependent]] = defaultdict(list)
+    if not source_ids:
+        return result
+    provider_source_id = OAuthProvider.provider_metadata["assertion_source_id"].astext
+    providers = (await db.execute(
+        select(OAuthProvider).where(
+            OAuthProvider.integration_id.is_not(None),
+            provider_source_id.in_(source_ids),
+        )
+    )).scalars()
+    for provider in providers:
+        source_id = (provider.provider_metadata or {}).get("assertion_source_id")
+        if (
+            not isinstance(source_id, str)
+            or source_id not in source_ids
+            or provider.integration_id is None
+        ):
+            continue
+        result[source_id].append(IdentityDependent(
+            kind="integration",
+            id=provider.integration_id,
+            name=provider.display_name or provider.provider_name,
+            organization_id=provider.organization_id,
+        ))
+    connections = (await db.execute(
+        select(MCPConnection, MCPServer.id, MCPServer.name)
+        .join(MCPServer, MCPServer.id == MCPConnection.server_id)
+        .where(MCPConnection.assertion_source_id.in_(source_ids))
+    )).all()
+    for connection, server_id, server_name in connections:
+        if connection.assertion_source_id is not None:
+            result[connection.assertion_source_id].append(IdentityDependent(
+                kind="mcp",
+                id=connection.id,
+                name=server_name,
+                organization_id=connection.organization_id,
+                server_id=server_id,
+            ))
+    return result
 
 
 async def available_sources(
@@ -72,8 +144,9 @@ async def exchange_bound_source(
     token_endpoint: str | None = None,
     scope: str | None = None,
     resource_url: str | None = None,
+    lock_identity: bool = False,
 ):
-    rows = await identity_rows(db, source_id)
+    rows = await identity_rows(db, source_id, for_update=lock_identity)
     try:
         source = parse_assertion_source(rows[0].value_json) if rows else None
     except AssertionConfigurationError as exc:

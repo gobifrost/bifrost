@@ -4,9 +4,17 @@ import { GLOBAL_TARGET } from "@/lib/authorization";
 import { useAuthorization } from "@/services/authorization";
 
 export function WorkloadIdentitySettingsLink({
-	organizationId,
+	allowedUse,
+	tokenEndpoint,
+	scope,
 }: {
-	organizationId?: string | null;
+	allowedUse?: {
+		kind: "integration" | "mcp";
+		organizationId?: string | null;
+		resourceUrl?: string | null;
+	};
+	tokenEndpoint?: string | null;
+	scope?: string | null;
 }) {
 	const { canAt } = useAuthorization();
 	if (
@@ -16,7 +24,11 @@ export function WorkloadIdentitySettingsLink({
 		return null;
 
 	const params = new URLSearchParams({ add: "1" });
-	if (organizationId) params.set("organization", organizationId);
+	if (allowedUse?.kind) params.set("kind", allowedUse.kind);
+	if (allowedUse?.organizationId) params.set("organization", allowedUse.organizationId);
+	if (allowedUse?.resourceUrl) params.set("resourceUrl", allowedUse.resourceUrl);
+	if (tokenEndpoint) params.set("tokenEndpoint", tokenEndpoint);
+	if (scope !== undefined && scope !== null) params.set("scope", scope);
 	return (
 		<Button asChild variant="link" size="sm">
 			<a
