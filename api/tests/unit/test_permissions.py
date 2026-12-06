@@ -66,6 +66,7 @@ VOCABULARY = frozenset(
         "userlifecycle.read", "userlifecycle.readwrite",
         "users.impersonate", "users.read", "users.readwrite",
         "workflows.execute", "workflows.read", "workflows.readwrite",
+        "workloadidentities.read", "workloadidentities.readwrite",
     }
 )  # fmt: skip
 
@@ -215,6 +216,7 @@ def test_privileged_set_is_the_reviewed_list() -> None:
         "platform.read",
         "platform.readwrite",
         "repository.read",
+        "workloadidentities.readwrite",
         "repository.readwrite",
         "claims.readwrite",
         "filepolicies.readwrite",

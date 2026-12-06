@@ -68,7 +68,7 @@ class TestRefreshTokenClientCredentials:
 
         provider_id = uuid4()
 
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(provider_metadata={})
         mock_provider.id = provider_id
         mock_provider.provider_name = "Pax8"
         mock_provider.client_id = "pax8-client-id"
@@ -143,7 +143,7 @@ class TestRefreshTokenClientCredentials:
         mock_db = AsyncMock()
 
         provider_id = uuid4()
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(provider_metadata={})
         mock_provider.id = provider_id
         mock_provider.provider_name = "Pax8"
         mock_provider.client_id = "pax8-client-id"
@@ -157,7 +157,7 @@ class TestRefreshTokenClientCredentials:
         mock_provider.audience = None
 
         # Existing token
-        mock_existing_token = MagicMock()
+        mock_existing_token = MagicMock(mcp_workload_owner_id=None)
 
         provider_result = _make_result(mock_provider)
         token_result = _make_result(mock_existing_token)
@@ -214,7 +214,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_db = AsyncMock()
 
         provider_id = uuid4()
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(provider_metadata={})
         mock_provider.id = provider_id
         mock_provider.provider_name = "Microsoft"
         mock_provider.client_id = "ms-client-id"
@@ -228,7 +228,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.audience = None
 
         # Mock stored token with refresh_token
-        mock_stored_token = MagicMock()
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
         mock_stored_token.id = uuid4()
         mock_stored_token.encrypted_refresh_token = b"encrypted-refresh-token"
 
@@ -295,7 +295,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_user.is_external = False
         mock_db = AsyncMock()
 
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(provider_metadata={})
         mock_provider.id = uuid4()
         mock_provider.provider_name = "NinjaOne"
         mock_provider.client_id = "ninja-client-id"
@@ -312,7 +312,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.status_message = "Waiting for user to complete authorization"
         mock_provider.last_token_refresh = None
 
-        mock_stored_token = MagicMock()
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
         mock_stored_token.id = uuid4()
         mock_stored_token.encrypted_refresh_token = b"encrypted-refresh-token"
 
@@ -369,7 +369,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_user.is_external = False
         mock_db = AsyncMock()
 
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(provider_metadata={})
         mock_provider.id = uuid4()
         mock_provider.provider_name = "NoRefresh"
         mock_provider.client_id = "client-id"
@@ -383,7 +383,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.audience = None
 
         # Token with no refresh_token
-        mock_stored_token = MagicMock()
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
         mock_stored_token.encrypted_refresh_token = None
 
         provider_result = _make_result(mock_provider)
@@ -458,7 +458,7 @@ class TestRefreshTokenErrorHandling:
         mock_user.is_external = False
         mock_db = AsyncMock()
 
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(provider_metadata={})
         mock_provider.id = uuid4()
         mock_provider.provider_name = "Pax8"
         mock_provider.client_id = "pax8-client-id"
