@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
 	Select,
 	SelectContent,
@@ -87,7 +88,7 @@ function AddIdentityDialog({
 					file: selected.file,
 					client_id: effectiveClientId,
 					token_endpoint: effectiveTokenEndpoint,
-					scope,
+					scope: scope.trim().replace(/\s+/g, " "),
 					resource_url: kind === "mcp" ? resourceUrl : null,
 					allowed_targets: [
 						{
@@ -132,7 +133,10 @@ function AddIdentityDialog({
 							onValueChange={selectToken}
 							disabled={!candidates.length || create.isPending}
 						>
-							<SelectTrigger id="workload-token" className="w-full">
+							<SelectTrigger
+								id="workload-token"
+								className="w-full"
+							>
 								<SelectValue
 									placeholder={
 										discovered.isPending
@@ -203,32 +207,29 @@ function AddIdentityDialog({
 									}
 								/>
 							</div>
-							<div className="grid gap-4 sm:grid-cols-2">
-								<div className="space-y-2">
-									<Label htmlFor="workload-client">
-										Client ID
-									</Label>
-									<Input
-										id="workload-client"
-										required
-										value={effectiveClientId}
-										onChange={(event) =>
-											setClientId(event.target.value)
-										}
-									/>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="workload-scopes">
-										Scopes
-									</Label>
-									<Input
-										id="workload-scopes"
-										value={scope}
-										onChange={(event) =>
-											setScope(event.target.value)
-										}
-									/>
-								</div>
+							<div className="space-y-2">
+								<Label htmlFor="workload-client">
+									Client ID
+								</Label>
+								<Input
+									id="workload-client"
+									required
+									value={effectiveClientId}
+									onChange={(event) =>
+										setClientId(event.target.value)
+									}
+								/>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="workload-scopes">Scopes</Label>
+								<Textarea
+									id="workload-scopes"
+									rows={2}
+									value={scope}
+									onChange={(event) =>
+										setScope(event.target.value)
+									}
+								/>
 							</div>
 							<div className="space-y-2">
 								<Label htmlFor="workload-endpoint">
@@ -246,7 +247,7 @@ function AddIdentityDialog({
 							</div>
 							<div className="space-y-2">
 								<Label htmlFor="workload-connection-kind">
-									Eligible Connections
+									Connection Type
 								</Label>
 								<Select
 									value={kind}
@@ -254,7 +255,10 @@ function AddIdentityDialog({
 										value: "integration" | "mcp",
 									) => setKind(value)}
 								>
-									<SelectTrigger id="workload-connection-kind">
+									<SelectTrigger
+										id="workload-connection-kind"
+										aria-describedby="workload-connection-help"
+									>
 										<SelectValue />
 									</SelectTrigger>
 									<SelectContent>
@@ -266,6 +270,13 @@ function AddIdentityDialog({
 										</SelectItem>
 									</SelectContent>
 								</Select>
+								<p
+									id="workload-connection-help"
+									className="text-sm text-muted-foreground"
+								>
+									Choose one connection type for this
+									identity.
+								</p>
 							</div>
 							{kind === "mcp" && (
 								<>
@@ -365,6 +376,13 @@ export function WorkloadIdentities() {
 	const canManage = canAt("workloadidentities.readwrite", GLOBAL_TARGET);
 	const [params, setParams] = useSearchParams();
 	const identities = $api.useQuery("get", PATH, {}, { enabled: canManage });
+	const hasMcpIdentity =
+		identities.data?.some((identity) =>
+			identity.allowed_targets.some((target) => target.kind === "mcp"),
+		) ?? false;
+	const { data: organizations } = useOrganizations({
+		enabled: hasMcpIdentity,
+	});
 	const adding = params.get("add") === "1";
 
 	if (!canManage) {
@@ -410,8 +428,18 @@ export function WorkloadIdentities() {
 						{identities.data.map((identity) => (
 							<li key={identity.id} className="space-y-1 py-3">
 								<p className="font-medium">{identity.name}</p>
+								<p className="break-words text-sm text-muted-foreground">
+									{identity.allowed_targets
+										.map((target) =>
+											target.kind === "integration"
+												? "Global Integrations"
+												: `MCP · ${organizations?.find((org) => org.id === target.organization_id)?.name ?? target.organization_id}`,
+										)
+										.join(", ")}
+								</p>
 								<p className="break-all text-sm text-muted-foreground">
-									{identity.token_endpoint}
+									{identity.resource_url ??
+										identity.token_endpoint}
 								</p>
 							</li>
 						))}

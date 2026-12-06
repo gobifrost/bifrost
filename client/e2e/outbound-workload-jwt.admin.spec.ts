@@ -30,33 +30,122 @@ test("registers a mounted identity from the connection editor and verifies the c
 			.click();
 		const settings = await openedSettings;
 		try {
+			await settings.setViewportSize({ width: 1440, height: 1000 });
 			const addIdentity = settings.getByRole("dialog", {
 				name: "Add Workload Identity",
 			});
 			await expect(addIdentity.getByLabel("Mounted JWT")).toContainText(
 				"assertion.jwt",
 			);
-			const name = `Test Workload Identity ${Date.now()}`;
+			const name = "Reporting Integration";
 			await addIdentity.getByLabel("Name", { exact: true }).fill(name);
 			await addIdentity
 				.getByLabel("Client ID")
-				.fill("fixture-workload-client");
+				.fill("1063470b-76fb-4691-86e5-d6ad870c2c88");
 			await addIdentity
 				.getByLabel("Scopes")
-				.fill("reports.read reports.write");
+				.fill(
+					"https://reports.example.test/data.read https://reports.example.test/audit.read",
+				);
 			await addIdentity
 				.getByLabel("Token Endpoint")
 				.fill("https://fixture-oauth.example.test/oauth/token");
-			await testInfo.attach("Workload identity setup", {
-				body: await settings.screenshot(),
+			await testInfo.attach("Workload identity form", {
+				body: await addIdentity.screenshot({ animations: "disabled" }),
+				contentType: "image/png",
+			});
+			const formBox = await addIdentity.boundingBox();
+			await addIdentity.getByLabel("Connection Type").click();
+			const connectionTypes = settings.getByRole("listbox");
+			await expect(connectionTypes.getByRole("option")).toHaveCount(2);
+			const optionsBox = await connectionTypes.boundingBox();
+			expect(formBox).not.toBeNull();
+			expect(optionsBox).not.toBeNull();
+			if (formBox && optionsBox) {
+				const left = Math.floor(Math.min(formBox.x, optionsBox.x));
+				const top = Math.floor(Math.min(formBox.y, optionsBox.y));
+				await testInfo.attach("Connection type dropdown", {
+					body: await settings.screenshot({
+						animations: "disabled",
+						clip: {
+							x: left,
+							y: top,
+							width:
+								Math.ceil(
+									Math.max(
+										formBox.x + formBox.width,
+										optionsBox.x + optionsBox.width,
+									),
+								) - left,
+							height:
+								Math.ceil(
+									Math.max(
+										formBox.y + formBox.height,
+										optionsBox.y + optionsBox.height,
+									),
+								) - top,
+						},
+					}),
+					contentType: "image/png",
+				});
+			}
+			await connectionTypes
+				.getByRole("option", { name: "MCP for an Organization" })
+				.click();
+			await addIdentity.getByLabel("Organization").click();
+			await settings
+				.getByRole("option", { name: "Bifrost Dev Org" })
+				.click();
+			await addIdentity
+				.getByLabel("MCP Endpoint")
+				.fill("https://inventory.example.test/mcp");
+			await addIdentity
+				.getByLabel("Name", { exact: true })
+				.fill("Inventory MCP");
+			await testInfo.attach("MCP connection type", {
+				body: await addIdentity.screenshot({ animations: "disabled" }),
 				contentType: "image/png",
 			});
 			await addIdentity
 				.getByRole("button", { name: "Add Identity" })
 				.click();
 			await expect(
+				settings.getByText("Inventory MCP", { exact: true }),
+			).toBeVisible();
+			await expect(addIdentity).toBeHidden();
+
+			await settings
+				.getByRole("button", { name: "Add Identity" })
+				.click();
+			await addIdentity.getByLabel("Name", { exact: true }).fill(name);
+			await addIdentity
+				.getByLabel("Client ID")
+				.fill("fixture-workload-client");
+			await addIdentity
+				.getByLabel("Scopes")
+				.fill("reports.read\nreports.write");
+			await addIdentity
+				.getByLabel("Token Endpoint")
+				.fill("https://fixture-oauth.example.test/oauth/token");
+			await addIdentity
+				.getByRole("button", { name: "Add Identity" })
+				.click();
+			await expect(
 				settings.getByText(name, { exact: true }),
 			).toBeVisible();
+			await expect(
+				settings.getByText("MCP · Bifrost Dev Org", { exact: true }),
+			).toBeVisible();
+			await expect(
+				settings.getByText("Global Integrations", { exact: true }),
+			).toBeVisible();
+			const listCard = settings
+				.locator('[data-slot="card"]')
+				.filter({ hasText: name });
+			await testInfo.attach("Workload identities list", {
+				body: await listCard.screenshot({ animations: "disabled" }),
+				contentType: "image/png",
+			});
 			await settings.close();
 			await page.bringToFront();
 			await editor.getByLabel("Client Authentication").click();

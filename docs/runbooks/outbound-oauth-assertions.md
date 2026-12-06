@@ -8,9 +8,11 @@ Mount a rotating token read-only on the API containers. With a Kubernetes servic
 
 For a dedicated API-only directory, set `BIFROST_OAUTH_ASSERTION_DIRECTORY` to its absolute path. Bifrost discovers compact JWTs within that directory and shows their issuer and subject as setup hints. For AKS Workload Identity, Bifrost can discover the single file injected through `AZURE_FEDERATED_TOKEN_FILE` without a directory setting. The API uses the injected client, tenant, and authority values as hints when available. The identity provider verifies the JWT during the exchange.
 
+The Add Identity dialog calls `GET /api/admin/workload-identities/discover` when it opens. The API checks the caller's Global Workload Identities permission, then reads candidate files from its own filesystem. Discovery requires no Kubernetes API access. It returns relative filenames and unverified issuer and subject hints. The JWT itself stays on the API.
+
 ## Approve an identity
 
-Open **Settings → Security → Workload Identities** with **Read and Write Workload Identities** at Global. Choose **Add Identity**, pick the mounted JWT, confirm the client ID, token endpoint and scopes, and choose the eligible connections. Approval applies to Global integration connections or MCP connections in the selected organization for the exact configured MCP endpoint. Grant this permission to credential administrators who are trusted to approve where Bifrost sends a JWT.
+Open **Settings → Security → Workload Identities** with **Read and Write Workload Identities** at Global. Choose **Add Identity**, pick the mounted JWT, confirm the client ID, token endpoint and scopes, and choose one connection type. **Global Integrations** approves use by global integration connections. **MCP for an Organization** requires an organization and approves use at the exact MCP endpoint you enter. Grant this permission to credential administrators who are trusted to approve where Bifrost sends a JWT.
 
 The same actions are available through the CLI.
 
