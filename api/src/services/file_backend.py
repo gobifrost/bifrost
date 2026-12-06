@@ -57,7 +57,6 @@ class FileBackend(ABC):
     @abstractmethod
     async def stat(self, path: str, location: Location, scope: str | None = None) -> BackendFileStat:
         """Report metadata and the SHA-256 version of the file."""
-        ...
 
     @abstractmethod
     async def write(self, path: str, content: bytes, location: Location, updated_by: str = "system", scope: str | None = None) -> None:
