@@ -280,6 +280,11 @@ async def test_remote_launcher_replays_a_package_change_before_ready(async_sessi
                 return worker.package_generation
         return None
 
+    async def retired() -> bool | None:
+        async with async_session_factory() as db:
+            worker = await db.get(ExecutionWorker, identity.incarnation_id)
+            return True if worker is None or worker.state == "retired" else None
+
     try:
         await launcher.connect(before_inventory=record_after_requirements)
         # Read progress at the first ready observation. Merely advancing the
@@ -295,12 +300,6 @@ async def test_remote_launcher_replays_a_package_change_before_ready(async_sessi
         try:
             if launcher._socket is not None:
                 await launcher.request_drain()
-
-                async def retired() -> bool | None:
-                    async with async_session_factory() as db:
-                        worker = await db.get(ExecutionWorker, identity.incarnation_id)
-                        return True if worker is None or worker.state == "retired" else None
-
                 await _wait_for(retired, timeout=20, description="package test launcher retirement")
         finally:
             await launcher.stop()

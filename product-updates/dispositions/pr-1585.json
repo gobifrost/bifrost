@@ -1,0 +1,10 @@
+{
+  "key": "pr:1585",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine repair that preserves package updates during startup of static remote Normal workers.",
+  "review": {
+    "status": "draft",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1585"]
+  }
+}
