@@ -458,33 +458,27 @@ async def get_file_stat(
     mode: str,
 ) -> Any:
     """Load file metadata for conflict detection and stat output."""
+    from src.models import FileStatResponse
     from src.services.file_backend import get_backend
 
     try:
-        backend = get_backend(mode, db)
-        content = await backend.read(path, location, scope=scope)
+        stat = await get_backend(mode, db).stat(path, location, scope=scope)
     except FileNotFoundError:
-        from src.models import FileStatResponse
-
         return FileStatResponse(path=path, exists=False)
 
-    meta = None
+    updated_by = None
     if location == "workspace" and mode == "cloud":
         from src.models.orm.file_index import FileIndex
 
-        row = await db.execute(
-            select(FileIndex.updated_at, FileIndex.updated_by).where(
-                FileIndex.path == path
-            )
+        updated_by = await db.scalar(
+            select(FileIndex.updated_by).where(FileIndex.path == path)
         )
-        meta = row.first()
-    from src.models import FileStatResponse
 
     return FileStatResponse(
         path=path,
         exists=True,
-        version=content_version(content),
-        size=len(content),
-        last_modified=meta.updated_at.isoformat() if meta and meta.updated_at else None,
-        updated_by=meta.updated_by if meta else None,
+        version=stat.version,
+        size=stat.size,
+        last_modified=stat.modified_at.isoformat() if stat.modified_at else None,
+        updated_by=updated_by,
     )

@@ -55,7 +55,7 @@ from src.core.cache.keys import TTL_ACTIVE_EXECUTION, active_execution_key
 from src.core.redis_client import ActiveExecution
 from src.models.contracts.notifications import NotificationCategory, NotificationCreate, NotificationStatus
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
-from src.services.execution.memory_monitor import get_cgroup_memory
+from src.services.execution.memory_monitor import get_cgroup_memory, memory_stop_growth_bytes
 from src.services.memory_requests import DANGEROUS_MEMORY_RATIO, memory_ratio, under_pressure
 from src.services.execution.requirements_setup_result import RequirementsInstallResult
 from src.services.notification_service import get_notification_service
@@ -519,9 +519,8 @@ class ProcessPoolManager:
         self.registration_ttl_seconds = registration_ttl_seconds
         self.on_result = on_result
         self.on_service_result = on_service_result
-        # What a run the kernel killed for memory teaches its workflow: the
-        # executor's budget less the request margin, so its next run fits an
-        # executor alone. Set by the executor once it has measured its budget.
+        # Fallback for a kernel OOM when the victim was the only outstanding
+        # pool workload. The executor sets this to its budget less the margin.
         self.memory_kill_growth_bytes: int | None = None
 
         # Worker ID from HOSTNAME env var (Docker container name) or UUID
@@ -2034,11 +2033,14 @@ class ProcessPoolManager:
             "duration_ms": int(exec_info.elapsed_seconds * 1000),
         })
         self._attach_resource_peaks(handle, result)
-        if killed_for_memory and self.memory_kill_growth_bytes is not None:
-            metrics = result.setdefault("metrics", {})
-            metrics["peak_memory_growth_bytes"] = max(
-                metrics.get("peak_memory_growth_bytes") or 0, self.memory_kill_growth_bytes
+        if killed_for_memory:
+            growth = memory_stop_growth_bytes(
+                result.get("metrics", {}).get("peak_memory_growth_bytes"),
+                sole_workload=self.active_execution_count() == 1 and not self.service_processes,
+                budget_growth_bytes=self.memory_kill_growth_bytes,
             )
+            if growth is not None:
+                result.setdefault("metrics", {})["peak_memory_growth_bytes"] = growth
         try:
             await self.on_result(result)
         except Exception as e:

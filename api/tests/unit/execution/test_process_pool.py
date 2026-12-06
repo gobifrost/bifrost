@@ -12,6 +12,7 @@ import asyncio
 import json
 import signal
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from queue import Empty
 from unittest.mock import AsyncMock, MagicMock, call, patch
@@ -23,6 +24,7 @@ from src.services.execution.process_pool import (
     ProcessHandle,
     ProcessPoolManager,
     ProcessState,
+    ServiceInfo,
     _PidWrapper,
     _run_requirements_setup_subprocess,
 )
@@ -1679,10 +1681,20 @@ class TestCrashedProcessReport:
         assert handle.result_reported is True
 
     @pytest.mark.asyncio
-    async def test_a_child_the_kernel_killed_is_reported_as_out_of_memory(self):
-        """The pool marks a handle KILLED before every SIGKILL it sends, so an
-        unmarked SIGKILL is the kernel's OOM killer. The run teaches its
-        workflow the executor's budget, so its next run fits alone."""
+    @pytest.mark.parametrize(
+        ("peer_kind", "sampled_growth_mib", "learned_growth_mib"),
+        [
+            (None, None, 530),
+            ("workflow", 80, 80),
+            ("service", 80, 80),
+            ("workflow", None, None),
+        ],
+        ids=["exclusive", "shared-with-workflow", "shared-with-service", "shared-unsampled"],
+    )
+    async def test_a_child_the_kernel_killed_is_reported_as_out_of_memory(
+        self, peer_kind, sampled_growth_mib, learned_growth_mib
+    ):
+        """An OOM victim supplies the full budget only with exclusive pool ownership."""
         callback = AsyncMock()
         pool = ProcessPoolManager(on_result=callback)
         pool.memory_kill_growth_bytes = 530 * 2**20
@@ -1709,12 +1721,40 @@ class TestCrashedProcessReport:
         )
         handle.result_queue.get_nowait.side_effect = Empty
         pool.processes["process-oom"] = handle
+        if sampled_growth_mib is not None:
+            handle.cpu_sampler = MagicMock(
+                start_process_rss_bytes=20 * 2**20,
+                peak_process_rss_bytes=(20 + sampled_growth_mib) * 2**20,
+                peak_cpu_cores=None,
+            )
+        if peer_kind is not None:
+            peer = replace(handle, id="peer", pid=99997, process=MagicMock())
+            if peer_kind == "workflow":
+                peer.current_execution = ExecutionInfo(
+                    execution_id="exec-peer",
+                    started_at=handle.started_at,
+                    timeout_seconds=300,
+                    active_execution=_active_execution("exec-peer"),
+                )
+                pool.processes[peer.id] = peer
+            else:
+                peer.current_execution = None
+                peer.service = ServiceInfo("service-1", "attempt-1", "lease")
+                pool.service_processes[peer.id] = peer
 
         await pool._check_process_health()
 
+        callback.assert_awaited_once()
         result = callback.call_args[0][0]
+        assert result["success"] is False
         assert result["error_type"] == "MemoryLimitExceeded"
-        assert result["metrics"]["peak_memory_growth_bytes"] == 530 * 2**20
+        metrics = result.get("metrics", {})
+        if learned_growth_mib is None:
+            assert "peak_memory_growth_bytes" not in metrics
+        else:
+            assert metrics["peak_memory_growth_bytes"] == learned_growth_mib * 2**20
+        if sampled_growth_mib is not None:
+            assert metrics["peak_process_rss_bytes"] == (20 + sampled_growth_mib) * 2**20
 
     @pytest.mark.asyncio
     async def test_sigkilled_worker_already_reported_does_not_double_fire(self):

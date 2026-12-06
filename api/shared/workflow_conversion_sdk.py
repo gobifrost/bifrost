@@ -40,6 +40,15 @@ _CLIENT_TRANSPORT_METHODS = frozenset({
     *_CLIENT_METHOD_TRANSPORTS,
 })
 _CLIENT_LOCAL_HELPERS = frozenset({"get_client", "raise_for_status_with_detail"})
+# Conditional service guards that a named SDK call's own request body can never
+# select. The service still enforces them for other callers; this SDK
+# transport just cannot reach them. ``workflows.execute`` names a Workflow and
+# never sends inline ``code``, so the Execute Code branch of
+# ``POST /api/workflows/execute`` does not apply to it. Generic
+# ``bifrost.api`` calls can send ``code`` and keep both candidates.
+_SDK_UNREACHABLE_CONDITIONAL_GUARDS: dict[str, frozenset[str]] = {
+    "bifrost.workflows.execute": frozenset({"code.execute"}),
+}
 _PARAMETER = re.compile(r"\{[^}:]+(?::[^}]+)?\}")
 # The worker proxies these source-loader routes during imports. Their access-list
 # permission protects human diagnostics; execution children instead present the
@@ -1286,6 +1295,8 @@ def _sdk_bindings() -> tuple[dict[str, tuple[tuple[str, str], ...]], frozenset[s
         )
     _, service_permissions_fingerprint = _service_permission_routes()
     digest.update(service_permissions_fingerprint.encode())
+    for call, unreachable in sorted(_SDK_UNREACHABLE_CONDITIONAL_GUARDS.items()):
+        digest.update(f"unreachable:{call}:{sorted(unreachable)}".encode())
     digest.update(constructor_fingerprint.encode())
     return bindings, frozenset(unresolved_calls), digest.hexdigest()
 
@@ -1516,7 +1527,12 @@ def permissions_for_sdk_calls(
         for method, path in bound:
             metadata = route_metadata.get((method, path))
             if metadata is not None:
-                permissions.update(permission for permission, _ in metadata.candidates)
+                unreachable = _SDK_UNREACHABLE_CONDITIONAL_GUARDS.get(call, frozenset())
+                permissions.update(
+                    permission
+                    for permission, condition in metadata.candidates
+                    if not (condition == "conditional" and permission in unreachable)
+                )
                 if metadata.unresolved:
                     unknowns.add(f"No static named permission mapping for SDK call {call}")
             entry = routes.get((method, path))

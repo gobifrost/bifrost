@@ -26,6 +26,7 @@ from src.jobs.schedulers.platform_jobs import claim_platform_job, run_claimed_pl
 from src.models.orm.execution_workers import ExecutionWorker
 from src.services.execution.template_process import TEMPLATE_START_TIMEOUT_SECONDS
 from src.services.memory_requests import MemoryBudget
+from src.services.package_generation import current_package_generation
 from src.services.worker_pool.claims import (
     PoolClaim,
     admit_external_worker,
@@ -531,6 +532,7 @@ class ApiExecutor(PoolWorker):
         self._reconcile_lock = asyncio.Lock()
         self._reconciled_generation = 0
         self._admission_prepared = False
+        self._boot_packages_current = self.execution_lane != "normal"
 
     async def _initialize_runtime(self) -> bool:
         return await report_worker_handlers(
@@ -546,6 +548,19 @@ class ApiExecutor(PoolWorker):
         requirements = RequirementsInstallResult.from_json_dict(self.bridge.requirements)
         await _notify_requirements_failures(requirements)
         await super()._start_executor()
+
+    async def _boot_package_generation(self) -> int:
+        if self.execution_lane != "normal":
+            return await super()._boot_package_generation()
+        async with get_db_context() as db:
+            if not await fence_remote_owner(db):
+                raise ConnectionError("Remote API ownership was replaced before reading package progress")
+            generation = await db.scalar(
+                select(ExecutionWorker.package_generation).where(ExecutionWorker.id == self.incarnation_id)
+            )
+        # An older API may have omitted the checkpoint. Replay from the
+        # beginning rather than assuming the latest install already ran.
+        return generation if generation is not None else 0
 
     async def _close_runtime(self) -> None:
         # The app lifespan owns this API replica's database engine.
@@ -598,7 +613,7 @@ class ApiExecutor(PoolWorker):
         command, so work launched in between would be missing from it and
         reconciliation would fail its live child. Every claim (workflow and
         agent runs, services, platform jobs) passes ``Admission.claiming``."""
-        return self.bridge.reconciliation_ready.is_set()
+        return self._boot_packages_current and self.bridge.reconciliation_ready.is_set()
 
     async def _execute_platform_job(self, claim: Any) -> bool:
         return await run_claimed_platform_job(claim, backend=self.bridge)
@@ -617,6 +632,17 @@ class ApiExecutor(PoolWorker):
         await self._apply_reconciled_snapshot(snapshot)
         await self.bridge.reconciliation_complete()
         self._admission_prepared = True
+        if not self._boot_packages_current:
+            # The ordinary package consumer drains and recycles adopted workflows
+            # too. Keep new claims closed until startup catches up.
+            while not self._stop.is_set():
+                if not await self._apply_pending_package_changes():
+                    await self._wait_for_package_changes()
+                elif self.package_generation == await current_package_generation():
+                    break
+            if self._stop.is_set():
+                raise ConnectionError("Remote worker stopped during initial package replay")
+            self._boot_packages_current = True
 
     async def reconcile_transport_inventory(self, *, expected_generation: int | None = None) -> None:
         """Reconcile a same-owner reconnect before its terminal replay runs."""
@@ -1108,6 +1134,11 @@ class RemoteControlHost:
             nonce_digest=nonce_digest(hello.nonce),
             hello_sequence=hello.hello_sequence,
             credential_protocol=credential_protocol,
+            # Cold launchers send an empty requirements object before welcome.
+            # Reconnects include the requirements setup result.
+            before_package_setup=(
+                hello.execution_lane == "normal" and initial.get("requirements") == {}
+            ),
         )
         if lease is None:
             await socket.close(code=1008)

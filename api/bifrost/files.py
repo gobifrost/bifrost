@@ -150,7 +150,8 @@ class files:
     an engine child holds neither, and a local attempt never falls back to
     the network API after a failure.
 
-    All operations are performed via HTTP API endpoints.
+    All operations are performed via HTTP API endpoints. Buffered reads
+    accept files up to 32 MiB. Use a signed download URL for larger cloud files.
     """
 
     @staticmethod
@@ -508,6 +509,9 @@ class files:
     ) -> dict:
         """
         Fetch file metadata for conflict-safe workflows.
+
+        Computing the content version reads the file incrementally. Use
+        ``files.exists`` when only an existence check is needed.
 
         Returns:
             dict with keys: path, exists, version, size, last_modified, updated_by

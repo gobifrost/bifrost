@@ -1,0 +1,13 @@
+{
+  "key": "pr:1591",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational reliability fix that bounds memory use for file stat and returns a clear error for oversized buffered reads.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1591",
+      "Maintainer reviewed the Product Updates classification and opted to omit this bug fix."
+    ]
+  }
+}

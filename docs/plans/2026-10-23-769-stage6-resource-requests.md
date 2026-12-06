@@ -45,14 +45,14 @@ memory, is what limits workflows today.
    App) and resource locks.
 5. **Only dangerous memory stops work.** A run may grow past its request;
    at 95% of the container's real memory the run or service that grew most
-   is stopped. A run killed for memory (by that stop, by the kernel, or lost
-   with a Job worker Kubernetes reports OOMKilled) teaches its workflow the
-   executor's budget less the 16 MiB margin, so its next run fits an
-   executor alone. Any other loss (a crash, a forced stop, a lost node)
-   teaches nothing. The one case
-   nothing catches, a never-measured burst that allocates within its first
-   instant, costs at most one learning kill per new or changed workflow
-   (accepted by Jack, 2026-10-23).
+   is stopped. The local pool reports sampled growth for a proactive stop.
+   For a kernel OOM reported by the local pool or a memory-pressure stop
+   reported by the remote launcher, use the executor's budget less the 16 MiB
+   margin as an estimate only when the victim was the sole outstanding
+   workload. On a shared executor, use the victim's sampled growth when
+   available. A lost Job worker Kubernetes reports OOMKilled still uses the
+   budget estimate. A crash, a forced stop, or a lost node supplies no
+   budget estimate.
 6. **The controller launches for work nothing can fit.** On Kubernetes:
    standard Job workers for work a standard worker fits, and a Job sized to
    the request when it is larger, up to `pool_worker_max_memory_mib` (local

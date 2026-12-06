@@ -1,5 +1,5 @@
 """
-The container's memory, read from its cgroup (see src.services.memory_requests).
+Memory accounting for local and remote execution supervisors.
 """
 
 import logging
@@ -8,6 +8,18 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _warned_no_cgroup = False
+
+
+def memory_stop_growth_bytes(
+    sampled_growth_bytes: int | None,
+    *,
+    sole_workload: bool,
+    budget_growth_bytes: int | None,
+) -> int | None:
+    """Use the budget estimate only when the stopped workload owned it alone."""
+    if sole_workload and budget_growth_bytes is not None:
+        return max(sampled_growth_bytes or 0, budget_growth_bytes)
+    return sampled_growth_bytes
 
 
 def get_cgroup_memory() -> tuple[int, int]:

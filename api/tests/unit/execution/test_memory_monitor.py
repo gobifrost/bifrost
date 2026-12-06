@@ -10,8 +10,25 @@ from src.services.execution.memory_monitor import (
     effective_memory_sample,
     get_cgroup_memory,
     memory_pressure_ratio,
+    memory_stop_growth_bytes,
 )
 from src.services.memory_requests import measure_budget, under_pressure
+
+
+@pytest.mark.parametrize(
+    ("sampled_growth", "sole_workload", "budget_growth", "expected"),
+    [
+        (40, False, 3000, 40),
+        (None, False, 3000, None),
+        (None, True, 3000, 3000),
+        (4000, True, 3000, 4000),
+        (40, True, None, 40),
+    ],
+)
+def test_memory_stop_growth_bytes(sampled_growth, sole_workload, budget_growth, expected):
+    assert memory_stop_growth_bytes(
+        sampled_growth, sole_workload=sole_workload, budget_growth_bytes=budget_growth
+    ) == expected
 
 
 @pytest.fixture

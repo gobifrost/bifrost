@@ -1,0 +1,12 @@
+{
+  "key": "pr:1587",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores per-workflow memory learning after a shared worker OOM and clarifies the existing announcement policy for routine fixes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1587"
+    ]
+  }
+}
