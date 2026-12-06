@@ -8,6 +8,7 @@ as the original monolithic FileStorageService.
 import ast
 import logging
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import Settings, get_settings
 from src.core.log_safety import log_safe
 from src.core.storage import object_pages
-from src.core.storage.contracts import ContentProperties, SignedRequest, WriteOptions
+from src.core.storage.contracts import ContentProperties, ObjectRead, SignedRequest, WriteOptions
 from shared.file_paths import SCOPE_SKIP, scope_to_org_id
 from .models import (
     WriteResult,
@@ -332,6 +333,10 @@ class FileStorageService:
     async def read_uploaded_file(self, path: str) -> bytes:
         """Read a file from S3 (for uploaded files)."""
         return await self._object_storage.read_uploaded_file(path)
+
+    def open_raw_s3(self, path: str) -> AbstractAsyncContextManager[ObjectRead]:
+        """Open the object's metadata and body from the same storage response."""
+        return self._object_storage.open_file(path)
 
     def iter_raw_s3_chunks(
         self,
