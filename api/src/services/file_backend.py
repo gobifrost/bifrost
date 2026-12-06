@@ -9,9 +9,11 @@ S3 key resolution is delegated to `shared.file_paths.resolve_s3_key`.
 """
 
 import asyncio
+import hashlib
 import os
 from abc import ABC, abstractmethod
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +28,24 @@ from src.services.file_storage import FileStorageService
 Location = str
 
 
+MAX_BUFFERED_FILE_BYTES = 32 * 1024**2
+
+
+def _check_buffered_size(size: int) -> None:
+    if size > MAX_BUFFERED_FILE_BYTES:
+        raise FileServiceError(
+            413,
+            "File exceeds the 32 MiB buffered read limit. Use a signed download URL for large files.",
+        )
+
+
+@dataclass(frozen=True)
+class BackendFileStat:
+    size: int
+    version: str
+    modified_at: datetime | None
+
+
 class FileBackend(ABC):
     """Abstract backend for file operations."""
 
@@ -33,6 +53,10 @@ class FileBackend(ABC):
     async def read(self, path: str, location: Location, scope: str | None = None) -> bytes:
         """Read file content."""
         ...
+
+    @abstractmethod
+    async def stat(self, path: str, location: Location, scope: str | None = None) -> BackendFileStat:
+        """Report metadata and the SHA-256 version of the file."""
 
     @abstractmethod
     async def write(self, path: str, content: bytes, location: Location, updated_by: str = "system", scope: str | None = None) -> None:
@@ -106,9 +130,32 @@ class LocalBackend(FileBackend):
     async def read(self, path: str, location: Location, scope: str | None = None) -> bytes:
         """Read file from local filesystem. Scope is ignored in local mode."""
         resolved = self._resolve_path(path, location)
-        if not resolved.exists():
-            raise FileNotFoundError(f"File not found: {path}")
-        return await asyncio.to_thread(resolved.read_bytes)
+
+        def read_file() -> bytes:
+            with resolved.open("rb") as file:
+                _check_buffered_size(os.fstat(file.fileno()).st_size)
+                content = bytearray()
+                while chunk := file.read(1024**2):
+                    _check_buffered_size(len(content) + len(chunk))
+                    content.extend(chunk)
+                return bytes(content)
+
+        return await asyncio.to_thread(read_file)
+
+    async def stat(self, path: str, location: Location, scope: str | None = None) -> BackendFileStat:
+        resolved = self._resolve_path(path, location)
+
+        def stat_file() -> BackendFileStat:
+            with resolved.open("rb") as file:
+                metadata = os.fstat(file.fileno())
+                digest = hashlib.file_digest(file, "sha256")
+                return BackendFileStat(
+                    size=metadata.st_size,
+                    version=f"sha256:{digest.hexdigest()}",
+                    modified_at=datetime.fromtimestamp(metadata.st_mtime, tz=timezone.utc),
+                )
+
+        return await asyncio.to_thread(stat_file)
 
     async def write(self, path: str, content: bytes, location: Location, updated_by: str = "system", scope: str | None = None) -> None:
         """Write file to local filesystem. Scope is ignored in local mode."""
@@ -156,23 +203,29 @@ class S3Backend(FileBackend):
         self.storage = FileStorageService(db)
 
     async def read(self, path: str, location: Location, scope: str | None = None) -> bytes:
-        """Read file from S3."""
-        try:
-            if location == "workspace":
-                # Workspace goes through the indexed read path so file_index stays in sync.
-                content, _ = await self.storage.read_file(path)
-                return content
-            s3_path = resolve_s3_key(location, scope, path)
-            return await self.storage.read_uploaded_file(s3_path)
-        except (FileNotFoundError, ValueError):
-            raise
-        except Exception as e:
-            error_msg = str(e).lower()
-            if "not found" in error_msg or "nosuchkey" in error_msg:
-                raise FileNotFoundError(f"File not found: {path}")
-            if "bad components" in error_msg or "invalid" in error_msg:
-                raise ValueError(f"Invalid path: {path}")
-            raise
+        """Read the durable object with a limit on buffered bytes."""
+        key = resolve_s3_key(location, scope, path)
+        async with self.storage.open_raw_s3(key) as read:
+            _check_buffered_size(read.info.size)
+            content = bytearray()
+            async for chunk in read.body.iter_chunks():
+                _check_buffered_size(len(content) + len(chunk))
+                content.extend(chunk)
+            return bytes(content)
+
+    async def stat(self, path: str, location: Location, scope: str | None = None) -> BackendFileStat:
+        key = resolve_s3_key(location, scope, path)
+        async with self.storage.open_raw_s3(key) as read:
+            # The provider's version is opaque. Hash the same object
+            # response that supplied the size and modification time.
+            digest = hashlib.sha256()
+            async for chunk in read.body.iter_chunks():
+                digest.update(chunk)
+            return BackendFileStat(
+                size=read.info.size,
+                version=f"sha256:{digest.hexdigest()}",
+                modified_at=read.info.modified_at,
+            )
 
     async def write(self, path: str, content: bytes, location: Location, updated_by: str = "system", scope: str | None = None) -> None:
         """Write file to S3."""

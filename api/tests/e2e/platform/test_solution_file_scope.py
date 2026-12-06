@@ -131,6 +131,8 @@ async def test_solution_write_then_read_isolated(e2e_client, platform_admin, db_
         json={"location": "solutions", "path": test_path, "mode": "cloud"},
     )
     assert stat_a.status_code == 200, stat_a.text
+    assert stat_a.json()["version"] == read_a.json()["version"]
+    assert stat_a.json()["size"] == len(b"hello from A")
     replace_a = e2e_client.post(
         f"/api/files/write?solution={sid_a}", headers=headers,
         json={"location": "solutions", "path": test_path, "mode": "cloud",

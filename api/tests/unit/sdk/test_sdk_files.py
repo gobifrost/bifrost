@@ -111,6 +111,14 @@ def _backend(monkeypatch, *, files: dict[tuple[str, str | None], bytes]) -> Magi
             path for (path, tier_scope) in files if tier_scope == scope and path.startswith(prefix)
         )
 
+    async def _stat(path, location, scope=None):
+        from shared.file_access import content_version
+        from src.services.file_backend import BackendFileStat
+
+        content = await _read(path, location, scope)
+        return BackendFileStat(len(content), content_version(content), None)
+
+    backend.stat = AsyncMock(side_effect=_stat)
     backend.read = AsyncMock(side_effect=_read)
     backend.exists = AsyncMock(side_effect=_exists)
     backend.list = AsyncMock(side_effect=_list)
@@ -529,6 +537,14 @@ def _rw_backend(
     async def _exists(path, location, scope=None):
         return (path, scope) in store
 
+    async def _stat(path, location, scope=None):
+        from shared.file_access import content_version
+        from src.services.file_backend import BackendFileStat
+
+        content = await _read(path, location, scope)
+        return BackendFileStat(len(content), content_version(content), None)
+
+    backend.stat = AsyncMock(side_effect=_stat)
     backend.read = AsyncMock(side_effect=_read)
     backend.write = AsyncMock(side_effect=_write)
     backend.delete = AsyncMock(side_effect=_delete)

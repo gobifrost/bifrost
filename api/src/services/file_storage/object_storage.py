@@ -2,6 +2,7 @@
 import hashlib
 import mimetypes
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
@@ -9,7 +10,7 @@ import httpx
 from src.config import Settings
 from src.core.storage import object_pages, object_store, optional_read, storage_configured
 from src.core.storage.contracts import (
-    ContentProperties, CopyConditionFailed, CopyOptions, ObjectInfo, ObjectStore,
+    ContentProperties, CopyConditionFailed, CopyOptions, ObjectInfo, ObjectRead, ObjectStore,
     ObjectVersion, SignedRequest, StorageConfigurationError, StorageError, WriteOptions,
 )
 
@@ -75,20 +76,22 @@ class FileObjectStorage:
             raise StorageError("unsupported", provider_code="SignedRequestHeadersRequired")
         return request.url
 
-    async def read_uploaded_file(self, path: str) -> bytes:
+    @asynccontextmanager
+    async def open_file(self, path: str) -> AsyncIterator[ObjectRead]:
         async with self.get_store() as store:
             async with optional_read(store, path) as read:
                 if read is None:
                     raise FileNotFoundError(f"File not found: {path}")
-                return await read.body.read()
+                yield read
+
+    async def read_uploaded_file(self, path: str) -> bytes:
+        async with self.open_file(path) as read:
+            return await read.body.read()
 
     async def iter_object_chunks(self, path: str, *, chunk_size: int = 8 * 1024**2) -> AsyncIterator[bytes]:
-        async with self.get_store() as store:
-            async with optional_read(store, path) as read:
-                if read is None:
-                    raise FileNotFoundError(f"File not found: {path}")
-                async for chunk in read.body.iter_chunks(chunk_size):
-                    yield chunk
+        async with self.open_file(path) as read:
+            async for chunk in read.body.iter_chunks(chunk_size):
+                yield chunk
 
     async def put_object_from_chunks(
         self, path: str, chunks: AsyncIterator[bytes], *, content_type: str | None = None,

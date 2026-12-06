@@ -1,11 +1,14 @@
 """Unit tests for S3Backend path handling."""
 
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from shared.file_access import FileServiceError
+from shared.file_access import FileServiceError, content_version
 from src.services.file_storage.models import PendingDeactivationInfo, WriteResult
 from src.services.file_backend import LocalBackend, S3Backend
 
@@ -20,15 +23,55 @@ class TestS3BackendPathHandling:
             backend.storage = MockFSS.return_value
             return backend
 
+    def _object(self, backend, chunks, *, size, modified_at=None):
+        async def iter_chunks():
+            for chunk in chunks:
+                yield chunk
+
+        body = SimpleNamespace(iter_chunks=MagicMock(side_effect=iter_chunks))
+
+        @asynccontextmanager
+        async def open_object(_path):
+            yield SimpleNamespace(
+                info=SimpleNamespace(size=size, modified_at=modified_at),
+                body=body,
+            )
+
+        backend.storage.open_raw_s3 = MagicMock(side_effect=open_object)
+        return body
+
     @pytest.mark.asyncio
-    async def test_read_passes_workspace_relative_path(self):
-        """read() should pass workspace-relative path, not _repo/ prefixed."""
+    async def test_workspace_read_uses_durable_workspace_object(self):
         backend = self._make_backend()
-        backend.storage.read_file = AsyncMock(return_value=(b"content", None))
+        self._object(backend, (b"con", b"tent"), size=7)
 
-        await backend.read("workflows/test.py", "workspace")
+        assert await backend.read("workflows/test.py", "workspace") == b"content"
+        backend.storage.open_raw_s3.assert_called_once_with("_repo/workflows/test.py")
 
-        backend.storage.read_file.assert_called_once_with("workflows/test.py")
+    @pytest.mark.asyncio
+    async def test_stat_hashes_chunks_even_above_the_buffered_read_limit(self, monkeypatch):
+        monkeypatch.setattr("src.services.file_backend.MAX_BUFFERED_FILE_BYTES", 4)
+        backend = self._make_backend()
+        modified = datetime.now(timezone.utc)
+        self._object(backend, (b"con", b"tent"), size=7, modified_at=modified)
+
+        stat = await backend.stat("test.txt", "workspace")
+
+        assert stat.size == 7
+        assert stat.version == content_version(b"content")
+        assert stat.modified_at == modified
+
+    @pytest.mark.asyncio
+    async def test_large_read_is_rejected_before_consuming_the_body(self, monkeypatch):
+        monkeypatch.setattr("src.services.file_backend.MAX_BUFFERED_FILE_BYTES", 4)
+        backend = self._make_backend()
+        body = self._object(backend, (), size=5)
+
+        with pytest.raises(FileServiceError) as caught:
+            await backend.read("test.txt", "workspace")
+
+        assert caught.value.status_code == 413
+        body.iter_chunks.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_write_passes_workspace_relative_path(self):
@@ -137,3 +180,19 @@ class TestLocalBackendSandbox:
 
         with pytest.raises(ValueError, match="must be within temp"):
             backend._resolve_path(str(attack), "temp")
+
+
+    @pytest.mark.asyncio
+    async def test_local_stat_keeps_the_read_version_above_the_buffer_limit(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("src.services.file_backend.MAX_BUFFERED_FILE_BYTES", 4)
+        backend = self._make_backend(tmp_path)
+        path = backend.workspace_root / "test.txt"
+        path.write_bytes(b"content")
+
+        stat = await backend.stat("test.txt", "workspace")
+        assert stat.size == 7
+        assert stat.version == content_version(b"content")
+
+        with pytest.raises(FileServiceError) as caught:
+            await backend.read("test.txt", "workspace")
+        assert caught.value.status_code == 413
