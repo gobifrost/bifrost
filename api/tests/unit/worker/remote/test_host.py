@@ -339,7 +339,7 @@ async def test_a_worker_is_admitted_with_the_build_its_launcher_runs(reported, f
         patch("src.worker.remote.host.admit_external_worker", new_callable=AsyncMock) as external,
         patch("src.worker.remote.host.register_static_worker", new_callable=AsyncMock) as register,
         patch("src.worker.remote.host.get_liveness_db_context", new=database),
-        patch("src.worker.remote.host.acquire_remote_owner", new_callable=AsyncMock, return_value=LEASE),
+        patch("src.worker.remote.host.acquire_remote_owner", new_callable=AsyncMock, return_value=LEASE) as acquire,
         patch("src.worker.remote.host.ApiExecutor"),
         patch("src.worker.remote.host.RemoteSession", return_value=Mock(task=Mock())),
     ):
@@ -348,6 +348,7 @@ async def test_a_worker_is_admitted_with_the_build_its_launcher_runs(reported, f
     methods = {"job": admit, "static": register, "external": external}
     registered = methods[form]
     assert registered.await_args.kwargs["version"] == reported
+    assert acquire.await_args.kwargs["before_package_setup"] is True
     for other_form, method in methods.items():
         if other_form != form:
             method.assert_not_awaited()
@@ -858,6 +859,7 @@ async def test_each_lane_reconciles_inventory_before_opening_claims(lane) -> Non
     executor.execution_lane = lane
     executor.admission = object()
     executor._admission_prepared = False
+    executor._boot_packages_current = True
     executor.bridge = SimpleNamespace(admission=None, reconciliation_complete=AsyncMock())
     executor._reconcile_transport_inventory = AsyncMock(return_value={})
     executor._apply_reconciled_snapshot = AsyncMock()
@@ -873,6 +875,41 @@ async def test_each_lane_reconciles_inventory_before_opening_claims(lane) -> Non
     await executor.reconcile_transport_inventory()
     executor._reconcile_transport_inventory.assert_awaited_once_with(None)
     assert executor.bridge.reconciliation_complete.await_count == 2
+
+
+@pytest.mark.parametrize("remote_static", [False, True])
+async def test_normal_boot_replays_packages_before_opening_claims(remote_static: bool) -> None:
+    bridge = Bridge(Mock(), {"current": 1, "limit": 100, "hostname": "runner", "requirements": {}}, LEASE)
+    worker = ApiExecutor(bridge, LEASE.worker_id, remote_static=remote_static)
+    worker.admission = Mock()
+    snapshot = {"workflow_requests": {"owned-workflow": 20}}
+
+    async def mark_reconciled() -> None:
+        bridge.reconciliation_ready.set()
+        assert not worker._claims_open()
+
+    async def apply_packages() -> bool:
+        assert bridge.reconciliation_ready.is_set()
+        assert not worker._claims_open()
+        if apply.await_count == 3:
+            worker.package_generation = 1
+        return apply.await_count > 1
+
+    apply = AsyncMock(side_effect=apply_packages)
+    with (
+        patch("src.worker.remote.host.current_package_generation", new=AsyncMock(return_value=1)),
+        patch.object(worker, "_reconcile_transport_inventory", new=AsyncMock(return_value=snapshot)),
+        patch.object(worker, "_apply_reconciled_snapshot", new=AsyncMock()),
+        patch.object(worker, "_start_service_claim_loop", new=AsyncMock()),
+        patch.object(bridge, "reconciliation_complete", side_effect=mark_reconciled),
+        patch.object(worker, "_apply_pending_package_changes", new=apply),
+        patch.object(worker, "_wait_for_package_changes", new_callable=AsyncMock) as wait,
+    ):
+        await worker._prepare_admission()
+
+    assert worker._claims_open()
+    assert apply.await_count == 3
+    assert wait.await_count == 1
 
 
 @pytest.mark.asyncio

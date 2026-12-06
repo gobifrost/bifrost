@@ -541,6 +541,8 @@ async def test_a_reconnected_launcher_gets_no_work_until_its_inventory_is_reconc
     launcher = Launcher()
     bridge = _bridge()
     executor = ApiExecutor(bridge, LEASE.worker_id)
+    # This executor had already finished startup before the socket dropped.
+    executor._boot_packages_current = True
     executor.admission = Admission(
         budget_bytes=512 * MIB, under_pressure=executor._under_pressure,
         running_workflow_ids=set, workflow_growth=dict, claims_open=executor._claims_open,
@@ -562,6 +564,7 @@ async def test_a_reconnected_launcher_gets_no_work_until_its_inventory_is_reconc
     claim_next_mock = AsyncMock(side_effect=claim_next)
     monkeypatch.setattr("src.worker.pool_main.claim_next", claim_next_mock)
     await bridge.reconciliation_complete()
+    assert executor._claims_open()
 
     bridge.replace_socket(Mock(send_text=AsyncMock()), LEASE)
     assert await executor._claim_and_start() is None

@@ -342,7 +342,7 @@ async def heartbeat_worker(
     *,
     active_runs: int,
     runs_handled: int,
-    package_generation: int,
+    package_generation: int | None,
     memory_pressured: bool,
     memory_budget_bytes: int | None,
     memory_reserved_bytes: int,
@@ -370,7 +370,9 @@ async def heartbeat_worker(
                 active_runs=active_runs,
                 active_handler_counts=active_handler_counts,
                 runs_handled=runs_handled,
-                package_generation=package_generation,
+                # A replacement owner can renew liveness before it has read
+                # the physical worker's package checkpoint.
+                package_generation=func.coalesce(package_generation, ExecutionWorker.package_generation),
                 memory_pressured=memory_pressured,
                 memory_budget_bytes=memory_budget_bytes,
                 memory_reserved_bytes=memory_reserved_bytes,

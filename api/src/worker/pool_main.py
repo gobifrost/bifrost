@@ -168,6 +168,7 @@ class PoolWorker:
         self._agent_consumer: AgentConsumer | None = None
         self._package_consumer = None
         self.package_generation = 0
+        self._package_checkpoint_loaded = not hosts_remote_work
         self._service_claim_loop = None
         # Measured during executor startup (src.services.memory_requests).
         self.budget: MemoryBudget | None = None
@@ -407,13 +408,15 @@ class PoolWorker:
         """
         await retire_worker(self.incarnation_id, runs_handled=self.runs_handled)
 
+    async def _boot_package_generation(self) -> int:
+        """Sample before a local workflow pool installs its requirements."""
+        return await current_package_generation()
+
     async def _start_executor(self) -> None:
         """Start the pool, consumers, memory gate and service supervision."""
         if self.hosts_remote_work:
-            # Read the package generation before the pool installs requirements:
-            # a change committed in between is then applied again (installs are
-            # idempotent) instead of being missed.
-            self.package_generation = await current_package_generation()
+            self.package_generation = await self._boot_package_generation()
+            self._package_checkpoint_loaded = True
             self._workflow_consumer = self._make_workflow_consumer()
             self._workflow_consumer.owner_worker_id = self.incarnation_id
             await self._workflow_consumer.start_pool()
@@ -790,22 +793,27 @@ class PoolWorker:
         change wakes the pool, and sweeps every SWEEP_SECONDS in case a
         wake-up was lost.
         """
-        assert self.hosts_remote_work and self._package_consumer is not None
         while True:
-            try:
-                for change in await package_changes_after(self.package_generation):
-                    await self._package_consumer.process_message(change_message(change))
-                    self.package_generation = change.id
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Pool worker package reconcile failed")
-            # Timing out is the sweep; a wake-up ends the wait early.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._package_wake.wait(), SWEEP_SECONDS)
-            # Cleared before the next read, so a change committed after this
-            # point wakes another pass instead of being missed.
-            self._package_wake.clear()
+            await self._apply_pending_package_changes()
+            await self._wait_for_package_changes()
+
+    async def _apply_pending_package_changes(self) -> bool:
+        assert self.hosts_remote_work and self._package_consumer is not None
+        try:
+            for change in await package_changes_after(self.package_generation):
+                await self._package_consumer.process_message(change_message(change))
+                self.package_generation = change.id
+        except Exception:
+            logger.exception("Pool worker package reconcile failed")
+            return False
+        return True
+
+    async def _wait_for_package_changes(self) -> None:
+        # Timing out is the sweep; a wake-up ends the wait early. Clear the
+        # event before reading again so a later commit wakes another pass.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._package_wake.wait(), SWEEP_SECONDS)
+        self._package_wake.clear()
 
     async def _heartbeat_loop(self) -> None:
         while True:
@@ -817,7 +825,7 @@ class PoolWorker:
                     active_runs=self.active_runs(),
                     active_handler_counts=self.active_handler_counts(),
                     runs_handled=self.runs_handled,
-                    package_generation=self.package_generation,
+                    package_generation=self.package_generation if self._package_checkpoint_loaded else None,
                     memory_pressured=(
                         self.admission is not None and self.admission.pressured()
                     ),
