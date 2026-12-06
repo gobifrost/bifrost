@@ -18,7 +18,7 @@
 [project]
 name = "bifrost-api"
 version = "0.1.0"
-description = "Bifrost - Open-source automation platform for Integration Services"
+description = "Bifrost - Open-source automation platform for Innovation Services"
 requires-python = ">=3.11"
 readme = "README.md"
 license = { text = "AGPL-3.0" }
