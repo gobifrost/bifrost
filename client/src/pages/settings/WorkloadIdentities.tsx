@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Building2, Globe, KeyRound, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,11 +33,14 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { notifyWorkloadIdentitiesChanged } from "@/hooks/useWorkloadIdentityChanges";
+import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { $api } from "@/lib/api-client";
 import { getErrorMessage } from "@/lib/api-error";
 import { GLOBAL_TARGET } from "@/lib/authorization";
 import { useAuthorization } from "@/services/authorization";
+
+import { SettingsReadError } from "./SettingsReadError";
 
 const PATH = "/api/admin/workload-identities";
 
@@ -50,7 +56,6 @@ function AddIdentityDialog({
 		"get",
 		"/api/admin/workload-identities/discover",
 	);
-	const organizations = useOrganizations();
 	const create = $api.useMutation("post", PATH);
 	const [file, setFile] = useState("");
 	const [name, setName] = useState("");
@@ -284,34 +289,16 @@ function AddIdentityDialog({
 										<Label htmlFor="workload-organization">
 											Organization
 										</Label>
-										<Select
+										<OrganizationSelect
+											id="workload-organization"
+											label="Organization"
 											value={organization || undefined}
-											onValueChange={setOrganization}
-										>
-											<SelectTrigger id="workload-organization">
-												<SelectValue placeholder="Select an organization" />
-											</SelectTrigger>
-											<SelectContent>
-												{organizations.data?.map(
-													(org) => (
-														<SelectItem
-															key={org.id}
-															value={org.id}
-														>
-															{org.name}
-														</SelectItem>
-													),
-												)}
-											</SelectContent>
-										</Select>
-										{organizations.isError && (
-											<p
-												role="alert"
-												className="text-sm text-destructive"
-											>
-												Could not load organizations.
-											</p>
-										)}
+											onChange={(value) =>
+												setOrganization(value ?? "")
+											}
+											showGlobal={false}
+											disabled={create.isPending}
+										/>
 									</div>
 									<div className="space-y-2">
 										<Label htmlFor="workload-resource">
@@ -383,6 +370,7 @@ export function WorkloadIdentities() {
 	const { data: organizations } = useOrganizations({
 		enabled: hasMcpIdentity,
 	});
+	const getOrganizationName = useOrganizationName(organizations);
 	const adding = params.get("add") === "1";
 
 	if (!canManage) {
@@ -395,7 +383,7 @@ export function WorkloadIdentities() {
 	}
 
 	return (
-		<Card>
+		<Card role="region" aria-label="Workload Identities">
 			<CardHeader className="flex flex-wrap items-start justify-between gap-3">
 				<div className="space-y-1">
 					<CardTitle>Workload Identities</CardTitle>
@@ -407,40 +395,85 @@ export function WorkloadIdentities() {
 					<Plus /> Add Identity
 				</Button>
 			</CardHeader>
-			<CardContent>
+			<CardContent className="space-y-4">
 				{identities.isPending && (
 					<p role="status">Loading workload identities…</p>
 				)}
 				{identities.isError && (
-					<Alert variant="destructive">
-						<AlertDescription>
-							Could not load workload identities.
-						</AlertDescription>
-					</Alert>
+					<SettingsReadError
+						resource="workload identities"
+						cached={Boolean(identities.data)}
+						pending={identities.isFetching}
+						onRetry={() => void identities.refetch()}
+					/>
 				)}
 				{identities.data?.length === 0 && (
-					<p className="text-sm text-muted-foreground">
-						No workload identities have been added.
-					</p>
+					<EmptyState
+						icon={KeyRound}
+						title="No Workload Identities"
+					/>
 				)}
 				{identities.data && identities.data.length > 0 && (
-					<ul className="divide-y">
+					<ul className="space-y-3">
 						{identities.data.map((identity) => (
-							<li key={identity.id} className="space-y-1 py-3">
-								<p className="font-medium">{identity.name}</p>
-								<p className="break-words text-sm text-muted-foreground">
-									{identity.allowed_targets
-										.map((target) =>
-											target.kind === "integration"
-												? "Global Integrations"
-												: `MCP · ${organizations?.find((org) => org.id === target.organization_id)?.name ?? target.organization_id}`,
-										)
-										.join(", ")}
-								</p>
-								<p className="break-all text-sm text-muted-foreground">
-									{identity.resource_url ??
-										identity.token_endpoint}
-								</p>
+							<li key={identity.id}>
+								<Card size="sm">
+									<CardHeader className="gap-2">
+										<CardTitle className="[overflow-wrap:anywhere]">
+											{identity.name}
+										</CardTitle>
+										<div className="flex flex-wrap gap-2">
+											{identity.allowed_targets.map(
+												(target) => (
+													<Badge
+														key={`${target.kind}:${target.organization_id}`}
+														variant="outline"
+														className="h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]"
+													>
+														{target.kind ===
+														"integration" ? (
+															<>
+																<Globe aria-hidden="true" />
+																Global
+																Integrations
+															</>
+														) : (
+															<>
+																<Building2 aria-hidden="true" />
+																MCP ·{" "}
+																{getOrganizationName(
+																	target.organization_id,
+																)}
+															</>
+														)}
+													</Badge>
+												),
+											)}
+										</div>
+									</CardHeader>
+									<CardContent>
+										<dl className="space-y-2 border-t pt-3 text-sm">
+											<div>
+												<dt className="text-muted-foreground">
+													Token Endpoint
+												</dt>
+												<dd className="[overflow-wrap:anywhere]">
+													{identity.token_endpoint}
+												</dd>
+											</div>
+											{identity.resource_url && (
+												<div>
+													<dt className="text-muted-foreground">
+														MCP Endpoint
+													</dt>
+													<dd className="[overflow-wrap:anywhere]">
+														{identity.resource_url}
+													</dd>
+												</div>
+											)}
+										</dl>
+									</CardContent>
+								</Card>
 							</li>
 						))}
 					</ul>

@@ -92,10 +92,30 @@ test("registers a mounted identity from the connection editor and verifies the c
 			await connectionTypes
 				.getByRole("option", { name: "MCP for an Organization" })
 				.click();
-			await addIdentity.getByLabel("Organization").click();
-			await settings
-				.getByRole("option", { name: "Bifrost Dev Org" })
+			await addIdentity
+				.getByRole("combobox", { name: "Organization", exact: true })
 				.click();
+			const organizationSearch = settings.getByRole("combobox", {
+				name: "Search organizations",
+			});
+			await organizationSearch.fill("Bifrost Dev");
+			const organizationOption = settings.getByRole("option", {
+				name: "Bifrost Dev Org",
+			});
+			await expect(organizationOption).toBeVisible();
+			await expect(
+				settings.getByRole("option", { name: "Second Test Org" }),
+			).toHaveCount(0);
+			const organizationPicker = settings
+				.locator('[data-slot="popover-content"]')
+				.filter({ has: organizationSearch });
+			await testInfo.attach("Searchable organization picker", {
+				body: await organizationPicker.screenshot({
+					animations: "disabled",
+				}),
+				contentType: "image/png",
+			});
+			await organizationOption.click();
 			await addIdentity
 				.getByLabel("MCP Endpoint")
 				.fill("https://inventory.example.test/mcp");
@@ -139,9 +159,9 @@ test("registers a mounted identity from the connection editor and verifies the c
 			await expect(
 				settings.getByText("Global Integrations", { exact: true }),
 			).toBeVisible();
-			const listCard = settings
-				.locator('[data-slot="card"]')
-				.filter({ hasText: name });
+			const listCard = settings.getByRole("region", {
+				name: "Workload Identities",
+			});
 			await testInfo.attach("Workload identities list", {
 				body: await listCard.screenshot({ animations: "disabled" }),
 				contentType: "image/png",
