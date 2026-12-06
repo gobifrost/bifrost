@@ -32,14 +32,14 @@ because each installation has its own URL; it never invents a deployment URL.
 
 ## Customer-Facing Selection
 
-Product Updates announce new user-facing features or breaking changes. Select
-`omit` with a concrete reason for routine bug fixes, hardening, dependencies,
-catalog changes, containers, CI, and other maintenance, even when a repair
-changes behavior users can observe. These dispositions need no announcement
-prose or exact-text approval request. For example, repairing numeric table
-filters restores expected behavior. Moving Solution decorator validation into
-its existing deploy job is also a repair, even though the job now reports the
-error. Classify the change before drafting or asking for prose approval.
+Classify the PR from the current worktree before drafting copy or asking for
+approval. Product Updates announce meaningful new user-facing features and
+breaking changes. When a PR restores expected behavior, fixes an operational
+defect, or handles routine hardening or maintenance, record `omit` with a
+concrete reason and continue delivery without an approval prompt. For example,
+repairing numeric table filters or correcting the memory request learned after
+a shared worker runs out of memory both use `omit`. Customer visibility or a
+production incident alone does not make a repair eligible.
 
 Use `highlight` or `other` only for an eligible feature or breaking change.
 Existing Fixed/Security categories remain supported for historical content;

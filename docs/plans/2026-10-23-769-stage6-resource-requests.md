@@ -53,6 +53,10 @@ memory, is what limits workflows today.
    nothing catches, a never-measured burst that allocates within its first
    instant, costs at most one learning kill per new or changed workflow
    (accepted by Jack, 2026-10-23).
+   For a kernel OOM reported by the local pool, use that full-budget estimate
+   only when the victim is the sole outstanding workload. With another workflow
+   or supervised service outstanding, learn from the victim's sampled growth
+   when available.
 6. **The controller launches for work nothing can fit.** On Kubernetes:
    standard Job workers for work a standard worker fits, and a Job sized to
    the request when it is larger, up to `pool_worker_max_memory_mib` (local
