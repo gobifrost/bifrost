@@ -46,7 +46,7 @@ This representative container fixture uses a synthetic credential and a loopback
 
 ## Live Entra qualification
 
-A temporary OIDC issuer published discovery metadata and a synthetic RSA public key. It held the private signing key in memory. The connected Entra account could read the directory but could not create an app registration. The successful run used a disposable Azure user-assigned managed identity with a federated identity credential and zero Azure role assignments.
+A temporary OIDC issuer published discovery metadata and a synthetic RSA public key. It held the private signing key in memory. The qualification used a disposable Azure user-assigned managed identity with a federated identity credential and zero Azure role assignments.
 
 - The first client-credentials exchange against Entra returned HTTP 200 with an access token for the Azure Resource Manager audience.
 - The exchange after atomic replacement of the JWT file returned HTTP 200 with an access token.
