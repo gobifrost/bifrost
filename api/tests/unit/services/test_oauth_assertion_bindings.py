@@ -11,8 +11,9 @@ from src.services import oauth_assertion_bindings as bindings
 @pytest.mark.asyncio
 async def test_identity_rows_refreshes_and_locks_the_selected_identity():
     db = Mock()
-    db.scalars = AsyncMock()
-    db.scalars.return_value.all.return_value = []
+    result = Mock()
+    result.all.return_value = []
+    db.scalars = AsyncMock(return_value=result)
 
     await bindings.identity_rows(db, "source-1", for_update=True)
 

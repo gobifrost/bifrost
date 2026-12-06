@@ -135,7 +135,7 @@ class TestOAuthConnectionCRUD:
             assert refreshed.status_code == 200, refreshed.text
             assert refreshed.json()["success"] is True
             stale_callback = e2e_client.post(
-                f"{connection_url}/callback",
+                f"/api/oauth/callback/{test_integration['id']}",
                 headers=headers,
                 json={"code": "unused-test-code", "redirect_uri": "https://fixture-oauth.example.test/callback"},
             )

@@ -20,7 +20,7 @@ async function openQuickAdd(page: Page, editor: Locator) {
 	const popup = page.waitForEvent("popup");
 	await editor.getByRole("link", { name: /Add Workload Identity/ }).click();
 	const settings = await popup;
-	await settings.setViewportSize({ width: 1440, height: 1000 });
+	await settings.setViewportSize({ width: 1440, height: 1200 });
 	const form = settings.getByRole("dialog", {
 		name: "Add Workload Identity",
 	});
@@ -50,7 +50,11 @@ test("registers a workload JWT from the integration editor and verifies the conn
 		await expect(
 			page.getByRole("option", { name: "SDK-Managed Workload Identity" }),
 		).toBeVisible();
-		await capture(testInfo, "Integration OAuth flow choices", page);
+		await capture(
+			testInfo,
+			"Integration OAuth flow choices",
+			page.getByRole("listbox"),
+		);
 		await page
 			.getByRole("option", {
 				name: "Client Credentials (Service-to-Service)",
@@ -58,6 +62,9 @@ test("registers a workload JWT from the integration editor and verifies the conn
 			.click();
 		await editor.getByLabel("Token URL").fill(tokenEndpoint);
 		await editor.getByLabel(/Scopes/).fill("reports.read, reports.write");
+		await editor
+			.getByRole("link", { name: /Add Workload Identity/ })
+			.scrollIntoViewIfNeeded();
 		await capture(testInfo, "Integration Quick Add entry", editor);
 		const { settings, form } = await openQuickAdd(page, editor);
 		try {
@@ -241,7 +248,11 @@ test("registers an identity for an MCP URL override and retires it after disconn
 			name: "Add Workload Identity",
 		});
 		await standalone.getByLabel("Allowed Use").click();
-		await capture(testInfo, "Standalone allowed use choices", page);
+		await capture(
+			testInfo,
+			"Standalone allowed use choices",
+			page.getByRole("listbox"),
+		);
 		await page
 			.getByRole("option", { name: "MCP for an Organization" })
 			.click();
@@ -257,8 +268,15 @@ test("registers an identity for an MCP URL override and retires it after disconn
 		await expect(
 			page.getByRole("option", { name: "Second Test Org" }),
 		).toHaveCount(0);
-		await capture(testInfo, "Standalone organization search", page);
+		await capture(
+			testInfo,
+			"Standalone organization search",
+			page
+				.locator('[data-slot="popover-content"]')
+				.filter({ has: search }),
+		);
 		await option.click();
+		await standalone.getByLabel("MCP Endpoint").scrollIntoViewIfNeeded();
 		await capture(testInfo, "Standalone registration", standalone);
 		await standalone.getByRole("button", { name: "Cancel" }).click();
 	} finally {

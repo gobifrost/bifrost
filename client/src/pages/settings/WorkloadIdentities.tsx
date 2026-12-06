@@ -79,13 +79,15 @@ type QuickAdd = {
 	scope?: string;
 };
 
-type MountedIdentityCandidate = components["schemas"]["MountedWorkloadIdentity"];
+type MountedIdentityCandidate =
+	components["schemas"]["MountedWorkloadIdentity"];
 type WorkloadIdentity = components["schemas"]["WorkloadIdentityPublic"];
 
 function dependencyCount(identity: WorkloadIdentity) {
 	return (
-		identity.dependencies?.integration_connections ?? 0
-	) + (identity.dependencies?.mcp_connections ?? 0);
+		(identity.dependencies?.integration_connections ?? 0) +
+		(identity.dependencies?.mcp_connections ?? 0)
+	);
 }
 
 function AllowedUseFields({
@@ -118,36 +120,58 @@ function AllowedUseFields({
 					<Input
 						id={kindId}
 						readOnly
-						value={kind === "integration" ? "Global Integrations" : "MCP for an Organization"}
+						value={
+							kind === "integration"
+								? "Global Integrations"
+								: "MCP for an Organization"
+						}
 					/>
 				) : (
-					<Select value={kind} disabled={disabled} onValueChange={onKindChange}>
-						<SelectTrigger id={kindId}><SelectValue /></SelectTrigger>
+					<Select
+						value={kind}
+						disabled={disabled}
+						onValueChange={onKindChange}
+					>
+						<SelectTrigger id={kindId}>
+							<SelectValue />
+						</SelectTrigger>
 						<SelectContent>
-							<SelectItem value="integration">Global Integrations</SelectItem>
-							<SelectItem value="mcp">MCP for an Organization</SelectItem>
+							<SelectItem value="integration">
+								Global Integrations
+							</SelectItem>
+							<SelectItem value="mcp">
+								MCP for an Organization
+							</SelectItem>
 						</SelectContent>
 					</Select>
 				)}
 				<p className="text-sm text-muted-foreground">
-					{locked ? "Set by the connection that opened this form." : "Choose one connection type for this identity."}
+					{locked
+						? "Set by the connection that opened this form."
+						: "Choose one connection type for this identity."}
 				</p>
 			</div>
 			{kind === "mcp" && (
 				<>
 					<div className="space-y-2">
-						<Label htmlFor={`${idPrefix}-organization`}>Organization</Label>
+						<Label htmlFor={`${idPrefix}-organization`}>
+							Organization
+						</Label>
 						<OrganizationSelect
 							id={`${idPrefix}-organization`}
 							label="Organization"
 							value={organization || undefined}
-							onChange={(value) => onOrganizationChange(value ?? "")}
+							onChange={(value) =>
+								onOrganizationChange(value ?? "")
+							}
 							showGlobal={false}
 							disabled={disabled || locked}
 						/>
 					</div>
 					<div className="space-y-2">
-						<Label htmlFor={`${idPrefix}-resource`}>MCP Endpoint</Label>
+						<Label htmlFor={`${idPrefix}-resource`}>
+							MCP Endpoint
+						</Label>
 						<Input
 							id={`${idPrefix}-resource`}
 							type="url"
@@ -155,7 +179,9 @@ function AllowedUseFields({
 							value={resourceUrl}
 							readOnly={locked}
 							disabled={disabled}
-							onChange={(event) => onResourceUrlChange(event.target.value)}
+							onChange={(event) =>
+								onResourceUrlChange(event.target.value)
+							}
 						/>
 					</div>
 				</>
@@ -164,13 +190,10 @@ function AllowedUseFields({
 	);
 }
 
-
 function AddIdentityDialog({
-	organizationHint,
 	quickAdd,
 	onClose,
 }: {
-	organizationHint: string;
 	quickAdd?: QuickAdd;
 	onClose: () => void;
 }) {
@@ -188,14 +211,12 @@ function AddIdentityDialog({
 	);
 	const [scope, setScope] = useState(quickAdd?.scope ?? "");
 	const [kind, setKind] = useState<IdentityKind>(
-		quickAdd?.kind ?? (organizationHint ? "mcp" : "integration"),
+		quickAdd?.kind ?? "integration",
 	);
 	const [organization, setOrganization] = useState(
-		quickAdd?.organizationId ?? organizationHint,
+		quickAdd?.organizationId ?? "",
 	);
-	const [resourceUrl, setResourceUrl] = useState(
-		quickAdd?.resourceUrl ?? "",
-	);
+	const [resourceUrl, setResourceUrl] = useState(quickAdd?.resourceUrl ?? "");
 	const candidates = (discovered.data ?? []) as MountedIdentityCandidate[];
 	const allowedUseLocked = quickAdd?.kind !== undefined;
 	const providerValuesLocked = allowedUseLocked && kind === "mcp";
@@ -211,7 +232,7 @@ function AddIdentityDialog({
 	function selectToken(path: string) {
 		setFile(path);
 		setClientId(undefined);
-		setTokenEndpoint(undefined);
+		setTokenEndpoint(quickAdd?.tokenEndpoint);
 	}
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
@@ -237,7 +258,6 @@ function AddIdentityDialog({
 			});
 			notifyWorkloadIdentitiesChanged();
 			await queryClient.invalidateQueries({ queryKey: ["get", PATH] });
-			await discovered.refetch();
 			onClose();
 		} catch {
 			// The mutation retains the error and all form inputs for retry.
@@ -259,162 +279,168 @@ function AddIdentityDialog({
 						the token endpoint you approve.
 					</DialogDescription>
 				</DialogHeader>
-				<form
-					onSubmit={submit}
-					className="min-h-0 space-y-4 overflow-y-auto"
-				>
-					<div className="space-y-2">
-						<Label htmlFor="workload-token">Mounted JWT</Label>
-						<Select
-							value={selected?.file}
-							onValueChange={selectToken}
-							disabled={!candidates.length || create.isPending}
-						>
-							<SelectTrigger
-								id="workload-token"
-								className="w-full"
+				<form onSubmit={submit} className="flex min-h-0 flex-col gap-4">
+					<div className="min-h-0 space-y-4 overflow-y-auto">
+						<div className="space-y-2">
+							<Label htmlFor="workload-token">Mounted JWT</Label>
+							<Select
+								value={selected?.file}
+								onValueChange={selectToken}
+								disabled={
+									!candidates.length || create.isPending
+								}
 							>
-								<SelectValue
-									placeholder={
-										discovered.isPending
-											? "Looking for mounted JWTs…"
-											: "Select a mounted JWT"
-									}
+								<SelectTrigger
+									id="workload-token"
+									className="w-full"
+								>
+									<SelectValue
+										placeholder={
+											discovered.isPending
+												? "Looking for mounted JWTs…"
+												: "Select a mounted JWT"
+										}
+									/>
+								</SelectTrigger>
+								<SelectContent>
+									{candidates.map((candidate) => (
+										<SelectItem
+											key={candidate.file}
+											value={candidate.file}
+										>
+											{candidate.file}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+							{discovered.isError && (
+								<Alert variant="destructive">
+									<AlertDescription>
+										Could not check the API mount.
+									</AlertDescription>
+								</Alert>
+							)}
+							{discovered.isSuccess && !candidates.length && (
+								<p className="text-sm text-muted-foreground">
+									No JWTs found. Mount a projected token on
+									the API, then check again.
+								</p>
+							)}
+							{(discovered.isError || discovered.isSuccess) && (
+								<Button
+									type="button"
+									variant="outline"
+									onClick={() => {
+										selectToken("");
+										void discovered.refetch();
+									}}
+								>
+									{candidates.length
+										? "Rescan Mounted JWTs"
+										: "Check Again"}
+								</Button>
+							)}
+							{selected?.subject && (
+								<p className="break-all text-sm text-muted-foreground">
+									Subject {selected.subject}
+								</p>
+							)}
+							{selected?.issuer && (
+								<p className="break-all text-sm text-muted-foreground">
+									Issuer {selected.issuer}
+								</p>
+							)}
+							{selected && !selected.audience && (
+								<p className="text-sm text-muted-foreground">
+									Audience unverified. Confirm this mounted
+									JWT is accepted by the token provider before
+									saving.
+								</p>
+							)}
+						</div>
+						{selected && (
+							<fieldset
+								className="space-y-4"
+								disabled={create.isPending}
+							>
+								<div className="space-y-2">
+									<Label htmlFor="workload-name">Name</Label>
+									<Input
+										id="workload-name"
+										maxLength={128}
+										required
+										value={name}
+										onChange={(event) =>
+											setName(event.target.value)
+										}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="workload-client">
+										Client ID
+									</Label>
+									<Input
+										id="workload-client"
+										required
+										value={effectiveClientId}
+										onChange={(event) =>
+											setClientId(event.target.value)
+										}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="workload-scopes">
+										Scopes
+									</Label>
+									<Textarea
+										id="workload-scopes"
+										rows={2}
+										value={scope}
+										readOnly={providerValuesLocked}
+										onChange={(event) =>
+											setScope(event.target.value)
+										}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="workload-endpoint">
+										Token Endpoint
+									</Label>
+									<Input
+										id="workload-endpoint"
+										type="url"
+										required
+										value={effectiveTokenEndpoint}
+										readOnly={providerValuesLocked}
+										onChange={(event) =>
+											setTokenEndpoint(event.target.value)
+										}
+									/>
+								</div>
+								<AllowedUseFields
+									idPrefix="workload"
+									kind={kind}
+									onKindChange={setKind}
+									organization={organization}
+									onOrganizationChange={setOrganization}
+									resourceUrl={resourceUrl}
+									onResourceUrlChange={setResourceUrl}
+									locked={allowedUseLocked}
+									disabled={create.isPending}
 								/>
-							</SelectTrigger>
-							<SelectContent>
-								{candidates.map((candidate) => (
-									<SelectItem
-										key={candidate.file}
-										value={candidate.file}
-									>
-										{candidate.file}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-						{discovered.isError && (
+							</fieldset>
+						)}
+						{create.isError && (
 							<Alert variant="destructive">
 								<AlertDescription>
-									Could not check the API mount.
+									{getErrorMessage(
+										create.error,
+										"Could not add the workload identity.",
+									)}
 								</AlertDescription>
 							</Alert>
 						)}
-						{discovered.isSuccess && !candidates.length && (
-							<p className="text-sm text-muted-foreground">
-								No JWTs found. Mount a projected token on the
-								API, then check again.
-							</p>
-						)}
-						{(discovered.isError || discovered.isSuccess) && (
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() => {
-									selectToken("");
-									void discovered.refetch();
-								}}
-							>
-								{candidates.length ? "Rescan Mounted JWTs" : "Check Again"}
-							</Button>
-						)}
-						{selected?.subject && (
-							<p className="break-all text-sm text-muted-foreground">
-								Subject {selected.subject}
-							</p>
-						)}
-						{selected?.issuer && (
-							<p className="break-all text-sm text-muted-foreground">
-								Issuer {selected.issuer}
-							</p>
-						)}
-						{selected && !selected.audience && (
-							<p className="text-sm text-muted-foreground">
-								Audience unverified. Confirm this mounted JWT is accepted
-								by the token provider before saving.
-							</p>
-						)}
 					</div>
-					{selected && (
-						<fieldset
-							className="space-y-4"
-							disabled={create.isPending}
-						>
-							<div className="space-y-2">
-								<Label htmlFor="workload-name">Name</Label>
-								<Input
-									id="workload-name"
-									maxLength={128}
-									required
-									value={name}
-									onChange={(event) =>
-										setName(event.target.value)
-									}
-								/>
-							</div>
-							<div className="space-y-2">
-								<Label htmlFor="workload-client">
-									Client ID
-								</Label>
-								<Input
-									id="workload-client"
-									required
-									value={effectiveClientId}
-									onChange={(event) =>
-										setClientId(event.target.value)
-									}
-								/>
-							</div>
-							<div className="space-y-2">
-								<Label htmlFor="workload-scopes">Scopes</Label>
-								<Textarea
-									id="workload-scopes"
-									rows={2}
-									value={scope}
-									readOnly={providerValuesLocked}
-									onChange={(event) =>
-										setScope(event.target.value)
-									}
-								/>
-							</div>
-							<div className="space-y-2">
-								<Label htmlFor="workload-endpoint">
-									Token Endpoint
-								</Label>
-								<Input
-									id="workload-endpoint"
-									type="url"
-									required
-									value={effectiveTokenEndpoint}
-									readOnly={providerValuesLocked}
-									onChange={(event) =>
-										setTokenEndpoint(event.target.value)
-									}
-								/>
-							</div>
-							<AllowedUseFields
-								idPrefix="workload"
-								kind={kind}
-								onKindChange={setKind}
-								organization={organization}
-								onOrganizationChange={setOrganization}
-								resourceUrl={resourceUrl}
-								onResourceUrlChange={setResourceUrl}
-								locked={allowedUseLocked}
-								disabled={create.isPending}
-							/>
-						</fieldset>
-					)}
-					{create.isError && (
-						<Alert variant="destructive">
-							<AlertDescription>
-								{getErrorMessage(
-									create.error,
-									"Could not add the workload identity.",
-								)}
-							</AlertDescription>
-						</Alert>
-					)}
 					<DialogFooter>
 						<Button
 							type="button"
@@ -492,12 +518,14 @@ function EditIdentityDialog({
 										: "")
 									? identity.allowed_targets
 									: [
-										{
-											kind,
-											organization_id:
-												kind === "mcp" ? organization : "GLOBAL",
-										},
-									],
+											{
+												kind,
+												organization_id:
+													kind === "mcp"
+														? organization
+														: "GLOBAL",
+											},
+										],
 						},
 			});
 			notifyWorkloadIdentitiesChanged();
@@ -509,7 +537,10 @@ function EditIdentityDialog({
 	}
 
 	return (
-		<Dialog open onOpenChange={(open) => !open && !update.isPending && onClose()}>
+		<Dialog
+			open
+			onOpenChange={(open) => !open && !update.isPending && onClose()}
+		>
 			<DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
 				<DialogHeader>
 					<DialogTitle>Edit Workload Identity</DialogTitle>
@@ -517,56 +548,132 @@ function EditIdentityDialog({
 						Update where this mounted JWT can be exchanged.
 					</DialogDescription>
 				</DialogHeader>
-				<form onSubmit={submit} className="min-h-0 space-y-4 overflow-y-auto">
-					{hasDependencies && (
-						<Alert>
-							<AlertDescription>
-								This identity is used by {dependencyCount(identity)} connection
-								{dependencyCount(identity) === 1 ? "" : "s"}. Only its name can
-								be changed until those connections are updated.
-							</AlertDescription>
-						</Alert>
-					)}
-					<fieldset className="space-y-4" disabled={update.isPending}>
-						<div className="space-y-2">
-							<Label htmlFor="edit-workload-name">Name</Label>
-							<Input id="edit-workload-name" required maxLength={128} value={name} onChange={(event) => setName(event.target.value)} />
-						</div>
-						<div className="space-y-2">
-							<Label htmlFor="edit-workload-token">Mounted JWT</Label>
-							<Input id="edit-workload-token" required value={file} disabled={hasDependencies} onChange={(event) => setFile(event.target.value)} />
-						</div>
-						<div className="space-y-2">
-							<Label htmlFor="edit-workload-client">Client ID</Label>
-							<Input id="edit-workload-client" required value={clientId} disabled={hasDependencies} onChange={(event) => setClientId(event.target.value)} />
-						</div>
-						<div className="space-y-2">
-							<Label htmlFor="edit-workload-scopes">Scopes</Label>
-							<Textarea id="edit-workload-scopes" rows={2} value={scope} disabled={hasDependencies} onChange={(event) => setScope(event.target.value)} />
-						</div>
-						<div className="space-y-2">
-							<Label htmlFor="edit-workload-endpoint">Token Endpoint</Label>
-							<Input id="edit-workload-endpoint" type="url" required value={tokenEndpoint} disabled={hasDependencies} onChange={(event) => setTokenEndpoint(event.target.value)} />
-						</div>
-						<AllowedUseFields
-							idPrefix="edit-workload"
-							kind={kind}
-							onKindChange={setKind}
-							organization={organization}
-							onOrganizationChange={setOrganization}
-							resourceUrl={resourceUrl}
-							onResourceUrlChange={setResourceUrl}
-							disabled={hasDependencies || update.isPending}
-						/>
-					</fieldset>
-					{update.isError && (
-						<Alert variant="destructive">
-							<AlertDescription>{getErrorMessage(update.error, "Could not update the workload identity.")}</AlertDescription>
-						</Alert>
-					)}
+				<form onSubmit={submit} className="flex min-h-0 flex-col gap-4">
+					<div className="min-h-0 space-y-4 overflow-y-auto">
+						{hasDependencies && (
+							<Alert>
+								<AlertDescription>
+									This identity is used by{" "}
+									{dependencyCount(identity)} connection
+									{dependencyCount(identity) === 1 ? "" : "s"}
+									. Only its name can be changed until those
+									connections are updated.
+								</AlertDescription>
+							</Alert>
+						)}
+						<fieldset
+							className="space-y-4"
+							disabled={update.isPending}
+						>
+							<div className="space-y-2">
+								<Label htmlFor="edit-workload-name">Name</Label>
+								<Input
+									id="edit-workload-name"
+									required
+									maxLength={128}
+									value={name}
+									onChange={(event) =>
+										setName(event.target.value)
+									}
+								/>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="edit-workload-token">
+									Mounted JWT
+								</Label>
+								<Input
+									id="edit-workload-token"
+									required
+									value={file}
+									disabled={hasDependencies}
+									onChange={(event) =>
+										setFile(event.target.value)
+									}
+								/>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="edit-workload-client">
+									Client ID
+								</Label>
+								<Input
+									id="edit-workload-client"
+									required
+									value={clientId}
+									disabled={hasDependencies}
+									onChange={(event) =>
+										setClientId(event.target.value)
+									}
+								/>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="edit-workload-scopes">
+									Scopes
+								</Label>
+								<Textarea
+									id="edit-workload-scopes"
+									rows={2}
+									value={scope}
+									disabled={hasDependencies}
+									onChange={(event) =>
+										setScope(event.target.value)
+									}
+								/>
+							</div>
+							<div className="space-y-2">
+								<Label htmlFor="edit-workload-endpoint">
+									Token Endpoint
+								</Label>
+								<Input
+									id="edit-workload-endpoint"
+									type="url"
+									required
+									value={tokenEndpoint}
+									disabled={hasDependencies}
+									onChange={(event) =>
+										setTokenEndpoint(event.target.value)
+									}
+								/>
+							</div>
+							<AllowedUseFields
+								idPrefix="edit-workload"
+								kind={kind}
+								onKindChange={setKind}
+								organization={organization}
+								onOrganizationChange={setOrganization}
+								resourceUrl={resourceUrl}
+								onResourceUrlChange={setResourceUrl}
+								disabled={hasDependencies || update.isPending}
+							/>
+						</fieldset>
+						{update.isError && (
+							<Alert variant="destructive">
+								<AlertDescription>
+									{getErrorMessage(
+										update.error,
+										"Could not update the workload identity.",
+									)}
+								</AlertDescription>
+							</Alert>
+						)}
+					</div>
 					<DialogFooter>
-						<Button type="button" variant="outline" disabled={update.isPending} onClick={onClose}>Cancel</Button>
-						<Button type="submit" disabled={update.isPending || (kind === "mcp" && !organization)}>{update.isPending ? "Saving…" : "Save Changes"}</Button>
+						<Button
+							type="button"
+							variant="outline"
+							disabled={update.isPending}
+							onClick={onClose}
+						>
+							Cancel
+						</Button>
+						<Button
+							type="submit"
+							disabled={
+								update.isPending ||
+								(kind === "mcp" && !organization)
+							}
+						>
+							{update.isPending ? "Saving…" : "Save Changes"}
+						</Button>
 					</DialogFooter>
 				</form>
 			</DialogContent>
@@ -600,27 +707,76 @@ function IdentityActions({ identity }: { identity: WorkloadIdentity }) {
 	return (
 		<>
 			<div className="flex flex-wrap gap-2">
-				<Button type="button" size="sm" variant="outline" aria-label={`Edit ${identity.name}`} onClick={() => setEditing(true)}>
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					aria-label={`Edit ${identity.name}`}
+					onClick={() => setEditing(true)}
+				>
 					<Pencil aria-hidden="true" /> Edit
 				</Button>
-				<AlertDialog open={removeOpen} onOpenChange={(open) => !removeMutation.isPending && setRemoveOpen(open)}>
+				<AlertDialog
+					open={removeOpen}
+					onOpenChange={(open) =>
+						!removeMutation.isPending && setRemoveOpen(open)
+					}
+				>
 					<AlertDialogTrigger asChild>
-						<Button type="button" size="sm" variant="outline" aria-label={`Remove ${identity.name}`} disabled={hasDependencies || removeMutation.isPending}>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							aria-label={`Remove ${identity.name}`}
+							disabled={
+								hasDependencies || removeMutation.isPending
+							}
+						>
 							<Trash2 aria-hidden="true" /> Remove
 						</Button>
 					</AlertDialogTrigger>
 					<AlertDialogContent>
 						<AlertDialogHeader>
-							<AlertDialogTitle>Remove Workload Identity?</AlertDialogTitle>
+							<AlertDialogTitle>
+								Remove Workload Identity?
+							</AlertDialogTitle>
 							<AlertDialogDescription>
-								Bifrost will stop using <strong className="font-medium text-foreground">{identity.name}</strong> for future OAuth exchanges. This cannot be undone.
+								Bifrost will stop using{" "}
+								<strong className="font-medium text-foreground">
+									{identity.name}
+								</strong>{" "}
+								for future OAuth exchanges. This cannot be
+								undone.
 							</AlertDialogDescription>
 						</AlertDialogHeader>
-						{removeMutation.isError && <p role="alert" className="text-sm text-destructive">{getErrorMessage(removeMutation.error, "Could not remove the workload identity.")}</p>}
+						{removeMutation.isError && (
+							<p
+								role="alert"
+								className="text-sm text-destructive"
+							>
+								{getErrorMessage(
+									removeMutation.error,
+									"Could not remove the workload identity.",
+								)}
+							</p>
+						)}
 						<AlertDialogFooter>
-							<AlertDialogCancel disabled={removeMutation.isPending}>Cancel</AlertDialogCancel>
-							<AlertDialogAction variant="destructive" disabled={removeMutation.isPending} onClick={(event) => { event.preventDefault(); void remove(); }}>
-								{removeMutation.isPending ? "Removing…" : "Remove Identity"}
+							<AlertDialogCancel
+								disabled={removeMutation.isPending}
+							>
+								Cancel
+							</AlertDialogCancel>
+							<AlertDialogAction
+								variant="destructive"
+								disabled={removeMutation.isPending}
+								onClick={(event) => {
+									event.preventDefault();
+									void remove();
+								}}
+							>
+								{removeMutation.isPending
+									? "Removing…"
+									: "Remove Identity"}
 							</AlertDialogAction>
 						</AlertDialogFooter>
 					</AlertDialogContent>
@@ -628,10 +784,16 @@ function IdentityActions({ identity }: { identity: WorkloadIdentity }) {
 			</div>
 			{hasDependencies && (
 				<p className="text-sm text-muted-foreground">
-					Remove is unavailable while this identity has dependent connections.
+					Remove is unavailable while this identity has dependent
+					connections.
 				</p>
 			)}
-			{editing && <EditIdentityDialog identity={identity} onClose={() => setEditing(false)} />}
+			{editing && (
+				<EditIdentityDialog
+					identity={identity}
+					onClose={() => setEditing(false)}
+				/>
+			)}
 		</>
 	);
 }
@@ -768,24 +930,76 @@ export function WorkloadIdentities() {
 											</CollapsibleTrigger>
 											<CollapsibleContent className="pt-3">
 												<dl className="space-y-2 text-sm">
-													<div><dt className="text-muted-foreground">Mounted JWT</dt><dd className="font-mono [overflow-wrap:anywhere]">{identity.file}</dd></div>
-													<div><dt className="text-muted-foreground">Client ID</dt><dd className="[overflow-wrap:anywhere]">{identity.client_id}</dd></div>
-													<div><dt className="text-muted-foreground">Scopes</dt><dd className="[overflow-wrap:anywhere]">{identity.scope || "None"}</dd></div>
-													<div><dt className="text-muted-foreground">Identity ID</dt><dd className="font-mono [overflow-wrap:anywhere]">{identity.id}</dd></div>
+													<div>
+														<dt className="text-muted-foreground">
+															Mounted JWT
+														</dt>
+														<dd className="font-mono [overflow-wrap:anywhere]">
+															{identity.file}
+														</dd>
+													</div>
+													<div>
+														<dt className="text-muted-foreground">
+															Client ID
+														</dt>
+														<dd className="[overflow-wrap:anywhere]">
+															{identity.client_id}
+														</dd>
+													</div>
+													<div>
+														<dt className="text-muted-foreground">
+															Scopes
+														</dt>
+														<dd className="[overflow-wrap:anywhere]">
+															{identity.scope ||
+																"None"}
+														</dd>
+													</div>
+													<div>
+														<dt className="text-muted-foreground">
+															Identity ID
+														</dt>
+														<dd className="font-mono [overflow-wrap:anywhere]">
+															{identity.id}
+														</dd>
+													</div>
 												</dl>
 											</CollapsibleContent>
 										</Collapsible>
 										<div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-											{identity.dependencies?.links?.map((dependency) => (
-												<a key={`${dependency.kind}:${dependency.id}`} className="inline-flex items-center gap-1 text-primary hover:underline" href={dependency.href} aria-label={dependency.name}>
-													<LinkIcon aria-hidden="true" className="size-3" />
-													{dependency.name}
-												</a>
-											))}
+											{identity.dependencies?.links?.map(
+												(dependency) => (
+													<a
+														key={`${dependency.kind}:${dependency.id}`}
+														className="inline-flex items-center gap-1 text-primary hover:underline"
+														href={dependency.href}
+														aria-label={
+															dependency.name
+														}
+													>
+														<LinkIcon
+															aria-hidden="true"
+															className="size-3"
+														/>
+														{dependency.name}
+													</a>
+												),
+											)}
 											{dependencyCount(identity) === 0 ? (
-												<span className="text-muted-foreground">No dependent connections</span>
-											) : !identity.dependencies?.links?.length ? (
-												<span className="text-muted-foreground">{dependencyCount(identity)} dependent connection{dependencyCount(identity) === 1 ? "" : "s"}</span>
+												<span className="text-muted-foreground">
+													No dependent connections
+												</span>
+											) : !identity.dependencies?.links
+													?.length ? (
+												<span className="text-muted-foreground">
+													{dependencyCount(identity)}{" "}
+													dependent connection
+													{dependencyCount(
+														identity,
+													) === 1
+														? ""
+														: "s"}
+												</span>
 											) : null}
 										</div>
 										<IdentityActions identity={identity} />
@@ -798,7 +1012,6 @@ export function WorkloadIdentities() {
 			</CardContent>
 			{adding && (
 				<AddIdentityDialog
-					organizationHint={params.get("organization") ?? ""}
 					quickAdd={quickAdd}
 					onClose={() => setParams({})}
 				/>
