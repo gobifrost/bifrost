@@ -802,3 +802,47 @@ def test_optional_response_metadata_never_requests_additional_read_grants(call, 
     }])
     assert permissions == expected
     assert unknowns == []
+
+
+def test_sdk_workflow_execute_never_proposes_the_inline_code_branch() -> None:
+    # The SDK names a workflow; only a request with inline ``code`` needs
+    # Execute Code, and the SDK transport never sends that field. ``run_as``
+    # is a real SDK argument, so its impersonation branch stays a candidate.
+    permissions, unknowns = permissions_for_sdk_calls(["bifrost.workflows.execute"])
+    assert permissions == ["users.impersonate", "workflows.execute"]
+    assert unknowns == []
+
+
+def test_generic_workflow_execute_call_keeps_the_inline_code_candidate() -> None:
+    # A raw API call can carry ``code``, so both branches stay candidates.
+    call = "bifrost.api.post"
+    permissions, unknowns = permissions_for_sdk_calls([call], invocations=[{
+        "call": call, "selectors": {"path": "/api/workflows/execute"}, "dynamic_selectors": [],
+    }])
+    assert permissions == ["code.execute", "users.impersonate", "workflows.execute"]
+    assert unknowns == []
+
+
+def test_sdk_workflow_execute_request_body_has_no_inline_code_field() -> None:
+    # Guards the exclusion above: if the SDK ever sends ``code``, the
+    # Execute Code branch becomes reachable and must be proposed again.
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "bifrost" / "workflows.py"
+    tree = ast.parse(source.read_text())
+    execute = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "execute"
+    )
+    keys = {
+        key.value
+        for node in ast.walk(execute) if isinstance(node, ast.Dict)
+        for key in node.keys if isinstance(key, ast.Constant)
+    } | {
+        node.slice.value
+        for node in ast.walk(execute)
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant)
+        and isinstance(node.ctx, ast.Store)
+    }
+    assert "workflow_id" in keys
+    assert "code" not in keys
