@@ -1011,6 +1011,24 @@ function applyError(
 	run.streaming_message_id = null;
 }
 
+function removeOtherSyntheticAssistantMessages(
+	projection: ChatProjection,
+	run: ChatRunProjection,
+): void {
+	const keepId = run.assistant_message_id;
+	if (!keepId) return;
+
+	projection.messages = projection.messages.filter(
+		(message) =>
+			!(
+				message.role === "assistant" &&
+				message.run_id === run.run_id &&
+				message.id.startsWith("synthetic:") &&
+				message.id !== keepId
+			),
+	);
+}
+
 function applyDone(
 	projection: ChatProjection,
 	run: ChatRunProjection,
@@ -1039,6 +1057,8 @@ function applyDone(
 			terminalStatus !== "failed" &&
 			terminalStatus !== "cancelled",
 	);
+
+	removeOtherSyntheticAssistantMessages(projection, run);
 
 	run.status = terminalStatus;
 }
