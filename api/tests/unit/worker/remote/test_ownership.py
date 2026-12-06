@@ -15,8 +15,9 @@ from src.worker.remote import ownership
 from src.worker.remote.fencing import LeaseRef, remote_owner_context
 
 
+@pytest.mark.parametrize(("form", "state"), [("static", "starting"), ("job", "ready"), ("external", "ready")])
 async def test_startup_hello_captures_package_generation_before_helper_and_preserves_it_on_takeover(
-    async_session_factory, monkeypatch,
+    async_session_factory, monkeypatch, form: str, state: str,
 ) -> None:
     @asynccontextmanager
     async def context():
@@ -43,7 +44,7 @@ async def test_startup_hello_captures_package_generation_before_helper_and_prese
             )
 
     async with context() as db:
-        db.add(ExecutionWorker(id=worker_id, form="static", state="starting", resource_class="standard"))
+        db.add(ExecutionWorker(id=worker_id, form=form, state=state, resource_class="standard"))
     try:
         before_install = await record_change()
         first = await ownership.acquire_remote_owner(
@@ -58,14 +59,14 @@ async def test_startup_hello_captures_package_generation_before_helper_and_prese
         assert await ownership.release_remote_owner(first)
         takeover = await ownership.acquire_remote_owner(
             worker_id=worker_id, owner_id=uuid4(), launcher_id=launcher,
-            nonce_digest="b" * 64, hello_sequence=2,
+            nonce_digest="b" * 64, hello_sequence=2, before_package_setup=True,
         )
         assert takeover is not None
         with remote_owner_context(LeaseRef(takeover)):
             assert await claims.heartbeat_worker(
                 worker_id, active_runs=0, runs_handled=0, package_generation=None,
                 memory_pressured=False, memory_budget_bytes=None, memory_reserved_bytes=0,
-            ) == "starting"
+            ) == state
         assert await checkpoint() == before_install
     finally:
         async with context() as db:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import case, func, or_, select, text, update
+from sqlalchemy import func, or_, select, text, update
 
 from src.core.database import get_liveness_db_context
 from src.models.orm.execution_workers import ExecutionWorker
@@ -58,9 +58,8 @@ async def acquire_remote_owner(
         # The launcher starts its requirements helper after this transaction
         # commits and the owner sends welcome. A reconnect keeps its progress.
         current_generation = select(func.coalesce(func.max(PackageChange.id), 0)).scalar_subquery()
-        checkpoint["package_generation"] = case(
-            (ExecutionWorker.state == "starting", current_generation),
-            else_=ExecutionWorker.package_generation,
+        checkpoint["package_generation"] = func.coalesce(
+            ExecutionWorker.package_generation, current_generation,
         )
     async with get_liveness_db_context() as db:
         row = await db.execute(

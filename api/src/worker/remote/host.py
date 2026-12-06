@@ -26,6 +26,7 @@ from src.jobs.schedulers.platform_jobs import claim_platform_job, run_claimed_pl
 from src.models.orm.execution_workers import ExecutionWorker
 from src.services.execution.template_process import TEMPLATE_START_TIMEOUT_SECONDS
 from src.services.memory_requests import MemoryBudget
+from src.services.package_generation import current_package_generation
 from src.services.worker_pool.claims import (
     PoolClaim,
     admit_external_worker,
@@ -531,7 +532,7 @@ class ApiExecutor(PoolWorker):
         self._reconcile_lock = asyncio.Lock()
         self._reconciled_generation = 0
         self._admission_prepared = False
-        self._boot_packages_current = not (self.static and self.execution_lane == "normal")
+        self._boot_packages_current = self.execution_lane != "normal"
 
     async def _initialize_runtime(self) -> bool:
         return await report_worker_handlers(
@@ -549,7 +550,7 @@ class ApiExecutor(PoolWorker):
         await super()._start_executor()
 
     async def _boot_package_generation(self) -> int:
-        if not self.static or self.execution_lane != "normal":
+        if self.execution_lane != "normal":
             return await super()._boot_package_generation()
         async with get_db_context() as db:
             if not await fence_remote_owner(db):
@@ -632,13 +633,15 @@ class ApiExecutor(PoolWorker):
         await self.bridge.reconciliation_complete()
         self._admission_prepared = True
         if not self._boot_packages_current:
-            # A fresh worker must finish its initial replay before claiming.
-            # Adopted work uses the ordinary package loop and drain behavior.
-            if not any(snapshot.values()):
-                while not self._stop.is_set() and not await self._apply_pending_package_changes():
+            # The ordinary package consumer drains and recycles adopted workflows
+            # too. Keep new claims closed until startup catches up.
+            while not self._stop.is_set():
+                if not await self._apply_pending_package_changes():
                     await self._wait_for_package_changes()
-                if self._stop.is_set():
-                    raise ConnectionError("Remote worker stopped during initial package replay")
+                elif self.package_generation == await current_package_generation():
+                    break
+            if self._stop.is_set():
+                raise ConnectionError("Remote worker stopped during initial package replay")
             self._boot_packages_current = True
 
     async def reconcile_transport_inventory(self, *, expected_generation: int | None = None) -> None:
@@ -1131,8 +1134,10 @@ class RemoteControlHost:
             nonce_digest=nonce_digest(hello.nonce),
             hello_sequence=hello.hello_sequence,
             credential_protocol=credential_protocol,
+            # Cold launchers send an empty requirements object before welcome.
+            # Reconnects include the requirements setup result.
             before_package_setup=(
-                hello.form == "static" and hello.execution_lane == "normal" and initial.get("requirements") == {}
+                hello.execution_lane == "normal" and initial.get("requirements") == {}
             ),
         )
         if lease is None:

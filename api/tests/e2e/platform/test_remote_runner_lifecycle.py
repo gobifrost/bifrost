@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import delete, func, select, update
 
 from shared.policies.probe import make_seed_admin_bypass
+from shared.version import get_version
 from src.config import get_settings
 from src.core.redis_client import get_redis_client
 from src.models.enums import ExecutionStatus
@@ -60,6 +61,7 @@ class _TestLauncher:
         self._launcher: Launcher | None = None
         self._socket: Any = None
         self._receiver: asyncio.Task[None] | None = None
+        self.ready = asyncio.Event()
 
     @property
     def generation(self) -> int:
@@ -76,6 +78,7 @@ class _TestLauncher:
                     socket,
                     identity=self._identity,
                     secret=get_settings().secret_key,
+                    on_ready=self.ready.set,
                 )
                 await self._launcher.hello({})
                 await self._launcher.start()
@@ -256,10 +259,18 @@ async def remote_launcher(async_session_factory, e2e_api_url):
                 await db.commit()
 
 
-async def test_remote_launcher_replays_a_package_change_before_ready(async_session_factory, e2e_api_url) -> None:
+@pytest.mark.parametrize("form", ["static", "job", "external"])
+async def test_remote_launcher_replays_a_package_change_before_ready(
+    async_session_factory, e2e_api_url, form: str,
+) -> None:
     identity = LauncherIdentity(
-        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
-        hostname=f"e2e-package-{uuid4().hex[:8]}", form="static",
+        launcher_id=uuid4(),
+        incarnation_id=uuid4(),
+        job_uid=str(uuid4()) if form == "job" else None,
+        pod_uid=str(uuid4()) if form == "job" else None,
+        resource_uid=str(uuid4()) if form == "external" else None,
+        hostname=f"e2e-package-{uuid4().hex[:8]}",
+        form=form,
     )
     launcher = _TestLauncher(api_url=e2e_api_url, identity=identity)
     run_id = str(uuid4())
@@ -273,23 +284,27 @@ async def test_remote_launcher_replays_a_package_change_before_ready(async_sessi
             await db.flush()
             await db.commit()
 
-    async def ready_generation() -> int | None:
-        async with async_session_factory() as db:
-            worker = await db.get(ExecutionWorker, identity.incarnation_id)
-            if worker is not None and worker.state == "ready":
-                return worker.package_generation
-        return None
-
     async def retired() -> bool | None:
         async with async_session_factory() as db:
             worker = await db.get(ExecutionWorker, identity.incarnation_id)
             return True if worker is None or worker.state == "retired" else None
 
     try:
+        if form != "static":
+            async with async_session_factory() as db:
+                db.add(ExecutionWorker(
+                    id=identity.incarnation_id,
+                    form=form,
+                    state="starting",
+                    kubernetes_job_uid=identity.job_uid,
+                    capacity_resource_uid=identity.resource_uid,
+                    version=get_version(),
+                ))
+                await db.commit()
         await launcher.connect(before_inventory=record_after_requirements)
-        # Read progress at the first ready observation. Merely advancing the
-        # durable cursor (the old behavior) cannot satisfy this assertion.
-        await _wait_for(ready_generation, timeout=35, description="package startup readiness")
+        # The control message signals that the executor has opened claims,
+        # including for managed forms whose database row was already admitted.
+        await asyncio.wait_for(launcher.ready.wait(), timeout=35)
         redis = await get_redis_client()._get_redis()
         progress = await cast(Awaitable[str | None], redis.hget(
             f"bifrost:pkg-install:{run_id}", str(identity.incarnation_id),
@@ -300,6 +315,7 @@ async def test_remote_launcher_replays_a_package_change_before_ready(async_sessi
         try:
             if launcher._socket is not None:
                 await launcher.request_drain()
+
                 await _wait_for(retired, timeout=20, description="package test launcher retirement")
         finally:
             await launcher.stop()
