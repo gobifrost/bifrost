@@ -399,7 +399,7 @@ services:
       - oauth-assertion-fixture:/oauth-assertion-fixture
     networks:
       default:
-        aliases: [fixture.openrouter.ai, login.microsoftonline.com]
+        aliases: [fixture.openrouter.ai, fixture-oauth.example.test]
     healthcheck:
       test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('http://localhost:8080/health'); urllib.request.urlopen('https://fixture.openrouter.ai:8443/health', context=ssl.create_default_context(cafile='/fixture-tls/trust.pem'))"]
       interval: 2s

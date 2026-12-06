@@ -2,27 +2,11 @@
 
 [Issue #1576](https://github.com/gobifrost/bifrost/issues/1576) proposes using a workload-issued JWT to authenticate an existing Client Credentials connection. The deployment rotates the assertion. Bifrost reads it for each token request and continues to store and renew the returned access token through its OAuth service.
 
-The shipped configuration format is documented in the [outbound OAuth assertion runbook](../../../docs/runbooks/outbound-oauth-assertions.md).
+The configuration format is documented in the [outbound OAuth assertion runbook](../../../docs/runbooks/outbound-oauth-assertions.md).
 
 ## Register the identity at deployment
 
-A deployment administrator projects the issuer's rotating file into a credential volume and adds a source to a deployment-owned configuration file. This example illustrates the fields for the spike. It is a proposed contract.
-
-```yaml
-sources:
-  - id: entra-attendance
-    name: Teams Attendance
-    profile: entra-federated
-    file: entra-attendance/current.jwt
-    client_id: 11111111-1111-4111-8111-111111111111
-    token_endpoint: https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/oauth2/v2.0/token
-    scope: https://graph.microsoft.com/.default
-    allowed_targets:
-      - organization_id: 33333333-3333-4333-8333-333333333333
-        kind: integration
-```
-
-Resolve the file relative to the credential volume. The platform owns the read-only mount and the configuration. Keep kubelet's atomic projection and file rotation working when enforcing containment. Keep source IDs stable across deployments. Each entry authorizes a client ID, exact token endpoint, scope and target. An explicit Global target can serve a Global connection. Organization-scoped MCP connections bind at the connection, which owns their client credentials. The server template also has to support the chosen profile.
+A deployment administrator projects the issuer's rotating file into a read-only credential volume on the API and registers the source in that volume. Each entry authorizes a client ID, exact HTTPS token endpoint, optional OAuth scope and connection target. The source ID stays stable across deployments. An explicit Global target serves a Global integration connection. Organization-scoped MCP connections bind at the connection and also pin the MCP resource URL. The runbook contains the configuration example.
 
 The application database stores the source ID on the authorized connection. Workflow configuration, SDK responses, job payloads, exports, diagnostics and editor responses contain no assertion or file path. Deployment-local bindings require explicit reconfiguration after import. The trusted runtime revalidates the bound source on every exchange so removing it or changing its allowed targets takes effect before the next token request.
 
@@ -68,4 +52,4 @@ A temporary OIDC issuer published discovery metadata and a synthetic RSA public 
 - The exchange after atomic replacement of the JWT file returned HTTP 200 with an access token.
 - An assertion signed by the same issuer for an unregistered workload subject returned HTTP 401 with Entra error AADSTS700213.
 
-The live run establishes the federated exchange and file reread. Graph access with the reporter's app, automatic Kubernetes projection, and the production integration and MCP paths remain to be verified.
+The live retest used the same vendor-neutral registry parser and exchange function as the API. It read the original and replacement JWT from the credential directory, obtained access tokens from Entra, and rejected an unregistered subject. The retest used an Azure Resource Manager scope and removed the disposable identity afterwards.

@@ -1,4 +1,4 @@
-"""Tests for deployment-owned Entra workload assertion sources."""
+"""Tests for deployment-owned OAuth workload assertion sources."""
 
 import json
 from pathlib import Path
@@ -11,12 +11,10 @@ import pytest
 from shared import oauth_assertion_sources as sources
 
 
-CLIENT_ID = "11111111-1111-4111-8111-111111111111"
-TENANT_ID = "22222222-2222-4222-8222-222222222222"
+CLIENT_ID = "attendance-client"
+SCOPE = "reports.read reports.write"
 ORG_ID = "33333333-3333-4333-8333-333333333333"
-TOKEN_ENDPOINT = (
-    f"https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/token"
-)
+TOKEN_ENDPOINT = "https://issuer.example.test/oauth/token?region=west"
 
 
 def _registry(
@@ -24,21 +22,22 @@ def _registry(
     file: str = "current.jwt",
     targets: list[dict[str, str]] | None = None,
     endpoint: str = TOKEN_ENDPOINT,
+    scope: str | None = SCOPE,
     resource_url: str | None = "https://mcp.example.test/resource",
 ) -> dict[str, object]:
     source: dict[str, object] = {
-        "id": "entra-attendance",
-        "name": "Teams Attendance",
-        "profile": "entra-federated",
+        "id": "attendance",
+        "name": "Attendance Identity",
         "file": file,
         "client_id": CLIENT_ID,
         "token_endpoint": endpoint,
-        "scope": "https://graph.microsoft.com/.default",
         "allowed_targets": targets or [
             {"organization_id": ORG_ID, "kind": "integration"},
             {"organization_id": "GLOBAL", "kind": "mcp"},
         ],
     }
+    if scope is not None:
+        source["scope"] = scope
     if resource_url is not None:
         source["resource_url"] = resource_url
     return {"sources": [source]}
@@ -59,13 +58,13 @@ def credential_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_load_sources_exposes_only_safe_metadata_and_enforces_targets(
     credential_root: Path,
 ) -> None:
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
 
-    assert source.id == "entra-attendance"
-    assert source.name == "Teams Attendance"
+    assert source.id == "attendance"
+    assert source.name == "Attendance Identity"
     assert source.client_id == CLIENT_ID
     assert source.token_endpoint == TOKEN_ENDPOINT
-    assert source.scope == "https://graph.microsoft.com/.default"
+    assert source.scope == SCOPE
     assert source.resource_url == "https://mcp.example.test/resource"
     assert source.allows(ORG_ID, "integration")
     assert source.allows(uuid4(), "integration") is False
@@ -89,8 +88,13 @@ def test_load_sources_returns_no_sources_when_the_mount_is_not_configured(
         ("../outside.jwt", TOKEN_ENDPOINT),
         ("/outside.jwt", TOKEN_ENDPOINT),
         (".", TOKEN_ENDPOINT),
-        ("current.jwt", "https://login.microsoftonline.com/common/oauth2/v2.0/token"),
-        ("current.jwt", "https://evil.example/token"),
+        ("current.jwt", "http://issuer.example.test/oauth/token"),
+        ("current.jwt", "https://user:secret@issuer.example.test/oauth/token"),
+        ("current.jwt", "https://issuer.example.test/oauth/token#fragment"),
+        ("current.jwt", "https://issuer.example.test:mistyped/oauth/token"),
+        ("current.jwt", "https:///oauth/token"),
+        ("current.jwt", "https://issuer.example.test/oauth/invalid token"),
+        ("current.jwt", TOKEN_ENDPOINT + "&q=" + "a" * 500),
     ],
 )
 def test_load_sources_rejects_untrusted_file_or_endpoint(
@@ -135,7 +139,7 @@ def test_load_sources_allows_integration_only_source_without_resource_url(
         ),
     )
 
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
 
     assert source.resource_url is None
 
@@ -172,7 +176,7 @@ async def test_exchange_rereads_rotated_projected_file_and_posts_exact_form(
         return real_client(transport=httpx.MockTransport(handler), **kwargs)
 
     monkeypatch.setattr(sources.httpx, "AsyncClient", client)
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
 
     first_token = await sources.exchange_assertion(source)
     (credential_root / "..data").unlink()
@@ -191,7 +195,7 @@ async def test_exchange_rereads_rotated_projected_file_and_posts_exact_form(
         assert form == {
             "grant_type": ["client_credentials"],
             "client_id": [CLIENT_ID],
-            "scope": ["https://graph.microsoft.com/.default"],
+            "scope": [SCOPE],
             "client_assertion_type": [
                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
             ],
@@ -201,10 +205,28 @@ async def test_exchange_rereads_rotated_projected_file_and_posts_exact_form(
 
 
 @pytest.mark.asyncio
+async def test_exchange_omits_optional_scope(
+    credential_root: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_registry(credential_root, _registry(scope=None))
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "scope" not in parse_qs(request.content.decode())
+        return httpx.Response(200, json={"access_token": "provider-token", "expires_in": 3600})
+
+    def client(**kwargs: object) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(sources.httpx, "AsyncClient", client)
+    await sources.exchange_assertion(sources.load_sources()["attendance"])
+
+
+@pytest.mark.asyncio
 async def test_exchange_reloads_source_and_rejects_missing_or_unsafe_files(
     credential_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
     (credential_root / "current.jwt").unlink()
 
     class UnexpectedClient:
@@ -233,7 +255,7 @@ async def test_exchange_rejects_nonregular_oversized_and_escaping_files(
         outside = credential_root.parent / "outside.jwt"
         outside.write_text("outside-assertion", encoding="utf-8")
         (credential_root / "current.jwt").symlink_to(outside)
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
 
     with pytest.raises(sources.AssertionSourceError) as error:
         await sources.exchange_assertion(source)
@@ -245,7 +267,7 @@ async def test_exchange_rejects_nonregular_oversized_and_escaping_files(
 async def test_exchange_rejects_a_registration_changed_after_eligibility_check(
     credential_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
     _write_registry(
         credential_root, _registry(resource_url="https://mcp.example.test/changed-resource")
     )
@@ -266,7 +288,7 @@ async def test_exchange_rejects_a_registration_changed_after_eligibility_check(
 async def test_exchange_sanitizes_provider_failure_and_invalid_ttl(
     credential_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
     dangerous_response = "provider detail containing first-assertion"
 
     def rejected(request: httpx.Request) -> httpx.Response:
@@ -304,7 +326,7 @@ async def test_exchange_sanitizes_provider_failure_and_invalid_ttl(
 
 @pytest.mark.asyncio
 async def test_exchange_refuses_redirects(credential_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source = sources.load_sources()["entra-attendance"]
+    source = sources.load_sources()["attendance"]
     destination = "https://evil.example/token"
 
     def redirected(request: httpx.Request) -> httpx.Response:

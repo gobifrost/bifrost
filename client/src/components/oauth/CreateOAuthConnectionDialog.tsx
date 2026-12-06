@@ -102,9 +102,9 @@ export function CreateOAuthConnectionDialog({
 				? error.message
 				: fallback;
 
-	const normalizeScopesForUpdate = (scopes: string) => {
+	const normalizeScopesForUpdate = (scopes: string, usesAssertion: boolean) => {
 		const normalized = scopes
-			.split(/[,\s]+/)
+			.split(usesAssertion ? / +/ : /[,\s]+/)
 			.map((scope) => scope.trim())
 			.filter(Boolean);
 		return normalized.length ? normalized : null;
@@ -123,7 +123,7 @@ export function CreateOAuthConnectionDialog({
 					client_secret: data.client_secret || null,
 					authorization_url: data.authorization_url || null,
 					token_url: data.token_url || null,
-					scopes: normalizeScopesForUpdate(data.scopes),
+					scopes: normalizeScopesForUpdate(data.scopes, Boolean(data.assertion_source_id)),
 					audience: data.audience || null,
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }

@@ -20,14 +20,16 @@ test("verifies and saves a deployment-provided Workload JWT", async ({ api, page
 		await editor.getByLabel("Client Authentication").click();
 		await page.getByRole("option", { name: "Workload JWT" }).click();
 		await editor.getByLabel("Identity Source").click();
-		await page.getByRole("option", { name: "Entra Test Identity" }).click();
+		await page.getByRole("option", { name: "Test Workload Identity" }).click();
 		await editor.getByRole("button", { name: "Verify and Save" }).click();
 		await expect(editor).toBeHidden();
 		const result = await api.get(`/api/oauth/connections/${id}`);
 		expect(result.status()).toBe(200);
 		expect(await result.json()).toMatchObject({
 			oauth_flow_type: "client_credentials",
-			assertion_source_id: "entra-test",
+			assertion_source_id: "workload-test",
+			client_id: "fixture-workload-client",
+			scopes: "reports.read reports.write",
 			status: "completed",
 		});
 	} finally {

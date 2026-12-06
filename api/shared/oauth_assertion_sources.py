@@ -1,4 +1,4 @@
-"""Deployment-owned Entra workload assertion source registry.
+"""Deployment-owned OAuth workload assertion source registry.
 
 The registry and assertion files are deliberately outside Bifrost storage.  This
 module is for trusted API/runtime processes that mount the deployment-owned
@@ -23,13 +23,13 @@ import httpx
 
 ASSERTION_DIRECTORY_ENV = "BIFROST_OAUTH_ASSERTION_DIRECTORY"
 _REGISTRY_FILENAME = "registry.json"
-_PROFILE = "entra-federated"
 _GLOBAL_TARGET = "GLOBAL"
 _MAX_REGISTRY_BYTES = 256 * 1024
 _MAX_ASSERTION_BYTES = 64 * 1024
 _MAX_TOKEN_TTL_SECONDS = 24 * 60 * 60
 _SOURCE_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
 _TARGET_KIND = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]+")
 
 
 class AssertionSourceError(ValueError):
@@ -105,10 +105,11 @@ async def exchange_assertion(source: AssertionSource) -> dict[str, Any]:
     form = {
         "grant_type": "client_credentials",
         "client_id": current.client_id,
-        "scope": current.scope,
         "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
         "client_assertion": assertion,
     }
+    if current.scope:
+        form["scope"] = current.scope
     try:
         async with httpx.AsyncClient(follow_redirects=False, timeout=10.0) as client:
             response = await client.post(current.token_endpoint, data=form)
@@ -214,9 +215,9 @@ def _parse_registry(payload: object) -> dict[str, AssertionSource]:
 
 def _parse_source(entry: object) -> AssertionSource:
     required_keys = {
-        "id", "name", "profile", "file", "client_id", "token_endpoint", "scope", "allowed_targets",
+        "id", "name", "file", "client_id", "token_endpoint", "allowed_targets",
     }
-    optional_keys = {"resource_url"}
+    optional_keys = {"resource_url", "scope"}
     if (
         not isinstance(entry, dict)
         or not required_keys <= set(entry) <= required_keys | optional_keys
@@ -228,13 +229,19 @@ def _parse_source(entry: object) -> AssertionSource:
     name = _required_string(entry, "name")
     if len(name) > 128 or any(ord(char) < 32 for char in name):
         raise _RegistryError
-    if _required_string(entry, "profile") != _PROFILE:
-        raise _RegistryError
     assertion_file = _required_string(entry, "file")
     _validate_relative_file(assertion_file)
-    client_id = _canonical_uuid(_required_string(entry, "client_id"))
-    token_endpoint = _entra_token_endpoint(_required_string(entry, "token_endpoint"))
-    scope = _entra_scope(_required_string(entry, "scope"))
+    client_id = _required_string(entry, "client_id")
+    if (
+        len(client_id) > 255
+        or not client_id.strip()
+        or any(ord(char) < 32 or ord(char) == 127 for char in client_id)
+    ):
+        raise _RegistryError
+    token_endpoint = _https_url(_required_string(entry, "token_endpoint"))
+    if len(token_endpoint) > 500:
+        raise _RegistryError
+    scope = _oauth_scope(entry.get("scope", ""))
     targets = _parse_targets(entry.get("allowed_targets"))
     resource_url = _resource_url(entry.get("resource_url"))
     if any(kind == "mcp" for _, kind in targets) and resource_url is None:
@@ -281,44 +288,40 @@ def _canonical_uuid(value: str) -> str:
     return value
 
 
-def _entra_token_endpoint(value: str) -> str:
-    try:
-        parsed = urlsplit(value)
-        tenant_id = _canonical_uuid(parsed.path.split("/")[1])
-    except (IndexError, ValueError, _RegistryError) as exc:
-        raise _RegistryError from exc
-    expected = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-    if value != expected:
+def _oauth_scope(value: object) -> str:
+    if not isinstance(value, str) or len(value) > 1024:
         raise _RegistryError
-    return value
-
-
-def _entra_scope(value: str) -> str:
-    if (
-        any(char.isspace() or ord(char) < 32 for char in value)
-        or not value.endswith("/.default")
-        or len(value) > 1024
-    ):
+    if value and not all(_SCOPE_TOKEN.fullmatch(token) for token in value.split(" ")):
         raise _RegistryError
     return value
 
 
 def _resource_url(value: object) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value or any(char.isspace() or ord(char) < 32 for char in value):
+    return None if value is None else _https_url(value)
+
+
+def _https_url(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+        or "\\" in value
+        or "#" in value
+    ):
         raise _RegistryError
     try:
         parsed = urlsplit(value)
-        _ = parsed.port
-    except ValueError as exc:
+        port = parsed.port
+        transport_url = httpx.URL(value)
+    except (ValueError, httpx.InvalidURL) as exc:
         raise _RegistryError from exc
     if (
         parsed.scheme != "https"
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
-        or "#" in value
+        or port == 0
+        or not transport_url.host
     ):
         raise _RegistryError
     return value

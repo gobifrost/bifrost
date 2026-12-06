@@ -276,14 +276,15 @@ def test_canonical_scheduler_fixture_serves_thin_provider_jobs():
     services = compose["services"]
     fixture = services["scheduler-fixtures"]
 
-    assert fixture["command"] == ["python", "-m", "scripts.thin_provider_fixture"]
+    assert fixture["entrypoint"] == ["/bin/sh", "-ec"]
+    assert "exec gosu bifrost python -m scripts.thin_provider_fixture" in fixture["command"][0]
     # The unprofiled API depends on this service, including during the
     # Dockerized quality lane. A profiled dependency makes Compose reject the
     # project before `--no-deps` can run the test-runner.
     assert "profiles" not in fixture
     assert "thin-providers" not in services
     assert "thin-provider-tls:/fixture-tls" in fixture["volumes"]
-    assert fixture["networks"]["default"]["aliases"] == ["fixture.openrouter.ai"]
+    assert fixture["networks"]["default"]["aliases"] == ["fixture.openrouter.ai", "fixture-oauth.example.test"]
 
     fixture_source = _find_repo_file("api/scripts/thin_provider_fixture.py").read_text()
     assert "scheduler_fixture_server.main()" in fixture_source

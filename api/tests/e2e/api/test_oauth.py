@@ -73,6 +73,29 @@ class TestOAuthConnectionCRUD:
             headers=platform_admin.headers,
         )
 
+    def test_refresh_workload_assertion(
+        self, e2e_client, secrets_reader_platform_admin, test_integration,
+    ):
+        headers = secrets_reader_platform_admin.headers
+        connection_url = f"/api/oauth/connections/{test_integration['id']}"
+        created = e2e_client.post(
+            "/api/oauth/connections",
+            headers=headers,
+            json={
+                "integration_id": test_integration["id"],
+                "oauth_flow_type": "client_credentials",
+                "client_id": "fixture-workload-client",
+                "assertion_source_id": "workload-test",
+            },
+        )
+        assert created.status_code == 201, created.text
+        try:
+            refreshed = e2e_client.post(f"{connection_url}/refresh", headers=headers)
+            assert refreshed.status_code == 200, refreshed.text
+            assert refreshed.json()["success"] is True
+        finally:
+            e2e_client.delete(connection_url, headers=headers)
+
     def test_create_oauth_connection(self, e2e_client, platform_admin, test_integration):
         """Platform admin can create an OAuth connection."""
         # Connection name is derived from integration.name

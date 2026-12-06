@@ -249,6 +249,7 @@ async def create_connection(
         )
 
     assertion = None
+    scopes = request.scopes.split(",") if request.scopes else []
     if request.assertion_source_id is not None:
         try:
             source, assertion = await exchange_bound_source(
@@ -263,7 +264,7 @@ async def create_connection(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         request.client_id = str(source.client_id)
         request.token_url = str(source.token_endpoint)
-        request.scopes = source.scope
+        scopes = source.scope.split()
         request.audience = None
 
     # Create OAuth provider with integration_id
@@ -282,7 +283,7 @@ async def create_connection(
         encrypted_client_secret=encrypted_secret,
         authorization_url=request.authorization_url,
         token_url=request.token_url,
-        scopes=request.scopes.split(",") if request.scopes else [],
+        scopes=scopes,
         audience=request.audience,
         status="not_connected",
         created_by=ctx.user.email,
@@ -364,7 +365,7 @@ async def update_connection(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         request.client_id = str(source.client_id)
         request.token_url = str(source.token_endpoint)
-        request.scopes = [source.scope]
+        request.scopes = source.scope.split()
         provider.audience = None
         provider.encrypted_client_secret = b""
         provider.token_url_defaults = {}
@@ -677,7 +678,11 @@ async def refresh_token(
                 detail="No refresh token available for this connection",
             )
 
-    if provider.oauth_flow_type == "client_credentials" and not provider.encrypted_client_secret:
+    if (
+        provider.oauth_flow_type == "client_credentials"
+        and not provider.encrypted_client_secret
+        and not provider.provider_metadata.get("assertion_source_id")
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Client secret is required for client_credentials flow",
