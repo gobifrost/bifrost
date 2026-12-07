@@ -7,9 +7,6 @@ import logging
 import subprocess
 import sys
 
-from packaging.requirements import InvalidRequirement, Requirement
-from packaging.utils import canonicalize_name
-
 from shared.subprocess_env import package_tool_env
 from src.services.execution.requirements_setup_result import RequirementsInstallResult
 
@@ -32,29 +29,18 @@ def _get_installed_packages() -> list[dict[str, str]]:
     return []
 
 
-def _requirement_name(line: str) -> str:
-    return canonicalize_name(Requirement(line).name)
-
-
 def _update_requirements_status(result: RequirementsInstallResult) -> None:
-    from src.core.requirements_cache import get_requirements_sync
-    from src.services.execution.simple_worker import _parse_requirement_lines
-
-    content = get_requirements_sync()
-    if not content:
-        result.requirements_total = 0
-        result.requirements_installed = 0
+    if not result.attempted:
         return
 
-    try:
-        lines = _parse_requirement_lines(content)
-    except ValueError:
-        result.requirements_total = result.requirements_installed = 0
-        return  # install_requirements already reports the malformed options.
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
+
     required: set[str] = set()
-    for line in lines:
+    # Report the snapshot used by this install, even if requirements changed during pip.
+    for line in result.attempted:
         try:
-            required.add(_requirement_name(line))
+            required.add(canonicalize_name(Requirement(line).name))
         except InvalidRequirement:
             # Source directives/URLs are successful install targets, not a
             # distribution identity we can compare with pip list.
