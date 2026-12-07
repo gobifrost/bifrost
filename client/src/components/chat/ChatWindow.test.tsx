@@ -59,6 +59,7 @@ const attachmentServiceRef = {
 	upload: vi.fn(),
 	deleteUnbound: vi.fn(),
 };
+const messageWindowRef = vi.fn();
 
 vi.mock("@/services/chatAttachments", () => ({
 	uploadChatAttachments: (...args: unknown[]) =>
@@ -74,6 +75,7 @@ vi.mock("@/hooks/useChat", () => ({
 	}),
 	useCreateConversation: () => createConversationRef,
 	useChatModelProfiles: () => modelProfileDataRef,
+	getMessages: (...args: unknown[]) => messageWindowRef(...args),
 }));
 
 vi.mock("@/hooks/useChatStream", () => ({
@@ -90,6 +92,7 @@ const storeSelectors = {
 	projectionsByConversation: {} as Record<string, unknown>,
 	todos: [] as unknown[],
 	getToolExecution: vi.fn(() => undefined),
+	setMessages: vi.fn(),
 };
 
 vi.mock("@/stores/chatStore", () => ({
@@ -136,7 +139,10 @@ vi.mock("./ChatInput", () => ({
 	}) => (
 		<div>
 			<p>{`${modelProfileId ?? "none"}|${contextUsage?.model_profile_id ?? "none"}`}</p>
-			<button type="button" onClick={() => onModelProfileChange?.("profile-pro")}>
+			<button
+				type="button"
+				onClick={() => onModelProfileChange?.("profile-pro")}
+			>
 				Choose pro
 			</button>
 			<input
@@ -212,6 +218,7 @@ beforeEach(() => {
 	chatInputFilesRef.current = [];
 	attachmentServiceRef.upload.mockReset();
 	attachmentServiceRef.deleteUnbound.mockReset();
+	messageWindowRef.mockReset();
 	storeSelectors.setActiveConversation.mockReset();
 	storeSelectors.setActiveAgent.mockReset();
 	storeSelectors.messagesByConversation = {};
@@ -219,6 +226,7 @@ beforeEach(() => {
 	storeSelectors.streamingMessageIds = {};
 	storeSelectors.projectionsByConversation = {};
 	storeSelectors.todos = [];
+	storeSelectors.setMessages.mockReset();
 	mockNavigate.mockReset();
 });
 
@@ -266,9 +274,13 @@ describe("ChatWindow — empty states", () => {
 			<ChatWindow conversationId="c-1" />,
 		);
 
-		expect(screen.getByText("profile-balanced|profile-balanced")).toBeInTheDocument();
+		expect(
+			screen.getByText("profile-balanced|profile-balanced"),
+		).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Choose pro" }));
-		expect(screen.getByText("profile-pro|profile-balanced")).toBeInTheDocument();
+		expect(
+			screen.getByText("profile-pro|profile-balanced"),
+		).toBeInTheDocument();
 
 		rerender(<ChatWindow conversationId={undefined} />);
 		rerender(<ChatWindow conversationId="c-2" />);
@@ -321,6 +333,45 @@ describe("ChatWindow — loading state", () => {
 });
 
 describe("ChatWindow — messages render & send", () => {
+	it("loads an older message window before focusing a linked receipt", async () => {
+		messagesRef.data = [
+			{
+				id: "newer-message",
+				role: "assistant",
+				content: "Latest receipt",
+				sequence: 201,
+				created_at: "2026-04-20T00:00:00Z",
+			},
+		];
+		messageWindowRef.mockResolvedValue([
+			{
+				id: "older-message",
+				role: "assistant",
+				content: "Linked historical receipt",
+				sequence: 1,
+				created_at: "2026-04-19T00:00:00Z",
+			},
+		]);
+
+		renderWithProviders(<ChatWindow conversationId="c-1" />, {
+			initialEntries: ["/chat/c-1#chat-message-older-message"],
+		});
+
+		await waitFor(() =>
+			expect(messageWindowRef).toHaveBeenCalledWith("c-1", {
+				beforeSequence: 201,
+				limit: 200,
+			}),
+		);
+		expect(storeSelectors.setMessages).toHaveBeenCalledWith(
+			"c-1",
+			expect.arrayContaining([
+				expect.objectContaining({ id: "older-message" }),
+				expect.objectContaining({ id: "newer-message" }),
+			]),
+		);
+	});
+
 	it("shows an immediate thinking activity line while the run is starting", () => {
 		messagesRef.data = [
 			{
@@ -594,7 +645,9 @@ describe("ChatWindow — messages render & send", () => {
 			"test-id",
 		);
 		expect(storeSelectors.setActiveAgent).toHaveBeenCalledWith(null);
-		expect(mockNavigate).toHaveBeenCalledWith("/chat/test-id", { state: { preserveChatDraft: true } });
+		expect(mockNavigate).toHaveBeenCalledWith("/chat/test-id", {
+			state: { preserveChatDraft: true },
+		});
 		expect(streamRef.sendMessage).toHaveBeenCalledWith(
 			"hello from draft",
 			"test-id",
@@ -644,6 +697,8 @@ describe("ChatWindow — messages render & send", () => {
 		expect(streamRef.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(
 			storeSelectors.setActiveConversation.mock.invocationCallOrder[0],
 		);
-		expect(mockNavigate).toHaveBeenCalledWith("/chat/new-conversation", { state: { preserveChatDraft: true } });
+		expect(mockNavigate).toHaveBeenCalledWith("/chat/new-conversation", {
+			state: { preserveChatDraft: true },
+		});
 	});
 });

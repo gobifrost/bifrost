@@ -353,15 +353,18 @@ async def test_loaded_child_capability_uses_its_bound_workflow_in_the_owning_run
         skill_steps = [
             step
             for step in steps
-            if step.content and step.content.get("tool_name") == model.child_tool_name
+            if (
+                step.projected_content
+                and step.projected_content.get("tool_name") == model.child_tool_name
+            )
         ]
         assert [step.type for step in skill_steps] == ["tool_call", "tool_result"]
         for step in skill_steps:
-            assert step.content is not None
-            assert step.content["source_agent_id"] == child["id"]
-            assert step.content["source_tool_name"] == f"wf_{test_tool_workflow['name']}"
-            assert step.content["source_path_agent_ids"] == [root["id"], child["id"]]
-            assert step.content["capability_id"] == (
+            assert step.projected_content is not None
+            assert step.projected_content["source_agent_id"] == child["id"]
+            assert step.projected_content["source_tool_name"] == f"wf_{test_tool_workflow['name']}"
+            assert step.projected_content["source_path_agent_ids"] == [root["id"], child["id"]]
+            assert step.projected_content["capability_id"] == (
                 f"bifrost_agent_{UUID(child['id']).hex}"
             )
 
@@ -505,19 +508,19 @@ async def test_native_delegate_task_runs_a_transitive_child_without_a_middle_run
             step
             for step in steps
             if step.type == "tool_result"
-            and step.content
-            and step.content["tool_name"] == "delegate_task"
+            and step.projected_content
+            and step.projected_content["tool_name"] == "delegate_task"
         )
-        assert delegation_result.content is not None
-        assert delegation_result.content["child_run_id"] == str(child_run.id)
-        assert delegation_result.content["result"] == "Durable native child result."
-        assert delegation_result.content["source_agent_id"] == middle["id"]
-        assert delegation_result.content["source_path_agent_ids"] == [
+        assert delegation_result.projected_content is not None
+        assert delegation_result.projected_content["child_run_id"] == str(child_run.id)
+        assert delegation_result.projected_content["result"] == "Durable native child result."
+        assert delegation_result.projected_content["source_agent_id"] == middle["id"]
+        assert delegation_result.projected_content["source_path_agent_ids"] == [
             root["id"],
             middle["id"],
         ]
-        assert delegation_result.content["delegated_agent_id"] == child["id"]
-        assert delegation_result.content["delegated_target_path_agent_ids"] == [
+        assert delegation_result.projected_content["delegated_agent_id"] == child["id"]
+        assert delegation_result.projected_content["delegated_target_path_agent_ids"] == [
             root["id"],
             middle["id"],
             child["id"],

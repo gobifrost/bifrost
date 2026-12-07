@@ -42,3 +42,19 @@ def test_run_public_preserves_empty_error() -> None:
 
     assert public_run is not None
     assert public_run.error is None
+
+
+def test_historical_assistant_arguments_remain_readable_and_private_child_hides_them():
+    from src.models.enums import MessageRole
+    from src.models.orm import Message
+    from src.services.chat_runs import _public_message
+
+    message = Message(
+        id=uuid4(), conversation_id=uuid4(), role=MessageRole.ASSISTANT, sequence=1,
+        created_at=datetime.now(timezone.utc), content="Checking the ticket.",
+        tool_calls=[{"id": "call", "name": "lookup", "arguments": '{"ticket": 123}'}],
+    )
+    visible = _public_message(message)
+    assert visible.tool_calls is not None
+    assert visible.tool_calls[0].arguments == {"ticket": 123}
+    assert _public_message(message, redact_tool_evidence=True).tool_calls is None

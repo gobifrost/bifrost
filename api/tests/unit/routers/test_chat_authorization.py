@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from src.routers import chat, websocket
+from src.services.specialist_threads import SpecialistThreadUnavailable
 
 
 async def test_chat_route_requires_chat_execute_at_original_home_organization(monkeypatch):
@@ -80,7 +81,11 @@ async def test_chat_socket_subscription_requires_chat_permission_and_conversatio
         )
     )
     db = AsyncMock()
-    db.get.return_value = SimpleNamespace(is_active=True, user_id=owner_id)
+    db.get.return_value = SimpleNamespace(
+        is_active=True,
+        channel="chat",
+        user_id=owner_id,
+    )
 
     @asynccontextmanager
     async def database():
@@ -108,8 +113,57 @@ async def test_chat_socket_subscription_requires_chat_permission_and_conversatio
     )
 
     allows_permission.reset_mock()
-    db.get.return_value = SimpleNamespace(is_active=True, user_id=uuid4())
+    db.get.return_value = SimpleNamespace(
+        is_active=True,
+        channel="chat",
+        user_id=uuid4(),
+    )
     assert not await websocket.can_access_conversation_current(
         SimpleNamespace(), str(conversation_id)
     )
     allows_permission.assert_not_called()
+
+
+async def test_chat_socket_specialist_subscription_uses_thread_acl_not_parent_ownership(
+    monkeypatch,
+):
+    home_organization_id = uuid4()
+    technician_id = uuid4()
+    conversation_id = uuid4()
+    caller = SimpleNamespace(
+        ctx=SimpleNamespace(
+            user_id=technician_id,
+            home_organization_id=home_organization_id,
+        )
+    )
+    db = AsyncMock()
+    db.get.return_value = SimpleNamespace(
+        is_active=True,
+        channel="specialist",
+        user_id=uuid4(),
+    )
+
+    @asynccontextmanager
+    async def database():
+        yield db
+
+    authorize = AsyncMock(return_value=(SimpleNamespace(), caller))
+    allows_permission = MagicMock(return_value=True)
+    monkeypatch.setattr(websocket, "get_db_context", database)
+    monkeypatch.setattr(websocket, "_current_ws_caller", AsyncMock(return_value=caller))
+    monkeypatch.setattr(websocket, "allows_permission", allows_permission)
+    monkeypatch.setattr(
+        "src.services.specialist_threads.authorize_specialist_thread", authorize
+    )
+
+    assert await websocket.can_access_conversation_current(
+        SimpleNamespace(), str(conversation_id)
+    )
+    authorize.assert_awaited_once_with(db, caller, conversation_id)
+    allows_permission.assert_called_once_with(caller, "chat.execute", home_organization_id)
+
+    authorize.reset_mock(side_effect=True)
+    authorize.side_effect = SpecialistThreadUnavailable("Specialist thread is unavailable")
+    assert not await websocket.can_access_conversation_current(
+        SimpleNamespace(), str(conversation_id)
+    )

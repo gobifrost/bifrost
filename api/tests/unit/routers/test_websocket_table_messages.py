@@ -248,7 +248,7 @@ async def test_revoked_chat_permission_removes_owned_conversation_subscription(m
         )
     )
     db = AsyncMock()
-    db.get.return_value = SimpleNamespace(is_active=True, user_id=owner_id)
+    db.get.return_value = SimpleNamespace(is_active=True, channel="chat", user_id=owner_id)
 
     @asynccontextmanager
     async def database():

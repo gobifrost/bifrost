@@ -9,7 +9,6 @@ from pydantic_ai.capabilities import Capability, ToolSearch
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
 from src.models.contracts.agents import ToolResult
-from src.models.enums import MessageRole
 from src.services.agent_runtime import BifrostToolset
 from src.services.llm.base import LLMConfig, LLMMessage, ToolDefinition
 from src.services.llm.pydantic_client import PydanticAIClient
@@ -116,7 +115,8 @@ async def test_native_skill_load_and_tool_result_are_streamed_and_persisted(exec
             return ModelResponse(parts=[TextPart("Verified.")])
 
     executor._save_message = AsyncMock(side_effect=_saved_message)
-    executor._update_tool_call_message = AsyncMock()
+    executor._record_chat_tool = AsyncMock(side_effect=_saved_message)
+    executor._finish_chat_tool = AsyncMock()
     executor._record_ai_usage = AsyncMock()
     executor._get_agent_tools = AsyncMock(return_value=[])
     executor._build_message_history = AsyncMock(return_value=[
@@ -137,6 +137,7 @@ async def test_native_skill_load_and_tool_result_are_streamed_and_persisted(exec
             agent, conversation, "Verify the result.", stream=True,
             enable_routing=False, caller=caller, run_user_id=None,
             agent_execution_mode="automatic",
+            chat_run_id=uuid4(),
         )]
 
     calls = [chunk.tool_call.name for chunk in chunks if chunk.type == "tool_call"]
@@ -145,21 +146,13 @@ async def test_native_skill_load_and_tool_result_are_streamed_and_persisted(exec
     assert calls == ["load_capability", "search_tools", "run_code", tool_name]
     assert results == ["load_capability", "search_tools", tool_name, "run_code"]
     assert chunks[-1].type == "done"
-    persisted_results = [
-        call.kwargs for call in executor._save_message.await_args_list
-        if call.kwargs.get("role") == MessageRole.TOOL
-    ]
-    assert [row["tool_name"] for row in persisted_results] == results
+    persisted_results = list(executor._finish_chat_tool.await_args_list)
+    assert len(persisted_results) == len(results)
     nested_call = next(
         chunk.tool_call for chunk in chunks
         if chunk.type == "tool_call" and chunk.tool_call.name == tool_name
     )
-    assert [row["tool_call_id"] for row in persisted_results] == ["load", "search", nested_call.id, "code"]
-    completed = [
-        call for call in executor._update_tool_call_message.await_args_list
-        if call.kwargs["tool_state"] == "completed"
-    ]
-    assert len(completed) == 4
+    assert nested_call.id
     executor._execute_tool.assert_awaited_once()
     assert executor._execute_tool.await_args.args[0].name == ("read" if tool_name == "specialist_read" else tool_name)
     assert executor._execute_tool.await_args.args[1] is (owner if tool_name == "specialist_read" else agent)

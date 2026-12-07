@@ -14,11 +14,12 @@ import json
 import logging
 import re
 import time
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import redis.asyncio as aioredis
@@ -27,10 +28,16 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 from pydantic_ai import Agent as PydanticAgent
+from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import ToolCallPart, ToolReturn
+from pydantic_ai.tools import DeferredToolRequests, ToolDefinition as PydanticToolDefinition
+from pydantic_ai_harness import AskUser
+from pydantic import ValidationError
 from pydantic_ai.usage import RunUsage
 
-from src.models.orm.agents import Agent, AgentDelegation
+from src.models.orm.agents import Agent, AgentDelegation, ConversationToolInvocation
 from src.models.orm.agent_runs import AgentRun, AgentRunStep
 from src.services.authorization.enforce import Caller, load_caller
 from src.services.authorization.agent_runtime import (
@@ -67,7 +74,8 @@ from src.services.agent_runtime import (
 from src.services.agent_runtime.empty_output import EmptyOutputCircuitBreaker
 from src.services.agent_runtime.composition import build_agent_composition
 from src.services.agent_runtime.tool_policy import build_automatic_code_mode_capabilities
-from src.services.agent_runtime.toolset import code_mode_safe_name_map
+from src.services.agent_runtime.toolset import code_mode_safe_name_map, get_code_mode_tool_result_scope
+from src.services.conversation_tool_invocations import new_invocation
 from src.services.ai_behavior_service import (
     AGENT_EXECUTION_MODE_METADATA_KEY,
     AgentExecutionMode,
@@ -95,6 +103,9 @@ from src.services.mcp_client.errors import (
 )
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from src.services.specialist_threads import SpecialistTurn
 
 MAX_DELEGATION_DEPTH = 5  # Prevent infinite delegation chains
 DELEGATION_TIMEOUT_SECONDS = 600  # 10 minutes per delegation
@@ -328,6 +339,44 @@ def format_delegation_timeout_receipt(
     return bounded if isinstance(bounded, str) else str(bounded)
 
 
+class _ObserveWorkerTools(AbstractCapability[object]):
+    """Record native Pydantic tool lifecycles without changing its transport."""
+
+    def __init__(
+        self,
+        execute: Callable[
+            [ToolCallPart, dict[str, Any], Callable[[dict[str, Any]], Awaitable[Any]]],
+            Awaitable[Any],
+        ],
+        rejected: Callable[[ToolCallPart, Exception], Awaitable[None]],
+    ) -> None:
+        self._execute = execute
+        self._rejected = rejected
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[object],
+        *,
+        call: ToolCallPart,
+        tool_def: PydanticToolDefinition,
+        args: dict[str, Any],
+        handler: Callable[[dict[str, Any]], Awaitable[Any]],
+    ) -> Any:
+        return await self._execute(call, args, handler)
+
+    async def on_tool_validate_error(
+        self,
+        ctx: RunContext[object],
+        *,
+        call: ToolCallPart,
+        tool_def: PydanticToolDefinition,
+        args: str | dict[str, Any],
+        error: ValidationError | ModelRetry,
+    ) -> dict[str, Any]:
+        await self._rejected(call, error)
+        raise error
+
+
 class AutonomousAgentExecutor:
     """Execute an agent autonomously (no streaming, no chat session).
 
@@ -353,9 +402,9 @@ class AutonomousAgentExecutor:
         self._ancestor_run_ids = _ancestor_run_ids
         self._tool_workflow_id_map: dict[str, UUID] = {}
         self._current_run_id: str = ""
-        self._last_delegation_run_id: str | None = None
-        self._last_workflow_execution_id: str | None = None
-        self._last_workflow_execution_is_error = False
+        self._tool_receipt: ContextVar[dict[str, Any] | None] = ContextVar(
+            "worker_tool_receipt", default=None
+        )
         # Whose identity tool calls use; run() sets it (see ActingUser).
         self._acting: ActingUser | None = None
         # The Run As user, handed unchanged to delegated children.
@@ -368,6 +417,7 @@ class AutonomousAgentExecutor:
         self._run_user_id: UUID | None = None
         # Buffers for Redis-first pattern (flushed to DB after run completes)
         self._pending_steps: list[dict[str, Any]] = []
+        self._pending_invocations: list[ConversationToolInvocation] = []
         self._pending_ai_usage: list[dict[str, Any]] = []
         # Terminal child outcomes belonging to this executor. This closes the
         # cancellation gap where a nested child is finalized but its parent
@@ -413,6 +463,7 @@ class AutonomousAgentExecutor:
         run_as: ActingUser | None,
         acting: ActingUser | None = None,
         agent_execution_mode: AgentExecutionMode | None = None,
+        specialist_turn: SpecialistTurn | None = None,
     ) -> dict:
         """Execute an autonomous agent run.
 
@@ -483,7 +534,14 @@ class AutonomousAgentExecutor:
             self._acting_user_id = principal.user_id
 
         async with self._session_factory() as db:
-            llm_configs = await get_llm_configs(db, profile_id=agent.llm_profile_id)
+            llm_configs = await get_llm_configs(
+                db,
+                profile_id=(
+                    specialist_turn.profile_id
+                    if specialist_turn is not None
+                    else agent.llm_profile_id
+                ),
+            )
             context_window = await chain_context_window(db, llm_configs)
         llm_config = llm_configs[0]
         model_name = llm_config.model
@@ -559,9 +617,10 @@ class AutonomousAgentExecutor:
                 }
             tool_definitions = list(composition.entry_definitions)
         last_response_content = ""
+        response_number = 0
 
         async def record_model_event(event: ModelCallEvent) -> None:
-            nonlocal step_number, model_name, last_response_content
+            nonlocal step_number, model_name, last_response_content, response_number
             if event.type == "request":
                 if await self._check_cancelled(run_id):
                     raise AgentRunCancelled("Cancelled by user")
@@ -592,6 +651,7 @@ class AutonomousAgentExecutor:
 
             response = event.response
             assert response is not None
+            response_number += 1
             request_usage = response.usage
             if response.model_name:
                 model_name = response.model_name
@@ -644,10 +704,6 @@ class AutonomousAgentExecutor:
         async def execute_tool(name: str, arguments: dict[str, Any], tool_call_id: str) -> Any:
             if await self._check_cancelled(run_id):
                 raise AgentRunCancelled("Cancelled by user during tool execution")
-            self._last_workflow_execution_id = None
-            self._last_workflow_execution_is_error = False
-            if name.startswith("delegate_to_") or name == "delegate_task":
-                self._last_delegation_run_id = None
             owner = agent
             workflow_ids = None
             if composition is not None:
@@ -662,31 +718,56 @@ class AutonomousAgentExecutor:
                 workflow_ids=workflow_ids,
             )
 
-        async def record_tool_event(event: ToolEvent) -> None:
-            nonlocal step_number
-            step_number += 1
-            if event.type == "tool_call":
-                self._last_workflow_execution_id = None
-                self._last_workflow_execution_is_error = False
-                self._last_delegation_run_id = None
-                await self._record_step(
-                    run_id,
-                    step_number,
-                    "tool_call",
-                    {
-                        "tool_name": event.tool_name,
-                        "arguments": event.arguments,
-                        **((composition.provenance_for(event.tool_name, event.arguments) or {})
-                           if composition is not None else {}),
-                    },
-                )
-                return
+        invocations: dict[tuple[int, str, str | None], ConversationToolInvocation] = {}
+        effect_receipts: dict[tuple[int, str, str | None], dict[str, Any]] = {}
 
+        def invocation_key(call_id: str | None) -> tuple[int, str, str | None]:
+            if not call_id:
+                raise RuntimeError("Tool lifecycle event has no native call identity")
+            scope = get_code_mode_tool_result_scope()
+            outer_id = scope.outer_tool_call_id if scope else None
+            return (response_number, call_id, outer_id if outer_id != call_id else None)
+
+        async def start_tool(
+            key: tuple[int, str, str | None], name: str, arguments: dict[str, Any],
+        ) -> None:
+            nonlocal step_number
+            if key in invocations:
+                return
+            turn, call_id, outer_id = key
+            parent = invocations[(turn, outer_id, None)] if outer_id is not None else None
+            step_number += 1
+            invocation = new_invocation(
+                UUID(run_id), call_id, step_number, name, arguments,
+                parent_id=parent.id if parent else None,
+            )
+            provenance = (
+                composition.provenance_for(name, arguments)
+                if composition is not None
+                else None
+            )
+            invocation.audit["provenance"] = provenance or {}
+            invocations[key] = invocation
+            self._pending_invocations.append(invocation)
+            await self._record_step(
+                run_id, step_number, "tool_call", invocation.call_step_content(),
+                invocation_id=invocation.id,
+            )
+
+        async def finish_tool(
+            key: tuple[int, str, str | None], event: ToolEvent,
+        ) -> None:
+            nonlocal step_number
+            invocation = invocations.get(key)
+            if invocation is None or "result_step" in invocation.audit:
+                return
+            receipt = effect_receipts.get(key, {})
+            is_error = event.type == "tool_error" or bool(receipt.get("is_error"))
             content: dict[str, Any] = {
                 "tool_name": event.tool_name,
-                "is_error": event.type == "tool_error" or self._last_workflow_execution_is_error,
-                **((composition.provenance_for(event.tool_name, event.arguments) or {})
-                   if composition is not None else {}),
+                **invocation.audit["provenance"],
+                **receipt,
+                "is_error": is_error,
             }
             if event.type == "tool_error":
                 content["error"] = event.error
@@ -697,19 +778,77 @@ class AutonomousAgentExecutor:
                 content["result"] = result
                 if result_truncated:
                     content["result_truncated"] = True
-            if self._last_delegation_run_id and (
-                event.tool_name.startswith("delegate_to_") or event.tool_name == "delegate_task"
-            ):
-                content["child_run_id"] = self._last_delegation_run_id
-            if self._last_workflow_execution_id:
-                content["execution_id"] = self._last_workflow_execution_id
+            invocation.audit["result_step"] = content
+            step_number += 1
             await self._record_step(
                 run_id,
                 step_number,
                 event.type,
                 content,
                 duration_ms=event.duration_ms,
+                invocation_id=invocation.id,
             )
+
+        async def record_tool_event(event: ToolEvent) -> None:
+            key = invocation_key(event.call_id)
+            if event.type == "tool_call":
+                self._tool_receipt.set(effect_receipts.setdefault(key, {}))
+                await start_tool(key, event.tool_name, event.arguments)
+                return
+            await finish_tool(key, event)
+
+        async def record_validation_error(call: ToolCallPart, error: Exception) -> None:
+            key = invocation_key(call.tool_call_id)
+            await start_tool(key, call.tool_name, call.args_as_dict())
+            await finish_tool(key, ToolEvent(
+                type="tool_error", tool_name=call.tool_name, arguments={},
+                call_id=call.tool_call_id, error=str(error),
+            ))
+
+        async def observe_native_tool(
+            call: ToolCallPart,
+            arguments: dict[str, Any],
+            handler: Callable[[dict[str, Any]], Awaitable[Any]],
+        ) -> Any:
+            if specialist_turn is not None and call.tool_name == "ask_user_question":
+                # Deferred requests are committed by specialist-thread finish,
+                # which owns the checkpoint and its later native return.
+                return await handler(arguments)
+            key = invocation_key(call.tool_call_id)
+            await start_tool(key, call.tool_name, call.args_as_dict())
+            token = self._tool_receipt.set(effect_receipts.setdefault(key, {}))
+            started = time.monotonic()
+            try:
+                result = await handler(arguments)
+                value = result.return_value if isinstance(result, ToolReturn) else result
+                if call.tool_name == "load_capability":
+                    value = {"capability_id": arguments.get("id"), "loaded": True}
+                elif call.tool_name == "search_tools":
+                    value = {"searched": True, "query_count": len(arguments.get("queries", []))}
+                is_error = (
+                    call.tool_name == "delegate_task"
+                    and isinstance(value, str)
+                    and value.startswith("Error:")
+                )
+                await finish_tool(key, ToolEvent(
+                    type="tool_error" if is_error else "tool_result",
+                    tool_name=call.tool_name,
+                    arguments=arguments,
+                    call_id=call.tool_call_id,
+                    result=None if is_error else value,
+                    error=value if is_error and isinstance(value, str) else None,
+                    duration_ms=int((time.monotonic() - started) * 1_000),
+                ))
+                return result
+            except Exception as exc:
+                await finish_tool(key, ToolEvent(
+                    type="tool_error", tool_name=call.tool_name, arguments=arguments,
+                    call_id=call.tool_call_id, error=str(exc),
+                    duration_ms=int((time.monotonic() - started) * 1_000),
+                ))
+                raise
+            finally:
+                self._tool_receipt.reset(token)
 
         chain = build_chain_model(
             llm_configs,
@@ -768,6 +907,8 @@ class AutonomousAgentExecutor:
             capabilities=[
                 *build_runtime_capabilities(budget, context_window=context_window),
                 empty_output_guard,
+                _ObserveWorkerTools(observe_native_tool, record_validation_error),
+                *([AskUser(answerer=None)] if specialist_turn is not None else []),
                 *(composition.capabilities(
                     execute_tool,
                     record_tool_event,
@@ -788,14 +929,39 @@ class AutonomousAgentExecutor:
         status = "completed"
         final_content = ""
         error: str | None = None
+        native_conversation = None
+        previous_conversation = specialist_turn.conversation if specialist_turn else None
+        resume_conversation = (
+            replace(previous_conversation, usage=usage)
+            if previous_conversation is not None
+            else None
+        )
         try:
             result = await runtime.run(
-                user_content,
+                specialist_turn.prompt if specialist_turn is not None else user_content,
+                output_type=[str, DeferredToolRequests] if specialist_turn is not None else str,
+                conversation=resume_conversation,
+                deferred_tool_results=(
+                    specialist_turn.deferred_results if specialist_turn is not None else None
+                ),
                 usage_limits=budget.usage_limits(),
-                usage=usage,
-                conversation_id=run_id,
+                usage=None if resume_conversation is not None else usage,
+                conversation_id=(
+                    str(specialist_turn.thread_id)
+                    if specialist_turn is not None and specialist_turn.conversation is None
+                    else None if specialist_turn is not None else run_id
+                ),
             )
-            final_content = result.output
+            if specialist_turn is not None:
+                if isinstance(result.output, DeferredToolRequests) and (
+                    len(result.output.calls) != 1
+                    or result.output.approvals
+                    or result.output.calls[0].tool_name != "ask_user_question"
+                ):
+                    raise ValueError("Specialist review expects one deferred question")
+                native_conversation = result.conversation
+            if isinstance(result.output, str):
+                final_content = result.output
             if empty_output_guard.handoff_triggered:
                 step_number += 1
                 await self._record_step(
@@ -877,6 +1043,8 @@ class AutonomousAgentExecutor:
         }
         if error and status == "failed":
             response["error"] = error
+        if specialist_turn is not None and status == "completed":
+            response["native_conversation"] = native_conversation
         if chain.failover is not None and (path := chain.failover.fallback_path()):
             response["failover_path"] = path
         return response
@@ -907,6 +1075,10 @@ class AutonomousAgentExecutor:
         The buffers are kept, so a transaction that fails can be retried;
         a retrying caller checks :meth:`is_flushed` first.
         """
+        if self._pending_invocations:
+            session.add_all(self._pending_invocations)
+            await session.flush()
+
         # Flush steps from this executor
         if self._pending_steps:
             for step_data in self._pending_steps:
@@ -915,7 +1087,8 @@ class AutonomousAgentExecutor:
                     run_id=UUID(step_data["run_id"]),
                     step_number=step_data["step_number"],
                     type=step_data["type"],
-                    content=step_data.get("content"),
+                    content=None if step_data.get("invocation_id") else step_data.get("content"),
+                    invocation_id=step_data.get("invocation_id"),
                     tokens_used=step_data.get("tokens_used"),
                     duration_ms=step_data.get("duration_ms"),
                 )
@@ -1017,10 +1190,12 @@ class AutonomousAgentExecutor:
                 else self._current_run_id or None
             ),
         )
-        self._last_workflow_execution_id = response.execution_id
-        self._last_workflow_execution_is_error = response.status.value != "Success"
+        is_error = response.status.value != "Success"
+        receipt = self._tool_receipt.get()
+        if receipt is not None:
+            receipt.update(execution_id=response.execution_id, is_error=is_error)
 
-        if self._last_workflow_execution_is_error:
+        if is_error:
             return "Error: " + json.dumps(workflow_failure_receipt(response), default=str)
 
         if not response.result:
@@ -1401,7 +1576,9 @@ class AutonomousAgentExecutor:
             if child_caller.ctx is None:
                 raise ToolError("Delegated agent run has no current caller")
 
-        self._last_delegation_run_id = str(sub_run_id)
+        receipt = self._tool_receipt.get()
+        if receipt is not None:
+            receipt["child_run_id"] = str(sub_run_id)
 
         ancestor_run_ids = self._ancestor_run_ids
         if parent_run_id and parent_run_id not in ancestor_run_ids:
@@ -1745,6 +1922,7 @@ class AutonomousAgentExecutor:
         step_type: str,
         content: dict | None = None,
         *,
+        invocation_id: UUID | None = None,
         tokens_used: int | None = None,
         duration_ms: int | None = None,
     ) -> None:
@@ -1762,6 +1940,7 @@ class AutonomousAgentExecutor:
             "step_number": step_number,
             "type": step_type,
             "content": content,
+            "invocation_id": invocation_id,
             "tokens_used": tokens_used,
             "duration_ms": duration_ms,
         })
@@ -1773,6 +1952,7 @@ class AutonomousAgentExecutor:
             "step_number": step_number,
             "type": step_type,
             "content": content,
+            "invocation_id": str(invocation_id) if invocation_id else None,
             "tokens_used": tokens_used,
             "duration_ms": duration_ms,
         }

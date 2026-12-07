@@ -165,7 +165,7 @@ async def evaluate_against_prompt(
 
     transcript: list[dict] = []
     for s in steps:
-        content = s.content if isinstance(s.content, dict) else {}
+        content = s.projected_content or {}
         if s.type == "tool_call":
             transcript.append(
                 {

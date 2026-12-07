@@ -209,6 +209,43 @@ describe("ChatInput — @ mentions", () => {
 });
 
 describe("ChatInput — attachments and model profile", () => {
+	it("submits specialist replies as text only", async () => {
+		const onSend = vi.fn();
+		const { user } = renderWithProviders(
+			<ChatInput
+				onSend={onSend}
+				textOnly
+				modelProfiles={[
+					{
+						id: "profile-balanced",
+						name: "Balanced",
+						label: "Balanced",
+						capabilities: {
+							image_input: false,
+							pdf_input: false,
+							tool_calling: false,
+							source: "unknown",
+							fingerprint: "",
+						},
+					},
+				]}
+				modelProfileId="profile-balanced"
+			/>,
+		);
+
+		expect(
+			screen.queryByRole("button", { name: "Attach files" }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("combobox", { name: "Response model" }),
+		).not.toBeInTheDocument();
+
+		await user.type(screen.getByLabelText("Chat input"), "Need approval");
+		await user.click(screen.getByRole("button", { name: "Send message" }));
+
+		expect(onSend).toHaveBeenCalledWith("Need approval", [], null);
+	});
+
 	it("shows the latest matching model context in a compact popout", async () => {
 		const { user } = renderWithProviders(
 			<ChatInput
@@ -262,7 +299,7 @@ describe("ChatInput — attachments and model profile", () => {
 					image_input: false,
 					pdf_input: false,
 					tool_calling: false,
-						source: "unknown",
+					source: "unknown",
 					fingerprint: "",
 				},
 			},
@@ -320,10 +357,9 @@ describe("ChatInput — attachments and model profile", () => {
 		expect(container.firstElementChild?.firstElementChild).toHaveClass(
 			"max-w-4xl",
 		);
-		expect(screen.getByLabelText("Chat input").closest(".bg-card")).toHaveClass(
-			"bg-card",
-			"text-card-foreground",
-		);
+		expect(
+			screen.getByLabelText("Chat input").closest(".bg-card"),
+		).toHaveClass("bg-card", "text-card-foreground");
 	});
 
 	it("keeps primary composer controls touch-sized on phones", () => {

@@ -177,6 +177,7 @@ export function ChatLayout({
 					<ChatWindow
 						conversationId={activeConversationId ?? undefined}
 						agentName={conversation?.agent_name}
+						textOnly={conversation?.channel === "specialist"}
 					/>
 				)}
 			</div>

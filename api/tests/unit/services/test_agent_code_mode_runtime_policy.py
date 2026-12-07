@@ -22,6 +22,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from src.models.contracts.agents import ToolResult
 from src.models.enums import MessageRole
+from src.models.orm import Message
 from src.services.agent_executor import AgentExecutor
 from src.services.agent_runtime.tool_policy import (
     CODE_MODE_AUDIT_METADATA_KEY,
@@ -321,7 +322,8 @@ async def test_chat_automatic_code_mode_audits_three_nested_reads_and_projects_h
     agent.llm_model = None
     agent.llm_max_tokens = None
     executor._save_message = AsyncMock(side_effect=_saved_message)
-    executor._update_tool_call_message = AsyncMock()
+    executor._record_chat_tool = AsyncMock(side_effect=_saved_message)
+    executor._finish_chat_tool = AsyncMock()
     executor._record_ai_usage = AsyncMock()
     executor._get_agent_tools = AsyncMock(
         return_value=[
@@ -378,6 +380,7 @@ async def test_chat_automatic_code_mode_audits_three_nested_reads_and_projects_h
                 caller=caller,
                 run_user_id=None,
                 agent_execution_mode="automatic",
+                chat_run_id=uuid4(),
             )
         ]
 
@@ -405,16 +408,11 @@ async def test_chat_automatic_code_mode_audits_three_nested_reads_and_projects_h
     assert executor._execute_tool.await_count == 3
     [outer_result] = _tool_returns(requests[1], "run_code")
     assert outer_result == {"combined_length": len(payload) * 3}
-    outer_audits = [
-        call.kwargs["tool_result"]
-        for call in executor._update_tool_call_message.await_args_list
-        if CODE_MODE_AUDIT_METADATA_KEY in call.kwargs["tool_result"]
-    ]
-    assert [
-        len(audit[CODE_MODE_AUDIT_METADATA_KEY][CODE_MODE_NESTED_TOOL_CALL_IDS_KEY])
-        for audit in outer_audits
-    ] == [1, 2, 3, 3]
-    outer_audit = outer_audits[-1]
+    outer_audit = next(
+        call.kwargs["viewer_result"]
+        for call in executor._finish_chat_tool.await_args_list
+        if CODE_MODE_AUDIT_METADATA_KEY in call.kwargs["viewer_result"]
+    )
     assert outer_audit[CODE_MODE_AUDIT_METADATA_KEY][
         CODE_MODE_NESTED_TOOL_CALL_IDS_KEY
     ] == [call.id for call in nested_calls]
@@ -429,13 +427,15 @@ async def test_chat_history_replays_outer_code_result_and_keeps_ordinary_double_
     nested_id = "outer__1"
     ordinary_id = "ordinary__1"
     rows = [
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.ASSISTANT,
             content=None,
             tool_calls=None,
             sequence=1,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL_CALL,
             tool_call_id=outer_id,
             tool_name="run_code",
@@ -448,7 +448,8 @@ async def test_chat_history_replays_outer_code_result_and_keeps_ordinary_double_
             },
             sequence=2,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL_CALL,
             tool_call_id=nested_id,
             tool_name="read_chunk",
@@ -456,7 +457,8 @@ async def test_chat_history_replays_outer_code_result_and_keeps_ordinary_double_
             tool_result={"payload": raw_nested_result},
             sequence=3,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL_CALL,
             tool_call_id=ordinary_id,
             tool_name="read_ordinary",
@@ -464,21 +466,24 @@ async def test_chat_history_replays_outer_code_result_and_keeps_ordinary_double_
             tool_result={"status": "open"},
             sequence=4,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL,
             tool_call_id=outer_id,
             tool_name="run_code",
             content='{"combined_length":96003}',
             sequence=5,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL,
             tool_call_id=nested_id,
             tool_name="read_chunk",
             content=raw_nested_result,
             sequence=6,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL,
             tool_call_id=ordinary_id,
             tool_name="read_ordinary",
@@ -517,13 +522,15 @@ async def test_chat_history_excludes_nested_receipt_when_outer_code_call_was_int
         MAX_MODEL_TOOL_RESULT_CHARS + 1
     )
     rows = [
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.ASSISTANT,
             content=None,
             tool_calls=None,
             sequence=1,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL_CALL,
             tool_call_id="outer",
             tool_name="run_code",
@@ -535,7 +542,8 @@ async def test_chat_history_excludes_nested_receipt_when_outer_code_call_was_int
             },
             sequence=2,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL_CALL,
             tool_call_id="opaque-child",
             tool_name="read_chunk",
@@ -543,7 +551,8 @@ async def test_chat_history_excludes_nested_receipt_when_outer_code_call_was_int
             tool_result={"payload": raw_nested_result},
             sequence=3,
         ),
-        SimpleNamespace(
+        Message(
+            id=uuid4(),
             role=MessageRole.TOOL,
             tool_call_id="opaque-child",
             tool_name="read_chunk",

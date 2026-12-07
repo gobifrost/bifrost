@@ -114,13 +114,25 @@ export async function deleteConversation(
 }
 
 /** Get messages for a conversation */
+interface MessageWindowOptions {
+	beforeSequence?: number;
+	limit?: number;
+}
+
 export async function getMessages(
 	conversationId: string,
+	{ beforeSequence, limit }: MessageWindowOptions = {},
 ): Promise<MessagePublic[]> {
 	const { data, error } = await apiClient.GET(
 		"/api/chat/conversations/{conversation_id}/messages",
 		{
-			params: { path: { conversation_id: conversationId } },
+			params: {
+				path: { conversation_id: conversationId },
+				query: {
+					before_sequence: beforeSequence,
+					limit,
+				},
+			},
 		},
 	);
 	if (error)

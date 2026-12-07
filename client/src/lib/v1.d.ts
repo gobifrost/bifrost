@@ -16622,6 +16622,11 @@ export interface components {
             attachment_ids?: string[];
             /** Model Profile Id */
             model_profile_id?: string | null;
+            /**
+             * Reply To Tool Call Id
+             * @description Deferred specialist question this message answers.
+             */
+            reply_to_tool_call_id?: string | null;
         };
         /**
          * ChatRunCreateResponse

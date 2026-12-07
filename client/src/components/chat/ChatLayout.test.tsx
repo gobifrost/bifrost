@@ -27,17 +27,22 @@ vi.mock("./ChatWindow", () => ({
 	ChatWindow: ({
 		conversationId,
 		agentName,
+		textOnly,
 	}: {
 		conversationId?: string;
 		agentName?: string | null;
+		textOnly?: boolean;
 	}) => (
 		<div data-marker="window">
-			{conversationId ?? "no-convo"}|{agentName ?? "no-agent"}
+			{conversationId ?? "no-convo"}|{agentName ?? "no-agent"}|
+			{String(textOnly)}
 		</div>
 	),
 }));
 vi.mock("./ArtifactsLibrary", () => ({
-	ArtifactsLibrary: () => <div data-marker="artifacts-library">Artifacts library</div>,
+	ArtifactsLibrary: () => (
+		<div data-marker="artifacts-library">Artifacts library</div>
+	),
 }));
 
 // Store state ChatLayout reads from.
@@ -79,9 +84,13 @@ beforeEach(() => {
 describe("ChatLayout — composition", () => {
 	it("renders both the sidebar and the chat window", () => {
 		const { container } = renderWithProviders(<ChatLayout />);
-		expect(container.querySelector('[data-marker="sidebar"]')).not.toBeNull();
-		expect(container.querySelector('[data-marker="window"]')).not.toBeNull();
-		expect(screen.getByText("no-convo|no-agent")).toBeInTheDocument();
+		expect(
+			container.querySelector('[data-marker="sidebar"]'),
+		).not.toBeNull();
+		expect(
+			container.querySelector('[data-marker="window"]'),
+		).not.toBeNull();
+		expect(screen.getByText("no-convo|no-agent|false")).toBeInTheDocument();
 	});
 
 	it("seeds the active conversation from initialConversationId prop", () => {
@@ -113,32 +122,57 @@ describe("ChatLayout — composition", () => {
 		renderWithProviders(<ChatLayout />);
 
 		// Stubbed ChatWindow renders `${conversationId}|${agentName}`.
-		expect(screen.getByText("c-1|DevBot")).toBeInTheDocument();
+		expect(screen.getByText("c-1|DevBot|false")).toBeInTheDocument();
+	});
+
+	it("uses a text-only composer for specialist conversations", () => {
+		storeState.activeConversationId = "c-1";
+		conversationRef.data = { channel: "specialist" };
+
+		renderWithProviders(<ChatLayout />);
+
+		expect(screen.getByText("c-1|no-agent|true")).toBeInTheDocument();
 	});
 
 	it("allows desktop artifacts navigation to be reopened", async () => {
 		const { user } = renderWithProviders(<ChatLayout view="artifacts" />);
-		await user.click(screen.getByRole("button", { name: "Close chat sidebar" }));
-		expect(screen.queryByRole("complementary", { name: "Chat navigation" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Open chat sidebar" }));
-		expect(screen.getByRole("complementary", { name: "Chat navigation" })).toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: "Close chat sidebar" }),
+		);
+		expect(
+			screen.queryByRole("complementary", { name: "Chat navigation" }),
+		).not.toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: "Open chat sidebar" }),
+		);
+		expect(
+			screen.getByRole("complementary", { name: "Chat navigation" }),
+		).toBeInTheDocument();
 	});
 
 	it("keeps mobile navigation closed until requested", () => {
 		mediaQueryState.matches = false;
 		renderWithProviders(<ChatLayout />);
-		expect(screen.getByRole("button", { name: "Open chat sidebar" })).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Open chat sidebar" }),
+		).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(screen.getByText("no-convo|no-agent")).toBeInTheDocument();
+		expect(screen.getByText("no-convo|no-agent|false")).toBeInTheDocument();
 	});
 
 	it("closes mobile navigation on selection and restores trigger focus", async () => {
 		mediaQueryState.matches = false;
 		const { user } = renderWithProviders(<ChatLayout />);
-		const trigger = screen.getByRole("button", { name: "Open chat sidebar" });
+		const trigger = screen.getByRole("button", {
+			name: "Open chat sidebar",
+		});
 		await user.click(trigger);
-		expect(screen.getByRole("dialog", { name: "Chat navigation" })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Mock select conversation" }));
+		expect(
+			screen.getByRole("dialog", { name: "Chat navigation" }),
+		).toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: "Mock select conversation" }),
+		);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(trigger).toHaveFocus();
 	});
@@ -146,9 +180,13 @@ describe("ChatLayout — composition", () => {
 	it("supports Escape from mobile artifact navigation", async () => {
 		mediaQueryState.matches = false;
 		const { user } = renderWithProviders(<ChatLayout view="artifacts" />);
-		const trigger = screen.getByRole("button", { name: "Open chat sidebar" });
+		const trigger = screen.getByRole("button", {
+			name: "Open chat sidebar",
+		});
 		await user.click(trigger);
-		expect(screen.getByRole("dialog", { name: "Chat navigation" })).toBeInTheDocument();
+		expect(
+			screen.getByRole("dialog", { name: "Chat navigation" }),
+		).toBeInTheDocument();
 		await user.keyboard("{Escape}");
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(trigger).toHaveFocus();
