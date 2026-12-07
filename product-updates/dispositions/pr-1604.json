@@ -1,0 +1,12 @@
+{
+  "key": "pr:1604",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal migration of existing Chat and Worker history that preserves transcript links, specialist access, and SDK read contracts.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1604"
+    ]
+  }
+}
