@@ -1,4 +1,6 @@
 """Tests for manifest parser."""
+from pathlib import Path
+
 import pytest
 from uuid import uuid4
 
@@ -3260,8 +3262,6 @@ class TestSolutionFilePolicyBundleRoundTrip:
 
     def test_capture_export_collect_round_trip(self, tmp_path):
         """A captured solution policy survives yaml export + CLI collect intact."""
-        import pathlib
-
         from bifrost.commands.solution import _collect_file_policies
         from src.services.solutions.export import _manifest_yaml
 
@@ -3293,7 +3293,7 @@ class TestSolutionFilePolicyBundleRoundTrip:
         (ws / ".bifrost").mkdir(parents=True)
         (ws / ".bifrost" / "file-policies.yaml").write_text(yaml_text)
 
-        collected = _collect_file_policies(pathlib.Path(ws))
+        collected = _collect_file_policies(Path(ws))
         by_id = {c["id"]: c for c in collected}
         assert set(by_id) == {root_id, prefix_id}
         # Root seed row round-trips with empty path + its ref list.
@@ -3306,12 +3306,10 @@ class TestSolutionFilePolicyBundleRoundTrip:
 
     def test_collect_absent_file_returns_empty(self, tmp_path):
         """No .bifrost/file-policies.yaml -> empty list (not an error)."""
-        import pathlib
-
         from bifrost.commands.solution import _collect_file_policies
 
         (tmp_path / ".bifrost").mkdir(parents=True)
-        assert _collect_file_policies(pathlib.Path(tmp_path)) == []
+        assert _collect_file_policies(Path(tmp_path)) == []
 
 
 def test_manifest_workflow_git_sync_view_ignores_requested_permissions():

@@ -220,6 +220,26 @@ async def test_writes_sharing_a_spent_budget_make_no_further_attempt():
 
 
 @pytest.mark.asyncio
+async def test_cancellation_during_attempt_discards_session():
+    factory = FakeSessionFactory()
+    started = asyncio.Event()
+
+    async def unit(_db: FakeSession) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(
+        run_with_database_retry(factory, unit, description="test write", budget=RetryBudget())
+    )
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert [session.released for session in factory.sessions] == ["invalidated"]
+
+
+@pytest.mark.asyncio
 async def test_cancellation_during_backoff_propagates():
     factory = FakeSessionFactory()
     unit, seen = _unit_failing([REFUSED] * 100)

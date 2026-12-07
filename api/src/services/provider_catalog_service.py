@@ -4,11 +4,8 @@ import logging
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from shared.ai_http_retry import MAX_ATTEMPTS, RETRYABLE_STATUS_CODES
-from src.services.agent_runtime.retry_transport import (
-    ai_retry_context,
-    get_ai_retry_http_client,
-)
+from shared.ai_http_retry import MAX_ATTEMPTS, RETRYABLE_STATUS_CODES, ai_retry_context
+from src.services.agent_runtime.retry_transport import get_ai_retry_http_client
 from src.services.model_pricing import is_openrouter_endpoint
 
 logger = logging.getLogger(__name__)

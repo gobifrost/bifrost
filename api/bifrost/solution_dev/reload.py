@@ -2,8 +2,7 @@
 manifest) changes."""
 from __future__ import annotations
 
-import pathlib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import click
 from watchdog.events import FileSystemEventHandler
@@ -23,7 +22,7 @@ class _PyChangeHandler(FileSystemEventHandler):
         path = str(getattr(event, "src_path", ""))
         # watchdog emits native paths; PureWindowsPath parses BOTH separators,
         # so these checks work for / and \ regardless of host platform.
-        parts = pathlib.PureWindowsPath(path).parts
+        parts = PureWindowsPath(path).parts
         # .bifrost/workflows.yaml feeds the name/UUID alias index — editing it
         # must re-resolve, or the dev loop serves stale aliases with no signal.
         is_workflow_manifest = (

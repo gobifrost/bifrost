@@ -1,0 +1,12 @@
+{
+  "key": "pr:1607",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal CodeQL cleanup that preserves product behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1607"
+    ]
+  }
+}

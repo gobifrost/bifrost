@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from bifrost.client import BifrostClient, _clear_engine_socket, _install_engine_socket
+from bifrost import client as client_module
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def http_server():
 
 
 def test_concurrent_loops_keep_their_usable_connection_pools(http_server):
-    client = BifrostClient(http_server, "test-token")
+    client = client_module.BifrostClient(http_server, "test-token")
     ready = threading.Barrier(2)
     pools = []
 
@@ -67,9 +67,9 @@ def test_concurrent_loops_keep_their_usable_connection_pools(http_server):
 
 
 def test_repeated_asyncio_run_closes_network_and_engine_pools(http_server):
-    client = BifrostClient(http_server, "test-token")
+    client = client_module.BifrostClient(http_server, "test-token")
     pools = []
-    _install_engine_socket("/tmp/sdk-lifecycle-not-connected.sock")
+    client_module._install_engine_socket("/tmp/sdk-lifecycle-not-connected.sock")
 
     async def request():
         response = await client.get("/one")
@@ -83,18 +83,18 @@ def test_repeated_asyncio_run_closes_network_and_engine_pools(http_server):
             assert client._loop_clients == {}
         assert len({id(pool) for pool in pools}) == 8
     finally:
-        _clear_engine_socket()
+        client_module._clear_engine_socket()
         asyncio.run(client.close())
 
 
 @pytest.mark.asyncio
 async def test_socket_replacement_preserves_active_clients_and_refreshes_all_headers():
-    client = BifrostClient("https://example.invalid", "old-test-token")
+    client = client_module.BifrostClient("https://example.invalid", "old-test-token")
     try:
         network = client._get_async_client()
-        _install_engine_socket("/tmp/sdk-lifecycle-first.sock")
+        client_module._install_engine_socket("/tmp/sdk-lifecycle-first.sock")
         first = client._get_engine_async_client()
-        _install_engine_socket("/tmp/sdk-lifecycle-second.sock")
+        client_module._install_engine_socket("/tmp/sdk-lifecycle-second.sock")
         second = client._get_engine_async_client()
         assert second is not first and not first.is_closed
         client.install_access_token("new-test-token")
@@ -107,12 +107,12 @@ async def test_socket_replacement_preserves_active_clients_and_refreshes_all_hea
         assert client._loop_clients == {}
         await client.close()
     finally:
-        _clear_engine_socket()
+        client_module._clear_engine_socket()
         await client.close()
 
 
 def test_stream_stays_usable_until_context_exit_and_closes_at_runner_shutdown(http_server):
-    client = BifrostClient(http_server, "test-token")
+    client = client_module.BifrostClient(http_server, "test-token")
     pools = []
 
     async def read_stream():
@@ -136,9 +136,7 @@ def test_fork_discards_parent_transport_locks_and_implicit_context():
     import select
     import signal
 
-    import bifrost.client as client_module
-
-    client = BifrostClient("https://example.invalid", "parent-test-token")
+    client = client_module.BifrostClient("https://example.invalid", "parent-test-token")
     runner = asyncio.Runner()
 
     async def acquire():
@@ -162,13 +160,14 @@ def test_fork_discards_parent_transport_locks_and_implicit_context():
     local_token = client_module._local_dev_client.set(client)
     inherited_context = contextvars.copy_context()
     client_module._set_client(client)
-    _install_engine_socket("/tmp/parent-only-sdk.sock")
+    client_module._install_engine_socket("/tmp/parent-only-sdk.sock")
     reader, writer = os.pipe()
     child = None
     try:
         child = os.fork()
         if child == 0:
             os.close(reader)
+            result = b"failed"
             try:
                 assert client_module._injected_client is None
                 assert client_module._local_dev_client.get() is None
@@ -184,11 +183,11 @@ def test_fork_discards_parent_transport_locks_and_implicit_context():
                 child_pool = asyncio.run(acquire())
                 assert child_pool is not parent_pool and child_pool.is_closed
                 asyncio.run(client.close())
-                os.write(writer, b"ok")
-            except BaseException:
-                os.write(writer, b"failed")
-                os._exit(1)
-            os._exit(0)
+                result = b"ok"
+            finally:
+                os.write(writer, result)
+                os.close(writer)
+                os._exit(0 if result == b"ok" else 1)
         os.close(writer)
         writer = -1
         ready, _, _ = select.select([reader], [], [], 5)
@@ -209,6 +208,6 @@ def test_fork_discards_parent_transport_locks_and_implicit_context():
         thread.join()
         client_module._local_dev_client.reset(local_token)
         client_module._clear_client()
-        _clear_engine_socket()
+        client_module._clear_engine_socket()
         runner.run(client.close())
         runner.close()

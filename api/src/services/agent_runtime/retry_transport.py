@@ -17,7 +17,6 @@ from shared.ai_http_retry import (
     _stop_retrying,
     _validate_response,
     _wait_for_retry,
-    ai_retry_context as ai_retry_context,
 )
 
 _retry_http_client: httpx2.AsyncClient | None = None

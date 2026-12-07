@@ -15,35 +15,8 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from src.config import get_settings
-from src.core.database import Base
 
-# Import all models so they're registered with Base.metadata
-from src.models import (  # noqa: F401
-    Organization,
-    User,
-    Role,
-    UserRole,
-    Form,
-    FormRole,
-    Execution,
-    ExecutionLog,
-    Config,
-    Workflow,
-    ServiceDefinition,
-    ServiceAttempt,
-    ServiceLog,
-    OAuthProvider,
-    OAuthToken,
-    AuditLog,
-    UserMFAMethod,
-    MFARecoveryCode,
-    TrustedDevice,
-    UserOAuthAccount,
-    GlobalBranding,
-    # Applications (App Builder)
-    Application,
-    AppRole,
-)
+from src.models import orm
 
 # Alembic Config object
 config = context.config
@@ -54,8 +27,8 @@ if config.config_file_name is not None:
     # loggers enabled when Alembic configures its own output.
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# Target metadata for autogenerate
-target_metadata = Base.metadata
+# The ORM package registers all models before Alembic reads their metadata.
+target_metadata = orm.Base.metadata
 
 
 def get_url() -> str:

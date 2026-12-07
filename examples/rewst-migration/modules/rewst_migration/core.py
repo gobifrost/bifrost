@@ -34,7 +34,8 @@ class SchemaCompatibilityError(RuntimeError):
 class ReadClient(Protocol):
     def query(
         self, query: str, operation_name: str, variables: dict[str, Any]
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Send a GraphQL operation and return its response."""
 
 
 ORGANIZATIONS_QUERY = """

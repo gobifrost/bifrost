@@ -52,7 +52,6 @@ class BaseEmbeddingClient(ABC):
         Returns:
             List of embedding vectors (each is a list of floats)
         """
-        ...
 
     async def embed_single(
         self, text: str, *, purpose: EmbeddingPurpose = "document"

@@ -14,21 +14,23 @@ import errno
 import logging
 import socket
 import ssl
-from asyncio import sleep
 from collections.abc import Awaitable, Callable
 from typing import Protocol, TypeVar
 
 from sqlalchemy.exc import DBAPIError
 
 logger = logging.getLogger(__name__)
+sleep = asyncio.sleep
 
 
 class RetrySession(Protocol):
     """The part of ``AsyncSession`` the retry loop manages."""
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        """Return the session connection."""
 
-    async def invalidate(self) -> None: ...
+    async def invalidate(self) -> None:
+        """Discard the session connection."""
 
 
 S = TypeVar("S", bound=RetrySession)
@@ -188,13 +190,16 @@ async def run_with_database_retry(
     attempt = 1
     while True:
         db = session_factory()
+        completed = False
         try:
-            async with asyncio.timeout_at(deadline):
-                result = await unit(db)
-        except BaseException as exc:
-            await _release(db, discard=True)
-            if not isinstance(exc, Exception):
-                raise
+            try:
+                async with asyncio.timeout_at(deadline):
+                    result = await unit(db)
+                completed = True
+            finally:
+                if not completed:
+                    await _release(db, discard=True)
+        except Exception as exc:
             remaining = deadline - loop.time()
             if remaining <= 0 or not is_retryable_database_error(exc):
                 raise
