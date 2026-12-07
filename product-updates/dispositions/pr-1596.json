@@ -1,0 +1,12 @@
+{
+  "key": "pr:1596",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal requirements-helper startup optimization and status reporting correction.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1596"
+    ]
+  }
+}

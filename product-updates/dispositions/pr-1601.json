@@ -1,0 +1,13 @@
+{
+  "key": "pr:1601",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance of the animation library bundled with the platform client. Existing workflows, configuration, customer app dependencies, and integrations require no changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1601",
+      "https://motion.dev/docs/react-upgrade-guide#150"
+    ]
+  }
+}

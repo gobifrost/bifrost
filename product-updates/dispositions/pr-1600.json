@@ -1,0 +1,18 @@
+{
+  "key": "pr:1600",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine client dependency maintenance and a Playwright test-tooling security fix. No customer upgrade steps or in-app announcement are needed.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1600",
+      "https://github.com/microsoft/playwright/pull/44468",
+      "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/microsoft/playwright/pull/44468"
+  }
+}

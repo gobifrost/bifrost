@@ -174,12 +174,19 @@ def test_failed_nested_batch_never_relaxes_sibling_hash_policy():
     assert all("shared pip policy" in item.error for item in result.failed)
 
 
-def test_status_counts_distribution_names_without_counting_source_directives(monkeypatch):
+def test_status_counts_the_installed_snapshot_without_counting_source_directives(monkeypatch):
     from src.services.execution import requirements_setup_helper as helper
-    monkeypatch.setattr("src.core.requirements_cache.get_requirements_sync", lambda: 'some_pkg[extra]==1\n-e /tmp/source\n-r nested.txt\n')
+
     monkeypatch.setattr(helper, "_get_installed_packages", lambda: [{"name": "Some-Pkg"}])
-    result = RequirementsInstallResult()
-    helper._update_requirements_status(result)
+    with patch(
+        "src.core.requirements_cache.get_requirements_sync",
+        side_effect=["some_pkg[extra]==1\n-e /tmp/source\n-r nested.txt\n", "later-pkg==2\n"],
+    ) as read_requirements, patch(
+        "src.services.execution.simple_worker._pip_install", return_value=_completed(0),
+    ):
+        result = helper.run_requirements_setup()
+
+    read_requirements.assert_called_once_with()
     assert result.requirements_total == result.requirements_installed == 1
 
 

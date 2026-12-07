@@ -56,12 +56,6 @@ def _requirement_install_args(line: str) -> list[str]:
     return [flag, *shlex.split(target)]
 
 
-def _parse_requirement_lines(content: str) -> list[str]:
-    """Return real package specs (non-comment, non-blank, non-option lines)."""
-    packages, _options = _parse_requirements(content)
-    return packages
-
-
 def _parse_requirements(content: str) -> tuple[list[str], list[str]]:
     """Split requirements file content into package specs and pip option tokens.
 

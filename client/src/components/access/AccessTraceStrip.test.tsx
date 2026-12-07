@@ -182,17 +182,21 @@ describe("AccessTraceStrip", () => {
 		expect(screen.getByText("Would Be Blocked")).toBeInTheDocument();
 	});
 
-	it("reveals the steps in sequence", () => {
+	it("starts the animated steps visually hidden", () => {
 		render(<AccessTraceStrip trace={allowed} names={names} />);
 
-		expect(steps()[0].style.opacity).toBe("0");
+		for (const step of steps()) {
+			expect(Number(step.style.opacity || "1")).toBeLessThan(0.01);
+		}
 	});
 
 	it("shows every step at once under reduced motion", () => {
 		motion.reduced = true;
 		render(<AccessTraceStrip trace={allowed} names={names} />);
 
-		for (const step of steps()) expect(step.style.opacity).not.toBe("0");
+		for (const step of steps()) {
+			expect(Number(step.style.opacity || "1")).toBe(1);
+		}
 	});
 
 	it("marks the steps that changed, by name and ring", () => {

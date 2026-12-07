@@ -1,14 +1,16 @@
 """Unit tests for per-request model failover across a profile chain."""
 
 import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx2
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError, ModelRetry, UserError
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
-from pydantic_ai.models import Model, ModelRequestParameters
+from pydantic_ai.messages import ModelMessage, ModelResponse, PartStartEvent, TextPart
+from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 from pydantic_ai.usage import RequestUsage
@@ -29,23 +31,6 @@ def _response(text: str = "answer") -> ModelResponse:
         usage=RequestUsage(input_tokens=10, output_tokens=5),
         model_name="stub",
     )
-
-
-class ChunkedStream:
-    """Minimal async-iterable stream that fails mid-consumption."""
-
-    def __init__(self, error: Exception) -> None:
-        self._error = error
-        self._yielded_first = False
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if not self._yielded_first:
-            self._yielded_first = True
-            return "chunk-1"
-        raise self._error
 
 
 class StubModel(Model):
@@ -94,14 +79,23 @@ class StubModel(Model):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[object] | None = None,
-    ):
+    ) -> AsyncGenerator[StreamedResponse]:
         self.calls.append(model_settings)
         if self._stream_error is not None:
             raise self._stream_error
-        if self._mid_stream_error is not None:
-            yield ChunkedStream(self._mid_stream_error)
-        else:
-            yield self._response
+
+        async def respond(
+            _messages: list[ModelMessage], _info: AgentInfo
+        ) -> AsyncIterator[str]:
+            yield f"from-{self.model_name}"
+            if self._mid_stream_error is not None:
+                raise self._mid_stream_error
+
+        model = FunctionModel(stream_function=respond, model_name=self.model_name)
+        async with model.request_stream(
+            messages, model_settings, model_request_parameters, run_context
+        ) as stream:
+            yield stream
 
 
 def _http_error(status: int) -> ModelHTTPError:
@@ -252,7 +246,9 @@ async def test_stream_establishment_failure_fails_over() -> None:
     fallback = StubModel("fallback")
     model = FailoverModel([primary, fallback])
     async with model.request_stream([], None, _params()) as stream:
-        assert stream.text == "from-fallback"
+        async for _ in stream:
+            pass
+        assert stream.get().text == "from-fallback"
     assert model.fallback_path() == ["fallback"]
 
 
@@ -264,9 +260,10 @@ async def test_mid_stream_error_propagates_without_switch() -> None:
     seen = []
     with pytest.raises(RuntimeError, match="mid-stream"):
         async with model.request_stream([], None, _params()) as stream:
-            async for chunk in stream:
-                seen.append(chunk)
-    assert seen == ["chunk-1"]
+            async for event in stream:
+                if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                    seen.append(event.part.content)
+    assert seen == ["from-primary"]
     assert model.switches == []
     assert fallback.calls == []
 
@@ -277,16 +274,17 @@ async def test_mid_stream_cancellation_propagates_without_switch() -> None:
     primary = StubModel("primary")
     fallback = StubModel("fallback")
     model = FailoverModel([primary, fallback])
+    established = asyncio.Event()
 
     async def consume() -> None:
         async with model.request_stream([], None, _params()):
-            await asyncio.sleep(60)
+            established.set()
+            await asyncio.Future[None]()
 
-    task = asyncio.create_task(consume())
-    await asyncio.sleep(0)
-    task.cancel()
-    done, pending = await asyncio.wait({task})
-    assert not pending
+    async with asyncio.TaskGroup() as tasks:
+        task = tasks.create_task(consume())
+        await established.wait()
+        task.cancel()
     assert task.cancelled()
     assert model.switches == []
     assert fallback.calls == []
