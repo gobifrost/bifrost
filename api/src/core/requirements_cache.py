@@ -24,17 +24,19 @@ Key Pattern:
 - bifrost:requirements:content - JSON: {content, hash}
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import logging
-from typing import Any, TypedDict
 from collections.abc import Callable
-
-from src.core.storage.contracts import StorageError, SyncObjectStore
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from src.core.redis_client import get_redis_client
+from src.core.storage.contracts import StorageError, SyncObjectStore
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
