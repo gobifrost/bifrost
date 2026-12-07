@@ -47,6 +47,7 @@ async def test_worker_inventory_pages_terminal_instances(
             "capacity_resource_uid": "test-resource",
             "version": "v2.0.1",
             "created_at": now.isoformat().replace("+00:00", "Z"),
+            "drain_acknowledged_at": None,
             "ended_at": (now + timedelta(seconds=1)).isoformat().replace("+00:00", "Z"),
             "end_reason": "heartbeat_lost",
         }

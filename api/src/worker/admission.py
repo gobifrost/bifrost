@@ -64,6 +64,7 @@ class Admission:
         self._workflow_growth = workflow_growth
         self._holds: dict[str, _Hold] = {}
         self._lock = asyncio.Lock()
+        self._closed = False
         self._last_start = 0.0
         self._pressured = False
 
@@ -98,6 +99,15 @@ class Admission:
                 logger.info("Executor is back under its memory threshold")
         return pressured
 
+    def close_claims(self) -> None:
+        """Permanently close admission without interrupting an active claim."""
+        self._closed = True
+
+    async def wait_for_claims(self) -> None:
+        """Wait for a claim already inside the closed gate to settle."""
+        async with self._lock:
+            pass
+
     @asynccontextmanager
     async def claiming(self) -> AsyncIterator[int | None]:
         """Claim one piece of work: yields the bytes a claim may take, or
@@ -105,7 +115,7 @@ class Admission:
         nothing). Hold what was claimed before leaving the block."""
         async with self._lock:
             await self._pace()
-            if not self._claims_open():
+            if self._closed or not self._claims_open():
                 yield None
                 return
             yield None if self.pressured() else self.free_bytes()
@@ -113,7 +123,7 @@ class Admission:
     async def _pace(self) -> None:
         """Rule 3: after ``UNPAUSED_STARTS``, wait for the last start to
         land and then ``START_PAUSE_SECONDS``."""
-        while len(self._holds) >= UNPAUSED_STARTS:
+        while not self._closed and len(self._holds) >= UNPAUSED_STARTS:
             starting = any(hold.starting for hold in self._holds.values())
             remaining = START_PAUSE_SECONDS - (time.monotonic() - self._last_start)
             if not starting and remaining <= 0:

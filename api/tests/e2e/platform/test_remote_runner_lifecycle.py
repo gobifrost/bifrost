@@ -240,8 +240,9 @@ async def remote_launcher(async_session_factory, e2e_api_url):
             try:
                 # Use the supported transport event so the API-owned executor
                 # begins its physical drain before the launcher socket closes.
-                await launcher.request_drain()
-                await _wait_for(retired, timeout=20, description="test remote launcher retirement")
+                if launcher.ready.is_set() and not await retired():
+                    await launcher.request_drain()
+                    await _wait_for(retired, timeout=20, description="test remote launcher retirement")
             finally:
                 await launcher.stop()
         finally:
@@ -339,11 +340,11 @@ async def _register_workflow(
     )
 
 
-async def _start(e2e_client, headers, workflow_id: str) -> str:
+async def _start(e2e_client, headers, workflow_id: str, **inputs: Any) -> str:
     response = e2e_client.post(
         "/api/workflows/execute",
         headers=headers,
-        json={"workflow_id": workflow_id, "input_data": {}},
+        json={"workflow_id": workflow_id, "input_data": inputs},
     )
     assert response.status_code == 200, response.text
     execution_id = response.json().get("execution_id")
@@ -578,3 +579,115 @@ async def {function_name}():
         e2e_client.delete(
             f"/api/files/editor?path=workflows/{function_name}.py", headers=platform_admin.headers,
         )
+
+
+async def test_static_worker_acknowledges_handoff_while_its_workflow_finishes(
+    async_session_factory, e2e_api_url, e2e_client, platform_admin, remote_launcher, tmp_path,
+):
+    _, old_id = remote_launcher
+    replacement_identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname=f"e2e-handoff-{uuid4().hex[:8]}", form="static",
+    )
+    replacement = _TestLauncher(api_url=e2e_api_url, identity=replacement_identity)
+    function_name = f"e2e_handoff_{uuid4().hex}"
+    started = tmp_path / "started"
+    release = tmp_path / "release"
+    source = f'''from bifrost import workflow
+import asyncio
+from pathlib import Path
+
+@workflow(name="{function_name}")
+async def {function_name}(hold: bool = False):
+    if hold:
+        Path({str(started)!r}).touch()
+        while not Path({str(release)!r}).exists():
+            await asyncio.sleep(0.1)
+    return {{"held": hold}}
+'''
+
+    async def old_started() -> bool | None:
+        return True if started.exists() else None
+
+    async def old_inventory() -> dict[str, Any]:
+        response = e2e_client.get(
+            "/api/platform/workers/instances",
+            params={"form": "static", "limit": 100},
+            headers=platform_admin.headers,
+        )
+        assert response.status_code == 200, response.text
+        return next(item for item in response.json()["items"] if item["id"] == str(old_id))
+
+    async def acknowledged() -> str | None:
+        item = await old_inventory()
+        if item["state"] == "draining":
+            return item["drain_acknowledged_at"]
+        return None
+
+    async def retired() -> dict[str, Any] | None:
+        item = await old_inventory()
+        return item if item["state"] == "retired" else None
+
+    async def succeeded(execution_id: str) -> Execution | None:
+        execution = await _execution(async_session_factory, execution_id)
+        if execution is not None and execution.status == ExecutionStatus.SUCCESS:
+            return execution
+        return None
+
+    try:
+        workflow = await _register_workflow(
+            e2e_client, platform_admin.headers, source=source, function_name=function_name,
+        )
+        old_run = await _start(e2e_client, platform_admin.headers, workflow["id"], hold=True)
+        await _wait_for(old_started, timeout=30, description="old worker's running child")
+        assert (await old_inventory())["drain_acknowledged_at"] is None
+
+        # Drive the canonical drain transition while the launcher stays up and
+        # neither worker is on the SIGTERM timer.
+        async with async_session_factory.begin() as db:
+            await db.execute(
+                update(ExecutionWorker)
+                .where(ExecutionWorker.id == old_id, ExecutionWorker.state == "ready")
+                .values(state="draining", end_reason="planned_upgrade")
+            )
+        ack = await _wait_for(acknowledged, timeout=15, description="old worker's handoff acknowledgement")
+
+        queued_run = await _start(e2e_client, platform_admin.headers, workflow["id"])
+        queued = await _execution(async_session_factory, queued_run)
+        assert queued is not None and queued.status == ExecutionStatus.PENDING
+
+        await replacement.connect()
+        second = await _wait_for(
+            lambda: succeeded(queued_run), timeout=30, description="replacement worker's result"
+        )
+        assert second.result == {"held": False}
+        async with async_session_factory() as db:
+            claimed_by = await db.scalar(
+                select(ExecutionWorkerClaim.worker_id).where(
+                    ExecutionWorkerClaim.family == "workflow_execution",
+                    ExecutionWorkerClaim.subject_id == UUID(queued_run),
+                )
+            )
+        assert claimed_by == replacement_identity.incarnation_id
+        old = await _execution(async_session_factory, old_run)
+        assert old is not None and old.status == ExecutionStatus.RUNNING
+
+        release.touch()
+        first = await _wait_for(
+            lambda: succeeded(old_run), timeout=30, description="old worker's result"
+        )
+        assert first.result == {"held": True}
+        receipt = await _wait_for(retired, timeout=20, description="old worker retirement")
+        assert receipt["drain_acknowledged_at"] == ack
+    finally:
+        release.touch()
+        try:
+            await replacement.stop()
+        finally:
+            async with async_session_factory.begin() as db:
+                await db.execute(
+                    delete(ExecutionWorker).where(ExecutionWorker.id == replacement_identity.incarnation_id)
+                )
+            e2e_client.delete(
+                f"/api/files/editor?path=workflows/{function_name}.py", headers=platform_admin.headers,
+            )

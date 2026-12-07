@@ -14,7 +14,7 @@ from src.core.database import get_db_context, get_liveness_db_context
 from src.models.orm.execution_workers import MANAGED_WORKER_FORMS, ExecutionWorker, ExecutionWorkerClaim
 from src.models.orm.work_dispatches import WorkDispatch
 from src.services.kubernetes_execution import load_kubernetes_policy
-from src.worker.remote.fencing import fence_remote_owner
+from src.worker.remote.fencing import current_remote_lease_ref, fence_remote_owner
 from src.worker.remote.protocol import EXECUTION_HANDLERS
 
 # Shared with the capacity controller: launches and idle drains serialize.
@@ -252,7 +252,7 @@ async def claim_next(
     reserved = False
     try:
         async with get_db_context() as db:
-            if not await fence_remote_owner(db, for_update=True):
+            if not await fence_remote_owner(db, for_update=True, claiming=True):
                 return None
             picked = (await db.execute(candidate)).one_or_none()
             if picked is None:
@@ -395,6 +395,26 @@ async def begin_drain(incarnation_id: UUID, reason: str) -> bool:
     return drained is not None
 
 
+async def acknowledge_drain(incarnation_id: UUID) -> None:
+    """Record a remote-owned static worker's settled admission drain."""
+    owner = current_remote_lease_ref()
+    if owner is None or owner.lease.worker_id != incarnation_id:
+        return
+    async with get_liveness_db_context() as db:
+        if not await fence_remote_owner(db, for_update=True):
+            return
+        await db.execute(
+            update(ExecutionWorker)
+            .where(
+                ExecutionWorker.id == incarnation_id,
+                ExecutionWorker.form == "static",
+                ExecutionWorker.state == "draining",
+                ExecutionWorker.drain_acknowledged_at.is_(None),
+            )
+            .values(drain_acknowledged_at=func.now())
+        )
+
+
 async def begin_idle_drain(incarnation_id: UUID) -> bool:
     """Drain an idle job worker unless it is needed for the warm minimum.
 
@@ -475,6 +495,7 @@ __all__ = [
     "admit_worker",
     "register_static_worker",
     "mark_static_ready",
+    "acknowledge_drain",
     "begin_drain",
     "begin_idle_drain",
     "claim_next",

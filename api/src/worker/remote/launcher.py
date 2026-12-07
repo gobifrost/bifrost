@@ -281,6 +281,26 @@ class Launcher:
             asyncio.create_task(self.socket.close(code=1011, reason="Launcher supervision failed"))
 
     async def start(self) -> None:
+        # Requirements and template startup can outlast an owner lease.
+        setup = asyncio.create_task(self._start_templates())
+        try:
+            while not setup.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(setup), timeout=5)
+                except TimeoutError:
+                    current, limit = effective_memory_sample()
+                    with contextlib.suppress(ConnectionError):
+                        await self.send({
+                            "event": "sample", "current": current, "limit": limit,
+                            "pressure_ratio": memory_pressure_ratio(), "runs": {},
+                        })
+            await setup
+        finally:
+            if not setup.done():
+                setup.cancel()
+                await asyncio.gather(setup, return_exceptions=True)
+
+    async def _start_templates(self) -> None:
         # This existing helper owns requirements IO and exits before ready.
         result = await self.helper("src.services.execution.requirements_setup_helper")
         self.requirements = result
@@ -878,19 +898,7 @@ async def _run_launcher(
                         await candidate.hello({})
                         launcher = candidate
                         try:
-                            setup = asyncio.create_task(candidate.start())
-                            while not setup.done():
-                                try:
-                                    await asyncio.wait_for(asyncio.shield(setup), timeout=5)
-                                except TimeoutError:
-                                    current, limit = effective_memory_sample()
-                                    with contextlib.suppress(ConnectionError):
-                                        await candidate.send({
-                                            "event": "sample", "current": current,
-                                            "limit": limit,
-                                            "pressure_ratio": memory_pressure_ratio(), "runs": {},
-                                        })
-                            await asyncio.gather(setup)
+                            await candidate.start()
                         except Exception:
                             # Initialization is not a transport failure. Exit so
                             # the provider can replace this failed physical worker.

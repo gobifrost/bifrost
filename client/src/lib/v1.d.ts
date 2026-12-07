@@ -32932,6 +32932,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Drain Acknowledged At */
+            drain_acknowledged_at: string | null;
             /** Ended At */
             ended_at: string | null;
             /** End Reason */

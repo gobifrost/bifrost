@@ -7,10 +7,11 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from src.models.orm.execution_workers import ExecutionWorker
+from src.services.worker_pool import claims
 from src.worker.remote.fencing import LeaseRef, fence_remote_owner, remote_owner_context
 from src.worker.remote.ownership import RemoteOwnerLease
 
@@ -74,3 +75,46 @@ async def test_fence_holds_the_worker_row_lock_until_the_result_transaction_comm
         async with async_session_factory() as session:
             await session.execute(delete(ExecutionWorker).where(ExecutionWorker.id == worker_id))
             await session.commit()
+
+
+async def test_static_drain_ack_is_fenced_and_draining_owners_can_only_finish_work(
+    async_session_factory, monkeypatch,
+) -> None:
+    lease = _lease(generation=2)
+    monkeypatch.setattr(claims, "get_liveness_db_context", async_session_factory.begin)
+    async with async_session_factory.begin() as db:
+        db.add(ExecutionWorker(
+            id=lease.worker_id,
+            form="static",
+            state="draining",
+            remote_owner_id=lease.owner_id,
+            remote_launcher_id=lease.launcher_id,
+            remote_session_generation=lease.session_generation,
+            remote_owner_lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+        ))
+
+    async def acknowledged_at() -> datetime | None:
+        async with async_session_factory() as db:
+            return await db.scalar(select(ExecutionWorker.drain_acknowledged_at).where(
+                ExecutionWorker.id == lease.worker_id,
+            ))
+
+    try:
+        await claims.acknowledge_drain(lease.worker_id)
+        assert await acknowledged_at() is None
+        with remote_owner_context(LeaseRef(replace(lease, session_generation=1))):
+            await claims.acknowledge_drain(lease.worker_id)
+        assert await acknowledged_at() is None
+
+        with remote_owner_context(LeaseRef(lease)):
+            async with async_session_factory() as db:
+                assert not await fence_remote_owner(db, claiming=True)
+                assert await fence_remote_owner(db)
+            await claims.acknowledge_drain(lease.worker_id)
+            first = await acknowledged_at()
+            await claims.acknowledge_drain(lease.worker_id)
+        assert first is not None
+        assert await acknowledged_at() == first
+    finally:
+        async with async_session_factory.begin() as db:
+            await db.execute(delete(ExecutionWorker).where(ExecutionWorker.id == lease.worker_id))
