@@ -1,0 +1,12 @@
+{
+  "key": "pr:1606",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance of repository reporting, CI and the internal build toolchain.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1606"
+    ]
+  }
+}
