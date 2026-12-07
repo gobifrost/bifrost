@@ -90,7 +90,7 @@ class MigrationServiceTests(unittest.TestCase):
             storage=self.storage,
             root_org_id="root",
             api_url="https://api.rewst.io/graphql",
-            graph_factory=lambda: FakeGraphQL(),
+            graph_factory=FakeGraphQL,
             now=lambda: "2026-11-03T12:00:00Z",
         )
 
@@ -143,7 +143,7 @@ class MigrationServiceTests(unittest.TestCase):
             storage=InMemoryMigrationStorage(),
             root_org_id="",
             api_url="https://api.rewst.io/graphql",
-            graph_factory=lambda: FakeGraphQL(),
+            graph_factory=FakeGraphQL,
             now=lambda: "2026-11-03T12:00:00Z",
         )
         created = self._run(service.create(name="Offline sample", mode="sample"))
@@ -154,7 +154,7 @@ class MigrationServiceTests(unittest.TestCase):
             storage=InMemoryMigrationStorage(),
             root_org_id="root",
             api_url="https://api.rewst.io/graphql",
-            graph_factory=lambda: FakeGraphQL(),
+            graph_factory=FakeGraphQL,
             now=lambda: "2026-11-03T12:00:00Z",
         )
         with self.assertRaisesRegex(RuntimeError, "outside configured scope"):

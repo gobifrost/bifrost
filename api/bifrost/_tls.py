@@ -10,17 +10,15 @@ import certifi
 
 
 _context_lock = threading.Lock()
-_cached_context: ssl.SSLContext | None = None
-_cached_key: tuple[int, str, str, str | None] | None = None
+_cached_context: tuple[tuple[int, str, str, str | None], ssl.SSLContext] | None = None
 
 
 def _reset_after_fork() -> None:
     """Discard inherited state that may belong to vanished parent threads."""
-    global _context_lock, _cached_context, _cached_key
+    global _context_lock, _cached_context
 
     _context_lock = threading.Lock()
     _cached_context = None
-    _cached_key = None
 
 
 if hasattr(os, "register_at_fork"):
@@ -60,11 +58,10 @@ def shared_ssl_context() -> ssl.SSLContext:
     ``trust_env=True`` precedence and is replaced when the process, selected
     environment value, or relative-path working directory changes.
     """
-    global _cached_context, _cached_key
+    global _cached_context
 
     cache_key, context_kwargs = _trust_store()
     with _context_lock:
-        if _cached_context is None or _cached_key != cache_key:
-            _cached_context = ssl.create_default_context(**context_kwargs)
-            _cached_key = cache_key
-        return _cached_context
+        if _cached_context is None or _cached_context[0] != cache_key:
+            _cached_context = (cache_key, ssl.create_default_context(**context_kwargs))
+        return _cached_context[1]

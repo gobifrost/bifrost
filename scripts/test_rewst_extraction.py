@@ -11,9 +11,8 @@ import json
 import stat
 import sys
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, main, mock
 
 
 SCRIPT = (
@@ -34,7 +33,7 @@ def manifest(requests: list[dict]) -> dict:
     return {"version": 1, "requests": requests}
 
 
-class ManifestValidationTests(unittest.TestCase):
+class ManifestValidationTests(TestCase):
     def test_rejects_mutation_even_when_comment_and_string_contain_query(self) -> None:
         document = '# query disguised\nmutation Save($value: String!) { save(value: "query") { id } }'
         with self.assertRaisesRegex(exporter.ValidationError, "read-only"):
@@ -123,7 +122,7 @@ class ManifestValidationTests(unittest.TestCase):
                     exporter.validate_endpoint(endpoint)
 
 
-class ExportTests(unittest.TestCase):
+class ExportTests(TestCase):
     def request(
         self, *, pagination: dict | None = None, operation_name: str | None = None
     ) -> object:
@@ -348,7 +347,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(json.loads(payload)["operationName"], "Workflows")
 
 
-class CliOutputTests(unittest.TestCase):
+class CliOutputTests(TestCase):
     def test_hidden_prompt_fails_closed_when_getpass_warns(self) -> None:
         args = type("Args", (), {"token_env": None})()
         with mock.patch.object(
@@ -500,4 +499,4 @@ class CliOutputTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    main()

@@ -4300,14 +4300,18 @@ async def test_babel_is_external_unless_a_local_source_is_resolved() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", [
-    "from bifrost.client import get_client\n"
-    "async def run():\n"
-    "    client = get_client()\n"
-    "    return await client.future_capability()\n",
-    "from bifrost import integrations\n"
-    "async def run():\n"
-    "    integration = await integrations.get('contoso')\n"
-    "    return await integration.oauth.future_capability()\n",
+    (
+        "from bifrost.client import get_client\n"
+        "async def run():\n"
+        "    client = get_client()\n"
+        "    return await client.future_capability()\n"
+    ),
+    (
+        "from bifrost import integrations\n"
+        "async def run():\n"
+        "    integration = await integrations.get('contoso')\n"
+        "    return await integration.oauth.future_capability()\n"
+    ),
 ])
 async def test_unknown_capability_methods_on_sdk_clients_remain_unresolved(source) -> None:
     entry = _source("workflows/contoso.py", source)

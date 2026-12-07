@@ -5,13 +5,11 @@ from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 
-from src.core.module_cache_sync import ModuleResolution
+from src.core import module_cache_sync
 
 
 def test_s3_fallback_on_redis_miss():
     """When Redis returns None, should try S3 and cache result."""
-    from src.core.module_cache_sync import get_module_sync
-
     with patch("src.core.module_cache_sync._get_sync_redis") as mock_redis_factory, \
          patch("src.core.module_cache_sync._get_storage_module") as mock_s3:
 
@@ -23,7 +21,7 @@ def test_s3_fallback_on_redis_miss():
         # S3 returns the module content
         mock_s3.return_value = b"def helper(): return 42"
 
-        result = get_module_sync("shared/utils.py")
+        result = module_cache_sync.get_module_sync("shared/utils.py")
 
         # Should have tried S3
         mock_s3.assert_called_once_with("shared/utils.py")
@@ -36,8 +34,6 @@ def test_s3_fallback_on_redis_miss():
 
 def test_redis_hit_skips_s3():
     """When Redis has the module, should not touch S3."""
-    from src.core.module_cache_sync import get_module_sync
-
     cached = json.dumps({"content": "cached content", "path": "shared/utils.py", "hash": "abc"})
 
     with patch("src.core.module_cache_sync._get_sync_redis") as mock_redis_factory, \
@@ -47,7 +43,7 @@ def test_redis_hit_skips_s3():
         mock_redis.get.return_value = cached
         mock_redis_factory.return_value = mock_redis
 
-        result = get_module_sync("shared/utils.py")
+        result = module_cache_sync.get_module_sync("shared/utils.py")
 
         mock_s3.assert_not_called()
         assert result is not None
@@ -56,8 +52,6 @@ def test_redis_hit_skips_s3():
 
 def test_s3_miss_returns_none():
     """When both Redis and S3 miss, should return None."""
-    from src.core.module_cache_sync import get_module_sync
-
     with patch("src.core.module_cache_sync._get_sync_redis") as mock_redis_factory, \
          patch("src.core.module_cache_sync._get_storage_module") as mock_s3:
 
@@ -66,39 +60,35 @@ def test_s3_miss_returns_none():
         mock_redis_factory.return_value = mock_redis
         mock_s3.return_value = None
 
-        result = get_module_sync("shared/nonexistent.py")
+        result = module_cache_sync.get_module_sync("shared/nonexistent.py")
 
         assert result is None
 
 
 def test_targeted_resolution_is_cached_per_execution_and_skips_index_endpoint():
-    from src.core import module_cache_sync as mcs
-
     calls: list[str] = []
 
     def fake_resolve(name: str):
         calls.append(name)
-        return mcs.ModuleResolution(kind="not_found", path=name.replace(".", "/"))
+        return module_cache_sync.ModuleResolution(kind="not_found", path=name.replace(".", "/"))
 
-    mcs.clear_solution_context()
+    module_cache_sync.clear_solution_context()
     try:
         with (
             patch("src.core.module_cache_sync._get_cached_module_resolution", return_value=None),
             patch("src.core.module_cache_sync._get_exact_scoped_module", return_value=None),
             patch("src.core.module_cache_sync._fetch_module_resolution_from_api", side_effect=fake_resolve),
         ):
-            assert mcs.resolve_module_sync("missing.shared").kind == "not_found"
-            assert mcs.resolve_module_sync("missing.shared").kind == "not_found"
-            assert mcs.resolve_module_sync("missing.other").kind == "not_found"
+            assert module_cache_sync.resolve_module_sync("missing.shared").kind == "not_found"
+            assert module_cache_sync.resolve_module_sync("missing.shared").kind == "not_found"
+            assert module_cache_sync.resolve_module_sync("missing.other").kind == "not_found"
 
         assert calls == ["missing.shared", "missing.other"]
     finally:
-        mcs.clear_solution_context()
+        module_cache_sync.clear_solution_context()
 
 
 def test_targeted_resolution_threads_solution_scope_params():
-    from src.core import module_cache_sync as mcs
-
     response = MagicMock()
     response.status_code = 200
     response.json.return_value = {
@@ -111,8 +101,8 @@ def test_targeted_resolution_threads_solution_scope_params():
     client = MagicMock()
     client.get.return_value = response
 
-    mcs._close_http_client()
-    mcs.set_solution_context("sol-1", global_repo_access=True)
+    module_cache_sync._close_http_client()
+    module_cache_sync.set_solution_context("sol-1", global_repo_access=True)
     try:
         with (
             patch("src.core.module_cache_sync._get_engine_credentials", return_value=("http://api", "token")),
@@ -120,13 +110,13 @@ def test_targeted_resolution_threads_solution_scope_params():
             patch("src.core.module_cache_sync._get_exact_scoped_module", return_value=None),
             patch("bifrost._refreshing.RefreshingClient", return_value=client) as client_cls,
         ):
-            result = mcs.resolve_module_sync("modules.helpers")
-            result_again = mcs.resolve_module_sync("modules.helpers")
+            result = module_cache_sync.resolve_module_sync("modules.helpers")
+            result_again = module_cache_sync.resolve_module_sync("modules.helpers")
 
         assert result.kind == "module"
         assert result_again is result
         assert result.content == "VALUE = 1"
-        client_cls.assert_called_once_with(timeout=10.0, refresh=mcs._refresh_engine_access_token)
+        client_cls.assert_called_once_with(timeout=10.0, refresh=module_cache_sync._refresh_engine_access_token)
         client.get.assert_called_once_with(
             "http://api/api/sdk/modules-resolve",
             headers={"Authorization": "Bearer token"},
@@ -138,13 +128,11 @@ def test_targeted_resolution_threads_solution_scope_params():
             extensions=ANY,
         )
     finally:
-        mcs.clear_solution_context()
-        mcs._close_http_client()
+        module_cache_sync.clear_solution_context()
+        module_cache_sync._close_http_client()
 
 
 def test_targeted_resolution_hydrates_resolver_metadata_from_redis_without_http():
-    from src.core import module_cache_sync as mcs
-
     redis_client = MagicMock()
     redis_client.eval.return_value = json.dumps(
         {"kind": "module", "path": "modules/tickets.py", "storage_path": "_solutions/sol-1/modules/tickets.py"}
@@ -158,15 +146,15 @@ def test_targeted_resolution_hydrates_resolver_metadata_from_redis_without_http(
             }
         ),
     ]
-    mcs.set_solution_context("sol-1", global_repo_access=True)
+    module_cache_sync.set_solution_context("sol-1", global_repo_access=True)
     try:
         with (
             patch("src.core.module_cache_sync._get_sync_redis", return_value=redis_client),
             patch("src.core.module_cache_sync._fetch_module_resolution_from_api") as api,
         ):
-            result = mcs.resolve_module_sync("modules.tickets")
+            result = module_cache_sync.resolve_module_sync("modules.tickets")
 
-        assert result == mcs.ModuleResolution(
+        assert result == module_cache_sync.ModuleResolution(
             kind="module",
             path="modules/tickets.py",
             content="VALUE = 42",
@@ -175,12 +163,10 @@ def test_targeted_resolution_hydrates_resolver_metadata_from_redis_without_http(
         )
         api.assert_not_called()
     finally:
-        mcs.clear_solution_context()
+        module_cache_sync.clear_solution_context()
 
 
 def test_targeted_resolution_reads_exact_workspace_module_without_http():
-    from src.core import module_cache_sync as mcs
-
     redis_client = MagicMock()
     redis_client.eval.return_value = None
     redis_client.get.side_effect = [
@@ -192,34 +178,32 @@ def test_targeted_resolution_reads_exact_workspace_module_without_http():
             }
         ),
     ]
-    mcs.clear_solution_context()
+    module_cache_sync.clear_solution_context()
     try:
         with (
             patch("src.core.module_cache_sync._get_sync_redis", return_value=redis_client),
             patch("src.core.module_cache_sync._fetch_module_resolution_from_api") as api,
         ):
-            result = mcs.resolve_module_sync("modules.tickets")
+            result = module_cache_sync.resolve_module_sync("modules.tickets")
 
         assert result.kind == "module"
         assert result.content == "VALUE = 7"
         assert result.storage_path == "modules/tickets.py"
         api.assert_not_called()
     finally:
-        mcs.clear_solution_context()
+        module_cache_sync.clear_solution_context()
 
 
 def test_solution_global_fallback_uses_api_when_primary_scope_has_no_exact_match():
     """The child must not let a global module bypass a Solution namespace."""
-    from src.core import module_cache_sync as mcs
-
     redis_client = MagicMock()
     redis_client.get.return_value = None
     redis_client.eval.return_value = None
-    api_result = mcs.ModuleResolution(
+    api_result = module_cache_sync.ModuleResolution(
         kind="namespace",
         path="modules",
     )
-    mcs.set_solution_context("sol-1", global_repo_access=True)
+    module_cache_sync.set_solution_context("sol-1", global_repo_access=True)
     try:
         with (
             patch("src.core.module_cache_sync._get_sync_redis", return_value=redis_client),
@@ -228,7 +212,7 @@ def test_solution_global_fallback_uses_api_when_primary_scope_has_no_exact_match
                 return_value=api_result,
             ) as api,
         ):
-            result = mcs.resolve_module_sync("modules")
+            result = module_cache_sync.resolve_module_sync("modules")
 
         assert result is api_result
         api.assert_called_once_with("modules")
@@ -238,7 +222,7 @@ def test_solution_global_fallback_uses_api_when_primary_scope_has_no_exact_match
             call("bifrost:module:_solutions/sol-1/modules/__init__.py"),
         ]
     finally:
-        mcs.clear_solution_context()
+        module_cache_sync.clear_solution_context()
 
 
 class TestTargetedResolver:
@@ -253,7 +237,7 @@ class TestTargetedResolver:
         with (
             patch(
                 "src.services.execution.virtual_import.resolve_module_sync",
-                return_value=ModuleResolution(
+                return_value=module_cache_sync.ModuleResolution(
                     kind="namespace",
                     path="features",
                 ),
@@ -275,22 +259,19 @@ class TestS3ClientCaching:
     @pytest.fixture(autouse=True)
     def reset_cache(self):
         """Reset S3 client cache before each test."""
-        from src.core.module_cache_sync import reset_storage_client
-        reset_storage_client()
+        module_cache_sync.reset_storage_client()
         yield
-        reset_storage_client()
+        module_cache_sync.reset_storage_client()
 
     def test_nosuchkey_logs_debug_not_warning(self, caplog):
         """NoSuchKey errors should log at DEBUG level, not WARNING."""
-        import src.core.module_cache_sync as mod
-
         # Set up a mock S3 client that raises NoSuchKey
         mock_client = MagicMock()
         from src.core.storage.contracts import StorageError
         mock_client.read.side_effect = StorageError("not_found", provider_code="fixture")
 
-        mod._storage_reader.client = mock_client
-        mod._storage_reader.available = True
+        module_cache_sync._storage_reader.client = mock_client
+        module_cache_sync._storage_reader.available = True
 
         env_vars = {
             "BIFROST_S3_ENDPOINT_URL": "http://localhost:8333",
@@ -301,7 +282,7 @@ class TestS3ClientCaching:
 
         with patch.dict("os.environ", env_vars):
             with caplog.at_level(logging.DEBUG, logger="src.core.module_cache_sync"):
-                result = mod._get_storage_module("missing/module.py")
+                result = module_cache_sync._get_storage_module("missing/module.py")
 
         assert result is None
         # Should have a DEBUG log about not found, no WARNING
@@ -312,19 +293,15 @@ class TestS3ClientCaching:
 
     def test_s3_unavailable_returns_none_gracefully(self):
         """When S3 client is unavailable, _get_s3_module should return None."""
-        import src.core.module_cache_sync as mod
-
         # Simulate unavailable client
-        mod._storage_reader.available = False
-        mod._storage_reader.client = None
+        module_cache_sync._storage_reader.available = False
+        module_cache_sync._storage_reader.client = None
 
-        result = mod._get_storage_module("any/path.py")
+        result = module_cache_sync._get_storage_module("any/path.py")
         assert result is None
 
     def test_module_index_populated_on_s3_fallback(self):
         """S3 fallback should add module to Redis index after caching."""
-        from src.core.module_cache_sync import get_module_sync
-
         with patch("src.core.module_cache_sync._get_sync_redis") as mock_redis_factory, \
              patch("src.core.module_cache_sync._get_storage_module") as mock_s3:
 
@@ -333,7 +310,7 @@ class TestS3ClientCaching:
             mock_redis_factory.return_value = mock_redis
             mock_s3.return_value = b"print('hello')"
 
-            result = get_module_sync("modules/helper.py")
+            result = module_cache_sync.get_module_sync("modules/helper.py")
 
             assert result is not None
             # Should have added to module index

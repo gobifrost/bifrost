@@ -154,15 +154,14 @@ def test_child_after_fork_replaces_an_inherited_locked_cache(monkeypatch) -> Non
         child_pid = os.fork()
         if child_pid == 0:
             os.close(read_fd)
+            result = b"error"
             try:
                 tls.shared_ssl_context()
-                os.write(write_fd, b"ok")
-            except BaseException:
-                os.write(write_fd, b"error")
-                os._exit(1)
+                result = b"ok"
             finally:
+                os.write(write_fd, result)
                 os.close(write_fd)
-            os._exit(0)
+                os._exit(0 if result == b"ok" else 1)
 
         os.close(write_fd)
         write_fd = -1

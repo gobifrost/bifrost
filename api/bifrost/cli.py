@@ -3814,7 +3814,6 @@ Examples:
     body = None
 
     if len(args) > 2:
-        import pathlib
         raw = args[2]
         # Support @filename for reading body from file
         if raw.startswith("@"):

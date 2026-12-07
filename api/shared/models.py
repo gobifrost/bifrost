@@ -438,7 +438,6 @@ class MCPPackageBrandingUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_package_name(cls, value: str) -> str:
-        import re
 
         value = value.strip()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]*", value):

@@ -24,6 +24,7 @@ from src.models.enums import ExecutionStatus
 from src.models.orm.users import User
 from src.models.orm.work_dispatches import WorkDispatch
 from src.core.constants import PROVIDER_ORG_ID
+from src.routers.platform import workers
 from tests.conftest import TEST_REDIS_URL
 
 
@@ -37,11 +38,9 @@ def reset_redis_connections():
     touched them, so a client cached by a prior test's loop will raise
     ``Event loop is closed`` when reused here.
     """
-    import src.routers.platform.workers as workers_module
-
-    workers_module._redis = None
+    workers._redis = None
     yield
-    workers_module._redis = None
+    workers._redis = None
 
 
 @pytest_asyncio.fixture
@@ -136,7 +135,6 @@ class TestWorkersListEndpoint:
         clean_redis_workers,
     ):
         """List workers returns empty list when no workers registered."""
-        from src.routers.platform.workers import list_pools
         from src.core.principal import UserPrincipal
 
         admin = UserPrincipal(
@@ -146,7 +144,7 @@ class TestWorkersListEndpoint:
             is_superuser=True,
         )
 
-        result = await list_pools(admin)
+        result = await workers.list_pools(admin)
 
         assert result.total == 0
         assert result.pools == []
@@ -158,7 +156,6 @@ class TestWorkersListEndpoint:
         clean_redis_workers,
     ):
         """List workers returns registered worker data."""
-        from src.routers.platform.workers import list_pools
         from src.core.principal import UserPrincipal
 
         # Register a worker in Redis
@@ -197,7 +194,7 @@ class TestWorkersListEndpoint:
             is_superuser=True,
         )
 
-        result = await list_pools(admin)
+        result = await workers.list_pools(admin)
 
         assert result.total == 1
         pool = result.pools[0]
@@ -220,7 +217,6 @@ class TestWorkerDetailEndpoint:
     ):
         """Get worker returns 404 for non-existent worker."""
         from fastapi import HTTPException
-        from src.routers.platform.workers import get_pool
         from src.core.principal import UserPrincipal
 
         admin = UserPrincipal(
@@ -231,7 +227,7 @@ class TestWorkerDetailEndpoint:
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_pool("non-existent-worker", admin)
+            await workers.get_pool("non-existent-worker", admin)
 
         assert exc_info.value.status_code == 404
 
@@ -242,7 +238,6 @@ class TestWorkerDetailEndpoint:
         clean_redis_workers,
     ):
         """Get worker returns detailed worker information."""
-        from src.routers.platform.workers import get_pool
         from src.core.principal import UserPrincipal
 
         # Register a worker in Redis
@@ -288,7 +283,7 @@ class TestWorkerDetailEndpoint:
             is_superuser=True,
         )
 
-        result = await get_pool(worker_id, admin)
+        result = await workers.get_pool(worker_id, admin)
 
         assert result.worker_id == worker_id
         assert result.hostname == "detail-host"
@@ -309,7 +304,6 @@ class TestRecycleProcessEndpoint:
     ):
         """Recycle returns 404 for non-existent worker."""
         from fastapi import HTTPException
-        from src.routers.platform.workers import recycle_process
         from src.core.principal import UserPrincipal
 
         admin = UserPrincipal(
@@ -320,7 +314,7 @@ class TestRecycleProcessEndpoint:
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            await recycle_process("non-existent-worker", 12345, admin)
+            await workers.recycle_process("non-existent-worker", 12345, admin)
 
         assert exc_info.value.status_code == 404
 
@@ -331,7 +325,6 @@ class TestRecycleProcessEndpoint:
         clean_redis_workers,
     ):
         """Recycle publishes command to Redis pub/sub."""
-        from src.routers.platform.workers import recycle_process
         from src.core.principal import UserPrincipal
         from src.models.contracts.platform import RecycleProcessRequest
 
@@ -358,7 +351,7 @@ class TestRecycleProcessEndpoint:
         )
 
         request = RecycleProcessRequest(reason="Manual recycle test")
-        result = await recycle_process(worker_id, 12345, admin, request)
+        result = await workers.recycle_process(worker_id, 12345, admin, request)
 
         assert result.success is True
         assert result.worker_id == worker_id
@@ -378,7 +371,6 @@ class TestQueueEndpoint:
         db_session: AsyncSession,
     ):
         """Queue endpoint returns empty list when no pending executions."""
-        from src.routers.platform.workers import get_queue
         from src.core.principal import UserPrincipal
 
         admin = UserPrincipal(
@@ -388,7 +380,7 @@ class TestQueueEndpoint:
             is_superuser=True,
         )
 
-        result = await get_queue(admin, db_session, limit=50, offset=0)
+        result = await workers.get_queue(admin, db_session, limit=50, offset=0)
 
         # Queue might have items from other tests, just verify structure
         assert hasattr(result, "total")
@@ -401,8 +393,6 @@ class TestQueueEndpoint:
     ):
         """The read-only endpoint exposes the canonical pending dispatch queue."""
         from src.core.principal import UserPrincipal
-        from src.routers.platform.workers import get_queue
-
         execution = Execution(
             id=uuid4(),
             workflow_name="queue-endpoint-postgresql",
@@ -432,7 +422,7 @@ class TestQueueEndpoint:
             organization_id=None,
             is_superuser=True,
         )
-        result = await get_queue(admin, db_session, limit=50, offset=0)
+        result = await workers.get_queue(admin, db_session, limit=50, offset=0)
 
         item = next(item for item in result.items if item.execution_id == str(execution.id))
         assert (item.position, item.queued_at) == (1, queued_at.isoformat())
@@ -449,7 +439,6 @@ class TestStuckHistoryEndpoint:
         clean_test_data,
     ):
         """Stuck history returns empty list when no stuck executions."""
-        from src.routers.platform.workers import get_stuck_history
         from src.core.principal import UserPrincipal
 
         admin = UserPrincipal(
@@ -459,7 +448,7 @@ class TestStuckHistoryEndpoint:
             is_superuser=True,
         )
 
-        result = await get_stuck_history(admin, hours=24, db=db_session)
+        result = await workers.get_stuck_history(admin, hours=24, db=db_session)
 
         assert result.hours == 24
         assert isinstance(result.workflows, list)
@@ -471,7 +460,6 @@ class TestStuckHistoryEndpoint:
         clean_test_data,
     ):
         """Stuck history aggregates stuck executions by workflow."""
-        from src.routers.platform.workers import get_stuck_history
         from src.core.principal import UserPrincipal
 
         # Create executions with stuck error messages
@@ -498,7 +486,7 @@ class TestStuckHistoryEndpoint:
             is_superuser=True,
         )
 
-        result = await get_stuck_history(admin, hours=24, db=db_session)
+        result = await workers.get_stuck_history(admin, hours=24, db=db_session)
 
         # Find the test workflow in results
         test_workflow = next(
