@@ -1,0 +1,12 @@
+{
+  "key": "pr:1597",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine repair that restores expected permission analysis for workflows with large audit histories by bounding the audit fetch size.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1597"
+    ]
+  }
+}
