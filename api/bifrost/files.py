@@ -510,8 +510,11 @@ class files:
         """
         Fetch file metadata for conflict-safe workflows.
 
-        Computing the content version reads the file incrementally. Use
-        ``files.exists`` when only an existence check is needed.
+        The version is the SHA-256 of the content. In cloud mode the server
+        reuses the digest while the stored object is unchanged, so only the
+        first stat after a change reads the file. Use ``files.read_versioned``
+        to read content with its version, and ``files.exists`` when only an
+        existence check is needed.
 
         Returns:
             dict with keys: path, exists, version, size, last_modified, updated_by
