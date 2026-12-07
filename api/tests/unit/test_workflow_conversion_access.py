@@ -1,8 +1,20 @@
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from shared.workflow_conversion_access import recorded_permission_requirements
+
+
+@pytest.mark.asyncio
+async def test_recorded_permissions_request_bounded_audit_fetches(db_session, monkeypatch):
+    stream_scalars = AsyncMock(wraps=db_session.stream_scalars)
+    monkeypatch.setattr(db_session, "stream_scalars", stream_scalars)
+
+    await recorded_permission_requirements(db_session, uuid4(), window_days=30)
+
+    stream_scalars.assert_awaited_once()
+    assert stream_scalars.call_args.kwargs["execution_options"]["yield_per"] == 128
 
 
 @pytest.mark.asyncio
