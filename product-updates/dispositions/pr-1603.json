@@ -1,0 +1,12 @@
+{
+  "key": "pr:1603",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational fix that stops Azure Blob request and header logging at INFO. Warnings and errors still log; no customer action or in-app announcement is needed.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1603"
+    ]
+  }
+}
