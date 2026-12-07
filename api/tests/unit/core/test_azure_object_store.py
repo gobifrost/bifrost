@@ -1,5 +1,6 @@
 """Synthetic Azure Blob boundaries; these do not qualify a live identity."""
 
+import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -78,6 +79,13 @@ def store():
 
 
 # Configuration ---------------------------------------------------------------
+
+
+def test_blob_request_logging_keeps_only_warnings():
+    policy = logging.getLogger("azure.core.pipeline.policies.http_logging_policy")
+
+    assert not policy.isEnabledFor(logging.INFO)
+    assert policy.isEnabledFor(logging.WARNING)
 
 
 def test_s3_remains_default_and_azure_selects_blob_store():
