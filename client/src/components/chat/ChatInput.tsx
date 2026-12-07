@@ -31,7 +31,6 @@ import { formatContextTokens } from "@/lib/run-usage";
 import type { components } from "@/lib/v1";
 import {
 	MAX_ATTACHMENTS_PER_MESSAGE,
-	isImageAttachment,
 	validateAttachment,
 } from "@/services/chatAttachments";
 import type {
@@ -44,11 +43,6 @@ type AgentSummary = components["schemas"]["AgentSummary"];
 type ChatContextUsage = components["schemas"]["ChatContextUsage"];
 interface MentionChip {
 	name: string;
-}
-
-interface AttachmentDraft {
-	file: File;
-	previewUrl: string | null;
 }
 
 interface ChatInputProps {
@@ -83,13 +77,12 @@ export function ChatInput({
 }: ChatInputProps) {
 	const [message, setMessage] = useState("");
 	const [mentions, setMentions] = useState<MentionChip[]>([]);
-	const [attachments, setAttachments] = useState<AttachmentDraft[]>([]);
+	const [attachments, setAttachments] = useState<File[]>([]);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [isDragging, setIsDragging] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
-	const attachmentsRef = useRef(attachments);
 	const selectedProfile = modelProfiles.find(
 		(profile) => profile.id === modelProfileId,
 	);
@@ -104,18 +97,10 @@ export function ChatInput({
 	const [mentionSearch, setMentionSearch] = useState("");
 	const [mentionStart, setMentionStart] = useState<number | null>(null);
 
-	useEffect(() => {
-		attachmentsRef.current = attachments;
-	}, [attachments]);
-
-	useEffect(
-		() => () => {
-			for (const draft of attachmentsRef.current) {
-				if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			}
-		},
-		[],
-	);
+	// A specialist reply can keep the draft text, but cannot carry files.
+	if (textOnly && attachments.length > 0) {
+		setAttachments([]);
+	}
 
 	const addFiles = useCallback(
 		(files: File[]) => {
@@ -126,7 +111,7 @@ export function ChatInput({
 					toast.error("You can attach up to 5 files per message.");
 					return current;
 				}
-				const accepted: AttachmentDraft[] = [];
+				const accepted: File[] = [];
 				for (const file of files.slice(0, slots)) {
 					if (
 						file.type.startsWith("image/") &&
@@ -151,12 +136,7 @@ export function ChatInput({
 						toast.error(error);
 						continue;
 					}
-					accepted.push({
-						file,
-						previewUrl: isImageAttachment(file.type)
-							? URL.createObjectURL(file)
-							: null,
-					});
+					accepted.push(file);
 				}
 				return [...current, ...accepted];
 			});
@@ -165,11 +145,7 @@ export function ChatInput({
 	);
 
 	const removeAttachment = useCallback((index: number) => {
-		setAttachments((current) => {
-			const draft = current[index];
-			if (draft?.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			return current.filter((_, draftIndex) => draftIndex !== index);
-		});
+		setAttachments((current) => current.filter((_, draftIndex) => draftIndex !== index));
 	}, []);
 
 	const handleSend = useCallback(async () => {
@@ -177,8 +153,7 @@ export function ChatInput({
 		if (
 			!trimmedMessage &&
 			mentions.length === 0 &&
-			!textOnly &&
-			attachments.length === 0
+			(textOnly || attachments.length === 0)
 		) {
 			return;
 		}
@@ -202,12 +177,9 @@ export function ChatInput({
 		try {
 			await onSend(
 				finalMessage,
-				submittedAttachments.map((draft) => draft.file),
+				submittedAttachments,
 				textOnly ? null : modelProfileId,
 			);
-			for (const draft of submittedAttachments) {
-				if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			}
 		} catch (error) {
 			setSendError(
 				error instanceof Error
@@ -333,16 +305,6 @@ export function ChatInput({
 		textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
 	}, [message]);
 
-	useEffect(() => {
-		if (!textOnly) return;
-		setAttachments((current) => {
-			for (const draft of current) {
-				if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			}
-			return [];
-		});
-	}, [textOnly]);
-
 	const busy = disabled || isLoading || isSubmitting;
 	const canSend =
 		(message.trim().length > 0 ||
@@ -413,11 +375,10 @@ export function ChatInput({
 					<div className="min-h-0 overflow-y-auto">
 						{!textOnly && attachments.length > 0 && (
 							<div className="grid max-h-48 gap-2 overflow-y-auto px-3 pt-3 sm:grid-cols-2">
-								{attachments.map((draft, index) => (
+								{attachments.map((file, index) => (
 									<DraftAttachment
-										key={`${draft.file.name}-${draft.file.lastModified}-${index}`}
-										file={draft.file}
-										previewUrl={draft.previewUrl}
+										key={`${file.name}-${file.lastModified}-${index}`}
+										file={file}
 										disabled={busy}
 										onRemove={() => removeAttachment(index)}
 									/>

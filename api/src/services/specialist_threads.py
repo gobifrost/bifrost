@@ -10,18 +10,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from pydantic_ai.conversation import Conversation as NativeConversation, ConversationTypeAdapter
-from pydantic_ai.messages import ModelRequest, ToolReturnPart
-from pydantic_ai_harness.ask_user import (
-    AskUserAnswer,
-    AskUserRequest,
-    AskUserResponse,
-    ask_user_result,
-)
-from pydantic_ai.tools import DeferredToolResults
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,11 +26,14 @@ from src.services.authorization.agent_runtime import (
 from src.services.authorization.callers import CallerUnavailable, load_human_caller
 from src.services.authorization.enforce import Caller, user_reach
 from src.services.conversation_messages import add_conversation_message
-from src.services.conversation_tool_invocations import record_call, record_return
 from src.services.execution.agent_run_service import (
     StagedAgentRun,
     stage_agent_run_request,
 )
+
+if TYPE_CHECKING:
+    from pydantic_ai.conversation import Conversation as NativeConversation
+    from pydantic_ai.tools import DeferredToolResults
 
 
 SPECIALIST_THREAD_TRIGGER = "specialist_thread"
@@ -221,6 +215,9 @@ async def prepare_turn(db: AsyncSession, run_id: UUID) -> SpecialistTurn | None:
     are admitted only when their conversation has a relational thread row.
     Consumer integration must call this after it has claimed the AgentRun.
     """
+    from pydantic_ai.conversation import ConversationTypeAdapter
+    from pydantic_ai_harness.ask_user import AskUserAnswer, AskUserRequest, AskUserResponse, ask_user_result
+
     run = await db.get(AgentRun, run_id)
     if run is None or run.conversation_id is None:
         return None
@@ -364,6 +361,12 @@ async def finish(
         run.error = "Specialist thread access changed before the result was published"
         await _recover_unfinished_turn(db, run)
         return
+
+    from pydantic_ai.conversation import ConversationTypeAdapter
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+    from pydantic_ai_harness.ask_user import AskUserRequest
+
+    from src.services.conversation_tool_invocations import record_call, record_return
 
     thread.checkpoint = ConversationTypeAdapter.dump_python(native, mode="json")
     for message in inputs:

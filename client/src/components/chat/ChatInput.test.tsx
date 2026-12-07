@@ -246,6 +246,40 @@ describe("ChatInput — attachments and model profile", () => {
 		expect(onSend).toHaveBeenCalledWith("Need approval", [], null);
 	});
 
+	it("discards staged files and releases previews when switching to a text-only reply", async () => {
+		const createPreview = vi.fn(() => "blob:draft-photo");
+		const revokePreview = vi.fn();
+		vi.stubGlobal("URL", class extends URL {
+			static createObjectURL = createPreview;
+			static revokeObjectURL = revokePreview;
+		});
+		try {
+			const onSend = vi.fn();
+			const profile: ChatModelProfileOption = {
+				id: "images", name: "Images", label: "Images",
+				capabilities: { image_input: true, pdf_input: false, tool_calling: false, source: "unknown", fingerprint: "" },
+			};
+			const composer = (textOnly: boolean) => (
+				<ChatInput onSend={onSend} modelProfiles={[profile]} modelProfileId={profile.id} textOnly={textOnly} />
+			);
+			const { container, rerender, user } = renderWithProviders(composer(false));
+			const photo = new File(["image"], "draft.png", { type: "image/png" });
+			fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [photo] } });
+			expect(createPreview).toHaveBeenCalledWith(photo);
+			await user.type(screen.getByLabelText("Chat input"), "Keep this reply");
+
+			rerender(composer(true));
+			expect(revokePreview).toHaveBeenCalledWith("blob:draft-photo");
+			expect(screen.getByLabelText("Chat input")).toHaveValue("Keep this reply");
+			rerender(composer(false));
+			expect(screen.queryByText("draft.png")).not.toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Send message" }));
+			expect(onSend).toHaveBeenCalledWith("Keep this reply", [], profile.id);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("shows the latest matching model context in a compact popout", async () => {
 		const { user } = renderWithProviders(
 			<ChatInput
