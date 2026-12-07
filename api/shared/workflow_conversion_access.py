@@ -22,13 +22,15 @@ async def recorded_permission_requirements(
     """
     from src.models.contracts.permissions import parse_permission
 
+    # Streaming alone does not stop the ORM from loading every matching row.
     rows = await db.stream_scalars(
         select(AuditLog.details).where(
             AuditLog.action == "access.check",
             named_workflow_id() == str(workflow_id),
             AuditLog.created_at >= datetime.now(timezone.utc) - timedelta(days=window_days),
             AuditLog.outcome == "success",
-        )
+        ),
+        execution_options={"yield_per": 128},
     )
     permissions: set[str] = set()
     async for details in rows:
