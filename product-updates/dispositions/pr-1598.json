@@ -1,0 +1,13 @@
+{
+  "key": "pr:1598",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance of Bifrost's internal Pydantic AI and Harness pins. The upgrade requires no customer configuration, workflow, custom-code, or integration changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1598",
+      "https://github.com/pydantic/pydantic-ai/releases/tag/v2.78.0"
+    ]
+  }
+}
