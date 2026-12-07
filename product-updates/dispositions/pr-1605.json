@@ -1,0 +1,12 @@
+{
+  "key": "pr:1605",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine npm security maintenance for the client and test fixture.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1605"
+    ]
+  }
+}
