@@ -1,0 +1,14 @@
+{
+  "key": "pr:1599",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Only Bifrost's internal GitHub Actions Node setup steps advance to setup-node v7.2.0. Customers can keep their existing workflows, configuration, custom code, and integrations.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1599",
+      "https://github.com/gobifrost/bifrost/blob/f918c236f9d1aa76555e40e27b3c637b9c12e28c/docs/product-updates-authoring.md",
+      "https://github.com/actions/setup-node/releases/tag/v7.2.0"
+    ]
+  }
+}
