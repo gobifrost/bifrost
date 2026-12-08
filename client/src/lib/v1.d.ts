@@ -7213,7 +7213,7 @@ export interface paths {
         head?: never;
         /**
          * Update Space Route
-         * @description Rename a caller-owned Chat space.
+         * @description Update a caller-owned Chat space's name or appearance.
          */
         patch: operations["update_space_route_api_chat_spaces__space_id__patch"];
         trace?: never;
@@ -16924,6 +16924,12 @@ export interface components {
         ChatSpaceCreate: {
             /** Name */
             name: string;
+            /**
+             * Appearance
+             * @default folder
+             * @enum {string}
+             */
+            appearance: "folder" | "development" | "service";
         };
         /** ChatSpacePublic */
         ChatSpacePublic: {
@@ -16931,6 +16937,11 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /**
+             * Appearance
+             * @enum {string}
+             */
+            appearance: "folder" | "development" | "service";
             /** Created At */
             created_at: string;
             /** Updated At */
@@ -16939,7 +16950,9 @@ export interface components {
         /** ChatSpaceUpdate */
         ChatSpaceUpdate: {
             /** Name */
-            name: string;
+            name?: string | null;
+            /** Appearance */
+            appearance?: ("folder" | "development" | "service") | null;
         };
         /**
          * ChatStreamChunk

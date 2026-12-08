@@ -16,6 +16,7 @@ test("a chat can be filed and reopened after its space is removed", async ({ pag
 		await page.getByRole("button", { name: "Create Space", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Create Space" });
 		await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+		await dialog.getByRole("button", { name: "Development", exact: true }).click();
 		const created = page.waitForResponse(r => r.url().endsWith("/api/chat/spaces") && r.request().method() === "POST");
 		await dialog.getByRole("button", { name: "Create", exact: true }).click();
 		spaceId = (await (await created).json()).id;
@@ -23,9 +24,11 @@ test("a chat can be filed and reopened after its space is removed", async ({ pag
 		await page.getByRole("menuitem", { name, exact: true }).click();
 		await expect.poll(async () => (await (await api.get(`/api/chat/conversations/${chat.id}`)).json()).space_id).toBe(spaceId);
 		await page.reload();
-		await page.getByRole("button", { name, exact: true }).click();
+		const savedSpace = page.getByRole("button", { name, exact: true });
+		await expect(savedSpace.locator("svg.lucide-git-pull-request")).toBeVisible();
+		await savedSpace.click();
 		await expect(page.getByRole("heading", { name: chat.title, exact: true })).toBeVisible();
-		await page.getByRole("button", { name: `Actions for ${name}` }).click();
+		await page.getByRole("button", { name, exact: true }).click({ button: "right" });
 		await page.getByRole("menuitem", { name: "Delete Space" }).click();
 		await page.getByRole("alertdialog").getByRole("button", { name: "Delete Space" }).click();
 		await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
@@ -78,7 +81,7 @@ test("finds a chat by its personal label after reload", async ({ page, api }) =>
 	const chat = await created.json();
 	try {
 		await page.goto("/chat");
-		await page.getByRole("button", { name: `Chat actions for ${title}` }).click();
+		await page.getByRole("button", { name: `Open ${title}` }).click({ button: "right" });
 		await page.getByRole("menuitem", { name: "Set Label" }).click();
 		const picker = page.getByRole("dialog", { name: "Set Chat Label" });
 		await picker.getByRole("combobox").fill(label);

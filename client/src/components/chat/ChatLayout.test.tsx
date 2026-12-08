@@ -15,11 +15,13 @@ vi.mock("./ChatSidebar", () => ({
 		onConversationSelected, onClose, spaces,
 	}: {
 		onClose?: () => void;
-		spaces?: React.ReactNode;
+		spaces?: React.ReactNode | ((onNewChat: () => void) => React.ReactNode);
 		onConversationSelected?: () => void;
 	}) => (
 		<div data-marker="sidebar">
-			{spaces}
+			{typeof spaces === "function"
+				? spaces(onConversationSelected ?? (() => undefined))
+				: spaces}
 			<button type="button" onClick={onClose} aria-label="Close chat sidebar" />
 			<button type="button" onClick={onConversationSelected}>
 				Mock select conversation
@@ -105,6 +107,7 @@ vi.mock("@/hooks/useMediaQuery", () => ({
 import { ChatLayout } from "./ChatLayout";
 
 beforeEach(() => {
+	localStorage.clear();
 	mediaQueryState.matches = true;
 	storeState.activeConversationId = null;
 	storeState.setActiveConversation.mockReset();
@@ -203,6 +206,37 @@ describe("ChatLayout — composition", () => {
 		).toBeInTheDocument();
 	});
 
+	it("resizes the desktop sidebar with the keyboard and persists its width", async () => {
+		const { user, unmount } = renderWithProviders(<ChatLayout />);
+		const navigation = screen.getByRole("complementary", {
+			name: "Chat navigation",
+		});
+		const resizeHandle = screen.getByRole("separator", {
+			name: "Resize chat sidebar",
+		});
+
+		expect(navigation).toHaveStyle({ width: "320px" });
+		resizeHandle.focus();
+		await user.keyboard("{ArrowRight}");
+
+		expect(navigation).toHaveStyle({ width: "336px" });
+		expect(resizeHandle).toHaveAttribute("aria-valuenow", "336");
+		expect(localStorage.getItem("bifrost.chat-sidebar-width.desktop")).toBe(
+			"336",
+		);
+
+		await user.keyboard("{End}");
+		expect(navigation).toHaveStyle({ width: "480px" });
+		await user.keyboard("{Home}");
+		expect(navigation).toHaveStyle({ width: "256px" });
+
+		unmount();
+		renderWithProviders(<ChatLayout />);
+		expect(
+			screen.getByRole("complementary", { name: "Chat navigation" }),
+		).toHaveStyle({ width: "256px" });
+	});
+
 	it("keeps mobile navigation closed until requested", () => {
 		mediaQueryState.matches = false;
 		renderWithProviders(<ChatLayout />);
@@ -210,6 +244,9 @@ describe("ChatLayout — composition", () => {
 			screen.getByRole("button", { name: "Open chat sidebar" }),
 		).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("separator", { name: "Resize chat sidebar" }),
+		).not.toBeInTheDocument();
 		expect(screen.getByText("no-convo|no-agent|false")).toBeInTheDocument();
 	});
 

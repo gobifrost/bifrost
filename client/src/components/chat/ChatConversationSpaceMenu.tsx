@@ -1,3 +1,6 @@
+import { ChatSpaceMark } from "./ChatSpaceMark";
+import type { ContextMenuItem } from "@/components/ui/context-menu";
+import { toast } from "sonner";
 import { FolderInput } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,7 +20,7 @@ export function ChatConversationSpaceMenu({
 	conversationId: string;
 	spaceId: string | null | undefined;
 }) {
-	const { spaces, moveConversation, isLoading, isMoving } = useChatSpaces();
+	const { spaces, isLoading, isMoving } = useChatSpaces();
 	const selectedSpace = spaces.find((space) => space.id === spaceId);
 
 	return (
@@ -30,7 +33,11 @@ export function ChatConversationSpaceMenu({
 					aria-label="Move chat to space"
 					disabled={isLoading || isMoving}
 				>
-					<FolderInput className="size-4" aria-hidden="true" />
+					{selectedSpace ? (
+						<ChatSpaceMark appearance={selectedSpace.appearance} />
+					) : (
+						<FolderInput className="size-4" aria-hidden="true" />
+					)}
 					<span className="hidden min-w-0 truncate sm:block">
 						{selectedSpace?.name ?? "Move"}
 					</span>
@@ -39,29 +46,53 @@ export function ChatConversationSpaceMenu({
 			<DropdownMenuContent align="end">
 				<DropdownMenuLabel>Move chat to space</DropdownMenuLabel>
 				<DropdownMenuSeparator />
-				<DropdownMenuItem
-					disabled={!spaceId}
-					onSelect={() =>
-						moveConversation({ conversationId, spaceId: null })
-					}
-				>
-					All chats
-				</DropdownMenuItem>
-				{spaces.map((space) => (
-					<DropdownMenuItem
-						key={space.id}
-						disabled={space.id === spaceId}
-						onSelect={() =>
-							moveConversation({
-								conversationId,
-								spaceId: space.id,
-							})
-						}
-					>
-						{space.name}
-					</DropdownMenuItem>
-				))}
+				<ChatSpaceDestinations
+					conversationId={conversationId}
+					spaceId={spaceId}
+					item={DropdownMenuItem}
+				/>
 			</DropdownMenuContent>
 		</DropdownMenu>
+	);
+}
+
+export function ChatSpaceDestinations({
+	conversationId,
+	spaceId,
+	item: Item,
+}: {
+	conversationId: string;
+	spaceId: string | null | undefined;
+	item: typeof DropdownMenuItem | typeof ContextMenuItem;
+}) {
+	const { spaces, moveConversation, isMoving } = useChatSpaces();
+
+	async function move(destination: string | null) {
+		try {
+			await moveConversation({ conversationId, spaceId: destination });
+		} catch {
+			toast.error("Could not move this chat. Try again.");
+		}
+	}
+
+	return (
+		<>
+			<Item
+				disabled={!spaceId || isMoving}
+				onSelect={() => void move(null)}
+			>
+				All Chats
+			</Item>
+			{spaces.map((space) => (
+				<Item
+					key={space.id}
+					disabled={space.id === spaceId || isMoving}
+					onSelect={() => void move(space.id)}
+				>
+					<ChatSpaceMark appearance={space.appearance} />
+					{space.name}
+				</Item>
+			))}
+		</>
 	);
 }

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Check, ChevronDown, Folder, MoreHorizontal, Plus } from "lucide-react";
+import { Check, ChevronDown, Layers, MoreHorizontal, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
 	AlertDialog,
@@ -19,6 +19,12 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -29,11 +35,32 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useChatSpaces, useChatSpaceSelection } from "./useChatSpaces";
 
+import { ChatSpaceMark } from "./ChatSpaceMark";
+import type {
+	ChatSpace,
+	ChatSpaceCreate,
+	ChatSpaceUpdate,
+} from "./useChatSpaces";
+
 type Editor =
 	| { mode: "create" }
-	| { mode: "rename"; spaceId: string; name: string };
+	| {
+			mode: "rename";
+			spaceId: string;
+			name: string;
+			appearance: ChatSpace["appearance"];
+	  };
 
-export function ChatSpacesNav() {
+const appearanceOptions: ReadonlyArray<{
+	value: ChatSpace["appearance"];
+	label: string;
+}> = [
+	{ value: "folder", label: "Folder" },
+	{ value: "development", label: "Development" },
+	{ value: "service", label: "Service" },
+];
+
+export function ChatSpacesNav({ onNewChat }: { onNewChat: () => void }) {
 	const {
 		spaces,
 		createSpace,
@@ -42,8 +69,7 @@ export function ChatSpacesNav() {
 		isLoading,
 		isSaving,
 		isDeleting,
-	} =
-		useChatSpaces();
+	} = useChatSpaces();
 	const { selectedSpaceId, selectSpace } = useChatSpaceSelection();
 	const [editor, setEditor] = useState<Editor | null>(null);
 	const [expanded, setExpanded] = useState(true);
@@ -97,72 +123,135 @@ export function ChatSpacesNav() {
 					<Plus className="size-4" aria-hidden="true" />
 				</Button>
 			</div>
-			<div id={spacesId} hidden={!expanded} className="grid min-w-0 grid-cols-1">
+			<div
+				id={spacesId}
+				hidden={!expanded}
+				className="grid min-w-0 grid-cols-1"
+			>
 				<SpaceButton
 					name="All Chats"
 					selected={!selectedSpaceId}
 					onClick={() => selectSpace(null)}
 				/>
-				{spaces.map((space) => (
-					<div key={space.id} className="group flex min-w-0 items-center">
-						<SpaceButton
-							name={space.name}
-							selected={selectedSpaceId === space.id}
-							onClick={() =>
-								selectSpace(
-									selectedSpaceId === space.id ? null : space.id,
-								)
-							}
-						/>
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									className="size-8 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:size-11 [@media(hover:none)]:opacity-100"
-									aria-label={`Actions for ${space.name}`}
+				{spaces.map((space) => {
+					function actions(
+						Item: typeof DropdownMenuItem | typeof ContextMenuItem,
+					) {
+						return (
+							<>
+								<Item
+									onSelect={() => {
+										selectSpace(space.id);
+										onNewChat();
+									}}
 								>
-									<MoreHorizontal className="size-4" aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end">
-								<DropdownMenuItem
+									New Chat in Space
+								</Item>
+								<Item
 									onSelect={() =>
 										setEditor({
 											mode: "rename",
 											spaceId: space.id,
 											name: space.name,
+											appearance: space.appearance,
 										})
 									}
 								>
-									Rename Space
-								</DropdownMenuItem>
-								<DropdownMenuItem
+									Edit Space
+								</Item>
+								<Item
 									variant="destructive"
 									onSelect={() => setDeleteTarget(space)}
 								>
 									Delete Space
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</div>
-				))}
+								</Item>
+							</>
+						);
+					}
+
+					return (
+						<ContextMenu key={space.id}>
+							<ContextMenuTrigger asChild>
+								<div
+									className="group flex min-w-0 items-center"
+									onKeyDown={(event) => {
+										if (
+											event.key !== "ContextMenu" &&
+											!(
+												event.shiftKey &&
+												event.key === "F10"
+											)
+										) {
+											return;
+										}
+										event.preventDefault();
+										const rect =
+											event.currentTarget.getBoundingClientRect();
+										event.currentTarget.dispatchEvent(
+											new MouseEvent("contextmenu", {
+												bubbles: true,
+												clientX: rect.left,
+												clientY: rect.bottom,
+											}),
+										);
+									}}
+								>
+									<SpaceButton
+										name={space.name}
+										appearance={space.appearance}
+										selected={selectedSpaceId === space.id}
+										onClick={() =>
+											selectSpace(
+												selectedSpaceId === space.id
+													? null
+													: space.id,
+											)
+										}
+									/>
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<Button
+												variant="ghost"
+												size="icon-sm"
+												className="size-8 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:size-11 [@media(hover:none)]:opacity-100"
+												aria-label={`Actions for ${space.name}`}
+											>
+												<MoreHorizontal
+													className="size-4"
+													aria-hidden="true"
+												/>
+											</Button>
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end">
+											{actions(DropdownMenuItem)}
+										</DropdownMenuContent>
+									</DropdownMenu>
+								</div>
+							</ContextMenuTrigger>
+							<ContextMenuContent>
+								{actions(ContextMenuItem)}
+							</ContextMenuContent>
+						</ContextMenu>
+					);
+				})}
 			</div>
 			{isLoading && (
-				<p className="px-2 py-1 text-xs text-muted-foreground">Loading spaces…</p>
+				<p className="px-2 py-1 text-xs text-muted-foreground">
+					Loading spaces…
+				</p>
 			)}
 			{editor && (
 				<SpaceEditor
 					editor={editor}
 					pending={isSaving}
 					onClose={() => setEditor(null)}
-					onCreate={async (name) => {
-						const space = await createSpace(name);
+					onCreate={async (data) => {
+						const space = await createSpace(data);
 						selectSpace(space.id);
 					}}
-					onRename={async (name) => {
+					onRename={async (data) => {
 						if (editor.mode === "rename") {
-							await renameSpace(editor.spaceId, name);
+							await renameSpace(editor.spaceId, data);
 						}
 					}}
 				/>
@@ -177,12 +266,19 @@ export function ChatSpacesNav() {
 					<AlertDialogHeader>
 						<AlertDialogTitle>Delete Space?</AlertDialogTitle>
 						<AlertDialogDescription>
-							Your chats in {deleteTarget?.name} will move to All Chats.
+							Your chats in {deleteTarget?.name} will move to All
+							Chats.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
-					{deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
+					{deleteError && (
+						<p role="alert" className="text-sm text-destructive">
+							{deleteError}
+						</p>
+					)}
 					<AlertDialogFooter>
-						<AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+						<AlertDialogCancel disabled={isDeleting}>
+							Cancel
+						</AlertDialogCancel>
 						<AlertDialogAction
 							disabled={isDeleting}
 							className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
@@ -202,10 +298,12 @@ export function ChatSpacesNav() {
 
 function SpaceButton({
 	name,
+	appearance,
 	selected,
 	onClick,
 }: {
 	name: string;
+	appearance?: ChatSpace["appearance"];
 	selected: boolean;
 	onClick: () => void;
 }) {
@@ -219,9 +317,18 @@ function SpaceButton({
 				selected && "bg-accent",
 			)}
 		>
-			<Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+			{appearance ? (
+				<ChatSpaceMark appearance={appearance} />
+			) : (
+				<Layers
+					className="size-4 shrink-0 text-muted-foreground"
+					aria-hidden="true"
+				/>
+			)}
 			<span className="min-w-0 flex-1 truncate">{name}</span>
-			{selected && <Check className="size-4 shrink-0" aria-hidden="true" />}
+			{selected && (
+				<Check className="size-4 shrink-0" aria-hidden="true" />
+			)}
 		</button>
 	);
 }
@@ -236,13 +343,18 @@ function SpaceEditor({
 	editor: Editor;
 	pending: boolean;
 	onClose: () => void;
-	onCreate: (name: string) => Promise<void>;
-	onRename: (name: string) => Promise<void>;
+	onCreate: (data: ChatSpaceCreate) => Promise<void>;
+	onRename: (data: ChatSpaceUpdate) => Promise<void>;
 }) {
-	const [name, setName] = useState(editor.mode === "rename" ? editor.name : "");
+	const [name, setName] = useState(
+		editor.mode === "rename" ? editor.name : "",
+	);
+	const [appearance, setAppearance] = useState<ChatSpace["appearance"]>(
+		editor.mode === "rename" ? editor.appearance : "folder",
+	);
 	const [error, setError] = useState<string | null>(null);
 	const creating = editor.mode === "create";
-	const title = creating ? "Create Space" : "Rename Space";
+	const title = creating ? "Create Space" : "Edit Space";
 
 	async function save(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -253,11 +365,21 @@ function SpaceEditor({
 		}
 		setError(null);
 		try {
-			if (creating) await onCreate(trimmed);
-			else await onRename(trimmed);
+			if (creating) await onCreate({ name: trimmed, appearance });
+			else {
+				const update: ChatSpaceUpdate = {};
+				if (trimmed !== editor.name) update.name = trimmed;
+				if (appearance !== editor.appearance)
+					update.appearance = appearance;
+				if (Object.keys(update).length === 0) {
+					onClose();
+					return;
+				}
+				await onRename(update);
+			}
 			onClose();
 		} catch {
-			setError(`Could not ${creating ? "create" : "rename"} this space.`);
+			setError(`Could not ${creating ? "create" : "edit"} this space.`);
 		}
 	}
 
@@ -267,7 +389,10 @@ function SpaceEditor({
 				<DialogHeader>
 					<DialogTitle>{title}</DialogTitle>
 				</DialogHeader>
-				<form className="space-y-4" onSubmit={(event) => void save(event)}>
+				<form
+					className="space-y-4"
+					onSubmit={(event) => void save(event)}
+				>
 					<div className="space-y-2">
 						<Label htmlFor="chat-space-name">Name</Label>
 						<Input
@@ -277,9 +402,42 @@ function SpaceEditor({
 							autoFocus
 						/>
 					</div>
-					{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+					<fieldset className="space-y-2">
+						<legend className="text-sm font-medium">
+							Appearance
+						</legend>
+						<div className="grid grid-cols-3 gap-2">
+							{appearanceOptions.map((option) => (
+								<Button
+									key={option.value}
+									type="button"
+									variant={
+										appearance === option.value
+											? "secondary"
+											: "outline"
+									}
+									aria-pressed={appearance === option.value}
+									className="min-h-11 gap-1.5 px-2"
+									onClick={() => setAppearance(option.value)}
+								>
+									<ChatSpaceMark appearance={option.value} />
+									{option.label}
+								</Button>
+							))}
+						</div>
+					</fieldset>
+					{error && (
+						<p role="alert" className="text-sm text-destructive">
+							{error}
+						</p>
+					)}
 					<DialogFooter>
-						<Button type="button" variant="outline" disabled={pending} onClick={onClose}>
+						<Button
+							type="button"
+							variant="outline"
+							disabled={pending}
+							onClick={onClose}
+						>
 							Cancel
 						</Button>
 						<Button type="submit" disabled={pending}>

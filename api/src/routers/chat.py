@@ -157,7 +157,7 @@ async def update_space_route(
     db: DbSession,
     user: CurrentActiveUser,
 ) -> ChatSpacePublic:
-    """Rename a caller-owned Chat space."""
+    """Update a caller-owned Chat space's name or appearance."""
     _, owner_id = await _chat_caller(db, user)
     return await update_space(db, owner_id, space_id, data)
 

@@ -197,11 +197,12 @@ class TestChatSpaces:
         created = e2e_client.post(
             spaces_path,
             headers=platform_admin.headers,
-            json={"name": "Focused work"},
+            json={"name": "Focused work", "appearance": "development"},
         )
         assert created.status_code == 201, created.text
         space = created.json()
         assert space["name"] == "Focused work"
+        assert space["appearance"] == "development"
 
         renamed = e2e_client.patch(
             f"{spaces_path}/{space['id']}",
@@ -210,6 +211,16 @@ class TestChatSpaces:
         )
         assert renamed.status_code == 200, renamed.text
         assert renamed.json()["name"] == "Priority work"
+        assert renamed.json()["appearance"] == "development"
+
+        restyled = e2e_client.patch(
+            f"{spaces_path}/{space['id']}",
+            headers=platform_admin.headers,
+            json={"appearance": "service"},
+        )
+        assert restyled.status_code == 200, restyled.text
+        assert restyled.json()["name"] == "Priority work"
+        assert restyled.json()["appearance"] == "service"
 
         assigned = e2e_client.put(
             f"/api/chat/conversations/{test_conversation['id']}/space",
@@ -241,6 +252,7 @@ class TestChatSpaces:
             json={"name": "Private to someone else"},
         )
         assert foreign_space.status_code == 201, foreign_space.text
+        assert foreign_space.json()["appearance"] == "folder"
         forbidden = e2e_client.put(
             f"/api/chat/conversations/{test_conversation['id']}/space",
             headers=platform_admin.headers,

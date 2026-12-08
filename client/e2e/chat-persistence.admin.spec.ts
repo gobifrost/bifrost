@@ -143,7 +143,7 @@ async function createFixtureAgent(api: AuthedApi, profileId: string, name = AGEN
 			name,
 			description: "Real persisted chat acceptance fixture.",
 			system_prompt:
-				name.startsWith("Fixture Specialist")
+				name.startsWith("Scheduling Specialist")
 					? "Fixture specialist instructions."
 					: "You are a deterministic acceptance-test assistant. Reply only with ok.",
 			channels: ["chat"],
@@ -344,7 +344,7 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 	page,
 	api,
 }) => {
-	const specialistName = `Fixture Specialist ${UNIQUE}`;
+	const specialistName = `Scheduling Specialist ${UNIQUE}`;
 	const { connectionId, profileId } = await createFixtureProfile(api, "fixture-addressed-chat", true, " Specialist");
 	let agentId: string | undefined;
 	let conversationId: string | undefined;
@@ -369,7 +369,7 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 			};
 		};
 
-		const first = await submit("[fixture:delegate] Ask the specialist whether we can schedule the ticket.");
+		const first = await submit("Is Northbank ready to schedule?");
 		conversationId = first.conversation.id;
 		expect(first.conversation.agent_id).toBeNull();
 		const child = page.getByRole("button", { name: `${specialistName} completed` });
@@ -393,9 +393,9 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 		const path = await inspectorLink.getAttribute("href");
 		expect(path).toContain(`/agents/${agentId}/runs/`);
 
-		const next = await submit(`@[${specialistName}] [fixture:mention] Handle this turn.`);
+		const next = await submit(`@[${specialistName}] Who owns the follow-up?`);
 		expect(next.conversation.agent_id).toBeNull();
-		await expect(page.getByRole("article", { name: "Assistant message" }).getByText("The specialist handled the mention.", { exact: true })).toBeVisible();
+		await expect(page.getByRole("article", { name: "Assistant message" }).getByText("Nina owns the follow-up.", { exact: true })).toBeVisible();
 		await expect(page.getByText(/switched to|routed to/i)).toHaveCount(0);
 		await page.reload();
 		await expect(child).toHaveAttribute("aria-expanded", "false");

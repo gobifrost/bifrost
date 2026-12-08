@@ -14,6 +14,10 @@ import { ArtifactsLibrary } from "./ArtifactsLibrary";
 import { ChatConversationSpaceMenu } from "./ChatConversationSpaceMenu";
 import { ChatSpacesNav } from "./ChatSpacesNav";
 import { ChatStartWorkList } from "./ChatStartWorkList";
+import {
+	ChatSidebarResizeHandle,
+	useChatSidebarWidth,
+} from "./ChatSidebarResizeHandle";
 import { useChatSpaceSelection } from "./useChatSpaces";
 import { useChatStore } from "@/stores/chatStore";
 import { useConversation } from "@/hooks/useChat";
@@ -38,6 +42,8 @@ export function ChatLayout({
 	const [sidebarState, setSidebarState] = useState<
 		"auto" | "open" | "closed"
 	>("auto");
+	const { width: sidebarWidth, updateWidth: updateSidebarWidth } =
+		useChatSidebarWidth();
 	const isSidebarOpen =
 		sidebarState === "auto" ? isDesktop : sidebarState === "open";
 
@@ -111,12 +117,20 @@ export function ChatLayout({
 			{isDesktop ? (
 				isSidebarOpen && (
 					<aside
-						className="h-full w-64 shrink-0 border-r bg-background xl:w-72"
+						className="relative h-full shrink-0 border-r bg-background"
+						style={{ width: sidebarWidth }}
 						aria-label="Chat navigation"
 					>
 						<ChatSidebar
-							spaces={<ChatSpacesNav />}
+							className="w-full"
+							spaces={(onNewChat) => (
+								<ChatSpacesNav onNewChat={onNewChat} />
+							)}
 							onClose={() => setSidebarState("closed")}
+						/>
+						<ChatSidebarResizeHandle
+							width={sidebarWidth}
+							onWidthChange={updateSidebarWidth}
 						/>
 					</aside>
 				)
@@ -141,7 +155,9 @@ export function ChatLayout({
 							Chat navigation
 						</SheetTitle>
 						<ChatSidebar
-							spaces={<ChatSpacesNav />}
+							spaces={(onNewChat) => (
+								<ChatSpacesNav onNewChat={onNewChat} />
+							)}
 							className="w-full"
 							onClose={() => setSidebarState("closed")}
 							onConversationSelected={() =>

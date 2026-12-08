@@ -336,14 +336,27 @@ class ConversationSummary(BaseModel):
         return dt.isoformat()
 
 
+ChatSpaceAppearance = Literal["folder", "development", "service"]
+
+
 class ChatSpaceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=120)
+    appearance: ChatSpaceAppearance = "folder"
 
 
-class ChatSpaceUpdate(ChatSpaceCreate):
-    pass
+class ChatSpaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    appearance: ChatSpaceAppearance | None = None
+
+    @model_validator(mode="after")
+    def require_change(self) -> "ChatSpaceUpdate":
+        if self.name is None and self.appearance is None:
+            raise ValueError("Provide a name or appearance.")
+        return self
 
 
 class ChatSpacePublic(BaseModel):
@@ -351,6 +364,7 @@ class ChatSpacePublic(BaseModel):
 
     id: UUID
     name: str
+    appearance: ChatSpaceAppearance
     created_at: datetime
     updated_at: datetime
 

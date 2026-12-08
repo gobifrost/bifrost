@@ -28,7 +28,7 @@ describe("ChatStartWorkList", () => {
 		const links = within(screen.getByRole("navigation", {name: "Resume Next Up"})).getAllByRole("link");
 		expect(links.map(link => link.getAttribute("href"))).toEqual(["/chat/b", "/chat/a"]);
 		expect(links[0]).toHaveAccessibleName("Confirm window Service");
-		expect(links[1]).toHaveAccessibleName("Review PR Review Bifrost");
+		expect(links[1]).toHaveAccessibleName("Review PR Bifrost Review");
 	});
 	it("filters to the selected space without repeating its name in each row", () => {
 		state.space = "repo";

@@ -11,6 +11,8 @@ import { $api } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
 export type ChatSpace = components["schemas"]["ChatSpacePublic"];
+export type ChatSpaceCreate = components["schemas"]["ChatSpaceCreate"];
+export type ChatSpaceUpdate = components["schemas"]["ChatSpaceUpdate"];
 type ChatWorkMark = components["schemas"]["ChatWorkMark"];
 type ChatWorkPreferenceState = components["schemas"]["ChatWorkPreferenceState"];
 export type ChatWorkPreferencePatch = Partial<ChatWorkMark>;
@@ -26,8 +28,9 @@ interface ChatSpaceSelectionValue {
 	selectSpace: (spaceId: string | null) => void;
 }
 
-const ChatSpaceSelectionContext =
-	createContext<ChatSpaceSelectionValue | null>(null);
+const ChatSpaceSelectionContext = createContext<ChatSpaceSelectionValue | null>(
+	null,
+);
 
 export function ChatSpaceSelectionProvider({
 	children,
@@ -93,11 +96,12 @@ export function useChatSpaces() {
 	return {
 		spaces: spacesQuery.data ?? [],
 		isLoading: spacesQuery.isLoading,
-		createSpace: (name: string) => create.mutateAsync({ body: { name } }),
-		renameSpace: (spaceId: string, name: string) =>
+		createSpace: (data: ChatSpaceCreate) =>
+			create.mutateAsync({ body: data }),
+		renameSpace: (spaceId: string, data: ChatSpaceUpdate) =>
 			rename.mutateAsync({
 				params: { path: { space_id: spaceId } },
-				body: { name },
+				body: data,
 			}),
 		deleteSpace: (spaceId: string) =>
 			remove.mutateAsync({ params: { path: { space_id: spaceId } } }),
@@ -145,7 +149,10 @@ export function useSnoozedChats(marks: Record<string, ChatWorkMark>) {
 	}
 	useEffect(() => {
 		if (!Number.isFinite(nextWake)) return;
-		const delay = Math.min(Math.max(0, nextWake - Date.now()), 2_147_483_647);
+		const delay = Math.min(
+			Math.max(0, nextWake - Date.now()),
+			2_147_483_647,
+		);
 		const timer = window.setTimeout(() => setNow(Date.now()), delay);
 		return () => window.clearTimeout(timer);
 	}, [nextWake, now]);
@@ -154,7 +161,11 @@ export function useSnoozedChats(marks: Record<string, ChatWorkMark>) {
 
 export function useChatWorkPreferences() {
 	const queryClient = useQueryClient();
-	const preferenceQuery = $api.useQuery("get", "/api/chat/work-preferences", {});
+	const preferenceQuery = $api.useQuery(
+		"get",
+		"/api/chat/work-preferences",
+		{},
+	);
 	const save = $api.useMutation("put", "/api/chat/work-preferences", {
 		onSuccess: () => {
 			void queryClient.invalidateQueries({
@@ -175,7 +186,9 @@ export function useChatWorkPreferences() {
 
 	function saveState(state: ChatWorkPreferenceState) {
 		if (!preference) {
-			return Promise.reject(new Error("Chat organization is still loading."));
+			return Promise.reject(
+				new Error("Chat organization is still loading."),
+			);
 		}
 		return save.mutateAsync({
 			body: {
@@ -193,7 +206,9 @@ export function useChatWorkPreferences() {
 		const nextMark = {
 			...(nextMarks[conversationId] ?? { next_up: false }),
 			...Object.fromEntries(
-				Object.entries(patch).filter(([, value]) => value !== undefined),
+				Object.entries(patch).filter(
+					([, value]) => value !== undefined,
+				),
 			),
 		} as ChatWorkMark;
 		if (!nextMark.next_up && !nextMark.label && !nextMark.defer_until) {

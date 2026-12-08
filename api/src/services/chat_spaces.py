@@ -47,7 +47,11 @@ async def create_space(
     owner_id: UUID,
     data: ChatSpaceCreate,
 ) -> ChatSpacePublic:
-    space = ChatSpace(owner_id=owner_id, name=data.name)
+    space = ChatSpace(
+        owner_id=owner_id,
+        name=data.name,
+        appearance=data.appearance,
+    )
     db.add(space)
     await db.flush()
     return public(space)
@@ -60,7 +64,10 @@ async def update_space(
     data: ChatSpaceUpdate,
 ) -> ChatSpacePublic:
     space = await owned_space_or_404(db, owner_id, space_id, lock=True)
-    space.name = data.name
+    if data.name is not None:
+        space.name = data.name
+    if data.appearance is not None:
+        space.appearance = data.appearance
     await db.flush()
     return public(space)
 

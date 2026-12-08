@@ -270,7 +270,7 @@ describe("ChatSidebar — conversation list", () => {
 		).toBeInTheDocument();
 		expect(
 			screen.getByRole("button", { name: /open snoozed/i }),
-		).toBeInTheDocument();
+		).toHaveAccessibleDescription(/Returns /);
 		expect(
 			screen.getByRole("button", { name: /open recent/i }),
 		).toBeInTheDocument();

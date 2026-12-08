@@ -54,13 +54,14 @@ interface ChatSidebarProps {
 	className?: string;
 	onClose?: () => void;
 	onConversationSelected?: () => void;
-	spaces?: ReactNode;
+	spaces?: (onNewChat: () => void) => ReactNode;
 }
 
 function conversationMatches(
 	conversation: ConversationSummary,
 	searchTerm: string,
 	personalLabel?: string | null,
+	spaceName?: string,
 ) {
 	const term = searchTerm.trim().toLowerCase();
 	if (!term) return true;
@@ -69,6 +70,7 @@ function conversationMatches(
 		conversation.agent_name,
 		conversation.last_message_preview,
 		personalLabel,
+		spaceName,
 	].some((value) => value?.toLowerCase().includes(term));
 }
 
@@ -108,8 +110,8 @@ export function ChatSidebar({
 	const { recentsOpen, toggleRecents } = useChatSidebarSections();
 	const { selectedSpaceId, selectedSpace } = useChatSpaceSelection();
 	const { spaces } = useChatSpaces();
-	const spaceNameById = new Map(
-		spaces.map((space) => [space.id, space.name]),
+	const spaceById = new Map(
+		spaces.map((space) => [space.id, space]),
 	);
 	const {
 		preferences,
@@ -155,7 +157,9 @@ export function ChatSidebar({
 				(rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex)
 			);
 		});
-	const snoozedConversations = (recentConversations ?? []).filter(isSnoozed);
+	const snoozedConversations = (recentConversations ?? []).filter(isSnoozed).sort(
+		(left, right) => Date.parse(preferences[left.id].defer_until!) - Date.parse(preferences[right.id].defer_until!),
+	);
 	const engagedConversationIds = new Set([
 		...pinnedConversations.map(({ id }) => id),
 		...snoozedConversations.map(({ id }) => id),
@@ -164,7 +168,10 @@ export function ChatSidebar({
 		({ id }) => !engagedConversationIds.has(id),
 	);
 	const searchResults = recentConversations?.filter((conversation) =>
-		conversationMatches(conversation, searchTerm, preferences[conversation.id]?.label),
+		conversationMatches(
+			conversation, searchTerm, preferences[conversation.id]?.label,
+			conversation.space_id ? spaceById.get(conversation.space_id)?.name : undefined,
+		),
 	);
 	const recentsLabel = selectedSpace
 		? `Recents in ${selectedSpace.name}`
@@ -264,6 +271,7 @@ export function ChatSidebar({
 		return {
 			nextUp: preference?.next_up ?? false,
 			snoozed: snoozedIds.has(conversation.id),
+			deferUntil: preference?.defer_until,
 			label: preference?.label,
 			onToggleNextUp: () =>
 				void savePreference(() =>
@@ -312,9 +320,9 @@ export function ChatSidebar({
 					setDeleteTarget(target);
 				}}
 				work={workControls(conversation, index)}
-				spaceName={
+				space={
 					conversation.space_id
-						? spaceNameById.get(conversation.space_id)
+						? spaceById.get(conversation.space_id)
 						: undefined
 				}
 				drag={
@@ -394,7 +402,7 @@ export function ChatSidebar({
 						<Files className="size-4" /> Artifacts
 					</Button>
 				</nav>
-				{spaceNavigation}
+				{spaceNavigation?.(handleNewChat)}
 			</div>
 
 			<div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
@@ -598,7 +606,7 @@ export function ChatSidebar({
 				<DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
 					<DialogTitle className="sr-only">Search Chats</DialogTitle>
 					<DialogDescription className="sr-only">
-						Find a conversation by title, label, agent, or message preview.
+						Find a conversation by title, space, label, agent, or message preview.
 					</DialogDescription>
 					<Command shouldFilter={false} label="Search Chats">
 						<CommandInput
