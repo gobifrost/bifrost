@@ -1,14 +1,12 @@
 import { ChatSpaceMark } from "./ChatSpaceMark";
 import type { ContextMenuItem } from "@/components/ui/context-menu";
 import { toast } from "sonner";
-import { FolderInput } from "lucide-react";
+import { FolderInput, Layers } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatSpaces } from "./useChatSpaces";
@@ -29,7 +27,7 @@ export function ChatConversationSpaceMenu({
 				<Button
 					variant="ghost"
 					size="sm"
-					className="min-h-11 max-w-40 shrink-0"
+					className="max-w-40 shrink-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
 					aria-label="Move chat to space"
 					disabled={isLoading || isMoving}
 				>
@@ -43,9 +41,7 @@ export function ChatConversationSpaceMenu({
 					</span>
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end">
-				<DropdownMenuLabel>Move chat to space</DropdownMenuLabel>
-				<DropdownMenuSeparator />
+			<DropdownMenuContent align="end" aria-label="Move to Space" className="max-w-[min(18rem,calc(100vw-1rem))]">
 				<ChatSpaceDestinations
 					conversationId={conversationId}
 					spaceId={spaceId}
@@ -78,19 +74,22 @@ export function ChatSpaceDestinations({
 	return (
 		<>
 			<Item
+				className="[@media(pointer:coarse)]:min-h-11"
 				disabled={!spaceId || isMoving}
 				onSelect={() => void move(null)}
 			>
-				All Chats
+				<Layers aria-hidden="true" />
+				<span className="truncate">All Chats</span>
 			</Item>
 			{spaces.map((space) => (
 				<Item
 					key={space.id}
+					className="[@media(pointer:coarse)]:min-h-11"
 					disabled={space.id === spaceId || isMoving}
 					onSelect={() => void move(space.id)}
 				>
 					<ChatSpaceMark appearance={space.appearance} />
-					{space.name}
+					<span className="truncate" title={space.name}>{space.name}</span>
 				</Item>
 			))}
 		</>

@@ -178,10 +178,10 @@ export function ConversationRecord({
 					<>
 						<Separator />
 						<Sub>
-							<SubTrigger>
-								<FolderInput /> Move to Space
+							<SubTrigger className="gap-2">
+								<FolderInput /> <span>Move to Space</span>
 							</SubTrigger>
-							<SubContent>
+							<SubContent collisionPadding={8} className="max-w-[min(18rem,calc(100vw-1rem))]">
 								<ChatSpaceDestinations
 									conversationId={conv.id}
 									spaceId={conv.space_id}

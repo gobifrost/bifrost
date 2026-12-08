@@ -21,7 +21,11 @@ test("a chat can be filed and reopened after its space is removed", async ({ pag
 		await dialog.getByRole("button", { name: "Create", exact: true }).click();
 		spaceId = (await (await created).json()).id;
 		await page.getByRole("button", { name: "Move chat to space" }).click();
-		await page.getByRole("menuitem", { name, exact: true }).click();
+		const destination = page.getByRole("menuitem", { name, exact: true });
+		const labels = page.getByRole("menu").filter({ has: destination }).locator('[role="menuitem"] > span');
+		await expect(destination).toBeVisible();
+		expect(await labels.evaluateAll(nodes => new Set(nodes.map(node => node.getBoundingClientRect().left)).size)).toBe(1);
+		await destination.click();
 		await expect.poll(async () => (await (await api.get(`/api/chat/conversations/${chat.id}`)).json()).space_id).toBe(spaceId);
 		await page.reload();
 		const savedSpace = page.getByRole("button", { name, exact: true });
