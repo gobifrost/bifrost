@@ -2,6 +2,8 @@
 
 MSP automation platform built with FastAPI and React.
 
+Keep the shared instructions in `AGENTS.md` and `CLAUDE.md` byte-identical. Update both files together when changing shared guidance. The `Codex repo-local skills` section belongs in `AGENTS.md`.
+
 ## Contribution Eligibility
 
 Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate human review before publication. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
