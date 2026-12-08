@@ -440,6 +440,9 @@ class EventProcessor:
         organization_id: UUID | None = None,
         solution_id: UUID | None = None,
         triggered_by: str | None = None,
+        target_workflow_id: UUID | None = None,
+        require_source: bool = False,
+        dispatch_to_subscribers: bool = True,
     ) -> tuple[UUID, int]:
         """Emit a topic event. Returns (event_id, subscribers_notified).
 
@@ -451,6 +454,8 @@ class EventProcessor:
 
         source = await self._source_repo.get_by_topic(topic, solution_id=solution_id)
         if source is None:
+            if require_source:
+                raise ValueError(f"No active topic source for {topic}")
             logger.info(
                 f"No active topic source for '{log_safe(topic)}'; emit is a no-op",
                 extra={"topic": log_safe(topic), "triggered_by": triggered_by},
@@ -482,10 +487,16 @@ class EventProcessor:
             },
         )
 
-        subscriptions = await self._subscription_repo.get_active_for_event(
-            source_id=source.id,
-            event_type=topic,
+        subscriptions = (
+            await self._subscription_repo.get_active_for_event(source_id=source.id, event_type=topic)
+            if dispatch_to_subscribers else ()
         )
+
+        if target_workflow_id is not None:
+            subscriptions = [
+                subscription for subscription in subscriptions
+                if subscription.target_type == "workflow" and subscription.workflow_id == target_workflow_id
+            ]
 
         if not subscriptions:
             event.status = EventStatus.COMPLETED

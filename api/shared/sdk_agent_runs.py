@@ -41,12 +41,13 @@ from decimal import Decimal
 from typing import Any, NamedTuple
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from typing import TYPE_CHECKING
 
+from shared.scope_resolver import UNSET, RequestedScope
 from src.core.cache.keys import agent_run_steps_stream_key
 from src.core.cache.redis_client import get_redis
 from src.core.log_safety import log_safe
@@ -94,6 +95,7 @@ async def resolve_executable_agent(
     *,
     agent_name: str,
     principal: UserPrincipal,
+    selected_organization_id: RequestedScope = UNSET,
 ) -> Agent:
     """Resolve an agent by name and enforce solution execution availability.
 
@@ -119,16 +121,30 @@ async def resolve_executable_agent(
     from src.models.orm.agents import Agent
     from src.models.orm.solutions import Solution
 
-    result = await session.execute(select(Agent.id).where(Agent.name.ilike(agent_name)))
-    agent_id = result.scalar_one_or_none()
+    query = select(Agent).where(func.lower(Agent.name) == agent_name.lower())
+    if isinstance(selected_organization_id, UUID):
+        query = query.where(
+            or_(Agent.organization_id == selected_organization_id, Agent.organization_id.is_(None))
+        )
+    elif selected_organization_id is None:
+        query = query.where(Agent.organization_id.is_(None))
 
-    if agent_id is None:
-        raise SdkAgentRunError(404, f"Agent '{agent_name}' not found")
-
-    agent = (await session.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
     caller = await load_caller(session, principal)
-    if agent is None or not await can_read_agent(session, caller, agent):
+    visible = [
+        candidate for candidate in (await session.scalars(query)).all()
+        if await can_read_agent(
+            session, caller, candidate, selected_organization_id=selected_organization_id,
+        )
+    ]
+    if isinstance(selected_organization_id, UUID):
+        scoped = [candidate for candidate in visible if candidate.organization_id == selected_organization_id]
+        if scoped:
+            visible = scoped
+    if not visible:
         raise SdkAgentRunError(404, f"Agent '{agent_name}' not found")
+    if len(visible) != 1:
+        raise SdkAgentRunError(409, f"Agent name '{agent_name}' is ambiguous in the selected scope")
+    agent = visible[0]
 
     if agent.solution_id is not None:
         sol_result = await session.execute(

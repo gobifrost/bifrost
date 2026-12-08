@@ -34,12 +34,17 @@ async function expectDeleted(
 	expect([200, 204, 404]).toContain(response.status());
 }
 
-async function createFixtureProfile(api: AuthedApi) {
+async function createFixtureProfile(
+	api: AuthedApi,
+	model = "gpt-4o",
+	toolCalling = false,
+	suffix = "",
+) {
 	let connectionId: string | null = null;
 	try {
 		const connectionResponse = await api.post("/api/admin/ai/connections", {
 			data: {
-				name: CONNECTION_NAME,
+				name: CONNECTION_NAME + suffix,
 				provider: "openai_compatible",
 				api_key: "fixture-key",
 				endpoint: "http://scheduler-fixtures:8080/v1",
@@ -51,11 +56,11 @@ async function createFixtureProfile(api: AuthedApi) {
 
 		const profileResponse = await api.post("/api/admin/ai/profiles", {
 			data: {
-				name: PROFILE_NAME,
+				name: PROFILE_NAME + suffix,
 				connection_id: connection.id,
-				model: "gpt-4o",
+				model,
 				capabilities: {
-					tool_calling: false,
+					tool_calling: toolCalling,
 					image_input: false,
 					pdf_input: false,
 					source: "manual",
@@ -132,13 +137,15 @@ function formatTokenCount(tokens: number) {
 	return tokens >= 1_000 ? `${Math.round(tokens / 1_000)}k` : String(tokens);
 }
 
-async function createFixtureAgent(api: AuthedApi, profileId: string) {
+async function createFixtureAgent(api: AuthedApi, profileId: string, name = AGENT_NAME) {
 	const response = await api.post("/api/agents", {
 		data: {
-			name: AGENT_NAME,
+			name,
 			description: "Real persisted chat acceptance fixture.",
 			system_prompt:
-				"You are a deterministic acceptance-test assistant. Reply only with ok.",
+				name.startsWith("Fixture Specialist")
+					? "Fixture specialist instructions."
+					: "You are a deterministic acceptance-test assistant. Reply only with ok.",
 			channels: ["chat"],
 			access_level: "private",
 			role_ids: [],
@@ -329,5 +336,60 @@ test("[CHAT-PERSIST-01 desktop] admin sends chat through local provider and relo
 				await api.delete(`/api/admin/ai/connections/${connectionId}`),
 			);
 		}
+	}
+});
+
+
+test("ordinary Chat keeps a real child run inline without binding the conversation to an agent", async ({
+	page,
+	api,
+}) => {
+	const specialistName = `Fixture Specialist ${UNIQUE}`;
+	const { connectionId, profileId } = await createFixtureProfile(api, "fixture-addressed-chat", true, " Specialist");
+	let agentId: string | undefined;
+	let conversationId: string | undefined;
+
+	try {
+		agentId = (await createFixtureAgent(api, profileId, specialistName)).id;
+		await page.goto("/chat");
+		await page.getByRole("combobox", { name: "Response model" }).click();
+		await page.getByRole("option", { name: `${PROFILE_NAME} Specialist`, exact: true }).click();
+
+		const submit = async (message: string) => {
+			const response = page.waitForResponse(
+				(item) => item.request().method() === "POST" && item.url().endsWith("/api/chat/runs"),
+			);
+			await page.getByRole("textbox", { name: "Chat input" }).fill(message);
+			await page.getByRole("button", { name: "Send message" }).click();
+			const accepted = await response;
+			await expectOk(accepted);
+			return (await accepted.json()) as {
+				run_id: string;
+				conversation: { id: string; agent_id: string | null };
+			};
+		};
+
+		const first = await submit("[fixture:delegate] Ask the specialist for the fixture result.");
+		conversationId = first.conversation.id;
+		expect(first.conversation.agent_id).toBeNull();
+		const child = page.getByRole("link", { name: `${specialistName} completed` });
+		await expect(child).toBeVisible();
+		await expect(page.getByRole("article", { name: "Assistant message" }).getByText("ok", { exact: true })).toBeVisible();
+		const path = await child.getAttribute("href");
+		expect(path).toContain(`/agents/${agentId}/runs/`);
+
+		const next = await submit(`@[${specialistName}] [fixture:mention] Handle this turn.`);
+		expect(next.conversation.agent_id).toBeNull();
+		await expect(page.getByRole("article", { name: "Assistant message" }).getByText("The specialist handled the mention.", { exact: true })).toBeVisible();
+		await expect(page.getByText(/switched to|routed to/i)).toHaveCount(0);
+		await page.reload();
+		await expect(child).toHaveAttribute("href", path!);
+		await child.click();
+		await expect(page).toHaveURL(new RegExp(`${path}$`));
+	} finally {
+		if (conversationId) await expectDeleted(await api.delete(`/api/chat/conversations/${conversationId}`));
+		if (agentId) await expectDeleted(await api.delete(`/api/agents/${agentId}`));
+		await expectDeleted(await api.delete(`/api/admin/ai/profiles/${profileId}`));
+		await expectDeleted(await api.delete(`/api/admin/ai/connections/${connectionId}`));
 	}
 });

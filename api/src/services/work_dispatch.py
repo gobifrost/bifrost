@@ -315,7 +315,14 @@ async def _settle_pool_dispatch(
         payload = row.payload
         await db.delete(row)
         return payload, reason
-    if row.created_at <= datetime.now(timezone.utc) - POOL_CLAIM_DEADLINE:
+    ready_since = row.created_at
+    if row.family == WAKE_AGENT_RUN:
+        from src.services.execution.agent_run_dispatch import addressed_turn_ready_since
+
+        unblocked_at = await addressed_turn_ready_since(db, row.subject_id)
+        if unblocked_at is not None:
+            ready_since = max(ready_since, unblocked_at)
+    if ready_since <= datetime.now(timezone.utc) - POOL_CLAIM_DEADLINE:
         reason = "No worker capacity became available for this run."
         await family.fail(db, row.subject_id, reason)
         payload = row.payload
@@ -386,6 +393,7 @@ async def reconcile_work_dispatches(*, limit: int = RECONCILE_BATCH) -> None:
     """
     now = datetime.now(timezone.utc)
     async with get_db_context() as db:
+        from src.services.execution.agent_run_dispatch import addressed_turn_is_ready
         from src.services.worker_pool.claims import SUPPORTED_HANDLERS
 
         budgets = {
@@ -408,7 +416,7 @@ async def reconcile_work_dispatches(*, limit: int = RECONCILE_BATCH) -> None:
                     WorkDispatch.id, WorkDispatch.family,
                     WorkDispatch.subject_id, WorkDispatch.handler, WorkDispatch.execution_lane,
                 )
-                .where(due)
+                .where(due, (WorkDispatch.family != WAKE_AGENT_RUN) | addressed_turn_is_ready(WorkDispatch.subject_id))
                 .order_by(WorkDispatch.created_at.asc())
                 .limit(limit)
             )

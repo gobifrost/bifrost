@@ -61,7 +61,7 @@ from src.models.contracts.agents import (
     ChatArtifactUpdate,
     ToolCall,
 )
-from src.models.enums import MessageRole
+from src.models.enums import ADDRESSED_CHANNEL, MessageRole
 from src.models.orm import Artifact, Agent, Conversation, Message, MessageAttachment
 from src.services.ai_model_service import AIModelService
 from src.services.chat_attachments import (
@@ -223,7 +223,7 @@ async def list_conversations(
     stmt = (
         select(Conversation)
         .options(selectinload(Conversation.agent))
-        .where(Conversation.user_id == owner_id, Conversation.channel != "specialist")
+        .where(Conversation.user_id == owner_id, Conversation.channel.not_in(("specialist", ADDRESSED_CHANNEL)))
     )
 
     if active_only:
@@ -312,7 +312,7 @@ async def delete_conversation(
     result = await db.execute(
         select(Conversation)
         .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == owner_id, Conversation.channel != "specialist")
+        .where(Conversation.user_id == owner_id, Conversation.channel.not_in(("specialist", ADDRESSED_CHANNEL)))
     )
     conversation = result.scalar_one_or_none()
 
@@ -393,7 +393,7 @@ async def list_chat_artifacts(
                 )
             )
             .where(MessageAttachment.message_id.is_not(None))
-            .where(Conversation.user_id == owner_id)
+            .where(Conversation.user_id == owner_id, Conversation.channel != ADDRESSED_CHANNEL)
             .order_by(MessageAttachment.created_at.desc())
         )
         for attachment, title, message_role in binding_result.all():
@@ -463,7 +463,7 @@ async def rename_chat_artifact(
             .join(Conversation, Conversation.id == MessageAttachment.conversation_id)
             .outerjoin(Message, Message.id == MessageAttachment.message_id)
             .where(MessageAttachment.artifact_id == artifact.id)
-            .where(Conversation.user_id == owner_id)
+            .where(Conversation.user_id == owner_id, Conversation.channel != ADDRESSED_CHANNEL)
             .limit(1)
         )
     ).one_or_none()
@@ -516,7 +516,7 @@ async def upload_attachments(
         await db.execute(
             select(Conversation)
             .where(Conversation.id == conversation_id)
-            .where(Conversation.user_id == owner_id)
+            .where(Conversation.user_id == owner_id, Conversation.channel != ADDRESSED_CHANNEL)
         )
     ).scalar_one_or_none()
     if conversation is None:
@@ -579,7 +579,7 @@ async def delete_unbound_attachment(
             .where(MessageAttachment.artifact_id == attachment_id)
             .where(MessageAttachment.conversation_id == conversation_id)
             .where(MessageAttachment.message_id.is_(None))
-            .where(Conversation.user_id == owner_id)
+            .where(Conversation.user_id == owner_id, Conversation.channel != ADDRESSED_CHANNEL)
         )
     ).scalar_one_or_none()
     if attachment is None:
@@ -613,7 +613,7 @@ async def get_attachment_content(
             .join(Conversation, Conversation.id == MessageAttachment.conversation_id)
             .where(MessageAttachment.artifact_id == attachment_id)
             .where(MessageAttachment.conversation_id == conversation_id)
-            .where(Conversation.user_id == owner_id)
+            .where(Conversation.user_id == owner_id, Conversation.channel != ADDRESSED_CHANNEL)
             .limit(1)
         )
     ).scalar_one_or_none()
@@ -742,6 +742,7 @@ async def get_messages(
             execution_id=m.execution_id,
             tool_state=cast(Literal["running", "completed", "error"] | None, m.viewer_tool_state),
             tool_result=m.viewer_tool_result,
+            subagent=None if conversation.channel == "specialist" else (m.viewer_tool or {}).get("subagent"),
             tool_input=m.viewer_tool_input,
             token_count_input=m.token_count_input,
             token_count_output=m.token_count_output,

@@ -694,9 +694,11 @@ class TestRouteReuse:
         assert set(WORKFLOW_ROUTE_METHODS).isdisjoint(SDK_ROUTE_PATHS)
 
     def test_agent_run_route_selection_is_exact(self):
-        """Gate C5b mounts only the enqueue POST and the detail GET."""
+        """Mount only the four agent-run SDK operations."""
         assert AGENT_RUN_ROUTE_METHODS == {
             "/api/agent-runs/enqueue": frozenset({"POST"}),
+            "/api/agent-runs/receive": frozenset({"POST"}),
+            "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
             "/api/agent-runs/{run_id}": frozenset({"GET"}),
         }
         assert set(AGENT_RUN_ROUTE_METHODS).isdisjoint(

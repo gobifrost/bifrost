@@ -42,12 +42,16 @@ CREDENTIAL_PROTOCOL = 2
 # Exact handler versions a physical launcher can execute. Older launchers
 # advertised no list and implemented only workflow and agent-run commands.
 LEGACY_EXECUTION_HANDLERS = (("workflow.execute", 1), ("agent.run", 1))
+ADDRESSED_AGENT_RUN_HANDLER = ("agent.run", 2)
 EXECUTION_HANDLERS = (
     *LEGACY_EXECUTION_HANDLERS,
     # Version 2 is lane-aware. Fast Path dispatches use it so an executor
     # running a pre-lane build (which only advertises version 1) can never
     # claim reserved work during a rolling upgrade.
     ("workflow.execute", 2),
+    # An addressed dispatch needs transcript admission and sequence gating.
+    # Older executors can continue claiming the existing agent.run format.
+    ADDRESSED_AGENT_RUN_HANDLER,
     ("agent.summarize", 1),
     ("agent.summarize_backfill", 1),
 )
@@ -84,7 +88,7 @@ def hello_execution_handlers(frame: Mapping[str, Any]) -> tuple[tuple[str, int],
         pair for pair in EXECUTION_HANDLERS if pair in pairs
         and (
             pair in LEGACY_EXECUTION_HANDLERS
-            or pair == ("workflow.execute", 2)
+            or pair in {("workflow.execute", 2), ADDRESSED_AGENT_RUN_HANDLER}
             or summary_protocol == SUMMARY_CLAIM_PROTOCOL
         )
     )

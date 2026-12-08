@@ -24,6 +24,7 @@ from src.worker.remote.protocol import (
     sign_hello,
     verify_hello,
     fragment,
+    ADDRESSED_AGENT_RUN_HANDLER,
     EXECUTION_HANDLERS,
     LEGACY_EXECUTION_HANDLERS,
     hello_execution_handlers,
@@ -36,6 +37,7 @@ def test_handler_negotiation_keeps_old_launchers_out_of_summary_claims() -> None
     assert hello_execution_handlers({"handlers": [list(pair) for pair in EXECUTION_HANDLERS]}) == (
         *LEGACY_EXECUTION_HANDLERS,
         ("workflow.execute", 2),
+        ADDRESSED_AGENT_RUN_HANDLER,
     )
     assert hello_execution_handlers({"handlers": [["agent.summarize", 2], ["agent.run", 1]]}) == (("agent.run", 1),)
 

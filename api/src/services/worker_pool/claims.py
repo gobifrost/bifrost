@@ -209,9 +209,12 @@ async def claim_next(
     transaction commits; ``release_reservation`` undoes that local hold if
     the transaction fails.
     """
+    from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY, addressed_turn_is_ready
+
     pairs = [pair for pair in handlers if pair in SUPPORTED_HANDLERS]
     unassigned = (
         WorkDispatch.assigned_worker_id.is_(None),
+        (WorkDispatch.family != AGENT_RUN_FAMILY) | addressed_turn_is_ready(WorkDispatch.subject_id),
         WorkDispatch.execution_lane == select(ExecutionWorker.execution_lane)
         .where(ExecutionWorker.id == incarnation_id).scalar_subquery(),
         tuple_(WorkDispatch.handler, WorkDispatch.handler_version).in_(pairs),

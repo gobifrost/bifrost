@@ -1,4 +1,4 @@
-"""The two agent-run routes consumed by the SDK and worker socket."""
+"""The agent-run routes consumed by the SDK and worker socket."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
 
+from bifrost.models import AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest
 from shared.sdk_agent_runs import (
     SdkAgentRunError,
     enqueue_sdk_agent_run,
@@ -68,3 +69,32 @@ async def enqueue_agent_run_request(
     if isinstance(result, PausedResponse):
         response.status_code = status.HTTP_200_OK
     return result
+
+
+@enqueue_router.post("/receive", status_code=status.HTTP_202_ACCEPTED)
+async def receive_agent_message(
+    request: AgentReceiveRequest, db: DbSession, user: CurrentActiveUser,
+) -> AgentReceiveReceipt:
+    """Accept a connector message or an answer to a pending input request."""
+    from src.services.agent_intake import receive
+    from src.services.authorization.enforce import PermissionDenied
+
+    try:
+        return await receive(db, user, request)
+    except SdkAgentRunError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    except PermissionDenied as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+
+
+@enqueue_router.get("/receipts/{receipt_id}")
+async def get_agent_addressed_result(
+    receipt_id: UUID, db: DbSession, user: CurrentActiveUser,
+) -> AgentAddressedResult:
+    """Read the reply or question referenced by a committed agent event."""
+    from src.services.agent_intake import get_addressed_result
+
+    try:
+        return await get_addressed_result(db, user, receipt_id)
+    except SdkAgentRunError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc

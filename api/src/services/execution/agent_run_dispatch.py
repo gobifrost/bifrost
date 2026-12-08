@@ -15,15 +15,20 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import InstrumentedAttribute, aliased
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.cache.redis_client import get_redis
 from src.core.database import get_db_context
+from src.models.enums import ADDRESSED_TRIGGER
+from src.models.orm.agent_intake import AgentIntakeReceipt
 from src.models.orm.agent_runs import AgentRun
 from src.models.orm.execution_workers import ExecutionWorkerClaim
 from src.models.orm.work_dispatches import WorkDispatch
 from src.services.memory_requests import AGENT_RUN_REQUEST_BYTES
 from src.services.work_dispatch import WAKE_AGENT_RUN, hand_off, stage_dispatch
+from src.worker.remote.protocol import ADDRESSED_AGENT_RUN_HANDLER
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +51,46 @@ def stage_agent_run(
         family=FAMILY,
         subject_id=run_id,
         handler=HANDLER,
-        handler_version=HANDLER_VERSION,
+        handler_version=(
+            ADDRESSED_AGENT_RUN_HANDLER[1]
+            if message.get("trigger_type") == ADDRESSED_TRIGGER
+            else HANDLER_VERSION
+        ),
         message=message,
         payload=context,
         memory_request_bytes=AGENT_RUN_REQUEST_BYTES,
+    )
+
+
+def addressed_turn_is_ready(subject_id: UUID | InstrumentedAttribute[UUID]) -> ColumnElement[bool]:
+    """Block a later addressed turn while any earlier run is live."""
+    earlier = aliased(AgentIntakeReceipt)
+    return ~(
+        select(1)
+        .select_from(AgentIntakeReceipt)
+        .join(earlier, earlier.address_key == AgentIntakeReceipt.address_key)
+        .join(AgentRun, AgentRun.id == earlier.run_id)
+        .where(
+            AgentIntakeReceipt.run_id == subject_id,
+            earlier.sequence < AgentIntakeReceipt.sequence,
+            AgentRun.status.in_(("queued", "running", "cancelling")),
+        )
+        .correlate_except(AgentIntakeReceipt, earlier, AgentRun)
+        .exists()
+    )
+
+
+async def addressed_turn_ready_since(db: AsyncSession, run_id: UUID) -> datetime | None:
+    """Capacity wait starts when the last earlier turn has finished."""
+    from sqlalchemy import func
+
+    earlier = aliased(AgentIntakeReceipt)
+    return await db.scalar(
+        select(func.max(AgentRun.completed_at))
+        .select_from(AgentIntakeReceipt)
+        .join(earlier, earlier.address_key == AgentIntakeReceipt.address_key)
+        .join(AgentRun, AgentRun.id == earlier.run_id)
+        .where(AgentIntakeReceipt.run_id == run_id, earlier.sequence < AgentIntakeReceipt.sequence)
     )
 
 

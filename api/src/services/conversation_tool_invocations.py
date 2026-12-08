@@ -103,6 +103,7 @@ async def finish_chat_call(
     evidence: dict[str, Any],
     duration_ms: int | None = None,
     model_content: str | None = None,
+    subagent: dict[str, Any] | None = None,
 ) -> None:
     """Finalize a call exactly once and optionally add its model receipt."""
     invocation = (
@@ -142,6 +143,7 @@ async def finish_chat_call(
             "state": state,
             "result": invocation_evidence(viewer_result),
             "duration_ms": duration_ms,
+            **({"subagent": subagent} if subagent else {}),
         }
 
 

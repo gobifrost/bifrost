@@ -877,6 +877,7 @@ function applyToolResult(
 		tool_result: chunk.tool_result.error
 			? { error: chunk.tool_result.error }
 			: result,
+		subagent: chunk.tool_result.subagent ?? existing.subagent,
 		duration_ms: chunk.tool_result.duration_ms ?? existing.duration_ms,
 		sequence: Math.max(existing.sequence, sequence),
 		run_id: run.run_id,
@@ -919,32 +920,6 @@ function applyArtifactReady(
 		run_id: run.run_id,
 	};
 	updateRunStatus(run, "running");
-}
-
-function applyAgentSwitch(
-	projection: ChatProjection,
-	run: ChatRunProjection,
-	chunk: ChatStreamChunk,
-	sequence: number,
-	occurredAt: string,
-	eventId: string | null,
-): void {
-	if (!chunk.agent_switch) return;
-
-	addSystemEvent(projection, {
-		type: "agent_switch",
-		id:
-			eventId ??
-			makeSyntheticEventId("agent_switch", run.run_id, sequence),
-		conversation_id: projection.conversation_id,
-		run_id: run.run_id,
-		turn_id: run.user_message_id,
-		timestamp: occurredAt,
-		sequence,
-		agent_id: chunk.agent_switch.agent_id,
-		agent_name: chunk.agent_switch.agent_name,
-		reason: chunk.agent_switch.reason,
-	});
 }
 
 function applyContextWarning(
@@ -1424,16 +1399,6 @@ function applyEnvelopeToProjection(
 			break;
 		case "assistant_message_end":
 			applyAssistantMessageEnd(projection, run, chunk, sequence);
-			break;
-		case "agent_switch":
-			applyAgentSwitch(
-				projection,
-				run,
-				chunk,
-				sequence,
-				occurredAt,
-				dedupeId,
-			);
 			break;
 		case "context_warning":
 			applyContextWarning(

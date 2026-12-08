@@ -239,3 +239,39 @@ async def test_run_without_run_as_passes_none(monkeypatch):
     enqueue.assert_awaited_once_with(
         "Contoso Agent", None, output_schema=None, run_as=None
     )
+
+
+@pytest.mark.asyncio
+async def test_receive_sends_verified_address_and_returns_receipt(monkeypatch):
+    mod = _agents_module()
+    response = MagicMock(status_code=202, is_success=True)
+    response.json.return_value = {
+        "receipt_id": "receipt-1", "run_id": "run-1", "conversation_id": "conversation-1",
+    }
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=response)
+    monkeypatch.setattr(mod, "get_client", lambda: client)
+    user_id = "af903a97-c334-43f0-a844-b1265b824ad2"
+    address = mod.AgentConversationAddress(
+        subject="teams.channel", connection_id="teams-1", tenant_id="tenant-1",
+        external_conversation_id="channel-1", root_message_id="root-1",
+    )
+
+    receipt = await mod.agents.receive(address, "message-1", user_id, "verified message")
+
+    assert receipt.receipt_id == "receipt-1"
+    call = client.engine_request.await_args
+    assert call.args == ("POST", "/api/agent-runs/receive")
+    assert call.kwargs["json"]["address"] == address.model_dump()
+    assert call.kwargs["json"]["author_user_id"] == user_id
+
+
+def test_teams_channel_address_requires_verified_root_id():
+    from pydantic import ValidationError
+
+    mod = _agents_module()
+    with pytest.raises(ValidationError, match="root message ID"):
+        mod.AgentConversationAddress(
+            subject="teams.channel", connection_id="teams-1", tenant_id="tenant-1",
+            external_conversation_id="channel-1",
+        )

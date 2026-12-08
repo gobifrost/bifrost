@@ -77,6 +77,20 @@ def _body(*, actor: dict, **fields: object) -> dict:
 
 CURATED_TOPICS = [
     {
+        "topic": "agents.reply",
+        "description": "An addressed agent reply is committed and ready for an authorized reader.",
+        "category": "Agents",
+        "emitted_by": "Bifrost platform",
+        "example_body": _body(actor=_SYSTEM_ACTOR, receipt_id="550e8400-e29b-41d4-a716-446655440060"),
+    },
+    {
+        "topic": "agents.input_requested",
+        "description": "An addressed agent question is committed and waiting for the verified respondent.",
+        "category": "Agents",
+        "emitted_by": "Bifrost platform",
+        "example_body": _body(actor=_SYSTEM_ACTOR, receipt_id="550e8400-e29b-41d4-a716-446655440061"),
+    },
+    {
         "topic": "user.invited",
         "description": "Fired when a user is invited or an invite is resent.",
         "category": "Users",

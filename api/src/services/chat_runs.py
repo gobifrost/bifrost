@@ -31,7 +31,7 @@ from src.models.contracts.agents import (
     MessagePublic,
     ToolCall,
 )
-from src.models.enums import MessageRole
+from src.models.enums import ADDRESSED_CHANNEL, MessageRole
 from src.models.orm import (
     Agent,
     AgentRun,
@@ -57,6 +57,7 @@ from src.services.execution.agent_run_service import (
     wait_for_agent_run_result,
 )
 from src.services.specialist_threads import (
+    SPECIALIST_THREAD_TRIGGER,
     SpecialistThreadConflict,
     SpecialistThreadUnavailable,
     authorize_specialist_thread,
@@ -111,7 +112,7 @@ async def load_conversation_or_404(
                 await authorize_specialist_thread(db, caller, conversation.id)
             except SpecialistThreadUnavailable:
                 conversation = None
-    elif conversation is None or conversation.user_id != _owner_id(caller):
+    elif conversation is None or conversation.channel == ADDRESSED_CHANNEL or conversation.user_id != _owner_id(caller):
         conversation = None
     if conversation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Conversation {conversation_id} not found")
@@ -254,7 +255,7 @@ async def create_chat_run(
         )
         existing_conversation = result.scalar_one_or_none()
         if existing_conversation is not None:
-            if existing_conversation.user_id != _owner_id(caller):
+            if existing_conversation.channel == ADDRESSED_CHANNEL or existing_conversation.user_id != _owner_id(caller):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Conversation {request.conversation_id} not found")
             conversation = existing_conversation
 
@@ -771,12 +772,13 @@ def _public_message(
     redact_tool_evidence: bool = False,
 ) -> MessagePublic:
     """Expose only the viewer projection of restricted tool evidence."""
-    fields = {name: getattr(message, name) for name in MessagePublic.model_fields}
+    fields = {name: getattr(message, name) for name in MessagePublic.model_fields if name != "subagent"}
     fields.update(
         tool_input=message.viewer_tool_input,
         tool_state=message.viewer_tool_state,
         tool_result=message.viewer_tool_result,
         duration_ms=message.viewer_duration_ms,
+        subagent=None if redact_tool_evidence else (message.viewer_tool or {}).get("subagent"),
     )
     if redact_tool_evidence:
         fields["tool_calls"] = None
@@ -797,7 +799,10 @@ async def _latest_run(db: DbSession, conversation_id: UUID) -> AgentRun | None:
     result = await db.execute(
         select(AgentRun)
         .options(selectinload(AgentRun.agent))
-        .where(AgentRun.conversation_id == conversation_id)
+        .where(
+            AgentRun.conversation_id == conversation_id,
+            AgentRun.trigger_type.in_(("chat", SPECIALIST_THREAD_TRIGGER, "specialist_lab")),
+        )
         .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
         .limit(1)
     )

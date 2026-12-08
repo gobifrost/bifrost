@@ -177,8 +177,11 @@ async def test_chat_stream_contract_is_driven_by_pydantic_runtime(
         new_callable=AsyncMock,
         return_value=client,
     ), patch(
-            "src.services.agent_runtime.model_factory.create_agent_model",
-            return_value=CountingTestModel(custom_output_text="Hello from Pydantic",),
+        "src.services.agent_runtime.model_factory.create_agent_model",
+        return_value=CountingTestModel(custom_output_text="Hello from Pydantic"),
+    ), patch(
+        "src.services.agent_router.AgentRouter.get_available_agents",
+        new=AsyncMock(return_value=[]),
     ):
         chunks = [
             chunk
@@ -611,10 +614,9 @@ async def test_chat_uses_persisted_user_message_without_duplication(
             LLMMessage(role="user", content="Prior message"),
         ]
     )
-    executor._is_first_user_message = AsyncMock(return_value=True)
     router = MagicMock()
     router.parse_mention = AsyncMock(return_value=None)
-    router.route_message = AsyncMock(return_value=None)
+    router.get_available_agents = AsyncMock(return_value=[])
     router.strip_mention = MagicMock(side_effect=lambda text: text)
     client = PydanticAIClient(
         LLMConfig(provider="openai", model="test-model", api_key="test-key")
@@ -646,10 +648,6 @@ async def test_chat_uses_persisted_user_message_without_duplication(
             )
         ]
 
-    executor._is_first_user_message.assert_awaited_once_with(
-        conversation.id,
-        exclude_message_id=user_message_id,
-    )
     user_persistence_calls = [
         call for call in executor._save_message.await_args_list if call.kwargs.get("role") == MessageRole.USER
     ]

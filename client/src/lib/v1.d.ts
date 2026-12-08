@@ -6972,6 +6972,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-runs/receive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Agent Message
+         * @description Accept a connector message or an answer to a pending input request.
+         */
+        post: operations["receive_agent_message_api_agent_runs_receive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-runs/receipts/{receipt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Addressed Result
+         * @description Read the reply or question referenced by a committed agent event.
+         */
+        get: operations["get_agent_addressed_result_api_agent_runs_receipts__receipt_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent-runs/execute": {
         parameters: {
             query?: never;
@@ -13584,12 +13624,48 @@ export interface components {
          * @enum {string}
          */
         AgentAccessLevel: "authenticated" | "everyone" | "role_based" | "private";
+        /** AgentAddressedResult */
+        AgentAddressedResult: {
+            address: components["schemas"]["AgentConversationAddress"];
+            /**
+             * External Message Id
+             * @description Provider message ID from the admitted turn
+             */
+            external_message_id: string;
+            /** Reply */
+            reply?: string | null;
+            /** Question */
+            question?: string | null;
+            /** Input Request Id */
+            input_request_id?: string | null;
+            /** Respondent User Id */
+            respondent_user_id?: string | null;
+        };
         /**
          * AgentChannel
          * @description Supported agent communication channels
          * @enum {string}
          */
         AgentChannel: "chat" | "voice" | "teams" | "slack";
+        /**
+         * AgentConversationAddress
+         * @description Canonical address verified by the connector before submission.
+         */
+        AgentConversationAddress: {
+            /**
+             * Subject
+             * @enum {string}
+             */
+            subject: "ticket.public" | "ticket.private" | "teams.dm" | "teams.channel";
+            /** Connection Id */
+            connection_id: string;
+            /** Tenant Id */
+            tenant_id: string;
+            /** External Conversation Id */
+            external_conversation_id: string;
+            /** Root Message Id */
+            root_message_id?: string | null;
+        };
         /**
          * AgentCreate
          * @description Request model for creating an agent.
@@ -13756,6 +13832,43 @@ export interface components {
              * @description Presentation-logo content hash.
              */
             logo_version?: string | null;
+        };
+        /** AgentReceiveReceipt */
+        AgentReceiveReceipt: {
+            /** Receipt Id */
+            receipt_id: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /**
+             * Duplicate
+             * @default false
+             */
+            duplicate: boolean;
+        };
+        /** AgentReceiveRequest */
+        AgentReceiveRequest: {
+            address: components["schemas"]["AgentConversationAddress"];
+            /** External Message Id */
+            external_message_id: string;
+            /**
+             * Author User Id
+             * Format: uuid
+             */
+            author_user_id: string;
+            /** Content */
+            content: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Input Request Id */
+            input_request_id?: string | null;
+            /** Reply Workflow Id */
+            reply_workflow_id?: string | null;
+            /** Organization Id */
+            organization_id?: string | null;
+            /** Respondent User Id */
+            respondent_user_id?: string | null;
         };
         /**
          * AgentRunChildResponse
@@ -25029,6 +25142,7 @@ export interface components {
             tool_input?: {
                 [key: string]: unknown;
             } | null;
+            subagent?: components["schemas"]["SubagentActivity"] | null;
             /** Token Count Input */
             token_count_input?: number | null;
             /** Token Count Output */
@@ -31511,6 +31625,26 @@ export interface components {
              */
             last_stuck_at: string;
         };
+        /**
+         * SubagentActivity
+         * @description Recorded outcome of a child AgentRun created by Chat.
+         */
+        SubagentActivity: {
+            /**
+             * Agent Id
+             * Format: uuid
+             */
+            agent_id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Status */
+            status: string;
+        };
         /** SummaryBackfillJobListResponse */
         SummaryBackfillJobListResponse: {
             /** Items */
@@ -31897,6 +32031,7 @@ export interface components {
              * @description Error message if tool failed
              */
             error?: string | null;
+            subagent?: components["schemas"]["SubagentActivity"] | null;
             /**
              * Duration Ms
              * @description Execution duration in milliseconds
@@ -46763,6 +46898,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRunEnqueueResponse"] | components["schemas"]["PausedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_agent_message_api_agent_runs_receive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentReceiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentReceiveReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_addressed_result_api_agent_runs_receipts__receipt_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAddressedResult"];
                 };
             };
             /** @description Validation Error */

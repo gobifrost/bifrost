@@ -34,6 +34,7 @@ from src.core.database import get_db_context
 from src.core.log_safety import log_safe
 from src.core.pubsub import manager
 from src.models import Conversation, Execution
+from src.models.enums import ADDRESSED_CHANNEL
 from src.models.contracts.policies import Expr, TablePolicies
 from src.models.contracts.policies import FileAction
 from src.models.orm.agent_runs import AgentRun
@@ -922,7 +923,7 @@ async def can_access_conversation_current(user: UserPrincipal, conversation_id: 
             )
         return bool(
             caller is not None and caller.ctx is not None and conversation is not None
-            and conversation.is_active and conversation.user_id == caller.ctx.user_id
+            and conversation.is_active and conversation.channel != ADDRESSED_CHANNEL and conversation.user_id == caller.ctx.user_id
             and allows_permission(
                 caller, "chat.execute", caller.ctx.home_organization_id
             )

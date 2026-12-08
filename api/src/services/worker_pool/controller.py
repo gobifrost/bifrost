@@ -295,6 +295,8 @@ class WorkerCapacityController(ABC):
             if not locked:
                 return []
             platform_job_ids = await pending_local_platform_job_ids(db, policy, _now())
+            from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY, addressed_turn_is_ready
+
             waiting = (
                 await db.execute(
                     select(
@@ -305,6 +307,7 @@ class WorkerCapacityController(ABC):
                     )
                     .where(
                         WorkDispatch.assigned_worker_id.is_(None),
+                        (WorkDispatch.family != AGENT_RUN_FAMILY) | addressed_turn_is_ready(WorkDispatch.subject_id),
                         WorkDispatch.execution_lane == "normal",
                         # Every advertised execution handler, including live
                         # and backfill summaries, gains physical capacity.

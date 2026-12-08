@@ -453,6 +453,7 @@ describe("chat-runtime reducer", () => {
 
 		expect(deriveActiveRun(completed)).toBeNull();
 		expect(completed.runs["run-1"].status).toBe("completed");
+		expect(completed.system_events).toEqual([]);
 		expect(
 			completed.messages.find(
 				(message) =>

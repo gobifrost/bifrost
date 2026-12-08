@@ -20,7 +20,7 @@ from src.core.database import get_session_factory
 from src.core.database_retry import RetryBudget, run_with_database_retry
 from src.core.pubsub import publish_agent_run_update, publish_chat_run_event
 from src.models.contracts.agents import ChatStreamChunk
-from src.models.enums import MessageRole
+from src.models.enums import ADDRESSED_TRIGGER, MessageRole
 from src.models.orm.agents import Agent, Conversation, Message
 from src.models.orm.agent_runs import AgentRun
 from src.models.orm.organizations import Organization
@@ -299,8 +299,9 @@ class AgentRunConsumer:
                     return
                 acting = loaded_actor
 
+                is_addressed = agent_run.trigger_type == ADDRESSED_TRIGGER
                 is_chat_trigger = trigger_type == "chat" or context.get("trigger_type") == "chat"
-                if is_chat_trigger and not is_specialist:
+                if (is_chat_trigger or is_addressed) and not is_specialist:
                     agent_execution_mode = await AIBehaviorService(
                         db
                     ).resolve_agent_run_execution_mode(agent_run)
@@ -311,17 +312,18 @@ class AgentRunConsumer:
                     await db.commit()
                     if agent_run.conversation_id is None:
                         raise ValueError(f"Chat run {run_id} is missing conversation_id")
-                    await publish_chat_run_event(
-                        conversation_id=agent_run.conversation_id,
-                        run_id=run_id,
-                        kind="run_status",
-                        status="running",
-                        payload=ChatStreamChunk(
-                            type="run_status",
-                            conversation_id=str(agent_run.conversation_id),
-                            run_status="running",
-                        ),
-                    )
+                    if not is_addressed:
+                        await publish_chat_run_event(
+                            conversation_id=agent_run.conversation_id,
+                            run_id=run_id,
+                            kind="run_status",
+                            status="running",
+                            payload=ChatStreamChunk(
+                                type="run_status",
+                                conversation_id=str(agent_run.conversation_id),
+                                run_status="running",
+                            ),
+                        )
                     runtime_principal = await load_runtime_principal(
                         db,
                         {
@@ -334,6 +336,12 @@ class AgentRunConsumer:
                     chat_caller = await load_caller(db, runtime_principal)
                     if chat_caller.ctx is None:
                         raise ValueError("Chat run caller is unavailable")
+                    allow_input_request = False
+                    if is_addressed:
+                        from src.services.agent_intake import prepare_addressed_turn
+
+                        allow_input_request = await prepare_addressed_turn(db, agent_run, chat_caller)
+                        await db.commit()
                     await publish_agent_run_update(agent_run, "Unknown")
                     await self._process_chat_run(
                         run_id=run_id,
@@ -345,6 +353,7 @@ class AgentRunConsumer:
                         start_time=start_time,
                         terminal_budget=terminal_budget,
                         agent_execution_mode=agent_execution_mode,
+                        allow_input_request=allow_input_request,
                     )
                     return
 
@@ -824,8 +833,10 @@ class AgentRunConsumer:
         start_time: float,
         terminal_budget: RetryBudget,
         agent_execution_mode: AgentExecutionMode = "delegated",
+        allow_input_request: bool = False,
     ) -> None:
         input_data = context.get("input") or {}
+        addressed = agent_run.trigger_type == ADDRESSED_TRIGGER
         conversation_id_raw = (
             input_data.get("conversation_id")
             or context.get("conversation_id")
@@ -935,6 +946,10 @@ class AgentRunConsumer:
                             conversation,
                             user_message,
                             stream=True,
+                            addressed=addressed,
+                            allow_input_request=allow_input_request,
+                            input_answer=addressed and bool(input_data.get("input_request_id")),
+                            enable_routing=not addressed,
                             local_id=local_id,
                             caller=caller,
                             attachment_ids=attachment_ids or None,
@@ -944,13 +959,14 @@ class AgentRunConsumer:
                             run_user_id=agent_run.run_user_id,
                             agent_execution_mode=agent_execution_mode,
                         ):
-                            await publish_chat_run_event(
-                                conversation_id=conversation.id,
-                                run_id=run_id,
-                                kind=chunk.type,
-                                status=_chat_chunk_status(chunk.type),
-                                payload=chunk,
-                            )
+                            if not addressed:
+                                await publish_chat_run_event(
+                                    conversation_id=conversation.id,
+                                    run_id=run_id,
+                                    kind=chunk.type,
+                                    status=_chat_chunk_status(chunk.type),
+                                    payload=chunk,
+                                )
 
                             if (
                                 chunk.type == "message_start"
@@ -999,7 +1015,10 @@ class AgentRunConsumer:
                 else:
                     output = {"text": final_content, "partial": True}
 
-                async def _write_terminal(db: AsyncSession) -> AgentRun | None:
+                from src.services.events import QueuedDeliveries
+
+                async def _write_terminal(db: AsyncSession) -> tuple[AgentRun, QueuedDeliveries] | None:
+                    deliveries = QueuedDeliveries()
                     run_obj = await db.get(
                         AgentRun,
                         UUID(run_id),
@@ -1008,6 +1027,10 @@ class AgentRunConsumer:
                     if run_obj is None:
                         return None
                     if run_obj.status in {"running", "cancelling"}:
+                        if addressed and terminal_status == "completed":
+                            from src.services.agent_intake import revalidate_addressed_run
+
+                            await revalidate_addressed_run(db, run_obj, caller)
                         run_obj.status = terminal_status
                         run_obj.output = output
                         run_obj.iterations_used = iterations_used
@@ -1022,6 +1045,12 @@ class AgentRunConsumer:
                                 **(run_obj.run_metadata or {}),
                                 "failover_path": json.dumps(executor._active_failover_path),
                             }
+                        if addressed and terminal_status == "completed" and not final_incomplete:
+                            from src.services.agent_intake import stage_addressed_result
+
+                            deliveries = await stage_addressed_result(
+                                db, run_obj, reply=final_content, question=executor.input_question,
+                            )
                         await db.commit()
                     else:
                         logger.info(
@@ -1029,7 +1058,7 @@ class AgentRunConsumer:
                             run_id,
                             run_obj.status,
                         )
-                    return run_obj
+                    return run_obj, deliveries
 
                 written = await run_with_database_retry(
                     self._session_factory,
@@ -1043,14 +1072,19 @@ class AgentRunConsumer:
                         run_id,
                     )
                     return
-                agent_run_ref = written
+                agent_run_ref, deliveries = written
+                await deliveries.hand_off()
+                if addressed:
+                    from src.services.execution.agent_run_dispatch import hand_off_agent_run
+
+                    await hand_off_agent_run()
 
                 await publish_agent_run_update(
                     agent_run_ref,
                     chat_agent.name if chat_agent else "Unknown",
                 )
 
-                if terminal_status == "completed" and conversation.title is None:
+                if not addressed and terminal_status == "completed" and conversation.title is None:
                     title = None
                     async with self._session_factory() as db:
                         conv = await db.get(

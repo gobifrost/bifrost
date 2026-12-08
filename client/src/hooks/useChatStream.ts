@@ -24,7 +24,6 @@ import type { AttachmentPublic } from "@/services/chatAttachments";
 import type { ChatModelProfileId } from "@/services/chatModels";
 import {
 	webSocketService,
-	type ChatAgentSwitch,
 	type ChatStreamChunk,
 } from "@/services/websocket";
 import { useChatStore } from "@/stores/chatStore";
@@ -34,7 +33,6 @@ const STREAM_FLUSH_INTERVAL_MS = 32;
 export interface UseChatStreamOptions {
 	conversationId: string | undefined;
 	onError?: (error: string) => void;
-	onAgentSwitch?: (agentSwitch: ChatAgentSwitch) => void;
 }
 
 export interface UseChatStreamReturn {
@@ -94,7 +92,6 @@ function stateToProjectionSnapshot(
 export function useChatStream({
 	conversationId,
 	onError,
-	onAgentSwitch,
 }: UseChatStreamOptions): UseChatStreamReturn {
 	const queryClient = useQueryClient();
 	const restoreGeneration = useRef(0);
@@ -114,11 +111,9 @@ export function useChatStream({
 	const queuedConversationIdRef = useRef<string | null>(null);
 	const flushTimerRef = useRef<number | null>(null);
 	const onErrorRef = useRef(onError);
-	const onAgentSwitchRef = useRef(onAgentSwitch);
 	useEffect(() => {
 		onErrorRef.current = onError;
-		onAgentSwitchRef.current = onAgentSwitch;
-	}, [onAgentSwitch, onError]);
+	}, [onError]);
 
 	const projection = useChatStore((state) =>
 		conversationId
@@ -309,9 +304,6 @@ export function useChatStream({
 					chunk.tool_result?.result,
 					targetConversationId,
 				);
-			}
-			if (chunk.type === "agent_switch" && chunk.agent_switch) {
-				onAgentSwitchRef.current?.(chunk.agent_switch);
 			}
 			if (chunk.type === "error") {
 				const message = chunk.error || "Unknown error occurred";

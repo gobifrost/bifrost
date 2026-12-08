@@ -123,6 +123,14 @@ def _chat_content(request: dict[str, object]) -> str:
                 ):
                     return "Fixture screenshot shows BitLocker recovery key escrow."
         return "Missing fixture screenshot."
+    if request.get("model") == "fixture-addressed-chat":
+        messages = request.get("messages")
+        if isinstance(messages, list):
+            parts = [str(message.get("content")) for message in messages if message.get("role") == "system"]
+            if "Fixture specialist instructions." in " ".join(parts) and any(
+                "[fixture:mention]" in str(message.get("content")) for message in messages
+            ):
+                return "The specialist handled the mention."
     if request.get("model") == "fixture-summary":
         return json.dumps(
             {
@@ -158,6 +166,34 @@ def chat_completion_payload(request: dict[str, object]) -> dict[str, object]:
     if request.get("model") == "fixture-missing-usage":
         del payload["usage"]
     return payload
+
+
+def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
+    messages = request.get("messages")
+    tools = request.get("tools")
+    if not isinstance(messages, list) or not messages or not isinstance(tools, list):
+        return None
+    latest = messages[-1]
+    if latest.get("role") != "user":
+        return None
+    content = str(latest.get("content"))
+    functions = {entry["function"]["name"]: entry["function"] for entry in tools}
+    if "[fixture:ask]" in content and "request_conversation_input" in functions:
+        name = "request_conversation_input"
+        arguments = {"question": "What is the synthetic confirmation code?"}
+    elif "[fixture:delegate]" in content and "delegate_to_specialist" in functions:
+        name = "delegate_to_specialist"
+        description = functions[name]["description"]
+        specialist = next(line for line in description.splitlines() if ": Fixture Specialist " in line)
+        arguments = {"agent_id": specialist.split(":", 1)[0], "task": "Return the fixture result"}
+    else:
+        return None
+    return {
+        "index": 0,
+        "id": "call_fixture_chat",
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
 
 
 def chat_completion_stream_events(
@@ -211,6 +247,16 @@ def chat_completion_stream_events(
         },
         "[DONE]",
     ]
+    if model == "fixture-addressed-chat":
+        tool_call = _chat_tool_call(request)
+        if tool_call is not None:
+            content_event = events[1]
+            finish_event = events[2]
+            assert isinstance(content_event, dict) and isinstance(finish_event, dict)
+            content_event["choices"] = [{
+                "index": 0, "delta": {"tool_calls": [tool_call]}, "finish_reason": None,
+            }]
+            finish_event["choices"] = [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]
     if model == "fixture-missing-usage":
         for event in events:
             if isinstance(event, dict):
