@@ -1,0 +1,14 @@
+{
+  "key": "pr:1608",
+  "classification": "other",
+  "entry_ids": [],
+  "category": "hardening",
+  "summary": "Operators can see when a static worker has acknowledged its drain during a planned upgrade.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1608",
+      "Draft opened at the maintainer's request in #1574. Adds a worker inventory field; no customer upgrade action or security disclosure is required."
+    ]
+  }
+}
