@@ -6,6 +6,7 @@ decorators without importing the module.
 """
 
 import ast
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -497,6 +498,23 @@ class WorkflowIndexer:
                 return None
         return None
 
+    @staticmethod
+    def _static_parameter_default(node: ast.expr | None) -> Any:
+        """Return a literal default only when it can be stored in the parameter schema."""
+        if node is None:
+            return None
+        try:
+            value = ast.literal_eval(node)
+        except ValueError:
+            # Dynamic defaults are evaluated only by the workflow runtime.
+            return None
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError):
+            # The runtime can still use defaults the JSON schema cannot store.
+            return None
+        return value
+
     def _extract_parameters_from_ast(
         self,
         func_node: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -536,14 +554,7 @@ class WorkflowIndexer:
             has_default = default_node is not None
 
             # Get default value
-            default_value = None
-            if default_node is not None:
-                try:
-                    default_value = ast.literal_eval(default_node)
-                except ValueError:
-                    # Dynamic defaults remain the function's responsibility.
-                    # Never substitute partial placeholder values in the schema.
-                    pass
+            default_value = self._static_parameter_default(default_node)
 
             # Determine type from annotation
             ui_type = "string"

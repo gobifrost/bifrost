@@ -388,12 +388,13 @@ def run(value={[]: 1}): pass
 
 
 @pytest.mark.asyncio
-async def test_validation_rejects_positional_only_inputs():
+@pytest.mark.parametrize("parameter_type", ["int", "list[ExecutionContext]"])
+async def test_validation_rejects_positional_only_inputs(parameter_type):
     result = await validate_workflow_file(
         "example.py",
         "from bifrost import workflow\n"
         "@workflow(description='Example')\n"
-        "def run(value: int, /): pass\n",
+        f"def run(value: {parameter_type}, /): pass\n",
     )
 
     assert not result.valid
@@ -406,15 +407,17 @@ async def test_validation_preserves_literal_defaults_without_inventing_dynamic_v
         "example.py",
         "from bifrost import workflow\n"
         "@workflow(description='Example')\n"
-        "def run(limits: list = [-1, None], computed: list = [dynamic, 2]): pass\n",
+        "def run(limits: list = [-1, None], computed: list = [dynamic, 2], opaque={1, 2}): pass\n",
     )
 
     assert result.valid
     assert result.metadata is not None
-    limits, computed = result.metadata.parameters
+    limits, computed, opaque = result.metadata.parameters
     assert limits.default_value == [-1, None]
     assert computed.required is False
     assert computed.default_value is None
+    assert opaque.required is False
+    assert opaque.default_value is None
 
 
 @pytest.mark.asyncio

@@ -206,10 +206,17 @@ async def validate_workflow_file(path: str, content: str | None = None):
     positional_only = node.args.posonlyargs
     if positional_only:
         first = positional_only[0]
-        has_context = first.arg == "context" or (
-            first.annotation is not None and "ExecutionContext" in ast.unparse(first.annotation)
+        annotation = first.annotation
+        annotation_name = (
+            annotation.value if isinstance(annotation, ast.Constant)
+            else ast.unparse(annotation) if isinstance(annotation, (ast.Name, ast.Attribute))
+            else None
         )
-        if len(positional_only) > int(has_context):
+        has_context = first.arg == "context" or (
+            isinstance(annotation_name, str)
+            and annotation_name.rsplit(".", 1)[-1] == "ExecutionContext"
+        )
+        if len(positional_only) > 1 or not has_context:
             issues.append(ValidationIssue(
                 line=node.lineno,
                 message="Workflow inputs must support passing values by keyword.",
