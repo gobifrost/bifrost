@@ -35,6 +35,7 @@ from shared.schema_gate import wait_for_schema
 from shared.version import get_version
 from src.config import get_settings
 from src.core.database import close_db, get_db_context, get_engine, init_db
+from src.core.log_safety import HandledErrorEvent, configure_service_logging, report_handled_error
 from src.core.redis_client import PendingExecution
 from src.jobs.schedulers.platform_jobs import (
     ClaimedPlatformJob,
@@ -81,10 +82,7 @@ from src.worker.remote.protocol import (
     WORKER_DRAIN_GRACE_SECONDS as DRAIN_GRACE_SECONDS,
 )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+configure_service_logging(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
@@ -765,8 +763,8 @@ class PoolWorker:
     async def _run_platform_job(self, claim) -> None:  # type: ignore[no-untyped-def]
         try:
             await self._execute_platform_job(claim)
-        except Exception:
-            logger.exception("Platform job runner failed", extra={"job_id": str(claim.id)})
+        except Exception as exc:
+            report_handled_error(logger, HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, exc, job_id=claim.id)
         finally:
             self._platform_jobs.discard(claim.id)
             assert self.admission is not None

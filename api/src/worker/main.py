@@ -19,9 +19,11 @@ def _exit_cleanly_on_startup_sigterm(signum, frame) -> None:
 
 def run() -> None:
     signal.signal(signal.SIGTERM, _exit_cleanly_on_startup_sigterm)
+    from src.core.log_safety import configure_service_logging
     from src.worker.health import clear_ready, mark_ready
     from src.worker.remote.launcher import run_launcher
 
+    configure_service_logging()
     clear_ready()
     try:
         async def run_launcher_with_legacy_control() -> int:
