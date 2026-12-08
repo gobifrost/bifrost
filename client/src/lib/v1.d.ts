@@ -38305,9 +38305,9 @@ export interface operations {
                 levels?: string | null;
                 /** @description Search in log message content */
                 message_search?: string | null;
-                /** @description Filter logs after this date (ISO format) */
+                /** @description Earliest log time (inclusive, UTC if no offset is supplied) */
                 start_date?: string | null;
-                /** @description Filter logs before this date (ISO format) */
+                /** @description Latest log time (inclusive, UTC if no offset is supplied) */
                 end_date?: string | null;
                 /** @description Number of logs per page */
                 limit?: number;
@@ -41508,9 +41508,9 @@ export interface operations {
                 workflow_id?: string | "none" | null;
                 /** @description Filter by organization ID, or 'none' for Global entries */
                 organization_id?: string | "none" | null;
-                /** @description Start of time range (inclusive) */
+                /** @description Start of time range (inclusive, UTC if no offset is supplied). A date without a time uses midnight UTC. */
                 start_date?: string | null;
-                /** @description End of time range (inclusive) */
+                /** @description End of time range (inclusive, UTC if no offset is supplied). A date without a time uses midnight UTC. */
                 end_date?: string | null;
                 /** @description Free-text search on actor, organization, action, resource type, IP address, and event details */
                 search?: string | null;
@@ -46411,7 +46411,9 @@ export interface operations {
                 status?: string | null;
                 trigger_type?: string | null;
                 org_id?: string | null;
+                /** @description Earliest run time (inclusive, UTC if no offset is supplied) */
                 start_date?: string | null;
+                /** @description Latest run time (inclusive, UTC if no offset is supplied) */
                 end_date?: string | null;
                 /** @description Full-text search across asked/did/error/caller/metadata */
                 q?: string | null;
@@ -51926,9 +51928,9 @@ export interface operations {
                 status?: string | null;
                 /** @description Filter by event type */
                 event_type?: string | null;
-                /** @description Filter events received after this time */
+                /** @description Earliest event time (inclusive, UTC if no offset is supplied) */
                 since?: string | null;
-                /** @description Filter events received before this time */
+                /** @description Latest event time (inclusive, UTC if no offset is supplied) */
                 until?: string | null;
                 /** @description Max results */
                 limit?: number;

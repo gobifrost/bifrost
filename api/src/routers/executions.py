@@ -30,6 +30,7 @@ from src.models.contracts.executions import (
 )
 
 from bifrost._logging import read_logs_from_stream
+from shared.models import IsoUtcQueryDatetime
 from shared.sdk_execution_reads import decode_history_cursor
 from src.core.auth import Context
 from src.core.principal import UserPrincipal
@@ -499,8 +500,12 @@ async def list_logs(
     workflow_name: str | None = Query(None, description="Filter by workflow name (partial match)"),
     levels: str | None = Query(None, description="Comma-separated log levels (e.g., ERROR,WARNING)"),
     message_search: str | None = Query(None, description="Search in log message content"),
-    start_date: str | None = Query(None, description="Filter logs after this date (ISO format)"),
-    end_date: str | None = Query(None, description="Filter logs before this date (ISO format)"),
+    start_date: IsoUtcQueryDatetime | None = Query(
+        None, description="Earliest log time (inclusive, UTC if no offset is supplied)"
+    ),
+    end_date: IsoUtcQueryDatetime | None = Query(
+        None, description="Latest log time (inclusive, UTC if no offset is supplied)"
+    ),
     limit: int = Query(50, ge=1, le=500, description="Number of logs per page"),
     continuation_token: str | None = Query(None, description="Pagination token"),
 ) -> LogsListResponse:
@@ -537,14 +542,6 @@ async def list_logs(
     if levels:
         level_list = [lvl.strip().upper() for lvl in levels.split(",")]
 
-    # Parse dates
-    parsed_start = None
-    parsed_end = None
-    if start_date:
-        parsed_start = datetime.fromisoformat(start_date.replace("Z", "+00:00")).replace(tzinfo=None)
-    if end_date:
-        parsed_end = datetime.fromisoformat(end_date.replace("Z", "+00:00")).replace(tzinfo=None)
-
     # Get logs from repository
     logs_repo = ExecutionLogRepository(ctx.db)
     logs, next_token = await logs_repo.list_logs(
@@ -554,8 +551,8 @@ async def list_logs(
         global_only=global_only,
         levels=level_list,
         message_search=message_search,
-        start_date=parsed_start,
-        end_date=parsed_end,
+        start_date=start_date,
+        end_date=end_date,
         limit=limit,
         offset=offset,
         cursor=cursor,
