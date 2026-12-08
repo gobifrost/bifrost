@@ -718,6 +718,20 @@ describe("ChatWindow — messages render & send", () => {
 		);
 	});
 
+	it("creates the conversation in the selected space before sending its first turn", async () => {
+		createConversationRef.mutateAsync.mockResolvedValue({ id: "filed-chat", agent_id: null });
+		renderWithProviders(<ChatWindow conversationId={undefined} newConversationSpaceId="active-space" />);
+		const input = screen.getByLabelText(/chat input/i);
+		fireEvent.change(input, { target: { value: "review" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(streamRef.sendMessage).toHaveBeenCalledWith(
+			"review", "filed-chat", [], "profile-balanced",
+		));
+		expect(createConversationRef.mutateAsync).toHaveBeenCalledWith({
+			body: { channel: "chat", space_id: "active-space" },
+		});
+	});
+
 	it("stages an attachment turn before activating its new conversation", async () => {
 		const file = new File(["contents"], "notes.txt", {
 			type: "text/plain",

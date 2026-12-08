@@ -1,0 +1,13 @@
+{
+  "key": "pr:1623",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Organize Chat conversations into private spaces. Label, snooze, and reorder chats in Next Up, and expand a specialist’s result inline.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1623",
+      "Jack approved this exact wording in the implementation thread."
+    ]
+  }
+}

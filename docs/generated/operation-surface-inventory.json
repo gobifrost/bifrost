@@ -11863,7 +11863,7 @@
     "cli": 196,
     "manifest": 16,
     "mcp": 108,
-    "rest": 791,
+    "rest": 798,
     "sdk": 21
   },
   "schema_version": 1,
@@ -13890,6 +13890,13 @@
         "status": "missing_surface"
       },
       {
+        "method": "PUT",
+        "operation_id": "",
+        "path": "/api/chat/conversations/{conversation_id}/space",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
         "method": "GET",
         "operation_id": "",
         "path": "/api/chat/conversations/{conversation_id}/state",
@@ -13914,6 +13921,48 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/chat/runs/{run_id}/cancel",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/chat/spaces",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/chat/spaces",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "DELETE",
+        "operation_id": "",
+        "path": "/api/chat/spaces/{space_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "PATCH",
+        "operation_id": "",
+        "path": "/api/chat/spaces/{space_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/chat/work-preferences",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "PUT",
+        "operation_id": "",
+        "path": "/api/chat/work-preferences",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

@@ -3,6 +3,19 @@ import { fireEvent, renderWithProviders, screen } from "@/test-utils";
 import { ChatSpecialistActivity } from "./ChatSpecialistActivity";
 
 describe("ChatSpecialistActivity", () => {
+	it("keeps a pending assignment inline and reports that the reply is outstanding", () => {
+		renderWithProviders(
+			<ChatSpecialistActivity
+				activity={{ agent_id: "a", agent_name: "Reviewer", run_id: "r", status: "running" }}
+				task="Check the ticket" result={null} canOpenRun={false}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Reviewer running" }));
+		expect(screen.getByText("Check the ticket")).toBeVisible();
+		expect(screen.getByText("Waiting for a reply…")).toBeVisible();
+		expect(screen.queryByRole("heading")).toBeNull();
+	});
+
 	it.each([
 		[{ error: "Review interrupted", evidence: "private audit data" }, "Review interrupted"],
 		[{}, "No result was recorded for this run."],
