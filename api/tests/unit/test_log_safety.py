@@ -15,15 +15,14 @@ from src.core.log_safety import HandledErrorEvent, ServiceLogFormatter, log_safe
 
 
 def test_service_log_renders_only_allowlisted_extras():
+    script = (
+        "import logging; import src.scheduler.main; "
+        "logging.getLogger('observability').error('Platform job runner failed', "
+        "extra={'job_id': 'example-job', 'execution_id': 'run\\nforged', "
+        "'payload': 'private content', 'device_code': 'credential'})"
+    )
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import logging; import src.scheduler.main; "
-            "logging.getLogger('observability').error('Platform job runner failed', "
-            "extra={'job_id': 'example-job', 'execution_id': 'run\\nforged', "
-            "'payload': 'private content', 'device_code': 'credential'})",
-        ],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=True,
