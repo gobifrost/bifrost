@@ -275,6 +275,7 @@ class AgentSummary(BaseModel):
 class ConversationCreate(BaseModel):
     """Request model for creating a conversation."""
     agent_id: UUID | None = Field(default=None, description="ID of the agent to chat with (optional for agentless chat)")
+    space_id: UUID | None = Field(default=None, description="Caller-owned private Chat space (optional)")
     channel: AgentChannel = Field(default=AgentChannel.CHAT)
     title: str | None = Field(default=None, max_length=500)
 
@@ -286,6 +287,7 @@ class ConversationPublic(BaseModel):
     id: UUID
     agent_id: UUID | None = None
     user_id: UUID
+    space_id: UUID | None = None
     channel: str
     title: str | None = None
     is_active: bool
@@ -300,7 +302,7 @@ class ConversationPublic(BaseModel):
     def serialize_uuid(self, v: UUID) -> str:
         return str(v)
 
-    @field_serializer("agent_id")
+    @field_serializer("agent_id", "space_id")
     def serialize_agent_id(self, v: UUID | None) -> str | None:
         return str(v) if v else None
 
@@ -315,6 +317,7 @@ class ConversationSummary(BaseModel):
 
     id: UUID
     agent_id: UUID | None = None
+    space_id: UUID | None = None
     agent_name: str | None = None
     title: str | None = None
     updated_at: datetime
@@ -324,13 +327,79 @@ class ConversationSummary(BaseModel):
     def serialize_uuid(self, v: UUID) -> str:
         return str(v)
 
-    @field_serializer("agent_id")
+    @field_serializer("agent_id", "space_id")
     def serialize_agent_id(self, v: UUID | None) -> str | None:
         return str(v) if v else None
 
     @field_serializer("updated_at")
     def serialize_dt(self, dt: datetime) -> str:
         return dt.isoformat()
+
+
+class ChatSpaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ChatSpaceUpdate(ChatSpaceCreate):
+    pass
+
+
+class ChatSpacePublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    created_at: datetime
+    updated_at: datetime
+
+    @field_serializer("id")
+    def serialize_id(self, value: UUID) -> str:
+        return str(value)
+
+    @field_serializer("created_at", "updated_at")
+    def serialize_datetime(self, value: datetime) -> str:
+        return value.isoformat()
+
+
+class ConversationSpaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    space_id: UUID | None = None
+
+
+class ChatWorkMark(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    label: str | None = Field(default=None, max_length=80)
+    next_up: bool = False
+    defer_until: datetime | None = None
+
+
+class ChatWorkPreferenceState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    marks: dict[UUID, ChatWorkMark] = Field(default_factory=dict, max_length=500)
+    order: list[UUID] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_order(self) -> "ChatWorkPreferenceState":
+        if len(set(self.order)) != len(self.order):
+            raise ValueError("Next Up chats must be unique")
+        return self
+
+
+class ChatWorkPreferencePublic(BaseModel):
+    revision: int
+    state: ChatWorkPreferenceState
+
+
+class ChatWorkPreferenceWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
+    state: ChatWorkPreferenceState
 
 
 # ==================== MESSAGE MODELS ====================

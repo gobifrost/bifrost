@@ -22,6 +22,7 @@ from fastapi import (
     Depends,
     File,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -51,6 +52,12 @@ from src.models.contracts.agents import (
     ChatRunStateResponse,
     ChatModelProfilePublic,
     ChatModelProfilesResponse,
+    ChatSpaceCreate,
+    ChatSpacePublic,
+    ChatSpaceUpdate,
+    ConversationSpaceUpdate,
+    ChatWorkPreferencePublic,
+    ChatWorkPreferenceWrite,
     ConversationCreate,
     ConversationPublic,
     ConversationSummary,
@@ -76,6 +83,18 @@ from src.services.chat_runs import (
     get_chat_state,
     load_conversation_or_404,
     send_chat_message,
+)
+from src.services.chat_spaces import (
+    create_space,
+    delete_space,
+    list_spaces,
+    owned_space_or_404,
+    update_space,
+)
+from src.services.chat_work_preferences import (
+    ChatWorkPreferenceConflict,
+    get_preference,
+    save_preference,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,6 +130,77 @@ async def _chat_caller(db: DbSession, user: CurrentActiveUser) -> tuple[Caller, 
     if caller.ctx is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chat caller is unavailable")
     return caller, caller.ctx.user_id
+
+
+@router.get("/spaces")
+async def get_spaces(db: DbSession, user: CurrentActiveUser) -> list[ChatSpacePublic]:
+    """List the caller's private Chat spaces."""
+    _, owner_id = await _chat_caller(db, user)
+    return await list_spaces(db, owner_id)
+
+
+@router.post("/spaces", status_code=status.HTTP_201_CREATED)
+async def create_space_route(
+    data: ChatSpaceCreate,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> ChatSpacePublic:
+    """Create a private Chat space for the caller."""
+    _, owner_id = await _chat_caller(db, user)
+    return await create_space(db, owner_id, data)
+
+
+@router.patch("/spaces/{space_id}")
+async def update_space_route(
+    space_id: UUID,
+    data: ChatSpaceUpdate,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> ChatSpacePublic:
+    """Rename a caller-owned Chat space."""
+    _, owner_id = await _chat_caller(db, user)
+    return await update_space(db, owner_id, space_id, data)
+
+
+@router.delete("/spaces/{space_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_space_route(
+    space_id: UUID,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> None:
+    """Delete a private space while preserving its conversations as unfiled chats."""
+    _, owner_id = await _chat_caller(db, user)
+    await delete_space(db, owner_id, space_id)
+
+
+@router.get("/work-preferences", response_model_exclude_none=True)
+async def get_work_preferences(
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> ChatWorkPreferencePublic:
+    """Return the caller's private pin, snooze, and ordering state."""
+    _, owner_id = await _chat_caller(db, user)
+    return await get_preference(db, owner_id)
+
+
+@router.put("/work-preferences", response_model_exclude_none=True)
+async def update_work_preferences(
+    data: ChatWorkPreferenceWrite,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> ChatWorkPreferencePublic:
+    """Save private Chat work organization with optimistic concurrency."""
+    _, owner_id = await _chat_caller(db, user)
+    try:
+        return await save_preference(db, owner_id, data)
+    except ChatWorkPreferenceConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": "Chat organization changed in another session.",
+                "preference": exc.preference.model_dump(mode="json", exclude_none=True),
+            },
+        ) from exc
 
 
 def _chat_file_kind(
@@ -156,6 +246,11 @@ async def create_conversation(
     agent = None
     agent_name = None
 
+    if request.space_id is not None:
+        # Hold the selected private space through the insert, so a concurrent delete
+        # cannot turn an apparently successful selected-space creation into unfiled chat.
+        await owned_space_or_404(db, owner_id, request.space_id, lock=True)
+
     # If agent_id provided, verify agent exists and user has access
     if request.agent_id:
         result = await db.execute(
@@ -186,6 +281,7 @@ async def create_conversation(
         id=conversation_id,
         agent_id=agent.id if agent else None,
         user_id=owner_id,
+        space_id=request.space_id,
         channel=request.channel.value,
         title=request.title,
         is_active=True,
@@ -199,6 +295,7 @@ async def create_conversation(
         id=conversation.id,
         agent_id=conversation.agent_id,
         user_id=conversation.user_id,
+        space_id=conversation.space_id,
         channel=conversation.channel,
         title=conversation.title,
         is_active=conversation.is_active,
@@ -214,16 +311,26 @@ async def list_conversations(
     db: DbSession,
     user: CurrentActiveUser,
     agent_id: UUID | None = None,
+    space_id: UUID | None = None,
+    include_ids: list[UUID] = Query(default_factory=list, max_length=500),
     active_only: bool = True,
     limit: int = 50,
     offset: int = 0,
 ) -> list[ConversationSummary]:
     """List user's conversations."""
     _, owner_id = await _chat_caller(db, user)
-    stmt = (
-        select(Conversation)
-        .options(selectinload(Conversation.agent))
-        .where(Conversation.user_id == owner_id, Conversation.channel.not_in(("specialist", ADDRESSED_CHANNEL)))
+    last_message_preview = (
+        select(Message.content)
+        .where(Message.conversation_id == Conversation.id)
+        .order_by(Message.sequence.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    stmt = select(Conversation, Agent.name, last_message_preview).outerjoin(
+        Agent, Conversation.agent_id == Agent.id
+    ).where(
+        Conversation.user_id == owner_id,
+        Conversation.channel.not_in(("specialist", ADDRESSED_CHANNEL)),
     )
 
     if active_only:
@@ -232,32 +339,89 @@ async def list_conversations(
     if agent_id:
         stmt = stmt.where(Conversation.agent_id == agent_id)
 
-    stmt = stmt.order_by(Conversation.updated_at.desc()).limit(limit).offset(offset)
+    if space_id is not None:
+        stmt = stmt.where(Conversation.space_id == space_id)
 
-    result = await db.execute(stmt)
-    conversations = result.scalars().all()
+    recent_rows = list(
+        await db.execute(
+            stmt.order_by(Conversation.updated_at.desc()).limit(limit).offset(offset)
+        )
+    )
+    requested_rows = []
+    if include_ids:
+        requested_rows = list(
+            await db.execute(
+                stmt.where(Conversation.id.in_(include_ids)).order_by(
+                    Conversation.updated_at.desc()
+                )
+            )
+        )
 
     summaries = []
-    for conv in conversations:
-        # Get last message preview
-        last_msg_result = await db.execute(
-            select(Message)
-            .where(Message.conversation_id == conv.id)
-            .order_by(Message.sequence.desc())
-            .limit(1)
-        )
-        last_msg = last_msg_result.scalar_one_or_none()
-
+    included_ids: set[UUID] = set()
+    for conv, agent_name, preview in [*recent_rows, *requested_rows]:
+        if conv.id in included_ids:
+            continue
+        included_ids.add(conv.id)
         summaries.append(ConversationSummary(
             id=conv.id,
             agent_id=conv.agent_id,
-            agent_name=conv.agent.name if conv.agent else None,
+            space_id=conv.space_id,
+            agent_name=agent_name,
             title=conv.title,
             updated_at=conv.updated_at,
-            last_message_preview=last_msg.content[:100] if last_msg and last_msg.content else None,
+            last_message_preview=preview[:100] if preview else None,
         ))
 
     return summaries
+
+
+@router.put("/conversations/{conversation_id}/space")
+async def update_conversation_space(
+    conversation_id: UUID,
+    data: ConversationSpaceUpdate,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> ConversationSummary:
+    """Assign or clear a private space on one of the caller's own Chat conversations."""
+    _, owner_id = await _chat_caller(db, user)
+    if data.space_id is not None:
+        await owned_space_or_404(db, owner_id, data.space_id)
+
+    conversation = await db.scalar(
+        select(Conversation)
+        .options(selectinload(Conversation.agent))
+        .where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == owner_id,
+            Conversation.is_active.is_(True),
+            Conversation.channel.not_in(("specialist", ADDRESSED_CHANNEL)),
+        )
+        .with_for_update(of=Conversation)
+    )
+    if conversation is None:
+        # A missing and another user's conversation intentionally have the same response.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat unavailable.")
+
+    conversation.space_id = data.space_id
+    await db.flush()
+    last_message_preview = await db.scalar(
+        select(Message.content)
+        .where(Message.conversation_id == conversation.id)
+        .order_by(Message.sequence.desc())
+        .limit(1)
+    )
+    return ConversationSummary(
+        id=conversation.id,
+        agent_id=conversation.agent_id,
+        space_id=conversation.space_id,
+        agent_name=conversation.agent.name if conversation.agent else None,
+        title=conversation.title,
+        updated_at=conversation.updated_at,
+        last_message_preview=(
+            last_message_preview[:100] if last_message_preview else None
+        ),
+    )
 
 
 @router.get("/conversations/{conversation_id}")
@@ -290,6 +454,7 @@ async def get_conversation(
         id=conversation.id,
         agent_id=conversation.agent_id,
         user_id=conversation.user_id,
+        space_id=conversation.space_id,
         channel=conversation.channel,
         title=conversation.title,
         is_active=conversation.is_active,
