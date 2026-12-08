@@ -578,7 +578,7 @@ class ManifestResolver:
         self.db = db
         # Cache identities for standalone Config rows touched by this import.
         # The caller invalidates them after commit.
-        self.configs_touched: set[tuple[str | None, str]] = set()
+        self.config_scopes_touched: set[str | None] = set()
         self._skip_role_sync = False
         # Target scope for workspace-partial lookups (None = global). Set only
         # for the duration of plan_partial_import.
@@ -754,12 +754,12 @@ class ManifestResolver:
             )
         )
         cache["config_by_natural"] = {}
-        cache["standalone_config_cache_keys"] = {}
+        cache["standalone_config_scopes"] = {}
         for row in cfg_result.all():
             cache["config_by_natural"][(row[1], row[2], row[3])] = (row[0], row[4], row[5], row[6])
             if row[2] is None:
-                cache["standalone_config_cache_keys"][row[0]] = (
-                    str(row[3]) if row[3] is not None else None, row[1],
+                cache["standalone_config_scopes"][row[0]] = (
+                    str(row[3]) if row[3] is not None else None
                 )
 
         # Policy rules: {(name, domain, org_id): id} + {id} set
@@ -2011,8 +2011,8 @@ class ManifestResolver:
                     entity_id=str(sid),
                 ))
                 if not dry_run and integration_id is None:
-                    self.configs_touched.add(
-                        (str(s_org_id) if s_org_id is not None else None, s_key)
+                    self.config_scopes_touched.add(
+                        str(s_org_id) if s_org_id is not None else None
                     )
             if not dry_run:
                 await self.db.execute(
@@ -2535,14 +2535,11 @@ class ManifestResolver:
         integ_id = UUID(vals["integration_id"]) if vals["integration_id"] else None
         org_id = UUID(vals["organization_id"]) if vals["organization_id"] else None
 
-        # Track both identities when a standalone config is renamed or moved.
-        old_cache_key = cache["standalone_config_cache_keys"].get(cfg_id)
-        if old_cache_key is not None:
-            self.configs_touched.add(old_cache_key)
+        # Track both scopes when a standalone config moves between them.
+        if cfg_id in cache["standalone_config_scopes"]:
+            self.config_scopes_touched.add(cache["standalone_config_scopes"][cfg_id])
         if integ_id is None:
-            self.configs_touched.add(
-                (str(org_id) if org_id is not None else None, vals["key"])
-            )
+            self.config_scopes_touched.add(str(org_id) if org_id is not None else None)
 
         # Check prefetch cache for existing config by natural key
         cache_hit = cache["config_by_natural"].get((vals["key"], integ_id, org_id))

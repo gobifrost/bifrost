@@ -2224,37 +2224,54 @@ class TestSplitManifestFormat:
         assert cfg.required is True
         assert cfg.position == 7
 
-    @pytest.mark.parametrize("import_path", ["git-sync", "workspace-reimport", "workspace-scope-move"])
+    @pytest.mark.parametrize(
+        ("import_path", "source", "target"),
+        [
+            ("git-sync", None, None),
+            ("workspace-reimport", None, None),
+            ("workspace-reimport", None, "org1"),
+            ("workspace-reimport", "org1", "org2"),
+        ],
+        ids=["git-sync", "workspace-reimport", "global-to-org", "org-to-org"],
+    )
     async def test_config_manifest_import_refreshes_workflow_read(
-        self, db_session: AsyncSession, sync_service, working_clone, org1, import_path,
+        self, db_session: AsyncSession, sync_service, working_clone, org1, org2,
+        import_path, source, target,
     ):
-        from src.core.cache import invalidate_config, upsert_config
+        from src.core.cache import invalidate_all_config, upsert_config
         from src.models.contracts.config import SetConfigRequest
         from src.models.enums import ConfigType
         from src.models.orm.config import Config
         from src.repositories.config import ConfigRepository
 
+        orgs = {None: None, "org1": UUID(org1["id"]), "org2": UUID(org2["id"])}
+        source_org, target_org = orgs[source], orgs[target]
         key = f"git_sync_test_config_{uuid4().hex}"
-        repo = ConfigRepository(db_session, org_id=None)
-        target_org = UUID(org1["id"]) if import_path == "workspace-scope-move" else None
+        source_repo = ConfigRepository(db_session, org_id=source_org)
         target_repo = ConfigRepository(db_session, org_id=target_org)
-        written = await repo.set_config(
+        written = await source_repo.set_config(
             SetConfigRequest(key=key, value="before", type=ConfigType.STRING),
             updated_by="git-sync-test",
         )
         config_id = written.response.id
         assert config_id is not None
         await db_session.commit()
-        await upsert_config(None, key, written.stored_value, "string")
+        source_scope = str(source_org) if source_org is not None else None
+        await upsert_config(source_scope, key, written.stored_value, "string")
         try:
-            assert await repo.get_for_sdk(key) == {"value": "before", "type": "string"}
-            assert await target_repo.get_for_sdk(key) == {"value": "before", "type": "string"}
+            # Warm both scopes so a stale entry would survive a missed invalidation.
+            assert await source_repo.get_for_sdk(key) == {"value": "before", "type": "string"}
+            expected_target_before = (
+                None if source_org is not None and target_org != source_org
+                else {"value": "before", "type": "string"}
+            )
+            assert await target_repo.get_for_sdk(key) == expected_target_before
             content = yaml.safe_dump({"configs": {key: {
                 "id": str(config_id), "key": key, "config_type": "string", "value": "after",
                 "organization_id": str(target_org) if target_org is not None else None,
             }}})
             path = ".bifrost/configs.yaml"
-            if import_path != "git-sync":
+            if import_path == "workspace-reimport":
                 write_entity_to_repo(sync_service._persistent_dir, "README.md", "Workspace fixture")
                 write_entity_to_repo(sync_service._persistent_dir, path, content)
                 await sync_service.reimport_from_repo()
@@ -2272,12 +2289,13 @@ class TestSplitManifestFormat:
             assert committed.value == "after"
             assert committed.organization_id == target_org
             assert await target_repo.get_for_sdk(key) == {"value": "after", "type": "string"}
-            if target_org is not None:
-                assert await repo.get_for_sdk(key) is None
+            if target_org != source_org:
+                assert await source_repo.get_for_sdk(key) is None
         finally:
             await db_session.execute(delete(Config).where(Config.id == config_id))
             await db_session.commit()
-            await invalidate_config(None, key)
+            for scope in {source_org, target_org}:
+                await invalidate_all_config(str(scope) if scope is not None else None)
 
     async def test_pull_removes_stale_subscription_before_its_workflow(
         self,

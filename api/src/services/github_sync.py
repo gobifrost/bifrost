@@ -1323,7 +1323,7 @@ class GitHubSyncService:
         merge_sha = repo.head.commit.hexsha if repo.head.is_valid() else ""
         if progress_fn:
             await progress_fn("Validating entity import...")
-        configs_touched_before = self._resolver.configs_touched.copy()
+        config_scopes_touched_before = self._resolver.config_scopes_touched.copy()
         try:
             async with self.db.begin_nested() as validation:
                 _imported, entity_changes = await self._import_all_entities(
@@ -1336,7 +1336,7 @@ class GitHubSyncService:
                 pending_deletes = await self._resolver._resolve_deletions(work_dir=work_dir)
                 await validation.rollback()
         finally:
-            self._resolver.configs_touched = configs_touched_before
+            self._resolver.config_scopes_touched = config_scopes_touched_before
             self.db.expire_all()
         pending_removals = [change for change in pending_deletes if change.action != "keep"]
         if pending_removals and _manifest_is_empty(read_manifest_from_dir(work_dir / ".bifrost")):
@@ -1395,7 +1395,7 @@ class GitHubSyncService:
             if progress_fn:
                 await progress_fn("Importing entities...")
             checkpoint_id = None
-            self._resolver.configs_touched.clear()
+            self._resolver.config_scopes_touched.clear()
             async with self.db.begin_nested():
                 entities_imported, entity_changes = await self._import_all_entities(
                     work_dir, progress_fn=progress_fn,
@@ -1816,11 +1816,11 @@ class GitHubSyncService:
 
     async def _invalidate_imported_configs(self) -> None:
         """Invalidate workspace config reads after the import commits."""
-        from src.core.cache import invalidate_config
+        from src.core.cache import invalidate_all_config
 
-        for org_id, key in self._resolver.configs_touched:
-            await invalidate_config(org_id, key)
-        self._resolver.configs_touched.clear()
+        for org_id in self._resolver.config_scopes_touched:
+            await invalidate_all_config(org_id)
+        self._resolver.config_scopes_touched.clear()
 
     async def _import_all_entities(
         self,
@@ -2032,7 +2032,7 @@ class GitHubSyncService:
                 )
 
             # Import entities atomically with savepoint
-            self._resolver.configs_touched.clear()
+            self._resolver.config_scopes_touched.clear()
             async with self.db.begin_nested():
                 count, _changes = await self._import_all_entities(work_dir)
                 await self._update_file_index(work_dir)
