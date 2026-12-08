@@ -140,9 +140,19 @@ whose key does not match its name, any other entry in `dispositions/`, or an
   repairs and maintenance belong here; being user-visible alone is insufficient.
   Security-impacting updates still retain any required security review.
 
-An entry may be drafted before its PR exists. Add its actual PR number and
-verified author/source metadata after the PR opens, then validate it before
-merge. Do not guess a future PR number or contributor identity.
+Open a **draft PR** to obtain its number and verified author. While it is a
+draft, the Product Updates check reports a missing disposition or `review.status`
+of `draft` as a pending notice. Invalid files, evidence, and entry references
+still fail. Before marking ready, commit the numbered disposition and record
+Jack’s approval of the exact announcement text in its review evidence. A routine
+omit needs only its reason and evidence. An approved highlight also needs its
+referenced entries approved.
+
+PRs opened ready and drafts marked ready run the strict Product Updates check.
+The protected merge queue repeats strict validation for every PR in the candidate
+before building its images. Repositories allowing direct PR merges must require
+the **Product Updates** status check to enforce this at merge time. Draft checks
+use a separate name so a draft result cannot satisfy that requirement.
 
 Use one UUID for a feature spanning several PRs and list every required source
 in its eligibility data. Editorial fixes retain that UUID and increase its
