@@ -37,18 +37,22 @@ def test_stat_version_follows_same_size_rewrites(e2e_client, platform_admin):
         return response.json()
 
     try:
-        assert write("first").status_code == 204
+        created = write("first")
+        assert created.status_code == 204, created.text
         first = stat()
         assert first["version"] == content_version(b"first")
-        assert stat() == first
+        repeated = stat()
+        assert repeated == first
 
         replaced = write("other", expected_version=first["version"])
         assert replaced.status_code == 204, replaced.text
-        assert stat()["version"] == content_version(b"other")
+        current = stat()
+        assert current["version"] == content_version(b"other")
 
         stale = write("again", expected_version=first["version"])
         assert stale.status_code == 409, stale.text
-        assert stat()["version"] == content_version(b"other")
+        after_conflict = stat()
+        assert after_conflict["version"] == content_version(b"other")
     finally:
         e2e_client.post(
             "/api/files/delete", headers=headers,
