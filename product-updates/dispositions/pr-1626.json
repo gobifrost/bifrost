@@ -1,0 +1,10 @@
+{
+  "key": "pr:1626",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected time-range filtering and improves validation of existing query parameters.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1626"]
+  }
+}
