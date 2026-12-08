@@ -7170,6 +7170,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Spaces
+         * @description List the caller's private Chat spaces.
+         */
+        get: operations["get_spaces_api_chat_spaces_get"];
+        put?: never;
+        /**
+         * Create Space Route
+         * @description Create a private Chat space for the caller.
+         */
+        post: operations["create_space_route_api_chat_spaces_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/spaces/{space_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Space Route
+         * @description Delete a private space while preserving its conversations as unfiled chats.
+         */
+        delete: operations["delete_space_route_api_chat_spaces__space_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Space Route
+         * @description Update a caller-owned Chat space's name or appearance.
+         */
+        patch: operations["update_space_route_api_chat_spaces__space_id__patch"];
+        trace?: never;
+    };
+    "/api/chat/work-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Work Preferences
+         * @description Return the caller's private pin, snooze, and ordering state.
+         */
+        get: operations["get_work_preferences_api_chat_work_preferences_get"];
+        /**
+         * Update Work Preferences
+         * @description Save private Chat work organization with optimistic concurrency.
+         */
+        put: operations["update_work_preferences_api_chat_work_preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/model-profiles": {
         parameters: {
             query?: never;
@@ -7208,6 +7280,26 @@ export interface paths {
          * @description Create a new conversation, optionally with an agent.
          */
         post: operations["create_conversation_api_chat_conversations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/conversations/{conversation_id}/space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Conversation Space
+         * @description Assign or clear a private space on one of the caller's own Chat conversations.
+         */
+        put: operations["update_conversation_space_api_chat_conversations__conversation_id__space_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16828,6 +16920,40 @@ export interface components {
             latest_sequence: number;
             context_usage?: components["schemas"]["ChatContextUsage"] | null;
         };
+        /** ChatSpaceCreate */
+        ChatSpaceCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Appearance
+             * @default folder
+             * @enum {string}
+             */
+            appearance: "folder" | "development" | "service";
+        };
+        /** ChatSpacePublic */
+        ChatSpacePublic: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Appearance
+             * @enum {string}
+             */
+            appearance: "folder" | "development" | "service";
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** ChatSpaceUpdate */
+        ChatSpaceUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Appearance */
+            appearance?: ("folder" | "development" | "service") | null;
+        };
         /**
          * ChatStreamChunk
          * @description Unified streaming chat response chunk.
@@ -16894,6 +17020,39 @@ export interface components {
              * @description Why message ended: 'tool_use' or 'end_turn'
              */
             stop_reason?: string | null;
+        };
+        /** ChatWorkMark */
+        ChatWorkMark: {
+            /** Label */
+            label?: string | null;
+            /**
+             * Next Up
+             * @default false
+             */
+            next_up: boolean;
+            /** Defer Until */
+            defer_until?: string | null;
+        };
+        /** ChatWorkPreferencePublic */
+        ChatWorkPreferencePublic: {
+            /** Revision */
+            revision: number;
+            state: components["schemas"]["ChatWorkPreferenceState"];
+        };
+        /** ChatWorkPreferenceState */
+        ChatWorkPreferenceState: {
+            /** Marks */
+            marks?: {
+                [key: string]: components["schemas"]["ChatWorkMark"];
+            };
+            /** Order */
+            order?: string[];
+        };
+        /** ChatWorkPreferenceWrite */
+        ChatWorkPreferenceWrite: {
+            /** Expected Revision */
+            expected_revision: number;
+            state: components["schemas"]["ChatWorkPreferenceState"];
         };
         /**
          * ClaimQuery
@@ -17273,6 +17432,11 @@ export interface components {
              * @description ID of the agent to chat with (optional for agentless chat)
              */
             agent_id?: string | null;
+            /**
+             * Space Id
+             * @description Caller-owned private Chat space (optional)
+             */
+            space_id?: string | null;
             /** @default chat */
             channel: components["schemas"]["AgentChannel"];
             /** Title */
@@ -17289,6 +17453,8 @@ export interface components {
             agent_id?: string | null;
             /** User Id */
             user_id: string;
+            /** Space Id */
+            space_id?: string | null;
             /** Channel */
             channel: string;
             /** Title */
@@ -17306,6 +17472,11 @@ export interface components {
             /** Agent Name */
             agent_name?: string | null;
         };
+        /** ConversationSpaceUpdate */
+        ConversationSpaceUpdate: {
+            /** Space Id */
+            space_id?: string | null;
+        };
         /**
          * ConversationSummary
          * @description Lightweight conversation summary for sidebar listings.
@@ -17315,6 +17486,8 @@ export interface components {
             id: string;
             /** Agent Id */
             agent_id?: string | null;
+            /** Space Id */
+            space_id?: string | null;
             /** Agent Name */
             agent_name?: string | null;
             /** Title */
@@ -38305,9 +38478,9 @@ export interface operations {
                 levels?: string | null;
                 /** @description Search in log message content */
                 message_search?: string | null;
-                /** @description Filter logs after this date (ISO format) */
+                /** @description Earliest log time (inclusive, UTC if no offset is supplied) */
                 start_date?: string | null;
-                /** @description Filter logs before this date (ISO format) */
+                /** @description Latest log time (inclusive, UTC if no offset is supplied) */
                 end_date?: string | null;
                 /** @description Number of logs per page */
                 limit?: number;
@@ -41508,9 +41681,9 @@ export interface operations {
                 workflow_id?: string | "none" | null;
                 /** @description Filter by organization ID, or 'none' for Global entries */
                 organization_id?: string | "none" | null;
-                /** @description Start of time range (inclusive) */
+                /** @description Start of time range (inclusive, UTC if no offset is supplied). A date without a time uses midnight UTC. */
                 start_date?: string | null;
-                /** @description End of time range (inclusive) */
+                /** @description End of time range (inclusive, UTC if no offset is supplied). A date without a time uses midnight UTC. */
                 end_date?: string | null;
                 /** @description Free-text search on actor, organization, action, resource type, IP address, and event details */
                 search?: string | null;
@@ -46411,7 +46584,9 @@ export interface operations {
                 status?: string | null;
                 trigger_type?: string | null;
                 org_id?: string | null;
+                /** @description Earliest run time (inclusive, UTC if no offset is supplied) */
                 start_date?: string | null;
+                /** @description Latest run time (inclusive, UTC if no offset is supplied) */
                 end_date?: string | null;
                 /** @description Full-text search across asked/did/error/caller/metadata */
                 q?: string | null;
@@ -47205,6 +47380,176 @@ export interface operations {
             };
         };
     };
+    get_spaces_api_chat_spaces_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSpacePublic"][];
+                };
+            };
+        };
+    };
+    create_space_route_api_chat_spaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSpaceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSpacePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_space_route_api_chat_spaces__space_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_space_route_api_chat_spaces__space_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSpaceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSpacePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_work_preferences_api_chat_work_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatWorkPreferencePublic"];
+                };
+            };
+        };
+    };
+    update_work_preferences_api_chat_work_preferences_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatWorkPreferenceWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatWorkPreferencePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_model_profiles_api_chat_model_profiles_get: {
         parameters: {
             query?: never;
@@ -47229,6 +47574,8 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
+                space_id?: string | null;
+                include_ids?: string[];
                 active_only?: boolean;
                 limit?: number;
                 offset?: number;
@@ -47279,6 +47626,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_conversation_space_api_chat_conversations__conversation_id__space_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationSpaceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
                 };
             };
             /** @description Validation Error */
@@ -51926,9 +52308,9 @@ export interface operations {
                 status?: string | null;
                 /** @description Filter by event type */
                 event_type?: string | null;
-                /** @description Filter events received after this time */
+                /** @description Earliest event time (inclusive, UTC if no offset is supplied) */
                 since?: string | null;
-                /** @description Filter events received before this time */
+                /** @description Latest event time (inclusive, UTC if no offset is supplied) */
                 until?: string | null;
                 /** @description Max results */
                 limit?: number;

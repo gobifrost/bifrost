@@ -8,11 +8,11 @@ Covers:
 - Access control (non-platform-admin denied)
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from src.models.orm.audit import AuditLog
 
@@ -203,6 +203,48 @@ class TestAuditLogPagination:
         assert resp.status_code == 200
         body = resp.json()
         assert len(body["entries"]) <= 1
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_audit_log_time_range(e2e_client, platform_admin, db_session):
+    entry = AuditLog(
+        action=f"test.time-range.{uuid4().hex}",
+        created_at=datetime(2026, 9, 1, 12, tzinfo=timezone.utc),
+    )
+    db_session.add(entry)
+    await db_session.commit()
+
+    try:
+        for start, end in (
+            ("2026-09-01T11:59:00Z", "2026-09-01T12:01:00Z"),
+            ("2026-09-01T16:59:00+05:00", "2026-09-01T17:01:00+05:00"),
+            ("2026-09-01T11:59:00", "2026-09-01T12:01:00"),
+            ("2026-09-01", "2026-09-02"),
+        ):
+            response = e2e_client.get(
+                "/api/audit",
+                headers=platform_admin.headers,
+                params={"action": entry.action, "start_date": start, "end_date": end},
+            )
+            assert response.status_code == 200, response.text
+            assert [row["id"] for row in response.json()["entries"]] == [str(entry.id)], start
+
+        # The offset must be honored: 17:01+05:00 is 12:01Z, after the entry.
+        for start, end in (
+            ("2026-09-01T12:01:00Z", "2026-09-01T13:00:00Z"),
+            ("2026-09-01T17:01:00+05:00", "2026-09-01T18:00:00+05:00"),
+        ):
+            response = e2e_client.get(
+                "/api/audit",
+                headers=platform_admin.headers,
+                params={"action": entry.action, "start_date": start, "end_date": end},
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["entries"] == [], start
+    finally:
+        await db_session.execute(delete(AuditLog).where(AuditLog.id == entry.id))
+        await db_session.commit()
 
 
 @pytest.mark.e2e

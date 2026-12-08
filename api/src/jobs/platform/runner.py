@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from shared.app_build_errors import APP_BUILD_JOB_TYPES, app_build_memory_message
 from src.core.database import close_db, get_db_context, init_db
+from src.core.log_safety import configure_service_logging
 from src.jobs.platform.base import (
     PlatformJobCancelled,
     PlatformJobContext,
@@ -180,5 +181,6 @@ if __name__ == "__main__":
         raise SystemExit("usage: platform.runner JOB_ID LEASE_TOKEN")
     from src.services.execution.oom_priority import volunteer_for_oom_kill
 
+    configure_service_logging()
     volunteer_for_oom_kill()
     raise SystemExit(asyncio.run(_main(sys.argv[1], sys.argv[2])))

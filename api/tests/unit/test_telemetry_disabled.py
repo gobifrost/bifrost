@@ -14,11 +14,13 @@ def test_disabled_process_preserves_work_without_telemetry(endpoint, external_pr
     # Provider registration is process-global and single assignment. A fresh
     # interpreter proves default startup instead of inheriting another test's SDK.
     script = textwrap.dedent('''
+        import logging
         import socket
         import sys
         import threading
         from opentelemetry import trace, metrics
         from src.core import telemetry
+        from src.core.log_safety import HandledErrorEvent, report_handled_error
 
         def forbidden(*args, **kwargs):
             raise AssertionError("disabled telemetry attempted setup or networking")
@@ -45,6 +47,7 @@ def test_disabled_process_preserves_work_without_telemetry(endpoint, external_pr
         assert telemetry.init_telemetry_in_child() is False
 
         original = ValueError("original application failure")
+        report_handled_error(logging.getLogger("tests.disabled"), HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, original)
         with trace.get_tracer("independent-library").start_as_current_span("external"):
             carrier = {"user": "unchanged"}
             telemetry.inject_traceparent(carrier)
@@ -69,6 +72,7 @@ def test_disabled_process_preserves_work_without_telemetry(endpoint, external_pr
         assert metrics.get_meter_provider() is before_meter
         assert {t.ident for t in threading.enumerate()} == before_threads
         assert telemetry._run_started is None
+        assert telemetry._handled_errors is None
         assert telemetry._child_buffer is None
         assert not telemetry._initialized
         assert not any(name.startswith("opentelemetry.instrumentation.") or name.startswith("opentelemetry.exporter.") for name in sys.modules)

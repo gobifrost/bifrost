@@ -12,11 +12,17 @@ import { renderWithProviders, screen } from "@/test-utils";
 // Stub the children — their own tests cover their behavior.
 vi.mock("./ChatSidebar", () => ({
 	ChatSidebar: ({
-		onConversationSelected,
+		onConversationSelected, onClose, spaces,
 	}: {
+		onClose?: () => void;
+		spaces?: React.ReactNode | ((onNewChat: () => void) => React.ReactNode);
 		onConversationSelected?: () => void;
 	}) => (
 		<div data-marker="sidebar">
+			{typeof spaces === "function"
+				? spaces(onConversationSelected ?? (() => undefined))
+				: spaces}
+			<button type="button" onClick={onClose} aria-label="Close chat sidebar" />
 			<button type="button" onClick={onConversationSelected}>
 				Mock select conversation
 			</button>
@@ -28,20 +34,46 @@ vi.mock("./ChatWindow", () => ({
 		conversationId,
 		agentName,
 		textOnly,
+		startContent,
 	}: {
 		conversationId?: string;
 		agentName?: string | null;
 		textOnly?: boolean;
+		startContent?: React.ReactNode;
 	}) => (
 		<div data-marker="window">
 			{conversationId ?? "no-convo"}|{agentName ?? "no-agent"}|
-			{String(textOnly)}
+			{String(textOnly)}{startContent}
 		</div>
 	),
 }));
 vi.mock("./ArtifactsLibrary", () => ({
 	ArtifactsLibrary: () => (
 		<div data-marker="artifacts-library">Artifacts library</div>
+	),
+}));
+vi.mock("./ChatConversationSpaceMenu", () => ({
+	ChatConversationSpaceMenu: () => <div data-marker="space-menu" />,
+}));
+vi.mock("./ChatSpacesNav", () => ({
+	ChatSpacesNav: () => <div data-marker="spaces-nav" />,
+}));
+vi.mock("./ChatStartWorkList", () => ({
+	ChatStartWorkList: () => <div data-marker="start-work-list" />,
+}));
+vi.mock("./useChatSpaces", () => ({
+	useChatSpaceSelection: () => ({ selectedSpaceId: null }),
+}));
+
+const workspaceNavigationRef: {
+	value: { openMobileNavigation: ReturnType<typeof vi.fn> } | null;
+} = { value: null };
+vi.mock("@/contexts/WorkspaceNavigationContext", () => ({
+	useWorkspaceNavigation: () => workspaceNavigationRef.value,
+}));
+vi.mock("@/components/layout/Header", () => ({
+	Header: ({ leading }: { leading?: React.ReactNode }) => (
+		<header data-marker="compact-header">{leading}</header>
 	),
 }));
 
@@ -75,10 +107,12 @@ vi.mock("@/hooks/useMediaQuery", () => ({
 import { ChatLayout } from "./ChatLayout";
 
 beforeEach(() => {
+	localStorage.clear();
 	mediaQueryState.matches = true;
 	storeState.activeConversationId = null;
 	storeState.setActiveConversation.mockReset();
 	conversationRef.data = undefined;
+	workspaceNavigationRef.value = null;
 });
 
 describe("ChatLayout — composition", () => {
@@ -91,11 +125,33 @@ describe("ChatLayout — composition", () => {
 			container.querySelector('[data-marker="window"]'),
 		).not.toBeNull();
 		expect(screen.getByText("no-convo|no-agent|false")).toBeInTheDocument();
+		expect(container.querySelector('[data-marker="spaces-nav"]')).not.toBeNull();
+	});
+
+	it("uses the compact application header when workspace navigation is available", () => {
+		workspaceNavigationRef.value = { openMobileNavigation: vi.fn() };
+		renderWithProviders(<ChatLayout />);
+
+		expect(
+			screen.getByRole("banner").getAttribute("data-marker"),
+		).toBe("compact-header");
+		expect(screen.getByText("Chat")).toBeInTheDocument();
+		expect(
+			screen.getByText("no-convo|no-agent|false").parentElement?.querySelector(
+				'[data-marker="start-work-list"]',
+			),
+		).not.toBeNull();
 	});
 
 	it("seeds the active conversation from initialConversationId prop", () => {
 		renderWithProviders(<ChatLayout initialConversationId="c-99" />);
 		expect(storeState.setActiveConversation).toHaveBeenCalledWith("c-99");
+	});
+
+	it("replaces a stale active conversation when a deep link changes", () => {
+		storeState.activeConversationId = "c-old";
+		renderWithProviders(<ChatLayout initialConversationId="c-new" />);
+		expect(storeState.setActiveConversation).toHaveBeenCalledWith("c-new");
 	});
 
 	it("renders the conversation title in the header when one is active", () => {
@@ -150,6 +206,37 @@ describe("ChatLayout — composition", () => {
 		).toBeInTheDocument();
 	});
 
+	it("resizes the desktop sidebar with the keyboard and persists its width", async () => {
+		const { user, unmount } = renderWithProviders(<ChatLayout />);
+		const navigation = screen.getByRole("complementary", {
+			name: "Chat navigation",
+		});
+		const resizeHandle = screen.getByRole("separator", {
+			name: "Resize chat sidebar",
+		});
+
+		expect(navigation).toHaveStyle({ width: "320px" });
+		resizeHandle.focus();
+		await user.keyboard("{ArrowRight}");
+
+		expect(navigation).toHaveStyle({ width: "336px" });
+		expect(resizeHandle).toHaveAttribute("aria-valuenow", "336");
+		expect(localStorage.getItem("bifrost.chat-sidebar-width.desktop")).toBe(
+			"336",
+		);
+
+		await user.keyboard("{End}");
+		expect(navigation).toHaveStyle({ width: "480px" });
+		await user.keyboard("{Home}");
+		expect(navigation).toHaveStyle({ width: "256px" });
+
+		unmount();
+		renderWithProviders(<ChatLayout />);
+		expect(
+			screen.getByRole("complementary", { name: "Chat navigation" }),
+		).toHaveStyle({ width: "256px" });
+	});
+
 	it("keeps mobile navigation closed until requested", () => {
 		mediaQueryState.matches = false;
 		renderWithProviders(<ChatLayout />);
@@ -157,6 +244,9 @@ describe("ChatLayout — composition", () => {
 			screen.getByRole("button", { name: "Open chat sidebar" }),
 		).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("separator", { name: "Resize chat sidebar" }),
+		).not.toBeInTheDocument();
 		expect(screen.getByText("no-convo|no-agent|false")).toBeInTheDocument();
 	});
 

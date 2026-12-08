@@ -117,3 +117,23 @@ async def test_agent_runs_reject_invalid_cursor(
     )
 
     assert response.status_code == 422, response.text
+
+
+async def test_agent_runs_time_range(e2e_client, platform_admin, seeded_agent_runs):
+    agent_id = str(seeded_agent_runs["agent"].id)
+    run_id = str(seeded_agent_runs["runs"][1].id)
+
+    for start, end in (
+        ("2026-08-27T12:00:30Z", "2026-08-27T12:01:30Z"),
+        ("2026-08-27T17:00:30+05:00", "2026-08-27T17:01:30+05:00"),
+        ("2026-08-27T12:00:30", "2026-08-27T12:01:30"),
+    ):
+        response = e2e_client.get(
+            "/api/agent-runs",
+            headers=platform_admin.headers,
+            params={"agent_id": agent_id, "start_date": start, "end_date": end},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert [item["id"] for item in body["items"]] == [run_id], start
+        assert body["total"] == 1

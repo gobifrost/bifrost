@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
+from shared.models import UtcQueryDatetime
 from src.core.auth import Context, CurrentActiveUser
 from src.core.db_deps import DbSession
 from src.models.contracts.events import (
@@ -1732,11 +1733,11 @@ async def list_events(
         description="Filter by status (received, processing, completed, failed)",
     ),
     event_type: str | None = Query(None, description="Filter by event type"),
-    since: datetime | None = Query(
-        None, description="Filter events received after this time"
+    since: UtcQueryDatetime | None = Query(
+        None, description="Earliest event time (inclusive, UTC if no offset is supplied)"
     ),
-    until: datetime | None = Query(
-        None, description="Filter events received before this time"
+    until: UtcQueryDatetime | None = Query(
+        None, description="Latest event time (inclusive, UTC if no offset is supplied)"
     ),
     limit: int = Query(100, ge=1, le=1000, description="Max results"),
     offset: int = Query(0, ge=0, description="Skip results"),
@@ -1771,18 +1772,14 @@ async def list_events(
                 detail=f"Invalid status: {event_status}. Valid values: received, processing, completed, failed",
             )
 
-    # Strip timezone info from since/until - DB column is TIMESTAMP WITHOUT TIME ZONE
-    since_naive = since.replace(tzinfo=None) if since and since.tzinfo else since
-    until_naive = until.replace(tzinfo=None) if until and until.tzinfo else until
-
     # Get events with filters
     event_repo = EventRepository(db)
     events = await event_repo.get_by_source(
         source_id,
         status=status_enum,
         event_type=event_type,
-        since=since_naive,
-        until=until_naive,
+        since=since,
+        until=until,
         limit=limit,
         offset=offset,
     )
@@ -1790,8 +1787,8 @@ async def list_events(
         source_id,
         status=status_enum,
         event_type=event_type,
-        since=since_naive,
-        until=until_naive,
+        since=since,
+        until=until,
     )
 
     items = []

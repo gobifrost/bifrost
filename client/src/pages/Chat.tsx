@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { useLocation, useParams, Link, Navigate } from "react-router-dom";
 import { Bot, Settings } from "lucide-react";
 import { ChatLayout } from "@/components/chat";
+import { ChatSpaceSelectionBoundary } from "@/components/chat/useChatSpaces";
 import { useChatStore } from "@/stores/chatStore";
 import { useChatAvailability } from "@/hooks/useChatAvailability";
 import { Button } from "@/components/ui/button";
@@ -63,7 +64,9 @@ export function Chat() {
 
 	return (
 		<div className="h-full min-h-0 min-w-0">
-			<ChatLayout initialConversationId={conversationId} />
+			<ChatSpaceSelectionBoundary>
+				<ChatLayout initialConversationId={conversationId} />
+			</ChatSpaceSelectionBoundary>
 		</div>
 	);
 }

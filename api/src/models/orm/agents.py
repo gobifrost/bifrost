@@ -213,6 +213,9 @@ class Conversation(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    space_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("chat_spaces.id", ondelete="SET NULL"), nullable=True
+    )
     channel: Mapped[str] = mapped_column(String(50), default="chat")
     title: Mapped[str | None] = mapped_column(String(500), default=None)
     extra_data: Mapped[dict] = mapped_column(JSONB, default={})  # Channel-specific metadata
@@ -243,6 +246,7 @@ class Conversation(Base):
 
     __table_args__ = (
         Index("ix_conversations_user_id", "user_id"),
+        Index("ix_conversations_space_id", "space_id"),
         Index("ix_conversations_agent_id", "agent_id"),
         Index("ix_conversations_created_at", "created_at"),
     )
