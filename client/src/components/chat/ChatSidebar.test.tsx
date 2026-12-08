@@ -31,7 +31,7 @@ const workPreferencesRef: {
 	isLoading: boolean;
 	preferences: Record<
 		string,
-		{ next_up: boolean; defer_until?: string | null }
+		{ next_up: boolean; defer_until?: string | null; label?: string | null }
 	>;
 	order: string[];
 } = { preferences: {}, order: [], isLoading: false };
@@ -201,6 +201,32 @@ describe("ChatSidebar — conversation list", () => {
 		).toBeInTheDocument();
 	});
 
+	it("finds a chat by personal label and lets the user reuse or remove that label", async () => {
+		conversationsRef.data = [
+			conv({ id: "a", title: "Alpha" }),
+			conv({ id: "b", title: "Beta" }),
+		];
+		workPreferencesRef.preferences = { a: { next_up: false, label: "Review" } };
+		const { user } = renderWithProviders(<ChatSidebar />);
+		await user.click(screen.getByRole("button", { name: "Search Chats" }));
+		await user.type(screen.getByPlaceholderText("Search chats…"), "review");
+		expect(screen.getByRole("option", { name: /alpha.*review/i })).toBeVisible();
+		expect(screen.queryByRole("option", { name: /beta/i })).toBeNull();
+		await user.keyboard("{Escape}");
+
+		await user.click(screen.getByRole("button", { name: /chat actions for beta/i }));
+		await user.click(screen.getByRole("menuitem", { name: "Set Label" }));
+		await user.type(screen.getByRole("combobox", { name: "Find or Create a Label" }), "REVIEW");
+		expect(screen.queryByRole("option", { name: /create/i })).toBeNull();
+		await user.click(screen.getByRole("option", { name: "Review" }));
+		expect(mockUpdatePreference).toHaveBeenCalledWith("b", { label: "Review" });
+
+		await user.click(screen.getByRole("button", { name: /chat actions for alpha/i }));
+		await user.click(screen.getByRole("menuitem", { name: "Set Label" }));
+		await user.click(screen.getByRole("option", { name: "Remove Label" }));
+		expect(mockUpdatePreference).toHaveBeenCalledWith("a", { label: null });
+	});
+
 	it("collapses and restores recents", async () => {
 		conversationsRef.data = [conv({ id: "c-1", title: "Alpha" })];
 		const { user } = renderWithProviders(<ChatSidebar />);
@@ -344,8 +370,8 @@ describe("ChatSidebar — delete flow", () => {
 			screen.getByRole("button", { name: /chat actions for alpha/i }),
 		);
 		await user.click(screen.getByRole("menuitem", { name: "Set Label" }));
-		await user.type(screen.getByRole("combobox", { name: "Chat label" }), "Urgent");
-		await user.click(screen.getByRole("button", { name: "Save Label" }));
+		await user.type(screen.getByRole("combobox", { name: "Find or Create a Label" }), "Urgent");
+		await user.click(screen.getByRole("option", { name: "Create “Urgent”" }));
 
 		expect(screen.getByText("Set Chat Label")).toBeInTheDocument();
 		expect(

@@ -3,6 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+	Check,
 	ChevronRight,
 	Files,
 	PanelLeftClose,
@@ -25,7 +26,6 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Input } from "@/components/ui/input";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -60,6 +60,7 @@ interface ChatSidebarProps {
 function conversationMatches(
 	conversation: ConversationSummary,
 	searchTerm: string,
+	personalLabel?: string | null,
 ) {
 	const term = searchTerm.trim().toLowerCase();
 	if (!term) return true;
@@ -67,6 +68,7 @@ function conversationMatches(
 		conversation.title,
 		conversation.agent_name,
 		conversation.last_message_preview,
+		personalLabel,
 	].some((value) => value?.toLowerCase().includes(term));
 }
 
@@ -162,7 +164,7 @@ export function ChatSidebar({
 		({ id }) => !engagedConversationIds.has(id),
 	);
 	const searchResults = recentConversations?.filter((conversation) =>
-		conversationMatches(conversation, searchTerm),
+		conversationMatches(conversation, searchTerm, preferences[conversation.id]?.label),
 	);
 	const recentsLabel = selectedSpace
 		? `Recents in ${selectedSpace.name}`
@@ -204,7 +206,8 @@ export function ChatSidebar({
 	};
 
 	const openLabelEditor = (conversation: ConversationSummary) => {
-		setLabel(preferences[conversation.id]?.label ?? "");
+		setLabel("");
+		setPreferenceError(null);
 		setLabelTarget(conversation);
 	};
 
@@ -219,13 +222,19 @@ export function ChatSidebar({
 		}
 	};
 
-	const labelOptionsId = useId();
-	const savedLabels = [...new Set(Object.values(preferences).flatMap((mark) => mark.label ? [mark.label] : []))].sort();
-	const saveLabel = async () => {
+	const query = label.trim().toLowerCase();
+	const currentLabel = labelTarget && preferences[labelTarget.id]?.label;
+	const savedLabels = [...new Set(
+		Object.values(preferences).flatMap((mark) => mark.label ? [mark.label] : []),
+	)].sort();
+	const matchingLabels = savedLabels.filter((value) => value.toLowerCase().includes(query));
+	const canCreateLabel = query.length > 0 &&
+		!matchingLabels.some((value) => value.toLowerCase() === query);
+	const saveLabel = async (value: string | null) => {
 		if (!labelTarget) return;
 		if (
 			await savePreference(() =>
-				updatePreference(labelTarget.id, { label: label.trim() || null }),
+				updatePreference(labelTarget.id, { label: value }),
 			)
 		) {
 			setLabelTarget(null);
@@ -389,7 +398,7 @@ export function ChatSidebar({
 			</div>
 
 			<div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-				{preferenceError && (
+				{preferenceError && !labelTarget && (
 					<div
 						role="alert"
 						className="mb-2 flex items-center justify-between gap-2 px-1 text-sm text-destructive"
@@ -589,11 +598,10 @@ export function ChatSidebar({
 				<DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
 					<DialogTitle className="sr-only">Search Chats</DialogTitle>
 					<DialogDescription className="sr-only">
-						Find a conversation by title, agent, or message preview.
+						Find a conversation by title, label, agent, or message preview.
 					</DialogDescription>
-					<Command shouldFilter={false}>
+					<Command shouldFilter={false} label="Search Chats">
 						<CommandInput
-							aria-label="Search Chats"
 							placeholder="Search chats…"
 							value={searchTerm}
 							onValueChange={setSearchTerm}
@@ -617,6 +625,11 @@ export function ChatSidebar({
 											conversation.agent_name ||
 											"Untitled"}
 									</span>
+									{preferences[conversation.id]?.label && (
+										<span className="max-w-28 truncate text-xs text-muted-foreground">
+											{preferences[conversation.id].label}
+										</span>
+									)}
 									{conversation.agent_name &&
 										conversation.title && (
 											<span className="max-w-28 truncate text-xs text-muted-foreground">
@@ -658,39 +671,46 @@ export function ChatSidebar({
 				<DialogContent className="max-w-sm">
 					<DialogTitle>Set Chat Label</DialogTitle>
 					<DialogDescription>
-						Add a personal label to{" "}
+						Choose a personal label for{" "}
 						{labelTarget?.title ||
 							labelTarget?.agent_name ||
 							"this chat"}
 						.
 					</DialogDescription>
-					<form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void saveLabel(); }}>
-						<Input
-							list={labelOptionsId}
-							aria-label="Chat label"
-							value={label}
-							onChange={(event) => setLabel(event.target.value)}
+					<Command shouldFilter={false} label="Find or Create a Label">
+						<CommandInput
+							placeholder="Find or create a label…"
 							maxLength={80}
+							value={label}
+							onValueChange={setLabel}
+							disabled={savingPreferences}
 						/>
-						<datalist id={labelOptionsId}>
-							{savedLabels.map((value) => <option key={value} value={value} />)}
-						</datalist>
-						<div className="flex justify-end gap-2">
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() => setLabelTarget(null)}
-							>
-								Cancel
-							</Button>
-							<Button
-								type="submit"
-								disabled={savingPreferences}
-							>
-								Save Label
-							</Button>
-						</div>
-					</form>
+						<CommandList>
+							<CommandEmpty>Type a name to create a label.</CommandEmpty>
+							{matchingLabels.map((value) => (
+								<CommandItem
+									key={value}
+									value={`label:${value}`}
+									disabled={savingPreferences}
+									onSelect={() => void saveLabel(value)}
+								>
+									<span className="break-all">{value}</span>
+									{currentLabel === value && <Check className="ml-auto size-4" aria-label="Current label" />}
+								</CommandItem>
+							))}
+							{canCreateLabel && (
+								<CommandItem value="create" disabled={savingPreferences} onSelect={() => void saveLabel(label.trim())}>
+									<span className="break-all">Create “{label.trim()}”</span>
+								</CommandItem>
+							)}
+							{currentLabel && !query && (
+								<CommandItem value="remove" disabled={savingPreferences} onSelect={() => void saveLabel(null)}>
+									Remove Label
+								</CommandItem>
+							)}
+						</CommandList>
+					</Command>
+					{preferenceError && <p role="alert" className="text-sm text-destructive">{preferenceError}</p>}
 				</DialogContent>
 			</Dialog>
 

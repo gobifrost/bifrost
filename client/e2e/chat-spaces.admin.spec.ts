@@ -69,3 +69,29 @@ test("changes the order of two Next Up chats and snoozes one until tomorrow", as
 		for (const chat of chats) await api.delete(`/api/chat/conversations/${chat.id}`);
 	}
 });
+
+test("finds a chat by its personal label after reload", async ({ page, api }) => {
+	const title = `Estimate ${randomUUID()}`;
+	const label = `Review ${randomUUID()}`;
+	const created = await api.post("/api/chat/conversations", { data: { title } });
+	expect(created.ok()).toBe(true);
+	const chat = await created.json();
+	try {
+		await page.goto("/chat");
+		await page.getByRole("button", { name: `Chat actions for ${title}` }).click();
+		await page.getByRole("menuitem", { name: "Set Label" }).click();
+		const picker = page.getByRole("dialog", { name: "Set Chat Label" });
+		await picker.getByRole("combobox").fill(label);
+		await picker.getByRole("option", { name: `Create “${label}”` }).click();
+		await expect(picker).toBeHidden();
+		await page.reload();
+		await page.getByRole("button", { name: "Search Chats" }).click();
+		const search = page.getByRole("dialog", { name: "Search Chats" });
+		await search.getByRole("combobox").fill(label);
+		await expect(search.getByRole("option")).toHaveCount(1);
+		await search.getByRole("option", { name: new RegExp(title) }).click();
+		await expect(page).toHaveURL(new RegExp(`/chat/${chat.id}$`));
+	} finally {
+		await api.delete(`/api/chat/conversations/${chat.id}`);
+	}
+});
