@@ -29,6 +29,7 @@ from src.sdk.error_handling import WorkflowError
 from src.sdk.errors import UserError, WorkflowExecutionException
 from src.models.enums import ExecutionStatus
 from src.core.error_messages import format_exception_message
+from src.core.log_safety import ServiceLogFormatter, iter_log_ids
 from src.core.secret_string import redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -138,7 +139,13 @@ class _RuntimeLogSanitizingFormatter(logging.Formatter):
         self._secret_values = secret_values
 
     def format(self, record: logging.LogRecord) -> str:
-        formatted = self._formatter.format(copy.copy(record))
+        record = copy.copy(record)
+        if isinstance(self._formatter, ServiceLogFormatter) and (ids := list(iter_log_ids(record))):
+            # Escaping or truncating an ID can prevent a match on the rendered text.
+            secret_values = self._secret_values()
+            for key, value in ids:
+                record.__dict__[key] = redact_secrets(str(value), secret_values)
+        formatted = self._formatter.format(record)
         return _sanitize_runtime_log_message(formatted, self._secret_values())
 
 

@@ -6,6 +6,7 @@ connects to the API as a physical launcher.
 """
 
 import asyncio
+import logging
 import sys
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from src.scheduler.health import clear_ready, heartbeat_loop, mark_ready, write_
 
 SERVICE_ACCOUNT_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
 
-configure_service_logging()
+configure_service_logging(level=logging.INFO)
 
 
 async def main() -> int:

@@ -82,7 +82,7 @@ from src.worker.remote.protocol import (
     WORKER_DRAIN_GRACE_SECONDS as DRAIN_GRACE_SECONDS,
 )
 
-configure_service_logging()
+configure_service_logging(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 

@@ -3,9 +3,11 @@
 import logging
 import subprocess
 import sys
+import textwrap
 from unittest.mock import Mock
 from uuid import uuid4
 
+import pytest
 from asyncpg.pgproto.pgproto import UUID as AsyncpgUUID
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -35,6 +37,55 @@ def test_service_log_renders_only_allowlisted_extras():
     assert "payload" not in result.stderr
     assert "private content" not in result.stderr
     assert "credential" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("startup", "level"),
+    [
+        pytest.param("import src.main; print_root_level()", "INFO", id="api"),
+        pytest.param("import src.scheduler.main; print_root_level()", "INFO", id="scheduler"),
+        pytest.param("import src.worker.pool_main; print_root_level()", "INFO", id="pool"),
+        pytest.param(
+            """
+            from src.worker import main
+            with patch.object(main, 'SERVICE_ACCOUNT_TOKEN_PATH', Mock(is_file=lambda: False)):
+                with patch('src.worker.health.clear_ready'):
+                    with patch('src.worker.remote.launcher.run_launcher', side_effect=print_root_level):
+                        main.run()
+            """,
+            "WARNING",
+            id="worker",
+        ),
+        pytest.param(
+            """
+            def stop_after_logging():
+                print_root_level()
+                raise SystemExit(0)
+
+            sys.argv = ['runner', 'job-id', 'lease-token']
+            with patch('src.core.database.init_db', side_effect=stop_after_logging):
+                with patch('src.services.execution.oom_priority.volunteer_for_oom_kill'):
+                    runpy.run_module('src.jobs.platform.runner', run_name='__main__')
+            """,
+            "WARNING",
+            id="platform-job-runner",
+        ),
+    ],
+)
+def test_service_entrypoint_preserves_root_log_level(startup, level):
+    script = textwrap.dedent("""
+        import logging
+        import runpy
+        import sys
+        from unittest.mock import Mock, patch
+
+        def print_root_level(**kwargs):
+            print(logging.getLevelName(logging.getLogger().level))
+            return 0
+    """) + textwrap.dedent(startup)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+
+    assert result.stdout.splitlines()[-1] == level
 
 
 def test_service_log_renders_asyncpg_uuid_and_omits_boolean(caplog):

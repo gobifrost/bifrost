@@ -122,7 +122,7 @@ from src.worker.remote.host import (
 )
 
 # Configure logging
-configure_service_logging()
+configure_service_logging(level=logging.INFO)
 
 # Suppress noisy third-party loggers
 logging.getLogger("apscheduler").setLevel(logging.WARNING)

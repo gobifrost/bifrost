@@ -417,6 +417,44 @@ def test_forked_child_logs_execution_id_with_worker_prefix_and_redaction(capfd):
     assert error_line.count(f"execution_id={execution_id}") == 1
 
 
+def test_forked_child_redacts_long_secret_in_correlation_field(capfd):
+    template = TemplateProcess()
+    template.start()
+    execution_id = "11111111-1111-4111-8111-111111111111"
+    secret = "qZ8v" + "synthetic-token-value" * 20
+    code = (
+        b'import logging, os\n'
+        b'from src.services.execution import engine\n'
+        b'engine.write_log = lambda **kwargs: None\n'
+        b'logging.getLogger(__name__).warning("Workflow correlation", '
+        b'extra={"user_id": os.environ["BIFROST_ACCESS_TOKEN"]})'
+    )
+    try:
+        _, work_queue, result_queue = template.fork(worker_id="correlation-test")
+        try:
+            work_queue.put((execution_id, {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": secret,
+                "name": "correlation-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is True
+    stderr = capfd.readouterr().err
+    assert secret[:4] not in stderr
+    assert "Workflow correlation user_id=[REDACTED]" in stderr
+
+
 class TestTemplateProcessCrashRecovery:
     """Tests for template crash detection."""
 

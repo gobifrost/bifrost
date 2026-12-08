@@ -9,6 +9,7 @@ import logging
 import re
 import sys
 import traceback
+from collections.abc import Iterator
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
@@ -69,16 +70,20 @@ def log_safe(value: Any, max_len: int = 200) -> str:
     return s if len(s) <= max_len else s[:max_len] + "..."
 
 
+def iter_log_ids(record: logging.LogRecord) -> Iterator[tuple[str, str | int | UUID]]:
+    """Yield the correlation fields eligible for console output."""
+    for key in _LOG_ID_KEYS:
+        value = record.__dict__.get(key)
+        if isinstance(value, (str, int, UUID)) and not isinstance(value, bool):
+            yield key, value
+
+
 class ServiceLogFormatter(logging.Formatter):
     """Include reviewed correlation IDs on the first line of a service log."""
 
     def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 — logging API
         message = super().formatMessage(record)
-        ids = []
-        for key in _LOG_ID_KEYS:
-            value = record.__dict__.get(key)
-            if isinstance(value, (str, int, UUID)) and not isinstance(value, bool):
-                ids.append(f"{key}={log_safe(value)}")
+        ids = [f"{key}={log_safe(value)}" for key, value in iter_log_ids(record)]
         if not ids:
             return message
         first_line, newline, rest = message.partition("\n")
@@ -88,12 +93,13 @@ class ServiceLogFormatter(logging.Formatter):
 def configure_service_logging(
     fmt: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     *,
+    level: int = logging.WARNING,
     force: bool = False,
 ) -> None:
     """Install the shared service formatter on the console handler."""
     handler = logging.StreamHandler()
     handler.setFormatter(ServiceLogFormatter(fmt))
-    logging.basicConfig(handlers=[handler], level=logging.INFO, force=force)
+    logging.basicConfig(handlers=[handler], level=level, force=force)
 
 
 def report_handled_error(

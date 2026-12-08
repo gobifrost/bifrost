@@ -611,7 +611,7 @@ def _run_forked_child(
             the ordinary HTTP request over it instead of the network API.
     """
     # Reconfigure logging for this child
-    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", force=True)
+    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", level=logging.INFO, force=True)
     from src.core.telemetry import (
         CHILD_SPANS_KEY,
         child_run_span,
@@ -769,7 +769,7 @@ def _run_agent_child(
     ``{"ok": False, "error_type": ..., "error": ...}``. A child that dies
     without replying is reported as a crash by its supervisor.
     """
-    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", force=True)
+    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", level=logging.INFO, force=True)
     try:
         work_item = work_recv.recv()
     except (EOFError, OSError):
