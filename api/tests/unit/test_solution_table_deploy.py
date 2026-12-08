@@ -211,10 +211,13 @@ class TestSolutionTableDeploy:
         # is the per-install remapped row id, not the raw manifest id.
         expected_id = solution_entity_id(sol.id, uuid.UUID(tid))
         other_policy = [{"name": "p1", "actions": ["read"]}]
-        await SolutionDeployer(db).deploy(SolutionBundle(
+        result = await SolutionDeployer(db).deploy(SolutionBundle(
             solution=sol, tables=[{"id": tid, "name": "t", "schema": {}, "policies": other_policy}],
         ))
         await db.flush()
+        assert calls == []
+        await db.commit()
+        await result.notify_policy_changes()
         assert calls == [str(expected_id)]
 
     async def test_redeploy_removing_table_deletes_it_for_this_install_only(self, db_session) -> None:

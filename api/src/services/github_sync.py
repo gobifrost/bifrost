@@ -1324,6 +1324,7 @@ class GitHubSyncService:
         if progress_fn:
             await progress_fn("Validating entity import...")
         config_scopes_touched_before = self._resolver.config_scopes_touched.copy()
+        table_policy_changes_before = self._resolver.table_policy_changes.copy()
         try:
             async with self.db.begin_nested() as validation:
                 _imported, entity_changes = await self._import_all_entities(
@@ -1337,6 +1338,7 @@ class GitHubSyncService:
                 await validation.rollback()
         finally:
             self._resolver.config_scopes_touched = config_scopes_touched_before
+            self._resolver.table_policy_changes = table_policy_changes_before
             self.db.expire_all()
         pending_removals = [change for change in pending_deletes if change.action != "keep"]
         if pending_removals and _manifest_is_empty(read_manifest_from_dir(work_dir / ".bifrost")):
@@ -1396,6 +1398,7 @@ class GitHubSyncService:
                 await progress_fn("Importing entities...")
             checkpoint_id = None
             self._resolver.config_scopes_touched.clear()
+            self._resolver.table_policy_changes.clear()
             async with self.db.begin_nested():
                 entities_imported, entity_changes = await self._import_all_entities(
                     work_dir, progress_fn=progress_fn,
@@ -1434,6 +1437,7 @@ class GitHubSyncService:
                 if checkpoint_id:
                     await self.repo_manager.delete_workspace_checkpoint(checkpoint_id)
                 raise
+            await self._notify_imported_table_policies()
             await self._invalidate_imported_configs()
             plan = plan.model_copy(update={"checkpoint_id": checkpoint_id})
 
@@ -1814,6 +1818,13 @@ class GitHubSyncService:
         return []
 
 
+    async def _notify_imported_table_policies(self) -> None:
+        from src.core.pubsub import publish_policy_changed
+
+        for table_id in sorted(self._resolver.table_policy_changes):
+            await publish_policy_changed(table_id)
+        self._resolver.table_policy_changes.clear()
+
     async def _invalidate_imported_configs(self) -> None:
         """Invalidate workspace config reads after the import commits."""
         from src.core.cache import invalidate_all_config
@@ -2033,10 +2044,12 @@ class GitHubSyncService:
 
             # Import entities atomically with savepoint
             self._resolver.config_scopes_touched.clear()
+            self._resolver.table_policy_changes.clear()
             async with self.db.begin_nested():
                 count, _changes = await self._import_all_entities(work_dir)
                 await self._update_file_index(work_dir)
             await self.db.commit()
+            await self._notify_imported_table_policies()
             await self._invalidate_imported_configs()
 
             # Re-run indexers on all registered workflow files

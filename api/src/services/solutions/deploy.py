@@ -353,6 +353,9 @@ class DeployResult:
     # global, empty roles (grant nothing until assigned). Surfaced so the
     # operator sees them — and so a typo'd manifest role name is visible.
     roles_created: list[str] = field(default_factory=list)
+    notify_policy_changes: Callable[[], Awaitable[None]] = field(
+        default=_noop_finalize, compare=False, repr=False
+    )
     finalize_s3: Callable[[], Awaitable[None]] = field(
         default=_noop_finalize, compare=False, repr=False
     )
@@ -420,6 +423,7 @@ class SolutionDeployer:
         # Accumulates role names auto-created during this deploy (see
         # _resolve_roles). Surfaced on DeployResult.roles_created.
         self._created_roles: set[str] = set()
+        self._policy_changed_tables: set[str] = set()
 
     async def deploy(
         self,
@@ -642,6 +646,14 @@ class SolutionDeployer:
                     ),
                 )
 
+        changed_table_ids = sorted(self._policy_changed_tables)
+
+        async def _notify_policy_changes() -> None:
+            from src.core.pubsub import publish_policy_changed
+
+            for table_id in changed_table_ids:
+                await publish_policy_changed(table_id)
+
         return DeployResult(
             workflows_upserted=len(rb.workflows),
             workflows_deleted=wf_deleted,
@@ -659,6 +671,7 @@ class SolutionDeployer:
             claims_deleted=claim_deleted,
             integrations_shell_created=shells_created,
             roles_created=sorted(self._created_roles),
+            notify_policy_changes=_notify_policy_changes,
             finalize_s3=_finalize_s3,
         )
 
@@ -1115,7 +1128,6 @@ class SolutionDeployer:
         from bifrost.manifest import ManifestTable
         from bifrost.manifest_codec import Destination
         from shared.policies.probe import make_seed_admin_bypass
-        from src.core.pubsub import publish_policy_changed
         from src.models.contracts.policies import TablePolicies
 
         sid = solution.id
@@ -1237,7 +1249,7 @@ class SolutionDeployer:
             # access policy actually changed (the REST PATCH path does this too;
             # without it subscribers keep the old authorization until reconnect).
             if existed and prev_access != access:
-                await publish_policy_changed(str(tbl_id))
+                self._policy_changed_tables.add(str(tbl_id))
 
     async def _upsert_claims(
         self, solution: Solution, claims: list[dict[str, Any]]
