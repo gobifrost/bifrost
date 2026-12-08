@@ -634,6 +634,11 @@ class Launcher:
             result = child.result.get_nowait()
         except (EOFError, OSError):
             result = self.failure(child, "ProcessCrashError", "Child exited without a result")
+        except Exception as exc:
+            logger.warning("Child result decoding failed for route %s with %s", route_id, type(exc).__name__)
+            result = self.failure(
+                child, "SerializationError", "SerializationError: The worker result could not be decoded."
+            )
         self.task(self.finish(child, result))
 
     @staticmethod

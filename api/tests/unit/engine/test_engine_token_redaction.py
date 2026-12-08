@@ -11,12 +11,21 @@ other secret from the result, logs, variables and error message.
 """
 
 import json
-from io import StringIO
 import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from enum import Enum
+from io import StringIO
+from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
+from pydantic import BaseModel
 
+from src.core.redis_client import RedisClient
 from src.models.enums import ExecutionStatus
+from src.repositories.executions import _make_json_safe
 from src.sdk.context import Caller, Organization
 from src.services.execution.engine import ExecutionRequest, execute
 
@@ -60,6 +69,89 @@ async def test_engine_token_redacted_from_result():
     result = await execute(_request(uses_engine_token))
     assert result.status == ExecutionStatus.SUCCESS
     assert result.result["token"] == "[REDACTED]"
+
+
+class ResultChoice(Enum):
+    FIRST = "first"
+
+
+@dataclass
+class ResultData:
+    number: int
+
+
+class ResultModel(BaseModel):
+    number: int
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        b"\xff", b"abc", {1, 2}, datetime(2026, 1, 2, tzinfo=timezone.utc),
+        Decimal("10.25"), UUID(int=42), ResultChoice.FIRST, ResultData(42),
+        ResultModel(number=42), {None: "a", "None": "b"},
+        {None: "a\x00b", "null": "keep"}, r"\u0000",
+    ],
+    ids=[
+        "binary", "ascii", "set", "utc-datetime", "decimal", "uuid", "enum",
+        "dataclass", "pydantic", "mixed-keys", "overwritten-nul", "literal-escape",
+    ],
+)
+async def test_result_preserves_storage_and_sync_encoding(monkeypatch, value):
+    async def workflow():
+        return value
+
+    redis = RedisClient()
+    client = AsyncMock()
+    monkeypatch.setattr(redis, "_get_redis", AsyncMock(return_value=client))
+    await redis.push_result("test", status="Success", result=value)
+    expected_sync_bytes = client.rpush.await_args.args[1].encode()
+    expected_storage_bytes = json.dumps(_make_json_safe(value)).encode()
+
+    result = await execute(_request(workflow, engine_token=None))
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert json.dumps(_make_json_safe(result.result)).encode() == expected_storage_bytes
+    await redis.push_result("test", status="Success", result=result.result)
+    assert client.rpush.await_args.args[1].encode() == expected_sync_bytes
+
+
+class NulResult:
+    def __str__(self):
+        return "a\x00b"
+
+
+def _circular_result():
+    value = []
+    value.append(value)
+    return value
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ({"nested": [float("nan")]}, "non-finite number"),
+        (float("inf"), "non-finite number"),
+        (-float("inf"), "non-finite number"),
+        ({float("nan"): "a", "NaN": "keep"}, "non-finite dictionary key"),
+        ({"a\x00b": 42}, "NUL character"),
+        ("a\x00b", "NUL character"),
+        (NulResult(), "NUL character"),
+        (_circular_result(), "circular reference"),
+    ],
+    ids=["nan", "inf", "negative-inf", "nan-key", "nul-key", "nul-value", "nul-stringified", "cycle"],
+)
+async def test_unstorable_result_is_a_serialization_failure(value, problem):
+    async def workflow():
+        return value
+
+    result = await execute(_request(workflow))
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.error_type == "SerializationError"
+    assert result.result is None
+    assert problem in (result.error_message or "")
+    assert "a\x00b" not in (result.error_message or "")
 
 
 async def test_engine_token_redacted_from_logs():
