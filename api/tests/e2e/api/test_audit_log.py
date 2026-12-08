@@ -229,6 +229,19 @@ async def test_audit_log_time_range(e2e_client, platform_admin, db_session):
             )
             assert response.status_code == 200, response.text
             assert [row["id"] for row in response.json()["entries"]] == [str(entry.id)], start
+
+        # The offset must be honored: 17:01+05:00 is 12:01Z, after the entry.
+        for start, end in (
+            ("2026-09-01T12:01:00Z", "2026-09-01T13:00:00Z"),
+            ("2026-09-01T17:01:00+05:00", "2026-09-01T18:00:00+05:00"),
+        ):
+            response = e2e_client.get(
+                "/api/audit",
+                headers=platform_admin.headers,
+                params={"action": entry.action, "start_date": start, "end_date": end},
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["entries"] == [], start
     finally:
         await db_session.execute(delete(AuditLog).where(AuditLog.id == entry.id))
         await db_session.commit()

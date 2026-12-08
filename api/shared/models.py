@@ -33,7 +33,9 @@ def _normalize_query_datetime(value: datetime) -> datetime:
 # Keep accepting offsetless timestamps and date-only values from existing clients.
 UtcQueryDatetime = Annotated[datetime, AfterValidator(_normalize_query_datetime)]
 # Execution logs have historically accepted Python's ISO 8601 forms, including compact ones.
-IsoUtcQueryDatetime = Annotated[UtcQueryDatetime, BeforeValidator(datetime.fromisoformat)]
+IsoUtcQueryDatetime = Annotated[
+    UtcQueryDatetime, BeforeValidator(datetime.fromisoformat, json_schema_input_type=str)
+]
 
 
 SEMVER_PATTERN = (
