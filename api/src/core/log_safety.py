@@ -9,7 +9,6 @@ import logging
 import re
 import sys
 import traceback
-from contextlib import suppress
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
@@ -48,8 +47,6 @@ _LOG_ID_KEYS = (
     "worker_id",
     "workflow_id",
 )
-
-_logger = logging.getLogger(__name__)
 
 
 class HandledErrorEvent(StrEnum):
@@ -95,26 +92,24 @@ def configure_service_logging() -> None:
     logging.basicConfig(handlers=[handler], level=logging.INFO)
 
 
-def report_handled_error(event: HandledErrorEvent, exc: BaseException, **ids: object) -> None:
-    """Report a caught error without interrupting the existing recovery path."""
-    if not isinstance(event, HandledErrorEvent):
-        return
+def report_handled_error(
+    logger: logging.Logger, event: HandledErrorEvent, exc: BaseException, **ids: object
+) -> None:
+    """Report a caught error on the caller's logger without interrupting recovery."""
+    from src.core.telemetry import record_handled_error
 
     # Keep the logging and telemetry attempts independent. A broken handler
     # or an exception with an invalid __str__ must not prevent recovery.
     try:
-        if _logger.isEnabledFor(logging.ERROR):
+        if logger.isEnabledFor(logging.ERROR):
             extra = {key: ids[key] for key in _LOG_ID_KEYS if key in ids}
-            _logger.error(
+            logger.error(
                 "%s\n%s", event.value, _format_safe_traceback(exc), extra=extra, stacklevel=2,
             )
     except Exception:  # noqa: BLE001, S110 — diagnostics are best effort
         pass
 
-    with suppress(ImportError):
-        from src.core.telemetry import record_handled_error
-
-        record_handled_error(event)
+    record_handled_error(event)
 
 
 def log_safe_exception(

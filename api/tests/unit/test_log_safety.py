@@ -1,5 +1,6 @@
 """Tests for safe diagnostic logging."""
 
+import logging
 import subprocess
 import sys
 from unittest.mock import Mock
@@ -48,7 +49,7 @@ def test_handled_error_logs_traceback_and_counts_only_event(monkeypatch, caplog)
         try:
             raise RuntimeError("runner failed\nforged line")
         except RuntimeError as exc:
-            report_handled_error(event, exc, job_id=job_id, payload="private content")
+            report_handled_error(logging.getLogger("tests.handled"), event, exc, job_id=job_id, payload="private content")
         data = reader.get_metrics_data()
         assert data is not None
     finally:
@@ -71,25 +72,15 @@ def test_handled_error_logs_traceback_and_counts_only_event(monkeypatch, caplog)
     assert point.attributes == {"event": "platform_job_runner_failed"}
 
 
-def test_handled_error_rejects_unknown_event(monkeypatch, caplog):
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
-    monkeypatch.setattr(telemetry, "_handled_errors", None)
-    get_meter = Mock()
-    monkeypatch.setattr(telemetry.metrics, "get_meter", get_meter)
-
-    report_handled_error("unknown", ValueError("failure"))  # type: ignore[arg-type]
-
-    assert not caplog.records
-    get_meter.assert_not_called()
-
-
 def test_handled_error_still_logs_when_metric_provider_fails(monkeypatch, caplog):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
     monkeypatch.setattr(telemetry, "_handled_errors", None)
     get_meter = Mock(side_effect=RuntimeError("metric provider failed"))
     monkeypatch.setattr(telemetry.metrics, "get_meter", get_meter)
 
-    report_handled_error(HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, ValueError("failure"))
+    report_handled_error(
+        logging.getLogger("tests.handled"), HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, ValueError("failure")
+    )
 
     assert "ValueError: failure" in caplog.text
     get_meter.assert_called_once()

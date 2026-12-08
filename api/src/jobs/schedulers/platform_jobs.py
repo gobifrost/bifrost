@@ -673,7 +673,7 @@ async def run_claimed_platform_job(
             )
         except Exception as exc:
             report_handled_error(
-                HandledErrorEvent.PLATFORM_JOB_SHUTDOWN_RELEASE_FAILED, exc, job_id=claim.id,
+                logger, HandledErrorEvent.PLATFORM_JOB_SHUTDOWN_RELEASE_FAILED, exc, job_id=claim.id,
             )
         raise
     except Exception:

@@ -764,7 +764,7 @@ class PoolWorker:
         try:
             await self._execute_platform_job(claim)
         except Exception as exc:
-            report_handled_error(HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, exc, job_id=claim.id)
+            report_handled_error(logger, HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, exc, job_id=claim.id)
         finally:
             self._platform_jobs.discard(claim.id)
             assert self.admission is not None

@@ -14,6 +14,7 @@ def test_disabled_process_preserves_work_without_telemetry(endpoint, external_pr
     # Provider registration is process-global and single assignment. A fresh
     # interpreter proves default startup instead of inheriting another test's SDK.
     script = textwrap.dedent('''
+        import logging
         import socket
         import sys
         import threading
@@ -46,7 +47,7 @@ def test_disabled_process_preserves_work_without_telemetry(endpoint, external_pr
         assert telemetry.init_telemetry_in_child() is False
 
         original = ValueError("original application failure")
-        report_handled_error(HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, original)
+        report_handled_error(logging.getLogger("tests.disabled"), HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, original)
         with trace.get_tracer("independent-library").start_as_current_span("external"):
             carrier = {"user": "unchanged"}
             telemetry.inject_traceparent(carrier)
