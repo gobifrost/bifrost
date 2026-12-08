@@ -6,6 +6,7 @@ import sys
 from unittest.mock import Mock
 from uuid import uuid4
 
+from asyncpg.pgproto.pgproto import UUID as AsyncpgUUID
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
@@ -35,6 +36,16 @@ def test_service_log_renders_only_allowlisted_extras():
     assert "payload" not in result.stderr
     assert "private content" not in result.stderr
     assert "credential" not in result.stderr
+
+
+def test_service_log_renders_asyncpg_uuid_and_omits_boolean(caplog):
+    job_id = AsyncpgUUID(str(uuid4()))
+    logging.getLogger("tests.correlation").warning(
+        "Claim failed", extra={"job_id": job_id, "execution_id": True}
+    )
+
+    record, = caplog.records
+    assert ServiceLogFormatter().format(record) == f"Claim failed job_id={job_id}"
 
 
 def test_handled_error_logs_traceback_and_counts_only_event(monkeypatch, caplog):

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from base64 import b64encode
 from contextlib import suppress
 from pathlib import Path
 
@@ -376,6 +377,44 @@ class TestTemplateProcessFork:
             _wait_for_pid_to_disappear(child_pid)
         finally:
             template.shutdown()
+
+
+def test_forked_child_logs_execution_id_with_worker_prefix_and_redaction(capfd):
+    template = TemplateProcess()
+    template.start()
+    worker_id = "child-log-test"
+    execution_id = "11111111-1111-4111-8111-111111111111"
+    secret = "synthetic-child-log-token"
+    code = b'import os\nraise TypeError(os.environ["BIFROST_ACCESS_TOKEN"])'
+    try:
+        _, work_queue, result_queue = template.fork(worker_id=worker_id)
+        try:
+            work_queue.put((execution_id, {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": secret,
+                "name": "failing-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is False
+    assert result["error_type"] == "TypeError"
+    stderr = capfd.readouterr().err
+    error_line, = (line for line in stderr.splitlines() if "Execution error: failing-script" in line)
+    assert error_line.startswith(f"[{worker_id}] ERROR - ")
+    assert error_line.count(f"[{worker_id}]") == 1
+    assert "TypeError: [REDACTED]" in stderr
+    assert secret not in stderr
+    assert error_line.count(f"execution_id={execution_id}") == 1
 
 
 class TestTemplateProcessCrashRecovery:

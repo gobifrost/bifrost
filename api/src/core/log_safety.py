@@ -77,7 +77,7 @@ class ServiceLogFormatter(logging.Formatter):
         ids = []
         for key in _LOG_ID_KEYS:
             value = record.__dict__.get(key)
-            if type(value) in (str, int, UUID):
+            if isinstance(value, (str, int, UUID)) and not isinstance(value, bool):
                 ids.append(f"{key}={log_safe(value)}")
         if not ids:
             return message
@@ -85,11 +85,15 @@ class ServiceLogFormatter(logging.Formatter):
         return f"{first_line} {' '.join(ids)}{newline}{rest}"
 
 
-def configure_service_logging() -> None:
-    """Install the standard service console formatter on the default handler."""
+def configure_service_logging(
+    fmt: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    *,
+    force: bool = False,
+) -> None:
+    """Install the shared service formatter on the console handler."""
     handler = logging.StreamHandler()
-    handler.setFormatter(ServiceLogFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
-    logging.basicConfig(handlers=[handler], level=logging.INFO)
+    handler.setFormatter(ServiceLogFormatter(fmt))
+    logging.basicConfig(handlers=[handler], level=logging.INFO, force=force)
 
 
 def report_handled_error(
