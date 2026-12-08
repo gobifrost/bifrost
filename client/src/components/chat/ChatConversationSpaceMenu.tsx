@@ -26,12 +26,12 @@ export function ChatConversationSpaceMenu({
 				<Button
 					variant="ghost"
 					size="sm"
-					className="min-h-11 shrink-0"
+					className="min-h-11 max-w-40 shrink-0"
 					aria-label="Move chat to space"
 					disabled={isLoading || isMoving}
 				>
 					<FolderInput className="size-4" aria-hidden="true" />
-					<span className="hidden sm:inline">
+					<span className="hidden min-w-0 truncate sm:block">
 						{selectedSpace?.name ?? "Move"}
 					</span>
 				</Button>

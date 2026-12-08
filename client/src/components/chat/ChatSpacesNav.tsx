@@ -97,14 +97,14 @@ export function ChatSpacesNav() {
 					<Plus className="size-4" aria-hidden="true" />
 				</Button>
 			</div>
-			<div id={spacesId} hidden={!expanded} className="grid">
+			<div id={spacesId} hidden={!expanded} className="grid min-w-0 grid-cols-1">
 				<SpaceButton
 					name="All Chats"
 					selected={!selectedSpaceId}
 					onClick={() => selectSpace(null)}
 				/>
 				{spaces.map((space) => (
-					<div key={space.id} className="group flex items-center">
+					<div key={space.id} className="group flex min-w-0 items-center">
 						<SpaceButton
 							name={space.name}
 							selected={selectedSpaceId === space.id}
