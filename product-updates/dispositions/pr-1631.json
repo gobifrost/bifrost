@@ -1,0 +1,10 @@
+{
+  "key": "pr:1631",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores the expected Solution import scope for workflow-created threads.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1631"]
+  }
+}
