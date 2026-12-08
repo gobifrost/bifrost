@@ -1,0 +1,12 @@
+{
+  "key": "pr:1619",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Backend log formatting and an operator metric; no customer-facing change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1619"
+    ]
+  }
+}
