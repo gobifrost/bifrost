@@ -445,6 +445,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Set up Python 3.11 for the CLI smoke test
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install and smoke test the CLI at its minimum Python version
+        run: |
+          cli_test_dir="$RUNNER_TEMP/bifrost-cli-smoke"
+          artifact=$(PYTHONPATH=api python api/scripts/build_cli_artifact.py \
+            --source api/bifrost --output "$cli_test_dir" --version 0.0.0)
+          python -m venv "$cli_test_dir/venv"
+          "$cli_test_dir/venv/bin/python" -m pip install --require-hashes -r requirements-cli.lock
+          echo "$artifact --hash=sha256:$(sha256sum "$artifact" | cut -d' ' -f1)" > "$cli_test_dir/artifact.txt"
+          "$cli_test_dir/venv/bin/python" -m pip install --require-hashes --no-deps --no-build-isolation -r "$cli_test_dir/artifact.txt"
+          "$cli_test_dir/venv/bin/python" -I -c 'import bifrost; import bifrost.cli'
+          "$cli_test_dir/venv/bin/bifrost" --help
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

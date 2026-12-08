@@ -183,13 +183,13 @@ function ChatMessageView({
 			<div id={`chat-message-${message.id}`} tabIndex={-1} className="group flex flex-col items-end justify-end py-2 px-4">
 				<div
 					data-pii-surface
-					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] bg-primary px-4 py-3 text-primary-foreground sm:max-w-[80%]"
+					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] border border-primary/15 bg-primary/5 px-4 py-3 text-foreground sm:max-w-[80%]"
 				>
 					<ChatAttachmentList
 						conversationId={message.conversation_id}
 						attachments={message.attachments ?? []}
 					/>
-					<div className="prose prose-invert prose-sm max-w-none prose-p:my-1 prose-p:leading-relaxed prose-p:text-primary-foreground prose-headings:text-primary-foreground prose-strong:text-primary-foreground prose-code:text-primary-foreground prose-pre:my-2 prose-pre:p-0 prose-pre:bg-transparent">
+					<div className="prose dark:prose-invert prose-sm max-w-none prose-p:my-1 prose-p:leading-relaxed prose-p:text-foreground prose-headings:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-pre:my-2 prose-pre:p-0 prose-pre:bg-transparent">
 						<ReactMarkdown
 							remarkPlugins={[remarkGfm]}
 							rehypePlugins={[rehypeRaw]}
@@ -218,9 +218,9 @@ function ChatMessageView({
 										);
 									}
 
-									// Inline code - darker bg within blue bubble
+									// Inline code in a user message
 									return (
-										<code className="bg-black/20 px-1.5 py-0.5 rounded text-sm font-mono">
+										<code className="bg-muted px-1.5 py-0.5 rounded text-sm font-mono">
 											{children}
 										</code>
 									);
@@ -234,7 +234,7 @@ function ChatMessageView({
 								a: ({ href, children }) => (
 									<SafeChatLink
 										href={href}
-										className="text-primary-foreground underline hover:opacity-80"
+										className="text-primary underline hover:opacity-80"
 									>
 										{children}
 									</SafeChatLink>

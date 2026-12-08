@@ -93,7 +93,7 @@ Already collected in section 1; re-surface here for emphasis.
 ### 7. Auto-merge workflow health
 
 ```bash
-gh run list --repo gobifrost/bifrost --workflow "dependabot-auto-merge.yml" \
+gh run list --repo gobifrost/bifrost --workflow "dependabot-maintenance.yml" \
   --limit 10 --json conclusion,createdAt,headBranch
 ```
 

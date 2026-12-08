@@ -112,6 +112,11 @@ def prepare_solution_repository() -> None:
     (BARE_REPO / "git-daemon-export-ok").touch()
 
 
+NORTHBANK_SCHEDULING_QUESTION = "Is Northbank ready to schedule?"
+SPECIALIST_FOLLOWUP = "Who owns the follow-up?"
+SCHEDULING_FINDING = "The customer confirmed Thursday at 10 AM. Nina owns the ticket."
+
+
 def _chat_content(request: dict[str, object]) -> str:
     if request.get("model") == "fixture-knowledge-vision":
         messages = request.get("messages")
@@ -128,11 +133,14 @@ def _chat_content(request: dict[str, object]) -> str:
         if isinstance(messages, list):
             parts = [str(message.get("content")) for message in messages if message.get("role") == "system"]
             if "Fixture specialist instructions." in " ".join(parts):
-                if any("[fixture:mention]" in str(message.get("content")) for message in messages):
-                    return "The specialist handled the mention."
-                return "The customer confirmed Thursday at 10 AM. Nina owns the ticket."
-            if any("[fixture:delegate]" in str(message.get("content")) for message in messages):
-                return "Yes. Nina can schedule the appointment for Thursday at 10 AM."
+                if any(SPECIALIST_FOLLOWUP in str(message.get("content")) for message in messages):
+                    return "Nina owns the follow-up."
+                return SCHEDULING_FINDING
+            if messages and messages[-1].get("role") == "tool":
+                if SCHEDULING_FINDING in str(messages[-1].get("content")):
+                    return "Yes. Nina can schedule the appointment for Thursday at 10 AM."
+            if messages and NORTHBANK_SCHEDULING_QUESTION in str(messages[-1].get("content")):
+                return "I could not verify an appointment window."
     if request.get("model") == "fixture-summary":
         return json.dumps(
             {
@@ -183,10 +191,12 @@ def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
     if "[fixture:ask]" in content and "request_conversation_input" in functions:
         name = "request_conversation_input"
         arguments = {"question": "What is the synthetic confirmation code?"}
-    elif "[fixture:delegate]" in content and "delegate_to_specialist" in functions:
+    elif NORTHBANK_SCHEDULING_QUESTION in content and "delegate_to_specialist" in functions:
         name = "delegate_to_specialist"
         description = functions[name]["description"]
-        specialist = next(line for line in description.splitlines() if ": Fixture Specialist " in line)
+        specialist = next((line for line in description.splitlines() if ": Scheduling Specialist" in line), None)
+        if specialist is None:
+            return None
         arguments = {"agent_id": specialist.split(":", 1)[0], "task": "Check the ticket for a confirmed appointment time and owner."}
     else:
         return None

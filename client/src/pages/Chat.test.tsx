@@ -42,6 +42,9 @@ vi.mock("@/components/chat", () => ({
 		initialConversationId?: string;
 	}) => <div>{initialConversationId ?? "blank-chat"}</div>,
 }));
+vi.mock("@/components/chat/useChatSpaces", () => ({
+	ChatSpaceSelectionBoundary: ({ children }: { children: React.ReactNode }) => children,
+}));
 
 import { Chat } from "./Chat";
 

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -17,6 +17,9 @@ export function getActiveRunLabel(
 	toolInput?: Record<string, unknown> | null,
 ): string {
 	if (!toolName) return "Thinking…";
+	if (toolName === "delegate_to_specialist" || toolName.startsWith("delegate_to_")) {
+		return "Consulting a specialist…";
+	}
 	if (toolName.startsWith("create_") && toolName.endsWith("_artifact")) {
 		if (toolName === "create_image_artifact") return "Generating image…";
 		if (toolName === "create_video_artifact") {
@@ -58,41 +61,31 @@ export function ChatRunActivity({
 	children?: React.ReactNode;
 }) {
 	const [isExpanded, setIsExpanded] = useState(false);
+	const detailsId = useId();
 	const hasDetails = Boolean(children);
 	const label = isActive
 		? activeLabel
 		: `Worked for ${formatRunDuration(durationMs)}`;
 
 	return (
-		<div className="px-4 py-2" aria-live={isActive ? "polite" : undefined}>
-			<button
-				type="button"
-				disabled={!hasDetails}
-				onClick={() => setIsExpanded((value) => !value)}
-				aria-expanded={hasDetails ? isExpanded : undefined}
-				className={cn(
-					"group flex min-h-11 w-full items-start justify-between gap-3 rounded-[var(--bf-radius-feature)] border border-border/70 bg-muted/30 px-3 py-3 text-left text-sm leading-6 text-muted-foreground outline-none transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-					hasDetails && "hover:border-border hover:text-foreground",
-				)}
-			>
-				{!isActive && (
-					<Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-				)}
-				<span className={cn("min-w-0 flex-1 break-words", isActive && "chat-activity-shimmer")}>
-					{label}
-				</span>
-				{hasDetails && (
-					<ChevronDown
-						className={cn(
-							"mt-0.5 h-4 w-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
-							isExpanded && "rotate-180",
-						)}
-						aria-hidden="true"
-					/>
-				)}
-			</button>
+		<div className="mx-4 py-0.5 text-xs text-muted-foreground" aria-live={isActive ? "polite" : undefined}>
+			{hasDetails ? (
+				<button
+					type="button"
+					onClick={() => setIsExpanded((value) => !value)}
+					aria-expanded={isExpanded}
+					aria-controls={detailsId}
+					className="flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+				>
+					<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0", isExpanded && "rotate-90")} />
+					<span className={cn("break-words tabular-nums", isActive && "chat-activity-shimmer")}>{label}</span>
+				</button>
+			) : (
+				<span className={cn("inline-block py-1 tabular-nums", isActive && "chat-activity-shimmer")}>{label}</span>
+			)}
 			{hasDetails && (
 				<div
+					id={detailsId}
 					aria-hidden={!isExpanded}
 					inert={!isExpanded ? true : undefined}
 					className={cn(
@@ -105,7 +98,7 @@ export function ChatRunActivity({
 					{/* Keep focus/scrollIntoView from scrolling the clipped content
 					 * while the grid expands and moving a tool under the pointer. */}
 					<div className="min-h-0 overflow-clip">
-						<div className="mt-2 w-full rounded-[var(--bf-radius-surface)] border border-border/70 bg-background/70 p-3 text-sm leading-6 text-foreground">
+						<div className="my-1 ml-1.5 border-l border-border pl-3 text-sm leading-6 text-foreground">
 							{children}
 						</div>
 					</div>

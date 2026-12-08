@@ -82,3 +82,14 @@ def test_missing_usage_model_omits_usage_from_stream_chunks() -> None:
     assert chunks
     assert all("usage" not in chunk for chunk in chunks)
     assert all(ChatCompletionChunk.model_validate(chunk).usage is None for chunk in chunks)
+
+
+def test_scheduling_scenario_cannot_confirm_without_an_available_specialist() -> None:
+    events = chat_completion_stream_events({
+        "model": "fixture-addressed-chat",
+        "messages": [{"role": "user", "content": "Is Northbank ready to schedule?"}],
+        "tools": [{"function": {"name": "delegate_to_specialist", "description": "123: Another agent"}}],
+    })
+    chunks = [ChatCompletionChunk.model_validate(event) for event in events if isinstance(event, dict)]
+    assert chunks[1].choices[0].delta.content == "I could not verify an appointment window."
+    assert chunks[1].choices[0].delta.tool_calls is None

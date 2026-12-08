@@ -1,0 +1,10 @@
+{
+  "key": "pr:1621",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Repository instruction maintenance and a regression test for contributors.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1621"]
+  }
+}

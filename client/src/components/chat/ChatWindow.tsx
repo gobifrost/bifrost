@@ -196,6 +196,9 @@ function MessageWithToolCards({
 }
 
 interface ChatWindowProps {
+	startContent?: React.ReactNode;
+	newConversationSpaceId?: string | null;
+	newConversationSpaceName?: string | null;
 	conversationId: string | undefined;
 	agentName?: string | null;
 	textOnly?: boolean;
@@ -205,6 +208,9 @@ interface ChatWindowProps {
 const SCROLL_THRESHOLD = 100;
 
 export function ChatWindow({
+	startContent,
+	newConversationSpaceId,
+	newConversationSpaceName,
 	conversationId,
 	agentName,
 	textOnly = false,
@@ -533,7 +539,7 @@ export function ChatWindow({
 			agent_id?: string | null;
 		} | null = null;
 		try {
-			if (!targetConversationId && files.length === 0) {
+			if (!targetConversationId && files.length === 0 && !newConversationSpaceId) {
 				targetConversationId = generateMessageId();
 				// Stage the optimistic turn before activating the route. Activating an
 				// empty conversation first gives React one render in which the message
@@ -553,7 +559,10 @@ export function ChatWindow({
 				return;
 			} else if (!targetConversationId) {
 				createdConversation = await createConversation.mutateAsync({
-					body: { channel: "chat" },
+					body: {
+						channel: "chat",
+						...(newConversationSpaceId && { space_id: newConversationSpaceId }),
+					},
 				});
 				targetConversationId = createdConversation.id;
 			}
@@ -597,29 +606,29 @@ export function ChatWindow({
 	// Empty state
 	if (!conversationId) {
 		return (
-			<div className="flex-1 min-h-0 flex flex-col">
-				<div className="flex-1 min-h-0 flex flex-col items-center justify-center text-muted-foreground p-8">
-					<MessageSquare className="h-12 w-12 mb-4 opacity-20" />
-					<h3 className="text-lg font-medium mb-2">
-						Start a conversation
-					</h3>
-					<p className="text-sm text-center max-w-sm">
-						Send a message to start a new conversation. If you need
-						specialized capabilities, I'll find the right tools to
-						help.
-					</p>
+			<div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+				<div className="flex min-h-0 w-full max-w-3xl flex-1 flex-col justify-center sm:flex-none">
+					<div className="flex flex-1 items-center justify-center gap-2 px-4 sm:mb-3 sm:flex-none">
+						<MessageSquare aria-hidden="true" className="size-5 text-primary" />
+						<h2 className="text-lg font-semibold tracking-tight">
+							{newConversationSpaceName ? `New Chat in ${newConversationSpaceName}` : "Start a conversation"}
+						</h2>
+					</div>
+					<div className="order-3 sm:order-2 [&>[data-thread-composer]]:max-h-none">
+						<ChatInput
+							key="composer"
+							onSend={handleSendMessage}
+							disabled={createConversation.isPending}
+							placeholder="Send a message..."
+							modelProfiles={modelProfiles}
+							modelProfileId={effectiveModelProfileId}
+							onModelProfileChange={setSelectedModelProfileId}
+							contextUsage={contextUsage}
+							textOnly={textOnly}
+						/>
+					</div>
+					{startContent && <div className="order-2 sm:order-3">{startContent}</div>}
 				</div>
-				<ChatInput
-					key="composer"
-					onSend={handleSendMessage}
-					disabled={createConversation.isPending}
-					placeholder="Send a message..."
-					modelProfiles={modelProfiles}
-					modelProfileId={effectiveModelProfileId}
-					onModelProfileChange={setSelectedModelProfileId}
-					contextUsage={contextUsage}
-					textOnly={textOnly}
-				/>
 			</div>
 		);
 	}
@@ -832,7 +841,7 @@ export function ChatWindow({
 				onScroll={handleScroll}
 				className="flex-1 overflow-y-auto scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent"
 			>
-				<div className="max-w-4xl mx-auto pt-8">
+				<div className="max-w-4xl mx-auto pt-2 sm:pt-4">
 					{/* Unified user turns and their progressive activity */}
 					{preludeItems.map((item) => renderTimelineItem(item))}
 					{turns.map((turn, turnIndex) => {
@@ -918,6 +927,8 @@ export function ChatWindow({
 									!(item.data.tool_calls ?? []).length
 								),
 						);
+						const specialists = turn.activity.filter((item) => item.type === "subagent");
+						const showRunSummary = hasCompletedRun && (detailItems.length > 0 || specialists.length === 0);
 						const errors = turn.activity.filter(
 							(item) =>
 								item.type === "event" &&
@@ -934,7 +945,7 @@ export function ChatWindow({
 						return (
 							<div key={`turn-${turn.user.timestamp}`}>
 								{renderTimelineItem(turn.user)}
-								{(isActiveTurn || hasCompletedRun) && (
+								{(isActiveTurn || showRunSummary) && (
 									<ChatRunActivity
 										isActive={isActiveTurn}
 										durationMs={durationMs}
@@ -963,9 +974,7 @@ export function ChatWindow({
 										variant="artifact"
 									/>
 								)}
-								{turn.activity
-									.filter((item) => item.type === "subagent")
-									.map((item) => renderTimelineItem(item))}
+								{specialists.map((item) => renderTimelineItem(item))}
 								{errors.map((item) => renderTimelineItem(item))}
 								{finalAssistant &&
 									renderTimelineItem(finalAssistant)}

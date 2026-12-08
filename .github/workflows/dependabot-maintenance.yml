@@ -1,0 +1,78 @@
+name: Dependabot maintenance
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: ['dependabot/**']
+  schedule:
+    # Recover a missed CI event and revisit PRs without a fresh run.
+    - cron: "19,49 * * * *"
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Optional Dependabot PR number
+        required: false
+        type: number
+      verify_credentials:
+        description: Verify the App installation and advisory access without processing PRs
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify-credentials:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.verify_credentials
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.DEPENDABOT_LOCKFILE_APP_ID }}
+          private-key: ${{ secrets.DEPENDABOT_LOCKFILE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-vulnerability-alerts: read
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          script: |
+            await github.rest.dependabot.listAlertsForRepo({ ...context.repo, per_page: 1 });
+            core.info("Repository-scoped App token and Dependabot advisory access verified.");
+
+  discover:
+    if: github.ref == 'refs/heads/main' && !inputs.verify_credentials
+    runs-on: ubuntu-latest
+    outputs:
+      candidates: ${{ steps.discover.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: discover
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { listCandidates } = require(`${process.env.GITHUB_WORKSPACE}/scripts/dependabot_maintenance.cjs`);
+            return listCandidates({ github, repository: context.repo, context });
+
+  maintain:
+    needs: discover
+    if: needs.discover.outputs.candidates != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(needs.discover.outputs.candidates) }}
+    uses: ./.github/workflows/dependabot-maintenance-pr.yml
+    with:
+      number: ${{ matrix.candidate.number }}
+      head: ${{ matrix.candidate.head }}
+    secrets:
+      app-id: ${{ secrets.DEPENDABOT_LOCKFILE_APP_ID }}
+      app-private-key: ${{ secrets.DEPENDABOT_LOCKFILE_APP_PRIVATE_KEY }}
