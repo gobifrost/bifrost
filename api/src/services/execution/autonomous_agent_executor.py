@@ -1492,7 +1492,12 @@ class AutonomousAgentExecutor:
                 target_agent = find_delegated_agent(parent_agent, tool_call.name)
                 if target_agent is None:
                     raise ToolError(f"Delegation target for '{tool_call.name}' not found.")
-                target_agent = await db.scalar(
+                if target_agent.organization_id not in (None, parent_agent.organization_id):
+                    raise ToolError(
+                        f"Delegation target '{target_agent.name}' is outside the "
+                        "parent agent's organization."
+                    )
+                result = await db.execute(
                     select(Agent)
                     .join(AgentDelegation, AgentDelegation.child_agent_id == Agent.id)
                     .options(selectinload(Agent.tools), selectinload(Agent.delegated_agents))
@@ -1504,8 +1509,12 @@ class AutonomousAgentExecutor:
                     )
                     .with_for_update()
                 )
+                target_agent = result.scalar_one_or_none()
                 if target_agent is None:
-                    raise ToolError(f"Delegation target for '{tool_call.name}' is no longer active or in scope.")
+                    raise ToolError(
+                        f"Delegation target for '{tool_call.name}' is no longer "
+                        "active, authorized, or in scope."
+                    )
 
             sub_run = AgentRun(
                 id=sub_run_id,

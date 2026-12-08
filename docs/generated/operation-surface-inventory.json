@@ -11863,7 +11863,7 @@
     "cli": 196,
     "manifest": 16,
     "mcp": 108,
-    "rest": 789,
+    "rest": 791,
     "sdk": 21
   },
   "schema_version": 1,
@@ -13368,6 +13368,20 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/agent-runs/metadata-values",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/agent-runs/receipts/{receipt_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/agent-runs/receive",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

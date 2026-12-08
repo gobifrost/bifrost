@@ -39,7 +39,7 @@ class ToolResult(BaseModel):
     tool_name: str = Field(..., description="Name of the tool that was called")
     result: Any = Field(..., description="Result from tool execution")
     error: str | None = Field(default=None, description="Error message if tool failed")
-    subagent: SubagentActivity | None = None
+    subagent: SubagentActivity | None = Field(default=None, exclude_if=lambda activity: activity is None)
     duration_ms: int | None = Field(default=None, description="Execution duration in milliseconds")
     error_type: str | None = Field(
         default=None,
