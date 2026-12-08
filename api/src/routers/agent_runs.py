@@ -8,12 +8,14 @@ import json
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import desc, func, literal_column, or_, select
 from sqlalchemy.orm import selectinload
 
+from shared.models import UtcQueryDatetime
 from shared.run_lineage import principal_lineage
 from src.core.auth import CurrentActiveUser
 from src.core.database import get_session_factory
@@ -198,8 +200,14 @@ async def list_agent_runs(
     status_filter: str | None = Query(None, alias="status"),
     trigger_type: str | None = None,
     org_id: UUID | None = None,
-    start_date: datetime | None = None,
-    end_date: datetime | None = None,
+    start_date: Annotated[
+        UtcQueryDatetime | None,
+        Query(description="Earliest run time (inclusive, UTC if no offset is supplied)"),
+    ] = None,
+    end_date: Annotated[
+        UtcQueryDatetime | None,
+        Query(description="Latest run time (inclusive, UTC if no offset is supplied)"),
+    ] = None,
     q: str | None = Query(
         None,
         description="Full-text search across asked/did/error/caller/metadata",
