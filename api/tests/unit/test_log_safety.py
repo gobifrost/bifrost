@@ -1,6 +1,98 @@
-"""Tests for src.core.log_safety.log_safe."""
+"""Tests for safe diagnostic logging."""
 
-from src.core.log_safety import log_safe
+import subprocess
+import sys
+from unittest.mock import Mock
+from uuid import uuid4
+
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+from src.core import telemetry
+from src.core.log_safety import HandledErrorEvent, ServiceLogFormatter, log_safe, report_handled_error
+
+
+def test_service_log_renders_only_allowlisted_extras():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import logging; import src.scheduler.main; "
+            "logging.getLogger('observability').error('Platform job runner failed', "
+            "extra={'job_id': 'example-job', 'execution_id': 'run\\nforged', "
+            "'payload': 'private content', 'device_code': 'credential'})",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert "Platform job runner failed" in result.stderr
+    assert "job_id=example-job" in result.stderr
+    assert "execution_id=run\\nforged" in result.stderr
+    assert len(result.stderr.splitlines()) == 1
+    assert "payload" not in result.stderr
+    assert "private content" not in result.stderr
+    assert "credential" not in result.stderr
+
+
+def test_handled_error_logs_traceback_and_counts_only_event(monkeypatch, caplog):
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    monkeypatch.setattr(telemetry.metrics, "get_meter", provider.get_meter)
+    monkeypatch.setattr(telemetry, "_handled_errors", None)
+    event = HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED
+    job_id = uuid4()
+    try:
+        try:
+            raise RuntimeError("runner failed\nforged line")
+        except RuntimeError as exc:
+            report_handled_error(event, exc, job_id=job_id, payload="private content")
+        data = reader.get_metrics_data()
+        assert data is not None
+    finally:
+        provider.shutdown()
+
+    record, = caplog.records
+    output = ServiceLogFormatter().format(record)
+    first_line, _, traceback = output.partition("\n")
+    assert first_line == f"Platform job runner failed job_id={job_id}"
+    assert "Traceback (most recent call last):" in traceback
+    assert "test_handled_error_logs_traceback_and_counts_only_event" in traceback
+    assert "RuntimeError: runner failed\\nforged line" in traceback
+    assert "\nforged line" not in traceback
+    assert "payload" not in record.__dict__
+
+    metric, = data.resource_metrics[0].scope_metrics[0].metrics
+    assert metric.name == "bifrost.handled_errors"
+    point, = metric.data.data_points
+    assert point.value == 1
+    assert point.attributes == {"event": "platform_job_runner_failed"}
+
+
+def test_handled_error_rejects_unknown_event(monkeypatch, caplog):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    monkeypatch.setattr(telemetry, "_handled_errors", None)
+    get_meter = Mock()
+    monkeypatch.setattr(telemetry.metrics, "get_meter", get_meter)
+
+    report_handled_error("unknown", ValueError("failure"))  # type: ignore[arg-type]
+
+    assert not caplog.records
+    get_meter.assert_not_called()
+
+
+def test_handled_error_still_logs_when_metric_provider_fails(monkeypatch, caplog):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    monkeypatch.setattr(telemetry, "_handled_errors", None)
+    get_meter = Mock(side_effect=RuntimeError("metric provider failed"))
+    monkeypatch.setattr(telemetry.metrics, "get_meter", get_meter)
+
+    report_handled_error(HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, ValueError("failure"))
+
+    assert "ValueError: failure" in caplog.text
+    get_meter.assert_called_once()
 
 
 def test_plain_string_passes_through():

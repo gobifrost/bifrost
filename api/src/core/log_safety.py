@@ -9,9 +9,54 @@ import logging
 import re
 import sys
 import traceback
+from contextlib import suppress
+from enum import StrEnum
 from typing import Any
+from uuid import UUID
 
 _CTRL_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# Reviewed identifiers used by platform log call sites. Fields such as device
+# codes, external account identifiers, and arbitrary error details stay private.
+_LOG_ID_KEYS = (
+    "agent_id",
+    "agent_run_id",
+    "application_id",
+    "attempt_id",
+    "delivery_id",
+    "dispatch_id",
+    "entity_id",
+    "event_id",
+    "event_source_id",
+    "execution_id",
+    "form_id",
+    "incarnation_id",
+    "job_id",
+    "notification_id",
+    "org_id",
+    "organization_id",
+    "owner_id",
+    "platform_job_id",
+    "profile_id",
+    "run_id",
+    "schedule_id",
+    "service_id",
+    "solution_export_job_id",
+    "solution_id",
+    "task_id",
+    "user_id",
+    "worker_id",
+    "workflow_id",
+)
+
+_logger = logging.getLogger(__name__)
+
+
+class HandledErrorEvent(StrEnum):
+    """Log messages for handled errors. Member names supply stable metric labels."""
+
+    PLATFORM_JOB_RUNNER_FAILED = "Platform job runner failed"
+    PLATFORM_JOB_SHUTDOWN_RELEASE_FAILED = "Failed to release platform job after worker shutdown"
 
 
 def log_safe(value: Any, max_len: int = 200) -> str:
@@ -25,6 +70,51 @@ def log_safe(value: Any, max_len: int = 200) -> str:
     s = str(value).replace("\r", "\\r").replace("\n", "\\n")
     s = _CTRL_RE.sub("", s)
     return s if len(s) <= max_len else s[:max_len] + "..."
+
+
+class ServiceLogFormatter(logging.Formatter):
+    """Include reviewed correlation IDs on the first line of a service log."""
+
+    def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 — logging API
+        message = super().formatMessage(record)
+        ids = []
+        for key in _LOG_ID_KEYS:
+            value = record.__dict__.get(key)
+            if type(value) in (str, int, UUID):
+                ids.append(f"{key}={log_safe(value)}")
+        if not ids:
+            return message
+        first_line, newline, rest = message.partition("\n")
+        return f"{first_line} {' '.join(ids)}{newline}{rest}"
+
+
+def configure_service_logging() -> None:
+    """Install the standard service console formatter on the default handler."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(ServiceLogFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+    logging.basicConfig(handlers=[handler], level=logging.INFO)
+
+
+def report_handled_error(event: HandledErrorEvent, exc: BaseException, **ids: object) -> None:
+    """Report a caught error without interrupting the existing recovery path."""
+    if not isinstance(event, HandledErrorEvent):
+        return
+
+    # Keep the logging and telemetry attempts independent. A broken handler
+    # or an exception with an invalid __str__ must not prevent recovery.
+    try:
+        if _logger.isEnabledFor(logging.ERROR):
+            extra = {key: ids[key] for key in _LOG_ID_KEYS if key in ids}
+            _logger.error(
+                "%s\n%s", event.value, _format_safe_traceback(exc), extra=extra, stacklevel=2,
+            )
+    except Exception:  # noqa: BLE001, S110 — diagnostics are best effort
+        pass
+
+    with suppress(ImportError):
+        from src.core.telemetry import record_handled_error
+
+        record_handled_error(event)
 
 
 def log_safe_exception(
@@ -41,6 +131,14 @@ def log_safe_exception(
     if not logger.isEnabledFor(logging.ERROR):
         return
     error = sys.exception()
+    logger.error(
+        "%s\n%s",
+        message % args if args else message,
+        _format_safe_traceback(error) if error is not None else "",
+    )
+
+
+def _format_safe_traceback(error: BaseException) -> str:
     lines: list[str] = []
     seen: set[int] = set()
 
@@ -68,6 +166,5 @@ def log_safe_exception(
             for child in exc.exceptions:
                 append_exception(child)
 
-    if error is not None:
-        append_exception(error)
-    logger.error("%s\n%s", message % args if args else message, "\n".join(lines))
+    append_exception(error)
+    return "\n".join(lines)

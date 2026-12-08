@@ -19,6 +19,7 @@ from src.core.csrf import CSRFMiddleware
 from src.core.embed_middleware import EmbedScopeMiddleware
 from src.core.request_body_limit import RouteBodyLimitMiddleware
 from src.core.database import close_db, get_session_factory, init_db
+from src.core.log_safety import configure_service_logging
 from src.services.authorization.authz import record_protocol_start
 from src.core.pubsub import manager as pubsub_manager
 from src.routers.agent_runs import router as agent_runs_router
@@ -121,10 +122,7 @@ from src.worker.remote.host import (
 )
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
+configure_service_logging()
 
 # Suppress noisy third-party loggers
 logging.getLogger("apscheduler").setLevel(logging.WARNING)

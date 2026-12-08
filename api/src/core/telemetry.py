@@ -34,6 +34,7 @@ from opentelemetry.trace.propagation.tracecontext import (
 )
 
 if TYPE_CHECKING:
+    from src.core.log_safety import HandledErrorEvent
     from src.core.telemetry_sdk import _ChildSpanBuffer
 
 logger = logging.getLogger(__name__)
@@ -350,7 +351,7 @@ def _discard_inherited_providers() -> None:
     parent's provider object and a ``BatchSpanProcessor`` whose worker
     thread does not exist after fork, so spans silently queue forever.
     """
-    global _meter, _run_started, _run_duration, _run_failed
+    global _meter, _run_started, _run_duration, _run_failed, _handled_errors
     try:
         trace._TRACER_PROVIDER_SET_ONCE._done = False  # noqa: SLF001
         trace._TRACER_PROVIDER = None  # noqa: SLF001
@@ -362,7 +363,7 @@ def _discard_inherited_providers() -> None:
     except Exception:  # noqa: BLE001, S110 — best effort
         pass
     # Re-bind lazily so a child never reuses instruments bound in the parent.
-    _meter = _run_started = _run_duration = _run_failed = None
+    _meter = _run_started = _run_duration = _run_failed = _handled_errors = None
 
 
 # Spans a forked run child records travel back to its parent with the run
@@ -657,6 +658,22 @@ _meter = None
 _run_started = None
 _run_duration = None
 _run_failed = None
+_handled_errors: metrics.Counter | None = None
+
+
+def record_handled_error(event: HandledErrorEvent) -> None:
+    """Count a handled error using only its fixed event label."""
+    if not is_enabled():
+        return
+    global _handled_errors
+    try:
+        if _handled_errors is None:
+            _handled_errors = metrics.get_meter(__name__).create_counter(
+                "bifrost.handled_errors", description="Unexpected errors caught by platform code"
+            )
+        _handled_errors.add(1, {"event": event.name.lower()})
+    except Exception:  # noqa: BLE001, S110 — metrics must never interrupt error handling
+        pass
 
 
 # The SDK's default histogram boundaries (0, 5, 10, 25, ... 10000) are sized

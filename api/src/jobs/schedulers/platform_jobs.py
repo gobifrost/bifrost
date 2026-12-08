@@ -18,6 +18,7 @@ from sqlalchemy import func, or_, select, text
 
 from shared.app_build_errors import APP_BUILD_JOB_TYPES, app_build_memory_message
 from src.core.database import get_db_context
+from src.core.log_safety import HandledErrorEvent, report_handled_error
 from src.jobs.platform.catalog import get_platform_job_metadata
 from src.models.orm.platform_jobs import PlatformJob
 from src.services.execution.memory_monitor import get_cgroup_memory
@@ -670,10 +671,9 @@ async def run_claimed_platform_job(
                 error_message="Platform-job runner stopped during scheduler shutdown.",
                 memory_sample=last_memory_sample,
             )
-        except Exception:
-            logger.exception(
-                "Failed to release platform job after worker shutdown",
-                extra={"job_id": str(claim.id)},
+        except Exception as exc:
+            report_handled_error(
+                HandledErrorEvent.PLATFORM_JOB_SHUTDOWN_RELEASE_FAILED, exc, job_id=claim.id,
             )
         raise
     except Exception:
