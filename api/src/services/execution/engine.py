@@ -1787,10 +1787,12 @@ async def _write_runtime_data_provider_cache(
 ) -> str | None:
     """Write this child workflow's result through its runtime credential."""
     from bifrost.client import get_client
+    from src.core.cache.data_provider_cache import DATA_PROVIDER_CACHE_HEADER, DATA_PROVIDER_CACHE_VERSION
 
     try:
         response = await get_client().engine_request(
             "POST", "/api/sdk/runtime/data-provider-cache/write",
+            headers={DATA_PROVIDER_CACHE_HEADER: DATA_PROVIDER_CACHE_VERSION},
             json={"parameters": parameters, "result": result},
         )
         if not response.is_success:

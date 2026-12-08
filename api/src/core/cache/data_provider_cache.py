@@ -13,7 +13,8 @@ from src.core.cache.redis_client import CacheError, get_redis
 logger = logging.getLogger(__name__)
 
 TTL_DATA_PROVIDER = 300
-_KEY_VERSION = "v2"
+DATA_PROVIDER_CACHE_VERSION = "v3"
+DATA_PROVIDER_CACHE_HEADER = "X-Bifrost-Data-Provider-Cache-Version"
 
 
 def _get_scope(org_id: str | None) -> str:
@@ -32,7 +33,7 @@ def data_provider_cache_key(
     must obtain the fingerprint from the server-side authority factory.
     """
     return (
-        f"bifrost:{_KEY_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
+        f"bifrost:{DATA_PROVIDER_CACHE_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
         f"{authority_fingerprint}:{param_hash}"
     )
 
@@ -104,10 +105,10 @@ async def invalidate_data_provider(
 ) -> None:
     """Invalidate every authority partition for a workflow's cached result.
 
-    Explicit invalidation deliberately scans only v2 keys. Legacy keys are
+    Explicit invalidation scans the current format only. Legacy keys are
     never read by this contract and expire under their existing TTL.
     """
-    base = f"bifrost:{_KEY_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
+    base = f"bifrost:{DATA_PROVIDER_CACHE_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
     pattern = f"{base}*" if parameters is None else f"{base}*:{compute_param_hash(parameters)}"
     try:
         async with get_redis() as redis:
