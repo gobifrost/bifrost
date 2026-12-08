@@ -230,7 +230,7 @@ async def _snapshot(database_url: str, ids: dict[str, str]) -> dict[str, Any]:
     return await _run_in_database(database_url, snapshot)
 
 
-def test_roles_and_grants_move_to_graph_names_and_back() -> None:
+def test_roles_and_grants_move_to_graph_names_and_back(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -269,12 +269,15 @@ def test_roles_and_grants_move_to_graph_names_and_back() -> None:
             "operator_description": OPERATOR_DESCRIPTION_AFTER,
         }
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         at_head = asyncio.run(_snapshot(database_url, ids))
         assert at_head == {
             **after,
             "permissions": {**after["permissions"], "user": USER_AT_HEAD},
         }
+
+        if migration_target == "head":
+            return
 
         _downgrade(database_url, PREVIOUS_REVISION)
         downgraded = asyncio.run(_snapshot(database_url, ids))

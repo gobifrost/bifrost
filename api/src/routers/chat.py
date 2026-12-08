@@ -70,9 +70,11 @@ from src.services.chat_attachments import (
     ChatAttachmentService,
 )
 from src.services.chat_runs import (
+    _viewer_content_by_message_id,
     cancel_chat_run,
     create_chat_run,
     get_chat_state,
+    load_conversation_or_404,
     send_chat_message,
 )
 
@@ -221,7 +223,7 @@ async def list_conversations(
     stmt = (
         select(Conversation)
         .options(selectinload(Conversation.agent))
-        .where(Conversation.user_id == owner_id)
+        .where(Conversation.user_id == owner_id, Conversation.channel != "specialist")
     )
 
     if active_only:
@@ -265,20 +267,8 @@ async def get_conversation(
     user: CurrentActiveUser,
 ) -> ConversationPublic:
     """Get conversation details."""
-    _, owner_id = await _chat_caller(db, user)
-    result = await db.execute(
-        select(Conversation)
-        .options(selectinload(Conversation.agent), selectinload(Conversation.messages))
-        .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == owner_id)
-    )
-    conversation = result.scalar_one_or_none()
-
-    if not conversation:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Conversation {conversation_id} not found",
-        )
+    caller, _ = await _chat_caller(db, user)
+    conversation = await load_conversation_or_404(db, conversation_id, caller)
 
     # Get message count
     count_result = await db.execute(
@@ -322,7 +312,7 @@ async def delete_conversation(
     result = await db.execute(
         select(Conversation)
         .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == owner_id)
+        .where(Conversation.user_id == owner_id, Conversation.channel != "specialist")
     )
     conversation = result.scalar_one_or_none()
 
@@ -682,20 +672,8 @@ async def get_messages(
     before_sequence: int | None = None,
 ) -> list[MessagePublic]:
     """Get messages in a conversation."""
-    _, owner_id = await _chat_caller(db, user)
-    # Verify conversation belongs to user
-    result = await db.execute(
-        select(Conversation)
-        .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == owner_id)
-    )
-    conversation = result.scalar_one_or_none()
-
-    if not conversation:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Conversation {conversation_id} not found",
-        )
+    caller, _ = await _chat_caller(db, user)
+    conversation = await load_conversation_or_404(db, conversation_id, caller)
 
     # Get messages
     stmt = (
@@ -711,6 +689,11 @@ async def get_messages(
 
     result = await db.execute(stmt)
     messages = list(reversed(result.scalars().all()))
+    viewer_content = (
+        await _viewer_content_by_message_id(db, messages)
+        if conversation.channel == "specialist"
+        else {}
+    )
 
     attachments_by_message: dict[UUID, list[MessageAttachment]] = {}
     message_ids = [message.id for message in messages]
@@ -729,7 +712,11 @@ async def get_messages(
             id=m.id,
             conversation_id=m.conversation_id,
             role=m.role,
-            content=m.content,
+            content=(
+                viewer_content.get(m.id)
+                if conversation.channel == "specialist" and m.role == MessageRole.TOOL
+                else m.content
+            ),
             attachments=[
                 AttachmentPublic(
                     id=attachment.artifact_id,
@@ -740,7 +727,7 @@ async def get_messages(
                 )
                 for attachment in attachments_by_message.get(m.id, [])
             ],
-            tool_calls=[
+            tool_calls=None if conversation.channel == "specialist" else [
                 ToolCall(
                     id=tc["id"],
                     name=tc["name"],
@@ -753,13 +740,13 @@ async def get_messages(
             tool_call_id=m.tool_call_id,
             tool_name=m.tool_name,
             execution_id=m.execution_id,
-            tool_state=cast(Literal["running", "completed", "error"] | None, m.tool_state),
-            tool_result=m.tool_result,
-            tool_input=m.tool_input,
+            tool_state=cast(Literal["running", "completed", "error"] | None, m.viewer_tool_state),
+            tool_result=m.viewer_tool_result,
+            tool_input=m.viewer_tool_input,
             token_count_input=m.token_count_input,
             token_count_output=m.token_count_output,
             model=m.model,
-            duration_ms=m.duration_ms,
+            duration_ms=m.viewer_duration_ms,
             sequence=m.sequence,
             created_at=m.created_at,
         )

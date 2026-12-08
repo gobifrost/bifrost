@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, exists, func, select, text, update
+from sqlalchemy import String, cast, delete, exists, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -22,7 +22,7 @@ from src.core.cache.keys import execution_log_retention_cursor_key, execution_lo
 from src.core.database import get_db_context
 from src.models.contracts.run_retention import RunRetentionSettings
 from src.models.enums import ExecutionStatus
-from src.models.orm import AgentRun, AIUsage, Event, Execution, PlatformJob, WorkflowRunDaily
+from src.models.orm import AgentRun, AIUsage, ConversationToolInvocation, Event, Execution, PlatformJob, SpecialistThread, WorkflowRunDaily
 from src.services.agent_run_step_streams import delete_agent_run_step_streams
 from src.services.platform_job_lease import hold_lease
 
@@ -128,7 +128,14 @@ def _expired_workflow_runs(cutoff: datetime):
 
 
 def _expired_agent_runs(cutoff: datetime):
-    return (AgentRun.completed_at < cutoff, AgentRun.status.in_(FINISHED_AGENT_STATUSES))
+    # A deferred tool call resumes after its originating attempt has completed.
+    # Keep that attempt addressable until the question is settled.
+    pending_call = exists(select(1).where(
+        SpecialistThread.conversation_id == AgentRun.conversation_id,
+        SpecialistThread.pending_tool_call_id.is_not(None),
+        SpecialistThread.pending_question["run_id"].astext == cast(AgentRun.id, String),
+    ))
+    return (AgentRun.completed_at < cutoff, AgentRun.status.in_(FINISHED_AGENT_STATUSES), ~pending_call)
 
 
 async def delete_workflow_run_batch(
@@ -203,6 +210,16 @@ async def delete_agent_run_batch(
                 agent_id=select(AgentRun.agent_id)
                 .where(AgentRun.id == AIUsage.agent_run_id)
                 .scalar_subquery()
+            )
+        )
+        # Canonical receipts anchored to a Chat message keep their viewer and
+        # audit projections after the run is pruned.  Headless invocations
+        # have no durable audience or receipt anchor, so prune them before
+        # their run instead of retaining unowned full audit evidence forever.
+        await db.execute(
+            delete(ConversationToolInvocation).where(
+                ConversationToolInvocation.run_id.in_(ids),
+                ConversationToolInvocation.message_id.is_(None),
             )
         )
         deleted = await db.execute(delete(AgentRun).where(AgentRun.id.in_(ids)))

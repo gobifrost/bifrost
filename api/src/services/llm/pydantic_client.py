@@ -40,13 +40,13 @@ from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition as PydanticToolDefinition
 
+from shared.ai_http_retry import ai_retry_context
 from src.services.agent_runtime.model_factory import (
     create_agent_model,
     provider_name_for_config,
     reasoning_settings,
 )
 from src.services.agent_runtime.model_failover import FailoverModel
-from src.services.agent_runtime.retry_transport import ai_retry_context
 from src.services.agent_runtime.usage import provider_reported_cost, reasoning_tokens
 from src.services.llm.base import (
     BaseLLMClient,

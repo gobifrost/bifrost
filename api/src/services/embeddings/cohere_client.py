@@ -1,6 +1,7 @@
 """Cohere Embed v2 client for Cohere and Microsoft Foundry."""
 
-from src.services.agent_runtime.retry_transport import ai_retry_context, get_ai_retry_http_client
+from shared.ai_http_retry import ai_retry_context
+from src.services.agent_runtime.retry_transport import get_ai_retry_http_client
 from src.services.embeddings.base import BaseEmbeddingClient, EmbeddingConfig, EmbeddingPurpose
 
 _MAX_BATCH_SIZE = 96

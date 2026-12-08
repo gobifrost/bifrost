@@ -13,6 +13,8 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from src.core import redis_client
+from src.services.execution import virtual_import
 from tests.helpers.polling import poll_until
 
 
@@ -62,9 +64,7 @@ async def test_resolver_invalidation_with_large_unrelated_keyspace():
         get_module_resolution_cache, get_module_resolution_generation,
         set_module_resolution_cache, set_module,
     )
-    from src.core.redis_client import get_redis_client
-
-    redis = await get_redis_client()._get_redis()
+    redis = await redis_client.get_redis_client()._get_redis()
     affected = [
         f"{scope}:{name}"
         for scope in ["-:0", "-:1", "solution-a:0", "solution-b:1"]
@@ -106,13 +106,11 @@ async def test_resolver_invalidation_with_large_unrelated_keyspace():
 @pytest.fixture(autouse=True)
 def reset_redis_client():
     """Reset the Redis client singleton between tests to avoid event loop issues."""
-    import src.core.redis_client as redis_module
-
     # Reset before test
-    redis_module._redis_client = None
+    redis_client._redis_client = None
     yield
     # Reset after test
-    redis_module._redis_client = None
+    redis_client._redis_client = None
 
 
 @pytest.mark.e2e
@@ -134,19 +132,12 @@ class TestVirtualImportIntegration:
         for k in to_remove:
             del sys.modules[k]
         # Reset global finder
-        import src.services.execution.virtual_import as module
-
-        module._finder = None
+        virtual_import._finder = None
 
     @pytest.mark.asyncio
     async def test_virtual_import_loads_from_redis(self, db_session: AsyncSession):
         """Test importing a module via virtual import hook from Redis cache."""
         from src.core.module_cache import clear_module_cache, set_module
-        from src.services.execution.virtual_import import (
-            install_virtual_import_hook,
-            remove_virtual_import_hook,
-        )
-
         # Set up module in Redis cache
         await clear_module_cache()
         await set_module(
@@ -156,7 +147,7 @@ class TestVirtualImportIntegration:
         )
 
         # Install virtual import hook
-        install_virtual_import_hook()
+        virtual_import.install_virtual_import_hook()
 
         try:
             # Import the module - should be loaded from Redis
@@ -168,7 +159,7 @@ class TestVirtualImportIntegration:
             assert integration_test_virtual.__file__ == "integration_test_virtual.py"
 
         finally:
-            remove_virtual_import_hook()
+            virtual_import.remove_virtual_import_hook()
             await clear_module_cache()
 
     @pytest.mark.asyncio
@@ -294,11 +285,6 @@ class TestVirtualImportIntegration:
     async def test_virtual_import_package_with_submodule(self, db_session: AsyncSession):
         """Test importing a package with submodules from Redis cache."""
         from src.core.module_cache import clear_module_cache, set_module
-        from src.services.execution.virtual_import import (
-            install_virtual_import_hook,
-            remove_virtual_import_hook,
-        )
-
         # Set up package in Redis cache
         await clear_module_cache()
         await set_module(
@@ -313,7 +299,7 @@ class TestVirtualImportIntegration:
         )
 
         # Install virtual import hook
-        install_virtual_import_hook()
+        virtual_import.install_virtual_import_hook()
 
         try:
             # Import package and submodule
@@ -324,7 +310,7 @@ class TestVirtualImportIntegration:
             assert helpers.HELPER_VALUE == "from_helpers"
 
         finally:
-            remove_virtual_import_hook()
+            virtual_import.remove_virtual_import_hook()
             await clear_module_cache()
 
 
@@ -343,33 +329,24 @@ class TestWorkerVirtualImportHook:
             if not finder.__class__.__name__ == "VirtualModuleFinder"
         ]
         # Reset global finder
-        import src.services.execution.virtual_import as module
-
-        module._finder = None
+        virtual_import._finder = None
 
     def test_install_virtual_import_hook(self):
         """Test that install_virtual_import_hook creates and registers a finder."""
-        from src.services.execution.virtual_import import (
-            get_virtual_finder,
-            install_virtual_import_hook,
-        )
-
         # Install the hook
-        finder = install_virtual_import_hook()
+        finder = virtual_import.install_virtual_import_hook()
 
         # Verify the hook was created
         assert finder is not None, "install_virtual_import_hook should return a finder"
 
         # Verify it can be retrieved
-        retrieved = get_virtual_finder()
+        retrieved = virtual_import.get_virtual_finder()
         assert retrieved is finder, "get_virtual_finder should return the installed finder"
 
     def test_virtual_finder_in_meta_path_after_install(self):
         """Test that VirtualModuleFinder is in sys.meta_path after installation."""
-        from src.services.execution.virtual_import import install_virtual_import_hook
-
         # Install the hook
-        install_virtual_import_hook()
+        virtual_import.install_virtual_import_hook()
 
         # Check it's in meta_path
         has_virtual_finder = any(
@@ -397,19 +374,12 @@ class TestEndToEndModuleLoading:
         for k in to_remove:
             del sys.modules[k]
         # Reset global finder
-        import src.services.execution.virtual_import as module
-
-        module._finder = None
+        virtual_import._finder = None
 
     @pytest.mark.asyncio
     async def test_full_flow_cache_to_import(self, db_session: AsyncSession):
         """Test complete flow: set_module -> Redis -> virtual import."""
         from src.core.module_cache import clear_module_cache, set_module
-        from src.services.execution.virtual_import import (
-            install_virtual_import_hook,
-            remove_virtual_import_hook,
-        )
-
         content = """
 WORKFLOW_NAME = "e2e_test"
 
@@ -427,7 +397,7 @@ def run_workflow(params):
             )
 
             # Step 2: Install virtual import hook
-            install_virtual_import_hook()
+            virtual_import.install_virtual_import_hook()
 
             # Step 3: Import and use the module
             import e2e_test_workflow  # type: ignore[import-not-found]
@@ -440,5 +410,5 @@ def run_workflow(params):
             assert result["params"] == {"key": "value"}
 
         finally:
-            remove_virtual_import_hook()
+            virtual_import.remove_virtual_import_hook()
             await clear_module_cache()

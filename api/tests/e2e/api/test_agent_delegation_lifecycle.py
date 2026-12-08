@@ -17,7 +17,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.settings import ModelSettings
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
 from src.models.contracts.artifacts import ModelCapabilities
@@ -447,6 +447,7 @@ async def test_chat_executor_receives_durable_child_callback(
 
     parent_model: DelegatingTestModel | None = None
     child_model = TestModel(custom_output_text="Durable child answer")
+    chat_run_id: UUID | None = None
 
     def _route_model(config, model=None, **kwargs):
         """Route model construction by config: parent chat vs delegated child.
@@ -529,6 +530,23 @@ async def test_chat_executor_receives_durable_child_callback(
             )
             executor = AgentExecutor(session_factory)
             caller = await load_caller(db_session, principal)
+            chat_run = AgentRun(
+                agent_id=conversation.agent.id,
+                trigger_type="test_in_process_chat",
+                trigger_source="tests.e2e.api.test_agent_delegation_lifecycle",
+                conversation_id=conversation.id,
+                input={"message": "Delegate this request."},
+                status="running",
+                org_id=platform_admin.organization_id,
+                caller_user_id=str(platform_admin.user_id),
+                caller_email=platform_admin.email,
+                caller_name=platform_admin.name,
+                run_user_id=platform_admin.user_id,
+                acting_user_id=platform_admin.user_id,
+            )
+            db_session.add(chat_run)
+            await db_session.commit()
+            chat_run_id = chat_run.id
             final_content = ""
             async for chunk in executor.chat(
                 agent=conversation.agent,
@@ -539,6 +557,7 @@ async def test_chat_executor_receives_durable_child_callback(
                 caller=caller,
                 run_user_id=platform_admin.user_id,
                 agent_execution_mode="automatic",
+                chat_run_id=chat_run_id,
             ):
                 if chunk.type == "done":
                     final_content = chunk.content or ""
@@ -585,6 +604,9 @@ async def test_chat_executor_receives_durable_child_callback(
             "Durable child answer"
         )
     finally:
+        if chat_run_id is not None:
+            await db_session.execute(delete(AgentRun).where(AgentRun.id == chat_run_id))
+            await db_session.commit()
         e2e_client.delete(
             f"/api/chat/conversations/{conversation_id}",
             headers=platform_admin.headers,

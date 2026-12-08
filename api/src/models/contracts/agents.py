@@ -492,6 +492,11 @@ class ChatRunCreateRequest(BaseModel):
     )
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     model_profile_id: UUID | None = None
+    reply_to_tool_call_id: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Deferred specialist question this message answers.",
+    )
 
     @model_validator(mode="after")
     def require_content(self):

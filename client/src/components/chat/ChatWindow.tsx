@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useRef, useMemo, useState, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Bot, MessageSquare } from "lucide-react";
 import { MessageHistoryError } from "./MessageHistoryError";
 import { ChatMessage } from "./ChatMessage";
@@ -23,6 +23,7 @@ import { useChatStore, useTodos } from "@/stores/chatStore";
 import {
 	useChatModelProfiles,
 	useCreateConversation,
+	getMessages,
 	useMessages,
 } from "@/hooks/useChat";
 import { useChatStream } from "@/hooks/useChatStream";
@@ -38,6 +39,14 @@ import {
 import type { ChatModelProfileId } from "@/services/chatModels";
 
 type MessagePublic = components["schemas"]["MessagePublic"];
+
+const MESSAGE_ANCHOR_PREFIX = "#chat-message-";
+
+function messageIdFromHash(hash: string): string | null {
+	if (!hash.startsWith(MESSAGE_ANCHOR_PREFIX)) return null;
+	const messageId = hash.slice(MESSAGE_ANCHOR_PREFIX.length);
+	return messageId || null;
+}
 
 // Stable empty array to prevent re-render loops in Zustand selectors
 const EMPTY_MESSAGES: MessagePublic[] = [];
@@ -186,13 +195,20 @@ function MessageWithToolCards({
 interface ChatWindowProps {
 	conversationId: string | undefined;
 	agentName?: string | null;
+	textOnly?: boolean;
 }
 
 // Threshold in pixels - if within this distance from bottom, consider "at bottom"
 const SCROLL_THRESHOLD = 100;
 
-export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
+export function ChatWindow({
+	conversationId,
+	agentName,
+	textOnly = false,
+}: ChatWindowProps) {
 	const navigate = useNavigate();
+	const { hash } = useLocation();
+	const focusedAnchor = useRef<string | null>(null);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -235,7 +251,8 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 	);
 	const contextUsage = useChatStore((state) =>
 		conversationId
-			? (state.projectionsByConversation[conversationId]?.context_usage ?? null)
+			? (state.projectionsByConversation[conversationId]?.context_usage ??
+				null)
 			: null,
 	);
 	const todos = useTodos();
@@ -243,6 +260,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 		(state) => state.setActiveConversation,
 	);
 	const setActiveAgent = useChatStore((state) => state.setActiveAgent);
+	const setMessages = useChatStore((state) => state.setMessages);
 	const createConversation = useCreateConversation();
 	const { data: modelProfileData } = useChatModelProfiles();
 	const [selectedModelProfileId, setSelectedModelProfileId] =
@@ -292,6 +310,58 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 	// The normalized projection is the only render source. Server snapshots and
 	// realtime events are reconciled into it before reaching this component.
 	const messages = localMessages;
+	const anchorMessageId = messageIdFromHash(hash);
+	const exhaustedAnchorWindows = useRef(new Set<string>());
+
+	useEffect(() => {
+		if (
+			!conversationId ||
+			!anchorMessageId ||
+			messages.some((message) => message.id === anchorMessageId)
+		) {
+			return;
+		}
+		const oldestMessage = messages[0];
+		if (!oldestMessage) return;
+
+		const windowKey = `${conversationId}:${anchorMessageId}:${oldestMessage.sequence}`;
+		if (exhaustedAnchorWindows.current.has(windowKey)) return;
+		let cancelled = false;
+
+		const loadOlderWindow = async () => {
+			try {
+				const olderMessages = await getMessages(conversationId, {
+					beforeSequence: oldestMessage.sequence,
+					limit: 200,
+				});
+				if (cancelled) return;
+				exhaustedAnchorWindows.current.add(windowKey);
+				if (olderMessages.length === 0) return;
+
+				const byId = new Map(
+					[...olderMessages, ...messages].map((message) => [
+						message.id,
+						message,
+					]),
+				);
+				setMessages(
+					conversationId,
+					[...byId.values()].sort(
+						(left, right) => left.sequence - right.sequence,
+					),
+				);
+			} catch {
+				// The normal history error surface is already responsible for retrying
+				// failed Chat fetches. Keep a broken historical link from looping.
+				exhaustedAnchorWindows.current.add(windowKey);
+			}
+		};
+
+		void loadOlderWindow();
+		return () => {
+			cancelled = true;
+		};
+	}, [anchorMessageId, conversationId, messages, setMessages]);
 
 	// Build a map of tool_call_id -> tool result message for reconstructing state
 	const toolResultMessages = useMemo(() => {
@@ -421,6 +491,17 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 
 	// Auto-scroll to bottom on new messages or events (only if user is at bottom)
 	useEffect(() => {
+		if (hash.startsWith("#chat-message-")) {
+			const anchor = document.getElementById(hash.slice(1));
+			if (anchor && focusedAnchor.current !== hash) {
+				anchor.focus({ preventScroll: true });
+				anchor.scrollIntoView({ block: "center" });
+				focusedAnchor.current = hash;
+				return;
+			}
+		} else {
+			focusedAnchor.current = null;
+		}
 		if (isAtBottom) {
 			messagesEndRef.current?.scrollIntoView({
 				// Repeated smooth-scroll animations fight the activity collapse and
@@ -429,7 +510,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 				behavior: isStreaming ? "auto" : "smooth",
 			});
 		}
-	}, [messages, systemEvents, isAtBottom, isStreaming]);
+	}, [hash, messages, systemEvents, isAtBottom, isStreaming]);
 
 	// Handle send message
 	const handleSendMessage = async (
@@ -529,6 +610,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 					modelProfileId={effectiveModelProfileId}
 					onModelProfileChange={setSelectedModelProfileId}
 					contextUsage={contextUsage}
+					textOnly={textOnly}
 				/>
 			</div>
 		);
@@ -562,6 +644,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 					modelProfileId={effectiveModelProfileId}
 					onModelProfileChange={setSelectedModelProfileId}
 					contextUsage={contextUsage}
+					textOnly={textOnly}
 				/>
 			</div>
 		);
@@ -599,6 +682,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 					modelProfileId={effectiveModelProfileId}
 					onModelProfileChange={setSelectedModelProfileId}
 					contextUsage={contextUsage}
+					textOnly={textOnly}
 				/>
 			</div>
 		);
@@ -630,6 +714,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 					modelProfileId={effectiveModelProfileId}
 					onModelProfileChange={setSelectedModelProfileId}
 					contextUsage={contextUsage}
+					textOnly={textOnly}
 				/>
 			</div>
 		);
@@ -886,6 +971,7 @@ export function ChatWindow({ conversationId, agentName }: ChatWindowProps) {
 				modelProfileId={effectiveModelProfileId}
 				onModelProfileChange={setSelectedModelProfileId}
 				contextUsage={contextUsage}
+				textOnly={textOnly}
 			/>
 		</div>
 	);

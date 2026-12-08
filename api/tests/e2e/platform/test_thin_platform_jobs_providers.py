@@ -109,14 +109,23 @@ async def {name}():
     else:
         async def seed_and_enqueue():
             from src.jobs.platform.registry import get_platform_job_definition
-            from src.models.enums import MessageRole
+            from pydantic_ai.messages import ToolCallPart
+            from src.models.orm import AgentRun
+            from src.services.conversation_tool_invocations import record_call
             from src.services.platform_jobs import enqueue_platform_job
+
+            nonlocal message_id
 
             async with async_session_factory() as db:
                 db.add(Conversation(id=conversation_id, user_id=platform_admin.user_id, title='Thin video fixture'))
                 await db.flush()
-                db.add(Message(id=message_id, conversation_id=conversation_id, role=MessageRole.TOOL_CALL,
-                    tool_name='generate_video', tool_state='running', sequence=0))
+                run = AgentRun(id=uuid4(), conversation_id=conversation_id, trigger_type='chat', status='completed')
+                db.add(run)
+                await db.flush()
+                message = await record_call(
+                    db, conversation_id, run.id, ToolCallPart('generate_video', {}, 'video-fixture'), viewer_input={},
+                )
+                message_id = message.id
                 definition = get_platform_job_definition(job_type)
                 assert definition is not None
                 job, _ = await enqueue_platform_job(db, definition,
@@ -151,8 +160,8 @@ async def {name}():
                 assert usage and any(row.input_tokens == 3 and row.output_tokens == 5 for row in usage)
                 if job_type == 'chat.video_generation':
                     message = await db.get(Message, message_id)
-                    assert message is not None and message.tool_state == 'completed'
-                    assert message.tool_result['artifact']['id'] == str(artifact_id)
+                    assert message is not None and message.viewer_tool_state == 'completed'
+                    assert message.viewer_tool_result['artifact']['id'] == str(artifact_id)
         asyncio.run(verify())
     finally:
         async def cleanup():

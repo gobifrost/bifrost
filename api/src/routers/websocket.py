@@ -905,6 +905,21 @@ async def can_access_conversation_current(user: UserPrincipal, conversation_id: 
     async with get_db_context() as db:
         caller = await _current_ws_caller(db, user)
         conversation = await db.get(Conversation, conversation_uuid)
+        if conversation is not None and conversation.channel == "specialist":
+            if caller is None or not conversation.is_active:
+                return False
+            from src.services.specialist_threads import (
+                SpecialistThreadUnavailable,
+                authorize_specialist_thread,
+            )
+
+            try:
+                await authorize_specialist_thread(db, caller, conversation_uuid)
+            except SpecialistThreadUnavailable:
+                return False
+            return caller.ctx is not None and allows_permission(
+                caller, "chat.execute", caller.ctx.home_organization_id
+            )
         return bool(
             caller is not None and caller.ctx is not None and conversation is not None
             and conversation.is_active and conversation.user_id == caller.ctx.user_id
@@ -1072,6 +1087,22 @@ def _make_delivery_dispatcher(websocket: WebSocket, user: UserPrincipal):
                 execution_id = channel.split(":", 1)[1]
                 if not await can_read_execution_diagnostics(user, execution_id):
                     return
+            event = payload.get("payload")
+            if (channel.startswith("chat:") and payload.get("type") == "chat_run_event"
+                    and isinstance(event, dict) and event.keys() & {"tool_call", "tool_result", "tool_progress"}):
+                conversation_id = channel.split(":", 1)[1]
+                try:
+                    conversation_uuid = UUID(conversation_id)
+                except ValueError:
+                    return
+                async with get_db_context() as db:
+                    conversation = await db.get(Conversation, conversation_uuid)
+                if conversation is None:
+                    return
+                if conversation.channel == "specialist":
+                    from src.services.chat_runs import _project_specialist_event
+
+                    payload = _project_specialist_event(payload)
             await websocket.send_json(payload)
         else:
             remove_connection(channel)

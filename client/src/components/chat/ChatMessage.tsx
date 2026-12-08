@@ -180,7 +180,7 @@ function ChatMessageView({
 	// User message - right-aligned bubble with markdown rendering
 	if (isUser) {
 		return (
-			<div className="group flex flex-col items-end justify-end py-2 px-4">
+			<div id={`chat-message-${message.id}`} tabIndex={-1} className="group flex flex-col items-end justify-end py-2 px-4">
 				<div
 					data-pii-surface
 					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] bg-primary px-4 py-3 text-primary-foreground sm:max-w-[80%]"
@@ -266,6 +266,8 @@ function ChatMessageView({
 	// Assistant message - full markdown rendering
 	return (
 		<div
+			id={`chat-message-${message.id}`}
+			tabIndex={-1}
 			className="group px-4 py-3"
 			role="article"
 			aria-label="Assistant message"

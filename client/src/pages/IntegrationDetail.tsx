@@ -939,16 +939,14 @@ export function IntegrationDetail() {
 	if (isIntegrationError && !integration) {
 		return (
 			<div className="space-y-4">
-				{isIntegrationError && !integration && (
-					<IntegrationReadError
-						resource="integration"
-						cached={false}
-						pending={isFetchingIntegration}
-						onRetry={() => {
-							void refetchIntegration();
-						}}
-					/>
-				)}
+				<IntegrationReadError
+					resource="integration"
+					cached={false}
+					pending={isFetchingIntegration}
+					onRetry={() => {
+						void refetchIntegration();
+					}}
+				/>
 				<Button asChild variant="outline" className="min-h-11">
 					<Link to="/integrations">Back to Integrations</Link>
 				</Button>

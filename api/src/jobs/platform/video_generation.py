@@ -39,8 +39,10 @@ async def run_video_generation(
 
     from src.core.database import get_db_context
     from src.models.orm import Conversation, Message
+    from src.models.orm.agents import ConversationToolInvocation
     from src.services.artifacts import artifact_ref
     from src.services.chat_attachments import ChatAttachmentService
+    from src.services.conversation_tool_invocations import record_chat_effect
     from src.services.media_generation import (
         MediaGenerationError,
         generate_video_with_config,
@@ -63,6 +65,21 @@ async def run_video_generation(
                     "chat_target_not_found",
                     "The Chat message for this video no longer exists.",
                 )
+
+            invocation = await db.get(ConversationToolInvocation, message.id)
+            if invocation is None or invocation.message_id != message.id:
+                raise PlatformJobFailure(
+                    "chat_invocation_missing", "The video request has no recorded tool invocation."
+                )
+            if "effect" in invocation.audit:
+                result = (invocation.viewer or {}).get("result") or {}
+                if result.get("job_id") != str(context.job_id) or result.get("status") != "succeeded":
+                    raise PlatformJobFailure("video_already_settled", "This video request already settled.")
+                return {
+                    "conversation_id": str(conversation.id),
+                    "message_id": str(message.id),
+                    "artifact": result["artifact"],
+                }
 
             provider_config = await get_media_provider_config(db, "video")
 
@@ -104,10 +121,9 @@ async def run_video_generation(
                 user_id=conversation.user_id,
             )
             ref = artifact_ref(attachment.artifact)
-            message.tool_state = "completed"
             message.token_count_input = artifact.input_tokens
             message.token_count_output = artifact.output_tokens
-            message.tool_result = {
+            await record_chat_effect(db, message, state="completed", viewer_result={
                 "type": "platform_job",
                 "job_id": str(context.job_id),
                 "status": "succeeded",
@@ -115,7 +131,7 @@ async def run_video_generation(
                 "conversation_id": str(conversation.id),
                 "message_id": str(message.id),
                 "artifact": ref.model_dump(mode="json"),
-            }
+            })
             await db.commit()
 
         return {
@@ -128,13 +144,15 @@ async def run_video_generation(
     except (MediaGenerationError, httpx.HTTPError, TypeError, ValueError) as exc:
         try:
             async with get_db_context() as db:
+                conversation = await db.get(Conversation, payload.conversation_id)
                 message = await db.get(Message, payload.message_id)
                 if (
-                    message is not None
-                    and message.conversation_id == payload.conversation_id
+                    conversation is not None
+                    and str(conversation.user_id) == context.requested_by_user_id
+                    and message is not None
+                    and message.conversation_id == conversation.id
                 ):
-                    message.tool_state = "error"
-                    message.tool_result = {
+                    await record_chat_effect(db, message, state="error", viewer_result={
                         "type": "platform_job",
                         "job_id": str(context.job_id),
                         "status": "failed",
@@ -142,7 +160,7 @@ async def run_video_generation(
                         "conversation_id": str(payload.conversation_id),
                         "message_id": str(payload.message_id),
                         "error": str(exc)[:500],
-                    }
+                    })
         except Exception:
             logger.warning(
                 "Could not project video generation failure onto its Chat message",

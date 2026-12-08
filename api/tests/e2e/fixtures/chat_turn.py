@@ -17,6 +17,7 @@ from shared.run_lineage import principal_lineage
 from src.core.database import get_session_factory
 from src.core.principal import UserPrincipal
 from src.models.orm import Agent, Conversation
+from src.models.orm.agent_runs import AgentRun
 from src.services.agent_executor import AgentExecutor
 from src.services.authorization.agent_runtime import authorize_agent_execution
 from src.services.authorization.enforce import load_caller
@@ -41,6 +42,25 @@ async def chat_turn_in_process(
         db, await load_caller(db, principal), conversation.agent.id
     )
     lineage = await principal_lineage(db, caller.principal)
+    # This helper executes Chat in-process so its patched model remains in
+    # scope. Persist a real run first: canonical tool receipts never attach to
+    # an implicit or in-memory execution.
+    run = AgentRun(
+        agent_id=conversation.agent.id,
+        trigger_type="test_in_process_chat",
+        trigger_source="tests.e2e.fixtures.chat_turn",
+        conversation_id=conversation.id,
+        input={"message": message},
+        status="running",
+        org_id=caller.principal.organization_id,
+        caller_user_id=str(caller.principal.user_id),
+        caller_email=caller.principal.email,
+        caller_name=caller.principal.name,
+        run_user_id=lineage.run_user_id if lineage else None,
+        acting_user_id=caller.principal.user_id,
+    )
+    db.add(run)
+    await db.commit()
     reply = ""
     async for chunk in AgentExecutor(get_session_factory()).chat(
         agent=conversation.agent,
@@ -49,9 +69,12 @@ async def chat_turn_in_process(
         stream=False,
         caller=caller,
         run_user_id=lineage.run_user_id if lineage else None,
+        chat_run_id=run.id,
     ):
         if chunk.type == "done":
             reply = chunk.content or ""
         elif chunk.type == "error":
             raise AssertionError(f"Chat turn failed: {chunk.error}")
+    run.status = "completed"
+    await db.commit()
     return reply

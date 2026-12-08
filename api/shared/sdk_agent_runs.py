@@ -474,7 +474,7 @@ async def get_sdk_agent_run(
             steps_response = [
                 AgentRunStepResponse(
                     id=step.id, run_id=step.run_id, step_number=step.step_number,
-                    type=step.type, content=step.content, tokens_used=step.tokens_used,
+                    type=step.type, content=step.projected_content, tokens_used=step.tokens_used,
                     duration_ms=step.duration_ms, created_at=step.created_at,
                 )
                 for step in run.steps
@@ -484,7 +484,7 @@ async def get_sdk_agent_run(
         steps_response = [
             AgentRunStepResponse(
                 id=step.id, run_id=step.run_id, step_number=step.step_number,
-                type=step.type, content=step.content, tokens_used=step.tokens_used,
+                type=step.type, content=step.projected_content, tokens_used=step.tokens_used,
                 duration_ms=step.duration_ms, created_at=step.created_at,
             )
             for step in run.steps
@@ -533,7 +533,7 @@ async def get_sdk_agent_run(
         parent_run_id=run.parent_run_id,
         child_run_ids=child_run_ids,
         child_runs=child_runs_response,
-        steps=steps_response,
+        steps=sorted(steps_response, key=lambda step: step.step_number),
         ai_usage=ai_usage_list,
         ai_totals=ai_totals_response,
         usage_summary=usage_summary,

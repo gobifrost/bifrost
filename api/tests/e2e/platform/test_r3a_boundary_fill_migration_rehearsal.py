@@ -125,7 +125,7 @@ async def _boundaries(database_url: str, ids: dict[str, str]) -> set[tuple[str, 
     return await _run_in_database(database_url, read)
 
 
-def test_unbounded_assignments_gain_their_home_org_boundary() -> None:
+def test_unbounded_assignments_gain_their_home_org_boundary(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -151,8 +151,11 @@ def test_unbounded_assignments_gain_their_home_org_boundary() -> None:
             (ids["unbounded"], ids["role_2"], "organization", ids["org_a"]),
         }
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         assert asyncio.run(_boundaries(database_url, ids)) == after
+
+        if migration_target == "head":
+            return
 
         _downgrade(database_url, PREVIOUS_REVISION)
         assert asyncio.run(_boundaries(database_url, ids)) == after

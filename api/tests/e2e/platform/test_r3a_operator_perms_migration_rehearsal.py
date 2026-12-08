@@ -205,7 +205,7 @@ async def _snapshot(database_url: str, custom_role_id: str) -> dict[str, Any]:
     return await _run_in_database(database_url, snapshot)
 
 
-def test_operator_gains_user_support_and_secrets_reader_is_seeded() -> None:
+def test_operator_gains_user_support_and_secrets_reader_is_seeded(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -247,7 +247,7 @@ def test_operator_gains_user_support_and_secrets_reader_is_seeded() -> None:
         # the launch permissions and rewritten Platform Operator's description;
         # 20261106_chat_execute gives only User `chat.execute`; everything
         # else this revision wrote holds.
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         at_head = asyncio.run(_snapshot(database_url, custom_role_id))
         assert at_head == {
             **after,
@@ -260,6 +260,9 @@ def test_operator_gains_user_support_and_secrets_reader_is_seeded() -> None:
             "operator_description": OPERATOR_DESCRIPTION_AT_HEAD,
             "reader": {**after["reader"], "description": DECRYPTION_DESCRIPTION_AT_HEAD},
         }
+
+        if migration_target == "head":
+            return
 
         _downgrade(database_url, PREVIOUS_REVISION)
         downgraded = asyncio.run(_snapshot(database_url, custom_role_id))

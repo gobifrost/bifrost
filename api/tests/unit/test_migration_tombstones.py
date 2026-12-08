@@ -15,6 +15,7 @@ from pathlib import Path
 VERSIONS_DIR = Path(__file__).resolve().parents[2] / "alembic" / "versions"
 
 DROP_BUILDER_RESIDUE = "20260929_drop_builder_residue"
+AGENT_HISTORY_CUTOVER = "20261211_agent_history_cutover"
 
 # {tombstone revision: cleanup revision}. Merge revisions (tuple
 # down_revision) are legitimately empty and are not tombstones.
@@ -28,6 +29,15 @@ TOMBSTONES: dict[str, str] = {
     "20260727_durable_deploy_jobs": DROP_BUILDER_RESIDUE,
     "20260727_promotion_pinning": DROP_BUILDER_RESIDUE,
     "20260730_role_auth_scopes": DROP_BUILDER_RESIDUE,
+    "20261206_conversation_work": AGENT_HISTORY_CUTOVER,
+    "20261206_specialist_work": AGENT_HISTORY_CUTOVER,
+    "20261206_ticket_work_lab": AGENT_HISTORY_CUTOVER,
+    "20261206_ticket_provider_intake": AGENT_HISTORY_CUTOVER,
+    "20261206_workspace_lab": AGENT_HISTORY_CUTOVER,
+    "20261207_chat_spaces_lab": AGENT_HISTORY_CUTOVER,
+    "20261208_chat_work_preferences": AGENT_HISTORY_CUTOVER,
+    "20261209_specialist_threads": AGENT_HISTORY_CUTOVER,
+    "20261210_invocation_history": AGENT_HISTORY_CUTOVER,
 }
 
 

@@ -170,7 +170,6 @@ async def test_process_failure_forwards_reported_metrics() -> None:
     metrics_context = MagicMock()
     metrics_context.__aenter__ = AsyncMock(return_value=AsyncMock())
     metrics_context.__aexit__ = AsyncMock(return_value=None)
-    session_factory = MagicMock(side_effect=[durable_context, metrics_context])
 
     with patch.object(WorkflowExecutionConsumer, "__init__", lambda self: None):
         consumer = WorkflowExecutionConsumer()
@@ -203,7 +202,7 @@ async def test_process_failure_forwards_reported_metrics() -> None:
             ),
             patch(
                 "src.core.database.get_session_factory",
-                return_value=session_factory,
+                return_value=MagicMock(side_effect=[durable_context, metrics_context]),
             ),
             patch(
                 "src.jobs.consumers.workflow_execution.update_execution",

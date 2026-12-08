@@ -63,7 +63,6 @@ async def test_engine_token_redacted_from_result():
 
 
 async def test_engine_token_redacted_from_logs():
-    import logging
 
     async def uses_engine_token():
         logging.getLogger(__name__).info("using token %s", _ENGINE_TOKEN)

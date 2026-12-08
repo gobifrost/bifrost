@@ -25,7 +25,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RequestUsage
 
-from src.services.agent_runtime.retry_transport import ai_retry_context
+from shared.ai_http_retry import ai_retry_context
 
 
 @dataclass(frozen=True)

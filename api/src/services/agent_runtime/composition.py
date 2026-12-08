@@ -265,7 +265,10 @@ class _CompositionAuthorizationCapability(AbstractCapability[object]):
             return await handler(args)
         if self._event_handler:
             await self._event_handler(
-                ToolEvent(type="tool_call", tool_name=call.tool_name, arguments=args)
+                ToolEvent(
+                    type="tool_call", tool_name=call.tool_name, arguments=args,
+                    call_id=call.tool_call_id,
+                )
             )
         token = _ACTIVE_SUBAGENT_TOOL_CALL_ID.set(call.tool_call_id or "")
         try:
@@ -277,6 +280,7 @@ class _CompositionAuthorizationCapability(AbstractCapability[object]):
                         type="tool_error",
                         tool_name=call.tool_name,
                         arguments=args,
+                        call_id=call.tool_call_id,
                         error=str(exc),
                     )
                 )
@@ -290,6 +294,7 @@ class _CompositionAuthorizationCapability(AbstractCapability[object]):
                         type="tool_error",
                         tool_name=call.tool_name,
                         arguments=args,
+                        call_id=call.tool_call_id,
                         error=result,
                     )
                 )
@@ -299,6 +304,7 @@ class _CompositionAuthorizationCapability(AbstractCapability[object]):
                     type="tool_result",
                     tool_name=call.tool_name,
                     arguments=args,
+                    call_id=call.tool_call_id,
                     # ``load_capability`` may return framework state that
                     # includes specialist instructions. Persist only an
                     # auditable receipt, never those instructions.

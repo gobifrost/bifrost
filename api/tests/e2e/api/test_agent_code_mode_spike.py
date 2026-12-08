@@ -119,12 +119,18 @@ async def test_code_mode_dispatches_one_bound_workflow_on_existing_executors(
         steps = list((await db_session.execute(
             select(AgentRunStep).where(AgentRunStep.run_id == run_id)
         )).scalars())
-        nested = [step for step in steps if (step.content or {}).get("tool_name") == tool_name]
+        nested = [
+            step
+            for step in steps
+            if (step.projected_content or {}).get("tool_name") == tool_name
+        ]
         assert sorted(step.type for step in nested) == ["tool_call", "tool_result"]
-        assert all(step.content["source_agent_id"] == child["id"] for step in nested)
+        assert all(step.projected_content["source_agent_id"] == child["id"] for step in nested)
         result_step = next(step for step in nested if step.type == "tool_result")
-        assert result_step.content["execution_id"]
-        execution = await db_session.get(Execution, UUID(result_step.content["execution_id"]))
+        assert result_step.projected_content["execution_id"]
+        execution = await db_session.get(
+            Execution, UUID(result_step.projected_content["execution_id"])
+        )
         assert execution is not None
         assert str(execution.workflow_id) == test_tool_workflow["id"]
         assert execution.result == "result: code-mode-boundary"

@@ -18,7 +18,7 @@ interface ChatContextUsage {
 
 interface ChatRunState {
 	active_run: { id: string; status: string; error: string | null } | null;
-	messages: Array<{ role: string; content: string | null }>;
+	messages: Array<{ id: string; role: string; content: string | null }>;
 	context_usage: ChatContextUsage | null;
 }
 
@@ -261,7 +261,7 @@ test("[CHAT-PERSIST-01 desktop] admin sends chat through local provider and relo
 				);
 				await expectOk(response);
 				const state = (await response.json()) as {
-					messages: Array<{ role: string; content: string | null }>;
+					messages: Array<{ id: string; role: string; content: string | null }>;
 				};
 				return state.messages.map((message) => ({
 					role: message.role,
@@ -273,8 +273,12 @@ test("[CHAT-PERSIST-01 desktop] admin sends chat through local provider and relo
 				{ role: "assistant", content: "ok" },
 			]);
 
-		await page.reload();
-		await expect(page).toHaveURL(new RegExp(`/chat/${conversationId}$`));
+		const { messages } = await getChatState(api, conversationId);
+		const receipt = messages.find((message) => message.role === "assistant" && message.content);
+		if (!receipt) throw new Error("Missing persisted assistant receipt");
+		await page.goto(`/chat?task=${conversationId}#chat-message-${receipt.id}`);
+		await expect(page).toHaveURL(new RegExp(`/chat/${conversationId}#chat-message-${receipt.id}$`));
+		await expect(page.locator(`#chat-message-${receipt.id}`)).toBeFocused();
 		await expect(page.getByText(USER_PROMPT)).toBeVisible({
 			timeout: 10_000,
 		});

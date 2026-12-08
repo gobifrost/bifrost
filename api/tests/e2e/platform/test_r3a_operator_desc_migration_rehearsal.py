@@ -83,7 +83,7 @@ def _readbasic(permissions: set[str]) -> set[str]:
     return {_READBASIC.get(permission, permission) for permission in permissions}
 
 
-def test_operator_description_says_what_the_role_does() -> None:
+def test_operator_description_says_what_the_role_does(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -98,9 +98,12 @@ def test_operator_description_says_what_the_role_does() -> None:
         after = asyncio.run(_operator(database_url))
         assert after == (AFTER, permissions)
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         at_head = asyncio.run(_operator(database_url))
         assert at_head == (AT_HEAD, _readbasic(permissions | {"workflows.execute", "agents.execute"}))
+
+        if migration_target == "head":
+            return
 
         _downgrade(database_url, PREVIOUS_REVISION)
         downgraded = asyncio.run(_operator(database_url))

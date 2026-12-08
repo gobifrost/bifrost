@@ -159,6 +159,8 @@ async def test_chat_stream_contract_is_driven_by_pydantic_runtime(
     caller: Caller,
 ) -> None:
     executor._save_message = AsyncMock(side_effect=_saved_message)
+    executor._record_chat_tool = AsyncMock(side_effect=_saved_message)
+    executor._finish_chat_tool = AsyncMock()
     executor._record_ai_usage = AsyncMock()
     executor._build_message_history = AsyncMock(
         return_value=[
@@ -188,6 +190,7 @@ async def test_chat_stream_contract_is_driven_by_pydantic_runtime(
                 enable_routing=False,
                 caller=caller,
                 run_user_id=None,
+                chat_run_id=uuid4(),
             )
         ]
 
@@ -511,7 +514,8 @@ async def test_chat_maps_pydantic_tool_events_to_existing_bifrost_contract(
     agent.organization_id = uuid4()
 
     executor._save_message = AsyncMock(side_effect=_saved_message)
-    executor._update_tool_call_message = AsyncMock()
+    executor._record_chat_tool = AsyncMock(side_effect=_saved_message)
+    executor._finish_chat_tool = AsyncMock()
     executor._record_ai_usage = AsyncMock()
     executor._get_agent_tools = AsyncMock(
         return_value=[
@@ -568,6 +572,7 @@ async def test_chat_maps_pydantic_tool_events_to_existing_bifrost_contract(
                 enable_routing=False,
                 caller=caller,
                 run_user_id=None,
+                chat_run_id=uuid4(),
             )
         ]
 
@@ -597,6 +602,8 @@ async def test_chat_uses_persisted_user_message_without_duplication(
     user_message_id = uuid4()
 
     executor._save_message = AsyncMock(side_effect=_saved_message)
+    executor._record_chat_tool = AsyncMock(side_effect=_saved_message)
+    executor._finish_chat_tool = AsyncMock()
     executor._record_ai_usage = AsyncMock()
     executor._build_message_history = AsyncMock(
         return_value=[
@@ -635,6 +642,7 @@ async def test_chat_uses_persisted_user_message_without_duplication(
                 user_message_id=user_message_id,
                 caller=caller,
                 run_user_id=None,
+                chat_run_id=uuid4(),
             )
         ]
 

@@ -82,7 +82,7 @@ async def _read(database_url: str) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("shared", ["none", "server", "service"])
-def test_cleanup_deleted_credentials_preserves_active_consumers(shared: str) -> None:
+def test_cleanup_deleted_credentials_preserves_active_consumers(shared: str, migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -93,17 +93,20 @@ def test_cleanup_deleted_credentials_preserves_active_consumers(shared: str) -> 
         if shared != "none":
             before = asyncio.run(_read(database_url))
             with pytest.raises(RuntimeError, match="MCP shares their ownership"):
-                _upgrade(database_url, "head")
+                _upgrade(database_url, migration_target)
             assert asyncio.run(_read(database_url)) == before
         else:
-            _upgrade(database_url, "head")
+            _upgrade(database_url, migration_target)
             remaining = asyncio.run(_read(database_url))
             assert remaining["providers"] == {ids["live_provider"], ids["mcp_provider"]}
             assert remaining["tokens"] == {ids["live_token"], ids["mcp_token"]}
             assert remaining["mapping_token"] is None
             # A repeated upgrade is harmless.
-            _upgrade(database_url, "head")
+            _upgrade(database_url, migration_target)
             assert asyncio.run(_read(database_url)) == remaining
+            if migration_target == "head":
+                return
+
             with _temporary_migration_database_url(database_url):
                 command.downgrade(_alembic_config(), LEGACY_REVISION)
             assert asyncio.run(_read(database_url)) == remaining

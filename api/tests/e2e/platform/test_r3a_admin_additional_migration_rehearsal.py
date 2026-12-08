@@ -159,7 +159,7 @@ async def _state(database_url: str, ids: dict[str, str]) -> dict:
     return await _run_in_database(database_url, read)
 
 
-def test_platform_admins_become_users_who_hold_platform_admin() -> None:
+def test_platform_admins_become_users_who_hold_platform_admin(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -198,8 +198,11 @@ def test_platform_admins_become_users_who_hold_platform_admin() -> None:
         assert after["is_base"] is False
         assert after["admin_permissions"] == ["*"]
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         assert asyncio.run(_state(database_url, ids)) == after
+
+        if migration_target == "head":
+            return
 
         _downgrade(database_url, PREVIOUS_REVISION)
         assert asyncio.run(_state(database_url, ids)) == before

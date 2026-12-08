@@ -99,7 +99,7 @@ async def _assert_legacy_rollback(connection: AsyncConnection) -> None:
     """)) == 0
 
 
-def test_deprecation_preserves_old_and_new_writers() -> None:
+def test_deprecation_preserves_old_and_new_writers(migration_target: str) -> None:
     # Reuse the existing disposable-database helper and its strict name guard.
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     database_url = _direct_database_url(database_name)
@@ -108,9 +108,12 @@ def test_deprecation_preserves_old_and_new_writers() -> None:
         asyncio.run(_create_database(database_name))
         _upgrade(database_url, "20261108_workspace_field_utc")
         asyncio.run(_run_in_database(database_url, _seed_legacy))
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         assert not logger.disabled
         asyncio.run(_run_in_database(database_url, _assert_compatible_writers))
+        if migration_target == "head":
+            return
+
         with _temporary_migration_database_url(database_url):
             command.downgrade(_alembic_config(), "20261108_workspace_field_utc")
         asyncio.run(_run_in_database(database_url, _assert_legacy_rollback))

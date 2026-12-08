@@ -504,7 +504,6 @@ def test_watch_refuses_home_directory(tmp_path, monkeypatch, capsys):
 def test_watch_aborts_when_initial_sync_fails(tmp_path):
     """If the initial _sync_files aborts (e.g. server file listing 403s), watch
     must return that code and NEVER construct the Observer."""
-    import asyncio
 
     from bifrost.cli import _watch_and_push
 
