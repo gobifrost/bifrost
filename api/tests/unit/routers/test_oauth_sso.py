@@ -139,7 +139,8 @@ async def _callback(
 async def test_callback_rejects_token_response_without_access_token(monkeypatch):
     app = FastAPI()
     app.include_router(oauth_sso.router)
-    app.dependency_overrides[get_db] = lambda: MagicMock()
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
     monkeypatch.setattr(oauth_sso, "get_shared_redis", AsyncMock(return_value=_Redis("callback-state")))
     monkeypatch.setattr(OAuthService, "get_provider_config", AsyncMock(return_value={
         "client_id": "client", "token_url": "https://provider.test/token",
