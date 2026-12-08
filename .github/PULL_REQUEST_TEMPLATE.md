@@ -9,7 +9,8 @@ satisfy the Product Updates check.
 - [ ] Other — concise new user-facing feature or breaking change in the durable disposition.
 - [ ] Omit — routine fix, hardening, or maintenance; give the reason. No announcement prose approval is needed.
 
-PR number and contributor attribution are verified after the PR opens. Security,
+Open as a draft to obtain the PR number. Commit the disposition and record any
+required exact-text approval before marking ready. Security,
 action-required, and breaking changes need explicit review evidence in the
 canonical entry or disposition.
 

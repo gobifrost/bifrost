@@ -169,12 +169,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout trusted queue resolver
+      - name: Checkout trusted Product Updates validator
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/heads/main
           path: product-updates-validator
-          sparse-checkout: scripts/product_updates_scope.cjs
+          sparse-checkout: |
+            scripts/product_updates_scope.cjs
+            scripts/product_updates.py
+            product-updates/schema.json
+            requirements-product-updates.lock
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Resolve the verified merge group
@@ -187,7 +191,12 @@ jobs:
         with:
           python-version: "3.14"
       - name: Install Product Updates validation dependencies
-        run: python -m pip install --require-hashes -r requirements-product-updates.lock
+        run: python -m pip install --require-hashes -r product-updates-validator/requirements-product-updates.lock
+      - name: Require approved dispositions before building dev candidates
+        run: |
+          python3 product-updates-validator/scripts/product_updates.py validate-event \
+            --event-path "$RUNNER_TEMP/product-updates-event.json" \
+            --schema product-updates-validator/product-updates/schema.json
       - name: Collect verified landed and queued PRs
         env:
           GH_TOKEN: ${{ github.token }}
