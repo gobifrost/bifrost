@@ -239,7 +239,7 @@ beforeEach(() => {
 // --- tests --------------------------------------------------------------
 
 describe("ChatWindow — empty states", () => {
-	it.each([true, false])("links recorded subagent activity when the viewer can navigate: %s", (canNavigate) => {
+	it.each([true, false])("expands the recorded result independently of run navigation permission: %s", (canNavigate) => {
 		canViewAgentRuns.mockReturnValue(canNavigate);
 		messagesRef.data = [
 			{
@@ -254,6 +254,8 @@ describe("ChatWindow — empty states", () => {
 				tool_name: "delegate_to_specialist",
 				created_at: "2026-12-08T00:00:01Z",
 				tool_state: "completed",
+				tool_result: { response: "Review complete" },
+				tool_input: { task: "Inspect the ticket" },
 				subagent: {
 					agent_id: "agent-1",
 					run_id: "child-1",
@@ -272,9 +274,17 @@ describe("ChatWindow — empty states", () => {
 
 		renderWithProviders(<ChatWindow conversationId="c-1" />);
 
-		const link = screen.queryByRole("link", { name: /ticket specialist completed/i });
+		const row = screen.getByRole("button", { name: /ticket specialist completed/i });
+		expect(row).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(row);
+		expect(screen.getByText("Review complete")).toBeVisible();
+		expect(screen.getByText("Inspect the ticket")).toBeVisible();
+		fireEvent.click(row);
+		expect(screen.queryByText("Review complete")).toBeNull();
+		const link = screen.queryByRole("link", { name: /open ticket specialist run in a new tab/i });
 		if (canNavigate) {
 			expect(link).toHaveAttribute("href", "/agents/agent-1/runs/child-1");
+			expect(link).toHaveAttribute("target", "_blank");
 		} else {
 			expect(link).toBeNull();
 			expect(screen.getByText("Ticket Specialist")).toBeInTheDocument();
