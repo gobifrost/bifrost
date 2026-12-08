@@ -204,6 +204,7 @@ services:
       BIFROST_S3_SECRET_KEY: bifrost_debug_key
       BIFROST_S3_REGION: us-east-1
       BIFROST_S3_MULTIPART_COPY_MODE: ${BIFROST_S3_MULTIPART_COPY_MODE:-server}
+      BIFROST_API_URL: http://api:8000
       BIFROST_PUBLIC_URL: ${BIFROST_PUBLIC_URL:-}
     volumes:
       - ./api/src:/app/src:ro

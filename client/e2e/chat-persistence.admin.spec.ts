@@ -381,6 +381,7 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 		const details = page.getByRole("region", { name: `${specialistName} details` });
 		await expect(child).toBeVisible();
 		await expect(parentAnswer).toBeVisible();
+		await expect(page.getByText(/^Worked for/)).toHaveCount(0);
 		await expect(child).toHaveAttribute("aria-expanded", "false");
 		await child.click();
 		await expect(details.getByText("Check the ticket for a confirmed appointment time and owner.")).toBeVisible();

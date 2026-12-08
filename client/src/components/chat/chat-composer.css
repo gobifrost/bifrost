@@ -1,0 +1,32 @@
+/* Keep the message and send controls together in a short landscape viewport.
+   A phone-width pane retains the stacked composer, even on a wide monitor. */
+@media (max-height: 720px) {
+	[data-thread-composer] {
+		container: thread-composer / inline-size;
+		padding: .375rem .5rem max(.375rem, env(safe-area-inset-bottom));
+	}
+	@container thread-composer (min-width: 440px) {
+		[data-composer-frame] {
+			flex-direction: row;
+			align-items: flex-end;
+		}
+		[data-composer-draft] {
+			flex: 1;
+			min-width: 0;
+			align-self: center;
+		}
+		[data-composer-draft] textarea { display: block; }
+		[data-composer-tools] {
+			padding: .125rem;
+			gap: .25rem;
+		}
+		[data-composer-tools] [role="combobox"] { max-width: 6.5rem; }
+		[data-composer-notice] {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
+}

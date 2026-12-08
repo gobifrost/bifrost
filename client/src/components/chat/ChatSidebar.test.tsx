@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderWithProviders, screen, fireEvent } from "@/test-utils";
+import { renderWithProviders, screen } from "@/test-utils";
 
 // --- mocks --------------------------------------------------------------
 
@@ -25,6 +25,18 @@ const conversationsRef: {
 
 const mockCreateMutate = vi.fn();
 const mockDeleteMutate = vi.fn();
+const mockUpdatePreference = vi.fn();
+const mockMoveNextUp = vi.fn();
+const workPreferencesRef: {
+	preferences: Record<
+		string,
+		{ next_up: boolean; defer_until?: string | null }
+	>;
+	order: string[];
+} = { preferences: {}, order: [] };
+const spacesRef: { spaces: Array<{ id: string; name: string }> } = {
+	spaces: [],
+};
 
 vi.mock("@/hooks/useChat", () => ({
 	useConversations: () => ({
@@ -53,11 +65,39 @@ vi.mock("@/stores/chatStore", () => ({
 		selector ? selector(storeState) : storeState,
 }));
 
+vi.mock("./useChatSpaces", () => ({
+	useChatSpaceSelection: () => ({
+		selectedSpaceId: null,
+		selectedSpace: null,
+		selectSpace: vi.fn(),
+	}),
+	useChatWorkPreferences: () => ({
+		preferences: workPreferencesRef.preferences,
+		order: workPreferencesRef.order,
+		isLoading: false,
+		isSaving: false,
+		updatePreference: mockUpdatePreference,
+		moveNextUp: mockMoveNextUp,
+	}),
+	useChatSpaces: () => spacesRef,
+	useSnoozedChats: (preferences: typeof workPreferencesRef.preferences) =>
+		new Set(
+			Object.entries(preferences)
+				.filter(([, mark]) =>
+					mark.defer_until
+						? Date.parse(mark.defer_until) > Date.now()
+						: false,
+				)
+				.map(([id]) => id),
+		),
+}));
+
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
-	const actual = await vi.importActual<typeof import("react-router-dom")>(
-		"react-router-dom",
-	);
+	const actual =
+		await vi.importActual<typeof import("react-router-dom")>(
+			"react-router-dom",
+		);
 	return { ...actual, useNavigate: () => mockNavigate };
 });
 
@@ -76,6 +116,7 @@ function conv(overrides: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+	localStorage.clear();
 	conversationsRef.data = [];
 	conversationsRef.isLoading = false;
 	storeState.activeConversationId = null;
@@ -83,6 +124,11 @@ beforeEach(() => {
 	storeState.setActiveAgent.mockReset();
 	mockCreateMutate.mockReset();
 	mockDeleteMutate.mockReset();
+	mockUpdatePreference.mockReset();
+	mockMoveNextUp.mockReset();
+	workPreferencesRef.preferences = {};
+	workPreferencesRef.order = [];
+	spacesRef.spaces = [];
 	mockNavigate.mockReset();
 });
 
@@ -95,9 +141,9 @@ describe("ChatSidebar — loading & empty states", () => {
 		const { container } = renderWithProviders(<ChatSidebar />);
 		// Skeleton rows use the "Skeleton" component; happy-dom renders them
 		// as animated divs. We assert at least one placeholder row is present.
-		expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThan(
-			0,
-		);
+		expect(
+			container.querySelectorAll(".animate-pulse").length,
+		).toBeGreaterThan(0);
 	});
 
 	it("shows the 'No conversations yet' empty state", () => {
@@ -123,20 +169,111 @@ describe("ChatSidebar — conversation list", () => {
 		).toBeInTheDocument();
 	});
 
-	it("filters by title via the search input", () => {
+	it("opens Search Chats and filters conversations without changing the recents list", async () => {
 		conversationsRef.data = [
 			conv({ id: "c-1", title: "Alpha" }),
 			conv({ id: "c-2", title: "Beta" }),
 		];
+		const { user } = renderWithProviders(<ChatSidebar />);
+
+		await user.click(screen.getByRole("button", { name: "Search Chats" }));
+		await user.type(screen.getByPlaceholderText("Search chats…"), "alp");
+
+		expect(
+			screen.getByRole("option", { name: /alpha/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("option", { name: /beta/i }),
+		).not.toBeInTheDocument();
+		await user.keyboard("{Escape}");
+		expect(
+			screen.getByRole("button", { name: /open beta/i }),
+		).toBeInTheDocument();
+	});
+
+	it("collapses and restores recents", async () => {
+		conversationsRef.data = [conv({ id: "c-1", title: "Alpha" })];
+		const { user } = renderWithProviders(<ChatSidebar />);
+		const recents = screen.getByRole("button", { name: /recents/i });
+
+		expect(recents).toHaveAttribute("aria-expanded", "true");
+		await user.click(recents);
+
+		expect(recents).toHaveAttribute("aria-expanded", "false");
+		expect(
+			screen.queryByRole("button", { name: /open alpha/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("organizes saved pins and snoozes separately from recents", async () => {
+		const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+		conversationsRef.data = [
+			conv({ id: "pinned", title: "Pinned" }),
+			conv({ id: "snoozed", title: "Snoozed" }),
+			conv({ id: "recent", title: "Recent" }),
+		];
+		workPreferencesRef.preferences = {
+			pinned: { next_up: true },
+			snoozed: { next_up: false, defer_until: future },
+		};
+		workPreferencesRef.order = ["pinned"];
+
 		renderWithProviders(<ChatSidebar />);
 
-		fireEvent.change(
-			screen.getByPlaceholderText(/search conversations/i),
-			{ target: { value: "alp" } },
-		);
+		expect(
+			screen.getByRole("button", { name: /^next up$/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /^snoozed$/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /recents/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /open pinned/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /open snoozed/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /open recent/i }),
+		).toBeInTheDocument();
+	});
 
-		expect(screen.getByText("Alpha")).toBeInTheDocument();
-		expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+	it("moves adjacent Next Up chats using their global saved-order positions", async () => {
+		conversationsRef.data = [
+			conv({ id: "first", title: "First" }),
+			conv({ id: "second", title: "Second" }),
+		];
+		workPreferencesRef.preferences = {
+			first: { next_up: true },
+			second: { next_up: true },
+		};
+		workPreferencesRef.order = ["first", "second"];
+		const { user } = renderWithProviders(<ChatSidebar />);
+
+		await user.click(
+			screen.getByRole("button", { name: /chat actions for first/i }),
+		);
+		await user.click(screen.getByRole("menuitem", { name: "Move Later" }));
+
+		expect(mockMoveNextUp).toHaveBeenCalledWith("first", 1);
+	});
+
+	it("keeps each chat's authorized space context in the All Chats view", () => {
+		conversationsRef.data = [
+			conv({ id: "alpha", title: "Alpha", space_id: "space-a" }),
+			conv({ id: "beta", title: "Beta", space_id: "space-b" }),
+		];
+		spacesRef.spaces = [
+			{ id: "space-a", name: "Acme" },
+			{ id: "space-b", name: "Beacon" },
+		];
+
+		renderWithProviders(<ChatSidebar />);
+
+		expect(screen.getByText("Acme")).toBeInTheDocument();
+		expect(screen.getByText("Beacon")).toBeInTheDocument();
 	});
 
 	it("navigates when an existing conversation is clicked", async () => {
@@ -188,27 +325,45 @@ describe("ChatSidebar — new chat", () => {
 });
 
 describe("ChatSidebar — delete flow", () => {
-	it("labels the delete action and keeps it visible on touch layouts", () => {
+	it("keeps the label editor open and explains when saving fails", async () => {
+		conversationsRef.data = [conv({ id: "c-1", title: "Alpha" })];
+		mockUpdatePreference.mockRejectedValueOnce(new Error("stale revision"));
+		const { user } = renderWithProviders(<ChatSidebar />);
+
+		await user.click(
+			screen.getByRole("button", { name: /chat actions for alpha/i }),
+		);
+		await user.click(screen.getByRole("menuitem", { name: "Set Label" }));
+		await user.type(screen.getByRole("combobox", { name: "Chat label" }), "Urgent");
+		await user.click(screen.getByRole("button", { name: "Save Label" }));
+
+		expect(screen.getByText("Set Chat Label")).toBeInTheDocument();
+		expect(
+			screen.getByText(/could not save chat organization/i),
+		).toBeInTheDocument();
+	});
+
+	it("keeps the chat actions menu available on touch layouts", () => {
 		conversationsRef.data = [conv({ id: "c-1", title: "Alpha" })];
 		renderWithProviders(<ChatSidebar />);
 
-		const deleteButton = screen.getByRole("button", {
-			name: /delete alpha/i,
+		const actionsButton = screen.getByRole("button", {
+			name: /chat actions for alpha/i,
 		});
 
-		expect(deleteButton).toBeVisible();
-		expect(deleteButton.className).not.toContain("sm:opacity-0");
-		expect(deleteButton.className).toContain("size-11");
+		expect(actionsButton).toBeVisible();
+		expect(actionsButton.className).toContain("size-11");
 	});
 
 	it("opens the confirm dialog and triggers delete on confirm", async () => {
 		conversationsRef.data = [conv({ id: "c-1", title: "Alpha" })];
 		const { user, container } = renderWithProviders(<ChatSidebar />);
 
-		const deleteButton = screen.getByRole("button", {
-			name: /delete alpha/i,
+		const actionsButton = screen.getByRole("button", {
+			name: /chat actions for alpha/i,
 		});
-		await user.click(deleteButton);
+		await user.click(actionsButton);
+		await user.click(screen.getByRole("menuitem", { name: "Delete Chat" }));
 
 		// Confirm dialog surfaces the conversation title.
 		expect(
@@ -217,9 +372,15 @@ describe("ChatSidebar — delete flow", () => {
 
 		await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
-		expect(mockDeleteMutate).toHaveBeenCalledWith({
-			params: { path: { conversation_id: "c-1" } },
-		}, expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }));
+		expect(mockDeleteMutate).toHaveBeenCalledWith(
+			{
+				params: { path: { conversation_id: "c-1" } },
+			},
+			expect.objectContaining({
+				onSuccess: expect.any(Function),
+				onError: expect.any(Function),
+			}),
+		);
 
 		// Avoid an unused-variable warning from the test harness.
 		void container;

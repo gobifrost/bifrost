@@ -1,13 +1,14 @@
 import { usePresentationStore } from "@/stores/presentationStore";
 import { AccountMenuSub } from "./AccountMenuSub";
 import { AccountMenuContent } from "./AccountMenuContent";
-import { Suspense, useState, useRef } from "react";
+import { Suspense, useState, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	ChevronDown,
 	Eye,
 	EyeOff,
 	Menu,
+	LayoutGrid,
 	PanelLeftClose,
 	PanelLeft,
 	Terminal,
@@ -56,12 +57,17 @@ interface HeaderProps {
 	onMobileMenuToggle?: () => void;
 	onSidebarToggle?: () => void;
 	isSidebarCollapsed?: boolean;
+	/** A route-owned leading control group for a compact, attached toolbar. */
+	leading?: ReactNode;
+	compact?: boolean;
 }
 
 export function Header({
 	onMobileMenuToggle,
 	onSidebarToggle,
 	isSidebarCollapsed = false,
+	leading,
+	compact = false,
 }: HeaderProps = {}) {
 	const accountTrigger = useRef<HTMLButtonElement>(null);
 	const navigate = useNavigate();
@@ -114,50 +120,77 @@ export function Header({
 	};
 
 	return (
-		<header className="sticky top-0 z-40 min-h-16 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-			<div className="flex min-h-[calc(4rem-1px)] items-center px-1 py-2 sm:py-0 sm:px-4 lg:px-6">
+		<header
+						className={
+				compact
+					? "relative z-10 flex min-h-11 shrink-0 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60"
+					: "sticky top-0 z-40 min-h-16 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60"
+			}
+		>
+			<div
+				className={
+					compact
+						? "flex min-h-11 w-full items-center gap-0 px-0 sm:px-2"
+						: "flex min-h-[calc(4rem-1px)] items-center px-1 py-2 sm:py-0 sm:px-4 lg:px-6"
+				}
+			>
 				{/* Mobile Menu Button */}
 				<Button
 					variant="ghost"
 					size="icon-lg"
 					aria-label="Open navigation"
+					title="Open Bifrost Navigation"
 					data-mobile-navigation-trigger
-					className="md:hidden sm:mr-2"
+					className={compact ? "size-11 shrink-0 md:hidden" : "md:hidden sm:mr-2"}
 					onClick={onMobileMenuToggle}
 				>
-					<Menu className="h-5 w-5" />
+					{compact ? <LayoutGrid className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
 				</Button>
 
 				{/* Desktop Sidebar Toggle */}
-				<Button
-					variant="ghost"
-					size="icon-lg"
-					className="hidden md:flex mr-2"
-					onClick={onSidebarToggle}
-					title={
-						isSidebarCollapsed
-							? "Expand sidebar"
-							: "Collapse sidebar"
-					}
-				>
-					{isSidebarCollapsed ? (
-						<PanelLeft className="h-5 w-5" />
-					) : (
-						<PanelLeftClose className="h-5 w-5" />
-					)}
-				</Button>
+				{!compact && (
+					<Button
+						variant="ghost"
+						size="icon-lg"
+						className="hidden md:flex mr-2"
+						onClick={onSidebarToggle}
+						title={
+							isSidebarCollapsed
+								? "Expand sidebar"
+								: "Collapse sidebar"
+						}
+					>
+						{isSidebarCollapsed ? (
+							<PanelLeft className="h-5 w-5" />
+						) : (
+							<PanelLeftClose className="h-5 w-5" />
+						)}
+					</Button>
+				)}
 
+				{leading && (
+					<div
+
+						className={
+							compact
+								? "flex min-w-0 flex-1 items-center gap-0"
+								: "flex min-w-0 flex-1 items-center gap-1"
+						}
+					>
+						{leading}
+					</div>
+				)}
 				{/* Spacer */}
-				<div className="hidden flex-1 sm:block" />
+				{!compact && <div className="hidden flex-1 sm:block" />}
 
-				<div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end sm:flex-none">
-					{!compactHeader && <HeaderStatusIndicators />}
+				<div className={compact ? "flex shrink-0 items-center justify-end" : "flex min-w-0 flex-1 flex-nowrap items-center justify-end sm:flex-none"}>
+					{!compact && !compactHeader && <HeaderStatusIndicators />}
 
 					{/* Search Button */}
 					<Button
 						variant="ghost"
 						size="icon-lg"
-						className="sm:mr-2 lg:mr-4"
+						className={compact ? "size-11 shrink-0 max-[479px]:hidden" : "sm:mr-2 lg:mr-4"}
 						onClick={() => openQuickAccess()}
 						title="Search (Cmd+K)"
 					>
@@ -165,7 +198,7 @@ export function Header({
 					</Button>
 
 					{/* Notification Center */}
-					<div className="sm:mr-2">
+					<div className={compact ? "shrink-0" : "sm:mr-2"}>
 						<NotificationCenter triggerClassName="size-11" />
 					</div>
 				</div>
@@ -175,7 +208,11 @@ export function Header({
 					<DropdownMenuTrigger asChild>
 						<Button
 							variant="ghost"
-							className="min-h-11 min-w-11 shrink-0 gap-2 px-2 sm:px-4"
+					className={
+						compact
+							? "size-11 shrink-0 px-2"
+							: "min-h-11 min-w-11 shrink-0 gap-2 px-2 sm:px-4"
+					}
 							aria-label="Account menu"
 							ref={accountTrigger}
 							data-editor-launcher={
@@ -192,13 +229,19 @@ export function Header({
 									{getInitials()}
 								</AvatarFallback>
 							</Avatar>
-							<span
+						<span
 								data-pii
-								className="hidden max-w-48 truncate xl:inline-block"
+							className={
+								compact
+									? "sr-only"
+									: "hidden max-w-48 truncate xl:inline-block"
+							}
 							>
 								{userName}
 							</span>
-							<ChevronDown className="hidden h-4 w-4 sm:block" />
+						<ChevronDown
+							className={compact ? "sr-only" : "hidden h-4 w-4 sm:block"}
+						/>
 						</Button>
 					</DropdownMenuTrigger>
 					<AccountMenuContent
@@ -210,6 +253,11 @@ export function Header({
 						onLogout={logout}
 						showVersion
 					>
+						{compact && (
+							<DropdownMenuItem className="min-h-11 min-[480px]:hidden" onSelect={() => openQuickAccess()}>
+								<Search className="size-4" /> Search Bifrost
+							</DropdownMenuItem>
+						)}
 						<PasskeySetupBadge />
 						<DropdownMenuSeparator />
 						<AccountMenuSub
@@ -271,7 +319,7 @@ export function Header({
 					</AccountMenuContent>
 				</DropdownMenu>
 			</div>
-			{compactHeader && !mobileHeader && (
+			{!compact && compactHeader && !mobileHeader && (
 				<div
 					className="flex flex-wrap items-center justify-end gap-1 px-3 pb-2 empty:hidden sm:px-4"
 					aria-label="Workspace status"

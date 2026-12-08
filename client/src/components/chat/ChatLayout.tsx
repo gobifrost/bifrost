@@ -6,15 +6,21 @@
  */
 
 import { useState, useEffect, useRef } from "react";
-import { PanelLeftClose, PanelLeft } from "lucide-react";
+import { PanelLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChatSidebar } from "./ChatSidebar";
 import { ChatWindow } from "./ChatWindow";
 import { ArtifactsLibrary } from "./ArtifactsLibrary";
+import { ChatConversationSpaceMenu } from "./ChatConversationSpaceMenu";
+import { ChatSpacesNav } from "./ChatSpacesNav";
+import { ChatStartWorkList } from "./ChatStartWorkList";
+import { useChatSpaceSelection } from "./useChatSpaces";
 import { useChatStore } from "@/stores/chatStore";
 import { useConversation } from "@/hooks/useChat";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Header } from "@/components/layout/Header";
+import { useWorkspaceNavigation } from "@/contexts/WorkspaceNavigationContext";
 
 interface ChatLayoutProps {
 	initialConversationId?: string;
@@ -26,7 +32,9 @@ export function ChatLayout({
 	view = "chat",
 }: ChatLayoutProps) {
 	const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
-	const isDesktop = useMediaQuery("(min-width: 1024px)");
+	const isDesktop = useMediaQuery("(min-width: 900px)");
+	const workspaceNavigation = useWorkspaceNavigation();
+	const { selectedSpaceId, selectedSpace } = useChatSpaceSelection();
 	const [sidebarState, setSidebarState] = useState<
 		"auto" | "open" | "closed"
 	>("auto");
@@ -43,7 +51,7 @@ export function ChatLayout({
 
 	// Set initial conversation if provided (in effect, not during render)
 	useEffect(() => {
-		if (initialConversationId && !activeConversationId) {
+		if (initialConversationId && activeConversationId !== initialConversationId) {
 			setActiveConversation(initialConversationId);
 		}
 	}, [initialConversationId, activeConversationId, setActiveConversation]);
@@ -52,26 +60,64 @@ export function ChatLayout({
 	const { data: conversation } = useConversation(
 		activeConversationId ?? undefined,
 	);
+	const showChatNavigationTrigger = !isSidebarOpen || !isDesktop;
+	const chatTitle =
+		view === "artifacts"
+			? "Artifacts"
+			: conversation?.title || conversation?.agent_name || "Chat";
+	const leading = (
+		<>
+			{showChatNavigationTrigger && (
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					className="-ml-1 size-11 sm:ml-0"
+					ref={sidebarTriggerRef}
+					aria-label="Open chat sidebar"
+					onClick={() => setSidebarState("open")}
+				>
+					<PanelLeft className="h-4 w-4" />
+				</Button>
+			)}
+			<div className="min-w-0 flex-1 basis-40 px-1">
+				<h1
+					className="line-clamp-1 font-display text-sm font-medium [overflow-wrap:anywhere]"
+					title={chatTitle}
+				>
+					{chatTitle}
+				</h1>
+				{view === "chat" &&
+					conversation?.agent_name &&
+					conversation?.title && (
+						<p
+							className="line-clamp-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+							title={conversation.agent_name}
+						>
+							with {conversation.agent_name}
+						</p>
+					)}
+			</div>
+			{view === "chat" && activeConversationId && (
+				<ChatConversationSpaceMenu
+					conversationId={activeConversationId}
+					spaceId={conversation?.space_id}
+				/>
+			)}
+		</>
+	);
 
 	return (
 		<div className="flex h-full min-h-0 overflow-hidden bg-background">
 			{isDesktop ? (
 				isSidebarOpen && (
 					<aside
-						className="relative h-full w-80 shrink-0 border-r bg-background"
+						className="h-full w-64 shrink-0 border-r bg-background xl:w-72"
 						aria-label="Chat navigation"
 					>
-						<ChatSidebar className="w-full" />
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-sm"
-							aria-label="Close chat sidebar"
-							className="absolute top-2 right-2 size-11"
-							onClick={() => setSidebarState("closed")}
-						>
-							<PanelLeftClose className="h-4 w-4" />
-						</Button>
+						<ChatSidebar
+							spaces={<ChatSpacesNav />}
+							onClose={() => setSidebarState("closed")}
+						/>
 					</aside>
 				)
 			) : (
@@ -95,6 +141,7 @@ export function ChatLayout({
 							Chat navigation
 						</SheetTitle>
 						<ChatSidebar
+							spaces={<ChatSpacesNav />}
 							className="w-full"
 							onClose={() => setSidebarState("closed")}
 							onConversationSelected={() =>
@@ -107,69 +154,17 @@ export function ChatLayout({
 
 			{/* Main Content */}
 			<div className="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden">
-				{view === "artifacts" && (!isSidebarOpen || !isDesktop) && (
-					<header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							className="-ml-2 size-11"
-							ref={sidebarTriggerRef}
-							aria-label="Open chat sidebar"
-							onClick={() => setSidebarState("open")}
-						>
-							<PanelLeft className="h-4 w-4" />
-						</Button>
-						<span className="text-sm font-medium">Chat</span>
+				{workspaceNavigation ? (
+					<Header
+						compact
+						leading={leading}
+						onMobileMenuToggle={workspaceNavigation.openMobileNavigation}
+					/>
+				) : (
+					<header className="relative z-10 flex min-h-11 shrink-0 items-center border-b bg-background px-2">
+						{leading}
 					</header>
 				)}
-				{/* Header - always show when sidebar is closed or conversation is active */}
-				{view === "chat" &&
-					(!isSidebarOpen || !isDesktop || activeConversationId) && (
-						<header className="min-h-16 shrink-0 border-b flex items-start px-4 py-3 gap-3 relative z-10 sm:gap-4">
-							{(!isSidebarOpen || !isDesktop) && (
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									className="-ml-2 size-11 sm:ml-0"
-									ref={sidebarTriggerRef}
-									aria-label="Open chat sidebar"
-									onClick={() => setSidebarState("open")}
-								>
-									<PanelLeft className="h-4 w-4" />
-								</Button>
-							)}
-							{activeConversationId && (
-								<>
-									<div className="flex-1 min-w-0">
-										<h1
-											className="line-clamp-2 font-display font-medium [overflow-wrap:anywhere] sm:line-clamp-none"
-											title={
-												conversation?.title ||
-												conversation?.agent_name ||
-												"Chat"
-											}
-										>
-											{conversation?.title ||
-												conversation?.agent_name ||
-												"Chat"}
-										</h1>
-										{conversation?.agent_name &&
-											conversation?.title && (
-												<p
-													className="line-clamp-1 text-xs text-muted-foreground [overflow-wrap:anywhere] sm:line-clamp-none"
-													title={
-														conversation.agent_name
-													}
-												>
-													with{" "}
-													{conversation.agent_name}
-												</p>
-											)}
-									</div>
-								</>
-							)}
-						</header>
-					)}
 
 				{view === "artifacts" ? (
 					<ArtifactsLibrary />
@@ -178,6 +173,15 @@ export function ChatLayout({
 						conversationId={activeConversationId ?? undefined}
 						agentName={conversation?.agent_name}
 						textOnly={conversation?.channel === "specialist"}
+						newConversationSpaceId={
+							activeConversationId ? undefined : selectedSpaceId ?? undefined
+						}
+						newConversationSpaceName={
+							activeConversationId ? undefined : selectedSpace?.name
+						}
+						startContent={
+							workspaceNavigation ? <ChatStartWorkList /> : undefined
+						}
 					/>
 				)}
 			</div>
