@@ -1,0 +1,10 @@
+{
+  "key": "pr:1614",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal CI and authoring guidance for reviewing Product Updates on pull requests.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1614"]
+  }
+}
