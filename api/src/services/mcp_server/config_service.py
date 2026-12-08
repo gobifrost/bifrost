@@ -69,13 +69,14 @@ class MCPConfigService:
         )
         config = result.scalars().first()
 
-        if config is None or config.value_json is None:
-            # Return defaults
+        if config is None:
             return MCPConfig()
 
         data = config.value_json
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            raise ValueError("Stored MCP configuration must contain a boolean enabled value")
         return MCPConfig(
-            enabled=data.get("enabled", True),
+            enabled=data["enabled"],
             allowed_tool_ids=data.get("allowed_tool_ids"),
             blocked_tool_ids=data.get("blocked_tool_ids", []),
             configured_at=config.updated_at,

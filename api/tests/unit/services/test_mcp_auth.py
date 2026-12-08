@@ -11,6 +11,7 @@ Uses mocked dependencies for fast, isolated testing.
 
 import base64
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -195,6 +196,53 @@ class TestCheckMcpAccess:
 
             result = await auth_provider._check_mcp_access({"is_superuser": True})
             assert result is False
+
+
+    @pytest.mark.asyncio
+    async def test_denies_when_settings_cannot_be_loaded(self, auth_provider):
+        with patch("src.core.database.get_db_context") as mock_db, patch(
+            "src.services.mcp_server.config_service.get_mcp_config_cached",
+            side_effect=RuntimeError("configuration unavailable"),
+        ):
+            mock_db.return_value.__aenter__ = AsyncMock()
+            mock_db.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            assert await auth_provider._check_mcp_access({}) is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("row", "expected"),
+        [
+            (None, True),
+            (SimpleNamespace(value_json={"enabled": True}), True),
+            (SimpleNamespace(value_json={"enabled": False}), False),
+            (SimpleNamespace(value_json={"enabled": "false"}), False),
+            (SimpleNamespace(value_json={}), False),
+            (SimpleNamespace(value_json=None), False),
+        ],
+    )
+    async def test_saved_setting_requires_a_boolean(self, auth_provider, row, expected):
+        from src.services.mcp_server.config_service import MCPConfigService
+
+        if row is not None:
+            row = SimpleNamespace(value_json=row.value_json, updated_at=None, updated_by=None)
+
+        db = AsyncMock()
+        db.execute.return_value.scalars = MagicMock(
+            return_value=MagicMock(first=MagicMock(return_value=row))
+        )
+
+        async def get_config(session):
+            return await MCPConfigService(session).get_config()
+
+        with patch("src.core.database.get_db_context") as mock_db, patch(
+            "src.services.mcp_server.config_service.get_mcp_config_cached",
+            side_effect=get_config,
+        ):
+            mock_db.return_value.__aenter__ = AsyncMock(return_value=db)
+            mock_db.return_value.__aexit__ = AsyncMock(return_value=False)
+
+            assert await auth_provider._check_mcp_access({}) is expected
 
 
 # ==================== Redis Key Functions Tests ====================
