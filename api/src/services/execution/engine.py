@@ -30,7 +30,7 @@ from src.sdk.errors import UserError, WorkflowExecutionException
 from src.models.enums import ExecutionStatus
 from src.core.error_messages import format_exception_message
 from src.core.log_safety import ServiceLogFormatter, iter_log_ids
-from src.core.secret_string import redact_secrets
+from src.core.secret_string import redact_secrets, redact_stream_text
 from src.core.workflow_result import SerializationError
 
 logger = logging.getLogger(__name__)
@@ -484,20 +484,9 @@ def _capture_execution_streams(
             yield
     finally:
         secrets = context._collect_secret_values()
-        # JSON and Python containers print escaped values, especially for
-        # multiline credentials. Match those spellings as well as raw text.
-        secrets |= {
-            escaped
-            for secret in secrets
-            for escaped in (
-                json.dumps(secret)[1:-1],
-                json.dumps(secret, ensure_ascii=False)[1:-1],
-                repr(secret)[1:-1],
-            )
-        }
         for level, stream in (("INFO", stdout), ("ERROR", stderr)):
             # Redact before splitting: a registered credential can span lines.
-            output = redact_secrets(stream.getvalue(), secrets)
+            output = redact_stream_text(stream.getvalue(), secrets)
             for line in _sanitize_runtime_log_message(output, set()).splitlines():
                 if not line:
                     continue

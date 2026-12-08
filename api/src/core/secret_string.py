@@ -14,6 +14,7 @@ Secret protection in JSON serialization is handled by:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -59,6 +60,22 @@ def redact_secrets(obj: Any, secret_values: set[str]) -> Any:
         return obj
 
     return _redact_recursive(obj, effective_secrets)
+
+
+def redact_stream_text(text: str, secret_values: set[str]) -> str:
+    """Scrub plain text and the escaped representations printed by containers."""
+    spellings = {
+        escaped
+        for secret in secret_values
+        for escaped in (
+            json.dumps(secret)[1:-1],
+            json.dumps(secret, ensure_ascii=False)[1:-1],
+            repr(secret)[1:-1],
+        )
+    }
+    return _redact_text(
+        text, tuple(secret for secret in secret_values | spellings if len(secret) >= _MIN_SECRET_LENGTH),
+    )
 
 
 def _redact_text(value: str, secrets: tuple[str, ...]) -> str:

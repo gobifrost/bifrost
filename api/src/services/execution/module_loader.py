@@ -14,10 +14,15 @@ import logging
 import os
 import sys
 
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
+from io import StringIO
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Literal
+
+from bifrost._context import collect_worker_secrets
+from src.core.secret_string import redact_stream_text
 
 logger = logging.getLogger(__name__)
 
@@ -283,12 +288,19 @@ def exec_from_db(
         logger.exception(f"Syntax error in workflow code at {path}: {e}")
         raise
 
-    # Execute in the namespace
+    # Flush module startup output only after SDK calls have registered secrets.
+    stdout, stderr = StringIO(), StringIO()
+    original_stdout, original_stderr = sys.stdout, sys.stderr
     try:
-        exec(code_obj, namespace)
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            exec(code_obj, namespace)
     except Exception as e:
         logger.exception(f"Error executing workflow code at {path}: {e}")
         raise ImportError(f"Failed to execute workflow from DB: {e}") from e
+    finally:
+        secret_values = collect_worker_secrets()
+        original_stdout.write(redact_stream_text(stdout.getvalue(), secret_values))
+        original_stderr.write(redact_stream_text(stderr.getvalue(), secret_values))
 
     # Copy namespace to module for attribute access
     for key, value in namespace.items():
