@@ -981,15 +981,16 @@ class AgentExecutor:
                     "the completed tool results and progress above so the work can "
                     "continue without starting over."
                 )
-                yield ChatStreamChunk(
-                    type="context_warning",
-                    context_warning=ContextWarning(
-                        current_tokens=usage.total_tokens,
-                        max_tokens=budget.max_total_tokens,
-                        action="warning",
-                        message="The agent reached its run budget and left a resumable handoff.",
-                    ),
-                )
+                if budget.max_total_tokens is not None:
+                    yield ChatStreamChunk(
+                        type="context_warning",
+                        context_warning=ContextWarning(
+                            current_tokens=usage.total_tokens,
+                            max_tokens=budget.max_total_tokens,
+                            action="warning",
+                            message="The agent reached its run budget and left a resumable handoff.",
+                        ),
+                    )
 
             for chunk in pending_context_chunks:
                 yield chunk
