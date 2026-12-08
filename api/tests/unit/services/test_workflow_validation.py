@@ -287,3 +287,23 @@ class TestConvertWorkflowMetadataToModel:
         result = _convert_workflow_metadata_to_model(metadata)
         assert result.relative_file_path == path
         assert result.source_file_path == path
+
+
+@pytest.mark.asyncio
+async def test_validation_extracts_metadata_without_executing_module(tmp_path):
+    marker = tmp_path / "marker"
+    source = f'''\nfrom pathlib import Path\nfrom bifrost import workflow\nPath({str(marker)!r}).write_text("executed")\n\n@workflow(name="example", category="Testing", tags=["safe"])\ndef run(count: int, message: str = "hello"):\n    """Run a workflow.\n\n    More details.\n    """\n    pass\n'''
+    result = await validate_workflow_file("workflows/example.py", source)
+
+    assert not marker.exists()
+    assert result.valid is True
+    assert result.metadata is not None
+    assert result.metadata.name == "example"
+    assert result.metadata.description == "Run a workflow."
+    assert result.metadata.category == "Testing"
+    assert result.metadata.tags == ["safe"]
+    assert result.metadata.source_file_path == "workflows/example.py"
+    assert [(p.name, p.type, p.required, p.default_value) for p in result.metadata.parameters] == [
+        ("count", "int", True, None),
+        ("message", "string", False, "hello"),
+    ]

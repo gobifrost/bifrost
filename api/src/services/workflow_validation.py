@@ -4,16 +4,12 @@ Workflow Validation Service
 Validates workflow files for syntax errors, decorator issues, and Pydantic validation.
 """
 
-import logging
-import os
+import ast
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from src.models import WorkflowMetadata as WorkflowMetadataModel
 from src.services.workflow_permissions import DEFAULT_WORKFLOW_PERMISSION_MODE
-
-logger = logging.getLogger(__name__)
 
 
 def _extract_relative_path(source_file_path: str | None) -> str | None:
@@ -118,11 +114,13 @@ async def validate_workflow_file(path: str, content: str | None = None):
         validation - all code is stored in the database. If content is not provided,
         the function will attempt to load it from the database.
     """
-    import tempfile
     import re
     from pydantic import ValidationError
     from src.models import WorkflowValidationResponse, ValidationIssue
-    from src.services.execution.module_loader import import_module, WorkflowMetadata
+    from src.services.execution.module_loader import WorkflowMetadata, WorkflowParameter
+    from src.services.file_storage.indexers.workflow import WorkflowIndexer
+    from typing import cast
+    from sqlalchemy.ext.asyncio import AsyncSession
     from src.services.execution.type_inference import VALID_PARAM_TYPES
 
     issues = []
@@ -154,10 +152,7 @@ async def validate_workflow_file(path: str, content: str | None = None):
             ))
             return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
 
-    # Create a temporary file with the content for validation
-    # The source acceptance gate must run before this validator imports a
-    # temporary module.  Inspection is AST-only, so malformed decorator
-    # settings cannot execute merely because a user requested validation.
+    # Validate and inspect the syntax tree without importing submitted code.
     from bifrost.decorator_validation import validate_python_decorators
     from bifrost.definition_validation import DefinitionValidationError
     try:
@@ -169,158 +164,120 @@ async def validate_workflow_file(path: str, content: str | None = None):
         )
         return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
 
-    temp_file = tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False)
-    try:
-        temp_file.write(content)
-        temp_file.close()
-        file_to_validate = Path(temp_file.name)
-        file_content = content
-    except Exception as e:
+    tree = ast.parse(content, filename=path)
+    indexer = WorkflowIndexer(cast(AsyncSession, None))
+    discovered = []
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            parsed = indexer._parse_decorator(decorator)
+            if parsed and parsed[0] in ("workflow", "tool"):
+                discovered.append((node, parsed[1]))
+                break
+
+    if not discovered:
         issues.append(ValidationIssue(
             line=None,
-            message=f"Failed to write temporary file: {str(e)}",
-            severity="error"
+            message="No @workflow decorator found. Functions must use @workflow(...) to be discoverable.",
+            severity="error",
         ))
         return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
 
-    try:
-        # Step 1: Check for Python syntax errors
-        try:
-            compile(file_content, str(file_to_validate), 'exec')
-        except SyntaxError as e:
-            issues.append(ValidationIssue(
-                line=e.lineno,
-                message=f"Syntax error: {e.msg}",
-                severity="error"
-            ))
-            valid = False
-            return WorkflowValidationResponse(valid=valid, issues=issues, metadata=None)
+    # Module discovery previously selected the first function by attribute name.
+    node, kwargs = min(discovered, key=lambda item: item[0].name)
+    description = kwargs.get("description")
+    if description is None:
+        docstring = ast.get_docstring(node)
+        description = docstring.strip().split("\n")[0].strip() if docstring else ""
+    parameters = indexer._extract_parameters_from_ast(
+        node, enum_definitions=indexer._collect_enum_definitions(tree)
+    )
+    workflow_metadata = WorkflowMetadata(
+        name=kwargs.get("name") or node.name,
+        description=description or "",
+        category=kwargs.get("category", "General"),
+        tags=kwargs.get("tags") or [],
+        source_file_path=path,
+        parameters=[WorkflowParameter(**param) for param in parameters],
+    )
 
-        # Step 2: Check for import errors by attempting to load the module
-        try:
-            module = import_module(file_to_validate)
-        except Exception as e:
-            # Import error - could be missing dependencies or runtime errors
-            issues.append(ValidationIssue(
-                line=None,
-                message=f"Import error: {str(e)}",
-                severity="error"
-            ))
-            valid = False
-            return WorkflowValidationResponse(valid=valid, issues=issues, metadata=None)
+    # Step 4: Validate workflow name pattern
+    name_pattern = r"^[a-z0-9_]+$"
+    if not re.match(name_pattern, workflow_metadata.name):
+        issues.append(ValidationIssue(
+            line=None,
+            message=f"Invalid workflow name '{workflow_metadata.name}'. Name must be lowercase snake_case (only letters, numbers, underscores).",
+            severity="error"
+        ))
+        valid = False
 
-        # Step 3: Check if @workflow/@tool decorator was found by scanning module
-        # All decorators use unified _executable_metadata attribute
-        discovered_workflows: list[WorkflowMetadata] = []
-        for attr_name in dir(module):
-            attr = getattr(module, attr_name)
-            if callable(attr) and hasattr(attr, '_executable_metadata'):
-                metadata_obj = attr._executable_metadata
-                # Only include workflows and tools, not data providers
-                if isinstance(metadata_obj, WorkflowMetadata):
-                    discovered_workflows.append(metadata_obj)
-                elif hasattr(metadata_obj, 'type') and metadata_obj.type in ('workflow', 'tool'):
-                    # Convert to WorkflowMetadata if needed
-                    from src.services.execution.module_loader import _convert_workflow_metadata
-                    discovered_workflows.append(_convert_workflow_metadata(metadata_obj))
+    # Step 5: Validate required fields
+    if not workflow_metadata.description or len(workflow_metadata.description.strip()) == 0:
+        issues.append(ValidationIssue(
+            line=None,
+            message="Workflow description is required and cannot be empty.",
+            severity="error"
+        ))
+        valid = False
 
-        if not discovered_workflows:
-            issues.append(ValidationIssue(
-                line=None,
-                message="No @workflow decorator found. Functions must use @workflow(...) to be discoverable.",
-                severity="error"
-            ))
-            valid = False
-            return WorkflowValidationResponse(valid=valid, issues=issues, metadata=None)
+    # Step 6: Validate execution mode
+    if workflow_metadata.execution_mode not in ["sync", "async"]:
+        issues.append(ValidationIssue(
+            line=None,
+            message=f"Invalid execution mode '{workflow_metadata.execution_mode}'. Must be 'sync' or 'async'.",
+            severity="error"
+        ))
+        valid = False
 
-        # Use the first matching workflow for validation
-        # (most files will have just one workflow, but we support multiple)
-        workflow_metadata = discovered_workflows[0]
-
-        # Step 4: Validate workflow name pattern
-        name_pattern = r"^[a-z0-9_]+$"
-        if not re.match(name_pattern, workflow_metadata.name):
+    # Step 7: Validate timeout
+    if workflow_metadata.timeout_seconds is not None:
+        if workflow_metadata.timeout_seconds < 0 or workflow_metadata.timeout_seconds > 86400:
             issues.append(ValidationIssue(
                 line=None,
-                message=f"Invalid workflow name '{workflow_metadata.name}'. Name must be lowercase snake_case (only letters, numbers, underscores).",
+                message=f"Invalid timeout {workflow_metadata.timeout_seconds}s. Must be between 0 and 86400 seconds.",
                 severity="error"
             ))
             valid = False
 
-        # Step 5: Validate required fields
-        if not workflow_metadata.description or len(workflow_metadata.description.strip()) == 0:
-            issues.append(ValidationIssue(
-                line=None,
-                message="Workflow description is required and cannot be empty.",
-                severity="error"
-            ))
-            valid = False
-
-        # Step 6: Validate execution mode
-        if workflow_metadata.execution_mode not in ["sync", "async"]:
-            issues.append(ValidationIssue(
-                line=None,
-                message=f"Invalid execution mode '{workflow_metadata.execution_mode}'. Must be 'sync' or 'async'.",
-                severity="error"
-            ))
-            valid = False
-
-        # Step 7: Validate timeout
-        if workflow_metadata.timeout_seconds is not None:
-            if workflow_metadata.timeout_seconds < 0 or workflow_metadata.timeout_seconds > 86400:
+    # Step 8: Validate parameter types
+    if workflow_metadata.parameters:
+        for param in workflow_metadata.parameters:
+            if param.type not in VALID_PARAM_TYPES:
                 issues.append(ValidationIssue(
                     line=None,
-                    message=f"Invalid timeout {workflow_metadata.timeout_seconds}s. Must be between 0 and 86400 seconds.",
+                    message=f"Invalid parameter type '{param.type}' for parameter '{param.name}'. Must be one of: {', '.join(VALID_PARAM_TYPES)}",
                     severity="error"
                 ))
                 valid = False
 
-        # Step 8: Validate parameter types
-        if workflow_metadata.parameters:
-            for param in workflow_metadata.parameters:
-                if param.type not in VALID_PARAM_TYPES:
-                    issues.append(ValidationIssue(
-                        line=None,
-                        message=f"Invalid parameter type '{param.type}' for parameter '{param.name}'. Must be one of: {', '.join(VALID_PARAM_TYPES)}",
-                        severity="error"
-                    ))
-                    valid = False
-
-        # Step 9: Validate Pydantic model conversion (this is what discovery endpoint does)
-        try:
-            metadata = _convert_workflow_metadata_to_model(workflow_metadata)
-        except ValidationError as e:
-            for error in e.errors():
-                field = ".".join(str(loc) for loc in error["loc"])
-                issues.append(ValidationIssue(
-                    line=None,
-                    message=f"Validation error in field '{field}': {error['msg']}",
-                    severity="error"
-                ))
-            valid = False
-
-        # Step 10: Warnings for best practices
-        if workflow_metadata.category == "General":
+    # Step 9: Validate Pydantic model conversion (this is what discovery endpoint does)
+    try:
+        metadata = _convert_workflow_metadata_to_model(workflow_metadata)
+    except ValidationError as e:
+        for error in e.errors():
+            field = ".".join(str(loc) for loc in error["loc"])
             issues.append(ValidationIssue(
                 line=None,
-                message="Consider specifying a category other than 'General' for better organization.",
-                severity="warning"
+                message=f"Validation error in field '{field}': {error['msg']}",
+                severity="error"
             ))
+        valid = False
 
-        if not workflow_metadata.tags or len(workflow_metadata.tags) == 0:
-            issues.append(ValidationIssue(
-                line=None,
-                message="Consider adding tags to make your workflow more discoverable.",
-                severity="warning"
-            ))
+    # Step 10: Warnings for best practices
+    if workflow_metadata.category == "General":
+        issues.append(ValidationIssue(
+            line=None,
+            message="Consider specifying a category other than 'General' for better organization.",
+            severity="warning"
+        ))
 
-    finally:
-        # Clean up temporary file if created
-        if content is not None:
-            try:
-                os.unlink(temp_file.name)
-            except OSError as e:
-                # Temp file may already be gone or permissions changed — non-fatal
-                logger.debug(f"could not remove temp validation file {temp_file.name}: {e}")
+    if not workflow_metadata.tags or len(workflow_metadata.tags) == 0:
+        issues.append(ValidationIssue(
+            line=None,
+            message="Consider adding tags to make your workflow more discoverable.",
+            severity="warning"
+        ))
+
 
     return WorkflowValidationResponse(valid=valid, issues=issues, metadata=metadata)
