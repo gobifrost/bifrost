@@ -34,7 +34,7 @@ def _execute(database_url: str, sql: str) -> None:
     asyncio.run(_run_in_database(database_url, execute))
 
 
-def test_provider_identity_upgrade_and_constraints() -> None:
+def test_provider_identity_upgrade_and_constraints(migration_target: str) -> None:
     """Valid installs upgrade; malformed rows stop without being rewritten."""
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     database_url = _direct_database_url(database_name)
@@ -79,7 +79,10 @@ def test_provider_identity_upgrade_and_constraints() -> None:
 
             assert asyncio.run(_run_in_database(database_url, read_flag)) == (bad_flag == "TRUE")
             _execute(database_url, f"UPDATE organizations SET is_provider = {restored_flag} WHERE id = '{org_id}'")
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
+
+        if migration_target == "head":
+            return
 
         with _temporary_migration_database_url(database_url):
             command.downgrade(_alembic_config(), PREVIOUS)

@@ -159,7 +159,7 @@ async def _execution_lineage(database_url: str) -> dict:
     return await _run_in_database(database_url, read)
 
 
-def test_lineage_columns_are_added_empty_with_unvalidated_foreign_keys() -> None:
+def test_lineage_columns_are_added_empty_with_unvalidated_foreign_keys(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -183,7 +183,7 @@ def test_lineage_columns_are_added_empty_with_unvalidated_foreign_keys() -> None
         assert after["values"] == [(None, None, None)] * 3
         assert {name: definition.split(" ON public.")[1].replace(" USING btree", "") for name, definition in after["indexes"].items()} == _INDEXES
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         at_head = asyncio.run(_state(database_url))
         assert {key: value for key, value in at_head.items() if key != "values"} == {
             key: value for key, value in after.items() if key != "values"
@@ -192,6 +192,9 @@ def test_lineage_columns_are_added_empty_with_unvalidated_foreign_keys() -> None
             UUID(ids["scheduled"]): (UUID(ids["person"]), UUID(ids["person"]), UUID(ids["scheduled"])),
             UUID(ids["done"]): (None, None, None),
         }
+
+        if migration_target == "head":
+            return
 
         _downgrade(database_url, PREVIOUS_REVISION)
         assert asyncio.run(_state(database_url)) == before

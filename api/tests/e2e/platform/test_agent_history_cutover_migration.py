@@ -8,14 +8,18 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tests.e2e.platform.test_r2b_roles_migration_rehearsal import (
+    _alembic_config,
     _assert_safe_database_name,
     _create_database,
+    _current_revision,
     _direct_database_url,
     _drop_database,
     _run_in_database,
+    _temporary_migration_database_url,
     _upgrade,
 )
 
@@ -444,5 +448,23 @@ def test_active_video_generation_job_blocks_cutover_until_the_drain_completes() 
         asyncio.run(_finish_video_jobs(database_url))
         _upgrade(database_url, "head")
         assert {"conversation_tool_invocations", "specialist_threads"} <= asyncio.run(_tables(database_url))
+    finally:
+        asyncio.run(_drop_database(database_name))
+
+
+def test_cutover_refuses_sql_downgrade_and_preserves_populated_history() -> None:
+    database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
+    database_url = _direct_database_url(database_name)
+    try:
+        asyncio.run(_create_database(database_name))
+        _upgrade(database_url, FULL_SPIKE)
+        message_id, _ = asyncio.run(_seed_spike_residue(database_url, full=True))
+        _upgrade(database_url, "20261211_agent_history_cutover")
+        before = asyncio.run(_state(database_url, message_id=message_id))
+        with _temporary_migration_database_url(database_url):
+            with pytest.raises(RuntimeError, match="Restore the pre-cutover snapshot"):
+                command.downgrade(_alembic_config(), FULL_SPIKE)
+        assert _current_revision(database_url) == "20261211_agent_history_cutover"
+        assert asyncio.run(_state(database_url, message_id=message_id)) == before
     finally:
         asyncio.run(_drop_database(database_name))

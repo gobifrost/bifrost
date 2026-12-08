@@ -235,7 +235,7 @@ def _readbasic(permissions: set[str]) -> set[str]:
     return {_READBASIC.get(permission, permission) for permission in permissions}
 
 
-def test_operator_and_secrets_reader_go_to_exactly_the_right_people() -> None:
+def test_operator_and_secrets_reader_go_to_exactly_the_right_people(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -290,7 +290,7 @@ def test_operator_and_secrets_reader_go_to_exactly_the_right_people() -> None:
             )
         }
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         operator_at_head = asyncio.run(_state(database_url, OPERATOR_ROLE_ID))
         assert operator_at_head == {
             **operator,
@@ -301,6 +301,9 @@ def test_operator_and_secrets_reader_go_to_exactly_the_right_people() -> None:
         assert decryption_at_head == decryption
 
         asyncio.run(_assign_secrets_reader_later(database_url, ids["staff"]))
+        if migration_target == "head":
+            return
+
         _downgrade(database_url, PREVIOUS_REVISION)
         operator_after_downgrade = asyncio.run(_state(database_url, OPERATOR_ROLE_ID))
         assert operator_after_downgrade == operator_before

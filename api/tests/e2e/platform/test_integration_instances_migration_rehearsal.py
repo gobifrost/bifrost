@@ -21,7 +21,7 @@ pytestmark = pytest.mark.e2e
 PREVIOUS = "20261127_integration_links"
 
 
-def test_upgrade_preserves_roots_and_refuses_lossy_downgrade_with_children() -> None:
+def test_upgrade_preserves_roots_and_refuses_lossy_downgrade_with_children(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -37,7 +37,7 @@ def test_upgrade_preserves_roots_and_refuses_lossy_downgrade_with_children() -> 
             ), {"id": root_id})
 
         asyncio.run(_run_in_database(database_url, insert_root))
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
 
         async def verify_and_insert_child(connection: AsyncConnection) -> None:
             root = (await connection.execute(sa.text(
@@ -51,6 +51,9 @@ def test_upgrade_preserves_roots_and_refuses_lossy_downgrade_with_children() -> 
             ), {"child": child_id, "root": root_id})
 
         asyncio.run(_run_in_database(database_url, verify_and_insert_child))
+        if migration_target == "head":
+            return
+
         with _temporary_migration_database_url(database_url):
             with pytest.raises(RuntimeError, match="named connection instances"):
                 command.downgrade(_alembic_config(), PREVIOUS)

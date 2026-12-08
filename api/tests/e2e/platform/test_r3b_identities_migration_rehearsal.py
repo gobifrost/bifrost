@@ -324,7 +324,7 @@ async def _state(database_url: str) -> dict:
     return await _run_in_database(database_url, read)
 
 
-def test_identity_assignment_survives_capability_normalization_and_reconsent() -> None:
+def test_identity_assignment_survives_capability_normalization_and_reconsent(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -403,7 +403,7 @@ def test_identity_assignment_survives_capability_normalization_and_reconsent() -
         # consent invalidation against real pre-head schema.
         _upgrade(database_url, CAPABILITIES_PREVIOUS_REVISION)
         asyncio.run(_seed_legacy_capabilities(database_url, ids))
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         at_head = asyncio.run(_state(database_url))
         capabilities = asyncio.run(_capability_state(database_url, ids["g_sched"]))
         assert at_head["constraint"] == (
@@ -440,10 +440,13 @@ def test_identity_assignment_survives_capability_normalization_and_reconsent() -
         asyncio.run(_rerun_data_step(database_url))
         assert asyncio.run(_state(database_url)) == at_head
 
-        # The downgrade of head restores the generated names.
+        if migration_target == "head":
+            return
+
+        # The historical downgrade restores the generated names.
         _downgrade(database_url, REVISION)
         assert asyncio.run(_state(database_url)) == after
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         assert asyncio.run(_state(database_url)) == at_head
 
         asyncio.run(_use_custom_global_identity(database_url, ids["g_plain"]))

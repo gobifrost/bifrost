@@ -41,7 +41,7 @@ async def _insert_integration(database_url: str, integration_id: str, name: str,
     await _run_in_database(database_url, insert)
 
 
-def test_upgrade_allows_clean_reuse_and_rejects_unsafe_downgrade() -> None:
+def test_upgrade_allows_clean_reuse_and_rejects_unsafe_downgrade(migration_target: str) -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
     database_url = _direct_database_url(database_name)
@@ -52,11 +52,14 @@ def test_upgrade_allows_clean_reuse_and_rejects_unsafe_downgrade() -> None:
         _upgrade(database_url, LEGACY_REVISION)
         asyncio.run(_insert_integration(database_url, str(uuid4()), name, True))
 
-        _upgrade(database_url, "head")
+        _upgrade(database_url, migration_target)
         asyncio.run(_insert_integration(database_url, str(uuid4()), name, False))
 
         with pytest.raises(IntegrityError):
             asyncio.run(_insert_integration(database_url, str(uuid4()), name, False))
+
+        if migration_target == "head":
+            return
 
         with _temporary_migration_database_url(database_url):
             with pytest.raises(RuntimeError, match="Cannot restore global integration name uniqueness"):
