@@ -1,0 +1,12 @@
+{
+  "key": "pr:1613",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: removes a duplicated assistant message when reopening a completed chat. No new user-facing capability or configuration.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1613"
+    ]
+  }
+}
