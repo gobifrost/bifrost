@@ -149,10 +149,17 @@
 | GET | `/api/chat/conversations/{conversation_id}/attachments/{attachment_id}/content` |
 | GET | `/api/chat/conversations/{conversation_id}/messages` |
 | POST | `/api/chat/conversations/{conversation_id}/messages` |
+| PUT | `/api/chat/conversations/{conversation_id}/space` |
 | GET | `/api/chat/conversations/{conversation_id}/state` |
 | GET | `/api/chat/model-profiles` |
 | POST | `/api/chat/runs` |
 | POST | `/api/chat/runs/{run_id}/cancel` |
+| GET | `/api/chat/spaces` |
+| POST | `/api/chat/spaces` |
+| DELETE | `/api/chat/spaces/{space_id}` |
+| PATCH | `/api/chat/spaces/{space_id}` |
+| GET | `/api/chat/work-preferences` |
+| PUT | `/api/chat/work-preferences` |
 | GET | `/api/claims` |
 | POST | `/api/claims` |
 | DELETE | `/api/claims/{name}` |
