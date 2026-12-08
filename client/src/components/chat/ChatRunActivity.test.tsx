@@ -13,8 +13,12 @@ describe("ChatRunActivity", () => {
 
 		const status = screen.getByText("Thinking…");
 		expect(status).toHaveClass("chat-activity-shimmer");
-		expect(status.closest("button")).toHaveClass("min-h-11", "w-full");
+		expect(screen.queryByRole("button")).toBeNull();
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+	});
+
+	it("describes an active delegation without displaying its internal tool name", () => {
+		expect(getActiveRunLabel("delegate_to_specialist")).toBe("Consulting a specialist…");
 	});
 
 	it("uses semantic artifact generation copy", () => {
@@ -56,8 +60,8 @@ describe("ChatRunActivity", () => {
 			.closest('[aria-hidden="false"]');
 		expect(detail).toHaveClass("grid-rows-[1fr]", "opacity-100");
 		const detailContent = screen.getByText("create_text_artifact").parentElement;
-		expect(detailContent).toHaveClass("w-full");
-		expect(detailContent).not.toHaveClass("border-l", "pl-3");
+		expect(screen.getByRole("button")).toHaveAttribute("aria-controls", detail?.id);
+		expect(detailContent).toBeVisible();
 		// Regression: the clipping wrapper must use overflow-clip, not
 		// overflow-hidden, so focus/scrollIntoView inside the expanding grid
 		// cannot scroll the page and move a tool control under the pointer.

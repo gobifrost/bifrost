@@ -4,6 +4,7 @@ E2E tests for configuration management.
 Tests CRUD operations for different config types (string, int, bool, json, secret).
 """
 
+import json
 import logging
 from uuid import uuid4
 
@@ -36,6 +37,34 @@ def _sdk_config_value(e2e_client, headers, key, scope=None):
     response = e2e_client.post("/api/sdk/config/get", headers=headers, json=body)
     assert response.status_code == 200, response.text
     return response.json()["value"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("scoped", [False, True], ids=["global", "organization"])
+def test_config_import_refreshes_workflow_read(e2e_client, platform_admin, org1, scoped):
+    headers = platform_admin.headers
+    org_id = org1["id"] if scoped else None
+    key = f"e2e_import_{uuid4().hex}"
+    created = _create_config(
+        e2e_client, headers, key, "before", organization_id=org_id,
+    )
+    try:
+        assert _sdk_config_value(e2e_client, headers, key, org1["id"]) == "before"
+
+        payload = {"items": [{
+            "key": key, "value": "after", "config_type": "string", "organization_id": org_id,
+        }]}
+        imported = e2e_client.post(
+            "/api/export-import/import/configs",
+            headers={k: v for k, v in headers.items() if k.lower() != "content-type"},
+            files={"file": ("configs.json", json.dumps(payload), "application/json")},
+        )
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["updated"] == 1, imported.text
+
+        assert _sdk_config_value(e2e_client, headers, key, org1["id"]) == "after"
+    finally:
+        _delete_config(e2e_client, headers, created["id"])
 
 
 @pytest.mark.e2e

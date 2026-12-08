@@ -12,6 +12,8 @@ from src.models.orm.agent_prompt_history import AgentPromptHistory
 from src.models.orm.oauth_clients import OAuthClientRegistration
 from src.models.orm.agent_run_flag_conversations import AgentRunFlagConversation
 from src.models.orm.agent_run_verdict_history import AgentRunVerdictHistory
+from src.models.orm.chat_spaces import ChatSpace
+from src.models.orm.chat_work_preferences import UserChatWorkPreference
 from src.models.orm.agent_runs import AgentRun, AgentRunStep
 from src.models.orm.summary_backfill_job import SummaryBackfillJob
 from src.models.orm.agents import Agent, AgentDelegation, AgentRole, AgentTool, Conversation, ConversationToolInvocation, Message, MessageAttachment
@@ -99,6 +101,8 @@ from src.models.orm.worker_metric import WorkerMetric
 __all__ = [
     "AgentConversationAddress",
     "AgentIntakeReceipt",
+    "ChatSpace",
+    "UserChatWorkPreference",
     "OAuthClientRegistration",
     "HomeCollection",
     "HomeResourcePreference",

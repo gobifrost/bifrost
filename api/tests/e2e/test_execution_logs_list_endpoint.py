@@ -197,24 +197,53 @@ class TestLogsListEndpoint:
             await db_session.execute(delete(Execution).where(Execution.id == execution_id))
             await db_session.commit()
 
-    def test_list_logs_date_range_filter(
+    @pytest.mark.asyncio
+    async def test_list_logs_date_range_filter(
         self,
         http_client: httpx.Client,
+        db_session,
     ):
-        """Admin can filter logs by date range."""
-        response = http_client.get(
-            "/api/executions/logs",
-            headers=self.admin_headers,
-            params={
-                "start_date": "2020-01-01T00:00:00Z",
-                "end_date": "2030-12-31T23:59:59Z",
-                "limit": 50,
-            },
+        execution = Execution(
+            workflow_name=f"log-time-range-{uuid4().hex}",
+            executed_by_name="Log time range fixture",
         )
-        assert response.status_code == 200
-        data = response.json()
-        assert "logs" in data
-        assert isinstance(data["logs"], list)
+        db_session.add(execution)
+        await db_session.flush()
+        timestamp = datetime(2026, 9, 1, 12, tzinfo=timezone.utc)
+        logs = [
+            ExecutionLog(
+                execution_id=execution.id,
+                level="INFO",
+                message="Time range fixture",
+                timestamp=timestamp + timedelta(minutes=minutes),
+            )
+            for minutes in (-2, 0, 2)
+        ]
+        db_session.add_all(logs)
+        await db_session.commit()
+
+        try:
+            for start, end in (
+                ("2026-09-01T11:59:00Z", "2026-09-01T12:01:00Z"),
+                ("2026-09-01T16:59:00+05:00", "2026-09-01T17:01:00+05:00"),
+                ("2026-09-01T11:59:00", "2026-09-01T12:01:00"),
+                ("20260901T115900", "20260901T120100"),
+            ):
+                response = http_client.get(
+                    "/api/executions/logs",
+                    headers=self.admin_headers,
+                    params={
+                        "workflow_name": execution.workflow_name,
+                        "start_date": start,
+                        "end_date": end,
+                    },
+                )
+                assert response.status_code == 200, response.text
+                assert [row["id"] for row in response.json()["logs"]] == [logs[1].id], start
+        finally:
+            await db_session.execute(delete(ExecutionLog).where(ExecutionLog.execution_id == execution.id))
+            await db_session.execute(delete(Execution).where(Execution.id == execution.id))
+            await db_session.commit()
 
     def test_list_logs_response_structure(
         self,

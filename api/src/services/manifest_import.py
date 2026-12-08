@@ -576,14 +576,9 @@ class ManifestResolver:
 
     def __init__(self, db: AsyncSession):
         self.db = db
-        # (org_id_str_or_None, key) for every Config touched (upserted or
-        # deleted) during this import. The import writes Config rows directly
-        # (raw Upsert/delete ops), bypassing the PUT /api/config handler that
-        # normally invalidates the read-through cache in ConfigRepository. The
-        # importer drains this set after the transaction commits and calls
-        # invalidate_config on each, so a renamed/moved/deleted config (or a
-        # changed non-secret value) does not keep serving stale until TTL.
-        self.configs_touched: set[tuple[str | None, str]] = set()
+        # Cache identities for standalone Config rows touched by this import.
+        # The caller invalidates them after commit.
+        self.config_scopes_touched: set[str | None] = set()
         self._skip_role_sync = False
         # Target scope for workspace-partial lookups (None = global). Set only
         # for the duration of plan_partial_import.
@@ -759,8 +754,13 @@ class ManifestResolver:
             )
         )
         cache["config_by_natural"] = {}
+        cache["standalone_config_scopes"] = {}
         for row in cfg_result.all():
             cache["config_by_natural"][(row[1], row[2], row[3])] = (row[0], row[4], row[5], row[6])
+            if row[2] is None:
+                cache["standalone_config_scopes"][row[0]] = (
+                    str(row[3]) if row[3] is not None else None
+                )
 
         # Policy rules: {(name, domain, org_id): id} + {id} set
         from src.models.orm.policy_rule import PolicyRule as PolicyRuleOrm
@@ -1981,7 +1981,7 @@ class ManifestResolver:
             *export_criteria(Integration)
         )
         cfg_q = select(
-            Config.id, Config.organization_id, Config.key
+            Config.id, Config.organization_id, Config.key, Config.integration_id
         ).where(
             Config.config_schema_id.is_(None),
             or_(
@@ -2002,7 +2002,7 @@ class ManifestResolver:
             ]
         stale_cfg_ids = [row[0] for row in stale_cfg_rows]
         if stale_cfg_ids:
-            for sid, s_org_id, s_key in stale_cfg_rows:
+            for sid, s_org_id, s_key, integration_id in stale_cfg_rows:
                 logger.info(f"Deleting config {sid} — removed from repo")
                 entity_changes.append(EntityChange(
                     action="removed",
@@ -2010,11 +2010,10 @@ class ManifestResolver:
                     name=str(sid),
                     entity_id=str(sid),
                 ))
-                # Record for post-commit cache invalidation (the deleted row
-                # would otherwise keep serving from the read-through cache).
-                self.configs_touched.add(
-                    (str(s_org_id) if s_org_id is not None else None, s_key)
-                )
+                if not dry_run and integration_id is None:
+                    self.config_scopes_touched.add(
+                        str(s_org_id) if s_org_id is not None else None
+                    )
             if not dry_run:
                 await self.db.execute(
                     sa_delete(Config).where(Config.id.in_(stale_cfg_ids))
@@ -2536,14 +2535,11 @@ class ManifestResolver:
         integ_id = UUID(vals["integration_id"]) if vals["integration_id"] else None
         org_id = UUID(vals["organization_id"]) if vals["organization_id"] else None
 
-        # Record for post-commit cache invalidation. Only non-integration
-        # configs are read through ConfigRepository's cache (merged_for_sdk /
-        # get_config exclude integration_id IS NOT NULL), so those are the only
-        # ones whose cache can go stale on a value/key change here.
+        # Track both scopes when a standalone config moves between them.
+        if cfg_id in cache["standalone_config_scopes"]:
+            self.config_scopes_touched.add(cache["standalone_config_scopes"][cfg_id])
         if integ_id is None:
-            self.configs_touched.add(
-                (str(org_id) if org_id is not None else None, vals["key"])
-            )
+            self.config_scopes_touched.add(str(org_id) if org_id is not None else None)
 
         # Check prefetch cache for existing config by natural key
         cache_hit = cache["config_by_natural"].get((vals["key"], integ_id, org_id))

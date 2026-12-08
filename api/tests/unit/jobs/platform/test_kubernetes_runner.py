@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import logging
+import signal
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -15,6 +18,7 @@ from src.jobs.platform.application_deploy import (
     APPLICATION_DEPLOY_DEFINITION,
     ApplicationDeployPayload,
 )
+from src.jobs.schedulers import platform_jobs as scheduler
 from src.services.platform_jobs import enqueue_platform_job
 
 
@@ -34,6 +38,44 @@ def patch_context(
         AsyncMock(),
     )
     monkeypatch.setattr(kubernetes_runner, "get_cgroup_memory", lambda: (128, 1024))
+
+
+@pytest.mark.asyncio
+async def test_supervisor_logs_job_id_when_shutdown_release_fails(monkeypatch, capsys):
+    claim = scheduler.ClaimedPlatformJob(uuid4(), uuid4(), 60, 0.95, 0)
+    monkeypatch.setenv("BIFROST_KUBERNETES_JOB_UID", "job-uid")
+    monkeypatch.setenv("BIFROST_KUBERNETES_POD_UID", "pod-uid")
+    monkeypatch.setattr(kubernetes_runner, "init_db", AsyncMock())
+    monkeypatch.setattr(kubernetes_runner, "close_db", AsyncMock())
+    monkeypatch.setattr(kubernetes_runner, "admit_kubernetes_platform_job", AsyncMock(return_value=claim))
+    monkeypatch.setattr(scheduler, "_handle_runner_loss", AsyncMock(side_effect=RuntimeError("test release failure")))
+
+    loop = asyncio.get_running_loop()
+    add_signal_handler = Mock()
+    monkeypatch.setattr(loop, "add_signal_handler", add_signal_handler)
+    monkeypatch.setattr(loop, "remove_signal_handler", Mock())
+
+    async def wait_for_runner():
+        signum, cancel = add_signal_handler.call_args.args
+        assert signum == signal.SIGTERM
+        cancel()
+        await asyncio.Future()
+
+    process = Mock(returncode=None, wait=wait_for_runner, terminate=AsyncMock())
+    monkeypatch.setattr(scheduler._LocalPlatformJobExecutionBackend, "spawn", AsyncMock(return_value=process))
+
+    root = logging.getLogger()
+    original_level = root.level
+    with monkeypatch.context() as logging_patch:
+        logging_patch.setattr(root, "handlers", [])
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await kubernetes_runner._main(str(claim.id), str(claim.lease_token))
+        finally:
+            root.setLevel(original_level)
+
+    stderr = capsys.readouterr().err
+    assert f"Failed to release platform job after worker shutdown job_id={claim.id}" in stderr
 
 
 @pytest.mark.asyncio

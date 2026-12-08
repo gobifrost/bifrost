@@ -1,0 +1,183 @@
+name: Prepare and Queue Dependabot PR
+
+on:
+  workflow_call:
+    inputs:
+      number:
+        required: true
+        type: number
+      head:
+        required: true
+        type: string
+    secrets:
+      app-id:
+        required: true
+      app-private-key:
+        required: true
+
+permissions:
+  checks: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: dependabot-maintenance-${{ inputs.number }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      candidate: ${{ steps.inspect.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: inspect
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ inputs.number }}
+          EXPECTED_HEAD: ${{ inputs.head }}
+        with:
+          script: |
+            const { inspectCandidate } = require(`${process.env.GITHUB_WORKSPACE}/scripts/dependabot_maintenance.cjs`);
+            return inspectCandidate({
+              github, repository: context.repo, number: Number(process.env.PR_NUMBER), head: process.env.EXPECTED_HEAD,
+            });
+
+  locks:
+    needs: inspect
+    if: fromJSON(needs.inspect.outputs.candidate).needsLocks == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted lock compiler configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: requirements-piptools.lock
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Fetch only the dependency inputs at the verified head
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          EXPECTED_HEAD: ${{ inputs.head }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const directory = path.join(process.env.RUNNER_TEMP, "requirements");
+            fs.mkdirSync(directory);
+            for (const file of ["pyproject.toml", "requirements.lock", "requirements-dev.lock"]) {
+              const { data } = await github.rest.repos.getContent({
+                ...context.repo, path: file, ref: process.env.EXPECTED_HEAD,
+              });
+              if (data.type !== "file" || data.encoding !== "base64" || data.size > 1_000_000) {
+                throw new Error(`Expected a small repository file at ${file}`);
+              }
+              fs.writeFileSync(path.join(directory, file), Buffer.from(data.content, "base64"));
+            }
+      - name: Compile both locks without repository credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/requirements"
+          cp requirements-piptools.lock "$work/"
+          docker run --rm -v "$work":/work -w /work python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e sh -ec '
+            pip install --quiet --require-hashes -r requirements-piptools.lock
+            pip-compile --generate-hashes --allow-unsafe --no-reuse-hashes --output-file=requirements.lock pyproject.toml
+            pip-compile --generate-hashes --allow-unsafe --no-reuse-hashes --extra dev --output-file=requirements-dev.lock pyproject.toml
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependabot-locks-${{ inputs.number }}-${{ inputs.head }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/requirements/requirements.lock
+            ${{ runner.temp }}/requirements/requirements-dev.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  apply:
+    needs: [inspect, locks]
+    if: >-
+      !cancelled() && needs.inspect.result == 'success' &&
+      needs.inspect.outputs.candidate != 'null' &&
+      (needs.locks.result == 'success' || needs.locks.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Mint repository-scoped advisory token
+        id: advisory
+        if: fromJSON(needs.inspect.outputs.candidate).manualReview == false
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: read
+          permission-vulnerability-alerts: read
+      - name: Read live advisory and disposition state
+        id: classify
+        if: fromJSON(needs.inspect.outputs.candidate).manualReview == false
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CANDIDATE: ${{ needs.inspect.outputs.candidate }}
+        with:
+          github-token: ${{ steps.advisory.outputs.token }}
+          script: |
+            const { classifyCandidate } = require(`${process.env.GITHUB_WORKSPACE}/scripts/dependabot_maintenance.cjs`);
+            return classifyCandidate({ github, repository: context.repo, candidate: JSON.parse(process.env.CANDIDATE) });
+      - name: Read locks from this trusted run
+        if: needs.locks.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependabot-locks-${{ inputs.number }}-${{ inputs.head }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/requirements
+      - name: Read checks on the prepared commit
+        id: checks
+        if: >-
+          fromJSON(needs.inspect.outputs.candidate).needsLocks == false &&
+          steps.classify.outputs.result != '' &&
+          fromJSON(steps.classify.outputs.result).eligible == true &&
+          fromJSON(steps.classify.outputs.result).approved == true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CANDIDATE: ${{ needs.inspect.outputs.candidate }}
+        with:
+          script: |
+            const { checksAreGreen } = require(`${process.env.GITHUB_WORKSPACE}/scripts/dependabot_maintenance.cjs`);
+            return checksAreGreen(github, context.repo, JSON.parse(process.env.CANDIDATE).pr);
+      - name: Mint repository-scoped write token
+        id: writer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Prepare or queue the verified head
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CANDIDATE: ${{ needs.inspect.outputs.candidate }}
+          DECISION: ${{ steps.classify.outputs.result }}
+          GREEN: ${{ steps.checks.outputs.result }}
+        with:
+          github-token: ${{ steps.writer.outputs.token }}
+          script: |
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const { applyCandidate, LOCK_FILES } = require(`${process.env.GITHUB_WORKSPACE}/scripts/dependabot_maintenance.cjs`);
+            const candidate = JSON.parse(process.env.CANDIDATE);
+            const locks = candidate.needsLocks ? Object.fromEntries(LOCK_FILES.map(file => [
+              file, fs.readFileSync(path.join(process.env.RUNNER_TEMP, "requirements", file)),
+            ])) : {};
+            const result = await applyCandidate({
+              github, repository: context.repo, candidate, decision: JSON.parse(process.env.DECISION || "{}"),
+              lockContents: locks, green: process.env.GREEN === "true",
+            });
+            core.info(`Dependabot PR #${candidate.pr.number}: ${result}`);

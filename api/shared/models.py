@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     Base64Bytes,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SecretStr,
@@ -17,6 +19,23 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+
+def _normalize_query_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise ValueError("Timestamp is out of range in UTC") from exc
+
+
+# Keep accepting offsetless timestamps and date-only values from existing clients.
+UtcQueryDatetime = Annotated[datetime, AfterValidator(_normalize_query_datetime)]
+# Execution logs have historically accepted Python's ISO 8601 forms, including compact ones.
+IsoUtcQueryDatetime = Annotated[
+    UtcQueryDatetime, BeforeValidator(datetime.fromisoformat, json_schema_input_type=str)
+]
 
 
 SEMVER_PATTERN = (

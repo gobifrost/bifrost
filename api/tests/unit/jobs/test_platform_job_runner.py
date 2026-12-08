@@ -1,5 +1,8 @@
-"""Audit identity propagation for durable platform jobs."""
+"""Execution and diagnostics for durable platform jobs."""
 
+import subprocess
+import sys
+import textwrap
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -16,6 +19,68 @@ from src.services.audit_context import current_actor
 
 class _Payload(BaseModel):
     value: str
+
+
+def test_runner_entrypoint_logs_job_id_on_unhandled_handler_failure():
+    job_id, lease_token = uuid4(), uuid4()
+    script = textwrap.dedent(
+        """
+        import runpy
+        import sys
+        from contextlib import asynccontextmanager
+        from unittest.mock import AsyncMock, Mock
+        from uuid import UUID
+
+        from pydantic import BaseModel
+
+        from src.core import database
+        from src.jobs.platform import registry
+        from src.jobs.platform.base import PlatformJobDefinition, PlatformJobPolicy
+        from src.models.orm.platform_jobs import PlatformJob
+        from src.services import platform_jobs
+
+        class Payload(BaseModel):
+            pass
+
+        job = PlatformJob(
+            id=UUID(sys.argv[1]), status="running", job_type="test.failure",
+            payload_version=1, payload={}, requested_by_user_id=sys.argv[1],
+            requested_by_email="operator@example.com", requested_by_name="Operator",
+        )
+        definition = PlatformJobDefinition(
+            job_type=job.job_type,
+            payload_version=1,
+            payload_model=Payload,
+            handler=AsyncMock(side_effect=RuntimeError("unexpected job failure")),
+            policy=PlatformJobPolicy(timeout_seconds=30),
+        )
+
+        @asynccontextmanager
+        async def db_context():
+            yield AsyncMock(execute=AsyncMock(
+                return_value=Mock(scalar_one_or_none=Mock(return_value=job)),
+            ))
+
+        database.get_db_context = db_context
+        database.init_db = AsyncMock()
+        database.close_db = AsyncMock()
+        registry.get_platform_job_definition = Mock(return_value=definition)
+        platform_jobs.finish_platform_job = AsyncMock(return_value=True)
+
+        runpy.run_module("src.jobs.platform.runner", run_name="__main__", alter_sys=True)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(job_id), str(lease_token)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "RuntimeError: unexpected job failure" in result.stderr
+    assert f"Unhandled platform-job handler failure job_id={job_id}" in result.stderr
 
 
 def _running_job(*, payload_version: int, payload: dict[str, object]) -> SimpleNamespace:

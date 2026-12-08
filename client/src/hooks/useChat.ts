@@ -181,9 +181,22 @@ export function useAgent(agentId: string | undefined) {
 		{ enabled: !!agentId },
 	);
 }
-/** Hook to fetch all conversations */
-export function useConversations() {
-	return $api.useQuery("get", "/api/chat/conversations", {});
+/** Hook to fetch conversations, with optional saved-work records beyond recents. */
+export function useConversations({
+	includeIds,
+	spaceId,
+}: {
+	includeIds?: string[];
+	spaceId?: string | null;
+} = {}) {
+	return $api.useQuery("get", "/api/chat/conversations", {
+		params: {
+			query: {
+				include_ids: includeIds?.length ? includeIds : undefined,
+				space_id: spaceId ?? undefined,
+			},
+		},
+	});
 }
 
 /** Hook to fetch a specific conversation */

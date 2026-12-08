@@ -14,9 +14,12 @@ import base64
 import hashlib
 import hmac
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import delete
 
+from src.models.orm.events import Event
 from src.models.orm.executions import Execution
 from tests.e2e.conftest import poll_until, write_and_register
 
@@ -894,6 +897,40 @@ class TestEventDelivery:
             if d["event_subscription_id"] == filtered_sub["id"]
         ]
         assert len(filtered_deliveries) == 0
+
+    @pytest.mark.asyncio
+    async def test_list_events_time_range(self, e2e_client, platform_admin, event_source, db_session):
+        source_id = uuid.UUID(event_source["id"])
+        timestamp = datetime(2026, 9, 1, 12, tzinfo=timezone.utc)
+        events = [
+            Event(
+                event_source_id=source_id,
+                received_at=timestamp + timedelta(minutes=minutes),
+                data={},
+            )
+            for minutes in (-2, 0, 2)
+        ]
+        db_session.add_all(events)
+        await db_session.commit()
+
+        try:
+            for since, until in (
+                ("2026-09-01T11:59:00Z", "2026-09-01T12:01:00Z"),
+                ("2026-09-01T16:59:00+05:00", "2026-09-01T17:01:00+05:00"),
+                ("2026-09-01T11:59:00", "2026-09-01T12:01:00"),
+            ):
+                response = e2e_client.get(
+                    f"/api/events/sources/{source_id}/events",
+                    headers=platform_admin.headers,
+                    params={"since": since, "until": until},
+                )
+                assert response.status_code == 200, response.text
+                body = response.json()
+                assert [item["id"] for item in body["items"]] == [str(events[1].id)], since
+                assert body["total"] == 1
+        finally:
+            await db_session.execute(delete(Event).where(Event.id.in_([event.id for event in events])))
+            await db_session.commit()
 
     def test_list_events(self, e2e_client, platform_admin, event_source):
         """List events for an event source."""

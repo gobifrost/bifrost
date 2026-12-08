@@ -1,4 +1,4 @@
-// Executed only from the trusted pull_request_target base checkout.
+// Executed only from the protected default-branch checkout.
 const LEDGER = "product-updates/dispositions.json";
 // One file per disposition key, so concurrent PRs never edit the same file.
 const ITEMS = "product-updates/dispositions";
@@ -23,51 +23,47 @@ function isActionPinUpdate(file) {
   return added.length > 0 && JSON.stringify(added) === JSON.stringify(removed);
 }
 
+function isDependabotPullRequest(pr, repository) {
+  const fullName = `${repository.owner}/${repository.repo}`;
+  return pr.state === "open" && pr.base.ref === "main" &&
+    pr.user.login === "dependabot[bot]" && pr.user.type === "Bot" &&
+    pr.base.repo.full_name === fullName && pr.head.repo?.full_name === fullName &&
+    pr.head.ref.startsWith("dependabot/");
+}
+
+function isDependencyOnlyUpdate(files, number) {
+  const itemPath = `${ITEMS}/pr-${number}.json`;
+  const isWorkflow = file => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename);
+  return files.some(file => DEPENDENCY_FILES.has(file.filename) || isWorkflow(file)) &&
+    files.every(file => file.status !== "renamed" && (
+      file.filename === LEDGER || file.filename === itemPath ||
+      DEPENDENCY_FILES.has(file.filename) || (isWorkflow(file) && isActionPinUpdate(file))
+    ));
+}
+
 async function readLedgerFile(github, repository, path, ref) {
   const { data: file } = await github.rest.repos.getContent({ ...repository, path, ref });
   if (file.type !== "file" || file.encoding !== "base64") throw new Error("Canonical disposition ledger is unavailable");
   return JSON.parse(Buffer.from(file.content, "base64").toString("utf8"));
 }
 
-async function recordDependabotDisposition({ github, repository, number, alertState }) {
+async function dependabotDisposition({ github, repository, pr, alertState }) {
   if (!["", "OPEN", "FIXED", "DISMISSED"].includes(alertState)) {
     throw new Error("Unknown Dependabot advisory state");
   }
-  const key = `pr:${number}`;
-  const itemPath = `${ITEMS}/${key.replace(":", "-")}.json`;
-  const args = { ...repository, pull_number: number };
-  const { data: pr } = await github.rest.pulls.get(args);
-  if (pr.state !== "open" || pr.base.ref !== "main" ||
-      pr.user.login !== "dependabot[bot]" || pr.user.type !== "Bot" ||
-      pr.head.repo?.full_name !== pr.base.repo.full_name ||
-      pr.base.repo.full_name !== `${repository.owner}/${repository.repo}` ||
-      !pr.head.ref.startsWith("dependabot/")) {
-    throw new Error("Disposition automation requires an open, same-repository Dependabot PR to main");
-  }
-  const files = await github.paginate(github.rest.pulls.listFiles, { ...args, per_page: 100 });
-  if (!files.some(file => DEPENDENCY_FILES.has(file.filename) || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename)) ||
-      files.some(file => file.status === "renamed" ||
-        (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename) && !isActionPinUpdate(file)) ||
-        (file.filename !== LEDGER && file.filename !== itemPath && !DEPENDENCY_FILES.has(file.filename) &&
-          !/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename)))) {
-    // Compatibility repairs need maintainer review, never an automated write or merge.
-    return { changed: false, manualReview: true };
-  }
+  const key = `pr:${pr.number}`;
+  const itemPath = `${ITEMS}/pr-${pr.number}.json`;
   const ledger = await readLedgerFile(github, repository, LEDGER, pr.head.sha);
   if (ledger.schema_version !== 1 || Object.hasOwn(ledger, "items")) {
     throw new Error("Invalid canonical disposition ledger");
   }
-  let existing;
   try {
-    existing = await readLedgerFile(github, repository, itemPath, pr.head.sha);
-  } catch (error) {
-    // A missing file means no disposition has been recorded for this PR yet.
-    if (error.status !== 404) throw error;
-  }
-  // Human decisions, including security notices, always take precedence.
-  if (existing !== undefined) {
+    const existing = await readLedgerFile(github, repository, itemPath, pr.head.sha);
     if (existing.key !== key) throw new Error(`${itemPath} does not hold ${key}`);
-    return { changed: false };
+    return { approved: existing.review?.status === "approved" };
+  } catch (error) {
+    // A missing file is the only condition that permits creating a disposition.
+    if (error.status !== 404) throw error;
   }
   const item = {
     key,
@@ -80,12 +76,10 @@ async function recordDependabotDisposition({ github, repository, number, alertSt
     reason: "Dependabot dependency maintenance; omitted under the repository's customer-facing selection policy. CI and dependency security review remain required.",
     ...(alertState === "OPEN" ? { security_review: { status: "required", review_ref: pr.html_url } } : {}),
   };
-  const { data: commit } = await github.rest.git.getCommit({ ...repository, commit_sha: pr.head.sha });
-  const { data: blob } = await github.rest.git.createBlob({ ...repository, content: `${JSON.stringify(item, null, 2)}\n`, encoding: "utf-8" });
-  const { data: tree } = await github.rest.git.createTree({ ...repository, base_tree: commit.tree.sha, tree: [{ path: itemPath, mode: "100644", type: "blob", sha: blob.sha }] });
-  const { data: update } = await github.rest.git.createCommit({ ...repository, message: "chore: record dependency update disposition", tree: tree.sha, parents: [pr.head.sha] });
-  // Never overwrite a concurrent rebase or a maintainer's branch update.
-  await github.rest.git.updateRef({ ...repository, ref: `heads/${pr.head.ref}`, sha: update.sha, force: false });
-  return { changed: true, sha: update.sha };
+  return {
+    approved: false,
+    addition: { path: itemPath, contents: Buffer.from(`${JSON.stringify(item, null, 2)}\n`).toString("base64") },
+  };
 }
-module.exports = { recordDependabotDisposition };
+
+module.exports = { isDependabotPullRequest, isDependencyOnlyUpdate, dependabotDisposition };
