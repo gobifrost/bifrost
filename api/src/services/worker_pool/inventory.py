@@ -25,6 +25,7 @@ async def list_worker_instances(
         worker.capacity_resource_uid,
         worker.version,
         worker.created_at,
+        worker.drain_acknowledged_at,
         worker.ended_at,
         worker.end_reason,
     )

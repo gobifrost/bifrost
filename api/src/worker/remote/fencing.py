@@ -49,7 +49,9 @@ def current_remote_lease_ref() -> LeaseRef | None:
     return _remote_lease_ref.get()
 
 
-async def fence_remote_owner(db: AsyncSession, *, for_update: bool = False) -> bool:
+async def fence_remote_owner(
+    db: AsyncSession, *, for_update: bool = False, claiming: bool = False
+) -> bool:
     """Lock and validate the current remote API owner for this transaction.
 
     Ordinary API, scheduler, and launcher-child callers have no context and
@@ -59,14 +61,15 @@ async def fence_remote_owner(db: AsyncSession, *, for_update: bool = False) -> b
     serializes with the protected write instead of racing a prior ``EXISTS``
     check. Callers that will update the worker row itself request ``FOR
     UPDATE``; otherwise an owner heartbeat could deadlock by trying to
-    upgrade its own shared lock.
+    upgrade its own shared lock. New claims also require the incarnation
+    to be ready, even if a reconnecting owner has yet to observe its drain.
     """
 
     ref = current_remote_lease_ref()
     if ref is None:
         return True
     lease = ref.lease
-    worker_id = await db.scalar(
+    owner = (
         select(ExecutionWorker.id)
         .where(
             ExecutionWorker.id == lease.worker_id,
@@ -75,9 +78,10 @@ async def fence_remote_owner(db: AsyncSession, *, for_update: bool = False) -> b
             ExecutionWorker.remote_session_generation == lease.session_generation,
             ExecutionWorker.remote_owner_lease_expires_at > func.now(),
         )
-        .with_for_update(read=not for_update)
     )
-    return worker_id is not None
+    if claiming:
+        owner = owner.where(ExecutionWorker.state == "ready")
+    return await db.scalar(owner.with_for_update(read=not for_update)) is not None
 
 
 __all__ = [
