@@ -82,6 +82,10 @@ _worker_secrets: set[str] | None = None
 def capture_worker_secrets() -> Iterator[None]:
     """Collect registrations from all threads for one isolated worker run."""
     global _worker_secrets
+    if _worker_secrets is not None:
+        yield
+        return
+
     _worker_secrets = set()
     try:
         yield

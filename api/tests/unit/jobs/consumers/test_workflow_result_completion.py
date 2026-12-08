@@ -60,6 +60,25 @@ def test_child_pipe_rejects_invalid_frames(frame):
     assert result["error_type"] == "SerializationError"
 
 
+def test_child_encoding_scrubs_registered_values_in_object_text():
+    from bifrost._context import capture_worker_secrets, register_secret
+
+    secret = "example-fixture-value"
+
+    class ResultWithText:
+        def __str__(self):
+            return f"label: {secret}"
+
+    read_end, write_end = Pipe(duplex=False)
+    with read_end, write_end, capture_worker_secrets():
+        with capture_worker_secrets():
+            register_secret(secret)
+        assert _send_child_result(write_end, {"success": True, "result": ResultWithText()})
+        result = _RecvQueue(read_end).get(timeout=1)
+
+    assert result["result"] == "label: [REDACTED]"
+
+
 def _cycle():
     result = []
     result.append(result)

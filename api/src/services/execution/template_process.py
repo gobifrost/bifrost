@@ -37,6 +37,7 @@ from multiprocessing.connection import Connection
 from typing import Any, Literal, get_args
 
 from src.core.log_safety import configure_service_logging
+from src.core.secret_string import redact_stream_text
 from src.core.workflow_result import (
     RESULT_PYTHON_TYPE_KEY,
     SerializationError,
@@ -134,18 +135,23 @@ def _reject_json_constant(value: str) -> None:
 
 def _encode_child_result(result: dict[str, Any]) -> bytes:
     """Encode the child payload without changing the persisted result type."""
+    from bifrost._context import collect_worker_secrets
+
+    def render(value: Any) -> str:
+        return redact_stream_text(str(value), collect_worker_secrets())
+
     if result.get("success") is not True or "service" in result:
-        return json.dumps(result, default=str, allow_nan=False).encode()
-    output = encode_workflow_result(result["result"]) if result.get("result") is not None else None
+        return json.dumps(result, default=render, allow_nan=False).encode()
+    output = encode_workflow_result(result["result"], render=render) if result.get("result") is not None else None
     envelope = {key: value for key, value in result.items() if key != "result"}
     for key, subject in (("variables", "Captured workflow variables"), ("execution_context", "Workflow execution context")):
         if envelope.get(key) is not None:
-            envelope[key] = encode_workflow_result(envelope[key], subject=subject).value
+            envelope[key] = encode_workflow_result(envelope[key], subject=subject, render=render).value
     if output is None:
         envelope["result"] = None
-        return json.dumps(envelope, default=str, allow_nan=False).encode()
+        return json.dumps(envelope, default=render, allow_nan=False).encode()
     envelope[RESULT_PYTHON_TYPE_KEY] = output.python_type
-    prefix = json.dumps(envelope, default=str, allow_nan=False)
+    prefix = json.dumps(envelope, default=render, allow_nan=False)
     return (prefix[:-1] + ', "result": ' + output.json_text + "}").encode()
 
 
@@ -618,12 +624,15 @@ def _handle_fork_request(
             finally:
                 os._exit(exit_code)
         else:
+            from bifrost._context import capture_worker_secrets
+
             exit_code = 1
             try:
-                _run_forked_child(
-                    work_recv, result_send, worker_id,
-                    sdk_socket_path=sdk_socket_path,
-                )
+                with capture_worker_secrets():
+                    _run_forked_child(
+                        work_recv, result_send, worker_id,
+                        sdk_socket_path=sdk_socket_path,
+                    )
                 exit_code = 0
             finally:
                 os._exit(exit_code)
@@ -760,7 +769,11 @@ def _run_forked_child(
             spans = take_child_spans()
             if spans:
                 result[CHILD_SPANS_KEY] = spans
-            sent_original_result = _send_child_result(result_send, result)
+            from bifrost._context import collect_worker_secrets
+            from src.services.execution.engine import _runtime_logging_scope
+
+            with _runtime_logging_scope(logging.getLogger(), collect_worker_secrets):
+                sent_original_result = _send_child_result(result_send, result)
 
             logger.info(
                 f"Worker {worker_id} completed execution: {execution_id[:8]}... "
