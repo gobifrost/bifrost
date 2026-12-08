@@ -369,13 +369,27 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 			};
 		};
 
-		const first = await submit("[fixture:delegate] Ask the specialist for the fixture result.");
+		const first = await submit("[fixture:delegate] Ask the specialist whether we can schedule the ticket.");
 		conversationId = first.conversation.id;
 		expect(first.conversation.agent_id).toBeNull();
-		const child = page.getByRole("link", { name: `${specialistName} completed` });
+		const child = page.getByRole("button", { name: `${specialistName} completed` });
+		const inspectorLink = page.getByRole("link", { name: `Open ${specialistName} run in a new tab` });
+		const finding = "The customer confirmed Thursday at 10 AM. Nina owns the ticket.";
+		const parentAnswer = page.getByRole("article", { name: "Assistant message" }).getByText(
+			"Yes. Nina can schedule the appointment for Thursday at 10 AM.", { exact: true },
+		);
+		const details = page.getByRole("region", { name: `${specialistName} details` });
 		await expect(child).toBeVisible();
-		await expect(page.getByRole("article", { name: "Assistant message" }).getByText("ok", { exact: true })).toBeVisible();
-		const path = await child.getAttribute("href");
+		await expect(parentAnswer).toBeVisible();
+		await expect(child).toHaveAttribute("aria-expanded", "false");
+		await child.click();
+		await expect(details.getByText("Check the ticket for a confirmed appointment time and owner.")).toBeVisible();
+		await expect(details.getByText(finding, { exact: true })).toBeVisible();
+		await expect(parentAnswer).toBeVisible();
+		await child.locator("xpath=../../..").screenshot({ path: "playwright-results/screenshots/specialist-result-expanded.png" });
+		await child.click();
+		await expect(details).toBeHidden();
+		const path = await inspectorLink.getAttribute("href");
 		expect(path).toContain(`/agents/${agentId}/runs/`);
 
 		const next = await submit(`@[${specialistName}] [fixture:mention] Handle this turn.`);
@@ -383,9 +397,16 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 		await expect(page.getByRole("article", { name: "Assistant message" }).getByText("The specialist handled the mention.", { exact: true })).toBeVisible();
 		await expect(page.getByText(/switched to|routed to/i)).toHaveCount(0);
 		await page.reload();
-		await expect(child).toHaveAttribute("href", path!);
+		await expect(child).toHaveAttribute("aria-expanded", "false");
 		await child.click();
-		await expect(page).toHaveURL(new RegExp(`${path}$`));
+		await expect(details.getByText(finding, { exact: true })).toBeVisible();
+		await expect(inspectorLink).toHaveAttribute("href", path!);
+		const inspectorPage = page.waitForEvent("popup");
+		await inspectorLink.click();
+		const inspector = await inspectorPage;
+		await expect(inspector).toHaveURL(new RegExp(`${path}$`));
+		await expect(page).toHaveURL(new RegExp(`/chat/${conversationId}$`));
+		await inspector.close();
 	} finally {
 		if (conversationId) await expectDeleted(await api.delete(`/api/chat/conversations/${conversationId}`));
 		if (agentId) await expectDeleted(await api.delete(`/api/agents/${agentId}`));

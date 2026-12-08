@@ -6,8 +6,8 @@
  */
 
 import { useEffect, useRef, useMemo, useState, useCallback } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Bot, ChevronRight, MessageSquare } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { Bot, MessageSquare } from "lucide-react";
 import { MessageHistoryError } from "./MessageHistoryError";
 import { ChatMessage } from "./ChatMessage";
 import { ChatAttachmentList } from "./ChatAttachmentList";
@@ -16,6 +16,7 @@ import { ToolExecutionCard } from "./ToolExecutionCard";
 import { ToolExecutionBadge } from "./ToolExecutionBadge";
 import { ToolExecutionGroup } from "./ToolExecutionGroup";
 import { ChatSystemEvent, type SystemEvent } from "./ChatSystemEvent";
+import { ChatSpecialistActivity } from "./ChatSpecialistActivity";
 import { ChatRunActivity, getActiveRunLabel } from "./ChatRunActivity";
 import { NeedsReauthCard, extractNeedsReauth } from "./NeedsReauthCard";
 import { TodoList } from "./TodoList";
@@ -57,7 +58,7 @@ type TimelineItem =
 	| { type: "message"; data: MessagePublic; timestamp: string }
 	| { type: "tool_group"; data: MessagePublic[]; timestamp: string }
 	| { type: "event"; data: SystemEvent; timestamp: string }
-	| { type: "subagent"; data: NonNullable<MessagePublic["subagent"]>; timestamp: string };
+	| { type: "subagent"; data: NonNullable<MessagePublic["subagent"]>; message: MessagePublic; timestamp: string };
 
 interface ConversationTurn {
 	user: TimelineItem;
@@ -423,7 +424,7 @@ export function ChatWindow({
 
 			if (msg.subagent) {
 				flushToolGroup();
-				items.push({ type: "subagent", data: msg.subagent, timestamp: msg.created_at });
+				items.push({ type: "subagent", data: msg.subagent, message: msg, timestamp: msg.created_at });
 			} else if (msg.role === "tool_call") {
 				currentToolGroup.push(msg);
 			} else {
@@ -737,29 +738,14 @@ export function ChatWindow({
 		}
 
 		if (item.type === "subagent") {
-			const { agent_id, run_id, agent_name, status } = item.data;
-			const label = (
-				<>
-					<Bot aria-hidden="true" className="size-4 shrink-0" />
-					<span className="truncate font-medium">{agent_name}</span>
-					<span className="text-xs capitalize">{status.replaceAll("_", " ")}</span>
-				</>
-			);
-			const rowClass = "inline-flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1 text-sm text-muted-foreground";
 			return (
-				<div key={run_id} className="px-4">
-					{canOpenAgentRuns ? (
-						<Link
-							className={`${rowClass} hover:text-foreground focus-visible:outline-2`}
-							to={`/agents/${agent_id}/runs/${run_id}`}
-						>
-							{label}
-							<ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
-						</Link>
-					) : (
-						<span className={rowClass}>{label}</span>
-					)}
-				</div>
+				<ChatSpecialistActivity
+					key={item.data.run_id}
+					activity={item.data}
+					task={item.message.tool_input?.task}
+					result={item.message.tool_result}
+					canOpenRun={canOpenAgentRuns}
+				/>
 			);
 		}
 

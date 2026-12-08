@@ -127,10 +127,12 @@ def _chat_content(request: dict[str, object]) -> str:
         messages = request.get("messages")
         if isinstance(messages, list):
             parts = [str(message.get("content")) for message in messages if message.get("role") == "system"]
-            if "Fixture specialist instructions." in " ".join(parts) and any(
-                "[fixture:mention]" in str(message.get("content")) for message in messages
-            ):
-                return "The specialist handled the mention."
+            if "Fixture specialist instructions." in " ".join(parts):
+                if any("[fixture:mention]" in str(message.get("content")) for message in messages):
+                    return "The specialist handled the mention."
+                return "The customer confirmed Thursday at 10 AM. Nina owns the ticket."
+            if any("[fixture:delegate]" in str(message.get("content")) for message in messages):
+                return "Yes. Nina can schedule the appointment for Thursday at 10 AM."
     if request.get("model") == "fixture-summary":
         return json.dumps(
             {
@@ -185,7 +187,7 @@ def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
         name = "delegate_to_specialist"
         description = functions[name]["description"]
         specialist = next(line for line in description.splitlines() if ": Fixture Specialist " in line)
-        arguments = {"agent_id": specialist.split(":", 1)[0], "task": "Return the fixture result"}
+        arguments = {"agent_id": specialist.split(":", 1)[0], "task": "Check the ticket for a confirmed appointment time and owner."}
     else:
         return None
     return {
