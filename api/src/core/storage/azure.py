@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,13 @@ from src.core.storage.contracts import (
     ObjectPage, ObjectRead, ObjectSummary, ObjectVersion, PageCursor,
     SignedRequest, StorageConfigurationError, StorageError, StreamWriteResult,
     WriteOptions, WriteResult,
+)
+
+# azure-core's HttpLoggingPolicy logs each request and response, headers
+# included, at INFO: about 15 lines per blob call under the processes' INFO
+# root logger. Keep its warnings and errors.
+logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(
+    logging.WARNING
 )
 
 STREAM_PART_SIZE = 8 * 1024**2
