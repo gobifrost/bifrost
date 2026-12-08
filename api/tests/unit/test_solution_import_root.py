@@ -14,6 +14,7 @@ e2e once deploy exists.
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
@@ -61,3 +62,13 @@ def test_clear_restores_repo_only() -> None:
     mcs.clear_solution_context()
     assert mcs.get_solution_context() is None
     assert mcs._candidate_storage_paths("a.py") == ["a.py"]
+
+
+async def test_non_worker_task_inherits_its_own_solution_context() -> None:
+    sid = uuid.uuid4()
+    mcs.set_solution_context(sid, global_repo_access=False)
+    task = asyncio.create_task(asyncio.to_thread(mcs.get_solution_context))
+    mcs.clear_solution_context()
+
+    assert await task == mcs.SolutionContext(str(sid), False)
+    assert mcs.get_solution_context() is None

@@ -15,7 +15,8 @@ import os
 import sys
 import threading
 from contextlib import suppress
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, cast
 from uuid import UUID
@@ -48,12 +49,6 @@ SOLUTIONS_ROOT = "_solutions"
 # _solutions/{solution_id}/ — for the entry workflow's own code AND its
 # `from modules.x import y` imports — falling back to the bare _repo/ root ONLY
 # when the install's global_repo_access flag is on (success-criteria §3.5).
-#
-# The context is thread-local: each forked worker runs a single execution on one
-# thread, and the import system runs synchronously on that thread, so a
-# thread-local correctly scopes the root to exactly one execution with no
-# cross-execution bleed. No active context == unchanged _repo/ behavior.
-_solution_ctx = threading.local()
 
 
 @dataclass(frozen=True)
@@ -75,34 +70,66 @@ class ModuleResolution:
     storage_path: str | None = None
 
 
+@dataclass(frozen=True)
+class _ImportState:
+    solution: SolutionContext | None = None
+    resolutions: dict[str, ModuleResolution] = field(default_factory=dict)
+
+
+# The pool gives each execution its own child process. Use that boundary for
+# Solution scope and the resolution memo so even threads that don't inherit
+# ContextVars see the active execution. Other callers keep task-local scope.
+_execution_child = False
+_child_import_state = _ImportState()
+_solution_ctx: ContextVar[_ImportState | None] = ContextVar("solution_import_state", default=None)
+_thread_state = threading.local()
+
+
 class ModuleResolutionError(RuntimeError):
     """Raised when targeted module resolution cannot reach the API."""
 
 
 def set_solution_context(solution_id: UUID | str, global_repo_access: bool) -> None:
-    """Activate the solution import root for the current thread/execution."""
-    _solution_ctx.value = SolutionContext(
+    """Activate the Solution import root for this execution."""
+    global _child_import_state
+    solution = SolutionContext(
         solution_id=str(solution_id), global_repo_access=bool(global_repo_access)
     )
-    _solution_ctx.resolution_cache = {}
+    state = _ImportState(solution)
+    if _execution_child:
+        _child_import_state = state
+    else:
+        _solution_ctx.set(state)
 
 
 def clear_solution_context() -> None:
-    """Deactivate the solution import root (restore plain _repo/ behavior)."""
-    _solution_ctx.value = None
-    _solution_ctx.resolution_cache = {}
+    """Clear the Solution import root and its resolution memo."""
+    global _child_import_state
+    if _execution_child:
+        _child_import_state = _ImportState()
+    else:
+        _solution_ctx.set(None)
+        _thread_state.resolutions = {}
+
+
+def _active_import_state() -> _ImportState | None:
+    return _child_import_state if _execution_child else _solution_ctx.get()
 
 
 def get_solution_context() -> SolutionContext | None:
-    """Return the active solution context for this thread, or None."""
-    return getattr(_solution_ctx, "value", None)
+    """Return the active Solution context, if any."""
+    state = _active_import_state()
+    return state.solution if state is not None else None
 
 
-def _get_resolution_cache() -> dict[tuple[str, str | None, bool], ModuleResolution]:
-    cache = getattr(_solution_ctx, "resolution_cache", None)
+def _get_resolution_cache() -> dict[str, ModuleResolution]:
+    state = _active_import_state()
+    if state is not None:
+        return state.resolutions
+    cache = getattr(_thread_state, "resolutions", None)
     if cache is None:
         cache = {}
-        _solution_ctx.resolution_cache = cache
+        _thread_state.resolutions = cache
     return cache
 
 
@@ -112,12 +139,12 @@ def _get_http_client() -> Any:
     It refreshes and replays a request only on the API's ``refresh_required``
     challenge, within the request's refresh budget, like every SDK client.
     """
-    client = getattr(_solution_ctx, "http_client", None)
+    client = getattr(_thread_state, "http_client", None)
     if client is None:
         from bifrost._refreshing import RefreshingClient
 
         client = RefreshingClient(timeout=10.0, refresh=_refresh_engine_access_token)
-        _solution_ctx.http_client = client
+        _thread_state.http_client = client
     return client
 
 
@@ -139,13 +166,13 @@ def _fetch_extensions() -> dict[str, Any]:
 
 
 def _close_http_client() -> None:
-    client = getattr(_solution_ctx, "http_client", None)
+    client = getattr(_thread_state, "http_client", None)
     if client is not None:
         # Teardown must not replace the workflow result with a transport-close
         # failure; the process is exiting and owns no reusable client state.
         with suppress(Exception):
             client.close()
-        _solution_ctx.http_client = None
+        _thread_state.http_client = None
 
 
 def _candidate_storage_paths(path: str) -> list[str]:
@@ -177,9 +204,6 @@ class _StorageReaderState:
 
 _storage_reader = _StorageReaderState()
 _sync_redis_client: Any = None
-# Set only by TemplateProcess after fork. It is process-local by virtue of
-# fork's copy-on-write memory and never comes from workflow-controlled input.
-_execution_child = False
 
 
 def mark_execution_child() -> None:
@@ -556,14 +580,8 @@ def resolve_module_sync(name: str) -> ModuleResolution:
     ):
         return ModuleResolution(kind="not_found", path=name.replace(".", "/"))
 
-    ctx = get_solution_context()
-    cache_key = (
-        name,
-        ctx.solution_id if ctx is not None else None,
-        ctx.global_repo_access if ctx is not None else False,
-    )
     cache = _get_resolution_cache()
-    cached = cache.get(cache_key)
+    cached = cache.get(name)
     if cached is not None:
         return cached
 
@@ -582,7 +600,7 @@ def resolve_module_sync(name: str) -> ModuleResolution:
     if resolution is None:
         raise ModuleResolutionError(f"Module resolver unavailable for {name}")
 
-    cache[cache_key] = resolution
+    cache[name] = resolution
     return resolution
 
 

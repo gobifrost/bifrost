@@ -54,7 +54,7 @@ def _resolution(
 
 @pytest.fixture(autouse=True)
 def _fresh_resolution_memo():
-    """Isolate the thread-local execution memo between tests."""
+    """Isolate the execution memo between tests."""
     mcs.clear_solution_context()
     yield
     mcs.clear_solution_context()

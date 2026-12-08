@@ -334,7 +334,7 @@ def test_the_cold_module_fetch_refreshes_on_the_challenge(monkeypatch: pytest.Mo
     http = RefreshingClient(
         refresh=module_cache_sync._refresh_engine_access_token, transport=httpx.MockTransport(server)
     )
-    monkeypatch.setattr(module_cache_sync._solution_ctx, "http_client", http, raising=False)
+    monkeypatch.setattr(module_cache_sync, "_get_http_client", lambda: http)
 
     module = module_cache_sync._fetch_module_from_api("modules/x.py")
 

@@ -65,13 +65,38 @@ def test_solution_deploy_resolves_local_workflows_and_blocks_global_import(
     vendored_workflow_id = uuid.uuid4()
 
     solution_files = {
-        "modules/calc.py": "VALUE = 42\n",
+        "modules/thread_calc.py": "VALUE = 12\n",
+        "modules/executor_calc.py": "VALUE = 14\n",
+        "modules/to_thread_calc.py": "VALUE = 16\n",
         "workflows/answer.py": (
-            "from modules.calc import VALUE\n"
+            "import asyncio\n"
+            "from concurrent.futures import Future\n"
+            "from threading import Thread\n"
             "from bifrost import workflow\n\n"
             "@workflow\n"
             "async def answer():\n"
-            "    return {'value': VALUE}\n"
+            "    raw = Future()\n"
+            "    def load_in_thread():\n"
+            "        try:\n"
+            "            from modules.thread_calc import VALUE\n"
+            "            raw.set_result(VALUE)\n"
+            "        except Exception as exc:\n"
+            "            raw.set_exception(exc)\n"
+            "    def load_in_executor():\n"
+            "        from modules.executor_calc import VALUE\n"
+            "        return VALUE\n"
+            "    def load_in_to_thread():\n"
+            "        from modules.to_thread_calc import VALUE\n"
+            "        return VALUE\n"
+            "    thread = Thread(target=load_in_thread)\n"
+            "    thread.start()\n"
+            "    thread.join()\n"
+            "    loop = asyncio.get_running_loop()\n"
+            "    return {\n"
+            "        'thread': raw.result(),\n"
+            "        'executor': await loop.run_in_executor(None, load_in_executor),\n"
+            "        'to_thread': await asyncio.to_thread(load_in_to_thread),\n"
+            "    }\n"
         ),
         "workflows/uses_shared.py": (
             "from shared.vend_calc import VALUE\n"
@@ -144,7 +169,7 @@ def test_solution_deploy_resolves_local_workflows_and_blocks_global_import(
         e2e_client, headers, "workflows/answer.py::answer", request_sync=True
     )
     assert local["status"] == "Success", local
-    assert local["result"] == {"value": 42}
+    assert local["result"] == {"thread": 12, "executor": 14, "to_thread": 16}
 
     # The vendored module resolves after deploy by the remapped entity ID,
     # even though global_repo_access is disabled.

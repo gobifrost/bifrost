@@ -89,7 +89,7 @@ def test_switching_solution_evicts_other_solutions_module(_clean_sys_modules, mo
     try:
         clear_workspace_modules()
     finally:
-        mcs._solution_ctx.value = None
+        mcs.clear_solution_context()
 
     # A's modules.foo must be gone so B re-imports from its own root.
     assert "modules.foo" not in sys.modules, (
@@ -119,7 +119,7 @@ def test_same_solution_keeps_its_module(_clean_sys_modules, monkeypatch):
     try:
         clear_workspace_modules()
     finally:
-        mcs._solution_ctx.value = None
+        mcs.clear_solution_context()
 
     # Known module + unchanged content → kept.
     assert "modules.foo" in sys.modules
@@ -151,8 +151,10 @@ async def test_run_execution_refreshes_modules_and_clears_context_on_failure(mon
     import src.services.execution.worker as worker
 
     sid = str(uuid.uuid4())
-    calls: list[tuple[str, object]] = []
+    scopes: list[mcs.SolutionContext | None] = []
 
+    monkeypatch.setattr(mcs, "_execution_child", False)
+    mcs.mark_execution_child()
     monkeypatch.setattr(worker, "_set_process_engine_credentials", lambda _ctx: True)
     monkeypatch.setattr(worker, "_get_resource_usage", lambda: (0, 0.0, 0.0))
     monkeypatch.setattr(worker, "_capture_metrics", lambda *_args: types.SimpleNamespace(
@@ -162,42 +164,25 @@ async def test_run_execution_refreshes_modules_and_clears_context_on_failure(mon
         cpu_system_seconds=0.0,
         cpu_total_seconds=0.0,
     ))
-    monkeypatch.setattr(
-        mcs,
-        "set_solution_context",
-        lambda solution_id, global_repo_access=False: calls.append(
-            ("set_context", solution_id)
-        ),
-    )
-    monkeypatch.setattr(
-        mcs,
-        "clear_solution_context",
-        lambda: calls.append(("clear_context", None)),
-    )
-
     def _fail_refresh():
-        calls.append(("clear_modules", None))
+        scopes.append(mcs.get_solution_context())
         raise RuntimeError("refresh failed")
 
     monkeypatch.setattr(worker, "_clear_workspace_modules", _fail_refresh)
 
-    result = await worker.run_execution(
-        "exec-direct",
-        {
-            "solution_id": sid,
-            "solution_global_repo_access": False,
-            "caller": {
-                "user_id": str(uuid.uuid4()),
-                "email": "user@example.com",
-                "name": "User",
-            },
+    context = {
+        "caller": {
+            "user_id": str(uuid.uuid4()),
+            "email": "user@example.com",
+            "name": "User",
         },
-    )
+    }
+    try:
+        result = await worker.run_execution("exec-solution", {**context, "solution_id": sid})
+        await worker.run_execution("exec-workspace", context)
+    finally:
+        mcs.clear_solution_context()
 
     assert result["status"] == "Failed"
     assert result["error_type"] == "RuntimeError"
-    assert calls == [
-        ("set_context", sid),
-        ("clear_modules", None),
-        ("clear_context", None),
-    ]
+    assert scopes == [mcs.SolutionContext(sid, False), None]
