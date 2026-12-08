@@ -834,6 +834,28 @@ class ProductUpdatesTests(unittest.TestCase):
                 self.assertEqual(["missing canonical disposition for pr:11"], errors)
                 self.assertEqual([], notices)
 
+    def test_dependabot_can_wait_for_its_disposition_until_queueing(self) -> None:
+        repo = {"full_name": "gobifrost/bifrost"}
+        pr = {
+            "number": 11, "state": "open", "draft": False,
+            "user": {"login": "dependabot[bot]", "type": "Bot"},
+            "head": {"ref": "dependabot/pip/group", "repo": repo},
+            "base": {"ref": "main", "repo": repo},
+        }
+        errors, notices = product_updates.validate_event(
+            {"pull_request": pr}, self.disposition_data(),
+        )
+        self.assertEqual([], errors)
+        self.assertIn("pr-11.json before queueing", notices[0])
+        for event in (
+            {"merge_group": {"pull_requests": [pr]}},
+            {"pull_request": {**pr, "head": {**pr["head"], "repo": {"full_name": "other/fork"}}}},
+            {"pull_request": {**pr, "user": {"login": "maintainer", "type": "User"}}},
+        ):
+            errors, notices = product_updates.validate_event(event, self.disposition_data())
+            self.assertEqual(["missing canonical disposition for pr:11"], errors)
+            self.assertEqual([], notices)
+
     def test_draft_disposition_and_highlight_require_approval_before_ready(self) -> None:
         entry = self.entry_data()
         entry["contributors"] = [
