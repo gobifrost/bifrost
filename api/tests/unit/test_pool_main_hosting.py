@@ -14,6 +14,7 @@ import pytest
 
 from src.services.kubernetes_execution import KubernetesPolicy
 from src.services.memory_requests import MIB, MemoryBudget
+from src.services.service_claim import ServiceClaimLoop
 from src.worker import pool_main
 from src.worker.admission import Admission
 from src.worker.pool_main import PoolClaim, PoolWorker
@@ -628,3 +629,54 @@ async def test_a_workflow_consumer_assertion_propagates_after_releasing_admissio
     assert raised.value is failure
     assert worker.admission.starting_workflows() == 0
     assert worker.admission.free_bytes() == GIB
+
+
+async def test_stop_closes_execution_platform_job_and_service_claims(monkeypatch) -> None:
+    worker = _worker_with_pool()
+    assert worker.admission is not None
+    service_loop = ServiceClaimLoop(
+        worker_id="worker", pool=object(), claiming=worker.admission.claiming
+    )
+    executions = AsyncMock(return_value=None)
+    jobs = AsyncMock(return_value=None)
+    services = AsyncMock(return_value=False)
+    monkeypatch.setattr(pool_main, "claim_next", executions)
+    monkeypatch.setattr(worker, "_claim_platform_job", jobs)
+    monkeypatch.setattr(service_loop, "_claim_and_launch", services)
+
+    async def recover() -> None:
+        # Let the job loop attempt admission once, then leave it.
+        worker._platform_stop.set()
+
+    monkeypatch.setattr(pool_main, "recover_expired_platform_jobs", recover)
+    worker.request_stop()
+
+    assert await worker._claim_and_start() is None
+    await worker._platform_job_loop()
+    await service_loop._claim_available()
+    executions.assert_not_awaited()
+    jobs.assert_not_awaited()
+    services.assert_not_awaited()
+
+
+async def test_drain_ack_waits_for_the_claim_inside_the_shared_gate(monkeypatch) -> None:
+    worker = _worker_with_pool()
+    assert worker.admission is not None
+    waiting = asyncio.Event()
+    wait_for_claims = worker.admission.wait_for_claims
+    acknowledge = AsyncMock()
+    monkeypatch.setattr(pool_main, "acknowledge_drain", acknowledge)
+
+    async def wait_for_settlement() -> None:
+        waiting.set()
+        await wait_for_claims()
+
+    monkeypatch.setattr(worker.admission, "wait_for_claims", wait_for_settlement)
+    async with worker.admission.claiming() as fits:
+        assert fits == GIB
+        draining = asyncio.create_task(worker._drain())
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        acknowledge.assert_not_awaited()
+
+    await asyncio.wait_for(draining, timeout=1)
+    acknowledge.assert_awaited_once_with(worker.incarnation_id)

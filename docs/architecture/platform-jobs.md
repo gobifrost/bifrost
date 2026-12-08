@@ -14,6 +14,9 @@ operations, and agent-summary backfills.
 Feature-specific rows that remain for API compatibility are projections; they
 do not own execution.
 
+During Compose upgrades, the [static worker handoff](../runbooks/static-worker-handoff.md)
+closes local platform-job admission alongside the other work types.
+
 ## When to use it
 
 Use a platform job when a unit of work is user-initiated or independently

@@ -365,6 +365,7 @@ class WorkerInstance(BaseModel):
     capacity_resource_uid: str | None
     version: str | None
     created_at: AwareDatetime
+    drain_acknowledged_at: AwareDatetime | None
     ended_at: AwareDatetime | None
     end_reason: str | None
 

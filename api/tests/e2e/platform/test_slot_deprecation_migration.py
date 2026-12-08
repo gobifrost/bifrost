@@ -13,10 +13,8 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from alembic import command
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from src.models.orm.execution_workers import ExecutionWorker
-from src.models.orm.scheduler_diagnostics import SchedulerReplica
 from tests.e2e.platform.test_r2b_roles_migration_rehearsal import (
     _alembic_config,
     _create_database,
@@ -59,32 +57,38 @@ async def _assert_compatible_writers(connection: AsyncConnection) -> None:
         SELECT runs_platform_jobs FROM scheduler_replicas WHERE id = 'old-after-upgrade'
     """)) is False
 
-    # New code omits both legacy fields. Older readers still receive usable
-    # values, including for an API control process that runs no platform jobs.
-    async with AsyncSession(bind=connection, expire_on_commit=False) as session:
-        worker = ExecutionWorker(form="static", state="starting", resource_class="standard")
-        replica = SchedulerReplica(id="new-api", hostname="new", pid=4, runs_platform_jobs=False)
-        session.add_all([worker, replica])
-        await session.flush()
-        assert await connection.scalar(sa.text(
-            "SELECT slots FROM execution_workers WHERE id = :id"
-        ), {"id": worker.id}) == 0
-        assert await connection.scalar(sa.text(
-            "SELECT job_slots FROM scheduler_replicas WHERE id = 'new-api'"
-        )) == 0
-        replica.runs_platform_jobs = True
-        await session.flush()
-        assert await connection.scalar(sa.text(
-            "SELECT job_slots FROM scheduler_replicas WHERE id = 'new-api'"
-        )) == 1
+    # Model the writers at the deprecation revision. Current ORM mappings can
+    # reference columns that do not exist in the historical round trip.
+    worker_id = uuid4()
+    await connection.execute(sa.text("""
+        INSERT INTO execution_workers (id, form, state, resource_class, active_runs, runs_handled)
+        VALUES (:id, 'static', 'starting', 'standard', 0, 0)
+    """), {"id": worker_id})
+    assert await connection.scalar(sa.text(
+        "SELECT slots FROM execution_workers WHERE id = :id"
+    ), {"id": worker_id}) == 0
 
-        # Legacy heartbeats can still update the same row during a handoff.
-        await connection.execute(sa.text("""
-            UPDATE scheduler_replicas SET job_slots = 0 WHERE id = 'new-api'
-        """))
-        await session.refresh(replica)
-        assert replica.runs_platform_jobs is False
-        await session.commit()
+    await connection.execute(sa.text("""
+        INSERT INTO scheduler_replicas (id, hostname, pid, runs_platform_jobs)
+        VALUES ('new-api', 'new', 4, false)
+    """))
+    assert await connection.scalar(sa.text("""
+        SELECT job_slots FROM scheduler_replicas WHERE id = 'new-api'
+    """)) == 0
+    await connection.execute(sa.text("""
+        UPDATE scheduler_replicas SET runs_platform_jobs = true WHERE id = 'new-api'
+    """))
+    assert await connection.scalar(sa.text("""
+        SELECT job_slots FROM scheduler_replicas WHERE id = 'new-api'
+    """)) == 1
+
+    # Legacy heartbeats can still update the same row during a handoff.
+    await connection.execute(sa.text("""
+        UPDATE scheduler_replicas SET job_slots = 0 WHERE id = 'new-api'
+    """))
+    assert await connection.scalar(sa.text("""
+        SELECT runs_platform_jobs FROM scheduler_replicas WHERE id = 'new-api'
+    """)) is False
 
 
 async def _assert_legacy_rollback(connection: AsyncConnection) -> None:

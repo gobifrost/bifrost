@@ -218,7 +218,7 @@ async def claim_platform_job(
     async with get_db_context() as db:
         from src.worker.remote.fencing import fence_remote_owner
 
-        if not await fence_remote_owner(db):
+        if not await fence_remote_owner(db, claiming=True):
             return None
         candidate_ids = (
             (

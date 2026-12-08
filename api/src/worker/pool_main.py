@@ -66,6 +66,7 @@ from src.services.worker_pool.claims import (
     PoolClaim,
     SUPPORTED_HANDLERS,
     admit_worker,
+    acknowledge_drain,
     begin_drain,
     begin_idle_drain,
     claim_next,
@@ -198,7 +199,12 @@ class PoolWorker:
     def request_stop(self) -> None:
         """SIGTERM or SIGINT: stop claiming and drain within the grace."""
         self._terminating.set()
+        self._stop_claiming()
+
+    def _stop_claiming(self) -> None:
         self._stop.set()
+        if self.admission is not None and self.hosts_remote_work:
+            self.admission.close_claims()
 
     async def _idle_seconds(self) -> int:
         """Idle time, read again at most every ``POLICY_REFRESH_SECONDS``."""
@@ -449,6 +455,8 @@ class PoolWorker:
                     workflow_growth=pool.workflow_growth,
                     claims_open=self._claims_open,
                 )
+        if self._stop.is_set():
+            self._stop_claiming()
         if self._workflow_consumer is not None:
             pool = self._workflow_consumer._pool
             pool.memory_kill_growth_bytes = max(
@@ -486,6 +494,7 @@ class PoolWorker:
                     and time.monotonic() - last_activity >= await self._idle_seconds()
                 ):
                     if await begin_idle_drain(self.incarnation_id):
+                        self._stop_claiming()
                         return
                     # Part of the warm minimum: stay ready and look again later.
                     last_activity = time.monotonic()
@@ -494,6 +503,7 @@ class PoolWorker:
                     and time.monotonic() - started >= self.settings.pool_max_lifetime_seconds
                 ):
                     await begin_drain(self.incarnation_id, "max_lifetime")
+                    self._stop_claiming()
                     return
             except asyncio.CancelledError:
                 raise
@@ -539,7 +549,7 @@ class PoolWorker:
             # Nothing while over the memory threshold: work waits for an
             # executor with room, and the controller starts one if none has it.
             self._admission_blocked = fits is None
-            if fits is None:
+            if fits is None or self._stop.is_set():
                 return None
             claim = await claim_next(
                 self.incarnation_id,
@@ -846,7 +856,7 @@ class PoolWorker:
                     self._lost = True
                 if state not in ("starting", "ready"):
                     # The controller drained or lost this worker: stop claiming.
-                    self._stop.set()
+                    self._stop_claiming()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -889,6 +899,15 @@ class PoolWorker:
         running at its end is recorded as interrupted by shutdown. An
         executor declared lost has no grace: its runs already ended.
         """
+        self._stop_claiming()
+        if self.static and self.hosts_remote_work and not self._lost and self.admission is not None:
+            await self.admission.wait_for_claims()
+            try:
+                await asyncio.wait_for(
+                    acknowledge_drain(self.incarnation_id), timeout=HEARTBEAT_SECONDS
+                )
+            except Exception:
+                logger.exception("Pool worker could not acknowledge its drain")
         if self._service_claim_loop is not None:
             try:
                 await self._service_claim_loop.stop()
