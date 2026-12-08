@@ -274,3 +274,44 @@ async def test_addressed_conversations_publish_input_and_reply_once(
         await db_session.commit()
         if specialist_id is not None:
             e2e_client.delete(f"/api/agents/{specialist_id}", headers=headers).raise_for_status()
+
+
+async def test_owner_chat_can_save_personal_memory(
+    e2e_client, platform_admin, alice_user, db_session, addressed_model,
+):
+    """The real Chat Worker uses its durable owner audience to save via a native tool."""
+    headers = platform_admin.headers
+    user_headers = alice_user.headers
+    settings_path = "/api/admin/memory/settings"
+    embeddings_path = "/api/admin/llm/embedding-config"
+    profiles = e2e_client.get("/api/admin/ai/profiles", headers=headers)
+    profiles.raise_for_status()
+    profile = next(item for item in profiles.json() if item["id"] == addressed_model)
+    e2e_client.post(embeddings_path, headers=headers, json={
+        "connection_id": profile["connection_id"], "model": "fixture-embedding",
+    }).raise_for_status()
+    e2e_client.put(settings_path, headers=headers, json={"enabled": True}).raise_for_status()
+    conversation_id = None
+    memory_id = None
+
+    try:
+        conversation = e2e_client.post("/api/chat/conversations", headers=user_headers, json={"channel": "chat"})
+        conversation.raise_for_status()
+        conversation_id = conversation.json()["id"]
+        result = e2e_client.post(
+            f"/api/chat/conversations/{conversation_id}/messages", headers=user_headers,
+            json={"message": "[fixture:remember] Remember my personal briefing preference."},
+        )
+        result.raise_for_status()
+        entries = e2e_client.get("/api/memory", headers=user_headers).json()["entries"]
+        saved = next(entry for entry in entries if entry["content"] == "My briefing starts with open appointments.")
+        memory_id = saved["id"]
+        assert e2e_client.get(f"/api/chat/conversations/{conversation_id}/messages", headers=headers).status_code == 404
+    finally:
+        if memory_id is not None:
+            e2e_client.delete(f"/api/memory/{memory_id}", headers=user_headers).raise_for_status()
+        if conversation_id is not None:
+            await db_session.execute(delete(Conversation).where(Conversation.id == UUID(conversation_id)))
+            await db_session.commit()
+        e2e_client.delete(embeddings_path, headers=headers).raise_for_status()
+        e2e_client.put(settings_path, headers=headers, json={"enabled": False}).raise_for_status()

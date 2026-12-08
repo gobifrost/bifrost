@@ -1,0 +1,13 @@
+{
+  "key": "pr:1612",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "People can use personal memory in private Chat. With organization permissions, they can search, save, and correct shared memory and see who saved or last edited each entry.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1612",
+      "Jack approved this exact wording in the implementation thread."
+    ]
+  }
+}

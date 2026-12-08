@@ -5,14 +5,17 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.contracts.memory import MemoryEntryPublic, MemorySearchResponse, MemorySearchResult
 from src.models.orm import MemoryEntry, MemoryStore, SystemConfig, User
 from src.services.embeddings import get_embedding_client
 from src.services.embeddings.base import EmbeddingPurpose
 
 MEMORY_CONFIG_CATEGORY = "memory"
 MEMORY_CONFIG_KEY = "settings"
+
 
 class MemoryDisabledError(RuntimeError):
     """Raised when platform memory is off or the user has opted out."""
@@ -23,7 +26,7 @@ class MemoryConfigurationError(RuntimeError):
 
 
 class MemoryService:
-    """Own settings and entries for one authenticated user."""
+    """Store settings and entries at a previously authorized boundary."""
 
     def __init__(
         self,
@@ -31,10 +34,16 @@ class MemoryService:
         *,
         user_id: UUID,
         organization_id: UUID | None,
+        shared: bool = False,
+        source: dict[str, str] | None = None,
     ) -> None:
         self.session = session
         self.user_id = user_id
+        if shared and organization_id is None:
+            raise ValueError("Shared memory requires an organization")
         self.organization_id = organization_id
+        self.shared = shared
+        self.source = source or {"surface": "api"}
 
     async def platform_enabled(self) -> bool:
         result = await self.session.execute(
@@ -112,8 +121,18 @@ class MemoryService:
         )
         return list(result.scalars())
 
-    async def save(self, content: str, metadata: dict[str, Any]) -> MemoryEntry:
+    async def save(
+        self, content: str, metadata: dict[str, Any], *, subject: str | None = None
+    ) -> MemoryEntry:
         await self._require_enabled()
+        if self.shared:
+            if not subject:
+                raise ValueError("Shared memory requires an exact subject")
+            metadata = {
+                **metadata,
+                "subject": subject,
+                "provenance": {"created": self._attribution()},
+            }
         embedding = await self._embed(content, purpose="document")
         store = await self._get_or_create_store()
         entry = MemoryEntry(
@@ -126,19 +145,49 @@ class MemoryService:
         await self.session.flush()
         return entry
 
-    async def search(self, query: str, limit: int) -> list[tuple[MemoryEntry, float]]:
+    def _attribution(self) -> dict[str, str]:
+        return {**self.source, "user_id": str(self.user_id)}
+
+    async def correct(self, memory_id: UUID, content: str) -> MemoryEntry | None:
+        await self._require_enabled()
+        store = await self._get_store()
+        if store is None:
+            return None
+        entry = await self.session.scalar(
+            select(MemoryEntry)
+            .where(MemoryEntry.store_id == store.id, MemoryEntry.id == memory_id)
+            .with_for_update()
+        )
+        if entry is None:
+            return None
+        entry.embedding = await self._embed(content, purpose="document")
+        entry.content = content
+        entry.doc_metadata = {
+            **entry.doc_metadata,
+            "provenance": {
+                **entry.doc_metadata.get("provenance", {}),
+                "updated": self._attribution(),
+            },
+        }
+        await self.session.flush()
+        await self.session.refresh(entry)
+        return entry
+
+    async def search(
+        self, query: str, limit: int, *, subject: str | None = None,
+    ) -> list[tuple[MemoryEntry, float]]:
         await self._require_enabled()
         store = await self._get_store()
         if store is None:
             return []
+        if self.shared and not subject:
+            raise ValueError("Shared memory requires an exact subject")
         query_embedding = await self._embed(query, purpose="query")
         distance = MemoryEntry.embedding.cosine_distance(query_embedding).label("distance")
-        result = await self.session.execute(
-            select(MemoryEntry, distance)
-            .where(MemoryEntry.store_id == store.id)
-            .order_by(distance)
-            .limit(limit)
-        )
+        query_statement = select(MemoryEntry, distance).where(MemoryEntry.store_id == store.id)
+        if self.shared:
+            query_statement = query_statement.where(MemoryEntry.doc_metadata["subject"].astext == subject)
+        result = await self.session.execute(query_statement.order_by(distance).limit(limit))
         return [
             (entry, max(0.0, min(1.0, 1.0 - float(raw_distance))))
             for entry, raw_distance in result.all()
@@ -178,7 +227,8 @@ class MemoryService:
             if self.organization_id is not None
             else MemoryStore.organization_id.is_(None)
         )
-        return organization_clause, MemoryStore.user_id == self.user_id
+        user_clause = MemoryStore.user_id.is_(None) if self.shared else MemoryStore.user_id == self.user_id
+        return organization_clause, user_clause
 
     async def _get_store(self) -> MemoryStore | None:
         result = await self.session.execute(
@@ -190,10 +240,31 @@ class MemoryService:
         store = await self._get_store()
         if store is not None:
             return store
-        store = MemoryStore(
-            organization_id=self.organization_id,
-            user_id=self.user_id,
+        await self.session.execute(
+            insert(MemoryStore)
+            .values(organization_id=self.organization_id, user_id=None if self.shared else self.user_id)
+            .on_conflict_do_nothing(constraint="uq_memory_store_org_user")
         )
-        self.session.add(store)
-        await self.session.flush()
-        return store
+        return (await self.session.execute(
+            select(MemoryStore).where(*self._store_scope())
+        )).scalar_one()
+
+
+def public_entry(entry: MemoryEntry) -> MemoryEntryPublic:
+    return MemoryEntryPublic(
+        id=entry.id,
+        content=entry.content,
+        metadata=entry.doc_metadata,
+        created_at=entry.created_at,
+        updated_at=entry.updated_at,
+    )
+
+
+def public_search(matches: list[tuple[MemoryEntry, float]]) -> MemorySearchResponse:
+    return MemorySearchResponse(
+        results=[
+            MemorySearchResult(**public_entry(entry).model_dump(), score=score)
+            for entry, score in matches
+        ],
+        count=len(matches),
+    )

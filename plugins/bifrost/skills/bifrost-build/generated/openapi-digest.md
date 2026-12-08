@@ -424,6 +424,11 @@
 | GET | `/api/me/mcp-connections/{connection_id}/connect` |
 | GET | `/api/memory` |
 | POST | `/api/memory` |
+| GET | `/api/memory/organizations/{organization_id}` |
+| POST | `/api/memory/organizations/{organization_id}` |
+| POST | `/api/memory/organizations/{organization_id}/search` |
+| DELETE | `/api/memory/organizations/{organization_id}/{memory_id}` |
+| PATCH | `/api/memory/organizations/{organization_id}/{memory_id}` |
 | POST | `/api/memory/search` |
 | GET | `/api/memory/settings` |
 | PUT | `/api/memory/settings` |

@@ -6,6 +6,9 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+
+from src.core.principal import UserPrincipal
 
 from src.routers import chat, websocket
 from src.services.specialist_threads import SpecialistThreadUnavailable
@@ -30,7 +33,7 @@ async def test_chat_route_requires_chat_execute_at_original_home_organization(mo
     monkeypatch.setattr(chat, "org_target", MagicMock(return_value=target))
 
     db = AsyncMock()
-    user = SimpleNamespace()
+    user = UserPrincipal(uuid4(), "owner@example.test", home_organization_id)
     await chat._authorize_chat_route(request, db, user)
 
     chat.authorize_operation.assert_awaited_once_with(
@@ -40,6 +43,17 @@ async def test_chat_route_requires_chat_execute_at_original_home_organization(mo
         target,
     )
     chat.org_target.assert_called_once_with(home_organization_id)
+
+
+async def test_workload_credential_cannot_read_private_chat(monkeypatch):
+    principal = UserPrincipal(uuid4(), "workload@example.test", None, workload_credential_id=uuid4())
+    load_caller = AsyncMock()
+    monkeypatch.setattr(chat, "load_caller", load_caller)
+    with pytest.raises(HTTPException) as refused:
+        await chat._authorize_chat_route(SimpleNamespace(), AsyncMock(), principal)
+    assert refused.value.status_code == 403
+    load_caller.assert_not_called()
+    assert not await websocket.can_access_conversation_current(principal, str(uuid4()))
 
 
 async def test_chat_caller_keeps_original_user_as_conversation_owner(monkeypatch):
@@ -97,7 +111,7 @@ async def test_chat_socket_subscription_requires_chat_permission_and_conversatio
     monkeypatch.setattr(websocket, "allows_permission", allows_permission)
 
     assert not await websocket.can_access_conversation_current(
-        SimpleNamespace(), str(conversation_id)
+        UserPrincipal(uuid4(), "viewer@example.test", home_organization_id), str(conversation_id)
     )
     allows_permission.assert_called_once_with(
         caller, "chat.execute", home_organization_id
@@ -106,7 +120,7 @@ async def test_chat_socket_subscription_requires_chat_permission_and_conversatio
     allows_permission.reset_mock()
     allows_permission.return_value = True
     assert await websocket.can_access_conversation_current(
-        SimpleNamespace(), str(conversation_id)
+        UserPrincipal(uuid4(), "viewer@example.test", home_organization_id), str(conversation_id)
     )
     allows_permission.assert_called_once_with(
         caller, "chat.execute", home_organization_id
@@ -119,7 +133,7 @@ async def test_chat_socket_subscription_requires_chat_permission_and_conversatio
         user_id=uuid4(),
     )
     assert not await websocket.can_access_conversation_current(
-        SimpleNamespace(), str(conversation_id)
+        UserPrincipal(uuid4(), "viewer@example.test", home_organization_id), str(conversation_id)
     )
     allows_permission.assert_not_called()
 
@@ -157,7 +171,7 @@ async def test_chat_socket_specialist_subscription_uses_thread_acl_not_parent_ow
     )
 
     assert await websocket.can_access_conversation_current(
-        SimpleNamespace(), str(conversation_id)
+        UserPrincipal(uuid4(), "viewer@example.test", home_organization_id), str(conversation_id)
     )
     authorize.assert_awaited_once_with(db, caller, conversation_id)
     allows_permission.assert_called_once_with(caller, "chat.execute", home_organization_id)
@@ -165,5 +179,5 @@ async def test_chat_socket_specialist_subscription_uses_thread_acl_not_parent_ow
     authorize.reset_mock(side_effect=True)
     authorize.side_effect = SpecialistThreadUnavailable("Specialist thread is unavailable")
     assert not await websocket.can_access_conversation_current(
-        SimpleNamespace(), str(conversation_id)
+        UserPrincipal(uuid4(), "viewer@example.test", home_organization_id), str(conversation_id)
     )

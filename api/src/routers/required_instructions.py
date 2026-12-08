@@ -11,6 +11,7 @@ from src.models.contracts.required_instructions import (
     RequiredInstructionsSettings,
 )
 from src.services.memory import MemoryService
+from src.services.memory_access import is_direct_memory_user, private_chat_memory_run
 from src.services.required_instructions import RequiredInstructionsService
 from src.services.authorization.enforce import load_caller, require_operation, org_target
 from src.services.authorization.evaluator import GLOBAL
@@ -47,8 +48,11 @@ async def get_required_instructions(
         user_id=current_user.user_id,
         organization_id=current_user.organization_id,
     ).settings()
+    private_audience = is_direct_memory_user(current_user) or (
+        await private_chat_memory_run(db, await load_caller(db, current_user)) is not None
+    )
     instructions = await _service(db, current_user.organization_id).resolved(
-        memory_enabled=memory_settings["effective_enabled"]
+        memory_enabled=private_audience and memory_settings["effective_enabled"]
     )
     return RequiredInstructionsResponse(instructions=instructions)
 

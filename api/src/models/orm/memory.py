@@ -1,4 +1,4 @@
-"""Private and organization-ready memory storage models."""
+"""Personal and organization memory storage models."""
 
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class MemoryStore(Base):
-    """A memory boundary owned by a user or, later, an organization."""
+    """A private store has a user owner. A shared store has only an organization owner."""
 
     __tablename__ = "memory_stores"
 

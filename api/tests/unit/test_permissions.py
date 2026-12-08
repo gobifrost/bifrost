@@ -48,6 +48,7 @@ VOCABULARY = frozenset(
         "integrations.read", "integrations.readwrite",
         "knowledge.read", "knowledge.readwrite",
         "mcp.read", "mcp.readbasic", "mcp.readwrite",
+        "memory.read", "memory.readwrite",
         "metrics.read", "metrics.readwrite",
         "organizations.read", "organizations.readwrite",
         "platform.read", "platform.readwrite",

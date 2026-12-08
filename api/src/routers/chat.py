@@ -69,6 +69,7 @@ from src.services.chat_attachments import (
     ChatAttachmentError,
     ChatAttachmentService,
 )
+from src.services.memory_access import is_direct_memory_user
 from src.services.chat_runs import (
     _viewer_content_by_message_id,
     cancel_chat_run,
@@ -86,7 +87,9 @@ async def _authorize_chat_route(
     db: DbSession,
     user: CurrentActiveUser,
 ) -> None:
-    """Gate every Chat route at the original caller's home organization."""
+    """Gate private Chat at the direct caller's home organization."""
+    if not is_direct_memory_user(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Chat requires a direct user credential")
     caller = await load_caller(db, user)
     if caller.ctx is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chat caller is unavailable")

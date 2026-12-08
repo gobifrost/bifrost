@@ -56,6 +56,7 @@ from src.services.execution.agent_run_service import (
     request_agent_run_cancel,
     wait_for_agent_run_result,
 )
+from src.services.memory_access import PRIVATE_CHAT_MEMORY, is_direct_memory_user
 from src.services.specialist_threads import (
     SPECIALIST_THREAD_TRIGGER,
     SpecialistThreadConflict,
@@ -177,6 +178,7 @@ async def create_chat_run(
 
     ``sync`` has the run push its result for :func:`wait_for_agent_run_result`.
     """
+    direct_memory_user = is_direct_memory_user(caller.principal)
     if request.conversation_id is not None:
         existing_conversation = await db.get(Conversation, request.conversation_id)
         if existing_conversation is not None and existing_conversation.channel == "specialist":
@@ -354,6 +356,7 @@ async def create_chat_run(
             trigger_source=str(client_run_id),
             input_data={
                 "conversation_id": str(conversation.id),
+                PRIVATE_CHAT_MEMORY: direct_memory_user,
                 "client_run_id": str(client_run_id),
                 "user_message_id": str(user_message.id),
                 "content": request.content,

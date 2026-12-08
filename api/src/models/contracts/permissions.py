@@ -209,6 +209,12 @@ PERMISSION_DOMAINS: dict[str, PermissionDomain] = {
         description="Knowledge-base namespaces and documents (the RAG corpus).",
         who_should_hold="Write: platform admins, or an admin-assigned role at a specific boundary; never the User base role. Read: members, where the object is shared with them.",
     ),
+    "memory": PermissionDomain(
+        title="Shared Memory",
+        area="Data & Content",
+        description="Organization-owned memory entries and their attribution.",
+        who_should_hold="Platform admins or an explicitly assigned role at the organization boundary.",
+    ),
     "filepolicies": PermissionDomain(
         title="File Policies",
         area="Data & Content",

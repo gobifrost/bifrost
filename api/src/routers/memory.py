@@ -1,8 +1,9 @@
-"""Authenticated private-memory settings and entry endpoints."""
+"""Personal memory settings and personal and organization entry endpoints."""
 
+from typing import Annotated, Never
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from src.core.auth import CurrentActiveUser
 from src.core.db_deps import DbSession
@@ -15,16 +16,27 @@ from src.models.contracts.memory import (
     MemorySaveRequest,
     MemorySearchRequest,
     MemorySearchResponse,
-    MemorySearchResult,
     MemoryUserSettings,
     MemoryUserSettingsUpdate,
+    SharedMemoryCorrectionRequest,
+    SharedMemorySaveRequest,
+    SharedMemorySearchRequest,
 )
 from src.services.memory import (
     MemoryConfigurationError,
     MemoryDisabledError,
     MemoryService,
+    public_entry,
+    public_search,
 )
-from src.services.authorization.enforce import load_caller, require_operation
+from src.models.orm import Organization
+from src.services.authorization.enforce import authorize_operation, load_caller, org_target, require_operation
+from src.services.memory_access import (
+    MemoryAccessDenied,
+    is_direct_memory_user,
+    private_chat_memory_run,
+    require_memory_organization,
+)
 from src.services.authorization.evaluator import GLOBAL
 
 router = APIRouter(prefix="/api/memory", tags=["Memory"])
@@ -42,17 +54,41 @@ def _service(db: DbSession, user: CurrentActiveUser) -> MemoryService:
     )
 
 
-def _entry_public(entry) -> MemoryEntryPublic:
-    return MemoryEntryPublic(
-        id=entry.id,
-        content=entry.content,
-        metadata=entry.doc_metadata,
-        created_at=entry.created_at,
-        updated_at=entry.updated_at,
+async def _personal_entries(db: DbSession, user: CurrentActiveUser) -> MemoryService:
+    if is_direct_memory_user(user):
+        return _service(db, user)
+    caller = await load_caller(db, user)
+    run = await private_chat_memory_run(db, caller)
+    if run is None or caller.ctx is None:
+        raise HTTPException(status_code=403, detail="Memory requires a private audience")
+    service = MemoryService(db, user_id=caller.ctx.user_id, organization_id=caller.ctx.home_organization_id)
+    if not (await service.settings())["effective_enabled"]:
+        raise HTTPException(status_code=409, detail="Memory is disabled")
+    return service
+
+
+async def _shared_entries(
+    organization_id: UUID, db: DbSession, user: CurrentActiveUser, request: Request,
+) -> MemoryService:
+    if not is_direct_memory_user(user):
+        raise HTTPException(status_code=403, detail="Shared memory requires a direct user credential")
+    caller = await authorize_operation(
+        db, user, f"{request.method} {request.scope['route'].path}", org_target(organization_id),
     )
+    try:
+        require_memory_organization(caller, organization_id, run=None)
+    except MemoryAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if await db.get(Organization, organization_id) is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return MemoryService(db, user_id=user.user_id, organization_id=organization_id, shared=True)
 
 
-def _raise_memory_error(exc: Exception) -> None:
+PersonalMemory = Annotated[MemoryService, Depends(_personal_entries)]
+SharedMemory = Annotated[MemoryService, Depends(_shared_entries)]
+
+
+def _raise_memory_error(exc: Exception) -> Never:
     if isinstance(exc, MemoryDisabledError):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     if isinstance(exc, MemoryConfigurationError):
@@ -103,6 +139,8 @@ async def update_user_memory_settings(
     db: DbSession,
     current_user: CurrentActiveUser,
 ) -> MemoryUserSettings:
+    if not is_direct_memory_user(current_user):
+        raise HTTPException(status_code=403, detail="Memory settings require a direct user credential")
     service = _service(db, current_user)
     try:
         await service.set_user_enabled(request.enabled)
@@ -113,54 +151,93 @@ async def update_user_memory_settings(
 
 
 @router.get("", response_model=MemoryEntryList)
-async def list_memories(
-    db: DbSession,
-    current_user: CurrentActiveUser,
-) -> MemoryEntryList:
-    entries = await _service(db, current_user).list_entries()
-    return MemoryEntryList(entries=[_entry_public(entry) for entry in entries], count=len(entries))
+async def list_memories(service: PersonalMemory) -> MemoryEntryList:
+    entries = await service.list_entries()
+    return MemoryEntryList(entries=[public_entry(entry) for entry in entries], count=len(entries))
 
 
 @router.post("", response_model=MemoryEntryPublic, status_code=status.HTTP_201_CREATED)
 async def save_memory(
-    request: MemorySaveRequest,
-    db: DbSession,
-    current_user: CurrentActiveUser,
+    request: MemorySaveRequest, db: DbSession, service: PersonalMemory,
 ) -> MemoryEntryPublic:
     try:
-        entry = await _service(db, current_user).save(request.content, request.metadata)
+        entry = await service.save(request.content, request.metadata)
     except Exception as exc:
         _raise_memory_error(exc)
     await db.commit()
-    await db.refresh(entry)
-    return _entry_public(entry)
+    return public_entry(entry)
 
 
 @router.post("/search", response_model=MemorySearchResponse)
-async def search_memory(
-    request: MemorySearchRequest,
-    db: DbSession,
-    current_user: CurrentActiveUser,
-) -> MemorySearchResponse:
+async def search_memory(request: MemorySearchRequest, service: PersonalMemory) -> MemorySearchResponse:
     try:
-        matches = await _service(db, current_user).search(request.query, request.limit)
+        return public_search(await service.search(request.query, request.limit))
     except Exception as exc:
         _raise_memory_error(exc)
-    results = [
-        MemorySearchResult(**_entry_public(entry).model_dump(), score=score)
-        for entry, score in matches
-    ]
-    return MemorySearchResponse(results=results, count=len(results))
 
 
 @router.delete("/{memory_id}", response_model=MemoryDeleteResponse)
 async def remove_memory(
-    memory_id: UUID,
-    db: DbSession,
-    current_user: CurrentActiveUser,
+    memory_id: UUID, db: DbSession, service: PersonalMemory,
 ) -> MemoryDeleteResponse:
-    removed = await _service(db, current_user).remove(memory_id)
-    if not removed:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found")
+    return await _remove_memory(memory_id, db, service)
+
+
+@router.get("/organizations/{organization_id}", response_model=MemoryEntryList)
+async def list_shared_memories(service: SharedMemory) -> MemoryEntryList:
+    entries = await service.list_entries()
+    return MemoryEntryList(entries=[public_entry(entry) for entry in entries], count=len(entries))
+
+
+@router.post(
+    "/organizations/{organization_id}", response_model=MemoryEntryPublic, status_code=status.HTTP_201_CREATED,
+)
+async def save_shared_memory(
+    request: SharedMemorySaveRequest, db: DbSession, service: SharedMemory,
+) -> MemoryEntryPublic:
+    try:
+        entry = await service.save(request.content, request.metadata, subject=request.subject)
+    except Exception as exc:
+        _raise_memory_error(exc)
+    await db.commit()
+    return public_entry(entry)
+
+
+@router.post("/organizations/{organization_id}/search", response_model=MemorySearchResponse)
+async def search_shared_memory(
+    request: SharedMemorySearchRequest, service: SharedMemory,
+) -> MemorySearchResponse:
+    try:
+        return public_search(await service.search(request.query, request.limit, subject=request.subject))
+    except Exception as exc:
+        _raise_memory_error(exc)
+
+
+@router.patch("/organizations/{organization_id}/{memory_id}", response_model=MemoryEntryPublic)
+async def correct_shared_memory(
+    memory_id: UUID, request: SharedMemoryCorrectionRequest, db: DbSession, service: SharedMemory,
+) -> MemoryEntryPublic:
+    try:
+        entry = await service.correct(memory_id, request.content)
+    except Exception as exc:
+        _raise_memory_error(exc)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    await db.commit()
+    return public_entry(entry)
+
+
+@router.delete("/organizations/{organization_id}/{memory_id}", response_model=MemoryDeleteResponse)
+async def remove_shared_memory(
+    memory_id: UUID, db: DbSession, service: SharedMemory,
+) -> MemoryDeleteResponse:
+    return await _remove_memory(memory_id, db, service)
+
+
+async def _remove_memory(
+    memory_id: UUID, db: DbSession, service: MemoryService,
+) -> MemoryDeleteResponse:
+    if not await service.remove(memory_id):
+        raise HTTPException(status_code=404, detail="Memory not found")
     await db.commit()
     return MemoryDeleteResponse(removed_id=memory_id)
