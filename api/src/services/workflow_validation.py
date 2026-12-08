@@ -203,6 +203,19 @@ async def validate_workflow_file(path: str, content: str | None = None):
     if description is None:
         docstring = ast.get_docstring(node)
         description = docstring.strip().split("\n")[0].strip() if docstring else ""
+    positional_only = node.args.posonlyargs
+    if positional_only:
+        first = positional_only[0]
+        has_context = first.arg == "context" or (
+            first.annotation is not None and "ExecutionContext" in ast.unparse(first.annotation)
+        )
+        if len(positional_only) > int(has_context):
+            issues.append(ValidationIssue(
+                line=node.lineno,
+                message="Workflow inputs must support passing values by keyword.",
+                severity="error",
+            ))
+            return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
     try:
         parameters = indexer._extract_parameters_from_ast(
             node, enum_definitions=indexer._collect_enum_definitions(tree)

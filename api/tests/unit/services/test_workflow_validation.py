@@ -317,7 +317,7 @@ from bifrost import workflow as wf
 alias = wf
 if flag:
     @alias(**{"name": "chosen", **{"description": "Example"}})
-    def run(a: int, b: str = "b", /, c: int = 3, *, d: str, e: int = 5):
+    def run(a: int, b: str = "b", c: int = 3, *, d: str, e: int = 5):
         pass
 '''
     result = await validate_workflow_file("example.py", source)
@@ -385,3 +385,48 @@ def run(value={[]: 1}): pass
     result = await validate_workflow_file("example.py", source)
     assert not result.valid
     assert any("Invalid parameter metadata" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+async def test_validation_rejects_positional_only_inputs():
+    result = await validate_workflow_file(
+        "example.py",
+        "from bifrost import workflow\n"
+        "@workflow(description='Example')\n"
+        "def run(value: int, /): pass\n",
+    )
+
+    assert not result.valid
+    assert any("by keyword" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+async def test_validation_preserves_literal_defaults_without_inventing_dynamic_values():
+    result = await validate_workflow_file(
+        "example.py",
+        "from bifrost import workflow\n"
+        "@workflow(description='Example')\n"
+        "def run(limits: list = [-1, None], computed: list = [dynamic, 2]): pass\n",
+    )
+
+    assert result.valid
+    assert result.metadata is not None
+    limits, computed = result.metadata.parameters
+    assert limits.default_value == [-1, None]
+    assert computed.required is False
+    assert computed.default_value is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("context_parameter", ["context", "runtime: ExecutionContext"])
+async def test_validation_accepts_injected_positional_context(context_parameter):
+    result = await validate_workflow_file(
+        "example.py",
+        "from bifrost import workflow\n"
+        "@workflow(description='Example')\n"
+        f"def run({context_parameter}, /, value: int): pass\n",
+    )
+
+    assert result.valid
+    assert result.metadata is not None
+    assert [parameter.name for parameter in result.metadata.parameters] == ["value"]

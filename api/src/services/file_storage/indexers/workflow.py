@@ -511,13 +511,12 @@ class WorkflowIndexer:
         parameters: list[dict[str, Any]] = []
         args = func_node.args
 
-        # Get defaults - they align with the end of the args list
-        defaults = args.defaults
-        num_defaults = len(defaults)
         positional = [*args.posonlyargs, *args.args]
-        num_args = len(positional)
-        arguments = [(arg, defaults[i - (num_args - num_defaults)] if i >= num_args - num_defaults else None)
-                     for i, arg in enumerate(positional)]
+        defaults: list[ast.expr | None] = [None] * (len(positional) - len(args.defaults))
+        defaults.extend(args.defaults)
+        # Match defaults across the full signature before omitting inputs that
+        # the execution engine cannot supply by keyword.
+        arguments = list(zip(positional, defaults, strict=True))[len(args.posonlyargs):]
         arguments.extend(zip(args.kwonlyargs, args.kw_defaults, strict=True))
 
         for arg, default_node in arguments:
@@ -538,8 +537,13 @@ class WorkflowIndexer:
 
             # Get default value
             default_value = None
-            if has_default:
-                default_value = self._ast_value_to_python(default_node)
+            if default_node is not None:
+                try:
+                    default_value = ast.literal_eval(default_node)
+                except ValueError:
+                    # Dynamic defaults remain the function's responsibility.
+                    # Never substitute partial placeholder values in the schema.
+                    pass
 
             # Determine type from annotation
             ui_type = "string"
