@@ -76,23 +76,22 @@ permissions:
 
 jobs:
   regen:
-    # Same gating pattern as dependabot-auto-merge.yml — only run for PRs
-    # opened by the Dependabot bot account.
-    if: github.actor == 'dependabot[bot]'
+    # The App can push only to a Dependabot branch in this repository.
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - name: Checkout PR branch
+      - name: Check out the Dependabot head commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Check out the PR's head ref so the regenerated lock is committed
-          # back to the same branch Dependabot is tracking. Read-only
-          # GITHUB_TOKEN, and don't persist it into .git/config — the next
-          # step runs untrusted PR-controlled build code (pip sdists) against
-          # this same working tree.
-          ref: ${{ github.head_ref }}
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          # Both checkouts use the event's commit so the locks match the
+          # dependency inputs even if the branch advances during the job.
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Regenerate requirements locks
@@ -161,7 +160,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
 
-      - name: Check out the PR branch as the App
+      - name: Check out the Dependabot head commit as the App
         # A fresh checkout, separate from the tree the untrusted regen step
         # touched, using actions/checkout's standard persisted credentials for
         # the App token — the pattern actions/create-github-app-token
@@ -170,15 +169,14 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.head_ref }}
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
           token: ${{ steps.app-token.outputs.token }}
           path: push-tree
 
       - name: Commit and push the regenerated locks
         if: steps.diff.outputs.changed == 'true'
         env:
-          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           cp requirements.lock push-tree/requirements.lock
           cp requirements-dev.lock push-tree/requirements-dev.lock
@@ -187,4 +185,4 @@ jobs:
           git config user.email "bifrost-lockfile-bot[bot]@users.noreply.github.com"
           git add requirements.lock requirements-dev.lock
           git commit -m "chore(deps): regenerate requirements locks for Dependabot bump"
-          git push origin "HEAD:$HEAD_REF"
+          git push origin "HEAD:refs/heads/$HEAD_REF"

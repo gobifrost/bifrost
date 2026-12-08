@@ -22,9 +22,11 @@ class StoredJson:
 
 
 class MigrationStorage(Protocol):
-    async def list_migrations(self) -> list[dict[str, Any]]: ...
+    async def list_migrations(self) -> list[dict[str, Any]]:
+        """List stored migrations."""
 
-    async def read_json(self, path: str) -> StoredJson | None: ...
+    async def read_json(self, path: str) -> StoredJson | None:
+        """Read a JSON record and its version."""
 
     async def write_json(
         self,
@@ -33,9 +35,11 @@ class MigrationStorage(Protocol):
         *,
         expected_version: str | None = None,
         create_only: bool = False,
-    ) -> None: ...
+    ) -> None:
+        """Write a JSON record with optional version checks."""
 
-    async def upsert_projection(self, migration: dict[str, Any]) -> None: ...
+    async def upsert_projection(self, migration: dict[str, Any]) -> None:
+        """Update the migration index."""
 
 
 class InMemoryMigrationStorage:
