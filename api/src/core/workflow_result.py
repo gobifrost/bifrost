@@ -1,8 +1,26 @@
 """Encode workflow results for durable storage and delivery."""
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Self
+
+
+_HIGH_SURROGATE = r"ud[89ab][0-9a-f]{2}"
+_LOW_SURROGATE = r"ud[c-f][0-9a-f]{2}"
+_UNSTORABLE_ESCAPE = re.compile(
+    rf"""
+    \\ (?<!\\\\) (?:\\\\)*+  # Start at the first backslash and skip pairs.
+    (?:
+        u0000
+        | {_HIGH_SURROGATE} (?!\\{_LOW_SURROGATE})
+        | (?<!\\{_HIGH_SURROGATE}\\) {_LOW_SURROGATE}
+        | \\{_HIGH_SURROGATE}\\{_LOW_SURROGATE}  # Escaped high, unpaired low.
+    )
+    """,
+    re.VERBOSE,
+)
+_UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
 
 class SerializationError(ValueError):
@@ -36,23 +54,27 @@ def encode_workflow_result(value: Any) -> EncodedWorkflowResult:
     except Exception as exc:
         raise SerializationError.from_json_error(exc) from None
 
-    # Search the encoded text in C first. On a match, inspect the decoded
-    # strings so escaped backslashes and overwritten JSON keys are harmless.
-    if r"\u0000" in encoded and _contains_nul(normalized):
-        raise SerializationError("SerializationError: Workflow result contains a NUL character.")
+    # Inspect the decoded value only when a suspect escape could survive
+    # last-wins normalization of duplicate JSON keys.
+    if (
+        (r"\u0000" in encoded or r"\ud" in encoded)
+        and _UNSTORABLE_ESCAPE.search(encoded)
+        and (reason := _unstorable_character(normalized))
+    ):
+        raise SerializationError(f"SerializationError: Workflow result contains {reason}.")
     return EncodedWorkflowResult(encoded, normalized, type(value).__name__)
 
 
-def _contains_nul(value: Any) -> bool:
+def _unstorable_character(value: Any) -> str | None:
     pending = [value]
     while pending:
         item = pending.pop()
-        if isinstance(item, str) and "\x00" in item:
-            return True
-        if isinstance(item, dict):
-            if any("\x00" in key for key in item):
-                return True
+        if isinstance(item, str):
+            if match := _UNSTORABLE_CHARACTER.search(item):
+                return "a NUL character" if match[0] == "\x00" else "an unpaired Unicode surrogate"
+        elif isinstance(item, dict):
+            pending.extend(item)
             pending.extend(item.values())
         elif isinstance(item, list):
             pending.extend(item)
-    return False
+    return None

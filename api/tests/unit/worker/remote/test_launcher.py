@@ -141,3 +141,27 @@ async def test_launcher_preserves_storable_results_and_reports_wire_rejections(m
         assert problem in result["error"]
         assert "private" not in result["error"]
 
+
+async def test_launcher_preserves_result_with_non_finite_captured_key(monkeypatch):
+    identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname="runner", form="static",
+    )
+    socket = AsyncMock()
+    launcher = Launcher(socket, identity=identity, secret="secret")
+    launcher.session_generation = 1
+    child = Child("route", "execution", 123, MagicMock(), MagicMock(), time.monotonic(), 0)
+    launcher.children[child.route_id] = child
+    monkeypatch.setattr(asyncio.get_running_loop(), "remove_reader", MagicMock())
+
+    await launcher.finish(child, {
+        "success": True, "status": "Success", "result": "ok",
+        "variables": {"bands": {float("inf"): "unbounded"}},
+    })
+
+    socket.send.assert_awaited_once()
+    frame = ControlEnvelope.from_json(socket.send.await_args.args[0])
+    assert frame.payload["result"]["status"] == "Success"
+    assert frame.payload["result"]["result"] == "ok"
+    assert frame.payload["result"]["variables"] == {"bands": {"Infinity": "unbounded"}}
+

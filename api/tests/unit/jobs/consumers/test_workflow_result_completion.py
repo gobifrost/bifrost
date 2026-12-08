@@ -65,10 +65,14 @@ def _cycle():
         ("private\x00result", "NUL character"),
         ("\\private\\\x00result", "NUL character"),
         (NulResult(), "NUL character"),
+        ({"nested": ["\ud800"]}, "unpaired Unicode surrogate"),
+        ({"\\\udc00": 42}, "unpaired Unicode surrogate"),
+        (r"\ud800" + "\udc00", "unpaired Unicode surrogate"),
         (_cycle(), "circular reference"),
     ],
     ids=["nan", "inf", "negative-inf", "inf-key", "nul-key", "nul-value",
-         "nul-after-backslash", "nul-stringified", "cycle"],
+         "nul-after-backslash", "nul-stringified", "high-surrogate", "low-surrogate-key",
+         "escaped-high-before-low-surrogate", "cycle"],
 )
 async def test_unstorable_result_completes_as_failure(completion, value, problem, sync):
     consumer, session, wire, notification = completion
@@ -81,9 +85,9 @@ async def test_unstorable_result_completes_as_failure(completion, value, problem
     session.execute.assert_awaited_once()
     session.commit.assert_awaited_once()
     written = session.execute.await_args.args[0].compile().params
-    error = written["error_message"]
     assert written["status"] == ExecutionStatus.FAILED.value
     assert "result" not in written
+    error = written["error_message"]
     assert problem in error
     assert "private" not in error
     notification.assert_awaited_once_with(
@@ -123,4 +127,27 @@ async def test_result_is_stringified_once_for_storage_and_delivery(completion):
     assert json.loads(wire.rpush.await_args.args[1])["result"] == "first"
     notification.assert_awaited_once_with(
         execution_id, "Success", {"duration_ms": 0, "result": "first"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(r"\u0000", r"\u0000"), ("\ud83d\ude00", "😀")],
+    ids=["literal-nul-escape", "surrogate-pair"],
+)
+async def test_storable_unicode_result_completes_successfully(completion, value, expected):
+    consumer, session, wire, notification = completion
+    execution_id = str(uuid4())
+
+    await consumer._handle_result(
+        {"execution_id": execution_id, "success": True, "result": value, "sync": True}
+    )
+
+    session.commit.assert_awaited_once()
+    written = session.execute.await_args.args[0].compile().params
+    assert written["status"] == "Success"
+    assert written["result"] == expected
+    assert json.loads(wire.rpush.await_args.args[1])["result"] == expected
+    notification.assert_awaited_once_with(
+        execution_id, "Success", {"duration_ms": 0, "result": expected}
     )
