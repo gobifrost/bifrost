@@ -455,6 +455,48 @@ def test_forked_child_redacts_long_secret_in_correlation_field(capfd):
     assert "Workflow correlation user_id=[REDACTED]" in stderr
 
 
+def test_forked_child_redacts_multiline_secret_in_log_with_execution_id(capfd):
+    template = TemplateProcess()
+    template.start()
+    execution_id = "11111111-1111-4111-8111-111111111111"
+    secret = "qZ8vK7mN\n4sX9tJ6p"
+    code = (
+        'import logging, os\n'
+        'from src.services.execution import engine\n'
+        'engine.write_log = lambda **kwargs: None\n'
+        'logging.getLogger(__name__).warning("Workflow credential %s", '
+        'os.environ["BIFROST_ACCESS_TOKEN"], '
+        f'extra={{"execution_id": {execution_id!r}}})'
+    ).encode()
+    try:
+        _, work_queue, result_queue = template.fork(worker_id="multiline-log-test")
+        try:
+            work_queue.put((execution_id, {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": secret,
+                "name": "multiline-log-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is True
+    stderr = capfd.readouterr().err
+    assert secret not in stderr
+    for part in secret.splitlines():
+        for offset in range(len(part) - 3):
+            assert part[offset:offset + 4] not in stderr
+    assert f"Workflow credential [REDACTED] execution_id={execution_id}" in stderr
+
+
 class TestTemplateProcessCrashRecovery:
     """Tests for template crash detection."""
 

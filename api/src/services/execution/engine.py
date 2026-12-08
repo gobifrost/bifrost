@@ -141,8 +141,11 @@ class _RuntimeLogSanitizingFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         record = copy.copy(record)
         if isinstance(self._formatter, ServiceLogFormatter) and (ids := list(iter_log_ids(record))):
-            # Escaping or truncating an ID can prevent a match on the rendered text.
             secret_values = self._secret_values()
+            # Inserting IDs on the first line can split a multiline secret.
+            record.msg = redact_secrets(record.getMessage(), secret_values)
+            record.args = ()
+            # Escaping or truncating an ID can prevent a match on the rendered text.
             for key, value in ids:
                 record.__dict__[key] = redact_secrets(str(value), secret_values)
         formatted = self._formatter.format(record)
