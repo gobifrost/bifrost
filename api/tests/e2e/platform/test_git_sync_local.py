@@ -17,7 +17,7 @@ Fixtures:
 
 from pathlib import Path
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -2223,6 +2223,61 @@ class TestSplitManifestFormat:
         assert cfg.value == "https://api.example.com"
         assert cfg.required is True
         assert cfg.position == 7
+
+    @pytest.mark.parametrize("import_path", ["git-sync", "workspace-reimport", "workspace-scope-move"])
+    async def test_config_manifest_import_refreshes_workflow_read(
+        self, db_session: AsyncSession, sync_service, working_clone, org1, import_path,
+    ):
+        from src.core.cache import invalidate_config, upsert_config
+        from src.models.contracts.config import SetConfigRequest
+        from src.models.enums import ConfigType
+        from src.models.orm.config import Config
+        from src.repositories.config import ConfigRepository
+
+        key = f"git_sync_test_config_{uuid4().hex}"
+        repo = ConfigRepository(db_session, org_id=None)
+        target_org = UUID(org1["id"]) if import_path == "workspace-scope-move" else None
+        target_repo = ConfigRepository(db_session, org_id=target_org)
+        written = await repo.set_config(
+            SetConfigRequest(key=key, value="before", type=ConfigType.STRING),
+            updated_by="git-sync-test",
+        )
+        config_id = written.response.id
+        assert config_id is not None
+        await db_session.commit()
+        await upsert_config(None, key, written.stored_value, "string")
+        try:
+            assert await repo.get_for_sdk(key) == {"value": "before", "type": "string"}
+            assert await target_repo.get_for_sdk(key) == {"value": "before", "type": "string"}
+            content = yaml.safe_dump({"configs": {key: {
+                "id": str(config_id), "key": key, "config_type": "string", "value": "after",
+                "organization_id": str(target_org) if target_org is not None else None,
+            }}})
+            path = ".bifrost/configs.yaml"
+            if import_path != "git-sync":
+                write_entity_to_repo(sync_service._persistent_dir, "README.md", "Workspace fixture")
+                write_entity_to_repo(sync_service._persistent_dir, path, content)
+                await sync_service.reimport_from_repo()
+            else:
+                write_entity_to_repo(Path(working_clone.working_dir), path, content)
+                working_clone.index.add([path])
+                working_clone.index.commit("Update config value")
+                working_clone.remotes.origin.push()
+                result = await sync_service.desktop_sync(confirm_deletes=True)
+                assert result.success, result.error
+
+            db_session.expire_all()
+            committed = await db_session.get(Config, config_id)
+            assert committed is not None
+            assert committed.value == "after"
+            assert committed.organization_id == target_org
+            assert await target_repo.get_for_sdk(key) == {"value": "after", "type": "string"}
+            if target_org is not None:
+                assert await repo.get_for_sdk(key) is None
+        finally:
+            await db_session.execute(delete(Config).where(Config.id == config_id))
+            await db_session.commit()
+            await invalidate_config(None, key)
 
     async def test_pull_removes_stale_subscription_before_its_workflow(
         self,

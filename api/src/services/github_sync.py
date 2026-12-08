@@ -1395,6 +1395,7 @@ class GitHubSyncService:
             if progress_fn:
                 await progress_fn("Importing entities...")
             checkpoint_id = None
+            self._resolver.configs_touched.clear()
             async with self.db.begin_nested():
                 entities_imported, entity_changes = await self._import_all_entities(
                     work_dir, progress_fn=progress_fn,
@@ -1433,6 +1434,7 @@ class GitHubSyncService:
                 if checkpoint_id:
                     await self.repo_manager.delete_workspace_checkpoint(checkpoint_id)
                 raise
+            await self._invalidate_imported_configs()
             plan = plan.model_copy(update={"checkpoint_id": checkpoint_id})
 
         publication_plan = plan.model_copy(update={
@@ -1812,6 +1814,14 @@ class GitHubSyncService:
         return []
 
 
+    async def _invalidate_imported_configs(self) -> None:
+        """Invalidate workspace config reads after the import commits."""
+        from src.core.cache import invalidate_config
+
+        for org_id, key in self._resolver.configs_touched:
+            await invalidate_config(org_id, key)
+        self._resolver.configs_touched.clear()
+
     async def _import_all_entities(
         self,
         work_dir: Path,
@@ -2022,10 +2032,12 @@ class GitHubSyncService:
                 )
 
             # Import entities atomically with savepoint
+            self._resolver.configs_touched.clear()
             async with self.db.begin_nested():
                 count, _changes = await self._import_all_entities(work_dir)
                 await self._update_file_index(work_dir)
             await self.db.commit()
+            await self._invalidate_imported_configs()
 
             # Re-run indexers on all registered workflow files
             await self._reindex_registered_workflows(work_dir)
