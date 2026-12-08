@@ -111,6 +111,14 @@ class TestRedactSecrets:
         result = redact_secrets(obj, {"aaaa", "bbbb"})
         assert result == "key1=[REDACTED] key2=[REDACTED]"
 
+    def test_redact_overlapping_spans_in_original_text(self):
+        result = redact_secrets("before alphabeta after", {"alphab", "habeta"})
+        assert result == "before [REDACTED] after"
+
+    def test_redact_overlapping_occurrences_of_the_same_value(self):
+        result = redact_secrets("before bananana after", {"anana"})
+        assert result == "before b[REDACTED] after"
+
     def test_skip_short_secrets(self):
         """Secrets shorter than 4 chars are skipped to avoid false positives."""
         obj = "the api key"

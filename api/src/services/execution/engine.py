@@ -127,6 +127,14 @@ def _sanitize_runtime_log_message(message: str, secret_values: set[str]) -> str:
     return redact_secrets(sanitized, secret_values)
 
 
+def _redacted_traceback_lines(error: BaseException, secret_values: set[str]) -> list[str]:
+    """Scrub known values while the traceback is still a single string."""
+    import traceback
+
+    rendered = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    return redact_secrets(rendered, secret_values).split("\n")
+
+
 class _RuntimeLogSanitizingFormatter(logging.Formatter):
     """Format a cloned record so console output cannot alter capture behavior."""
 
@@ -765,7 +773,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         )
 
         # Add traceback to logs
-        import traceback
         if isinstance(original_exc, UserError):
             # UserError: Show message only (user-facing)
             logger_output.append({
@@ -782,8 +789,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 'message': f"Execution error: {request.name or 'workflow'}",
                 'source': 'workflow'
             })
-            tb_lines = traceback.format_exception(type(original_exc), original_exc, original_exc.__traceback__)
-            for line in ''.join(tb_lines).split('\n'):
+            for line in _redacted_traceback_lines(original_exc, context._collect_secret_values()):
                 if line.strip():
                     logger_output.append({
                         'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -820,15 +826,13 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         duration_ms = int((end_time - start_time).total_seconds() * 1000)
 
         # Add traceback to logs
-        import traceback
         logger_output.append({
             'timestamp': datetime.now(timezone.utc).isoformat(),
             'level': 'error',
             'message': f"Workflow error: {request.name or 'workflow'}",
             'source': 'workflow'
         })
-        tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
-        for line in ''.join(tb_lines).split('\n'):
+        for line in _redacted_traceback_lines(e, context._collect_secret_values()):
             if line.strip():
                 logger_output.append({
                     'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -882,7 +886,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             )
 
         # Add traceback to logs
-        import traceback
         if isinstance(e, UserError):
             # UserError: Show message only (user-facing)
             logger_output.append({
@@ -899,8 +902,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 'message': f"Execution error: {request.name or 'script'}",
                 'source': 'script' if request.code else 'workflow'
             })
-            tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
-            for line in ''.join(tb_lines).split('\n'):
+            for line in _redacted_traceback_lines(e, context._collect_secret_values()):
                 if line.strip():
                     logger_output.append({
                         'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -1743,13 +1745,11 @@ async def _execute_workflow_with_trace(
             workflow_logger.error("An error occurred during execution")
 
             # Then log the full traceback with custom TRACEBACK level (only visible to admins)
-            import traceback
             # Add custom TRACEBACK level (between ERROR=40 and CRITICAL=50)
             TRACEBACK = 45
             logging.addLevelName(TRACEBACK, "TRACEBACK")
 
-            tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
-            for line in ''.join(tb_lines).split('\n'):
+            for line in _redacted_traceback_lines(e, context._collect_secret_values()):
                 if line.strip():
                     workflow_logger.log(TRACEBACK, line)
 

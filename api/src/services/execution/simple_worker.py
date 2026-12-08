@@ -242,6 +242,21 @@ async def _execute_async(
     Returns:
         Result dict with execution outcome
     """
+    from bifrost._context import capture_worker_secrets, collect_worker_secrets, register_secret
+    from src.services.execution.engine import _runtime_logging_scope
+
+    with capture_worker_secrets(), _runtime_logging_scope(logging.getLogger(), collect_worker_secrets):
+        register_secret(context.get("engine_token"))
+        register_secret(context.get("engine_refresh_token"))
+        return await _run_worker(execution_id, worker_id, context)
+
+
+async def _run_worker(
+    execution_id: str, worker_id: str, context: dict[str, Any],
+) -> dict[str, Any]:
+    from bifrost._context import collect_worker_secrets
+    from src.services.execution.engine import _sanitize_runtime_log_message
+
     start_time = datetime.now(timezone.utc)
 
     # The fork reset this process's peak RSS to its RSS at the fork, so peak
@@ -254,6 +269,10 @@ async def _execute_async(
         from src.services.execution.worker import run_execution
 
         result = await run_execution(execution_id, context)
+        for field in ("error_message", "traceback"):
+            value = result.get(field)
+            if isinstance(value, str):
+                result[field] = _sanitize_runtime_log_message(value, collect_worker_secrets())
 
         # Calculate duration
         duration_ms = int((datetime.now(timezone.utc) - start_time).total_seconds() * 1000)
@@ -273,7 +292,7 @@ async def _execute_async(
         return {
             "execution_id": execution_id,
             "success": False,
-            "error": str(e),
+            "error": _sanitize_runtime_log_message(str(e), collect_worker_secrets()),
             "error_type": type(e).__name__,
             "duration_ms": duration_ms,
             "worker_id": worker_id,

@@ -97,6 +97,29 @@ async def test_engine_token_redacted_from_error_message():
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, TypeError])
+async def test_multiline_secret_is_redacted_before_traceback_is_split(error_type):
+    secret = "fixture-first-line\nfixture-second-line"
+
+    async def fails():
+        raise error_type(f"fixture failed with {secret}")
+
+    stream = StringIO()
+    console = logging.StreamHandler(stream)
+    root = logging.getLogger()
+    root.addHandler(console)
+    try:
+        result = await execute(_request(fails, engine_token=secret))
+    finally:
+        root.removeHandler(console)
+
+    assert result.status == ExecutionStatus.FAILED
+    assert "[REDACTED]" in (result.error_message or "")
+    for fragment in secret.splitlines():
+        assert fragment not in json.dumps(result.logs)
+        assert fragment not in stream.getvalue()
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, TypeError])
 async def test_unknown_header_credential_is_redacted_from_failed_workflow_outputs(error_type):
     """Both wrapped workflow errors and the outer error path scrub their sinks."""
     async def fails_with_header():
@@ -128,6 +151,48 @@ async def test_engine_token_redacted_from_variables():
     result = await execute(_request(holds_token_in_local))
     assert result.status == ExecutionStatus.SUCCESS
     assert _ENGINE_TOKEN not in json.dumps(result.variables or {})
+
+
+async def test_worker_scope_scrubs_thread_secrets_before_and_during_execution(monkeypatch):
+    from threading import Thread
+
+    from bifrost._context import collect_worker_secrets, register_secret
+    from src.services.execution import simple_worker, worker
+
+    startup_secret = "startup-fixture-value"
+    execution_secret = "execution-fixture-value"
+
+    def register_from_thread(value):
+        thread = Thread(target=register_secret, args=(value,))
+        thread.start()
+        thread.join()
+
+    async def run(_execution_id, _context):
+        register_from_thread(startup_secret)
+        logging.getLogger(__name__).info("startup: %s", startup_secret)
+
+        async def emits_thread_value():
+            register_from_thread(execution_secret)
+            logging.getLogger(__name__).info("execution: %s", execution_secret)
+            return execution_secret
+
+        result = await execute(_request(emits_thread_value))
+        return {"status": result.status.value, "result": result.result}
+
+    monkeypatch.setattr(worker, "run_execution", run)
+    stream = StringIO()
+    console = logging.StreamHandler(stream)
+    root = logging.getLogger()
+    root.addHandler(console)
+    try:
+        envelope = await simple_worker._execute_async("test-execution", "test-worker", {})
+    finally:
+        root.removeHandler(console)
+
+    assert envelope["result"] == "[REDACTED]"
+    assert "startup: [REDACTED]" in stream.getvalue()
+    assert "execution: [REDACTED]" in stream.getvalue()
+    assert not collect_worker_secrets()
 
 
 async def test_no_engine_token_means_no_secret_registered():
