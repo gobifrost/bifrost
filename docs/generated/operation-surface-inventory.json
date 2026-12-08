@@ -11863,7 +11863,7 @@
     "cli": 196,
     "manifest": 16,
     "mcp": 108,
-    "rest": 791,
+    "rest": 796,
     "sdk": 21
   },
   "schema_version": 1,
@@ -15167,6 +15167,41 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/memory",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/memory/organizations/{organization_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/memory/organizations/{organization_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/memory/organizations/{organization_id}/search",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "DELETE",
+        "operation_id": "",
+        "path": "/api/memory/organizations/{organization_id}/{memory_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "PATCH",
+        "operation_id": "",
+        "path": "/api/memory/organizations/{organization_id}/{memory_id}",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
