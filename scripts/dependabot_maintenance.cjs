@@ -110,10 +110,16 @@ async function checksAreGreen(github, repository, pr) {
 
 async function applyCandidate({ github, repository, candidate, decision, lockContents, green }) {
   const { pr, needsLocks } = candidate;
+  const { node } = await github.graphql(`
+    query($id: ID!) {
+      node(id: $id) {
+        ... on PullRequest { headRefOid isInMergeQueue mergeStateStatus }
+      }
+    }`, { id: pr.node_id });
+  if (!node || node.headRefOid !== pr.head.sha || node.isInMergeQueue) return "awaiting-queue";
+  if (pr.labels?.some(label => label.name === "needs-review")) return "review";
   const review = async () => {
-    if (!pr.labels?.some(label => label.name === "needs-review")) {
-      await github.rest.issues.addLabels({ ...repository, issue_number: pr.number, labels: ["needs-review"] });
-    }
+    await github.rest.issues.addLabels({ ...repository, issue_number: pr.number, labels: ["needs-review"] });
     return "review";
   };
   if (candidate.manualReview) return review();
@@ -143,15 +149,7 @@ async function applyCandidate({ github, repository, candidate, decision, lockCon
   }
   if (decision.manualReview) return review();
   if (!decision.approved || !green) return "awaiting-checks";
-  const { node } = await github.graphql(`
-    query($id: ID!) {
-      node(id: $id) {
-        ... on PullRequest { headRefOid isInMergeQueue mergeStateStatus }
-      }
-    }`, { id: pr.node_id });
-  if (!node || node.headRefOid !== pr.head.sha || node.isInMergeQueue || node.mergeStateStatus !== "CLEAN") {
-    return "awaiting-queue";
-  }
+  if (node.mergeStateStatus !== "CLEAN") return "awaiting-queue";
   await github.graphql(`
     mutation($input: EnqueuePullRequestInput!) {
       enqueuePullRequest(input: $input) { mergeQueueEntry { id } }

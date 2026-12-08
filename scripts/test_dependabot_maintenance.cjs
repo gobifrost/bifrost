@@ -168,8 +168,18 @@ test("do not submit a second queue entry or a head that changed after checks pas
   const candidate = await f.inspect();
   f.queue.isInMergeQueue = true;
   assert.equal(await f.apply(candidate), "awaiting-queue");
+  assert.equal(await f.apply(candidate, {
+    addition: { path: "product-updates/dispositions/pr-920.json", contents: "omission" },
+  }), "awaiting-queue");
   f.queue.isInMergeQueue = false;
   f.queue.headRefOid = prepared;
   assert.equal(await f.apply(candidate), "awaiting-queue");
+  assert.deepEqual(f.writes, []);
+});
+
+test("honors a maintainer's existing needs-review label", async () => {
+  const f = fixture();
+  f.pr.labels = [{ name: "needs-review" }];
+  assert.equal(await f.apply(await f.inspect()), "review");
   assert.deepEqual(f.writes, []);
 });
