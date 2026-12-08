@@ -62,6 +62,27 @@ async def test_engine_token_redacted_from_result():
     assert result.result["token"] == "[REDACTED]"
 
 
+async def test_data_provider_caches_its_scrubbed_result(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.services.execution import engine
+
+    read_cache = AsyncMock(return_value=None)
+    write_cache = AsyncMock(return_value="2026-12-08T00:00:00+00:00")
+    monkeypatch.setattr(engine, "_read_runtime_data_provider_cache", read_cache)
+    monkeypatch.setattr(engine, "_write_runtime_data_provider_cache", write_cache)
+
+    async def provider():
+        return [{"label": f"example {_ENGINE_TOKEN}"}]
+
+    result = await execute(_request(provider, tags=["data_provider"]))
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert result.result == [{"label": "example [REDACTED]"}]
+    write_cache.assert_awaited_once_with({}, result.result)
+    assert result.cache_expires_at == "2026-12-08T00:00:00+00:00"
+
+
 async def test_circular_result_that_cannot_be_redacted_fails_as_serialization_error():
     async def workflow():
         result = []

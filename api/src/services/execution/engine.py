@@ -645,11 +645,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 broadcaster=request.broadcaster
             )
 
-            if is_data_provider and not request.no_cache:
-                expires_at = await _write_runtime_data_provider_cache(request.parameters, result)
-                if expires_at is not None:
-                    cache_expires_at_str = expires_at
-
         # Process captured logs (from scripts or workflows with platform admin)
         logger.info(
             f"Processing {len(captured_logs)} captured logs for execution {request.execution_id}")
@@ -681,10 +676,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 'source': 'script' if is_script else 'workflow'
             })
 
-        # Calculate duration
-        end_time = datetime.now(timezone.utc)
-        duration_ms = int((end_time - start_time).total_seconds() * 1000)
-
         # Determine execution status based on result
         # If result is a dict with success=false (explicitly false), mark as COMPLETED_WITH_ERRORS
         status = ExecutionStatus.SUCCESS
@@ -704,6 +695,12 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         except RecursionError as exc:
             raise SerializationError.from_json_error(exc) from None
 
+        if is_data_provider and not request.no_cache:
+            cache_expires_at_str = await _write_runtime_data_provider_cache(
+                request.parameters, scrubbed_result,
+            )
+
+        duration_ms = int((datetime.now(timezone.utc) - start_time).total_seconds() * 1000)
         return ExecutionResult(
             execution_id=request.execution_id,
             status=status,
