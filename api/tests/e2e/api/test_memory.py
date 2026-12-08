@@ -227,8 +227,10 @@ def test_shared_memory_scope_provenance_and_correction(
         payload = {"content": content, "subject": subject, "metadata": {
             "subject": "wrong", "provenance": {"created": {"user_id": str(bob_user.user_id)}},
         }}
-        assert e2e_client.post(first_org, headers=bob_user.headers, json=payload).status_code == 403
-        assert e2e_client.post(first_org, headers=alice_user.headers, json={"content": content}).status_code == 422
+        unauthorized_save = e2e_client.post(first_org, headers=bob_user.headers, json=payload)
+        assert unauthorized_save.status_code == 403
+        missing_subject = e2e_client.post(first_org, headers=alice_user.headers, json={"content": content})
+        assert missing_subject.status_code == 422
         saved = e2e_client.post(first_org, headers=alice_user.headers, json=payload)
         assert saved.status_code == 201, saved.text
         saved_id = saved.json()["id"]
@@ -254,11 +256,14 @@ def test_shared_memory_scope_provenance_and_correction(
         assert [entry["id"] for entry in reachable.json()["entries"]] == [other.json()["id"]]
         assert e2e_client.get(first_org, headers=org2_user.headers).status_code == 403
         assert e2e_client.get(second_org, headers=alice_user.headers).status_code == 403
-        assert e2e_client.delete(f"{first_org}/{private_id}", headers=alice_user.headers).status_code == 404
-        assert e2e_client.delete(f"{first_org}/{other.json()['id']}", headers=alice_user.headers).status_code == 404
+        private_delete = e2e_client.delete(f"{first_org}/{private_id}", headers=alice_user.headers)
+        assert private_delete.status_code == 404
+        cross_org_delete = e2e_client.delete(f"{first_org}/{other.json()['id']}", headers=alice_user.headers)
+        assert cross_org_delete.status_code == 404
 
         update = {"content": "Use the updated appointment checklist."}
-        assert e2e_client.patch(f"{first_org}/{saved_id}", headers=bob_user.headers, json=update).status_code == 403
+        unauthorized_edit = e2e_client.patch(f"{first_org}/{saved_id}", headers=bob_user.headers, json=update)
+        assert unauthorized_edit.status_code == 403
         corrected = e2e_client.patch(f"{first_org}/{saved_id}", headers=admin, json=update)
         corrected.raise_for_status()
         assert corrected.json()["content"] == update["content"]
