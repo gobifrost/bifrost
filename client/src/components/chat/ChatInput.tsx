@@ -31,7 +31,6 @@ import { formatContextTokens } from "@/lib/run-usage";
 import type { components } from "@/lib/v1";
 import {
 	MAX_ATTACHMENTS_PER_MESSAGE,
-	isImageAttachment,
 	validateAttachment,
 } from "@/services/chatAttachments";
 import type {
@@ -44,11 +43,6 @@ type AgentSummary = components["schemas"]["AgentSummary"];
 type ChatContextUsage = components["schemas"]["ChatContextUsage"];
 interface MentionChip {
 	name: string;
-}
-
-interface AttachmentDraft {
-	file: File;
-	previewUrl: string | null;
 }
 
 interface ChatInputProps {
@@ -65,6 +59,8 @@ interface ChatInputProps {
 	modelProfileId?: ChatModelProfileId | null;
 	onModelProfileChange?: (profileId: ChatModelProfileId) => void;
 	contextUsage?: ChatContextUsage | null;
+	/** Specialist continuations accept a plain-text answer only. */
+	textOnly?: boolean;
 }
 
 export function ChatInput({
@@ -77,50 +73,45 @@ export function ChatInput({
 	modelProfileId = null,
 	onModelProfileChange,
 	contextUsage = null,
+	textOnly = false,
 }: ChatInputProps) {
 	const [message, setMessage] = useState("");
 	const [mentions, setMentions] = useState<MentionChip[]>([]);
-	const [attachments, setAttachments] = useState<AttachmentDraft[]>([]);
+	const [attachments, setAttachments] = useState<File[]>([]);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [isDragging, setIsDragging] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
-	const attachmentsRef = useRef(attachments);
 	const selectedProfile = modelProfiles.find(
 		(profile) => profile.id === modelProfileId,
 	);
 	const selectedCapabilities = selectedProfile?.capabilities;
 	const matchingContextUsage =
-		contextUsage?.model_profile_id === modelProfileId ? contextUsage : null;
+		!textOnly && contextUsage?.model_profile_id === modelProfileId
+			? contextUsage
+			: null;
 	const [contextOpen, setContextOpen] = useState(false);
 
 	const [mentionOpen, setMentionOpen] = useState(false);
 	const [mentionSearch, setMentionSearch] = useState("");
 	const [mentionStart, setMentionStart] = useState<number | null>(null);
 
-	useEffect(() => {
-		attachmentsRef.current = attachments;
-	}, [attachments]);
-
-	useEffect(
-		() => () => {
-			for (const draft of attachmentsRef.current) {
-				if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			}
-		},
-		[],
-	);
+	// A specialist reply can keep the draft text, but cannot carry files.
+	if (textOnly && attachments.length > 0) {
+		setAttachments([]);
+	}
 
 	const addFiles = useCallback(
 		(files: File[]) => {
+			if (textOnly) return;
 			setAttachments((current) => {
 				const slots = MAX_ATTACHMENTS_PER_MESSAGE - current.length;
 				if (slots <= 0) {
 					toast.error("You can attach up to 5 files per message.");
 					return current;
 				}
-				const accepted: AttachmentDraft[] = [];
+				const accepted: File[] = [];
 				for (const file of files.slice(0, slots)) {
 					if (
 						file.type.startsWith("image/") &&
@@ -145,25 +136,16 @@ export function ChatInput({
 						toast.error(error);
 						continue;
 					}
-					accepted.push({
-						file,
-						previewUrl: isImageAttachment(file.type)
-							? URL.createObjectURL(file)
-							: null,
-					});
+					accepted.push(file);
 				}
 				return [...current, ...accepted];
 			});
 		},
-		[selectedCapabilities, selectedProfile],
+		[selectedCapabilities, selectedProfile, textOnly],
 	);
 
 	const removeAttachment = useCallback((index: number) => {
-		setAttachments((current) => {
-			const draft = current[index];
-			if (draft?.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			return current.filter((_, draftIndex) => draftIndex !== index);
-		});
+		setAttachments((current) => current.filter((_, draftIndex) => draftIndex !== index));
 	}, []);
 
 	const handleSend = useCallback(async () => {
@@ -171,7 +153,7 @@ export function ChatInput({
 		if (
 			!trimmedMessage &&
 			mentions.length === 0 &&
-			attachments.length === 0
+			(textOnly || attachments.length === 0)
 		) {
 			return;
 		}
@@ -185,7 +167,7 @@ export function ChatInput({
 			: trimmedMessage;
 		const submittedMessage = message;
 		const submittedMentions = mentions;
-		const submittedAttachments = attachments;
+		const submittedAttachments = textOnly ? [] : attachments;
 		setIsSubmitting(true);
 		setSendError(null);
 		setMessage("");
@@ -195,12 +177,9 @@ export function ChatInput({
 		try {
 			await onSend(
 				finalMessage,
-				submittedAttachments.map((draft) => draft.file),
-				modelProfileId,
+				submittedAttachments,
+				textOnly ? null : modelProfileId,
 			);
-			for (const draft of submittedAttachments) {
-				if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-			}
 		} catch (error) {
 			setSendError(
 				error instanceof Error
@@ -228,6 +207,7 @@ export function ChatInput({
 		message,
 		modelProfileId,
 		onSend,
+		textOnly,
 	]);
 
 	const handleKeyDown = useCallback(
@@ -295,6 +275,7 @@ export function ChatInput({
 
 	const handlePaste = useCallback(
 		(event: ClipboardEvent<HTMLTextAreaElement>) => {
+			if (textOnly) return;
 			const files = Array.from(event.clipboardData.items)
 				.filter((item) => item.kind === "file")
 				.map((item) => item.getAsFile())
@@ -304,16 +285,17 @@ export function ChatInput({
 				addFiles(files);
 			}
 		},
-		[addFiles],
+		[addFiles, textOnly],
 	);
 
 	const handleDrop = useCallback(
 		(event: DragEvent<HTMLDivElement>) => {
 			event.preventDefault();
 			setIsDragging(false);
+			if (textOnly) return;
 			addFiles(Array.from(event.dataTransfer.files));
 		},
-		[addFiles],
+		[addFiles, textOnly],
 	);
 
 	useEffect(() => {
@@ -327,7 +309,7 @@ export function ChatInput({
 	const canSend =
 		(message.trim().length > 0 ||
 			mentions.length > 0 ||
-			attachments.length > 0) &&
+			(!textOnly && attachments.length > 0)) &&
 		!busy;
 	const contextWindow = matchingContextUsage?.context_window ?? null;
 	const contextUsedPercent = contextWindow
@@ -366,7 +348,7 @@ export function ChatInput({
 					onDrop={handleDrop}
 					onDragOver={(event) => {
 						event.preventDefault();
-						setIsDragging(true);
+						if (!textOnly) setIsDragging(true);
 					}}
 					onDragLeave={() => setIsDragging(false)}
 					className={cn(
@@ -391,13 +373,12 @@ export function ChatInput({
 					/>
 
 					<div className="min-h-0 overflow-y-auto">
-						{attachments.length > 0 && (
+						{!textOnly && attachments.length > 0 && (
 							<div className="grid max-h-48 gap-2 overflow-y-auto px-3 pt-3 sm:grid-cols-2">
-								{attachments.map((draft, index) => (
+								{attachments.map((file, index) => (
 									<DraftAttachment
-										key={`${draft.file.name}-${draft.file.lastModified}-${index}`}
-										file={draft.file}
-										previewUrl={draft.previewUrl}
+										key={`${file.name}-${file.lastModified}-${index}`}
+										file={file}
 										disabled={busy}
 										onRemove={() => removeAttachment(index)}
 									/>
@@ -455,73 +436,83 @@ export function ChatInput({
 					</div>
 					<div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-2.5">
 						<div className="flex min-w-0 flex-1 items-center gap-1">
-							<input
-								ref={fileInputRef}
-								type="file"
-								multiple
-								className="hidden"
-								accept={[
-									selectedCapabilities?.image_input
-										? "image/png,image/jpeg,image/webp,image/gif"
-										: "",
-									selectedCapabilities?.pdf_input
-										? "application/pdf"
-										: "",
-									"text/*,application/json,application/csv",
-								]
-									.filter(Boolean)
-									.join(",")}
-								onChange={(event) => {
-									addFiles(
-										Array.from(event.target.files ?? []),
-									);
-									event.target.value = "";
-								}}
-							/>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-sm"
-								aria-label="Attach files"
-								title="Attach files"
-								className="size-11"
-								disabled={
-									busy ||
-									attachments.length >=
-										MAX_ATTACHMENTS_PER_MESSAGE
-								}
-								onClick={() => fileInputRef.current?.click()}
-							>
-								<Paperclip className="h-4 w-4" />
-							</Button>
-							{modelProfiles.length > 0 && modelProfileId && (
-								<Select
-									value={modelProfileId}
-									onValueChange={(value) =>
-										onModelProfileChange?.(
-											value as ChatModelProfileId,
-										)
-									}
-									disabled={busy}
-								>
-									<SelectTrigger
-										aria-label="Response model"
-										className="h-auto min-h-11 w-full min-w-0 max-w-72 border-0 bg-transparent px-2 text-xs shadow-none [&_[data-slot=select-value]]:truncate"
-									>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										{modelProfiles.map((profile) => (
-											<SelectItem
-												key={profile.id}
-												value={profile.id}
-											>
-												{profile.label}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
+							{!textOnly && (
+								<input
+									ref={fileInputRef}
+									type="file"
+									multiple
+									className="hidden"
+									accept={[
+										selectedCapabilities?.image_input
+											? "image/png,image/jpeg,image/webp,image/gif"
+											: "",
+										selectedCapabilities?.pdf_input
+											? "application/pdf"
+											: "",
+										"text/*,application/json,application/csv",
+									]
+										.filter(Boolean)
+										.join(",")}
+									onChange={(event) => {
+										addFiles(
+											Array.from(
+												event.target.files ?? [],
+											),
+										);
+										event.target.value = "";
+									}}
+								/>
 							)}
+							{!textOnly && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									aria-label="Attach files"
+									title="Attach files"
+									className="size-11"
+									disabled={
+										busy ||
+										attachments.length >=
+											MAX_ATTACHMENTS_PER_MESSAGE
+									}
+									onClick={() =>
+										fileInputRef.current?.click()
+									}
+								>
+									<Paperclip className="h-4 w-4" />
+								</Button>
+							)}
+							{!textOnly &&
+								modelProfiles.length > 0 &&
+								modelProfileId && (
+									<Select
+										value={modelProfileId}
+										onValueChange={(value) =>
+											onModelProfileChange?.(
+												value as ChatModelProfileId,
+											)
+										}
+										disabled={busy}
+									>
+										<SelectTrigger
+											aria-label="Response model"
+											className="h-auto min-h-11 w-full min-w-0 max-w-72 border-0 bg-transparent px-2 text-xs shadow-none [&_[data-slot=select-value]]:truncate"
+										>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{modelProfiles.map((profile) => (
+												<SelectItem
+													key={profile.id}
+													value={profile.id}
+												>
+													{profile.label}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+								)}
 							{matchingContextUsage && (
 								<Popover
 									open={contextOpen}
@@ -535,8 +526,12 @@ export function ChatInput({
 											className="size-11 shrink-0 rounded-full p-2"
 											aria-label="Context window"
 											onFocus={() => setContextOpen(true)}
-											onMouseEnter={() => setContextOpen(true)}
-											onMouseLeave={() => setContextOpen(false)}
+											onMouseEnter={() =>
+												setContextOpen(true)
+											}
+											onMouseLeave={() =>
+												setContextOpen(false)
+											}
 											onBlur={() => setContextOpen(false)}
 											onClick={(event) => {
 												event.preventDefault();
@@ -548,8 +543,10 @@ export function ChatInput({
 												className="grid size-5 place-items-center rounded-full bg-[conic-gradient(var(--primary)_calc(var(--context-used)*1%),var(--muted)_0)]"
 												style={
 													{
-														"--context-used": contextUsedPercent ?? 0,
-											} as CSSProperties
+														"--context-used":
+															contextUsedPercent ??
+															0,
+													} as CSSProperties
 												}
 											>
 												<span className="size-3 rounded-full bg-card" />
@@ -562,21 +559,36 @@ export function ChatInput({
 										collisionPadding={16}
 										aria-label="Context window"
 										className="w-64 max-w-[calc(100vw-2rem)] gap-1.5 p-3 text-center"
-										onOpenAutoFocus={(event) => event.preventDefault()}
-										onCloseAutoFocus={(event) => event.preventDefault()}
+										onOpenAutoFocus={(event) =>
+											event.preventDefault()
+										}
+										onCloseAutoFocus={(event) =>
+											event.preventDefault()
+										}
 									>
 										<p className="text-xs text-muted-foreground">
 											Context window
 										</p>
-										{contextWindow && contextUsedPercent !== null ? (
+										{contextWindow &&
+										contextUsedPercent !== null ? (
 											<>
 												<p className="text-sm font-medium">
-													{contextUsedPercent}% used ({100 - contextUsedPercent}% left)
+													{contextUsedPercent}% used (
+													{100 - contextUsedPercent}%
+													left)
 												</p>
 												<p className="whitespace-nowrap text-xs">
-													{formatContextTokens(matchingContextUsage.input_tokens)} / {formatContextTokens(contextWindow)} tokens{" "}
+													{formatContextTokens(
+														matchingContextUsage.input_tokens,
+													)}{" "}
+													/{" "}
+													{formatContextTokens(
+														contextWindow,
+													)}{" "}
+													tokens{" "}
 													<span className="text-muted-foreground">
-														({cacheReadPercent}% cached)
+														({cacheReadPercent}%
+														cached)
 													</span>
 												</p>
 											</>
@@ -586,9 +598,13 @@ export function ChatInput({
 													Capacity unavailable.
 												</p>
 												<p className="whitespace-nowrap text-xs">
-													{formatContextTokens(matchingContextUsage.input_tokens)} tokens
-													{" "}<span className="text-muted-foreground">
-														({cacheReadPercent}% cached)
+													{formatContextTokens(
+														matchingContextUsage.input_tokens,
+													)}{" "}
+													tokens{" "}
+													<span className="text-muted-foreground">
+														({cacheReadPercent}%
+														cached)
 													</span>
 												</p>
 											</>

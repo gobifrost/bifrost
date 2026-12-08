@@ -5,6 +5,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from src.models.orm.agent_runs import AgentRun
+from src.models.orm.specialist_threads import SpecialistThread
 from src.services.agent_write_policy import caller_user_id
 from src.services.authorization.enforce import Caller, permitted_organizations, user_reach
 
@@ -30,6 +31,14 @@ def agent_run_visibility_conditions(
         .where(ParentRun.caller_user_id == caller_id)
         .exists()
     )
+    # A historical run can outlive its conversation. Preserve its original
+    # audit boundary even when the child control record has been removed.
+    is_specialist_child = or_(
+        AgentRun.trigger_type.in_(("specialist_lab", "specialist_thread")),
+        select(1)
+        .where(SpecialistThread.conversation_id == AgentRun.conversation_id)
+        .exists(),
+    )
 
     own = or_(
         AgentRun.caller_user_id == caller_id,
@@ -44,4 +53,17 @@ def agent_run_visibility_conditions(
     # a platform admin never make a row outside original reach visible.
     other = true() if other_reach is None else other_reach
     within_original_reach = true() if original_reach is None else original_reach
-    return (and_(within_original_reach, or_(own, other)),)
+    # A specialist conversation has its own participant ACL.  Generic Agent
+    # Run history must not expose a technician's private child activity or
+    # turn a parent-history privilege into a transcript grant.  The original
+    # parent caller retains only the direct child-run navigation needed for
+    # the parent delegation record; every other child reader stays on Chat.
+    return (
+        and_(
+            within_original_reach,
+            or_(
+                and_(~is_specialist_child, or_(own, other)),
+                and_(is_specialist_child, parent_is_caller),
+            ),
+        ),
+    )

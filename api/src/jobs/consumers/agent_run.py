@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from src.models.orm.work_dispatches import WorkDispatch
     from src.services.authorization.enforce import Caller
     from src.services.execution.autonomous_agent_executor import ActingUser
+    from src.services.specialist_threads import SpecialistTurn
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,35 @@ ACTING_USER_UNAVAILABLE_ERROR = "Agent run actor is unavailable"
 TERMINAL_AGENT_RUN_STATUSES = frozenset(
     {"completed", "failed", "budget_exceeded", "timeout", "cancelled"}
 )
+
+
+async def _fail_specialist_turn(db: AsyncSession, run: AgentRun) -> None:
+    from src.services.specialist_threads import finish
+
+    await finish(db, run, None, None)
+
+
+async def _publish_specialist_chat_status(run: AgentRun) -> None:
+    """Wake viewers of this child so they reload the authorized transcript."""
+    if run.conversation_id is None:
+        return
+    if run.status == "completed":
+        chunk = ChatStreamChunk(type="done", run_status=run.status)
+    elif run.status == "cancelled":
+        chunk = ChatStreamChunk(type="cancelled", run_status=run.status)
+    elif run.status in TERMINAL_AGENT_RUN_STATUSES:
+        chunk = ChatStreamChunk(type="error", run_status=run.status)
+    else:
+        chunk = ChatStreamChunk(type="run_status", run_status=run.status)
+    await publish_chat_run_event(run.conversation_id, run.id, chunk.type, run.status, chunk)
+
+
+async def _commit_early_failure(db: AsyncSession, run: AgentRun, *, specialist: bool) -> None:
+    if specialist:
+        await _fail_specialist_turn(db, run)
+    await db.commit()
+    if specialist:
+        await _publish_specialist_chat_status(run)
 
 
 async def _publish_sync_result(run_id: str, result: dict) -> None:
@@ -208,6 +238,8 @@ class AgentRunConsumer:
         agent_run: AgentRun | None = None
         agent: Agent | None = None
         executor = None
+        specialist_turn: SpecialistTurn | None = None
+        is_specialist = False
         acting: ActingUser | None = None
         runtime_caller: Caller | None = None
         agent_execution_mode: AgentExecutionMode | None = None
@@ -241,13 +273,20 @@ class AgentRunConsumer:
                     return
                 if context is None:
                     raise RuntimeError(f"Queued agent run {run_id} has no dispatch")
+                # The old and new specialist admissions share one relational
+                # authority check. Ordinary runs can also have conversation IDs.
+                from src.services.specialist_threads import SPECIALIST_THREAD_TRIGGER, is_specialist_thread
+
+                is_specialist = agent_run.trigger_type in {SPECIALIST_THREAD_TRIGGER, "specialist_lab"}
+                if is_specialist and not await is_specialist_thread(db, agent_run.conversation_id):
+                    raise ValueError("Specialist thread is unavailable")
                 loaded_actor = await _load_acting_user(db, agent_run.acting_user_id)
                 if loaded_actor is None:
                     logger.info("Agent run %s: its persisted actor is unavailable", run_id)
                     agent_run.status = "failed"
                     agent_run.error = ACTING_USER_UNAVAILABLE_ERROR
                     agent_run.completed_at = datetime.now(timezone.utc)
-                    await db.commit()
+                    await _commit_early_failure(db, agent_run, specialist=is_specialist)
                     if sync:
                         await _publish_sync_result(
                             run_id,
@@ -261,7 +300,7 @@ class AgentRunConsumer:
                 acting = loaded_actor
 
                 is_chat_trigger = trigger_type == "chat" or context.get("trigger_type") == "chat"
-                if is_chat_trigger:
+                if is_chat_trigger and not is_specialist:
                     agent_execution_mode = await AIBehaviorService(
                         db
                     ).resolve_agent_run_execution_mode(agent_run)
@@ -314,7 +353,7 @@ class AgentRunConsumer:
                     agent_run.status = "failed"
                     agent_run.error = "Agent id missing"
                     agent_run.completed_at = datetime.now(timezone.utc)
-                    await db.commit()
+                    await _commit_early_failure(db, agent_run, specialist=is_specialist)
                     if sync:
                         await _publish_sync_result(
                             run_id,
@@ -341,7 +380,7 @@ class AgentRunConsumer:
                     agent_run.status = "failed"
                     agent_run.error = "Agent no longer exists"
                     agent_run.completed_at = datetime.now(timezone.utc)
-                    await db.commit()
+                    await _commit_early_failure(db, agent_run, specialist=is_specialist)
                     if sync:
                         await _publish_sync_result(
                             run_id,
@@ -366,7 +405,7 @@ class AgentRunConsumer:
                         agent_run.status = "failed"
                         agent_run.error = RUN_AS_INACTIVE_ERROR
                         agent_run.completed_at = datetime.now(timezone.utc)
-                        await db.commit()
+                        await _commit_early_failure(db, agent_run, specialist=is_specialist)
                         if sync:
                             await _publish_sync_result(
                                 run_id,
@@ -399,6 +438,15 @@ class AgentRunConsumer:
                 if runtime_caller.ctx is None:
                     raise ValueError("Agent run caller is unavailable")
 
+                if is_specialist:
+                    from src.services.specialist_threads import prepare_turn
+
+                    specialist_turn = await prepare_turn(db, agent_run.id)
+                    if specialist_turn is None:
+                        raise ValueError("Specialist thread is unavailable")
+
+            if is_specialist:
+                await _publish_specialist_chat_status(agent_run)
             await publish_agent_run_update(agent_run, agent.name if agent else "Unknown")
 
             # Run the agent with timeout (Layer 1: hard safety net)
@@ -428,6 +476,7 @@ class AgentRunConsumer:
                     run_as=run_as,
                     acting=acting,
                     agent_execution_mode=agent_execution_mode,
+                    specialist_turn=specialist_turn,
                 ))
 
                 # Cancel watcher: polls Redis flag, force-cancels task if stuck
@@ -534,7 +583,14 @@ class AgentRunConsumer:
                 # it is never stranded; failures and cancellations are not
                 # summarized (the UI offers regenerate from any state).
                 summary = None
-                if consumer_applied_result and run_obj.status == "completed":
+                if consumer_applied_result and specialist_turn is not None:
+                    from src.services.specialist_threads import finish
+
+                    await finish(
+                        db, run_obj, specialist_turn if run_obj.status == "completed" else None,
+                        run_result.get("native_conversation") if run_obj.status == "completed" else None,
+                    )
+                if consumer_applied_result and run_obj.status == "completed" and specialist_turn is None:
                     from src.services.execution.summary_dispatch import stage_summary
 
                     summary = await stage_summary(db, run_obj.id)
@@ -562,6 +618,8 @@ class AgentRunConsumer:
                 # Stream cleanup is best-effort; write-time TTL bounds a leak.
                 logger.debug(f"failed to delete agent_run steps stream for {run_id}: {e}")
 
+            if is_specialist:
+                await _publish_specialist_chat_status(agent_run)
             await publish_agent_run_update(agent_run, agent.name)
 
             from src.services.execution.summary_dispatch import hand_off_summary
@@ -622,6 +680,8 @@ class AgentRunConsumer:
                         "cancelled" if run_obj.status == "cancelling" else "failed"
                     )
                     run_obj.error = failure_error
+                    if is_specialist:
+                        await _fail_specialist_turn(db, run_obj)
                     run_obj.duration_ms = int((time.time() - start_time) * 1000)
                     run_obj.completed_at = datetime.now(timezone.utc)
                 else:
@@ -732,6 +792,8 @@ class AgentRunConsumer:
 
             if terminal_outcome_available:
                 try:
+                    if is_specialist and agent_run is not None:
+                        await _publish_specialist_chat_status(agent_run)
                     await publish_agent_run_update(
                         agent_run, agent.name if agent else "Unknown"
                     )
@@ -878,6 +940,7 @@ class AgentRunConsumer:
                             attachment_ids=attachment_ids or None,
                             model_profile_id=model_profile_id,
                             user_message_id=persisted_user_message_id,
+                            chat_run_id=agent_run.id,
                             run_user_id=agent_run.run_user_id,
                             agent_execution_mode=agent_execution_mode,
                         ):

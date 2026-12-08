@@ -1417,6 +1417,17 @@ class TestAutonomousAgentExecutor:
         assert tool_result_steps["my_tool"]["is_error"] is False
         assert "execution_id" not in tool_result_steps["system_tool"]
         assert tool_result_steps["system_tool"]["is_error"] is False
+        invocation_steps = [
+            step
+            for step in executor._pending_steps
+            if step["type"] in {"tool_call", "tool_result"}
+        ]
+        assert invocation_steps and all(step["invocation_id"] is not None for step in invocation_steps)
+        assert {invocation.audit["tool_name"] for invocation in executor._pending_invocations} == {
+            "my_tool",
+            "system_tool",
+        }
+        assert all("result_step" in invocation.audit for invocation in executor._pending_invocations)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

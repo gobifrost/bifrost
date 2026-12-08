@@ -85,6 +85,8 @@ async def test_autonomous_failure_returns_receipt_without_repeating_workflow():
     executor._tool_workflow_id_map = {"finish": workflow_id}
     response = _failed_response()
     dispatch = AsyncMock(return_value=response)
+    effect_receipt: dict[str, object] = {}
+    receipt_token = executor._tool_receipt.set(effect_receipt)
     with (
         patch(
             "src.services.execution.autonomous_agent_executor.authorize_agent_execution",
@@ -95,16 +97,18 @@ async def test_autonomous_failure_returns_receipt_without_repeating_workflow():
             new=dispatch,
         ),
     ):
-        result = await executor._execute_tool(
-            ToolCallRequest(id="finish-call", name="finish", arguments={}), agent
-        )
+        try:
+            result = await executor._execute_tool(
+                ToolCallRequest(id="finish-call", name="finish", arguments={}), agent
+            )
+        finally:
+            executor._tool_receipt.reset(receipt_token)
 
     receipt = json.loads(result.removeprefix("Error: "))
     assert receipt == workflow_failure_receipt(response)
     assert dispatch.await_count == 1
     assert dispatch.await_args.kwargs["caller"] is caller
-    assert executor._last_workflow_execution_id == response.execution_id
-    assert executor._last_workflow_execution_is_error is True
+    assert effect_receipt == {"execution_id": response.execution_id, "is_error": True}
 
 
 @pytest.mark.asyncio

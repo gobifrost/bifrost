@@ -41,6 +41,18 @@ logger = logging.getLogger(__name__)
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
 
 
+@pytest.fixture(params=[
+    pytest.param("20261206_mcp_workload_owner", id="historical-round-trip"),
+    pytest.param("head", id="current-head"),
+])
+def migration_target(request: pytest.FixtureRequest) -> str:
+    """Verify forward behavior at head and rehearse SQL rollback on the pre-cutover schema.
+
+    Agent history is forward-only. Rollback from the cutover requires a saved database.
+    """
+    return request.param
+
+
 class _DeployResult:
     """httpx-Response-like shim for the now-async solution deploy.
 

@@ -11,6 +11,7 @@ from src.models.orm.base import Base
 
 if TYPE_CHECKING:
     from src.models.orm.ai_usage import AIUsage
+    from src.models.orm.agents import ConversationToolInvocation
 
 
 # Agent-run statuses whose run still holds runtime authority.
@@ -184,12 +185,24 @@ class AgentRunStep(Base):
     content: Mapped[dict | None] = mapped_column(JSONB, default=None)
     tokens_used: Mapped[int | None] = mapped_column(Integer, default=None)
     duration_ms: Mapped[int | None] = mapped_column(Integer, default=None)
+    invocation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("conversation_tool_invocations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=text("NOW()")
     )
 
     # Relationships
     run: Mapped["AgentRun"] = relationship(back_populates="steps")
+    invocation: Mapped["ConversationToolInvocation | None"] = relationship(lazy="joined")
+
+    @property
+    def projected_content(self) -> dict | None:
+        if self.invocation is None:
+            return self.content
+        if self.type == "tool_call":
+            return self.invocation.call_step_content()
+        return self.invocation.audit.get("result_step", self.content)
 
     __table_args__ = (
         Index("ix_agent_run_steps_run_id", "run_id"),

@@ -176,12 +176,19 @@ async def test_unrestricted_read_all_sees_another_users_run(
             ),
         ),
     )
+    # A private child can outlive its conversation and grant record. Generic
+    # read-all power must not reveal the retained raw execution evidence.
+    orphan = AgentRun(id=uuid4(), trigger_type="specialist_lab", status="completed",
+                      org_id=alice_and_bob_runs["bob_run"].org_id)
+    db_session.add(orphan)
+    await db_session.flush()
     rows = (
         await db_session.execute(
             select(AgentRun.id).where(*agent_run_visibility_conditions(caller))
         )
     ).scalars().all()
     assert alice_and_bob_runs["bob_run"].id in rows
+    assert orphan.id not in rows
 
 
 @pytest.mark.asyncio
@@ -231,3 +238,39 @@ async def test_read_all_never_widens_original_user_reach(
     ).scalars().all()
     assert alice_and_bob_runs["bob_run"].id in rows
     assert foreign_run.id not in rows
+
+
+@pytest.mark.asyncio
+async def test_specialist_respondent_reads_only_the_granted_child(
+    db_session, e2e_client, alice_and_bob_runs, alice_user, bob_user,
+):
+    from src.models.orm import Conversation, SpecialistThread
+
+    agent = alice_and_bob_runs["agent"]
+    parent = Conversation(id=uuid4(), user_id=alice_user.user_id, channel="chat")
+    child = Conversation(id=uuid4(), user_id=alice_user.user_id, agent_id=agent.id, channel="specialist")
+    db_session.add_all([parent, child])
+    await db_session.flush()
+    grant = SpecialistThread(
+        conversation_id=child.id, parent_conversation_id=parent.id,
+        author_user_id=alice_user.user_id, resume_user_id=bob_user.user_id,
+        authority={"agent_id": str(agent.id), "audience_org_id": str(bob_user.organization_id)},
+    )
+    db_session.add(grant)
+    await db_session.commit()
+    try:
+        for suffix in ("", "/messages", "/state"):
+            for conversation, user, expected in (
+                (parent, alice_user, 200), (parent, bob_user, 404), (child, bob_user, 200),
+            ):
+                response = e2e_client.get(
+                    f"/api/chat/conversations/{conversation.id}{suffix}", headers=user.headers,
+                )
+                assert response.status_code == expected, (suffix, response.text)
+        grant.resume_user_id = None
+        await db_session.commit()
+        denied = e2e_client.get(f"/api/chat/conversations/{child.id}/state", headers=bob_user.headers)
+        assert denied.status_code == 404
+    finally:
+        await db_session.execute(delete(Conversation).where(Conversation.id.in_([parent.id, child.id])))
+        await db_session.commit()

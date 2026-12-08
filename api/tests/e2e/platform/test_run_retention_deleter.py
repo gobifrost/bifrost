@@ -18,12 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.cache import get_redis
 from src.core.cache.keys import execution_log_retention_cursor_key, execution_logs_stream_key
-from src.models.enums import AgentAccessLevel, EventSourceType, ExecutionStatus
+from src.models.enums import AgentAccessLevel, EventSourceType, ExecutionStatus, MessageRole
 from src.models.orm import (
     Agent,
     AgentRun,
     AgentRunStep,
     AIUsage,
+    Conversation,
+    ConversationToolInvocation,
     Event,
     EventDelivery,
     EventSource,
@@ -32,9 +34,11 @@ from src.models.orm import (
     ExecutionLog,
     Organization,
     PlatformJob,
+    SpecialistThread,
     Workflow,
     WorkflowRunDaily,
 )
+from src.models.orm.agents import Message
 from src.services.platform_job_lease import LeaseLost
 from src.services.run_retention.deleter import (
     delete_agent_run_batch,
@@ -348,6 +352,138 @@ async def test_agent_batch_deletes_leaves_first_and_never_cascades(db_session, s
     delivery = await db_session.scalar(select(EventDelivery.agent_run_id).where(
         EventDelivery.id == seeded.old_delivery))
     assert delivery is None
+
+
+async def test_pruning_keeps_pending_specialist_authority_then_preserves_receipts(
+    db_session, seeded, run_retention_lease, platform_admin,
+):
+    """A child keeps its parent live; later pruning retains the private receipt."""
+    thread_id, receipt_id, child_id = uuid4(), uuid4(), uuid4()
+    db_session.add(Conversation(id=thread_id, user_id=platform_admin.user_id, channel="specialist"))
+    db_session.add(
+        AgentRun(
+            id=child_id,
+            agent_id=seeded.agent_id,
+            org_id=seeded.org_id,
+            trigger_type="specialist_thread",
+            conversation_id=thread_id,
+            status="completed",
+            completed_at=datetime(2001, 1, 1, 12, 0, tzinfo=UTC),
+            parent_run_id=seeded.a_parent,
+        )
+    )
+    db_session.add(
+        Message(
+            id=receipt_id,
+            conversation_id=thread_id,
+            role=MessageRole.ASSISTANT,
+            content="receipt",
+            sequence=1,
+        )
+    )
+    await db_session.flush()
+    db_session.add(
+        SpecialistThread(
+            conversation_id=thread_id,
+            parent_run_id=seeded.a_parent,
+            author_user_id=platform_admin.user_id,
+            status="awaiting_input",
+            authority={"acting_user_id": str(platform_admin.user_id), "agent_id": str(seeded.agent_id)},
+            pending_tool_call_id="native-call",
+            pending_question={"run_id": str(child_id), "status": "open"},
+            receipt_message_id=receipt_id,
+        )
+    )
+    await db_session.commit()
+
+    await delete_agent_run_batch(
+        cutoff=CUTOFF, job_id=run_retention_lease.job_id, lease_token=run_retention_lease.token,
+    )
+    assert await db_session.get(AgentRun, seeded.a_parent, populate_existing=True) is not None
+    assert await db_session.get(AgentRun, child_id, populate_existing=True) is not None
+    pending = await db_session.get(SpecialistThread, thread_id)
+    assert pending is not None and pending.authority is not None
+
+    pending.pending_question = None
+    pending.pending_tool_call_id = None
+    pending.status = "completed"
+    await db_session.commit()
+    for _ in range(3):
+        await delete_agent_run_batch(
+            cutoff=CUTOFF, job_id=run_retention_lease.job_id, lease_token=run_retention_lease.token,
+        )
+
+    thread = await db_session.get(SpecialistThread, thread_id, populate_existing=True)
+    assert await db_session.get(AgentRun, child_id, populate_existing=True) is None
+    assert thread is not None
+    assert thread.parent_run_id is None
+    assert thread.authority == {"acting_user_id": str(platform_admin.user_id), "agent_id": str(seeded.agent_id)}
+    assert await db_session.get(Message, receipt_id) is not None
+    await db_session.execute(delete(Conversation).where(Conversation.id == thread_id))
+    await db_session.commit()
+
+
+async def test_pruning_retains_completed_chat_tool_receipt_and_clears_run_link(
+    db_session, seeded, run_retention_lease, platform_admin,
+):
+    conversation_id, message_id, run_id, headless_id = uuid4(), uuid4(), uuid4(), uuid4()
+    db_session.add(Conversation(id=conversation_id, user_id=platform_admin.user_id, channel="chat"))
+    db_session.add(
+        Message(
+            id=message_id,
+            conversation_id=conversation_id,
+            role=MessageRole.TOOL_CALL,
+            tool_name="retained_tool",
+            sequence=1,
+        )
+    )
+    db_session.add(
+        AgentRun(
+            id=run_id,
+            agent_id=seeded.agent_id,
+            org_id=seeded.org_id,
+            trigger_type="chat",
+            conversation_id=conversation_id,
+            status="completed",
+            completed_at=datetime(2001, 1, 1, 12, 0, tzinfo=UTC),
+        )
+    )
+    await db_session.flush()
+    db_session.add(
+        ConversationToolInvocation(
+            id=message_id,
+            run_id=run_id,
+            message_id=message_id,
+            call_id="native-call",
+            occurrence=0,
+            audit={"tool_name": "retained_tool", "arguments": {"authority": "recorded"}},
+            viewer={"state": "completed", "result": {"status": "kept"}},
+        )
+    )
+    db_session.add(
+        ConversationToolInvocation(
+            id=headless_id,
+            run_id=run_id,
+            call_id="headless-call",
+            occurrence=0,
+            audit={"tool_name": "headless_tool", "arguments": {"private": True}},
+        )
+    )
+    await db_session.commit()
+
+    for _ in range(4):
+        await delete_agent_run_batch(
+            cutoff=CUTOFF, job_id=run_retention_lease.job_id, lease_token=run_retention_lease.token,
+        )
+
+    receipt = await db_session.get(ConversationToolInvocation, message_id)
+    assert receipt is not None
+    assert receipt.run_id is None
+    assert receipt.audit == {"tool_name": "retained_tool", "arguments": {"authority": "recorded"}}
+    assert receipt.viewer == {"state": "completed", "result": {"status": "kept"}}
+    assert await db_session.get(ConversationToolInvocation, headless_id) is None
+    await db_session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+    await db_session.commit()
 
 
 async def test_event_batch_deletes_old_events_and_deliveries(db_session, seeded, run_retention_lease):

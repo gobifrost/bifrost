@@ -17,7 +17,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
 from src.core.principal import UserPrincipal
@@ -25,6 +25,7 @@ from src.models.contracts.agents import ToolResult
 from src.models.contracts.artifacts import ModelCapabilities
 from src.models.enums import MessageRole
 from src.models.orm.agents import Agent, Conversation, Message
+from src.models.orm.agent_runs import AgentRun
 from src.services.agent_executor import AgentExecutor
 from src.services.agent_runtime.tool_policy import (
     CODE_MODE_AUDIT_METADATA_KEY,
@@ -87,6 +88,35 @@ async def _load_chat_state(
         return conversation.agent, conversation, caller
 
 
+async def _stage_in_process_chat_run(
+    async_session_factory,
+    *,
+    agent_id: UUID,
+    conversation_id: UUID,
+    user,
+    message: str,
+) -> UUID:
+    """Persist the run that owns one directly-driven Chat turn."""
+    run = AgentRun(
+        agent_id=agent_id,
+        trigger_type="test_in_process_chat",
+        trigger_source="tests.e2e.api.test_agent_code_mode_chat",
+        conversation_id=conversation_id,
+        input={"message": message},
+        status="running",
+        org_id=user.organization_id,
+        caller_user_id=str(user.user_id),
+        caller_email=user.email,
+        caller_name=user.name,
+        run_user_id=user.user_id,
+        acting_user_id=user.user_id,
+    )
+    async with async_session_factory() as session:
+        session.add(run)
+        await session.commit()
+    return run.id
+
+
 def _tool_parts(messages: list[ModelMessage]) -> list[ToolCallPart | ToolReturnPart]:
     return [
         part
@@ -123,6 +153,7 @@ async def test_automatic_chat_persists_nested_code_mode_audit_and_replays_only_o
     )
     assert conversation_response.status_code == 201, conversation_response.text
     conversation_id = UUID(conversation_response.json()["id"])
+    staged_run_ids: list[UUID] = []
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         nonlocal continuation_messages
@@ -236,6 +267,14 @@ async def test_automatic_chat_persists_nested_code_mode_audit_and_replays_only_o
                 conversation_id,
                 platform_admin,
             )
+            first_run_id = await _stage_in_process_chat_run(
+                async_session_factory,
+                agent_id=first_agent.id,
+                conversation_id=conversation_id,
+                user=platform_admin,
+                message="Read all evidence chunks.",
+            )
+            staged_run_ids.append(first_run_id)
             first_chunks = [
                 chunk
                 async for chunk in AgentExecutor(async_session_factory).chat(
@@ -247,6 +286,7 @@ async def test_automatic_chat_persists_nested_code_mode_audit_and_replays_only_o
                     caller=first_caller,
                     run_user_id=platform_admin.user_id,
                     agent_execution_mode="automatic",
+                    chat_run_id=first_run_id,
                 )
             ]
             first_errors = [chunk.error for chunk in first_chunks if chunk.type == "error"]
@@ -259,6 +299,14 @@ async def test_automatic_chat_persists_nested_code_mode_audit_and_replays_only_o
                 conversation_id,
                 platform_admin,
             )
+            second_run_id = await _stage_in_process_chat_run(
+                async_session_factory,
+                agent_id=second_agent.id,
+                conversation_id=conversation_id,
+                user=platform_admin,
+                message="Continue with the compact result.",
+            )
+            staged_run_ids.append(second_run_id)
             second_chunks = [
                 chunk
                 async for chunk in AgentExecutor(async_session_factory).chat(
@@ -270,6 +318,7 @@ async def test_automatic_chat_persists_nested_code_mode_audit_and_replays_only_o
                     caller=second_caller,
                     run_user_id=platform_admin.user_id,
                     agent_execution_mode="automatic",
+                    chat_run_id=second_run_id,
                 )
             ]
             second_errors = [chunk.error for chunk in second_chunks if chunk.type == "error"]
@@ -318,14 +367,18 @@ async def test_automatic_chat_persists_nested_code_mode_audit_and_replays_only_o
             if message.role == MessageRole.TOOL_CALL and message.tool_name == "read_chunk"
         ]
         assert len(nested_calls) == 3
-        assert all(message.tool_result == child_receipt for message in nested_calls)
-        assert outer_call.tool_result is not None
-        audit = outer_call.tool_result[CODE_MODE_AUDIT_METADATA_KEY]
+        assert all(message.viewer_tool_result == child_receipt for message in nested_calls)
+        assert outer_call.viewer_tool_result is not None
+        audit = outer_call.viewer_tool_result[CODE_MODE_AUDIT_METADATA_KEY]
         assert audit[CODE_MODE_NESTED_TOOL_CALL_IDS_KEY] == [
             message.tool_call_id for message in nested_calls
         ]
         assert not ({message.tool_call_id for message in nested_calls} & continuation_ids)
     finally:
+        if staged_run_ids:
+            async with async_session_factory() as session:
+                await session.execute(delete(AgentRun).where(AgentRun.id.in_(staged_run_ids)))
+                await session.commit()
         e2e_client.delete(
             f"/api/chat/conversations/{conversation_id}",
             headers=platform_admin.headers,

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from shared import access_checks
@@ -31,7 +32,14 @@ from src.models.contracts.agents import (
     ToolCall,
 )
 from src.models.enums import MessageRole
-from src.models.orm import Agent, AgentRun, Conversation, Message, MessageAttachment
+from src.models.orm import (
+    Agent,
+    AgentRun,
+    Conversation,
+    ConversationToolInvocation,
+    Message,
+    MessageAttachment,
+)
 from src.services.authorization.enforce import Caller
 from src.services.authorization.agent_runtime import (
     AgentRuntimeAuthorizationError,
@@ -44,8 +52,15 @@ from src.services.chat_errors import public_chat_error_message
 from src.services.conversation_messages import add_conversation_message
 from src.services.execution.agent_run_service import (
     enqueue_agent_run,
+    hand_off_staged_agent_run,
     request_agent_run_cancel,
     wait_for_agent_run_result,
+)
+from src.services.specialist_threads import (
+    SpecialistThreadConflict,
+    SpecialistThreadUnavailable,
+    authorize_specialist_thread,
+    submit_specialist_message,
 )
 
 
@@ -79,19 +94,27 @@ def _owner_id(caller: Caller) -> UUID:
     return caller.ctx.user_id
 
 
-async def _load_conversation_or_404(db: DbSession, conversation_id: UUID, caller: Caller) -> Conversation:
+async def load_conversation_or_404(
+    db: DbSession, conversation_id: UUID, caller: Caller
+) -> Conversation:
     result = await db.execute(
         select(Conversation)
         .options(selectinload(Conversation.agent))
         .where(Conversation.id == conversation_id)
-        .where(Conversation.user_id == _owner_id(caller))
     )
     conversation = result.scalar_one_or_none()
+    if conversation is not None and conversation.channel == "specialist":
+        if not conversation.is_active:
+            conversation = None
+        else:
+            try:
+                await authorize_specialist_thread(db, caller, conversation.id)
+            except SpecialistThreadUnavailable:
+                conversation = None
+    elif conversation is None or conversation.user_id != _owner_id(caller):
+        conversation = None
     if conversation is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Conversation {conversation_id} not found",
-        )
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Conversation {conversation_id} not found")
     return conversation
 
 
@@ -153,6 +176,11 @@ async def create_chat_run(
 
     ``sync`` has the run push its result for :func:`wait_for_agent_run_result`.
     """
+    if request.conversation_id is not None:
+        existing_conversation = await db.get(Conversation, request.conversation_id)
+        if existing_conversation is not None and existing_conversation.channel == "specialist":
+            return await _create_specialist_chat_run(db, caller, request, sync=sync)
+
     client_run_id = request.client_run_id or uuid4()
     existing_run = await db.get(AgentRun, client_run_id)
     if existing_run is not None:
@@ -161,7 +189,7 @@ async def create_chat_run(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Run id is already in use.",
             )
-        conversation = await _load_conversation_or_404(
+        conversation = await load_conversation_or_404(
             db,
             existing_run.conversation_id,
             caller,
@@ -227,10 +255,7 @@ async def create_chat_run(
         existing_conversation = result.scalar_one_or_none()
         if existing_conversation is not None:
             if existing_conversation.user_id != _owner_id(caller):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Conversation {request.conversation_id} not found",
-                )
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"Conversation {request.conversation_id} not found")
             conversation = existing_conversation
 
     if conversation is None:
@@ -395,6 +420,66 @@ async def create_chat_run(
     )
 
 
+async def _create_specialist_chat_run(
+    db: DbSession,
+    caller: Caller,
+    request: ChatRunCreateRequest,
+    *,
+    sync: bool,
+) -> ChatRunCreateResponse:
+    """Submit a child turn without letting its respondent become its executor."""
+    if request.conversation_id is None:
+        raise RuntimeError("Specialist submissions require a conversation")
+    conversation = await load_conversation_or_404(db, request.conversation_id, caller)
+    if sync or request.attachment_ids or request.model_profile_id is not None or request.agent_id is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This specialist thread accepts text replies only")
+    try:
+        submission = await submit_specialist_message(
+            db,
+            caller,
+            conversation_id=conversation.id,
+            content=request.content,
+            message_id=request.user_message_id,
+            run_id=request.client_run_id,
+            reply_to_tool_call_id=request.reply_to_tool_call_id,
+        )
+    except SpecialistThreadUnavailable as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except SpecialistThreadConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    await db.commit()
+    if submission.staged is not None:
+        async def publish_queued(run_id: str) -> None:
+            await publish_chat_run_event(
+                conversation_id=conversation.id,
+                run_id=run_id,
+                kind="run_status",
+                status="queued",
+                payload=ChatStreamChunk(
+                    type="run_status",
+                    conversation_id=str(conversation.id),
+                    user_message_id=str(submission.message.id),
+                    local_id=str(submission.message.id),
+                    run_status="queued",
+                ),
+            )
+
+        await hand_off_staged_agent_run(submission.staged, publish_queued)
+    return ChatRunCreateResponse(
+        run_id=submission.run.id,
+        conversation=_conversation_public(
+            conversation,
+            await _conversation_message_count(db, conversation.id),
+        ),
+        user_message=await _latest_message_public(
+            db, conversation.id, submission.message.id
+        ),
+        status=submission.run.status,
+        idempotent=submission.duplicate,
+    )
+
+
 async def send_chat_message(
     db: DbSession,
     caller: Caller,
@@ -407,7 +492,7 @@ async def send_chat_message(
     ``agent.run`` dispatch that executes on a worker. This waits for the
     run's sync result, then reads the reply the run persisted.
     """
-    conversation = await _load_conversation_or_404(db, conversation_id, caller)
+    conversation = await load_conversation_or_404(db, conversation_id, caller)
     timeout = (
         conversation.agent.max_run_timeout
         if conversation.agent is not None and conversation.agent.max_run_timeout
@@ -464,7 +549,7 @@ async def _chat_turn_response(
             detail="Chat run completed without a reply",
         )
     tool_calls = [
-        ToolCall(id=message.tool_call_id, name=message.tool_name, arguments=message.tool_input or {})
+        ToolCall(id=message.tool_call_id, name=message.tool_name, arguments=message.viewer_tool_input or {})
         for message in turn
         if message.role == MessageRole.TOOL_CALL
         and message.tool_call_id is not None
@@ -490,12 +575,18 @@ async def get_chat_state(
     caller: Caller,
     conversation_id: UUID,
 ) -> ChatRunStateResponse:
-    conversation = await _load_conversation_or_404(db, conversation_id, caller)
+    conversation = await load_conversation_or_404(db, conversation_id, caller)
     message_count = await _conversation_message_count(db, conversation.id)
-    messages = await _conversation_messages(db, conversation.id)
+    messages = await _conversation_messages(
+        db,
+        conversation.id,
+        redact_tool_evidence=conversation.channel == "specialist",
+    )
     active_run = await _latest_run(db, conversation.id)
     events = await replay_chat_run_events(conversation.id, limit=20_000)
     latest_sequence = max((int(event.get("sequence") or 0) for event in events), default=0)
+    if conversation.channel == "specialist":
+        events = [_project_specialist_event(event) for event in events]
     return ChatRunStateResponse(
         conversation=_conversation_public(conversation, message_count),
         active_run=_run_public(active_run),
@@ -517,20 +608,14 @@ async def cancel_chat_run(
     caller: Caller,
     run_id: UUID,
 ) -> ChatRunCancelResponse:
-    query = (
-        select(AgentRun)
-        .join(Conversation, Conversation.id == AgentRun.conversation_id)
-        .options(selectinload(AgentRun.agent))
-        .where(AgentRun.id == run_id)
-        .where(Conversation.user_id == _owner_id(caller))
-    )
+    query = select(AgentRun).options(selectinload(AgentRun.agent)).where(AgentRun.id == run_id)
     result = await db.execute(query)
     run = result.scalar_one_or_none()
-    if run is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Chat run {run_id} not found",
-        )
+    if run is None or run.conversation_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
+    conversation = await load_conversation_or_404(db, run.conversation_id, caller)
+    if conversation.channel == "specialist" and _owner_id(caller) not in {conversation.user_id, run.acting_user_id}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
 
     if run.status in {"completed", "failed", "cancelled", "timeout", "budget_exceeded"}:
         raise HTTPException(
@@ -554,6 +639,12 @@ async def cancel_chat_run(
     new_status: Literal["cancelled", "cancelling"] = (
         "cancelling" if cancel.status == "cancelling" else "cancelled"
     )
+    if new_status == "cancelled" and conversation.channel == "specialist":
+        await db.refresh(run)
+        from src.services.specialist_threads import finish
+
+        await finish(db, run, None, None)
+        await db.commit()
     if new_status == "cancelling":
         await _signal_chat_run_cancel(run.id)
 
@@ -582,7 +673,12 @@ async def _conversation_message_count(db: DbSession, conversation_id: UUID) -> i
     return int(result.scalar() or 0)
 
 
-async def _conversation_messages(db: DbSession, conversation_id: UUID) -> list[MessagePublic]:
+async def _conversation_messages(
+    db: DbSession,
+    conversation_id: UUID,
+    *,
+    redact_tool_evidence: bool = False,
+) -> list[MessagePublic]:
     result = await db.execute(
         select(Message)
         .options(selectinload(Message.attachments))
@@ -591,7 +687,19 @@ async def _conversation_messages(db: DbSession, conversation_id: UUID) -> list[M
         .limit(200)
     )
     messages = list(reversed(result.scalars().all()))
-    return [MessagePublic.model_validate(message) for message in messages]
+    viewer_content = (
+        await _viewer_content_by_message_id(db, messages)
+        if redact_tool_evidence
+        else {}
+    )
+    return [
+        _public_message(
+            message,
+            content=viewer_content.get(message.id),
+            redact_tool_evidence=redact_tool_evidence,
+        )
+        for message in messages
+    ]
 
 
 async def _latest_message_public(
@@ -611,7 +719,78 @@ async def _latest_message_public(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Message {message_id} not found",
         )
-    return MessagePublic.model_validate(message)
+    conversation = await db.get(Conversation, conversation_id)
+    redact_tool_evidence = conversation is not None and conversation.channel == "specialist"
+    viewer_content = (
+        await _viewer_content_by_message_id(db, [message])
+        if redact_tool_evidence
+        else {}
+    )
+    return _public_message(
+        message,
+        content=viewer_content.get(message.id),
+        redact_tool_evidence=redact_tool_evidence,
+    )
+
+
+async def _viewer_content_by_message_id(
+    db: DbSession,
+    messages: list[Message],
+) -> dict[UUID, str | None]:
+    """Map model-only tool receipts to persisted viewer-safe content."""
+    message_ids = [message.id for message in messages]
+    if not message_ids:
+        return {}
+    invocations = await db.scalars(
+        select(ConversationToolInvocation).where(
+            or_(
+                ConversationToolInvocation.message_id.in_(message_ids),
+                ConversationToolInvocation.model_message_id.in_(message_ids),
+            )
+        )
+    )
+    content: dict[UUID, str | None] = {}
+    for invocation in invocations:
+        if invocation.model_message_id is None:
+            continue
+        result = (invocation.viewer or {}).get("result")
+        content[invocation.model_message_id] = (
+            result
+            if isinstance(result, str)
+            else json.dumps(result)
+            if result is not None
+            else None
+        )
+    return content
+
+
+def _public_message(
+    message: Message,
+    *,
+    content: str | None = None,
+    redact_tool_evidence: bool = False,
+) -> MessagePublic:
+    """Expose only the viewer projection of restricted tool evidence."""
+    fields = {name: getattr(message, name) for name in MessagePublic.model_fields}
+    fields.update(
+        tool_input=message.viewer_tool_input,
+        tool_state=message.viewer_tool_state,
+        tool_result=message.viewer_tool_result,
+        duration_ms=message.viewer_duration_ms,
+    )
+    if redact_tool_evidence:
+        fields["tool_calls"] = None
+        if message.role == MessageRole.TOOL:
+            fields["content"] = content
+    elif message.tool_calls:
+        # Earlier assistant messages can hold JSON-encoded call arguments.
+        fields["tool_calls"] = [
+            {**call, "arguments": json.loads(call["arguments"])}
+            if isinstance(call.get("arguments"), str) else call
+            for call in message.tool_calls
+        ]
+    return MessagePublic.model_validate(fields)
+
 
 
 async def _latest_run(db: DbSession, conversation_id: UUID) -> AgentRun | None:
@@ -639,3 +818,23 @@ def _coerce_chat_event(event: dict) -> ChatRunEventPublic:
         status=str(event.get("status") or "unknown"),
         payload=payload_chunk,
     )
+
+
+def _project_specialist_event(event: dict) -> dict:
+    """Do not replay raw tool arguments or results to shared child viewers.
+
+    Durable invocation rows carry the viewer-safe receipt, which Chat reads
+    through ``Message.viewer_tool_*``.  Redis events are transient transport
+    records and cannot establish a stronger evidence grant.
+    """
+    payload = event.get("payload")
+    if not isinstance(payload, dict):
+        return event
+    return {
+        **event,
+        "payload": {
+            key: value
+            for key, value in payload.items()
+            if key not in {"tool_call", "tool_result", "tool_progress"}
+        },
+    }

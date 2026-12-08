@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum as SQLAlchemyEnum, ForeignKey, Index, Integer, LargeBinary, String, Text, text
+from sqlalchemy import Boolean, DateTime, Enum as SQLAlchemyEnum, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from src.models.enums import AgentAccessLevel, MessageRole
 from src.models.orm.base import Base
@@ -248,6 +248,35 @@ class Conversation(Base):
     )
 
 
+class ConversationToolInvocation(Base):
+    """One canonical tool-invocation occurrence and its separated projections."""
+
+    __tablename__ = "conversation_tool_invocations"
+    __table_args__ = (
+        UniqueConstraint("run_id", "call_id", "occurrence", name="uq_invocation_run_call_occurrence"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True)
+    call_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    occurrence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    message_id: Mapped[UUID | None] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), nullable=True, unique=True)
+    model_message_id: Mapped[UUID | None] = mapped_column(ForeignKey("messages.id", ondelete="SET NULL"), nullable=True, unique=True)
+    parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("conversation_tool_invocations.id", ondelete="SET NULL"), nullable=True)
+    audit: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    viewer: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    def call_step_content(self) -> dict:
+        if "historical_call_step" in self.audit:
+            return self.audit["historical_call_step"]
+        return {
+            "tool_name": self.audit["tool_name"],
+            "arguments": self.audit["arguments"],
+            "tool_call_id": self.call_id,
+            **self.audit.get("provenance", {}),
+        }
+
+
 class Message(Base):
     """Message database table."""
 
@@ -274,12 +303,34 @@ class Message(Base):
     tool_name: Mapped[str | None] = mapped_column(String(255), default=None)
     # Execution ID for fetching logs from tool executions
     execution_id: Mapped[str | None] = mapped_column(String(36), default=None)
+    thread_input: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
     # Client-generated ID for optimistic update reconciliation
     local_id: Mapped[str | None] = mapped_column(String(36), default=None)
     # Tool call state tracking (for TOOL_CALL role)
     tool_state: Mapped[str | None] = mapped_column(String(20), default=None)  # running, completed, error
     tool_result: Mapped[dict | None] = mapped_column(JSONB, default=None)  # Result data from tool execution
     tool_input: Mapped[dict | None] = mapped_column(JSONB, default=None)  # Input arguments for tool call
+    viewer_tool: Mapped[dict | None] = column_property(
+        select(ConversationToolInvocation.viewer)
+        .where(ConversationToolInvocation.message_id == id)
+        .scalar_subquery()
+    )
+
+    @property
+    def viewer_tool_input(self) -> dict | None:
+        return self.viewer_tool.get("input") if self.viewer_tool is not None else self.tool_input
+
+    @property
+    def viewer_tool_result(self) -> dict | None:
+        return self.viewer_tool.get("result") if self.viewer_tool is not None else self.tool_result
+
+    @property
+    def viewer_tool_state(self) -> str | None:
+        return self.viewer_tool.get("state") if self.viewer_tool is not None else self.tool_state
+
+    @property
+    def viewer_duration_ms(self) -> int | None:
+        return self.viewer_tool.get("duration_ms") if self.viewer_tool is not None else self.duration_ms
     # Token usage metrics
     token_count_input: Mapped[int | None] = mapped_column(Integer, default=None)
     token_count_output: Mapped[int | None] = mapped_column(Integer, default=None)

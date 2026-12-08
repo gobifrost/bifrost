@@ -36,7 +36,7 @@ describe("ChatMessage — user messages", () => {
 				message={makeMessage({ role: "user", content: "ping" })}
 			/>,
 		);
-		expect(screen.getByText("ping")).toBeInTheDocument();
+		expect(document.getElementById("chat-message-msg-1")).toContainElement(screen.getByText("ping"));
 		// User messages use right-alignment.
 		expect(container.querySelector(".justify-end")).not.toBeNull();
 	});
