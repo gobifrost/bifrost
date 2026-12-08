@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import Settings, get_settings
 from src.core.log_safety import log_safe
 from src.core.storage import object_pages
-from src.core.storage.contracts import ContentProperties, ObjectRead, SignedRequest, WriteOptions
+from src.core.storage.contracts import ContentProperties, ObjectInfo, ObjectRead, SignedRequest, WriteOptions
 from shared.file_paths import SCOPE_SKIP, scope_to_org_id
 from .models import (
     WriteResult,
@@ -346,6 +346,10 @@ class FileStorageService:
     ) -> AsyncIterator[bytes]:
         """Yield raw S3 object bytes without loading the whole object."""
         return self._object_storage.iter_object_chunks(path, chunk_size=chunk_size)
+
+    async def head_raw_s3(self, path: str) -> ObjectInfo | None:
+        """Read the object's metadata without its body; None when absent."""
+        return await self._object_storage.head_object(path)
 
     async def write_raw_to_s3(self, path: str, content: bytes) -> None:
         """Write content directly to S3 without workspace indexing."""

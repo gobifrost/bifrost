@@ -9,8 +9,36 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from shared.file_access import FileServiceError, content_version
+from src.core.cache.keys import TTL_FILE_DIGEST, file_digest_key
 from src.services.file_storage.models import PendingDeactivationInfo, WriteResult
 from src.services.file_backend import LocalBackend, S3Backend
+
+
+class _FakeRedis:
+    """In-memory stand-in for the digest cache's GET/SET."""
+
+    def __init__(self):
+        self.values: dict[str, str] = {}
+        self.ttls: dict[str, int] = {}
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.values[key] = value
+        self.ttls[key] = ex
+
+
+@pytest.fixture
+def digest_cache(monkeypatch):
+    redis = _FakeRedis()
+
+    @asynccontextmanager
+    async def get_redis():
+        yield redis
+
+    monkeypatch.setattr("src.services.file_backend.get_redis", get_redis)
+    return redis
 
 
 class TestS3BackendPathHandling:
@@ -23,21 +51,21 @@ class TestS3BackendPathHandling:
             backend.storage = MockFSS.return_value
             return backend
 
-    def _object(self, backend, chunks, *, size, modified_at=None):
+    def _object(self, backend, chunks, *, size, modified_at=None, version="etag-1"):
+        """Store one object version; HEAD and GET both report it."""
         async def iter_chunks():
             for chunk in chunks:
                 yield chunk
 
         body = SimpleNamespace(iter_chunks=MagicMock(side_effect=iter_chunks))
+        info = SimpleNamespace(size=size, modified_at=modified_at, version=version)
 
         @asynccontextmanager
         async def open_object(_path):
-            yield SimpleNamespace(
-                info=SimpleNamespace(size=size, modified_at=modified_at),
-                body=body,
-            )
+            yield SimpleNamespace(info=info, body=body)
 
         backend.storage.open_raw_s3 = MagicMock(side_effect=open_object)
+        backend.storage.head_raw_s3 = AsyncMock(return_value=info)
         return body
 
     @pytest.mark.asyncio
@@ -49,7 +77,7 @@ class TestS3BackendPathHandling:
         backend.storage.open_raw_s3.assert_called_once_with("_repo/workflows/test.py")
 
     @pytest.mark.asyncio
-    async def test_stat_hashes_chunks_even_above_the_buffered_read_limit(self, monkeypatch):
+    async def test_stat_hashes_chunks_even_above_the_buffered_read_limit(self, monkeypatch, digest_cache):
         monkeypatch.setattr("src.services.file_backend.MAX_BUFFERED_FILE_BYTES", 4)
         backend = self._make_backend()
         modified = datetime.now(timezone.utc)
@@ -60,6 +88,57 @@ class TestS3BackendPathHandling:
         assert stat.size == 7
         assert stat.version == content_version(b"content")
         assert stat.modified_at == modified
+
+    @pytest.mark.asyncio
+    async def test_stat_of_an_unchanged_object_reads_only_its_metadata(self, digest_cache):
+        backend = self._make_backend()
+        modified = datetime.now(timezone.utc)
+        body = self._object(backend, (b"con", b"tent"), size=7, modified_at=modified)
+
+        first = await backend.stat("test.txt", "workspace")
+        second = await backend.stat("test.txt", "workspace")
+
+        assert first == second
+        assert second.version == content_version(b"content")
+        assert second.size == 7 and second.modified_at == modified
+        body.iter_chunks.assert_called_once()
+        key = file_digest_key("_repo/test.txt", "etag-1", 7)
+        assert digest_cache.ttls[key] == TTL_FILE_DIGEST
+
+    @pytest.mark.asyncio
+    async def test_stat_rehashes_a_new_object_version(self, digest_cache):
+        backend = self._make_backend()
+        self._object(backend, (b"content",), size=7, version="etag-1")
+        assert (await backend.stat("test.txt", "workspace")).version == content_version(b"content")
+
+        self._object(backend, (b"changed",), size=7, version="etag-2")
+        assert (await backend.stat("test.txt", "workspace")).version == content_version(b"changed")
+
+    @pytest.mark.asyncio
+    async def test_stat_remembers_the_digest_under_the_version_it_hashed(self, digest_cache):
+        """An object replaced between HEAD and GET is not cached under the HEAD version."""
+        backend = self._make_backend()
+        self._object(backend, (b"changed",), size=7, version="etag-2")
+        backend.storage.head_raw_s3 = AsyncMock(return_value=SimpleNamespace(
+            size=7, modified_at=None, version="etag-1",
+        ))
+
+        stat = await backend.stat("test.txt", "workspace")
+
+        assert stat.version == content_version(b"changed")
+        assert set(digest_cache.values) == {file_digest_key("_repo/test.txt", "etag-2", 7)}
+
+    @pytest.mark.asyncio
+    async def test_stat_of_a_missing_object_raises_without_a_read(self, digest_cache):
+        backend = self._make_backend()
+        backend.storage.head_raw_s3 = AsyncMock(return_value=None)
+        backend.storage.open_raw_s3 = MagicMock()
+
+        with pytest.raises(FileNotFoundError):
+            await backend.stat("test.txt", "workspace")
+
+        backend.storage.open_raw_s3.assert_not_called()
+        assert digest_cache.values == {}
 
     @pytest.mark.asyncio
     async def test_large_read_is_rejected_before_consuming_the_body(self, monkeypatch):

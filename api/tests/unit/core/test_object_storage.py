@@ -167,3 +167,15 @@ async def test_probe_and_stat_use_the_bound_namespace():
     assert paths == ["/bucket", "/bucket/empty"]
     assert info.size == 0
     assert info.version == 'v1'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, {"etag": '""'}])
+async def test_stat_refuses_objects_without_a_version(headers):
+    """Cached file digests are keyed by this version, so it is never empty."""
+    def handle(request):
+        return httpx.Response(200, headers={**headers, "content-length": "4"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(StorageError, match="backend_error"):
+            await _store(client).stat("key")

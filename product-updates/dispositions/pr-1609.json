@@ -1,0 +1,12 @@
+{
+  "key": "pr:1609",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational performance fix: cloud file stat reuses a cached content digest for unchanged objects and returns the same result.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1609"
+    ]
+  }
+}

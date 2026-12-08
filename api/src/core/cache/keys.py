@@ -10,6 +10,7 @@ Used by both SDK (reads) and API routes (invalidation).
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 
@@ -398,6 +399,26 @@ def device_user_code_index_key(user_code: str) -> str:
 
 
 # =============================================================================
+# File Storage Keys
+# =============================================================================
+
+
+def file_digest_key(object_key: str, version: str, size: int) -> str:
+    """
+    SHA-256 digest of one stored object version.
+
+    The provider version (ETag) is the token the store's conditional writes
+    already rely on to detect a replaced object, so an entry is never
+    invalidated, only expired.
+
+    Structure: STRING with the hex digest
+    TTL: 7 days
+    """
+    identity = json.dumps([object_key, version, size], separators=(",", ":"))
+    return f"bifrost:global:file_digest:{hashlib.sha256(identity.encode()).hexdigest()}"
+
+
+# =============================================================================
 # TTL Constants
 # =============================================================================
 
@@ -418,3 +439,6 @@ TTL_EMBED_EXECUTION = 86400  # 24 hours (embed session → execution link)
 TTL_OAUTH_STATE = 600  # 10 minutes
 TTL_RATE_LIMIT = 60  # 1 minute window
 TTL_DEVICE_CODE = 300  # 5 minutes (device authorization flow)
+
+# File storage TTLs
+TTL_FILE_DIGEST = 604800  # 7 days (a miss rehashes the object once)

@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.file_access import FileServiceError
 from shared.file_paths import resolve_s3_key
+from src.core.cache.keys import TTL_FILE_DIGEST, file_digest_key
+from src.core.cache.redis_client import get_redis
 from src.core.paths import TEMP_PATH, UPLOADS_PATH
 from src.services.file_storage import FileStorageService
 
@@ -190,8 +192,23 @@ class LocalBackend(FileBackend):
             return False
 
 
+async def _cached_digest(object_key: str, version: str, size: int) -> str | None:
+    async with get_redis() as redis:
+        return await redis.get(file_digest_key(object_key, version, size))
+
+
+async def _remember_digest(object_key: str, version: str, size: int, digest: str) -> None:
+    async with get_redis() as redis:
+        await redis.set(file_digest_key(object_key, version, size), digest, ex=TTL_FILE_DIGEST)
+
+
 class S3Backend(FileBackend):
-    """S3-based file storage for cloud/platform mode."""
+    """S3-based file storage for cloud/platform mode.
+
+    ``stat`` reports the SHA-256 of the content. A stored object's provider
+    version identifies its content, so the digest is cached per version and
+    an unchanged object is stat'ed from its metadata alone.
+    """
 
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -210,15 +227,28 @@ class S3Backend(FileBackend):
 
     async def stat(self, path: str, location: Location, scope: str | None = None) -> BackendFileStat:
         key = resolve_s3_key(location, scope, path)
+        info = await self.storage.head_raw_s3(key)
+        if info is None:
+            raise FileNotFoundError(f"File not found: {key}")
+        digest = await _cached_digest(key, info.version, info.size)
+        if digest is not None:
+            return BackendFileStat(
+                size=info.size,
+                version=f"sha256:{digest}",
+                modified_at=info.modified_at,
+            )
         async with self.storage.open_raw_s3(key) as read:
             # The provider's version is opaque. Hash the same object
-            # response that supplied the size and modification time.
-            digest = hashlib.sha256()
+            # response that supplied the size and modification time, and
+            # remember the digest under that response's version.
+            hasher = hashlib.sha256()
             async for chunk in read.body.iter_chunks():
-                digest.update(chunk)
+                hasher.update(chunk)
+            digest = hasher.hexdigest()
+            await _remember_digest(key, read.info.version, read.info.size, digest)
             return BackendFileStat(
                 size=read.info.size,
-                version=f"sha256:{digest.hexdigest()}",
+                version=f"sha256:{digest}",
                 modified_at=read.info.modified_at,
             )
 

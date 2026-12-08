@@ -2263,6 +2263,11 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         "Cancel flag; only stops a run.",
     ),
     "src.services.execution.install_progress.report_phase": (1, "Package install progress."),
+    "src.services.file_backend._cached_digest": (
+        1,
+        "Content digest of one stored object version for file stat and the expected_version conflict check; "
+        "never selects a principal, grants access or loads code.",
+    ),
     "src.services.notification_service.NotificationService.find_admin_notification_by_title": (
         2,
         "De-duplicates an admin notification before creating one.",
