@@ -181,6 +181,9 @@ def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
     if "[fixture:ask]" in content and "request_conversation_input" in functions:
         name = "request_conversation_input"
         arguments = {"question": "What is the synthetic confirmation code?"}
+    elif "[fixture:remember]" in content and "save_personal_memory" in functions:
+        name = "save_personal_memory"
+        arguments = {"content": "My briefing starts with open appointments."}
     elif "[fixture:delegate]" in content and "delegate_to_specialist" in functions:
         name = "delegate_to_specialist"
         description = functions[name]["description"]

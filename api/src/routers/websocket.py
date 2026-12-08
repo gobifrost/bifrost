@@ -54,6 +54,7 @@ from src.services.authorization.execution_access import (
     execution_read_access,
 )
 from src.services.execution.agent_run_access import agent_run_visibility_conditions
+from src.services.memory_access import is_direct_memory_user
 from src.services.notification_access import can_access_notification, can_read_admin_notifications
 from src.services.notification_service import get_notification_service
 from src.services.platform_job_access import (
@@ -899,6 +900,8 @@ async def can_access_app(user: UserPrincipal, app_id: str, *, write: bool = Fals
 
 
 async def can_access_conversation_current(user: UserPrincipal, conversation_id: str) -> bool:
+    if not is_direct_memory_user(user):
+        return False
     try:
         conversation_uuid = UUID(conversation_id)
     except ValueError:

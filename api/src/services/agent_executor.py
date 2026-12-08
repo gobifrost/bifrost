@@ -379,6 +379,7 @@ class AgentExecutor:
             )
             chat_artifact_tool_names: set[str] = set()
             input_tool_name = "request_conversation_input"
+            memory_tool_names: set[str] = set()
             if not should_offer_tool_calling(model_capabilities):
                 tool_definitions = []
             elif addressed and allow_input_request:
@@ -396,6 +397,7 @@ class AgentExecutor:
                 ))
             elif not addressed:
                 from src.services.chat_artifacts import artifact_tool_definitions
+                from src.services.chat_memory import chat_memory_tools
 
                 existing_tool_names = {definition.name for definition in tool_definitions}
                 chat_artifact_definitions = [
@@ -408,6 +410,10 @@ class AgentExecutor:
                 ]
                 tool_definitions.extend(chat_artifact_definitions)
                 chat_artifact_tool_names = {definition.name for definition in chat_artifact_definitions}
+                async with self._db() as session:
+                    memory_tools = await chat_memory_tools(session, caller, conversation.id)
+                memory_tool_names = {definition.name for definition in memory_tools} - existing_tool_names
+                tool_definitions.extend(tool for tool in memory_tools if tool.name in memory_tool_names)
             delegate_tool_name = "delegate_to_specialist"
             available_specialists: dict[str, Agent] = {}
             if agent is None and chat_run_id is not None and should_offer_tool_calling(model_capabilities):
@@ -709,7 +715,12 @@ class AgentExecutor:
                     # bound to an AgentTool row. Their existing executor checks
                     # the conversation/caller; specialist tools still require
                     # an exact live composition binding.
-                    if composition is not None and name not in chat_artifact_tool_names and name != input_tool_name:
+                    if (
+                        composition is not None
+                        and name not in chat_artifact_tool_names
+                        and name not in memory_tool_names
+                        and name != input_tool_name
+                    ):
                         binding = await composition.resolve_call(name, arguments)
                         owner = binding.owner
                         name = binding.original_name
@@ -725,6 +736,18 @@ class AgentExecutor:
                         self.input_question = question
                         tool_result = ToolResult(
                             tool_call_id=tool_call.id, tool_name=name, result={"input_requested": True},
+                        )
+                    elif name in memory_tool_names:
+                        from src.services.chat_memory import execute_chat_memory_tool
+
+                        async with self._db() as session:
+                            memory_result = await execute_chat_memory_tool(
+                                session, caller, conversation.id, name, arguments,
+                            )
+                        tool_result = ToolResult(
+                            tool_call_id=tool_call.id,
+                            tool_name=name,
+                            result=memory_result.model_dump(mode="json"),
                         )
                     elif agent is None and name == delegate_tool_name:
                         target = available_specialists.get(str(arguments["agent_id"]))
@@ -817,6 +840,10 @@ class AgentExecutor:
             system_prompt = messages[0].content or FALLBACK_SYSTEM_PROMPT
             if composition is not None:
                 system_prompt += composition.instructions
+            if memory_tool_names:
+                from src.services.chat_memory import MEMORY_TOOL_INSTRUCTIONS
+
+                system_prompt += f"\n\n{MEMORY_TOOL_INSTRUCTIONS}"
             if input_answer:
                 system_prompt += (
                     "\nThe latest message is the authorized respondent's answer to the pending question. "
