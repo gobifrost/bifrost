@@ -122,6 +122,42 @@ class TestSyncExecution:
         assert result.get("count") == 10
 
 
+    def test_non_finite_result_fails(self, e2e_client, platform_admin):
+        headers = platform_admin.headers
+        name = "e2e_exec_non_finite_result"
+        path = f"{name}.py"
+        workflow = write_and_register(
+            e2e_client, headers, path,
+            f"""from bifrost import workflow
+
+@workflow(name="{name}")
+async def {name}():
+    return float("nan")
+""",
+            name,
+        )
+        try:
+            response = e2e_client.post(
+                "/api/workflows/execute",
+                headers=headers,
+                json={"workflow_id": workflow["id"], "input_data": {}, "sync": True},
+            )
+            assert response.status_code == 200, response.text
+            result = response.json()
+            assert result["status"] == "Failed", result
+            assert result["error_type"] == "SerializationError"
+            assert "non-finite" in result["error"]
+
+            execution_id = result["execution_id"]
+            detail = e2e_client.get(f"/api/executions/{execution_id}", headers=headers)
+            assert detail.status_code == 200, detail.text
+            persisted = detail.json()
+            assert persisted["status"] == "Failed"
+            assert persisted["error_message"] == result["error"]
+        finally:
+            e2e_client.delete(f"/api/files/editor?path={path}", headers=headers)
+
+
 @pytest.mark.e2e
 class TestAsyncExecution:
     """Test asynchronous workflow execution."""

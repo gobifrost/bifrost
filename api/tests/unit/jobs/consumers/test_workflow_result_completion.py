@@ -1,0 +1,153 @@
+"""The execution completion callback shares one result across its transports."""
+
+import json
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+
+from src.core.redis_client import RedisClient
+from src.jobs.consumers import workflow_execution
+from src.jobs.consumers.workflow_execution import WorkflowExecutionConsumer
+from src.models.enums import ExecutionStatus
+
+
+@pytest.fixture
+def completion(monkeypatch):
+    session = AsyncMock()
+    session.execute.return_value.one_or_none = MagicMock(
+        return_value=MagicMock(workflow_id=None)
+    )
+    context = MagicMock()
+    context.__aenter__.return_value = session
+    monkeypatch.setattr("src.core.database.get_session_factory", lambda: MagicMock(return_value=context))
+    monkeypatch.setattr(
+        WorkflowExecutionConsumer, "_read_persisted_completion_timing",
+        AsyncMock(return_value=(None, None)),
+    )
+    monkeypatch.setattr(WorkflowExecutionConsumer, "_record_completion_metrics", AsyncMock())
+    monkeypatch.setattr("bifrost._logging.stage_logs_to_postgres", AsyncMock(return_value=MagicMock(count=0)))
+    monkeypatch.setattr("bifrost._logging.acknowledge_staged_logs", AsyncMock())
+    monkeypatch.setattr("bifrost._logging.recover_terminal_execution_logs", AsyncMock())
+    monkeypatch.setattr("src.core.cache.cleanup_execution_cache", AsyncMock())
+    monkeypatch.setattr("src.services.events.builtins.emit_workflow_failure_events", AsyncMock())
+    monkeypatch.setattr(workflow_execution, "publish_history_update", AsyncMock())
+    monkeypatch.setattr(workflow_execution, "publish_execution_update", notification := AsyncMock())
+
+    wire = AsyncMock()
+    wire.get.return_value = json.dumps({"workflow_name": "test"})
+    redis = RedisClient()
+    redis._redis = wire
+    monkeypatch.setattr(workflow_execution, "get_redis_client", lambda: redis)
+    return WorkflowExecutionConsumer(pool=MagicMock()), session, wire, notification
+
+
+class NulResult:
+    def __str__(self):
+        return "private\x00result"
+
+
+def _cycle():
+    result = []
+    result.append(result)
+    return result
+
+
+@pytest.mark.parametrize("sync", [False, True], ids=["async", "sync"])
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ({"nested": [float("nan")]}, "non-finite number"),
+        (float("inf"), "non-finite number"),
+        (-float("inf"), "non-finite number"),
+        ({float("inf"): "private"}, "non-finite number"),
+        ({"private\x00key": 42}, "NUL character"),
+        ("private\x00result", "NUL character"),
+        ("\\private\\\x00result", "NUL character"),
+        (NulResult(), "NUL character"),
+        ({"nested": ["\ud800"]}, "unpaired Unicode surrogate"),
+        ({"\\\udc00": 42}, "unpaired Unicode surrogate"),
+        (r"\ud800" + "\udc00", "unpaired Unicode surrogate"),
+        (_cycle(), "circular reference"),
+    ],
+    ids=["nan", "inf", "negative-inf", "inf-key", "nul-key", "nul-value",
+         "nul-after-backslash", "nul-stringified", "high-surrogate", "low-surrogate-key",
+         "escaped-high-before-low-surrogate", "cycle"],
+)
+async def test_unstorable_result_completes_as_failure(completion, value, problem, sync):
+    consumer, session, wire, notification = completion
+    execution_id = str(uuid4())
+
+    await consumer._handle_result(
+        {"execution_id": execution_id, "success": True, "result": value, "sync": sync}
+    )
+
+    session.execute.assert_awaited_once()
+    session.commit.assert_awaited_once()
+    written = session.execute.await_args.args[0].compile().params
+    assert written["status"] == ExecutionStatus.FAILED.value
+    assert "result" not in written
+    error = written["error_message"]
+    assert problem in error
+    assert "private" not in error
+    notification.assert_awaited_once_with(
+        execution_id, "Failed", {"error": error, "errorType": "SerializationError"}
+    )
+    if sync:
+        wire.rpush.assert_awaited_once()
+        reply = json.loads(wire.rpush.await_args.args[1])
+        assert reply == {
+            "status": "Failed", "result": None, "error": error,
+            "error_type": "SerializationError", "duration_ms": 0,
+        }
+    else:
+        wire.rpush.assert_not_awaited()
+
+
+async def test_result_is_stringified_once_for_storage_and_delivery(completion):
+    class ChangingResult:
+        calls = 0
+
+        def __str__(self):
+            self.calls += 1
+            return "first" if self.calls == 1 else "later\x00"
+
+    consumer, session, wire, notification = completion
+    execution_id = str(uuid4())
+    value = ChangingResult()
+    await consumer._handle_result(
+        {"execution_id": execution_id, "success": True, "result": value, "sync": True}
+    )
+
+    assert value.calls == 1
+    written = session.execute.await_args.args[0].compile().params
+    assert written["status"] == "Success"
+    assert written["result"] == "first"
+    assert written["result_type"] == "json"
+    assert json.loads(wire.rpush.await_args.args[1])["result"] == "first"
+    notification.assert_awaited_once_with(
+        execution_id, "Success", {"duration_ms": 0, "result": "first"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(r"\u0000", r"\u0000"), ("\ud83d\ude00", "😀")],
+    ids=["literal-nul-escape", "surrogate-pair"],
+)
+async def test_storable_unicode_result_completes_successfully(completion, value, expected):
+    consumer, session, wire, notification = completion
+    execution_id = str(uuid4())
+
+    await consumer._handle_result(
+        {"execution_id": execution_id, "success": True, "result": value, "sync": True}
+    )
+
+    session.commit.assert_awaited_once()
+    written = session.execute.await_args.args[0].compile().params
+    assert written["status"] == "Success"
+    assert written["result"] == expected
+    assert json.loads(wire.rpush.await_args.args[1])["result"] == expected
+    notification.assert_awaited_once_with(
+        execution_id, "Success", {"duration_ms": 0, "result": expected}
+    )

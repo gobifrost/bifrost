@@ -31,6 +31,7 @@ from src.models.enums import ExecutionStatus
 from src.core.error_messages import format_exception_message
 from src.core.log_safety import ServiceLogFormatter, iter_log_ids
 from src.core.secret_string import redact_secrets
+from src.core.workflow_result import SerializationError
 
 logger = logging.getLogger(__name__)
 
@@ -699,9 +700,12 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             "value": context.roi.value,
         }
 
-        scrubbed_result, scrubbed_vars, scrubbed_logs, _ = _scrub_outputs(
-            context, result, captured_variables, logger_output
-        )
+        try:
+            scrubbed_result, scrubbed_vars, scrubbed_logs, _ = _scrub_outputs(
+                context, result, captured_variables, logger_output
+            )
+        except RecursionError as exc:
+            raise SerializationError.from_json_error(exc) from None
 
         return ExecutionResult(
             execution_id=request.execution_id,

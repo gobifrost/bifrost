@@ -634,6 +634,11 @@ class Launcher:
             result = child.result.get_nowait()
         except (EOFError, OSError):
             result = self.failure(child, "ProcessCrashError", "Child exited without a result")
+        except Exception as exc:
+            logger.warning("Child result decoding failed for route %s with %s", route_id, type(exc).__name__)
+            result = self.failure(
+                child, "SerializationError", "SerializationError: The worker result could not be decoded."
+            )
         self.task(self.finish(child, result))
 
     @staticmethod
@@ -697,11 +702,11 @@ class Launcher:
                 {"event": "result", "route_id": child.route_id, "result": result},
                 inventory=inventory,
             )
-        except PayloadSerializationError:
+        except PayloadSerializationError as exc:
             logger.warning("Execution result could not be serialized; sending a failed result")
             await self.send_terminal(
                 {"event": "result", "route_id": child.route_id,
-                 "result": self.failure(child, "SerializationError", "Execution result could not be serialized")},
+                 "result": self.failure(child, "SerializationError", str(exc))},
                 inventory=inventory,
             )
 

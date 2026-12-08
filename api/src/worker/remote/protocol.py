@@ -21,6 +21,8 @@ from collections.abc import Iterator
 from typing import Any, Mapping
 from uuid import UUID
 
+from src.core.workflow_result import SerializationError
+
 
 AUTH_DOMAIN = b"bifrost.remote-control.hello.v1\0"
 # The WebSocket transports bounded frames. Logical workflow contexts/results
@@ -224,12 +226,37 @@ class ControlEnvelope:
     def _encode(self) -> str:
         # Payloads follow execution-result JSON semantics, including mixed keys.
         # Deterministic sorting is required only for signed Hello bytes.
+        completion = self.payload.get("result")
+        has_workflow_output = (
+            self.kind == "event" and self.payload.get("event") == "result"
+            and isinstance(completion, dict) and completion.get("success") is True
+            and "service" not in completion and "result" in completion
+        )
         try:
-            return json.dumps(asdict(self), default=str, separators=(",", ":"))
-        except Exception:
+            fields = asdict(self)
+            if not has_workflow_output:
+                return json.dumps(fields, default=str, separators=(",", ":"))
+
+            # The API cannot detect non-finite keys once the wire encoder
+            # turns them into strings. Encode the output strictly and place it
+            # at the end of the completion, after permissively encoded metadata.
+            payload = fields["payload"]
+            completion = payload.pop("result")
+            output = json.dumps(
+                completion.pop("result"), default=str, separators=(",", ":"), allow_nan=False,
+            )
+            payload["result"] = completion
+            encoded = json.dumps(fields, default=str, separators=(",", ":"))
+            # The final three braces close the completion, payload, and envelope.
+            return f'{encoded[:-3]},"result":{output}' + "}}}"
+        except Exception as exc:
             # Values may implement arbitrary __str__/deepcopy hooks. Never echo
             # their exception text (which can contain secrets) onto the wire.
-            raise PayloadSerializationError("Control payload could not be serialized") from None
+            message = (
+                str(SerializationError.from_json_error(exc))
+                if has_workflow_output else "Control payload could not be serialized"
+            )
+            raise PayloadSerializationError(message) from None
 
     def to_json(self) -> str:
         raw = self._encode()

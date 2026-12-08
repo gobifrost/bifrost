@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from shared.run_lineage import lineage_columns
 from src.core.log_safety import log_safe
 from src.core.principal import UserPrincipal
+from src.core.workflow_result import EncodedWorkflowResult, encode_workflow_result
 from src.models import (
     AIUsage,
     AIUsagePublicSimple,
@@ -54,22 +55,10 @@ def owned_workflow_run_predicates(worker_id: UUID) -> tuple[ColumnElement[bool],
 
 
 def _make_json_safe(value: Any) -> Any:
-    """
-    Convert a value to be JSON-safe for JSONB storage.
-
-    Handles datetime, UUID, Decimal, and other non-serializable types
-    by converting them to their string representations.
-
-    Args:
-        value: Any value that may contain non-JSON-serializable types
-
-    Returns:
-        JSON-safe value with all non-serializable types converted to strings
-    """
-    if value is None:
-        return None
-    # Round-trip through JSON with default=str to handle any non-serializable types
-    return json.loads(json.dumps(value, default=str))
+    """Return a workflow result normalized for PostgreSQL JSONB."""
+    if isinstance(value, EncodedWorkflowResult):
+        return value.value
+    return encode_workflow_result(value).value
 
 
 class ExecutionRepository(BaseRepository[Execution]):
@@ -294,19 +283,14 @@ class ExecutionRepository(BaseRepository[Execution]):
         }
 
         if result is not None:
-            update_values["result"] = _make_json_safe(result)
+            normalized = _make_json_safe(result)
+            update_values["result"] = normalized
             # Normalize result_type to frontend-friendly values
-            python_type = type(result).__name__
-            if python_type in ("dict", "list"):
-                update_values["result_type"] = "json"
-            elif python_type == "str":
-                # Check if it's HTML
-                if isinstance(result, str) and result.strip().startswith("<"):
-                    update_values["result_type"] = "html"
-                else:
-                    update_values["result_type"] = "text"
+            python_type = result.python_type if isinstance(result, EncodedWorkflowResult) else type(result).__name__
+            if python_type == "str":
+                update_values["result_type"] = "html" if isinstance(normalized, str) and normalized.strip().startswith("<") else "text"
             else:
-                update_values["result_type"] = "json"  # Default to json
+                update_values["result_type"] = "json"
 
         if error_message is not None:
             update_values["error_message"] = error_message
@@ -316,10 +300,10 @@ class ExecutionRepository(BaseRepository[Execution]):
             update_values["completed_at"] = datetime.now(timezone.utc)
 
         if variables is not None:
-            update_values["variables"] = _make_json_safe(variables)
+            update_values["variables"] = json.loads(json.dumps(variables, default=str))
 
         if execution_context is not None:
-            update_values["execution_context"] = _make_json_safe(execution_context)
+            update_values["execution_context"] = json.loads(json.dumps(execution_context, default=str))
 
         # Resource metrics
         if metrics is not None:

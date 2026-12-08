@@ -62,6 +62,19 @@ async def test_engine_token_redacted_from_result():
     assert result.result["token"] == "[REDACTED]"
 
 
+async def test_circular_result_that_cannot_be_redacted_fails_as_serialization_error():
+    async def workflow():
+        result = []
+        result.append(result)
+        return result
+
+    result = await execute(_request(workflow))
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.error_type == "SerializationError"
+    assert "circular reference" in (result.error_message or "")
+
+
 async def test_engine_token_redacted_from_logs():
 
     async def uses_engine_token():

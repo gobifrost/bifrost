@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
+import pickle
+import time
+from dataclasses import asdict, dataclass
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 
 from src.worker.remote.identity import LauncherIdentity
-from src.worker.remote.launcher import Launcher
+from src.worker.remote.launcher import Child, Launcher
 from src.worker.remote.protocol import ControlEnvelope
+from src.repositories.executions import _make_json_safe
 
 
 @pytest.mark.asyncio
@@ -49,4 +53,115 @@ async def test_reconnect_blocks_events_until_welcome_fences_the_new_socket() -> 
     assert sample_frame.sequence == 1
     assert sample_frame.kind == "event"
     assert sample_frame.payload == {"event": "sample"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decode_error", [ModuleNotFoundError, AttributeError, pickle.UnpicklingError])
+async def test_decode_error_completes_workflow_and_releases_child(monkeypatch, decode_error) -> None:
+    identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname="runner", form="static",
+    )
+    socket = AsyncMock()
+    launcher = Launcher(socket, identity=identity, secret="secret")
+    launcher.session_generation = 1
+    pipe = MagicMock()
+    pipe.fileno.return_value = 42
+    pipe.get_nowait.side_effect = decode_error("private exception detail")
+    child = Child(
+        "route", "execution", 123, MagicMock(), pipe, time.monotonic(), 0,
+        memory_request_bytes=64 * 1024 * 1024,
+    )
+    launcher.children[child.route_id] = child
+    monkeypatch.setattr(asyncio.get_running_loop(), "remove_reader", MagicMock())
+
+    launcher.result_ready(child.route_id)
+    await asyncio.gather(*launcher._tasks)
+
+    socket.send.assert_awaited_once()
+    frame = ControlEnvelope.from_json(socket.send.await_args.args[0])
+    assert frame.payload["event"] == "result"
+    assert frame.payload["route_id"] == child.route_id
+    result = frame.payload["result"]
+    assert result["execution_id"] == child.execution_id
+    assert result["status"] == "Failed"
+    assert result["error_type"] == "SerializationError"
+    assert "private exception detail" not in result["error"]
+    assert launcher.inventory()["routes"] == []
+    pipe.close.assert_called_once()
+
+
+@dataclass
+class DisplayContainsNul:
+    number: int
+
+    def __repr__(self) -> str:
+        return "a\x00b"
+
+
+def _cycle():
+    result = []
+    result.append(result)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [(DisplayContainsNul(42), None), ({float("inf"): "private"}, "non-finite"), (_cycle(), "circular reference")],
+    ids=["dataclass", "inf-key", "cycle"],
+)
+async def test_launcher_preserves_storable_results_and_reports_wire_rejections(monkeypatch, value, problem):
+    identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname="runner", form="static",
+    )
+    socket = AsyncMock()
+    launcher = Launcher(socket, identity=identity, secret="secret")
+    launcher.session_generation = 1
+    child = Child("route", "execution", 123, MagicMock(), MagicMock(), time.monotonic(), 0)
+    launcher.children[child.route_id] = child
+    monkeypatch.setattr(asyncio.get_running_loop(), "remove_reader", MagicMock())
+
+    await launcher.finish(child, {"success": True, "status": "Success", "result": value})
+
+    socket.send.assert_awaited_once()
+    frame = ControlEnvelope.from_json(socket.send.await_args.args[0])
+    result = frame.payload["result"]
+    if problem is None:
+        # Freeze main's remote transport and then its database normalization.
+        envelope = ControlEnvelope(1, 1, "event", {"result": value})
+        main_wire = json.loads(json.dumps(asdict(envelope), default=str, separators=(",", ":")))
+        main_value = main_wire["payload"]["result"]
+        main_storage = json.dumps(json.loads(json.dumps(main_value, default=str))).encode()
+        assert result["status"] == "Success"
+        assert json.dumps(_make_json_safe(result["result"])).encode() == main_storage
+    else:
+        assert result["status"] == "Failed"
+        assert result["error_type"] == "SerializationError"
+        assert problem in result["error"]
+        assert "private" not in result["error"]
+
+
+async def test_launcher_preserves_result_with_non_finite_captured_key(monkeypatch):
+    identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname="runner", form="static",
+    )
+    socket = AsyncMock()
+    launcher = Launcher(socket, identity=identity, secret="secret")
+    launcher.session_generation = 1
+    child = Child("route", "execution", 123, MagicMock(), MagicMock(), time.monotonic(), 0)
+    launcher.children[child.route_id] = child
+    monkeypatch.setattr(asyncio.get_running_loop(), "remove_reader", MagicMock())
+
+    await launcher.finish(child, {
+        "success": True, "status": "Success", "result": "ok",
+        "variables": {"bands": {float("inf"): "unbounded"}},
+    })
+
+    socket.send.assert_awaited_once()
+    frame = ControlEnvelope.from_json(socket.send.await_args.args[0])
+    assert frame.payload["result"]["status"] == "Success"
+    assert frame.payload["result"]["result"] == "ok"
+    assert frame.payload["result"]["variables"] == {"bands": {"Infinity": "unbounded"}}
 
