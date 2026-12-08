@@ -7,6 +7,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -127,6 +128,10 @@ def append_query_params(url: str, params: dict[str, Any]) -> str:
         return url
     separator = "&" if "?" in url else "?"
     return f"{url}{separator}{urlencode(params)}"
+
+
+class _InvalidOAuthTokenLifetime(ValueError):
+    """The provider supplied a lifetime we cannot store as an expiry."""
 
 
 class OAuthProviderClient:
@@ -339,6 +344,13 @@ class OAuthProviderClient:
                                 await asyncio.sleep(wait_time)
                                 continue
 
+            except _InvalidOAuthTokenLifetime as e:
+                logger.warning("OAuth token exchange returned an invalid lifetime")
+                return (False, {
+                    "error": "invalid_token_response",
+                    "error_description": str(e),
+                })
+
             except aiohttp.ClientError as e:
                 logger.warning(f"Network error during token request: {str(e)} (attempt {attempt + 1}/{self.max_retries})")
                 last_error = str(e)
@@ -389,14 +401,21 @@ class OAuthProviderClient:
         result["refresh_token"] = response_data.get("refresh_token")
         result["scope"] = response_data.get("scope", "")
 
-        # Calculate expires_at from expires_in (seconds)
+        # The provider supplies expires_in only in the exchange response.
+        # Truncate fractional seconds so we never extend the token's lifetime.
         expires_in = response_data.get("expires_in")
-        if expires_in:
-            result["expires_at"] = datetime.now(timezone.utc) + timedelta(seconds=int(expires_in))
-        else:
-            # Default to 1 hour if not specified
+        issued_at = datetime.now(timezone.utc)
+        if expires_in is None:
             logger.warning("OAuth response missing expires_in, defaulting to 1 hour")
-            result["expires_at"] = datetime.now(timezone.utc) + timedelta(hours=1)
+            expires_in = 3600
+        try:
+            lifetime = Decimal(str(expires_in))
+            max_seconds = (datetime.max.replace(tzinfo=timezone.utc) - issued_at) // timedelta(seconds=1)
+            if not lifetime.is_finite() or not 0 <= lifetime < max_seconds + 1:
+                raise ValueError
+            result["expires_at"] = issued_at + timedelta(seconds=int(lifetime))
+        except (InvalidOperation, ValueError) as exc:
+            raise _InvalidOAuthTokenLifetime("OAuth provider returned an invalid expires_in value") from exc
 
         # Log refresh token presence at INFO level for debugging
         if result['refresh_token'] is not None:

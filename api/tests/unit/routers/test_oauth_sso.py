@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from src.core.cache.keys import oauth_state_key
 from src.core.database import get_db
 from src.routers import oauth_sso
+from src.services import oauth_sso as oauth_service_module
 from src.services.oauth_sso import (
     MICROSOFT_CONSUMER_TENANT_ID,
     OAuthService,
@@ -132,6 +133,34 @@ async def _callback(
         )
 
     return response, lookup, provision, photo
+
+
+@pytest.mark.asyncio
+async def test_callback_rejects_token_response_without_access_token(monkeypatch):
+    app = FastAPI()
+    app.include_router(oauth_sso.router)
+    db = MagicMock()
+    app.dependency_overrides[get_db] = lambda: db
+    monkeypatch.setattr(oauth_sso, "get_shared_redis", AsyncMock(return_value=_Redis("callback-state")))
+    monkeypatch.setattr(OAuthService, "get_provider_config", AsyncMock(return_value={
+        "client_id": "client", "token_url": "https://provider.test/token",
+    }))
+    monkeypatch.setattr(OAuthService, "_verify_id_token", AsyncMock(return_value={"sub": "user"}))
+    provider = httpx.MockTransport(lambda _: httpx.Response(200, json={"id_token": "synthetic-private-token"}))
+    monkeypatch.setattr(oauth_service_module, "httpx", SimpleNamespace(
+        AsyncClient=lambda: httpx.AsyncClient(transport=provider),
+    ))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://bifrost.test",
+    ) as client:
+        response = await client.post(
+            "/auth/oauth/callback",
+            json={"provider": "google", "code": "code", "state": "callback-state"},
+        )
+
+    assert response.status_code == 502, response.text
+    assert response.json() == {"detail": "The identity provider returned an invalid token response."}
 
 
 @pytest.mark.asyncio

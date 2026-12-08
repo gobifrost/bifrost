@@ -6,7 +6,7 @@ Mocks HTTP requests to OAuth providers.
 
 import pytest
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from src.services.oauth_provider import OAuthProviderClient, append_query_params
@@ -66,6 +66,30 @@ class TestOAuthProviderTokenExchange:
             assert result["token_type"] == "Bearer"
             assert result["refresh_token"] == "refresh_token_456"
             assert "expires_at" in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("expires_in", ["provider-private-value", False, -0.1, "NaN", "1e10000"])
+    async def test_invalid_lifetime_is_reported_safely_without_retry(self, oauth_client, expires_in):
+        http_session = MagicMock()
+        response = MagicMock(status=200)
+        response.json = AsyncMock(return_value={"access_token": "synthetic", "expires_in": expires_in})
+        http_session.post.return_value.__aenter__.return_value = response
+
+        with patch("aiohttp.ClientSession") as session:
+            session.return_value.__aenter__.return_value = http_session
+
+            success, result = await oauth_client.exchange_code_for_token(
+                token_url="https://oauth.example.com/token",
+                code="code", client_id="client", client_secret=None,
+                redirect_uri="https://app.example.com/callback",
+            )
+
+        http_session.post.assert_called_once()
+        assert success is False
+        assert result == {
+            "error": "invalid_token_response",
+            "error_description": "OAuth provider returned an invalid expires_in value",
+        }
 
     @pytest.mark.asyncio
     async def test_exchange_with_pkce(self, oauth_client):
@@ -432,6 +456,18 @@ class TestOAuthProviderScopes:
 
 class TestOAuthProviderMetadata:
     """Test OAuth provider metadata and URL building"""
+
+    @pytest.mark.parametrize(
+        ("expires_in", "seconds"),
+        [(0, 0), ("0", 0), (3600, 3600), ("3600", 3600), (3600.5, 3600), ("3600.5", 3600)],
+    )
+    def test_numeric_token_lifetime(self, oauth_client, expires_in, seconds):
+        before = datetime.now(timezone.utc)
+        result = oauth_client._parse_token_response({"access_token": "synthetic", "expires_in": expires_in})
+        after = datetime.now(timezone.utc)
+
+        lifetime = timedelta(seconds=seconds)
+        assert before + lifetime <= result["expires_at"] <= after + lifetime
 
     def test_parse_token_response_with_expires_in(self, oauth_client):
         """Should calculate expires_at from expires_in"""

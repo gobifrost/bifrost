@@ -328,6 +328,7 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
 
 
 async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
+    unconfirmed = "Registration may have completed. Review the App in GitHub; do not create another App."
     claims = _decode_state(state, user_id, scope, "manifest")
     setup_id = UUID(claims["setup_id"])
     redis = await get_shared_redis()
@@ -346,12 +347,15 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
             try:
                 response = await client.post(f"https://api.github.com/app-manifests/{quote(code, safe='')}/conversions", headers={"Accept": "application/vnd.github+json"})
             except httpx.HTTPError as exc:
-                raise fail("Registration may have completed. Review the App in GitHub; do not create another App.", 502) from exc
+                raise fail(unconfirmed, 502) from exc
         if not response.is_success:
             raise fail("Registration could not be confirmed. Review the App in GitHub before continuing.", 409)
         result = _json(response)
-        app = {"id": result["id"], "client_id": result["client_id"], "client_secret": result["client_secret"],
-               "private_key": result["pem"], "slug": result["slug"], "name": result["name"]}
+        try:
+            app = {"id": result["id"], "client_id": result["client_id"], "client_secret": result["client_secret"],
+                   "private_key": result["pem"], "slug": result["slug"], "name": result["name"]}
+        except KeyError as exc:
+            raise fail(unconfirmed, 502) from exc
         app_jwt(app)
         payload.update(app=app, stage="authorization")
         await _save(db, row, payload)
@@ -443,8 +447,15 @@ async def _user_token(setup_id: UUID) -> str:
 async def refresh_installations(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
     row, payload = await _row(db, setup_id, user_id, scope)
     result = await _pages("/user/installations", await _user_token(setup_id), "installations")
-    payload["installations"] = [{"id": item["id"], "account": item["account"]["login"]} for item in result
-                                if item["app_id"] == payload["app"]["id"] and not item.get("suspended_at")]
+    app_id = payload["app"]["id"]
+    try:
+        payload["installations"] = [
+            {"id": item["id"], "account": item["account"]["login"]}
+            for item in result
+            if item["app_id"] == app_id and not item.get("suspended_at")
+        ]
+    except (KeyError, TypeError) as exc:
+        raise fail("GitHub returned incomplete installation details. Refresh installations to resume.", 502) from exc
     payload["stage"] = "repository" if payload["installations"] else "installation"
     await _save(db, row, payload)
     return setup_response(setup_id, payload)

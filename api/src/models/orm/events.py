@@ -33,6 +33,9 @@ if TYPE_CHECKING:
     from src.models.orm.workflows import Workflow
 
 
+MAX_EVENT_TYPE_LENGTH = 255
+
+
 # Execution-resolution entity — resolved when an event arrives to find the
 # right workflow trigger. Access via EventSourceRepository (OrgScopedRepository).
 # See api/src/repositories/README.md.
@@ -332,7 +335,7 @@ class Event(Base):
 
     # Event metadata
     event_type: Mapped[str | None] = mapped_column(
-        String(255), default=None
+        String(MAX_EVENT_TYPE_LENGTH), default=None
     )  # e.g., "ticket.created"
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=text("NOW()")
