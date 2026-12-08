@@ -190,3 +190,16 @@ def test_select_longest_prefix_uses_path_boundaries() -> None:
         is sibling
     )
     assert select_longest_prefix([reports], "workspace", "reports2/a.pdf") is None
+
+
+def test_negated_unresolved_claim_denies_file_access() -> None:
+    policies = _policies({
+        "name": "outside_scope",
+        "actions": ["read"],
+        "when": {"not": {"in": [{"file": "path"}, {"claims": "paths"}]}},
+    })
+    assert not evaluate_file_action("read", policies, _ctx(), _user(claims={}))
+    assert evaluate_file_action("read", policies, _ctx(), _user(claims={"paths": []}))
+    assert not evaluate_file_action(
+        "read", policies, _ctx(), _user(claims={"paths": ["reports/q1.pdf"]})
+    )

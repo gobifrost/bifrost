@@ -179,3 +179,48 @@ async def test_exec_shared_read_in_org_shape(db_session: AsyncSession):
     by_id = {doc_id: data for doc_id, data in fetched.all()}
     matched_titles = {by_id[doc_id]["title"] for doc_id in matched_ids}
     assert matched_titles == {"shared-doc"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("claims", "expected"),
+    [({}, set()), ({"scope": []}, {"a", "b"}),
+     ({"scope": ["a"]}, {"b"})],
+)
+async def test_negated_claim_evaluator_and_postgres_agree(db_session, claims, expected):
+    from types import SimpleNamespace
+
+    from shared.policies.evaluate import evaluate
+
+    rows = [{"scope": "a"}, {"scope": "b"}]
+    table = await _seed_table_with_rows(db_session, rows)
+    user = SimpleNamespace(claims=claims)
+    expr = Expr({"not": {"in": [{"row": "scope"}, {"claims": "scope"}]}})
+    result = await db_session.execute(
+        select(Document.data).where(Document.table_id == table.id, compile_to_sql(expr, user))
+    )
+    assert {row[0]["scope"] for row in result} == expected
+    assert {row["scope"] for row in rows if evaluate(expr, row, user)} == expected
+
+
+@pytest.mark.asyncio
+async def test_independent_allow_rule_survives_unresolved_claim(db_session):
+    from types import SimpleNamespace
+
+    from shared.policies.probe import compile_read_filter, evaluate_action
+    from src.models.contracts.policies import TablePolicies
+
+    policies = TablePolicies.model_validate({"policies": [
+        {"name": "unresolved", "actions": ["read"], "when":
+            {"not": {"in": [{"row": "scope"}, {"claims": "scope"}]}}},
+        {"name": "allow", "actions": ["read"], "when":
+            {"eq": [{"row": "scope"}, "a"]}},
+    ]})
+    rows = [{"scope": "a"}, {"scope": "b"}]
+    table = await _seed_table_with_rows(db_session, rows)
+    user = SimpleNamespace(claims={})
+    result = await db_session.execute(
+        select(Document.data).where(Document.table_id == table.id, compile_read_filter(policies, user))
+    )
+    assert {row[0]["scope"] for row in result} == {"a"}
+    assert {row["scope"] for row in rows if evaluate_action("read", policies, row, user)} == {"a"}
