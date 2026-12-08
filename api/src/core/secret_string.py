@@ -109,8 +109,13 @@ def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
 
 
 def _redact_recursive(obj: Any, secrets: tuple[str, ...]) -> Any:
+    if isinstance(obj, SecretString):
+        return REDACTED
     if isinstance(obj, str):
         return _redact_text(obj, secrets)
+    if isinstance(obj, bytes):
+        text = obj.decode("utf-8", errors="surrogateescape")
+        return _redact_text(text, secrets).encode("utf-8", errors="surrogateescape")
     if isinstance(obj, dict):
         redacted = {}
         key_index = 0
