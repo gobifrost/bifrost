@@ -1,0 +1,10 @@
+{
+  "key": "pr:1635",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal repository automation for Dependabot preparation and merge queue admission.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1635"]
+  }
+}

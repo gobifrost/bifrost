@@ -1056,11 +1056,19 @@ def validate_event(
         _metadata_indexes(inventory) if inventory else ({}, set())
     )
     pr = event.get("pull_request", {})
-    draft = (
-        "merge_group" not in event
-        and pr.get("state") == "open"
-        and pr.get("draft") is True
-        and not pr.get("merged")
+    open_pr = "merge_group" not in event and pr.get("state") == "open" and not pr.get("merged")
+    draft = open_pr and pr.get("draft") is True
+    head = pr.get("head") or {}
+    base = pr.get("base") or {}
+    base_repository = (base.get("repo") or {}).get("full_name")
+    pending_dependabot = (
+        open_pr
+        and pr.get("user", {}).get("login") == "dependabot[bot]"
+        and pr.get("user", {}).get("type") == "Bot"
+        and str(head.get("ref", "")).startswith("dependabot/")
+        and base.get("ref") == "main"
+        and bool(base_repository)
+        and (head.get("repo") or {}).get("full_name") == base_repository
     )
     errors: list[str] = []
     notices: list[str] = []
@@ -1072,9 +1080,11 @@ def validate_event(
 
     for number in sorted(set(numbers)):
         item = items.get(f"pr:{number}")
-        if draft and f"pr:{number}" not in items:
+        if (draft or pending_dependabot) and f"pr:{number}" not in items:
             notices.append(
-                f"Add product-updates/dispositions/pr-{number}.json before marking ready. "
+                f"Dependabot maintenance will prepare product-updates/dispositions/pr-{number}.json before queueing."
+                if pending_dependabot
+                else f"Add product-updates/dispositions/pr-{number}.json before marking ready. "
                 "Record the approved wording or a reason to omit."
             )
             continue

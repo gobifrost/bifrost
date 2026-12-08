@@ -22,7 +22,7 @@ case "${1:-}" in
         ./.venv/bin/pip install --require-hashes -r requirements-dev.lock
         ./.venv/bin/pip install --require-hashes -r requirements-pyright.lock
         (cd api && ../.venv/bin/ruff check . && ../.venv/bin/pyright)
-        node --test scripts/test_dependabot_product_updates.cjs scripts/test_dependabot_alert_lookup.cjs
+        node --test scripts/test_dependabot_product_updates.cjs scripts/test_dependabot_alert_lookup.cjs scripts/test_dependabot_maintenance.cjs
         (cd examples/rewst-migration/apps/rewst-migration && npm ci --ignore-scripts && npm test)
         (cd client && npm ci && npm run tsc && npm run lint)
         ;;

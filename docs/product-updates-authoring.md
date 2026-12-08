@@ -148,7 +148,12 @@ Jack’s approval of the exact announcement text in its review evidence. A routi
 omit needs only its reason and evidence. An approved highlight also needs its
 referenced entries approved.
 
-PRs opened ready and drafts marked ready run the strict Product Updates check.
+Dependabot opens its own PRs. The check reports a pending notice while trusted
+maintenance prepares the numbered disposition for a same-repository Dependabot
+PR. The maintenance workflow waits for a valid disposition and passing checks
+on the prepared commit before submitting it to the queue.
+
+Ready PRs otherwise run strict Product Updates validation.
 The protected merge queue repeats strict validation for every PR in the candidate
 before building its images. Repositories allowing direct PR merges must require
 the **Product Updates** status check to enforce this at merge time. Draft checks
