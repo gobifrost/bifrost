@@ -6,6 +6,8 @@ The workflow must resolve the provider sender to an active verified Bifrost user
 
 ## Submit an inbound message
 
+Choose a stable subject when different audiences or kinds of work share an external ID. A connector can omit the subject when the external conversation ID already identifies the thread. A root message ID distinguishes threads within a shared container.
+
 Use the provider's canonical action or message ID as `external_message_id`. Retrying the same action through another webhook or carrier remains one submission when both routes converge on the same intake workflow, workflow run identity, and address.
 
 ```python

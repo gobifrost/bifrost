@@ -266,6 +266,16 @@ async def test_receive_sends_verified_address_and_returns_receipt(monkeypatch):
     assert call.kwargs["json"]["author_user_id"] == user_id
 
 
+@pytest.mark.parametrize("qualifiers", [{}, {"subject": "project.issue", "root_message_id": "comment-7"}])
+def test_connectors_define_their_own_conversation_boundaries(qualifiers):
+    address = _agents_module().AgentConversationAddress(
+        connection_id="tracker", tenant_id="account-1", external_conversation_id="issue-3",
+        **qualifiers,
+    )
+    assert address.subject == qualifiers.get("subject")
+    assert address.root_message_id == qualifiers.get("root_message_id")
+
+
 def test_teams_channel_address_requires_verified_root_id():
     from pydantic import ValidationError
 

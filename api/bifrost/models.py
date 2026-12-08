@@ -144,7 +144,7 @@ class AgentConversationAddress(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    subject: Literal["ticket.public", "ticket.private", "teams.dm", "teams.channel"]
+    subject: str | None = Field(default=None, min_length=1, max_length=256)
     connection_id: str = Field(min_length=1, max_length=256)
     tenant_id: str = Field(min_length=1, max_length=256)
     external_conversation_id: str = Field(min_length=1, max_length=512)
@@ -152,8 +152,8 @@ class AgentConversationAddress(BaseModel):
 
     @model_validator(mode="after")
     def validate_thread(self) -> "AgentConversationAddress":
-        if (self.subject == "teams.channel") != (self.root_message_id is not None):
-            raise ValueError("A root message ID is required for Teams channel addresses only")
+        if self.subject == "teams.channel" and self.root_message_id is None:
+            raise ValueError("A root message ID is required for Teams channel addresses")
         return self
 
 

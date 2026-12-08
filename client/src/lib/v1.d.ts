@@ -13652,11 +13652,8 @@ export interface components {
          * @description Canonical address verified by the connector before submission.
          */
         AgentConversationAddress: {
-            /**
-             * Subject
-             * @enum {string}
-             */
-            subject: "ticket.public" | "ticket.private" | "teams.dm" | "teams.channel";
+            /** Subject */
+            subject?: string | null;
             /** Connection Id */
             connection_id: string;
             /** Tenant Id */
