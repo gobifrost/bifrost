@@ -136,110 +136,10 @@ async def _resolve_table_id(name_or_id: str, user: UserPrincipal) -> str | None:
         return str(resolved[0])
 
 
-# In-process policy cache for the document_change fanout hot path.
-#
-# Each `document_change` event reaches every WS subscriber's local handler,
-# which previously did a fresh DB load + Pydantic validate per event per
-# subscriber. For high-fanout tables (many subscribers + frequent updates)
-# that's O(subs × updates) DB queries. The cache collapses it to one load
-# per (table, generation) pair.
-#
-# Invalidation is event-driven: `policy_changed` messages bump the table's
-# generation in `_invalidate_table_policy_cache`, forcing a reload on next
-# read. Worker processes that don't subscribe to `policy_changed` for a
-# given table will hold a stale entry until the table is re-resolved — but
-# they also won't be evaluating that table's policies, so the staleness is
-# moot. (When a new subscriber arrives, the subscribe path goes through
-# `is_subscribe_authorized` with a fresh load, sidestepping the cache.)
-#
-# We cache the RAW (access, org_id, solution_id) triple rather than a resolved
-# TablePolicies. Resolution happens on every read (one DB lookup per $ref).
-# This means a policy-RULE edit is reflected on the next `document_change`
-# without requiring explicit cache-busting of the rule layer — only the table
-# row itself (access JSONB) needs a `policy_changed` invalidation.
-@dataclass
-class _RawTableEntry:
-    """Raw table data cached for resolution at read time."""
-    access: dict | None
-    org_id: UUID | None
-    solution_id: UUID | None
-
-
-_table_policy_cache: dict[str, _RawTableEntry | None] = {}
-# Bounded to keep memory predictable under high table churn. Eviction is
-# FIFO — for a hot working set of <_POLICY_CACHE_MAX tables, every read is
-# a hit; cold reads pay one DB load.
-_POLICY_CACHE_MAX = 256
-
-
-def _invalidate_table_policy_cache(table_id: str) -> None:
-    """Drop the cached policies for a table; next read reloads from DB."""
-    _table_policy_cache.pop(table_id, None)
-
-
 async def _load_policies_for_table(
-    table_id: str,
-    user: UserPrincipal,
-) -> TablePolicies | None:
-    """Load policies and safely pre-resolve their custom claims.
-
-    Returns None if the table doesn't exist.
-
-    Cache-first for UUID lookups (the hot path during `document_change`
-    fanout). The cache stores the raw (access, org_id, solution_id) triple;
-    resolution of $ref entries happens on every read so that rule edits are
-    reflected without a separate cache-bust on the rule layer.
-    Name lookups bypass the cache because the same name can resolve to
-    different tables in different orgs; UUIDs are unambiguous.
-    """
-    # UUID lookups go through the cache. Name lookups bypass it because the
-    # same name can resolve to different tables in different orgs.
-    is_uuid = False
-    try:
-        UUID(table_id)
-        is_uuid = True
-    except ValueError:
-        # Not a UUID — `table_id` is a name lookup (handled below). The
-        # exception itself carries no information we need; the boolean is
-        # the signal.
-        pass
-
-    raw: _RawTableEntry | None
-    if is_uuid and table_id in _table_policy_cache:
-        raw = _table_policy_cache[table_id]
-    else:
-        async with get_db_context() as db:
-            if is_uuid:
-                stmt = select(
-                    TableOrm.access, TableOrm.organization_id, TableOrm.solution_id
-                ).where(TableOrm.id == UUID(table_id))
-            else:
-                stmt = select(
-                    TableOrm.access, TableOrm.organization_id, TableOrm.solution_id
-                ).where(
-                    TableOrm.name == table_id,
-                    # By-name resolution is the live _repo/ namespace — mirror
-                    # OrgScopedRepository.get(): solution-managed rows resolve by
-                    # id (or ?solution=).
-                    TableOrm.solution_id.is_(None),
-                )
-            result = await db.execute(stmt)
-            row = result.one_or_none()
-
-        raw = (
-            None
-            if row is None
-            else _RawTableEntry(access=row[0], org_id=row[1], solution_id=row[2])
-        )
-
-        if is_uuid:
-            # Bounded FIFO eviction — pop arbitrary entry when full.
-            if len(_table_policy_cache) >= _POLICY_CACHE_MAX:
-                _table_policy_cache.pop(next(iter(_table_policy_cache)), None)
-            _table_policy_cache[table_id] = raw
-
-    if raw is None:
-        return None
+    table_id: str, user: UserPrincipal, raw: TableOrm,
+) -> TablePolicies:
+    """Resolve access from the table read alongside the current principal."""
     if not raw.access:
         return TablePolicies()
 
@@ -248,11 +148,9 @@ async def _load_policies_for_table(
     except ValidationError:
         return TablePolicies()
 
-    # Resolve $ref entries using a fresh DB session. Resolution is cheap
-    # (one DB lookup per distinct ref name) and must happen after every cache
-    # hit so that rule edits are visible without a cache invalidation.
+    # Resolve rules and custom claims afresh for every evaluation.
     async with get_db_context() as db:
-        repo = PolicyRuleRepository(db, org_id=raw.org_id, is_superuser=True)
+        repo = PolicyRuleRepository(db, org_id=raw.organization_id, is_superuser=True)
         try:
             await resolve_policy_refs(
                 policies,
@@ -270,7 +168,7 @@ async def _load_policies_for_table(
             user,
             policies,
             db,
-            raw.org_id,
+            raw.organization_id,
             raw.solution_id,
         )
 
@@ -309,7 +207,9 @@ async def _revoke_live_subscription(
     })
 
 
-async def _current_table_policy_user(user: UserPrincipal, table_id: str) -> UserPrincipal | None:
+async def _current_table_policy_user(
+    user: UserPrincipal, table_id: str
+) -> tuple[UserPrincipal, TableOrm] | None:
     try:
         table_uuid = UUID(table_id)
     except ValueError:
@@ -319,9 +219,10 @@ async def _current_table_policy_user(user: UserPrincipal, table_id: str) -> User
         table = await db.get(TableOrm, table_uuid)
         if caller is None or table is None or not user_reach(caller).covers(table.organization_id):
             return None
-        return await policy_principal_at_target(
+        principal = await policy_principal_at_target(
             db, _fresh_table_policy_user(caller.principal), table.organization_id
         )
+        return principal, table
 
 
 async def _handle_table_message(
@@ -345,12 +246,14 @@ async def _handle_table_message(
 
     msg_type = payload.get("type")
 
-    if msg_type == "policy_changed":
-        _invalidate_table_policy_cache(table_id)
-
-    policy_user = await _current_table_policy_user(user, table_id)
-    policies = None if policy_user is None else await _load_policies_for_table(table_id, policy_user)
-    if policies is None or policy_user is None or not is_subscribe_authorized(policies, policy_user):
+    current = await _current_table_policy_user(user, table_id)
+    if current is None:
+        table_subs.pop(table_id, None)
+        await _revoke_live_subscription(websocket, channel_name)
+        return False
+    policy_user, table = current
+    policies = await _load_policies_for_table(table_id, policy_user, table)
+    if not is_subscribe_authorized(policies, policy_user):
         table_subs.pop(table_id, None)
         await _revoke_live_subscription(websocket, channel_name)
         return False
@@ -402,9 +305,13 @@ async def _re_evaluate_subscription(
     table_id: str,
 ) -> None:
     """Re-run subscribe-time authorization after a policy edit; revoke if no."""
-    policy_user = await _current_table_policy_user(user, table_id)
-    policies = None if policy_user is None else await _load_policies_for_table(table_id, policy_user)
-    if policies is None or policy_user is None or not is_subscribe_authorized(policies, policy_user):
+    current = await _current_table_policy_user(user, table_id)
+    allowed = False
+    if current is not None:
+        policy_user, table = current
+        policies = await _load_policies_for_table(table_id, policy_user, table)
+        allowed = is_subscribe_authorized(policies, policy_user)
+    if not allowed:
         table_subs: dict[str, dict[str, Any]] = getattr(websocket.state, "table_subscriptions", {})
         table_subs.pop(table_id, None)
         await _revoke_live_subscription(websocket, f"table:{table_id}")
@@ -434,22 +341,11 @@ async def _authorize_table_subscribe(
         })
         return None
 
-    # Drop any stale cache entry: between this process's last sub
-    # disconnecting and now, a `policy_changed` event for this table
-    # would NOT have reached us (no subscriber to fan out to). Force a
-    # fresh load on subscribe to close that staleness window.
-    _invalidate_table_policy_cache(canonical_id)
-    policy_user = await _current_table_policy_user(user, canonical_id)
-    if policy_user is None:
+    current = await _current_table_policy_user(user, canonical_id)
+    if current is None:
         return None
-    policies = await _load_policies_for_table(canonical_id, policy_user)
-    if policies is None:
-        await websocket.send_json({
-            "type": "error",
-            "channel": spec.name,
-            "message": "Table not found",
-        })
-        return None
+    policy_user, table = current
+    policies = await _load_policies_for_table(canonical_id, policy_user, table)
 
     if not is_subscribe_authorized(policies, policy_user):
         await _emit_table_subscribe_denial(

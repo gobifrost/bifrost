@@ -41,7 +41,10 @@ async def test_human_table_policy_uses_signed_roles_and_fresh_custom_claims(monk
     project = AsyncMock(side_effect=project)
     monkeypatch.setattr(websocket, "policy_principal_at_target", project)
 
-    policy_user = await websocket._current_table_policy_user(principal, str(uuid4()))
+    current = await websocket._current_table_policy_user(principal, str(uuid4()))
+    assert current is not None
+    policy_user, table = current
+    assert table is db.get.return_value
 
     assert policy_user is not None and policy_user is not principal
     assert policy_user.role_ids == principal.role_ids
