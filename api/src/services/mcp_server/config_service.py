@@ -8,9 +8,11 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from pydantic import ValidationError
 from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.contracts.mcp import MCPConfigRequest
 from src.models.orm.config import SystemConfig
 
 logger = logging.getLogger(__name__)
@@ -73,12 +75,16 @@ class MCPConfigService:
             return MCPConfig()
 
         data = config.value_json
-        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
-            raise ValueError("Stored MCP configuration must contain a boolean enabled value")
+        if not isinstance(data, dict) or "enabled" not in data:
+            raise ValueError("Stored MCP configuration must explicitly set enabled")
+        try:
+            settings = MCPConfigRequest.model_validate(data, strict=True)
+        except ValidationError:
+            raise ValueError("Stored MCP configuration is invalid") from None
         return MCPConfig(
-            enabled=data["enabled"],
-            allowed_tool_ids=data.get("allowed_tool_ids"),
-            blocked_tool_ids=data.get("blocked_tool_ids", []),
+            enabled=settings.enabled,
+            allowed_tool_ids=settings.allowed_tool_ids,
+            blocked_tool_ids=settings.blocked_tool_ids,
             configured_at=config.updated_at,
             configured_by=config.updated_by,
         )
