@@ -21,6 +21,7 @@ from uuid import UUID
 if TYPE_CHECKING:
     from fastapi import WebSocket
 
+    from src.core.workflow_result import EncodedWorkflowResult
     from src.models.contracts.agents import ChatStreamChunk
     from src.models.orm.agent_runs import AgentRun
     from src.services.execution.queue_tracker import QueuePositionRefresher
@@ -286,22 +287,14 @@ manager = ConnectionManager()
 INLINE_EXECUTION_RESULT_MAX_BYTES = 64 * 1024
 
 
-def inline_execution_result(result: Any) -> dict[str, Any]:
-    """Return ``{"result": ...}`` when the stored form of ``result`` is small.
-
-    Uses the same JSON-safe conversion as the persisted execution row, so the
-    inline value matches what ``GET /api/executions/{id}`` returns. A ``None``
-    result is still included: the key's presence, not its value, tells the
-    subscriber the result is inline.
-    """
-    try:
-        # Browsers reject NaN/Infinity tokens; such results are read over HTTP.
-        encoded = json.dumps(result, default=str, allow_nan=False)
-    except ValueError:
+def inline_execution_result(result: EncodedWorkflowResult | None) -> dict[str, Any]:
+    """Include a small result in the terminal frame in its persisted form."""
+    if result is None:
+        return {"result": None}
+    # The encoder escapes non-ASCII characters, so length is the byte count.
+    if len(result.json_text) > INLINE_EXECUTION_RESULT_MAX_BYTES:
         return {}
-    if len(encoded.encode("utf-8")) > INLINE_EXECUTION_RESULT_MAX_BYTES:
-        return {}
-    return {"result": json.loads(encoded)}
+    return {"result": result.value}
 
 
 async def publish_execution_update(

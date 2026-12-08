@@ -23,6 +23,7 @@ import redis.asyncio as redis
 from src.config import get_settings
 from src.core.cache.keys import active_execution_key
 from src.core.log_safety import log_safe
+from src.core.workflow_result import EncodedWorkflowResult, encode_workflow_result
 
 logger = logging.getLogger(__name__)
 
@@ -199,22 +200,28 @@ class RedisClient:
             error_type: Error type if failed
             duration_ms: Execution duration in milliseconds
         """
-        redis_client = await self._get_redis()
-        key = f"{RESULT_KEY_PREFIX}{execution_id}"
-
+        if result is not None and not isinstance(result, EncodedWorkflowResult):
+            result = encode_workflow_result(result)
         payload = {
             "status": status,
-            "result": result,
+            "result": None,
             "error": error,
             "error_type": error_type,
             "duration_ms": duration_ms,
         }
+        encoded = json.dumps(payload, default=str, allow_nan=False)
+        if result is not None:
+            # Preserve the original Redis bytes, including keys that become
+            # duplicates in JSON. The result has already been encoded.
+            before, _, after = encoded.partition('"result": null')
+            encoded = f'{before}"result": {result.json_text}{after}'
 
+        redis_client = await self._get_redis()
+        key = f"{RESULT_KEY_PREFIX}{execution_id}"
         try:
             # Push result to list
             # Cast needed: redis-py returns Union[Awaitable[int], int] but we're async
-            # Use default=str to handle datetime, UUID, Decimal, etc.
-            await cast(Awaitable[int], redis_client.rpush(key, json.dumps(payload, default=str)))
+            await cast(Awaitable[int], redis_client.rpush(key, encoded))
             # Set TTL for auto-cleanup
             await cast(Awaitable[bool], redis_client.expire(key, RESULT_TTL_SECONDS))
             logger.debug(f"Pushed result to Redis: {key}")

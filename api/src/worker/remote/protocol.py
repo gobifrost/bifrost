@@ -21,6 +21,8 @@ from collections.abc import Iterator
 from typing import Any, Mapping
 from uuid import UUID
 
+from src.core.workflow_result import SerializationError
+
 
 AUTH_DOMAIN = b"bifrost.remote-control.hello.v1\0"
 # The WebSocket transports bounded frames. Logical workflow contexts/results
@@ -224,12 +226,24 @@ class ControlEnvelope:
     def _encode(self) -> str:
         # Payloads follow execution-result JSON semantics, including mixed keys.
         # Deterministic sorting is required only for signed Hello bytes.
+        result = self.payload.get("result")
+        workflow_result = (
+            self.kind == "event" and self.payload.get("event") == "result"
+            and isinstance(result, dict) and result.get("success") is True
+            and "service" not in result
+        )
         try:
-            return json.dumps(asdict(self), default=str, separators=(",", ":"))
-        except Exception:
+            # The API cannot detect non-finite keys once the wire encoder
+            # turns them into strings.
+            return json.dumps(asdict(self), default=str, separators=(",", ":"), allow_nan=not workflow_result)
+        except Exception as exc:
             # Values may implement arbitrary __str__/deepcopy hooks. Never echo
             # their exception text (which can contain secrets) onto the wire.
-            raise PayloadSerializationError("Control payload could not be serialized") from None
+            message = (
+                str(SerializationError.from_json_error(exc))
+                if workflow_result else "Control payload could not be serialized"
+            )
+            raise PayloadSerializationError(message) from None
 
     def to_json(self) -> str:
         raw = self._encode()

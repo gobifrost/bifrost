@@ -40,6 +40,7 @@ from src.core.pubsub import (
     publish_history_update,
 )
 from src.core.redis_client import ActiveExecution, PendingExecution, get_redis_client
+from src.core.workflow_result import SerializationError, encode_workflow_result
 from src.models.enums import ExecutionStatus
 from src.models.orm import Execution, User
 from src.repositories.executions import create_execution, update_execution
@@ -346,7 +347,15 @@ class WorkflowExecutionConsumer:
         from src.core.database import get_session_factory
 
         completion_started = time.perf_counter()
-        workflow_result = result.get("result")
+        raw_result = result.get("result")
+        try:
+            workflow_result = encode_workflow_result(raw_result) if raw_result is not None else None
+        except SerializationError as exc:
+            await self._process_failure(
+                execution_id,
+                {**result, "error": str(exc), "error_type": "SerializationError"},
+            )
+            return
         duration_ms = result.get("duration_ms", 0)
 
         metadata, recovered_from_database = await self._load_completion_metadata(

@@ -6,6 +6,7 @@ import asyncio
 import json
 import pickle
 import time
+from dataclasses import asdict, dataclass
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ import pytest
 from src.worker.remote.identity import LauncherIdentity
 from src.worker.remote.launcher import Child, Launcher
 from src.worker.remote.protocol import ControlEnvelope
+from src.repositories.executions import _make_json_safe
 
 
 @pytest.mark.asyncio
@@ -87,4 +89,55 @@ async def test_decode_error_completes_workflow_and_releases_child(monkeypatch, d
     assert "private exception detail" not in result["error"]
     assert launcher.inventory()["routes"] == []
     pipe.close.assert_called_once()
+
+
+@dataclass
+class DisplayContainsNul:
+    number: int
+
+    def __repr__(self) -> str:
+        return "a\x00b"
+
+
+def _cycle():
+    result = []
+    result.append(result)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [(DisplayContainsNul(42), None), ({float("inf"): "private"}, "non-finite"), (_cycle(), "circular reference")],
+    ids=["dataclass", "inf-key", "cycle"],
+)
+async def test_launcher_preserves_storable_results_and_reports_wire_rejections(monkeypatch, value, problem):
+    identity = LauncherIdentity(
+        launcher_id=uuid4(), incarnation_id=uuid4(), job_uid=None, pod_uid=None,
+        hostname="runner", form="static",
+    )
+    socket = AsyncMock()
+    launcher = Launcher(socket, identity=identity, secret="secret")
+    launcher.session_generation = 1
+    child = Child("route", "execution", 123, MagicMock(), MagicMock(), time.monotonic(), 0)
+    launcher.children[child.route_id] = child
+    monkeypatch.setattr(asyncio.get_running_loop(), "remove_reader", MagicMock())
+
+    await launcher.finish(child, {"success": True, "status": "Success", "result": value})
+
+    socket.send.assert_awaited_once()
+    frame = ControlEnvelope.from_json(socket.send.await_args.args[0])
+    result = frame.payload["result"]
+    if problem is None:
+        # Freeze main's remote transport and then its database normalization.
+        envelope = ControlEnvelope(1, 1, "event", {"result": value})
+        main_wire = json.loads(json.dumps(asdict(envelope), default=str, separators=(",", ":")))
+        main_value = main_wire["payload"]["result"]
+        main_storage = json.dumps(json.loads(json.dumps(main_value, default=str))).encode()
+        assert result["status"] == "Success"
+        assert json.dumps(_make_json_safe(result["result"])).encode() == main_storage
+    else:
+        assert result["status"] == "Failed"
+        assert result["error_type"] == "SerializationError"
+        assert problem in result["error"]
+        assert "private" not in result["error"]
 

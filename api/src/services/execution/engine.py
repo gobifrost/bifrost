@@ -30,7 +30,7 @@ from src.sdk.errors import UserError, WorkflowExecutionException
 from src.models.enums import ExecutionStatus
 from src.core.error_messages import format_exception_message
 from src.core.secret_string import redact_secrets
-from src.services.execution.result_serialization import SerializationError, validate_workflow_result
+from src.core.workflow_result import SerializationError
 
 logger = logging.getLogger(__name__)
 
@@ -612,7 +612,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             if is_data_provider and not request.no_cache:
                 cached_result = await _read_runtime_data_provider_cache(request.parameters)
                 if cached_result:
-                    validate_workflow_result(cached_result["data"])
                     return _build_cached_result(
                         request.execution_id,
                         cached_result,
@@ -638,14 +637,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 execution_id=request.execution_id,
                 broadcaster=request.broadcaster
             )
-
-            try:
-                scrubbed_result, _, _, _ = _scrub_outputs(context, result)
-            except RecursionError:
-                raise SerializationError(
-                    "SerializationError: Workflow result contains a circular reference or is nested too deeply."
-                ) from None
-            validate_workflow_result(scrubbed_result)
 
             if is_data_provider and not request.no_cache:
                 expires_at = await _write_runtime_data_provider_cache(request.parameters, result)
@@ -699,9 +690,12 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             "value": context.roi.value,
         }
 
-        _, scrubbed_vars, scrubbed_logs, _ = _scrub_outputs(
-            context, variables=captured_variables, logs=logger_output
-        )
+        try:
+            scrubbed_result, scrubbed_vars, scrubbed_logs, _ = _scrub_outputs(
+                context, result, captured_variables, logger_output
+            )
+        except RecursionError as exc:
+            raise SerializationError.from_json_error(exc) from None
 
         return ExecutionResult(
             execution_id=request.execution_id,

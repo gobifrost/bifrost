@@ -702,11 +702,11 @@ class Launcher:
                 {"event": "result", "route_id": child.route_id, "result": result},
                 inventory=inventory,
             )
-        except PayloadSerializationError:
+        except PayloadSerializationError as exc:
             logger.warning("Execution result could not be serialized; sending a failed result")
             await self.send_terminal(
                 {"event": "result", "route_id": child.route_id,
-                 "result": self.failure(child, "SerializationError", "Execution result could not be serialized")},
+                 "result": self.failure(child, "SerializationError", str(exc))},
                 inventory=inventory,
             )
 
