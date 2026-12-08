@@ -1,0 +1,10 @@
+{
+  "key": "pr:1624",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix that restores the existing Chat handoff and usage accounting at the iteration cap.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1624"]
+  }
+}
