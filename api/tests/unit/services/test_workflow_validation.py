@@ -307,3 +307,81 @@ async def test_validation_extracts_metadata_without_executing_module(tmp_path):
         ("count", "int", True, None),
         ("message", "string", False, "hello"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_bindings_control_flow_and_parameter_kinds():
+    source = '''
+import bifrost as bf
+from bifrost import workflow as wf
+alias = wf
+if flag:
+    @alias(**{"name": "chosen", **{"description": "Example"}})
+    def run(a: int, b: str = "b", /, c: int = 3, *, d: str, e: int = 5):
+        pass
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert result.valid
+    assert result.metadata is not None
+    assert result.metadata.name == "chosen"
+    assert [(p.name, p.required, p.default_value) for p in result.metadata.parameters] == [
+        ("a", True, None), ("b", False, "b"), ("c", False, 3),
+        ("d", True, None), ("e", False, 5),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decorator", ["bf.workflow", "wf"])
+async def test_bare_bound_decorators(decorator):
+    source = f'''import bifrost as bf
+from bifrost import workflow as wf
+@{decorator}
+def run():
+    """Description."""
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert result.valid
+    assert result.metadata is not None and result.metadata.name == "run"
+
+
+@pytest.mark.asyncio
+async def test_shadowed_decorator_is_not_discovered():
+    source = '''from bifrost import workflow
+workflow = other
+@workflow(name="fake", description="Fake")
+def run(): pass
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert not result.valid
+    assert result.metadata is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["return 1", "break", "await example()"])
+async def test_contextual_syntax_errors(source):
+    result = await validate_workflow_file("example.py", source)
+    assert not result.valid
+    assert any("Syntax error" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ['name=42', 'description=42', 'tags=42', 'category=42'])
+async def test_malformed_metadata_returns_validation_issue(setting):
+    result = await validate_workflow_file("example.py", f'''from bifrost import workflow
+@workflow({setting})
+def run():
+    """Description."""
+''')
+    assert not result.valid
+    assert any("Validation error" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+async def test_malformed_parameter_default_returns_validation_issue():
+    source = '''from bifrost import workflow
+@workflow(description="Example")
+def run(value={[]: 1}): pass
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert not result.valid
+    assert any("Invalid parameter metadata" in issue.message for issue in result.issues)

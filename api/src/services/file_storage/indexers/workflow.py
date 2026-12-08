@@ -514,9 +514,13 @@ class WorkflowIndexer:
         # Get defaults - they align with the end of the args list
         defaults = args.defaults
         num_defaults = len(defaults)
-        num_args = len(args.args)
+        positional = [*args.posonlyargs, *args.args]
+        num_args = len(positional)
+        arguments = [(arg, defaults[i - (num_args - num_defaults)] if i >= num_args - num_defaults else None)
+                     for i, arg in enumerate(positional)]
+        arguments.extend(zip(args.kwonlyargs, args.kw_defaults, strict=True))
 
-        for i, arg in enumerate(args.args):
+        for arg, default_node in arguments:
             param_name = arg.arg
 
             # Skip 'self', 'cls', and context parameters
@@ -530,13 +534,11 @@ class WorkflowIndexer:
                     continue
 
             # Determine if parameter has a default
-            default_index = i - (num_args - num_defaults)
-            has_default = default_index >= 0
+            has_default = default_node is not None
 
             # Get default value
             default_value = None
             if has_default:
-                default_node = defaults[default_index]
                 default_value = self._ast_value_to_python(default_node)
 
             # Determine type from annotation

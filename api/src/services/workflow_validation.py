@@ -73,7 +73,7 @@ def _convert_workflow_metadata_to_model(
         name=workflow_metadata.name,
         description=workflow_metadata.description,
         category=workflow_metadata.category,
-        tags=workflow_metadata.tags or [],
+        tags=workflow_metadata.tags if workflow_metadata.tags is not None else [],
         parameters=parameters,
         execution_mode=workflow_metadata.execution_mode,
         # NOT `or 1800` — 0 means "no timeout" and `or` would clobber it.
@@ -153,7 +153,7 @@ async def validate_workflow_file(path: str, content: str | None = None):
             return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
 
     # Validate and inspect the syntax tree without importing submitted code.
-    from bifrost.decorator_validation import validate_python_decorators
+    from bifrost.decorator_validation import find_workflow_declarations, validate_python_decorators
     from bifrost.definition_validation import DefinitionValidationError
     try:
         validate_python_decorators(content, path=path)
@@ -166,15 +166,7 @@ async def validate_workflow_file(path: str, content: str | None = None):
 
     tree = ast.parse(content, filename=path)
     indexer = WorkflowIndexer(cast(AsyncSession, None))
-    discovered = []
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for decorator in node.decorator_list:
-            parsed = indexer._parse_decorator(decorator)
-            if parsed and parsed[0] in ("workflow", "tool"):
-                discovered.append((node, parsed[1]))
-                break
+    discovered = find_workflow_declarations(tree, path=path)
 
     if not discovered:
         issues.append(ValidationIssue(
@@ -185,22 +177,60 @@ async def validate_workflow_file(path: str, content: str | None = None):
         return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
 
     # Module discovery previously selected the first function by attribute name.
-    node, kwargs = min(discovered, key=lambda item: item[0].name)
+    node, decorator = min(discovered, key=lambda item: item[0].name)
+    kwargs: dict[str, Any] = {}
+
+    def static_value(value: ast.expr) -> Any:
+        try:
+            return ast.literal_eval(value)
+        except (ValueError, TypeError, SyntaxError):
+            return None
+
+    def collect_keywords(mapping: ast.Dict) -> None:
+        for key, value in zip(mapping.keys, mapping.values, strict=True):
+            if key is None and isinstance(value, ast.Dict):
+                collect_keywords(value)
+            elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+                kwargs[key.value] = static_value(value)
+
+    if isinstance(decorator, ast.Call):
+        for keyword in decorator.keywords:
+            if keyword.arg is None and isinstance(keyword.value, ast.Dict):
+                collect_keywords(keyword.value)
+            elif keyword.arg is not None:
+                kwargs[keyword.arg] = static_value(keyword.value)
     description = kwargs.get("description")
     if description is None:
         docstring = ast.get_docstring(node)
         description = docstring.strip().split("\n")[0].strip() if docstring else ""
-    parameters = indexer._extract_parameters_from_ast(
-        node, enum_definitions=indexer._collect_enum_definitions(tree)
-    )
+    try:
+        parameters = indexer._extract_parameters_from_ast(
+            node, enum_definitions=indexer._collect_enum_definitions(tree)
+        )
+    except (TypeError, ValueError) as error:
+        issues.append(ValidationIssue(
+            line=node.lineno, message=f"Invalid parameter metadata: {error}", severity="error",
+        ))
+        return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
     workflow_metadata = WorkflowMetadata(
-        name=kwargs.get("name") or node.name,
-        description=description or "",
+        name=kwargs.get("name") if kwargs.get("name") is not None else node.name,
+        description=description if description is not None else "",
         category=kwargs.get("category", "General"),
-        tags=kwargs.get("tags") or [],
+        tags=kwargs.get("tags") if kwargs.get("tags") is not None else [],
         source_file_path=path,
         parameters=[WorkflowParameter(**param) for param in parameters],
     )
+
+    try:
+        metadata = _convert_workflow_metadata_to_model(workflow_metadata)
+    except ValidationError as error:
+        for detail in error.errors():
+            field = ".".join(str(loc) for loc in detail["loc"])
+            issues.append(ValidationIssue(
+                line=node.lineno, message=f"Validation error in field '{field}': {detail['msg']}",
+                severity="error",
+            ))
+        return WorkflowValidationResponse(valid=False, issues=issues, metadata=None)
 
     # Step 4: Validate workflow name pattern
     name_pattern = r"^[a-z0-9_]+$"
