@@ -113,6 +113,7 @@ export function ChatSidebar({
 		preferences,
 		order,
 		isSaving: savingPreferences,
+		isLoading: loadingPreferences,
 		updatePreference,
 		moveNextUp,
 	} = useChatWorkPreferences();
@@ -546,7 +547,7 @@ export function ChatSidebar({
 									</Button>
 								</div>
 							)}
-							{isLoadingConversations ? (
+							{isLoadingConversations || loadingPreferences ? (
 								<div
 									role="status"
 									aria-label="Loading conversations"

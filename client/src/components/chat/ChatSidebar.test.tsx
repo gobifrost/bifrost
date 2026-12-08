@@ -28,12 +28,13 @@ const mockDeleteMutate = vi.fn();
 const mockUpdatePreference = vi.fn();
 const mockMoveNextUp = vi.fn();
 const workPreferencesRef: {
+	isLoading: boolean;
 	preferences: Record<
 		string,
 		{ next_up: boolean; defer_until?: string | null }
 	>;
 	order: string[];
-} = { preferences: {}, order: [] };
+} = { preferences: {}, order: [], isLoading: false };
 const spacesRef: { spaces: Array<{ id: string; name: string }> } = {
 	spaces: [],
 };
@@ -72,9 +73,9 @@ vi.mock("./useChatSpaces", () => ({
 		selectSpace: vi.fn(),
 	}),
 	useChatWorkPreferences: () => ({
+		isLoading: workPreferencesRef.isLoading,
 		preferences: workPreferencesRef.preferences,
 		order: workPreferencesRef.order,
-		isLoading: false,
 		isSaving: false,
 		updatePreference: mockUpdatePreference,
 		moveNextUp: mockMoveNextUp,
@@ -126,6 +127,7 @@ beforeEach(() => {
 	mockDeleteMutate.mockReset();
 	mockUpdatePreference.mockReset();
 	mockMoveNextUp.mockReset();
+	workPreferencesRef.isLoading = false;
 	workPreferencesRef.preferences = {};
 	workPreferencesRef.order = [];
 	spacesRef.spaces = [];
@@ -153,6 +155,14 @@ describe("ChatSidebar — loading & empty states", () => {
 });
 
 describe("ChatSidebar — conversation list", () => {
+	it("waits for personal organization before showing recent chats", () => {
+		workPreferencesRef.isLoading = true;
+		conversationsRef.data = [conv({ id: "c-1", title: "Filed conversation" })];
+		renderWithProviders(<ChatSidebar />);
+		expect(screen.getByRole("status", { name: "Loading conversations" })).toBeVisible();
+		expect(screen.queryByText("Filed conversation")).toBeNull();
+	});
+
 	it("lists conversations and applies the active highlight", () => {
 		conversationsRef.data = [
 			conv({ id: "c-1", title: "First" }),
