@@ -503,7 +503,7 @@ def test_dependency_lock_regeneration_uses_production_python_image():
         if line.startswith("FROM python:")
     )
     workflow = _load_workflow(
-        REPO_ROOT / ".github" / "workflows" / "dependabot-lockfile-regen.yml"
+        REPO_ROOT / ".github" / "workflows" / "dependabot-maintenance-pr.yml"
     )
     scripts = [
         step.get("run", "")
@@ -511,7 +511,7 @@ def test_dependency_lock_regeneration_uses_production_python_image():
         for step in job.get("steps", [])
     ]
     regenerate = next(script for script in scripts if "pip-compile --generate-hashes" in script)
-    assert f"{production_image} sh -c" in regenerate
+    assert f"{production_image} sh -ec" in regenerate
     for command in regenerate.splitlines():
         if "pip-compile --generate-hashes" in command:
             assert "--allow-unsafe" in command
