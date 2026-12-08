@@ -33,6 +33,7 @@ REPOSITORY_ID = 1618
 REPOSITORY = "thin-git-app/workspace"
 INSTALLATION_TOKEN = "fixture-git-app-installation"
 USER_TOKEN = "fixture-git-app-user"
+INCOMPLETE_INSTALLATION_TOKEN = "fixture-git-app-user-incomplete-installation"
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _pem = _key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
 _converted_codes: set[str] = set()
@@ -42,6 +43,9 @@ _issued_tokens: dict[str, int] = {}
 def _provider(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     assert request.url.host in {"api.github.com", "github.com"}
+    if path == "/app-manifests/incomplete-fixture-manifest/conversions" and request.method == "POST":
+        return httpx.Response(201, json={"id": APP_ID, "client_id": "fixture-client",
+            "client_secret": "synthetic-private-secret", "slug": "fixture-git-app", "name": "Bifrost Fixture App"})
     if path.startswith("/app-manifests/fixture-manifest-") and path.endswith("/conversions") and request.method == "POST":
         if path in _converted_codes:
             return httpx.Response(409, json={"message": "fixture code already consumed"})
@@ -53,6 +57,10 @@ def _provider(request: httpx.Request) -> httpx.Response:
     if path == "/login/oauth/access_token":
         body = parse_qs(request.content.decode())
         assert body["client_id"] == ["fixture-client"] and body["client_secret"] == ["fixture-secret"]
+        if body["code"] == ["fixture-missing-access-token"]:
+            return httpx.Response(200, json={})
+        if body["code"] == ["fixture-incomplete-installation"]:
+            return httpx.Response(200, json={"access_token": INCOMPLETE_INSTALLATION_TOKEN})
         assert body["code"] == ["fixture-oauth-code"]
         return httpx.Response(200, json={"access_token": USER_TOKEN})
     token = request.headers.get("Authorization", "").removeprefix("Bearer ")
@@ -60,10 +68,12 @@ def _provider(request: httpx.Request) -> httpx.Response:
         claims = jwt.decode(token, _key.public_key(), algorithms=["RS256"])
         assert claims["iss"] == str(APP_ID)
     else:
-        assert token in {USER_TOKEN, INSTALLATION_TOKEN} or token in _issued_tokens
+        assert token in {USER_TOKEN, INSTALLATION_TOKEN, INCOMPLETE_INSTALLATION_TOKEN} or token in _issued_tokens
     if path == "/app":
         return httpx.Response(200, json={"id": APP_ID, "slug": "fixture-git-app", "name": "Bifrost Fixture App", "permissions": {"contents": "write"}})
     if path == "/user/installations":
+        if token == INCOMPLETE_INSTALLATION_TOKEN:
+            return httpx.Response(200, json={"installations": [{"id": INSTALLATION_ID, "app_id": APP_ID, "account": {}}]})
         return httpx.Response(200, json={"installations": [{"id": INSTALLATION_ID, "app_id": APP_ID, "account": {"login": "thin-git-app"}}]})
     if path == f"/app/installations/{INSTALLATION_ID}":
         return httpx.Response(200, json={"id": INSTALLATION_ID, "permissions": {"contents": "write"}})

@@ -92,6 +92,10 @@ class OAuthError(Exception):
     pass
 
 
+class InvalidSSOTokenResponse(OAuthError):
+    """The identity provider returned an unusable token response."""
+
+
 class OAuthService:
     """Service for OAuth SSO operations."""
 
@@ -330,12 +334,16 @@ class OAuthService:
 
             token_data = response.json()
 
+        access_token = token_data.get("access_token") if isinstance(token_data, dict) else None
+        if not isinstance(access_token, str) or not access_token.strip():
+            raise InvalidSSOTokenResponse("The identity provider returned an invalid token response.")
+
         id_token_claims = await self._verify_id_token(
             provider, config, token_data, nonce
         )
 
         return OAuthTokens(
-            access_token=token_data["access_token"],
+            access_token=access_token,
             refresh_token=token_data.get("refresh_token"),
             expires_in=token_data.get("expires_in"),
             token_type=token_data.get("token_type", "Bearer"),

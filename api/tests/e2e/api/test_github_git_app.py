@@ -117,6 +117,25 @@ def test_authorization_callback_is_single_use_and_repository_binding_is_verified
     assert forged.status_code == 403
 
 
+@pytest.mark.parametrize(("code", "expected_status", "detail"), [
+    ("fixture-incomplete-installation", 502, "GitHub returned incomplete installation details. Refresh installations to resume."),
+    ("fixture-missing-access-token", 403, "GitHub authorization was denied. Authorize again to resume."),
+], ids=["installation", "access-token"])
+def test_authorization_callback_rejects_incomplete_response(e2e_client, platform_admin, code, expected_status, detail):
+    setup, _ = register(e2e_client, platform_admin)
+    response = e2e_client.post(
+        "/api/github/app/authorize", headers=platform_admin.headers, json={"setup_id": setup["setup_id"]}
+    )
+    assert response.status_code == 200, response.text
+    state = parse_qs(urlsplit(response.json()["authorization_url"]).query)["state"][0]
+    response = e2e_client.post(
+        "/api/github/app/authorize/complete", headers=platform_admin.headers,
+        json={"code": code, "state": state},
+    )
+    assert response.status_code == expected_status, response.text
+    assert response.json() == {"detail": detail}
+
+
 @pytest.mark.asyncio
 async def test_verified_pending_connection_no_longer_needs_the_oauth_user_token(e2e_client, platform_admin, db_session, preserve_git_configuration, empty_app_remote, isolated_git_workspace):
     import asyncio
@@ -148,10 +167,15 @@ async def test_verified_pending_connection_no_longer_needs_the_oauth_user_token(
         assert disconnected.status_code == 200, disconnected.text
 
 
-def test_uncertain_registration_does_not_repeat_conversion(e2e_client, platform_admin):
-    setup, state = start(e2e_client, platform_admin)
-    response = e2e_client.post("/api/github/app/manifest/complete", headers=platform_admin.headers, json={"code": "unconfirmed-code", "state": state})
-    assert response.status_code == 409
+@pytest.mark.parametrize(("code", "expected_status", "detail"), [
+    ("unconfirmed-code", 409, "Registration could not be confirmed. Review the App in GitHub before continuing."),
+    ("incomplete-fixture-manifest", 502, "Registration may have completed. Review the App in GitHub; do not create another App."),
+], ids=["provider-rejection", "incomplete-manifest"])
+def test_uncertain_registration_does_not_repeat_conversion(e2e_client, platform_admin, code, expected_status, detail):
+    _, state = start(e2e_client, platform_admin)
+    response = e2e_client.post("/api/github/app/manifest/complete", headers=platform_admin.headers, json={"code": code, "state": state})
+    assert response.status_code == expected_status, response.text
+    assert response.json() == {"detail": detail}
     response = e2e_client.post("/api/github/app/manifest/complete", headers=platform_admin.headers, json={"code": "fixture-manifest-code", "state": state})
     assert response.status_code == 409
     latest = e2e_client.get("/api/github/app/setup", headers=platform_admin.headers)
