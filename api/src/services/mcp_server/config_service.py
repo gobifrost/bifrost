@@ -77,8 +77,13 @@ class MCPConfigService:
         data = config.value_json
         if not isinstance(data, dict) or "enabled" not in data:
             raise ValueError("Stored MCP configuration must explicitly set enabled")
+        settings_data = data.copy()
+        # Older releases stored this retired field. Current authorization does
+        # not consult it, but persisted settings still carry its boolean value.
+        if not isinstance(settings_data.pop("require_platform_admin", False), bool):
+            raise ValueError("Stored MCP configuration is invalid")
         try:
-            settings = MCPConfigRequest.model_validate(data, strict=True)
+            settings = MCPConfigRequest.model_validate(settings_data, strict=True, extra="forbid")
         except ValidationError:
             raise ValueError("Stored MCP configuration is invalid") from None
         return MCPConfig(
