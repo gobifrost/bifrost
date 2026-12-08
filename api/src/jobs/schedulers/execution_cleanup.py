@@ -315,6 +315,9 @@ def _agent_run_sweep_policy(run: AgentRun, agent: Agent | None) -> tuple[datetim
 
 async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
     """Terminalize stale queued/running/cancelling AgentRun rows without replaying them."""
+    from src.models.enums import ADDRESSED_TRIGGER
+    from src.models.orm.work_dispatches import WorkDispatch
+
     session_factory = get_session_factory()
     updates: list[dict[str, Any]] = []
     results: dict[str, Any] = {
@@ -330,7 +333,12 @@ async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
             query = (
                 select(AgentRun, Agent)
                 .outerjoin(Agent, AgentRun.agent_id == Agent.id)
-                .where(AgentRun.status.in_(("queued", "running", "cancelling")))
+                .where(
+                    AgentRun.status.in_(("queued", "running", "cancelling")),
+                    (AgentRun.trigger_type != ADDRESSED_TRIGGER)
+                    | (AgentRun.status != "queued")
+                    | ~select(WorkDispatch.id).where(WorkDispatch.subject_id == AgentRun.id).exists(),
+                )
                 .order_by(AgentRun.created_at.asc())
             )
             runs = (await db.execute(query)).all()

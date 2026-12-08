@@ -60,6 +60,7 @@ const attachmentServiceRef = {
 	deleteUnbound: vi.fn(),
 };
 const messageWindowRef = vi.fn();
+const canViewAgentRuns = vi.fn(() => true);
 
 vi.mock("@/services/chatAttachments", () => ({
 	uploadChatAttachments: (...args: unknown[]) =>
@@ -76,6 +77,10 @@ vi.mock("@/hooks/useChat", () => ({
 	useCreateConversation: () => createConversationRef,
 	useChatModelProfiles: () => modelProfileDataRef,
 	getMessages: (...args: unknown[]) => messageWindowRef(...args),
+}));
+
+vi.mock("@/services/authorization", () => ({
+	useAuthorization: () => ({ canAnywhere: canViewAgentRuns }),
 }));
 
 vi.mock("@/hooks/useChatStream", () => ({
@@ -219,6 +224,7 @@ beforeEach(() => {
 	attachmentServiceRef.upload.mockReset();
 	attachmentServiceRef.deleteUnbound.mockReset();
 	messageWindowRef.mockReset();
+	canViewAgentRuns.mockReturnValue(true);
 	storeSelectors.setActiveConversation.mockReset();
 	storeSelectors.setActiveAgent.mockReset();
 	storeSelectors.messagesByConversation = {};
@@ -233,6 +239,49 @@ beforeEach(() => {
 // --- tests --------------------------------------------------------------
 
 describe("ChatWindow — empty states", () => {
+	it.each([true, false])("links recorded subagent activity when the viewer can navigate: %s", (canNavigate) => {
+		canViewAgentRuns.mockReturnValue(canNavigate);
+		messagesRef.data = [
+			{
+				id: "user-1",
+				role: "user",
+				content: "Get the specialist's findings",
+				created_at: "2026-12-08T00:00:00Z",
+			},
+			{
+				id: "tool-1",
+				role: "tool_call",
+				tool_name: "delegate_to_specialist",
+				created_at: "2026-12-08T00:00:01Z",
+				tool_state: "completed",
+				subagent: {
+					agent_id: "agent-1",
+					run_id: "child-1",
+					agent_name: "Ticket Specialist",
+					status: "completed",
+				},
+			},
+			{
+				id: "tool-2",
+				role: "tool_call",
+				tool_name: "delegate_to_specialist",
+				created_at: "2026-12-08T00:00:02Z",
+				tool_result: { agent_name: "Untrusted Result", run_id: "fake-child" },
+			},
+		];
+
+		renderWithProviders(<ChatWindow conversationId="c-1" />);
+
+		const link = screen.queryByRole("link", { name: /ticket specialist completed/i });
+		if (canNavigate) {
+			expect(link).toHaveAttribute("href", "/agents/agent-1/runs/child-1");
+		} else {
+			expect(link).toBeNull();
+			expect(screen.getByText("Ticket Specialist")).toBeInTheDocument();
+		}
+		expect(screen.queryByRole("link", { name: /untrusted result/i })).toBeNull();
+	});
+
 	it("restores the context model after switching conversations", async () => {
 		modelProfileDataRef.data = {
 			profiles: [

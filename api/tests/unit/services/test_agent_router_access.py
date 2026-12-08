@@ -10,25 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.principal import UserPrincipal
 from src.models.enums import AgentAccessLevel
-from src.models.orm.agents import Agent, AgentRole, Conversation
+from src.models.orm.agents import Agent, AgentRole
 from src.models.orm.organizations import Organization
 from src.models.orm.users import Role, User, UserRole
-from src.services.agent_executor import AgentExecutor
 from src.services.agent_router import AgentRouter
 from src.services.authorization.context import AuthorizationContext
 from src.services.authorization.enforce import Caller
-from src.services.llm import LLMResponse
-
-
-class SessionBoundAgentExecutor(AgentExecutor):
-    def __init__(self, session: AsyncSession):
-        super().__init__(lambda: None)  # type: ignore[arg-type]
-        self._session = session
-
-    @asynccontextmanager
-    async def _db(self):
-        yield self._session
-        await self._session.flush()
 
 
 class SessionBoundAgentRouter(AgentRouter):
@@ -137,22 +124,6 @@ async def _make_agent(
     return agent
 
 
-async def _make_conversation(db: AsyncSession, *, user_id: UUID) -> Conversation:
-    conversation = Conversation(
-        id=uuid4(),
-        user_id=user_id,
-        agent_id=None,
-        channel="chat",
-        title=None,
-        extra_data={},
-        is_active=True,
-        created_at=_now(),
-        updated_at=_now(),
-    )
-    db.add(conversation)
-    await db.flush()
-    return conversation
-
 
 def _principal(user: User) -> UserPrincipal:
     return UserPrincipal(
@@ -242,28 +213,6 @@ async def test_admin_status_does_not_expand_automatic_agent_discovery(
 
 
 @pytest.mark.asyncio
-async def test_auto_route_cannot_select_inaccessible_agent(db_session: AsyncSession):
-    org_a = await _make_org(db_session, "Org A")
-    org_b = await _make_org(db_session, "Org B")
-    user = await _make_user(db_session, org_id=org_b.id, email_prefix="org-b-user")
-
-    await _make_agent(db_session, "Accessible Helpdesk", org_id=org_b.id)
-    await _make_agent(db_session, "Cross Org Payroll", org_id=org_a.id)
-
-    router = SessionBoundAgentRouter(db_session, caller=_caller(user))
-    llm_client = AsyncMock()
-    llm_client.complete = AsyncMock(return_value=LLMResponse(content="Cross Org Payroll"))
-
-    with patch("src.services.agent_router.get_llm_client", return_value=llm_client):
-        routed = await router.route_message("I need help with payroll")
-
-    assert routed is None
-    prompt = llm_client.complete.call_args.kwargs["messages"][1].content
-    assert "Accessible Helpdesk" in prompt
-    assert "Cross Org Payroll" not in prompt
-
-
-@pytest.mark.asyncio
 async def test_mention_cannot_select_inaccessible_agent(db_session: AsyncSession):
     org_a = await _make_org(db_session, "Org A")
     org_b = await _make_org(db_session, "Org B")
@@ -279,48 +228,22 @@ async def test_mention_cannot_select_inaccessible_agent(db_session: AsyncSession
 
 
 @pytest.mark.asyncio
-async def test_executor_switch_agent_denies_inaccessible_agent(db_session: AsyncSession):
-    org_a = await _make_org(db_session, "Org A")
-    org_b = await _make_org(db_session, "Org B")
-    user = await _make_user(db_session, org_id=org_b.id, email_prefix="org-b-user")
-    inaccessible = await _make_agent(db_session, "Cross Org Payroll", org_id=org_a.id)
-    conversation = await _make_conversation(db_session, user_id=user.id)
+async def test_addressed_specialist_name_is_resolved_in_the_selected_organization(
+    db_session: AsyncSession,
+):
+    from shared.sdk_agent_runs import resolve_executable_agent
 
-    executor = SessionBoundAgentExecutor(db_session)
+    other_org = await _make_org(db_session, "Other tenant")
+    selected_org = await _make_org(db_session, "Selected tenant")
+    user = await _make_user(db_session, org_id=selected_org.id, email_prefix="selected-person")
+    await _make_agent(db_session, "Ticket Specialist", org_id=other_org.id)
+    selected = await _make_agent(db_session, "Ticket Specialist", org_id=selected_org.id)
 
-    switch_chunk, switched_agent = await executor._switch_agent(
-        conversation,
-        inaccessible,
-        "routed",
-        caller=_caller(user),
+    resolved = await resolve_executable_agent(
+        db_session,
+        agent_name="ticket specialist",
+        principal=_caller(user).principal,
+        selected_organization_id=selected_org.id,
     )
 
-    await db_session.refresh(conversation)
-    assert switch_chunk is None
-    assert switched_agent is None
-    assert conversation.agent_id is None
-
-
-@pytest.mark.asyncio
-async def test_executor_switch_agent_persists_accessible_agent(db_session: AsyncSession):
-    org = await _make_org(db_session, "Org")
-    user = await _make_user(db_session, org_id=org.id, email_prefix="org-user")
-    accessible = await _make_agent(db_session, "Accessible Helpdesk", org_id=org.id)
-    conversation = await _make_conversation(db_session, user_id=user.id)
-
-    executor = SessionBoundAgentExecutor(db_session)
-
-    switch_chunk, switched_agent = await executor._switch_agent(
-        conversation,
-        accessible,
-        "@mention",
-        caller=_caller(user),
-    )
-
-    await db_session.refresh(conversation)
-    assert switched_agent == accessible
-    assert switch_chunk is not None
-    assert switch_chunk.agent_switch is not None
-    assert switch_chunk.agent_switch.agent_id == str(accessible.id)
-    assert switch_chunk.agent_switch.agent_name == "Accessible Helpdesk"
-    assert conversation.agent_id == accessible.id
+    assert resolved.id == selected.id

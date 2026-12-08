@@ -102,6 +102,8 @@ import inspect  # noqa: E402
 
 from pydantic import BaseModel  # noqa: E402
 
+from bifrost.models import AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest  # noqa: E402
+
 from src.models.contracts import cli as _cli_contracts  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -126,6 +128,9 @@ _COMMAND_DTOS: list[type] = [
     AgentRunCreateRequest,
     AgentRunEnqueueRequest,
     AgentRunEnqueueResponse,
+    AgentReceiveRequest,
+    AgentReceiveReceipt,
+    AgentAddressedResult,
     ApplicationCreate,
     ApplicationUpdate,
     PlatformJobAccepted,
@@ -441,9 +446,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # CLI shapes and MIN_CLI_VERSION remain unchanged.
     # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
-    # #1574 adds nullable drain_acknowledged_at to read-only worker inventory.
-    # ADDITIVE; the CLI does not parse it, so MIN_CLI_VERSION is unchanged.
-    "ecd695df83ffaa3c1c476ae566a25d0869f34ead27e532d5cda624cdd9c9bea5"
+    # Addressed agent intake and the optional worker drain acknowledgement are additive.
+    "3d13f3a8504c27198be0634f9cbc83d4a95051ff23cdb57b071450574e4a304e"
 )
 
 

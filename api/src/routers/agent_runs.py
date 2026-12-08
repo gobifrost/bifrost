@@ -47,7 +47,7 @@ from shared.sdk_agent_runs import (
     resolve_executable_agent,
     resolve_rerun_actor,
 )
-from src.models.enums import AgentAccessLevel
+from src.models.enums import ADDRESSED_TRIGGER, AgentAccessLevel
 from src.models.orm.agent_run_verdict_history import AgentRunVerdictHistory
 from src.models.orm.agent_runs import AgentRun
 from src.models.orm.agents import Agent
@@ -565,6 +565,8 @@ async def rerun_agent_run(
             detail=f"Agent run {run_id} not found",
         )
     await _require_own_private_agent_run(db, caller, original)
+    if original.trigger_type == ADDRESSED_TRIGGER:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Addressed turns cannot be rerun from history")
 
     try:
         actor = await resolve_rerun_actor(db, user, original)

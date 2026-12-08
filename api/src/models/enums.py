@@ -125,6 +125,10 @@ class MessageRole(str, Enum):
     TOOL_CALL = "tool_call"
 
 
+ADDRESSED_CHANNEL = "addressed"
+ADDRESSED_TRIGGER = "agent_receive"
+
+
 class AgentChannel(str, Enum):
     """Supported agent communication channels"""
     CHAT = "chat"

@@ -6,8 +6,8 @@
  */
 
 import { useEffect, useRef, useMemo, useState, useCallback } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { Bot, MessageSquare } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Bot, ChevronRight, MessageSquare } from "lucide-react";
 import { MessageHistoryError } from "./MessageHistoryError";
 import { ChatMessage } from "./ChatMessage";
 import { ChatAttachmentList } from "./ChatAttachmentList";
@@ -27,6 +27,7 @@ import {
 	useMessages,
 } from "@/hooks/useChat";
 import { useChatStream } from "@/hooks/useChatStream";
+import { useAuthorization } from "@/services/authorization";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { components } from "@/lib/v1";
 import { generateMessageId } from "@/lib/chat-utils";
@@ -55,7 +56,8 @@ const EMPTY_EVENTS: SystemEvent[] = [];
 type TimelineItem =
 	| { type: "message"; data: MessagePublic; timestamp: string }
 	| { type: "tool_group"; data: MessagePublic[]; timestamp: string }
-	| { type: "event"; data: SystemEvent; timestamp: string };
+	| { type: "event"; data: SystemEvent; timestamp: string }
+	| { type: "subagent"; data: NonNullable<MessagePublic["subagent"]>; timestamp: string };
 
 interface ConversationTurn {
 	user: TimelineItem;
@@ -207,6 +209,8 @@ export function ChatWindow({
 	textOnly = false,
 }: ChatWindowProps) {
 	const navigate = useNavigate();
+	const { canAnywhere } = useAuthorization();
+	const canOpenAgentRuns = canAnywhere("agents.readbasic");
 	const { hash } = useLocation();
 	const focusedAnchor = useRef<string | null>(null);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -417,7 +421,10 @@ export function ChatWindow({
 				continue;
 			}
 
-			if (msg.role === "tool_call") {
+			if (msg.subagent) {
+				flushToolGroup();
+				items.push({ type: "subagent", data: msg.subagent, timestamp: msg.created_at });
+			} else if (msg.role === "tool_call") {
 				currentToolGroup.push(msg);
 			} else {
 				flushToolGroup();
@@ -729,6 +736,33 @@ export function ChatWindow({
 			return <ChatSystemEvent key={item.data.id} event={item.data} />;
 		}
 
+		if (item.type === "subagent") {
+			const { agent_id, run_id, agent_name, status } = item.data;
+			const label = (
+				<>
+					<Bot aria-hidden="true" className="size-4 shrink-0" />
+					<span className="truncate font-medium">{agent_name}</span>
+					<span className="text-xs capitalize">{status.replaceAll("_", " ")}</span>
+				</>
+			);
+			const rowClass = "inline-flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1 text-sm text-muted-foreground";
+			return (
+				<div key={run_id} className="px-4">
+					{canOpenAgentRuns ? (
+						<Link
+							className={`${rowClass} hover:text-foreground focus-visible:outline-2`}
+							to={`/agents/${agent_id}/runs/${run_id}`}
+						>
+							{label}
+							<ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+						</Link>
+					) : (
+						<span className={rowClass}>{label}</span>
+					)}
+				</div>
+			);
+		}
+
 		if (item.type === "tool_group") {
 			return (
 				<div key={`tools-${item.data[0].id}`}>
@@ -885,6 +919,7 @@ export function ChatWindow({
 						const detailItems = turn.activity.filter(
 							(item, index) =>
 								index !== finalAssistantIndex &&
+								item.type !== "subagent" &&
 								!(
 									item.type === "event" &&
 									item.data.type === "error"
@@ -942,6 +977,9 @@ export function ChatWindow({
 										variant="artifact"
 									/>
 								)}
+								{turn.activity
+									.filter((item) => item.type === "subagent")
+									.map((item) => renderTimelineItem(item))}
 								{errors.map((item) => renderTimelineItem(item))}
 								{finalAssistant &&
 									renderTimelineItem(finalAssistant)}

@@ -1102,6 +1102,7 @@ async def test_a_failure_that_cannot_be_stored_announces_nothing(consumer):
         start_time: float,
         terminal_budget: RetryBudget,
         agent_execution_mode: str = "delegated",
+        allow_input_request: bool = False,
     ) -> None:
         deadline = terminal_budget.deadline()
         await asyncio.sleep(max(0.0, deadline - asyncio.get_running_loop().time()))

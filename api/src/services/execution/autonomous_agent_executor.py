@@ -1441,7 +1441,8 @@ class AutonomousAgentExecutor:
     async def run_delegation(
         self,
         *,
-        parent_agent: Agent,
+        parent_agent: Agent | None,
+        target_agent_id: UUID | None = None,
         tool_call: ToolCallRequest,
         parent_run_id: str | None = None,
         conversation_id: UUID | None = None,
@@ -1473,60 +1474,47 @@ class AutonomousAgentExecutor:
         if not task:
             raise ToolError("No task provided for delegation")
 
-        target_agent = find_delegated_agent(parent_agent, tool_call.name)
-        if not target_agent:
-            raise ToolError(f"Delegation target for '{tool_call.name}' not found.")
-        if (
-            target_agent.organization_id is not None
-            and target_agent.organization_id != parent_agent.organization_id
-        ):
-            raise ToolError(
-                f"Delegation target '{target_agent.name}' is outside the "
-                "parent agent's organization."
-            )
-
-        logger.info(
-            f"Agent '{parent_agent.name}' delegating to '{target_agent.name}' "
-            f"(depth={self._delegation_depth + 1}/{MAX_DELEGATION_DEPTH})"
-        )
-
         sub_run_id = uuid4()
         effective_execution_mode = agent_execution_mode or self._agent_execution_mode
-        delegation_org_id = parent_agent.organization_id
-        if delegation_org_id is None and run_as is not None:
-            # A Run As run's children stay in the organization its tools use.
-            delegation_org_id = run_as.organization_id
-        elif delegation_org_id is None:
-            delegation_org_id = caller.principal.organization_id
+        parent_name = parent_agent.name if parent_agent is not None else "Bifrost"
+        delegation_org_id = (
+            parent_agent.organization_id if parent_agent is not None else None
+        )
+        if delegation_org_id is None:
+            delegation_org_id = run_as.organization_id if run_as else caller.principal.organization_id
 
         async with self._session_factory() as db:
-            result = await db.execute(
-                select(Agent)
-                .join(
-                    AgentDelegation,
-                    AgentDelegation.child_agent_id == Agent.id,
+            if parent_agent is None:
+                if target_agent_id is None or parent_run_id is None:
+                    raise ToolError("An orchestrator delegate requires a target and a parent run")
+                caller, target_agent = await authorize_agent_execution(db, caller, target_agent_id)
+            else:
+                target_agent = find_delegated_agent(parent_agent, tool_call.name)
+                if target_agent is None:
+                    raise ToolError(f"Delegation target for '{tool_call.name}' not found.")
+                if target_agent.organization_id not in (None, parent_agent.organization_id):
+                    raise ToolError(
+                        f"Delegation target '{target_agent.name}' is outside the "
+                        "parent agent's organization."
+                    )
+                result = await db.execute(
+                    select(Agent)
+                    .join(AgentDelegation, AgentDelegation.child_agent_id == Agent.id)
+                    .options(selectinload(Agent.tools), selectinload(Agent.delegated_agents))
+                    .where(
+                        Agent.id == target_agent.id,
+                        Agent.is_active.is_(True),
+                        AgentDelegation.parent_agent_id == parent_agent.id,
+                        or_(Agent.organization_id.is_(None), Agent.organization_id == parent_agent.organization_id),
+                    )
+                    .with_for_update()
                 )
-                .options(
-                    selectinload(Agent.tools),
-                    selectinload(Agent.delegated_agents),
-                )
-                .where(
-                    Agent.id == target_agent.id,
-                    Agent.is_active.is_(True),
-                    AgentDelegation.parent_agent_id == parent_agent.id,
-                    or_(
-                        Agent.organization_id.is_(None),
-                        Agent.organization_id == parent_agent.organization_id,
-                    ),
-                )
-                .with_for_update()
-            )
-            target_agent = result.scalar_one_or_none()
-            if target_agent is None:
-                raise ToolError(
-                    f"Delegation target for '{tool_call.name}' is no longer "
-                    "active, authorized, or in scope."
-                )
+                target_agent = result.scalar_one_or_none()
+                if target_agent is None:
+                    raise ToolError(
+                        f"Delegation target for '{tool_call.name}' is no longer "
+                        "active, authorized, or in scope."
+                    )
 
             sub_run = AgentRun(
                 id=sub_run_id,
@@ -1535,10 +1523,10 @@ class AutonomousAgentExecutor:
                 trigger_source=(
                     f"conversation:{conversation_id}"
                     if conversation_id
-                    else f"agent:{parent_agent.name}"
+                    else f"agent:{parent_name}"
                 ),
                 conversation_id=conversation_id,
-                input={"task": task, "_delegated_from": parent_agent.name},
+                input={"task": task, "_delegated_from": parent_name},
                 status="running",
                 org_id=delegation_org_id,
                 caller_user_id=str(caller.principal.user_id),
@@ -1603,7 +1591,7 @@ class AutonomousAgentExecutor:
                     agent=target_agent,
                     input_data={
                         "task": task,
-                        "_delegated_from": parent_agent.name,
+                        "_delegated_from": parent_name,
                     },
                     run_id=str(sub_run_id),
                     caller=child_caller,

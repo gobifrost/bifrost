@@ -7,6 +7,7 @@ These models define the database schema and relationships.
 For API schemas (Create/Update/Public), see schemas.py
 """
 
+from src.models.orm.agent_intake import AgentConversationAddress, AgentIntakeReceipt
 from src.models.orm.agent_prompt_history import AgentPromptHistory
 from src.models.orm.oauth_clients import OAuthClientRegistration
 from src.models.orm.agent_run_flag_conversations import AgentRunFlagConversation
@@ -96,6 +97,8 @@ from src.models.orm.specialist_threads import SpecialistThread
 from src.models.orm.worker_metric import WorkerMetric
 
 __all__ = [
+    "AgentConversationAddress",
+    "AgentIntakeReceipt",
     "OAuthClientRegistration",
     "HomeCollection",
     "HomeResourcePreference",

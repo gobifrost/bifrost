@@ -16,7 +16,15 @@ from typing import Any, Literal
 
 from ._context import _execution_context
 from .client import get_client, raise_for_status_with_detail
-from .models import AgentRun, AgentRunHandle, AgentRunPending
+from .models import (
+    AgentAddressedResult,
+    AgentConversationAddress,
+    AgentReceiveReceipt,
+    AgentReceiveRequest,
+    AgentRun,
+    AgentRunHandle,
+    AgentRunPending,
+)
 
 
 def _poll_interval(elapsed_seconds: float) -> float:
@@ -46,6 +54,46 @@ class AgentPausedError(Exception):
 
 class agents:
     """Agent execution operations."""
+
+    @staticmethod
+    async def receive(
+        address: AgentConversationAddress,
+        external_message_id: str,
+        author_user_id: str,
+        content: str,
+        *,
+        agent_name: str | None = None,
+        input_request_id: str | None = None,
+        reply_workflow_id: str | None = None,
+        organization_id: str | None = None,
+        respondent_user_id: str | None = None,
+    ) -> AgentReceiveReceipt:
+        """Accept a verified external message or answer without waiting for execution."""
+        request = AgentReceiveRequest.model_validate({
+            "address": address,
+            "external_message_id": external_message_id,
+            "author_user_id": author_user_id,
+            "content": content,
+            "agent_name": agent_name,
+            "input_request_id": input_request_id,
+            "reply_workflow_id": reply_workflow_id,
+            "organization_id": organization_id,
+            "respondent_user_id": respondent_user_id,
+        })
+        response = await get_client().engine_request(
+            "POST", "/api/agent-runs/receive", json=request.model_dump(mode="json"),
+        )
+        raise_for_status_with_detail(response)
+        return AgentReceiveReceipt.model_validate(response.json())
+
+    @staticmethod
+    async def get_addressed_result(receipt_id: str) -> AgentAddressedResult:
+        """Read the committed result referenced by an agent event."""
+        response = await get_client().engine_request(
+            "GET", f"/api/agent-runs/receipts/{receipt_id}",
+        )
+        raise_for_status_with_detail(response)
+        return AgentAddressedResult.model_validate(response.json())
 
     @staticmethod
     async def enqueue(

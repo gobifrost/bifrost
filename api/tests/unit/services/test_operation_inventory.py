@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 196,  # Includes role inclusion and workload identity administration.
         "manifest": 16,
         "mcp": 108,  # Includes three role-inclusion tools.
-        "rest": 789,  # Includes role inclusion and seven workload JWT routes.
+        "rest": 791,  # Includes addressed agent intake and receipt retrieval.
         "sdk": 21,
     }
     for surface, rows in inventory["uncataloged"].items():

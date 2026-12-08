@@ -24,12 +24,22 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict, description="Arguments to pass to the tool")
 
 
+class SubagentActivity(BaseModel):
+    """Recorded outcome of a child AgentRun created by Chat."""
+
+    agent_id: UUID
+    run_id: UUID
+    agent_name: str
+    status: str
+
+
 class ToolResult(BaseModel):
     """Result from tool execution."""
     tool_call_id: str = Field(..., description="ID of the tool call this responds to")
     tool_name: str = Field(..., description="Name of the tool that was called")
     result: Any = Field(..., description="Result from tool execution")
     error: str | None = Field(default=None, description="Error message if tool failed")
+    subagent: SubagentActivity | None = Field(default=None, exclude_if=lambda activity: activity is None)
     duration_ms: int | None = Field(default=None, description="Execution duration in milliseconds")
     error_type: str | None = Field(
         default=None,
@@ -420,6 +430,7 @@ class MessagePublic(BaseModel):
     tool_state: Literal["running", "completed", "error"] | None = Field(default=None, description="Tool execution state")
     tool_result: Any | None = Field(default=None, description="Result from tool execution")
     tool_input: dict[str, Any] | None = Field(default=None, description="Input arguments for tool call")
+    subagent: SubagentActivity | None = None
     token_count_input: int | None = None
     token_count_output: int | None = None
     model: str | None = None

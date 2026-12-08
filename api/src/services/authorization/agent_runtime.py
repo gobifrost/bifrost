@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from shared.scope_resolver import UNSET, RequestedScope, shared_read_organization
 from src.models.orm.agents import Agent
+from src.models.orm.solutions import Solution
 from src.services.agent_write_policy import can_read_agent
 from src.services.authorization.callers import CallerUnavailable, refresh_caller
 from src.services.authorization.enforce import (
@@ -59,7 +60,16 @@ async def authorize_agent_execution(
                 selectinload(Agent.roles),
             )
             .execution_options(populate_existing=True)
-            .where(Agent.id == agent_id, Agent.is_active.is_(True))
+            .where(
+                Agent.id == agent_id,
+                Agent.is_active.is_(True),
+                or_(
+                    Agent.solution_id.is_(None),
+                    select(Solution.id).where(
+                        Solution.id == Agent.solution_id, Solution.status == "active",
+                    ).exists(),
+                ),
+            )
         )
     ).scalar_one_or_none()
     if agent is None:

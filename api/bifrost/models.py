@@ -9,8 +9,9 @@ All SDK types are defined here and used consistently across:
 
 from datetime import datetime
 from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Organization(BaseModel):
@@ -138,6 +139,54 @@ class WorkflowExecution(BaseModel):
     cpu_total_seconds: float | None
 
 
+class AgentConversationAddress(BaseModel):
+    """Canonical address verified by the connector before submission."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str | None = Field(default=None, min_length=1, max_length=256)
+    connection_id: str = Field(min_length=1, max_length=256)
+    tenant_id: str = Field(min_length=1, max_length=256)
+    external_conversation_id: str = Field(min_length=1, max_length=512)
+    root_message_id: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def validate_thread(self) -> "AgentConversationAddress":
+        if self.subject == "teams.channel" and self.root_message_id is None:
+            raise ValueError("A root message ID is required for Teams channel addresses")
+        return self
+
+
+class AgentReceiveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: AgentConversationAddress
+    external_message_id: str = Field(min_length=1, max_length=512)
+    author_user_id: UUID
+    content: str = Field(min_length=1, max_length=100_000)
+    agent_name: str | None = Field(default=None, min_length=1, max_length=255)
+    input_request_id: UUID | None = None
+    reply_workflow_id: UUID | None = None
+    organization_id: UUID | None = None
+    respondent_user_id: UUID | None = None
+
+
+class AgentReceiveReceipt(BaseModel):
+    receipt_id: str
+    conversation_id: str
+    run_id: str | None
+    duplicate: bool = False
+
+
+class AgentAddressedResult(BaseModel):
+    address: AgentConversationAddress
+    external_message_id: str = Field(description="Provider message ID from the admitted turn")
+    reply: str | None = None
+    question: str | None = None
+    input_request_id: str | None = None
+    respondent_user_id: str | None = None
+
+
 class AgentRunHandle(BaseModel):
     """Accepted non-blocking agent run."""
 
@@ -158,7 +207,7 @@ class AgentRun(BaseModel):
     """Agent run status and result."""
 
     id: str
-    agent_id: str
+    agent_id: str | None
     agent_name: str | None = None
     trigger_type: str
     trigger_source: str | None = None

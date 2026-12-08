@@ -197,6 +197,8 @@ EXECUTION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 # and summarization graph stays out of the worker SDK import closure.
 AGENT_RUN_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/agent-runs/enqueue": frozenset({"POST"}),
+    "/api/agent-runs/receive": frozenset({"POST"}),
+    "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
     "/api/agent-runs/{run_id}": frozenset({"GET"}),
 }
 

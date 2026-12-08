@@ -18,7 +18,7 @@ from src.core.log_safety import log_safe
 from src.core.pubsub import publish_agent_run_update, publish_chat_run_event
 from src.models.contracts.agents import ChatStreamChunk
 from src.models.orm.agent_runs import AgentRun
-from src.services.durable_impersonation import current_durable_impersonation
+from src.services.durable_impersonation import DurableImpersonationProvenance, current_durable_impersonation
 from src.services.execution.agent_run_dispatch import (
     hand_off_agent_run,
     stage_agent_run,
@@ -85,6 +85,7 @@ async def stage_agent_run_request(
     run_as_user_id: UUID | None = None,
     permission_workflow_id: UUID | None = None,
     parent_run_id: UUID | None = None,
+    impersonation: DurableImpersonationProvenance | None = None,
 ) -> StagedAgentRun:
     """Add an agent run and its dispatch to the caller's transaction.
 
@@ -107,7 +108,7 @@ async def stage_agent_run_request(
         lineage=lineage,
         run_as_user_id=run_as_user_id,
     )
-    impersonation = current_durable_impersonation()
+    impersonation = impersonation or current_durable_impersonation()
     context: dict[str, Any] = {
         "run_id": run_id,
         "agent_id": agent_id,

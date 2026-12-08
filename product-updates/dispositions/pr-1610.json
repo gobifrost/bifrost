@@ -1,0 +1,13 @@
+{
+  "key": "pr:1610",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Mention an agent for one Chat turn and open its delegated run inline. Connector workflows can now continue a conversation, deliver replies, and resume work when the designated person answers.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1610",
+      "Jack approved this exact wording in the implementation thread."
+    ]
+  }
+}

@@ -199,6 +199,9 @@ IDENTITY_MODELS: set[str] = {
     # name-cascade resources. shared.home enforces owner/admin/org visibility
     # and filters every resource reference through its own access checks.
     "HomeCollection",
+    # Addressed intake keys each thread by connector owner, workflow, selected
+    # organization and external address. An org/global name lookup would join distinct threads.
+    "AgentConversationAddress",
     "Execution",
     "ExecutionMetricsDaily",
     "WorkflowROIDaily",

@@ -4,6 +4,8 @@ from sqlalchemy import and_, or_, select, true
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from src.models.enums import ADDRESSED_CHANNEL, ADDRESSED_TRIGGER
+from src.models.orm.agents import Conversation
 from src.models.orm.agent_runs import AgentRun
 from src.models.orm.specialist_threads import SpecialistThread
 from src.services.agent_write_policy import caller_user_id
@@ -44,6 +46,13 @@ def agent_run_visibility_conditions(
         AgentRun.caller_user_id == caller_id,
         and_(AgentRun.parent_run_id.is_not(None), parent_is_caller),
     )
+    is_addressed = or_(
+        AgentRun.trigger_type == ADDRESSED_TRIGGER,
+        select(1).where(
+            Conversation.id == AgentRun.conversation_id,
+            Conversation.channel == ADDRESSED_CHANNEL,
+        ).exists(),
+    )
     original_reach = user_reach(caller).where(AgentRun.org_id)
     other_reach = permitted_organizations(caller, "agentruns.read.all").where(
         AgentRun.org_id
@@ -62,7 +71,7 @@ def agent_run_visibility_conditions(
         and_(
             within_original_reach,
             or_(
-                and_(~is_specialist_child, or_(own, other)),
+                and_(~is_specialist_child, or_(own, and_(~is_addressed, other))),
                 and_(is_specialist_child, parent_is_caller),
             ),
         ),

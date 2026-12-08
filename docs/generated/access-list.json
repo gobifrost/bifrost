@@ -829,6 +829,34 @@
     "reason": "Current original-user reach and named permission at the run organization; run visibility and private ownership are separate."
   },
   {
+    "access_class": "personal",
+    "boundary": null,
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "GET",
+    "operation_id": null,
+    "path": "/api/agent-runs/receipts/{receipt_id}",
+    "permission": null,
+    "reason": "Requires original connector ownership or the bound reply workflow and current organization reach."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": null,
+    "path": "/api/agent-runs/receive",
+    "permission": "ai.execute",
+    "reason": "Requires ai.execute for the default orchestrator or agents.execute for an explicitly selected agent. A different verified author also requires the scoped Run As grant."
+  },
+  {
     "access_class": "permission",
     "boundary": "organization",
     "current_gate": "authenticated",
