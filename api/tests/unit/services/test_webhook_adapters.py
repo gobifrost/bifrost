@@ -36,6 +36,7 @@ from src.services.webhooks.adapters.microsoft_graph import (
 from src.services.webhooks.protocol import (
     Deliver,
     Rejected,
+    ValidationResponse,
     WebhookAdapter,
     WebhookIntegrationAuth,
     WebhookRequest,
@@ -238,14 +239,14 @@ async def test_graph_event_type_uses_configured_collection_not_object_id():
         query_params={},
         body=(
             b'{"value":[{"changeType":"created","resource":'
-            b'"Users/user-1/Messages/01LONGMESSAGEID"}]}'
+            b'"Users/user-1/Messages/01LONGMESSAGEID","clientState":"registered-state"}]}'
         ),
     )
 
     result = await MicrosoftGraphAdapter().handle_request(
         request,
         config={"resource": "/users/user-1/messages"},
-        state={},
+        state={CLIENT_STATE_KEY: encrypt_secret("registered-state")},
     )
 
     assert isinstance(result, Deliver)
@@ -272,6 +273,35 @@ def _graph_notification_request(*client_states: str | None) -> WebhookRequest:
         query_params={},
         body=json.dumps({"value": notifications}).encode(),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [{}, {CLIENT_STATE_KEY: ""}, {CLIENT_STATE_KEY: "corrupt"}])
+async def test_graph_requires_usable_client_state_before_delivering(state):
+    result = await MicrosoftGraphAdapter().handle_request(
+        _graph_notification_request("registered-state"),
+        config={"resource": "/users/user-1/messages"},
+        state=state,
+    )
+
+    assert isinstance(result, Rejected)
+    assert result.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_graph_callback_validation_works_before_state_is_saved():
+    request = WebhookRequest(
+        method="POST",
+        path="/api/hooks/source-1",
+        headers={},
+        query_params={"validationToken": "validation-challenge"},
+        body=b"",
+    )
+    result = await MicrosoftGraphAdapter().handle_request(request, config={}, state={})
+
+    assert isinstance(result, ValidationResponse)
+    assert result.status_code == 200
+    assert result.body == "validation-challenge"
 
 
 @pytest.mark.asyncio
