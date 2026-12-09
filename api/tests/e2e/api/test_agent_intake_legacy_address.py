@@ -1,0 +1,146 @@
+"""Exercise unmodified historical conversation and receipt rows on the real receive route."""
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from threading import Barrier
+import json
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import delete
+
+from bifrost.models import AgentReceiveRequest
+from src.models.enums import ADDRESSED_CHANNEL
+from src.models.orm import Conversation
+from src.models.orm.agent_intake import AgentConversationAddress, AgentIntakeReceipt
+from tests.e2e.api.test_agent_intake import addressed_model  # noqa: F401 (shared Worker fixture)
+
+
+def legacy_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_existing_workflow_scoped_rows_keep_receipts_and_detect_ambiguity(
+    db_session, e2e_client, platform_admin, alice_user, org1,
+):
+    owner = platform_admin.user_id
+    author = alice_user.user_id
+    org_id = UUID(org1["id"])
+    request = AgentReceiveRequest.model_validate({
+        "address": {"subject": "ticket.public", "connection_id": "fixture-halo",
+                    "tenant_id": "fixture-instance", "external_conversation_id": str(uuid4())},
+        "organization_id": str(org_id), "external_message_id": "first-note",
+        "author_user_id": str(author), "content": "Existing customer note",
+    })
+    payload = request.model_dump(mode="json")
+    address = payload["address"]
+    conversations = []
+
+    async def historical_thread():
+        # A deleted intake workflow leaves a null FK and its original digest.
+        key = legacy_digest([str(owner), str(uuid4()), str(org_id), address])
+        thread = Conversation(id=uuid4(), user_id=owner, channel=ADDRESSED_CHANNEL)
+        conversations.append(thread.id)
+        db_session.add(thread)
+        await db_session.flush()
+        db_session.add(AgentConversationAddress(key=key, owner_id=owner, organization_id=org_id,
+                                              address=address, conversation_id=thread.id))
+        await db_session.flush()
+        return key
+
+    try:
+        key = await historical_thread()
+        receipt_id = uuid4()
+        db_session.add(AgentIntakeReceipt(id=receipt_id, address_key=key, author_id=author,
+                                         external_message_id="first-note", sequence=1,
+                                         fingerprint=legacy_digest(payload), respondent_id=author,
+                                         reply="Public reply already delivered"))
+        await db_session.commit()
+        replay = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
+        assert replay.status_code == 202, replay.text
+        assert replay.json() == {"receipt_id": str(receipt_id), "conversation_id": str(conversations[0]),
+                                 "duplicate": True, "run_id": None}
+        await historical_thread()
+        await db_session.commit()
+        ambiguous = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
+        assert ambiguous.status_code == 409, ambiguous.text
+        assert "Multiple existing conversations" in ambiguous.text
+        saved = await db_session.get_one(AgentIntakeReceipt, receipt_id)
+        assert saved.address_key == key
+        assert saved.reply == "Public reply already delivered"
+    finally:
+        await db_session.execute(delete(Conversation).where(Conversation.id.in_(conversations)))
+        await db_session.commit()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("addressed_model")
+async def test_pending_question_keeps_its_original_thread_despite_historical_fork(
+    db_session, e2e_client, platform_admin, alice_user, bob_user, org1,
+):
+    """A captured request ID still selects its original history during reconciliation."""
+    from tests.e2e.conftest import poll_until
+
+    owner = platform_admin.user_id
+    org_id = UUID(org1["id"])
+    request = AgentReceiveRequest.model_validate({
+        "address": {"subject": "ticket.private", "connection_id": "fixture-halo",
+                    "tenant_id": "fixture-instance", "external_conversation_id": str(uuid4())},
+        "organization_id": str(org_id), "external_message_id": "first",
+        "author_user_id": str(alice_user.user_id), "respondent_user_id": str(bob_user.user_id),
+        "content": "[fixture:ask] Obtain the synthetic confirmation code.",
+    })
+    payload = request.model_dump(mode="json")
+    threads = []
+
+    async def old_address():
+        thread = Conversation(id=uuid4(), user_id=owner, channel=ADDRESSED_CHANNEL)
+        threads.append(thread.id)
+        db_session.add(thread)
+        await db_session.flush()
+        db_session.add(AgentConversationAddress(
+            key=legacy_digest([str(owner), str(uuid4()), str(org_id), payload["address"]]),
+            owner_id=owner, organization_id=org_id, address=payload["address"], conversation_id=thread.id,
+        ))
+        await db_session.commit()
+
+    def committed(receipt_id):
+        def check():
+            result = e2e_client.get(f"/api/agent-runs/receipts/{receipt_id}", headers=platform_admin.headers)
+            if result.status_code == 409:
+                return None
+            result.raise_for_status()
+            return result.json()
+        return poll_until(check, max_wait=30, interval=0.2)
+
+    try:
+        await old_address()
+        first = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
+        assert first.status_code == 202, first.text
+        assert first.json()["conversation_id"] == str(threads[0])
+        question = committed(first.json()["receipt_id"])
+        assert question and question["respondent_user_id"] == str(bob_user.user_id)
+        await old_address()
+        answer = {**payload, "external_message_id": "answer", "author_user_id": str(bob_user.user_id),
+                  "respondent_user_id": None, "content": "ABC", "input_request_id": question["input_request_id"]}
+        ready = Barrier(2)
+
+        def submit(headers):
+            ready.wait(timeout=5)
+            response = e2e_client.post("/api/agent-runs/receive", headers=headers, json=answer)
+            assert response.status_code == 202, response.text
+            return response.json()
+
+        with ThreadPoolExecutor(max_workers=2) as senders:
+            results = list(senders.map(submit, (bob_user.headers, platform_admin.headers)))
+        original, replay = sorted(results, key=lambda entry: entry["duplicate"])
+        assert original["duplicate"] is False
+        assert replay == {**original, "duplicate": True}
+        assert original["conversation_id"] == str(threads[0])
+        assert committed(original["receipt_id"])["reply"] == "ok"
+    finally:
+        await db_session.execute(delete(Conversation).where(Conversation.id.in_(threads)))
+        await db_session.commit()

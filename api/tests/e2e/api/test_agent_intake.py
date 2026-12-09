@@ -276,20 +276,21 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             e2e_client.delete(f"/api/agents/{specialist_id}", headers=headers).raise_for_status()
 
 
-async def test_external_thread_identity_when_intake_workflow_changes(
-    e2e_client, platform_admin, alice_user, org1, addressed_model, db_session,
+async def test_external_thread_continues_when_intake_workflow_changes(
+    e2e_client, platform_admin, alice_user, org1, addressed_model, addressed_relay, db_session,
 ):
-    """Characterize the current SDK contract before allowing trusted workflow replacement."""
+    """Authorized intake workflows share one verified external conversation."""
     from tests.e2e.conftest import execute_workflow_sync
 
     headers = platform_admin.headers
+    reply_workflow_id, sources = addressed_relay
     paths = []
     receipts = []
 
-    def run(workflow_id, message_id, subject="teams.dm"):
+    def run(workflow_id, message_id, subject="teams.dm", **input_data):
         job = execute_workflow_sync(
             e2e_client, headers, workflow_id, org_id=org1["id"],
-            input_data={"message_id": message_id, "subject": subject},
+            input_data={"message_id": message_id, "subject": subject, **input_data},
         )
         assert job["status"] in ("Success", "Completed"), job.get("error")
         receipts.append(job["result"])
@@ -302,11 +303,24 @@ async def test_external_thread_identity_when_intake_workflow_changes(
 from bifrost.models import AgentConversationAddress
 
 @workflow(name="{name}")
-async def {name}(message_id: str, subject: str) -> dict:
+async def {name}(
+    message_id: str,
+    subject: str,
+    action: str = "receive",
+    content: str = "Fixture message",
+    receipt_id: str | None = None,
+    input_request_id: str | None = None,
+    reply_workflow_id: str | None = None,
+) -> dict:
     address = AgentConversationAddress(connection_id="fixture-install", tenant_id="fixture-tenant",
         subject=subject, external_conversation_id="17")
-    receipt = await agents.receive(address, message_id, "{alice_user.user_id}", "Fixture message",
-        organization_id="{org1['id']}")
+    if action == "lookup":
+        return (await agents.get_addressed_result(receipt_id)).model_dump(mode="json")
+    receipt = await agents.receive(
+        address, message_id, "{alice_user.user_id}", content,
+        organization_id="{org1['id']}", input_request_id=input_request_id,
+        reply_workflow_id=reply_workflow_id,
+    )
     return receipt.model_dump(mode="json")
 """
             path = f"fixtures/{name}.py"
@@ -317,10 +331,29 @@ async def {name}(message_id: str, subject: str) -> dict:
         assert run(ids[0], "1") == {**first, "duplicate": True}
         assert run(ids[0], "2")["conversation_id"] == first["conversation_id"]
         second = run(ids[1], "1")
-        assert second["conversation_id"] != first["conversation_id"]
-        assert second["duplicate"] is False
+        assert second == {**first, "duplicate": True}
+        assert run(ids[1], "3")["conversation_id"] == first["conversation_id"]
         private = run(ids[0], "1", "staff")
         assert private["conversation_id"] not in {first["conversation_id"], second["conversation_id"]}
+
+        asked = run(
+            ids[0], "question", subject="ticket.public",
+            content="[fixture:ask] Ask for the confirmation code.",
+            reply_workflow_id=reply_workflow_id,
+        )
+        _wait_for_delivery(
+            e2e_client, headers, sources["agents.input_requested"],
+            lambda event: event["data"]["receipt_id"] == asked["receipt_id"],
+        )
+        question = run(ids[1], "unused", action="lookup", receipt_id=asked["receipt_id"])
+        assert question["input_request_id"] == asked["receipt_id"]
+        assert question["question"] == "What is the synthetic confirmation code?"
+        continued = run(
+            ids[1], "answer", subject="ticket.public", action="receive",
+            input_request_id=question["input_request_id"],
+            content="The synthetic confirmation is ABC.", reply_workflow_id=reply_workflow_id,
+        )
+        assert continued["conversation_id"] == asked["conversation_id"]
         for viewer in (alice_user, platform_admin):
             opened = e2e_client.get(f"/api/chat/conversations/{first['conversation_id']}", headers=viewer.headers)
             assert opened.status_code == 404

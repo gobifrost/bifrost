@@ -8,7 +8,7 @@ The workflow must resolve the provider sender to an active verified Bifrost user
 
 Choose a stable subject when different audiences or kinds of work share an external ID. A connector can omit the subject when the external conversation ID already identifies the thread. A root message ID distinguishes threads within a shared container.
 
-Use the provider's canonical action or message ID as `external_message_id`. Retrying the same action through another webhook or carrier remains one submission when both routes converge on the same intake workflow, workflow run identity, and address.
+Use the provider's canonical action or message ID as `external_message_id`. An authorized replacement workflow using the same owner, selected organization and complete external address continues the same conversation. Retrying the same message and payload returns the original receipt. Reusing that message ID with a different payload returns a conflict. For deliberately separate conversations, give each an explicit address, for example a different subject or workflow-specific external conversation ID.
 
 ```python
 from bifrost import AgentConversationAddress, agents
@@ -17,7 +17,7 @@ from bifrost import AgentConversationAddress, agents
 halo_address = AgentConversationAddress(
     subject="ticket.private" if staff_only else "ticket.public",
     connection_id=halo_connection_id,
-    tenant_id=str(verified_halo_company_id),
+    tenant_id=str(verified_halo_instance_id),
     external_conversation_id=str(verified_ticket_id),
 )
 
@@ -51,6 +51,8 @@ receipt = await agents.receive(
     reply_workflow_id=teams_delivery_workflow_id,
 )
 ```
+
+Use a stable instance identifier for new Halo addresses. If an existing integration uses a Halo company identifier, preserve its address on upgrade. Changing that identifier also changes the thread.
 
 Omit `agent_name` to use the default assistant with specialists available under the current organization and caller permissions. An explicit agent selects the specialist for that turn. The default respondent is the verified author. The designated respondent must also be an active verified user with reach into the selected organization.
 
@@ -106,3 +108,9 @@ await agents.receive(
 ```
 
 The accepted answer becomes evidence on the original conversation. The Worker retains the original execution identity, agent, and workflow permission source and checks them again before continuing. Matching retries return the same receipt. The next attempt to answer a consumed request with a different message is declined.
+
+## Existing conversations during upgrade
+
+Historical address keys and their receipt references stay in place. Ordinary intake checks the stored owner, organization and external address. A unique match keeps its conversation ID, including when the original workflow has been deleted. When two earlier workflows created different histories for the same scoped address, ordinary intake returns HTTP 409. A matched outstanding question still selects its original conversation by request ID. Never merge these transcripts or replay the original provider effects automatically.
+
+Before switching intake traffic, inventory historical forks and record which addresses, if any, require operator reconciliation. Avoid overlapping old and new intake writers during the cutover because older binaries still lock by workflow. No SDK client update is needed. The configured reply workflow remains an explicit delivery destination and can read its receipt with current reach; the actual run retains its original authorization provenance.
