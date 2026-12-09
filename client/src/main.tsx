@@ -1,4 +1,5 @@
-import { StrictMode } from "react";
+import { isMagicLinkEntry, magicLinkCredential } from "./lib/magic-link-entry";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
@@ -8,6 +9,7 @@ import { queryClient } from "./lib/queryClient";
 import { setRefusedChangeListener } from "./lib/api-client";
 import { invalidateAuthorization } from "./lib/authorization";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { OrgScopeProvider } from "./contexts/OrgScopeContext";
 import { OrgScopeQueryInvalidator } from "./components/OrgScopeQueryInvalidator";
 import { configureMonaco } from "./lib/monaco-setup";
 import { initReactShim } from "./lib/esm-react-shim";
@@ -29,12 +31,28 @@ setRefusedChangeListener(() => void invalidateAuthorization(queryClient));
 // Configure Monaco's local ESM API and Vite worker routes before React renders.
 configureMonaco();
 
+const MagicLink = lazy(() =>
+	import("@/pages/MagicLink").then((module) => ({
+		default: module.MagicLink,
+	})),
+);
+
 createRoot(document.getElementById("root")!).render(
 	<StrictMode>
 		<ThemeProvider>
 			<QueryClientProvider client={queryClient}>
-				<OrgScopeQueryInvalidator />
-				<App />
+				{isMagicLinkEntry ? (
+					<OrgScopeProvider>
+						<Suspense>
+							<MagicLink token={magicLinkCredential} />
+						</Suspense>
+					</OrgScopeProvider>
+				) : (
+					<>
+						<OrgScopeQueryInvalidator />
+						<App />
+					</>
+				)}
 				<Toaster />
 			</QueryClientProvider>
 		</ThemeProvider>
