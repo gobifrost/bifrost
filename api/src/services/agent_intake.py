@@ -30,6 +30,7 @@ from src.services.authorization.impersonation import (
     recheck_run_as,
     scheduled_run_as,
 )
+from src.services.agent_intake_address import _matching_addresses
 from src.services.conversation_messages import add_conversation_message
 from src.services.durable_impersonation import DurableImpersonationProvenance
 from src.services.events import EventProcessor, QueuedDeliveries
@@ -129,7 +130,8 @@ async def receive(
         raise SdkAgentRunError(403, str(exc)) from exc
     author, author_grant = await _verified_author(db, caller, request.author_user_id, organization_id)
     address_data = request.address.model_dump(mode="json")
-    key = _digest([str(owner_id), str(permission_workflow_id), str(organization_id), address_data])
+    canonical_key = _digest([str(owner_id), str(organization_id), address_data])
+    key = canonical_key
     fingerprint = _digest(request.model_dump(mode="json"))
     if request.input_request_id is not None:
         question = await db.get(AgentIntakeReceipt, request.input_request_id)
@@ -137,21 +139,25 @@ async def receive(
             raise SdkAgentRunError(404, "Input request not found")
         bound = await db.get_one(AgentConversationAddress, question.address_key)
         self_answer = runtime is None and owner_id == author.id
-        same_connector = (
-            bound.owner_id == owner_id and bound.owner_workflow_id == permission_workflow_id
-        )
+        same_connector = bound.owner_id == owner_id
         if (
             bound.address != address_data or bound.organization_id != organization_id
             or not (same_connector or self_answer)
         ):
             raise SdkAgentRunError(404, "Input request not found")
+        canonical_key = _digest([str(bound.owner_id), str(organization_id), address_data])
         key = bound.key
 
     # Serialize address creation and admission. Workers claim the committed
     # sequence in order, including turns accepted while another turn is running.
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
-    address = await db.get(AgentConversationAddress, key)
-    if address is None:
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(canonical_key, 0))))
+    if request.input_request_id is not None:
+        matches = [bound]
+    else:
+        matches = await _matching_addresses(db, owner_id, organization_id, address_data)
+    if matches:
+        address = matches[0]
+    else:
         conversation = Conversation(
             id=uuid4(), user_id=owner_id, channel=ADDRESSED_CHANNEL, is_active=True
         )
@@ -159,27 +165,50 @@ async def receive(
         await db.flush()
         address = AgentConversationAddress(
             key=key, conversation_id=conversation.id, address=address_data,
-            owner_id=owner_id, organization_id=organization_id, owner_workflow_id=permission_workflow_id,
+            owner_id=owner_id, organization_id=organization_id,
         )
+        matches.append(address)
         db.add(address)
         await db.flush()
-
-    duplicate = await db.scalar(
-        select(AgentIntakeReceipt).where(
-            AgentIntakeReceipt.address_key == key,
-            AgentIntakeReceipt.external_message_id == request.external_message_id,
-        )
-    )
-    if duplicate is not None:
-        if duplicate.fingerprint != fingerprint:
-            raise SdkAgentRunError(409, "External message ID is already in use")
-        return _public_receipt(address, duplicate, duplicate=True)
+    key = address.key
 
     target_id: UUID | None = None
     reply_workflow_id = request.reply_workflow_id
     respondent_id = request.respondent_user_id or author.id
     origin = None
     pending = None
+    if request.input_request_id is None:
+        if respondent_id != author.id:
+            await _verified_scope_user(db, respondent_id, organization_id)
+        if request.agent_name is not None:
+            agent = await resolve_executable_agent(
+                db, agent_name=request.agent_name, principal=caller.principal,
+                selected_organization_id=organization_id,
+            )
+            target_id = agent.id
+        await _authorize_target(db, caller, target_id, organization_id)
+        if reply_workflow_id is not None:
+            workflow = await WorkflowRepository(db, organization_id, caller=caller).get(id=reply_workflow_id)
+            if workflow is None or not workflow.is_active or workflow.type != "workflow":
+                raise SdkAgentRunError(404, "Reply workflow is unavailable")
+            if workflow.organization_id not in (None, organization_id):
+                raise SdkAgentRunError(403, "Reply workflow is outside the conversation's organization")
+            require_named_permission(caller, "workflows.execute", organization_id)
+
+    receipts = await db.scalars(
+        select(AgentIntakeReceipt).where(
+            AgentIntakeReceipt.address_key.in_([match.key for match in matches]),
+            AgentIntakeReceipt.external_message_id == request.external_message_id,
+        )
+    )
+    prior = {receipt.address_key: receipt for receipt in receipts}
+    for match in matches:
+        duplicate = prior.get(match.key)
+        if duplicate is not None and duplicate.fingerprint == fingerprint:
+            return _public_receipt(match, duplicate, duplicate=True)
+    if prior:
+        raise SdkAgentRunError(409, "External message ID is already in use")
+
     if request.input_request_id is not None:
         pending = await db.get(AgentIntakeReceipt, request.input_request_id, populate_existing=True)
         if pending is None or pending.question is None or pending.continuation_id is not None:
@@ -201,23 +230,6 @@ async def receive(
             raise SdkAgentRunError(409, "The original agent is no longer available")
         if author_grant and await recheck_run_as(db, author_grant) is not None:
             raise SdkAgentRunError(403, "The original author grant is no longer valid")
-    else:
-        if respondent_id != author.id:
-            await _verified_scope_user(db, respondent_id, organization_id)
-        if request.agent_name is not None:
-            agent = await resolve_executable_agent(
-                db, agent_name=request.agent_name, principal=caller.principal,
-                selected_organization_id=organization_id,
-            )
-            target_id = agent.id
-        await _authorize_target(db, caller, target_id, organization_id)
-        if reply_workflow_id is not None:
-            workflow = await WorkflowRepository(db, organization_id, caller=caller).get(id=reply_workflow_id)
-            if workflow is None or not workflow.is_active or workflow.type != "workflow":
-                raise SdkAgentRunError(404, "Reply workflow is unavailable")
-            if workflow.organization_id not in (None, organization_id):
-                raise SdkAgentRunError(403, "Reply workflow is outside the conversation's organization")
-            require_named_permission(caller, "workflows.execute", organization_id)
 
     last_sequence = await db.scalar(
         select(func.max(AgentIntakeReceipt.sequence)).where(AgentIntakeReceipt.address_key == key)
@@ -345,10 +357,7 @@ async def get_addressed_result(
         raise SdkAgentRunError(404, "Addressed receipt not found")
     receipt, address = result
     runtime = caller.principal.runtime_authority
-    owns_address = (
-        address.owner_id == caller.ctx.user_id
-        and address.owner_workflow_id == (runtime.workflow_id if runtime else None)
-    )
+    owns_address = address.owner_id == caller.ctx.user_id
     configured_reader = (
         runtime is not None
         and receipt.reply_workflow_id is not None

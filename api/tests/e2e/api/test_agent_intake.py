@@ -1,5 +1,6 @@
 """Connector intake through the live Worker and separate reply subscriber."""
 
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,7 +9,6 @@ from sqlalchemy import delete, select
 
 from src.models.enums import MessageRole
 from src.models.orm import AgentRun, Conversation, Event, EventSource, Message
-from src.models.orm.ai_models import AIModelAssignment
 from tests.e2e.api.test_builtin_events import _wait_for_delivery
 from tests.e2e.conftest import write_and_register
 
@@ -43,55 +43,6 @@ async def accept_addressed_reply(_event: dict) -> dict:
         "verified_destination": destination,
     }
 '''
-
-
-@pytest_asyncio.fixture
-async def addressed_model(e2e_client, platform_admin, db_session):
-    headers = platform_admin.headers
-    assignments_path = "/api/admin/ai/assignments"
-    previous = e2e_client.get(assignments_path, headers=headers)
-    assert previous.is_success, previous.text
-    previous_id = next(
-        (entry["profile_id"] for entry in previous.json() if entry["assignment_key"] == "chat_default"),
-        None,
-    )
-    connection = e2e_client.post("/api/admin/ai/connections", headers=headers, json={
-        "name": f"Addressed Chat {uuid4().hex[:8]}",
-        "provider": "openai_compatible",
-        "api_key": "fixture-key",
-        "endpoint": "http://scheduler-fixtures:8080/v1",
-    })
-    assert connection.status_code == 201, connection.text
-    connection_id = connection.json()["id"]
-    profile_id = None
-    try:
-        profile = e2e_client.post("/api/admin/ai/profiles", headers=headers, json={
-            "name": f"Addressed Chat {uuid4().hex[:8]}",
-            "connection_id": connection_id,
-            "model": "fixture-addressed-chat",
-            "capabilities": {"source": "manual", "tool_calling": True},
-            "enabled_for_chat": True,
-        })
-        assert profile.status_code == 201, profile.text
-        profile_id = profile.json()["id"]
-        assigned = e2e_client.put(
-            f"{assignments_path}/chat_default", headers=headers, json={"profile_id": profile_id},
-        )
-        assert assigned.is_success, assigned.text
-        yield profile_id
-    finally:
-        if profile_id is not None:
-            if previous_id is not None:
-                e2e_client.put(
-                    f"{assignments_path}/chat_default", headers=headers, json={"profile_id": previous_id},
-                ).raise_for_status()
-            # The first configured model also receives the other default assignments.
-            await db_session.execute(
-                delete(AIModelAssignment).where(AIModelAssignment.profile_id == UUID(profile_id))
-            )
-            await db_session.commit()
-            e2e_client.delete(f"/api/admin/ai/profiles/{profile_id}", headers=headers).raise_for_status()
-        e2e_client.delete(f"/api/admin/ai/connections/{connection_id}", headers=headers).raise_for_status()
 
 
 @pytest_asyncio.fixture
@@ -274,3 +225,96 @@ async def test_addressed_conversations_publish_input_and_reply_once(
         await db_session.commit()
         if specialist_id is not None:
             e2e_client.delete(f"/api/agents/{specialist_id}", headers=headers).raise_for_status()
+
+
+async def test_external_thread_continues_when_intake_workflow_changes(
+    e2e_client, platform_admin, alice_user, org1, addressed_model, addressed_relay, db_session,
+):
+    """Authorized intake workflows share one verified external conversation."""
+    from tests.e2e.conftest import execute_workflow_sync, poll_until
+
+    headers = platform_admin.headers
+    reply_workflow_id, sources = addressed_relay
+    paths = []
+    receipts = []
+
+    def is_settled(run_id):
+        result = e2e_client.get(f"/api/agent-runs/{run_id}", headers=headers)
+        return result.is_success and result.json()["status"] in {"completed", "failed", "cancelled"}
+
+    def run(workflow_id, message_id, subject="teams.dm", **input_data):
+        job = execute_workflow_sync(
+            e2e_client, headers, workflow_id, org_id=org1["id"],
+            input_data={"message_id": message_id, "subject": subject, **input_data},
+        )
+        assert job["status"] in ("Success", "Completed"), job.get("error")
+        receipts.append(job["result"])
+        return job["result"]
+
+    try:
+        ids = []
+        for name in ("primary_dm_intake", "replacement_dm_intake"):
+            code = f"""from bifrost import agents, workflow
+from bifrost.models import AgentConversationAddress
+
+@workflow(name="{name}")
+async def {name}(
+    message_id: str,
+    subject: str,
+    action: str = "receive",
+    content: str = "Fixture message",
+    receipt_id: str | None = None,
+    input_request_id: str | None = None,
+    reply_workflow_id: str | None = None,
+) -> dict:
+    address = AgentConversationAddress(connection_id="fixture-install", tenant_id="fixture-tenant",
+        subject=subject, external_conversation_id="17")
+    if action == "lookup":
+        return (await agents.get_addressed_result(receipt_id)).model_dump(mode="json")
+    receipt = await agents.receive(
+        address, message_id, "{alice_user.user_id}", content,
+        organization_id="{org1['id']}", input_request_id=input_request_id,
+        reply_workflow_id=reply_workflow_id,
+    )
+    return receipt.model_dump(mode="json")
+"""
+            path = f"fixtures/{name}.py"
+            registered = write_and_register(e2e_client, headers, path, code, name, organization_id=org1["id"])
+            paths.append(path)
+            ids.append(registered["id"])
+        first = run(ids[0], "1")
+        assert run(ids[0], "1") == {**first, "duplicate": True}
+        assert run(ids[0], "2")["conversation_id"] == first["conversation_id"]
+        second = run(ids[1], "1")
+        assert second == {**first, "duplicate": True}
+        assert run(ids[1], "3")["conversation_id"] == first["conversation_id"]
+        private = run(ids[0], "1", "staff")
+        assert private["conversation_id"] not in {first["conversation_id"], second["conversation_id"]}
+
+        asked = run(
+            ids[0], "question", subject="ticket.public",
+            content="[fixture:ask] Ask for the confirmation code.",
+            reply_workflow_id=reply_workflow_id,
+        )
+        _wait_for_delivery(
+            e2e_client, headers, sources["agents.input_requested"],
+            lambda event: event["data"]["receipt_id"] == asked["receipt_id"],
+        )
+        question = run(ids[1], "unused", action="lookup", receipt_id=asked["receipt_id"])
+        assert question["input_request_id"] == asked["receipt_id"]
+        assert question["question"] == "What is the synthetic confirmation code?"
+        continued = run(
+            ids[1], "answer", subject="ticket.public", action="receive",
+            input_request_id=question["input_request_id"],
+            content="The synthetic confirmation is ABC.", reply_workflow_id=reply_workflow_id,
+        )
+        assert continued["conversation_id"] == asked["conversation_id"]
+        for viewer in (alice_user, platform_admin):
+            opened = e2e_client.get(f"/api/chat/conversations/{first['conversation_id']}", headers=viewer.headers)
+            assert opened.status_code == 404
+    finally:
+        # Finish queued runs before discarding the installed fixtures.
+        for run_id in {entry["run_id"] for entry in receipts if entry.get("run_id")}:
+            assert poll_until(partial(is_settled, run_id), max_wait=30, interval=0.2)
+        for path in paths:
+            e2e_client.delete(f"/api/files/editor?path={path}", headers=headers).raise_for_status()
