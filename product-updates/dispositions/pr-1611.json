@@ -1,0 +1,12 @@
+{
+  "key": "pr:1611",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Developer tooling fix: the client lint rule test now passes on Windows checkouts. No product behavior changes and no customer action.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1611"
+    ]
+  }
+}
