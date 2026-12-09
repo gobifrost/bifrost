@@ -1,0 +1,12 @@
+{
+  "key": "pr:1641",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine operational repair. Trusted maintenance jobs wait for enough memory to run without spending a retry at admission.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1641"
+    ]
+  }
+}
