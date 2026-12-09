@@ -264,7 +264,7 @@ def install_request_context_middleware(app: FastAPI) -> None:
         set_request_session_id,
         set_request_user,
     )
-    from src.core.security import decode_token
+    from src.core.security import decode_token, verify_tokens_once
     from src.services.audit_context import (
         ActorContext,
         clear_actor,
@@ -391,7 +391,13 @@ def install_request_context_middleware(app: FastAPI) -> None:
         if collector is not None:
             await _judge_after_response(request, collector)
 
-    app.add_middleware(_HTTPMiddleware, call=request_context_middleware)
+    async def verifying_each_token_once(
+        scope: Scope, receive: Receive, send: Send, downstream: ASGIApp
+    ) -> None:
+        with verify_tokens_once():
+            await request_context_middleware(scope, receive, send, downstream)
+
+    app.add_middleware(_HTTPMiddleware, call=verifying_each_token_once)
 
 
 def _counting_operation_usage(send: Send, workflow_id: str, scope: Scope) -> Send:
