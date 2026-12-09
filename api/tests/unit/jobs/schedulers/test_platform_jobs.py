@@ -1323,6 +1323,7 @@ async def test_settings_concurrency_override_replaces_policy_default(
 @pytest.mark.asyncio
 async def test_oauth_refresh_requires_a_trusted_runtime_with_memory_headroom(
     db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from src.jobs.platform.system_maintenance import OAUTH_REFRESH_DEFINITION, OAuthRefreshPayload
 
@@ -1341,7 +1342,10 @@ async def test_oauth_refresh_requires_a_trusted_runtime_with_memory_headroom(
         title="Refresh expiring OAuth tokens",
         action_url=None,
     )
-    await db_session.commit()
+    # Only the scheduler under test can claim this row after each commit.
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    job.available_at = future
+    monkeypatch.setattr(scheduler, "_now", lambda: future)
     assert job.execution_backend == "trusted"
     assert await scheduler.claim_platform_job(fits_bytes=AMPLE) is None
 
