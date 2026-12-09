@@ -109,6 +109,7 @@ async def _eligible(db: AsyncSession, user: User, organization_id: UUID) -> bool
 
 async def issue_magic_login(
     db: AsyncSession, caller: Caller, user_id: UUID, redirect_path: str, expires_in: int,
+    *, display_name: str | None = None,
 ) -> IssuedMagicLogin:
     target = await db.get(User, user_id, with_for_update=True)
     if target is None or target.organization_id is None:
@@ -123,6 +124,7 @@ async def issue_magic_login(
         email=target.email,
         token_digest=_digest(raw),
         redirect_path=validate_redirect_path(redirect_path),
+        display_name=display_name,
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
     )
     db.add(link)
@@ -133,6 +135,20 @@ async def issue_magic_login(
     )
     url = f"{get_settings().public_url.rstrip('/')}/auth/magic-link#token={raw}"
     return IssuedMagicLogin(link, url)
+
+
+async def read_magic_login_display_name(db: AsyncSession, raw: str) -> str | None:
+    """Read only the issuer's label, without preparing a session or consuming the link."""
+    if not _TOKEN.fullmatch(raw):
+        return None
+    return await db.scalar(
+        select(MagicLoginLink.display_name).where(
+            MagicLoginLink.token_digest == _digest(raw),
+            MagicLoginLink.revoked_at.is_(None),
+            MagicLoginLink.consumed_at.is_(None),
+            MagicLoginLink.expires_at > datetime.now(timezone.utc),
+        )
+    )
 
 
 async def redeem_magic_login(db: AsyncSession, raw: str) -> tuple[SessionTokens, str, User]:

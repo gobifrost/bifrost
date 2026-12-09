@@ -4,6 +4,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from shared.magic_login import (
     ISSUE_LOGIN_LINKS,
@@ -11,6 +12,7 @@ from shared.magic_login import (
     require_issuer,
     validate_redirect_path,
 )
+from shared.models import MagicLoginIssueRequest
 from src.core.principal import UserPrincipal
 from src.models.contracts.workflow_permissions import WorkflowGrant, WorkflowPermissionMode
 from src.services.authorization.context import AuthorizationContext
@@ -76,3 +78,19 @@ def test_unattended_workflow_requires_actor_permission_and_named_workflow_grant(
 
     with pytest.raises(MagicLoginUnavailable, match="explicit"):
         require_issuer(Caller(principal, issuer.ctx), uuid4())
+
+
+@pytest.mark.parametrize(("fields", "expected"), [
+    ({}, None),
+    ({"display_name": "  \t "}, None),
+    ({"display_name": "  Review Desk  "}, "Review Desk"),
+    ({"display_name": "<Review Desk>"}, "<Review Desk>"),
+])
+def test_display_name_is_optional_trimmed_plain_text(fields: dict, expected: str | None) -> None:
+    assert MagicLoginIssueRequest.model_validate(fields).display_name == expected
+
+
+@pytest.mark.parametrize("display_name", ["x" * 81, "Review\nDesk", "Review\u202eDesk"])
+def test_display_name_requires_bounded_printable_text(display_name: str) -> None:
+    with pytest.raises(ValidationError):
+        MagicLoginIssueRequest(display_name=display_name)

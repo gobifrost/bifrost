@@ -53,7 +53,10 @@ def redact_secrets(obj: Any, secret_values: set[str]) -> Any:
         A new object with all secret substrings replaced. Original is not mutated.
     """
     # Filter out short secrets to avoid false positives
-    effective_secrets = {s for s in secret_values if len(s) >= _MIN_SECRET_LENGTH}
+    # Mask whole credentials before embedded pieces, such as a URL before its token.
+    effective_secrets = tuple(sorted(
+        (s for s in secret_values if len(s) >= _MIN_SECRET_LENGTH), key=len, reverse=True,
+    ))
 
     if not effective_secrets:
         return obj
@@ -61,14 +64,24 @@ def redact_secrets(obj: Any, secret_values: set[str]) -> Any:
     return _redact_recursive(obj, effective_secrets)
 
 
-def _redact_recursive(obj: Any, secrets: set[str]) -> Any:
+def _redact_recursive(obj: Any, secrets: tuple[str, ...]) -> Any:
     if isinstance(obj, str):
         result = obj
         for secret in secrets:
             result = result.replace(secret, REDACTED)
         return result
     if isinstance(obj, dict):
-        return {k: _redact_recursive(v, secrets) for k, v in obj.items()}
+        redacted = {}
+        key_index = 0
+        for key, value in obj.items():
+            if isinstance(key, str) and _redact_recursive(key, secrets) != key:
+                key_index += 1
+                key = f"[REDACTED_KEY_{key_index}]"
+                while key in obj:
+                    key_index += 1
+                    key = f"[REDACTED_KEY_{key_index}]"
+            redacted[key] = _redact_recursive(value, secrets)
+        return redacted
     if isinstance(obj, (list, tuple)):
         redacted = [_redact_recursive(item, secrets) for item in obj]
         return redacted if isinstance(obj, list) else tuple(redacted)

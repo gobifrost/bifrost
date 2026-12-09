@@ -643,6 +643,14 @@ class KnowledgeImagePublic(BaseModel):
 class MagicLoginIssueRequest(BaseModel):
     redirect_path: str = Field(default="/", max_length=1024)
     expires_in: int | None = Field(default=None, ge=300, le=86400)
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+
+    @field_validator("display_name")
+    @classmethod
+    def normalize_display_name(cls, value: str | None) -> str | None:
+        if value and not value.isprintable():
+            raise ValueError("Display name must contain printable characters")
+        return value or None
 
 
 class MagicLoginIssueResponse(BaseModel):
@@ -653,6 +661,10 @@ class MagicLoginIssueResponse(BaseModel):
 
 class MagicLoginRedeemRequest(BaseModel):
     token: SecretStr
+
+
+class MagicLoginPresentation(BaseModel):
+    display_name: str | None
 
 
 class MagicLoginRedeemResponse(BaseModel):

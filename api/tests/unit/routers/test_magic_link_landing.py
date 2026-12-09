@@ -18,6 +18,9 @@ def test_magic_link_landing_is_private_and_has_a_constrained_client() -> None:
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-"
     )
     assert "Continue to Bifrost" in response.text
+    assert 'fetch("/auth/magic-link/presentation"' in response.text
+    assert 'button.textContent = "Continue to " + displayName' in response.text
+    assert "innerHTML" not in response.text
     assert 'fetch("/auth/magic-link/redeem"' in response.text
     assert "history.replaceState" in response.text
     assert "window.location.replace(safePath)" in response.text

@@ -979,6 +979,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/magic-link/presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Magic Login Presentation */
+        post: operations["magic_login_presentation_auth_magic_link_presentation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/magic-link/redeem": {
         parameters: {
             query?: never;
@@ -25166,6 +25183,8 @@ export interface components {
             redirect_path: string;
             /** Expires In */
             expires_in?: number | null;
+            /** Display Name */
+            display_name?: string | null;
         };
         /** MagicLoginIssueResponse */
         MagicLoginIssueResponse: {
@@ -25181,6 +25200,11 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+        };
+        /** MagicLoginPresentation */
+        MagicLoginPresentation: {
+            /** Display Name */
+            display_name: string | null;
         };
         /** MagicLoginRedeemRequest */
         MagicLoginRedeemRequest: {
@@ -36234,6 +36258,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupPasskeyVerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    magic_login_presentation_auth_magic_link_presentation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLoginRedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginPresentation"];
                 };
             };
             /** @description Validation Error */

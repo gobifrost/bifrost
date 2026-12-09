@@ -707,6 +707,7 @@ async def create_magic_login_link(
         issued = await issue_magic_login(
             db, await load_caller(db, user), user_id, request.redirect_path,
             request.expires_in or get_settings().magic_login_default_seconds,
+            display_name=request.display_name,
         )
     except PermissionDenied as exc:
         raise HTTPException(403, exc.detail) from None

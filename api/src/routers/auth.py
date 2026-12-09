@@ -108,8 +108,13 @@ from shared.human_sessions import (
     rotate_human_session,
 )
 from shared.identities import is_identity, refuse_identity_sign_in
-from shared.magic_login import MagicLoginUnavailable, is_local_magic_login_enabled, redeem_magic_login
-from shared.models import MagicLoginRedeemRequest, MagicLoginRedeemResponse
+from shared.magic_login import (
+    MagicLoginUnavailable,
+    is_local_magic_login_enabled,
+    read_magic_login_display_name,
+    redeem_magic_login,
+)
+from shared.models import MagicLoginPresentation, MagicLoginRedeemRequest, MagicLoginRedeemResponse
 
 logger = logging.getLogger(__name__)
 
@@ -2018,6 +2023,21 @@ async def register_from_invite_passkey_verify(
         email=registered.email,
         access_token=login.access_token or "",
         refresh_token=login.refresh_token or "",
+    )
+
+
+@router.post("/magic-link/presentation")
+async def magic_login_presentation(
+    body: MagicLoginRedeemRequest, request: Request, response: Response, db: DbSession,
+) -> MagicLoginPresentation:
+    if not is_local_magic_login_enabled():
+        raise HTTPException(404)
+    if request.headers.get("origin") != get_settings().public_url.rstrip("/"):
+        raise HTTPException(403, "Sign-in link is unavailable")
+    await auth_limiter.check("magic_login_presentation", get_client_ip(request))
+    response.headers["Cache-Control"] = "no-store"
+    return MagicLoginPresentation(
+        display_name=await read_magic_login_display_name(db, body.token.get_secret_value()),
     )
 
 

@@ -30,6 +30,7 @@ UNSAFE_METHODS = {"POST", "PUT", "DELETE", "PATCH"}
 CSRF_EXEMPT_PATHS = {
     "/auth/login",
     "/auth/magic-link/redeem",  # Strict Origin and one-use proof.
+    "/auth/magic-link/presentation",  # Read-only, with strict Origin checking.
 
     "/auth/register",
     "/auth/refresh",

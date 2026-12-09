@@ -18,6 +18,7 @@ class MagicLoginLink(Base):
     email: Mapped[str] = mapped_column(String(320))
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     redirect_path: Mapped[str] = mapped_column(String(1024))
+    display_name: Mapped[str | None] = mapped_column(String(80))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

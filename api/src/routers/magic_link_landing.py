@@ -57,7 +57,27 @@ _SCRIPT = """(() => {
     return;
   }
 
+  async function loadDisplayName() {
+    try {
+      const response = await fetch("/auth/magic-link/presentation", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (response.ok) {
+        const { display_name: displayName } = await response.json();
+        if (displayName && !button.disabled) {
+          button.textContent = "Continue to " + displayName;
+        }
+      }
+    } catch {
+      // The optional label never gates the sign-in button.
+    }
+  }
+
   button.disabled = false;
+  void loadDisplayName();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     button.disabled = true;
@@ -178,6 +198,7 @@ _PAGE = f"""<!doctype html>
         font: inherit;
         font-weight: 700;
         min-height: 3.2rem;
+        overflow-wrap: anywhere;
         padding: .75rem 1.25rem;
         transition: filter 150ms ease, transform 150ms ease;
         width: 100%;

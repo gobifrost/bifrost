@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._context import register_secret
 
@@ -21,6 +21,9 @@ from .models import UserPublic
 
 
 class MagicLoginLink(BaseModel):
+    # Pydantic can abbreviate inputs in errors before the engine can mask them.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     link_id: str
     url: str = Field(repr=False)
     expires_at: datetime
@@ -218,18 +221,28 @@ class users:
     @staticmethod
     async def create_magic_link(
         target_user_id: str, *, redirect_path: str = "/", expires_in: int | None = None,
+        display_name: str | None = None,
     ) -> MagicLoginLink:
-        """Issue a sign-in credential. Pass its URL directly to the mail sender."""
+        """Issue a sign-in link with an optional display-only confirmation label.
+
+        Pass the returned URL directly to the delivery integration.
+        """
+        body: dict[str, str | int | None] = {"redirect_path": redirect_path, "expires_in": expires_in}
+        if display_name is not None:
+            body["display_name"] = display_name
         response = await get_client().engine_request(
-            "POST", f"/api/users/{target_user_id}/magic-login-links",
-            json={"redirect_path": redirect_path, "expires_in": expires_in},
+            "POST", f"/api/users/{target_user_id}/magic-login-links", json=body,
         )
         raise_for_status_with_detail(response)
-        link = MagicLoginLink.model_validate(response.json())
-        # Protect both full-URL and extracted-token representations in workflow output.
-        register_secret(link.url)
-        register_secret(link.url.rsplit("#token=", 1)[1])
-        return link
+        payload = response.json()
+        url = payload.get("url") if isinstance(payload, dict) else None
+        if isinstance(url, str):
+            # Register before model validation, whose errors can include input values.
+            register_secret(url)
+            _, separator, credential = url.rpartition("#token=")
+            if separator:
+                register_secret(credential)
+        return MagicLoginLink.model_validate(payload)
 
     @staticmethod
     async def revoke_magic_link(link_id: str) -> None:
