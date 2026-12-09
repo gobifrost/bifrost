@@ -1,5 +1,6 @@
 """Connector intake through the live Worker and separate reply subscriber."""
 
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
@@ -314,6 +315,6 @@ async def {name}(
     finally:
         # Finish queued runs before discarding the installed fixtures.
         for run_id in {entry["run_id"] for entry in receipts if entry.get("run_id")}:
-            assert poll_until(lambda: is_settled(run_id), max_wait=30, interval=0.2)
+            assert poll_until(partial(is_settled, run_id), max_wait=30, interval=0.2)
         for path in paths:
             e2e_client.delete(f"/api/files/editor?path={path}", headers=headers).raise_for_status()
