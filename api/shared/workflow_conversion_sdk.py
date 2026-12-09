@@ -1063,7 +1063,11 @@ def _helper_permission_metadata(
                             "conditional" if is_conditional else "unconditional",
                         ) for permission in permissions)
                         unresolved = unresolved or unknown
-                    elif tail in {"require_operation", "allows_operation"}:
+                    elif tail in {"require_operation", "allows_operation"} or (
+                        # The integration mapping helpers use fixed operation reach.
+                        # Other services can select permissions from request data.
+                        tail == "operation_reach" and function.module == "shared.sdk_integrations"
+                    ):
                         is_authorization_gate = True
                         permissions, unknown = _literal_permission(
                             node, operation=True, values=scope.values,
@@ -1176,6 +1180,11 @@ def _service_permission_routes() -> tuple[
             tuple(sorted(set(existing.candidates) | set(metadata.candidates))),
             existing.unresolved or metadata.unresolved,
         )
+    # The SDK router registers these instance aliases with add_api_route.
+    # They share their handlers with the decorated default routes above.
+    for helper in ("find_mapping", "list_mappings"):
+        if metadata := route_metadata.get(("POST", f"/api/sdk/integrations/{helper}")):
+            route_metadata["POST", f"/api/sdk/integrations/instances/{helper}"] = metadata
     return route_metadata, digest.hexdigest()
 
 
