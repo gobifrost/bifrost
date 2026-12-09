@@ -266,3 +266,30 @@ async def test_admit_kubernetes_platform_job_rejects_persisted_stop_intent(
     assert claim is None
     await db_session.refresh(job)
     assert job.kubernetes_pod_uid is None
+
+
+@pytest.mark.asyncio
+async def test_runner_closes_shared_storage_then_the_database_when_a_job_fails(
+    monkeypatch,
+) -> None:
+    closed: list[str] = []
+    monkeypatch.setattr(kubernetes_runner, "configure_service_logging", Mock())
+    monkeypatch.setattr(kubernetes_runner, "init_db", AsyncMock())
+    monkeypatch.setattr(
+        kubernetes_runner,
+        "run_kubernetes_platform_job",
+        AsyncMock(side_effect=RuntimeError("job failed")),
+    )
+    monkeypatch.setattr(
+        kubernetes_runner,
+        "close_shared_storage_clients",
+        AsyncMock(side_effect=lambda: closed.append("storage")),
+    )
+    monkeypatch.setattr(
+        kubernetes_runner, "close_db", AsyncMock(side_effect=lambda: closed.append("database"))
+    )
+
+    with pytest.raises(RuntimeError, match="job failed"):
+        await kubernetes_runner._main(str(uuid4()), str(uuid4()))
+
+    assert closed == ["storage", "database"]

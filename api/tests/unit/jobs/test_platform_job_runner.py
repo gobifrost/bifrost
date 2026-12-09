@@ -382,3 +382,25 @@ async def test_runner_refuses_unknown_payload_version(monkeypatch) -> None:
     assert not await runner.run_claimed_platform_job(job.id, job.lease_token)
     handler.assert_not_awaited()
     assert finish.await_args.kwargs["error_code"] == "unsupported_payload_version"
+
+
+@pytest.mark.asyncio
+async def test_runner_closes_shared_storage_then_the_database_when_a_job_fails(
+    monkeypatch,
+) -> None:
+    from src.jobs.platform import runner
+
+    closed: list[str] = []
+    monkeypatch.setattr(runner, "init_db", AsyncMock())
+    monkeypatch.setattr(
+        runner, "run_claimed_platform_job", AsyncMock(side_effect=RuntimeError("job failed"))
+    )
+    monkeypatch.setattr(
+        runner, "close_shared_storage_clients", AsyncMock(side_effect=lambda: closed.append("storage"))
+    )
+    monkeypatch.setattr(runner, "close_db", AsyncMock(side_effect=lambda: closed.append("database")))
+
+    with pytest.raises(RuntimeError, match="job failed"):
+        await runner._main(str(uuid4()), str(uuid4()))
+
+    assert closed == ["storage", "database"]
