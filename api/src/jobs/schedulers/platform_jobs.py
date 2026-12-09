@@ -205,6 +205,8 @@ async def claim_platform_job(
     A local job is claimed only when its memory requirement fits
     ``fits_bytes``, the claiming executor's free budget
     (src.services.memory_requests); it waits otherwise.
+    A trusted job also needs to fit below its hard stop threshold when the
+    API container has reported a finite memory limit.
 
     An isolated job (``backend="kubernetes"``) is claimed for a pod in the
     ``isolated`` namespace while fewer than its maximum run, and records the
@@ -344,12 +346,21 @@ async def claim_platform_job(
                 ).scalar_one()
                 if remote_running_count >= isolated.max_pods:
                     continue
-            elif fits_bytes is not None and job.memory_required_bytes > fits_bytes:
-                if job.phase != WAITING_FOR_MEMORY:
-                    job.phase = WAITING_FOR_MEMORY
-                    job.revision += 1
-                    updated.append(job)
-                continue
+            elif fits_bytes is not None:
+                fits = job.memory_required_bytes <= fits_bytes
+                if fits and backend == "trusted" and memory_sample is not None:
+                    current_memory, memory_limit = memory_sample
+                    if current_memory >= 0:
+                        fits = not _memory_exceeds_hard_limit(
+                            metadata.policy.hard_memory_ratio,
+                            (current_memory + job.memory_required_bytes, memory_limit),
+                        )
+                if not fits:
+                    if job.phase != WAITING_FOR_MEMORY:
+                        job.phase = WAITING_FOR_MEMORY
+                        job.revision += 1
+                        updated.append(job)
+                    continue
 
             now = _now()
             token = uuid4()

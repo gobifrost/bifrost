@@ -1321,8 +1321,9 @@ async def test_settings_concurrency_override_replaces_policy_default(
 
 
 @pytest.mark.asyncio
-async def test_oauth_refresh_is_claimed_only_by_the_trusted_runtime(
+async def test_oauth_refresh_requires_a_trusted_runtime_with_memory_headroom(
     db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from src.jobs.platform.system_maintenance import OAUTH_REFRESH_DEFINITION, OAuthRefreshPayload
 
@@ -1341,8 +1342,29 @@ async def test_oauth_refresh_is_claimed_only_by_the_trusted_runtime(
         title="Refresh expiring OAuth tokens",
         action_url=None,
     )
-    await db_session.commit()
+    # Only the scheduler under test can claim this row after each commit.
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    job.available_at = future
+    monkeypatch.setattr(scheduler, "_now", lambda: future)
     assert job.execution_backend == "trusted"
     assert await scheduler.claim_platform_job(fits_bytes=AMPLE) is None
-    claim = await scheduler.claim_platform_job(backend="trusted", fits_bytes=AMPLE)
+
+    # It fits under the cgroup limit, but would hit the 95% runner stop.
+    claim = await scheduler.claim_platform_job(
+        backend="trusted",
+        fits_bytes=(1024 - 895) * MIB,
+        memory_sample=(895 * MIB, 1024 * MIB),
+    )
+    assert claim is None
+    await db_session.refresh(job)
+    assert job.phase == scheduler.WAITING_FOR_MEMORY
+    assert job.status == "queued"
+    assert job.attempt == 0
+    assert job.lease_token is None
+
+    claim = await scheduler.claim_platform_job(
+        backend="trusted",
+        fits_bytes=(2048 - 895) * MIB,
+        memory_sample=(895 * MIB, 2048 * MIB),
+    )
     assert claim is not None and claim.id == job.id
