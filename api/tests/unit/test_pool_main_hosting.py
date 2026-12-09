@@ -327,6 +327,9 @@ async def test_the_process_pool_is_ready_before_any_work_is_claimed(monkeypatch)
         pool_main, "measure_budget",
         lambda threshold: MemoryBudget(limit_bytes=4 * GIB, baseline_bytes=0, threshold=0.5),
     )
+    # The live reading falls back to host memory in an unlimited container;
+    # a busy host would otherwise keep this worker from ever claiming.
+    monkeypatch.setattr(pool_main, "under_pressure", lambda threshold: False)
     monkeypatch.setattr(workflow_execution, "WorkflowExecutionConsumer", _Workflows)
     monkeypatch.setattr(agent_run, "AgentRunConsumer", object)
     monkeypatch.setattr(package_install, "PackageInstallConsumer", object)
