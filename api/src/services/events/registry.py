@@ -225,7 +225,7 @@ CURATED_TOPICS = [
     {
         "topic": "user.signed_in",
         "description": (
-            "Fired after Bifrost signs a user in with a password (including MFA), a passkey, or "
+            "Fired after Bifrost signs a user in with a password (including MFA), a passkey, a magic link, or "
             "SSO (microsoft, google, oidc). SSO events include the identity provider's verified "
             "id_token claims, minus token-binding values (nonce, at_hash, c_hash, s_hash), token and "
             "IdP session ids (jti, origin_jti, sid, session_state) and Microsoft's opaque aio/uti/rh; access, refresh and id tokens and "

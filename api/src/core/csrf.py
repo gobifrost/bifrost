@@ -29,6 +29,8 @@ UNSAFE_METHODS = {"POST", "PUT", "DELETE", "PATCH"}
 # Note: Auth routes use /auth prefix (no /api prefix)
 CSRF_EXEMPT_PATHS = {
     "/auth/login",
+    "/auth/magic-link/redeem",  # Strict Origin and one-use proof.
+
     "/auth/register",
     "/auth/refresh",
     "/auth/app-frame-signin/exchange",  # Explicit one-use proof in request body.

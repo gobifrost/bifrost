@@ -84,6 +84,11 @@ def _rest_disposition(method: str, path: str) -> dict[str, str]:
                 "owns no entity state."
             ),
         }
+    if (method, path) == ("POST", "/auth/magic-link/redeem"):
+        return {
+            "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,
+            "reason": "Redeems a one-use sign-in link and issues standard browser credentials.",
+        }
     if (method, path) == ("POST", "/auth/impersonate/{user_id}"):
         return {
             "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,

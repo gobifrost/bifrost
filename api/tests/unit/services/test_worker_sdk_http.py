@@ -731,7 +731,7 @@ class TestRouteReuse:
         )
 
     def test_organization_and_user_route_selection_is_exact(self):
-        """Gate C5d mounts only the five org and five user facade routes."""
+        """Only the explicitly supported organization and user SDK methods are mounted."""
         assert ORGANIZATION_ROUTE_METHODS == {
             "/api/organizations": frozenset({"GET", "POST"}),
             "/api/organizations/{org_id}": frozenset({"GET", "PATCH", "DELETE"}),
@@ -739,6 +739,8 @@ class TestRouteReuse:
         assert USER_ROUTE_METHODS == {
             "/api/users": frozenset({"GET", "POST"}),
             "/api/users/{user_id}": frozenset({"GET", "PATCH", "DELETE"}),
+            "/api/users/{user_id}/magic-login-links": frozenset({"POST"}),
+            "/api/users/magic-login-links/{link_id}": frozenset({"DELETE"}),
         }
         assert set(ORGANIZATION_ROUTE_METHODS).isdisjoint(
             SDK_ROUTE_PATHS

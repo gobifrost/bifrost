@@ -9,10 +9,21 @@ socket (the parent serves the real HTTP endpoints); external callers use HTTP.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
+
+from pydantic import BaseModel, Field
+
+from ._context import register_secret
 
 from .client import get_client, raise_for_status_with_detail
 from .models import UserPublic
+
+
+class MagicLoginLink(BaseModel):
+    link_id: str
+    url: str = Field(repr=False)
+    expires_at: datetime
 
 
 class users:
@@ -203,3 +214,25 @@ class users:
             raise ValueError(f"User not found: {user_id}")
         raise_for_status_with_detail(response)
         return True
+
+    @staticmethod
+    async def create_magic_link(
+        target_user_id: str, *, redirect_path: str = "/", expires_in: int | None = None,
+    ) -> MagicLoginLink:
+        """Issue a sign-in credential. Pass its URL directly to the mail sender."""
+        response = await get_client().engine_request(
+            "POST", f"/api/users/{target_user_id}/magic-login-links",
+            json={"redirect_path": redirect_path, "expires_in": expires_in},
+        )
+        raise_for_status_with_detail(response)
+        link = MagicLoginLink.model_validate(response.json())
+        # Protect both full-URL and extracted-token representations in workflow output.
+        register_secret(link.url)
+        register_secret(link.url.rsplit("#token=", 1)[1])
+        return link
+
+    @staticmethod
+    async def revoke_magic_link(link_id: str) -> None:
+        """Revoke an unused sign-in link."""
+        response = await get_client().engine_request("DELETE", f"/api/users/magic-login-links/{link_id}")
+        raise_for_status_with_detail(response)

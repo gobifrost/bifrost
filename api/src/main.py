@@ -462,7 +462,10 @@ def create_app() -> FastAPI:
     app.include_router(home_router)
     app.include_router(health_router)
     app.include_router(version_router)
+    from src.routers.magic_link_landing import router as magic_link_landing_router
+
     app.include_router(auth_router)
+    app.include_router(magic_link_landing_router)
     app.include_router(authorization_router)
     app.include_router(mfa_router)
     app.include_router(oauth_router)

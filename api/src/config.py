@@ -482,6 +482,8 @@ class Settings(BaseSettings):
     # ==========================================================================
     # MFA Settings
     # ==========================================================================
+    magic_login_default_seconds: int = Field(default=900, ge=300, le=86400)
+
     mfa_enabled: bool = Field(
         default=True,
         description="Whether MFA is required for password authentication"

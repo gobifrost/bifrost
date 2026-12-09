@@ -638,3 +638,22 @@ class KnowledgeImagePublic(BaseModel):
     filename: str
     description: str
     url: str
+
+
+class MagicLoginIssueRequest(BaseModel):
+    redirect_path: str = Field(default="/", max_length=1024)
+    expires_in: int | None = Field(default=None, ge=300, le=86400)
+
+
+class MagicLoginIssueResponse(BaseModel):
+    link_id: UUID
+    url: str = Field(repr=False)
+    expires_at: datetime
+
+
+class MagicLoginRedeemRequest(BaseModel):
+    token: SecretStr
+
+
+class MagicLoginRedeemResponse(BaseModel):
+    redirect_path: str

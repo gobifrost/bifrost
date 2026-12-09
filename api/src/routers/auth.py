@@ -108,6 +108,8 @@ from shared.human_sessions import (
     rotate_human_session,
 )
 from shared.identities import is_identity, refuse_identity_sign_in
+from shared.magic_login import MagicLoginUnavailable, is_local_magic_login_enabled, redeem_magic_login
+from shared.models import MagicLoginRedeemRequest, MagicLoginRedeemResponse
 
 logger = logging.getLogger(__name__)
 
@@ -2017,3 +2019,26 @@ async def register_from_invite_passkey_verify(
         access_token=login.access_token or "",
         refresh_token=login.refresh_token or "",
     )
+
+
+@router.post("/magic-link/redeem")
+async def redeem_magic_login_link(
+    body: MagicLoginRedeemRequest, request: Request, response: Response, db: DbSession,
+) -> MagicLoginRedeemResponse:
+    if not is_local_magic_login_enabled():
+        raise HTTPException(404)
+    if (
+        request.headers.get("origin") != get_settings().public_url.rstrip("/")
+        or IMPERSONATION_COOKIE_NAME in request.cookies
+    ):
+        raise HTTPException(403, "Sign-in link is unavailable")
+    await auth_limiter.check("magic_login_redeem", get_client_ip(request))
+    try:
+        tokens, path, user = await redeem_magic_login(db, body.token.get_secret_value())
+    except (MagicLoginUnavailable, HumanSessionUnavailable):
+        raise HTTPException(401, "Sign-in link is unavailable") from None
+    await db.commit()
+    set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
+    response.headers["Cache-Control"] = "no-store"
+    await emit_user_signed_in(UserPublic.model_validate(user), method="magic_link")
+    return MagicLoginRedeemResponse(redirect_path=path)
