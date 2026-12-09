@@ -30,7 +30,7 @@ from src.services.authorization.impersonation import (
     recheck_run_as,
     scheduled_run_as,
 )
-from src.services.agent_intake_address import _resolve_address
+from src.services.agent_intake_address import _matching_addresses
 from src.services.conversation_messages import add_conversation_message
 from src.services.durable_impersonation import DurableImpersonationProvenance
 from src.services.events import EventProcessor, QueuedDeliveries
@@ -152,10 +152,12 @@ async def receive(
     # sequence in order, including turns accepted while another turn is running.
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(canonical_key, 0))))
     if request.input_request_id is not None:
-        address = bound
+        matches = [bound]
     else:
-        address = await _resolve_address(db, owner_id, organization_id, address_data)
-    if address is None:
+        matches = await _matching_addresses(db, owner_id, organization_id, address_data)
+    if matches:
+        address = matches[0]
+    else:
         conversation = Conversation(
             id=uuid4(), user_id=owner_id, channel=ADDRESSED_CHANNEL, is_active=True
         )
@@ -165,6 +167,7 @@ async def receive(
             key=key, conversation_id=conversation.id, address=address_data,
             owner_id=owner_id, organization_id=organization_id,
         )
+        matches.append(address)
         db.add(address)
         await db.flush()
     key = address.key
@@ -192,16 +195,19 @@ async def receive(
                 raise SdkAgentRunError(403, "Reply workflow is outside the conversation's organization")
             require_named_permission(caller, "workflows.execute", organization_id)
 
-    duplicate = await db.scalar(
+    receipts = await db.scalars(
         select(AgentIntakeReceipt).where(
-            AgentIntakeReceipt.address_key == key,
+            AgentIntakeReceipt.address_key.in_([match.key for match in matches]),
             AgentIntakeReceipt.external_message_id == request.external_message_id,
         )
     )
-    if duplicate is not None:
-        if duplicate.fingerprint != fingerprint:
-            raise SdkAgentRunError(409, "External message ID is already in use")
-        return _public_receipt(address, duplicate, duplicate=True)
+    prior = {receipt.address_key: receipt for receipt in receipts}
+    for match in matches:
+        duplicate = prior.get(match.key)
+        if duplicate is not None and duplicate.fingerprint == fingerprint:
+            return _public_receipt(match, duplicate, duplicate=True)
+    if prior:
+        raise SdkAgentRunError(409, "External message ID is already in use")
 
     if request.input_request_id is not None:
         pending = await db.get(AgentIntakeReceipt, request.input_request_id, populate_existing=True)

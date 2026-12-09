@@ -1,6 +1,7 @@
 """Exercise unmodified historical conversation and receipt rows on the real receive route."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import hashlib
 from threading import Barrier
 import json
@@ -22,7 +23,7 @@ def legacy_digest(value):
 
 @pytest.mark.e2e
 @pytest.mark.asyncio
-async def test_existing_workflow_scoped_rows_keep_receipts_and_detect_ambiguity(
+async def test_existing_workflow_scoped_rows_replay_across_forks(
     db_session, e2e_client, platform_admin, alice_user, org1,
 ):
     owner = platform_admin.user_id
@@ -51,6 +52,11 @@ async def test_existing_workflow_scoped_rows_keep_receipts_and_detect_ambiguity(
         return key
 
     try:
+        other = await historical_thread()
+        db_session.add(AgentIntakeReceipt(id=uuid4(), address_key=other, author_id=author,
+                                         external_message_id="first-note", sequence=1,
+                                         fingerprint=legacy_digest({**payload, "content": "Earlier version"}),
+                                         respondent_id=author))
         key = await historical_thread()
         receipt_id = uuid4()
         db_session.add(AgentIntakeReceipt(id=receipt_id, address_key=key, author_id=author,
@@ -60,13 +66,11 @@ async def test_existing_workflow_scoped_rows_keep_receipts_and_detect_ambiguity(
         await db_session.commit()
         replay = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
         assert replay.status_code == 202, replay.text
-        assert replay.json() == {"receipt_id": str(receipt_id), "conversation_id": str(conversations[0]),
+        assert replay.json() == {"receipt_id": str(receipt_id), "conversation_id": str(conversations[1]),
                                  "duplicate": True, "run_id": None}
-        await historical_thread()
-        await db_session.commit()
-        ambiguous = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
-        assert ambiguous.status_code == 409, ambiguous.text
-        assert "Multiple existing conversations" in ambiguous.text
+        changed = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers,
+                                  json={**payload, "content": "Different again"})
+        assert changed.status_code == 409, changed.text
         saved = await db_session.get_one(AgentIntakeReceipt, receipt_id)
         assert saved.address_key == key
         assert saved.reply == "Public reply already delivered"
@@ -96,8 +100,9 @@ async def test_pending_question_keeps_its_original_thread_despite_historical_for
     payload = request.model_dump(mode="json")
     threads = []
 
-    async def old_address():
-        thread = Conversation(id=uuid4(), user_id=owner, channel=ADDRESSED_CHANNEL)
+    async def old_address(day):
+        thread = Conversation(id=uuid4(), user_id=owner, channel=ADDRESSED_CHANNEL,
+                              created_at=datetime(2026, 1, day, tzinfo=timezone.utc))
         threads.append(thread.id)
         db_session.add(thread)
         await db_session.flush()
@@ -117,13 +122,18 @@ async def test_pending_question_keeps_its_original_thread_despite_historical_for
         return poll_until(check, max_wait=30, interval=0.2)
 
     try:
-        await old_address()
+        await old_address(2)
         first = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
         assert first.status_code == 202, first.text
         assert first.json()["conversation_id"] == str(threads[0])
         question = committed(first.json()["receipt_id"])
         assert question and question["respondent_user_id"] == str(bob_user.user_id)
-        await old_address()
+        await old_address(1)
+        fresh = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers,
+                                json={**payload, "external_message_id": "fresh", "content": "Hello"})
+        assert fresh.status_code == 202, fresh.text
+        assert fresh.json()["conversation_id"] == str(threads[1])
+        assert committed(fresh.json()["receipt_id"])["reply"] == "ok"
         answer = {**payload, "external_message_id": "answer", "author_user_id": str(bob_user.user_id),
                   "respondent_user_id": None, "content": "ABC", "input_request_id": question["input_request_id"]}
         ready = Barrier(2)

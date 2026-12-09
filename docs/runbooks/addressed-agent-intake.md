@@ -111,6 +111,8 @@ The accepted answer becomes evidence on the original conversation. The Worker re
 
 ## Existing conversations during upgrade
 
-Historical address keys and their receipt references stay in place. Ordinary intake checks the stored owner, organization and external address. A unique match keeps its conversation ID, including when the original workflow has been deleted. When two earlier workflows created different histories for the same scoped address, ordinary intake returns HTTP 409. A matched outstanding question still selects its original conversation by request ID. Never merge these transcripts or replay the original provider effects automatically.
+Ordinary intake matches the existing caller/owner, organization and external address. If earlier workflows forked that address, the next new message automatically continues the earliest-created thread. The conversation ID breaks timestamp ties. Changing the intake workflow leaves the choice stable.
 
-Before switching intake traffic, inventory historical forks and record which addresses, if any, require operator reconciliation. Avoid overlapping old and new intake writers during the cutover because older binaries still lock by workflow. No SDK client update is needed. The configured reply workflow remains an explicit delivery destination and can read its receipt with current reach; the actual run retains its original authorization provenance.
+An identical retry returns its original receipt and conversation, including on another historical fork. If both forks recorded that exact payload, the earliest matching thread supplies the receipt. Reusing the ID with a different payload from every recorded version returns HTTP 409. An answer carrying an outstanding request ID continues on the thread that asked the question. Existing transcripts, receipt links and completed provider effects stay in place.
+
+Finish switching the intake writers together because older binaries still lock by workflow. The SDK call stays the same. The configured reply subscriber still needs current reach, and a resumed run keeps its original execution authority.
