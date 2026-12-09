@@ -269,12 +269,15 @@ async def test_admit_kubernetes_platform_job_rejects_persisted_stop_intent(
 
 
 @pytest.mark.asyncio
-async def test_runner_closes_shared_storage_then_the_database_when_a_job_fails(
+async def test_runner_shares_storage_and_closes_it_before_the_database_when_a_job_fails(
     monkeypatch,
 ) -> None:
-    closed: list[str] = []
+    events: list[str] = []
     monkeypatch.setattr(kubernetes_runner, "configure_service_logging", Mock())
     monkeypatch.setattr(kubernetes_runner, "init_db", AsyncMock())
+    monkeypatch.setattr(
+        kubernetes_runner, "share_storage_clients", Mock(side_effect=lambda: events.append("share"))
+    )
     monkeypatch.setattr(
         kubernetes_runner,
         "run_kubernetes_platform_job",
@@ -283,13 +286,13 @@ async def test_runner_closes_shared_storage_then_the_database_when_a_job_fails(
     monkeypatch.setattr(
         kubernetes_runner,
         "close_shared_storage_clients",
-        AsyncMock(side_effect=lambda: closed.append("storage")),
+        AsyncMock(side_effect=lambda: events.append("storage")),
     )
     monkeypatch.setattr(
-        kubernetes_runner, "close_db", AsyncMock(side_effect=lambda: closed.append("database"))
+        kubernetes_runner, "close_db", AsyncMock(side_effect=lambda: events.append("database"))
     )
 
     with pytest.raises(RuntimeError, match="job failed"):
         await kubernetes_runner._main(str(uuid4()), str(uuid4()))
 
-    assert closed == ["storage", "database"]
+    assert events == ["share", "storage", "database"]

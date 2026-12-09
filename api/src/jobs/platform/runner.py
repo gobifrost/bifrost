@@ -13,7 +13,7 @@ from sqlalchemy import select
 from shared.app_build_errors import APP_BUILD_JOB_TYPES, app_build_memory_message
 from src.core.database import close_db, get_db_context, init_db
 from src.core.log_safety import configure_service_logging
-from src.core.storage import close_shared_storage_clients
+from src.core.storage import close_shared_storage_clients, share_storage_clients
 from src.jobs.platform.base import (
     PlatformJobCancelled,
     PlatformJobContext,
@@ -167,6 +167,7 @@ async def run_claimed_platform_job(job_id: UUID, lease_token: UUID) -> bool:
 
 async def _main(job_id: str, lease_token: str) -> int:
     await init_db()
+    share_storage_clients()
     try:
         completed = await run_claimed_platform_job(
             UUID(job_id),

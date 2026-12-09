@@ -1,12 +1,16 @@
 """Native Azure Blob behavior behind the object-store contract."""
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator, Mapping, Sequence
+import os
+from collections.abc import AsyncIterator, Hashable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from types import TracebackType
 from typing import Any, Literal, Self, cast
 from uuid import uuid4
@@ -25,6 +29,8 @@ from src.core.storage.contracts import (
 logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(
     logging.WARNING
 )
+
+logger = logging.getLogger(__name__)
 
 STREAM_PART_SIZE = 8 * 1024**2
 COPY_PART_SIZE = 256 * 1024**2
@@ -239,8 +245,97 @@ class _AzureObjectBody:
             yield chunk
 
 
+@dataclass
+class _SharedClient:
+    """One credential and one connection pool, so a token and a connection
+    outlive the request that opened them."""
+
+    account: Hashable
+    service: Any
+    credential: Any
+    containers: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class _Sharing:
+    """A service's own event loop, on which stores share one client."""
+
+    pid: int
+    loop: asyncio.AbstractEventLoop
+    client: _SharedClient | None = None
+
+
+_sharing: _Sharing | None = None
+_sharing_lock = Lock()
+# A forked child keeps its parent's client referenced and never uses it.
+# Collecting it would close the parent's connections through the event-loop
+# selector the child inherited.
+_parents_sharing: list[_Sharing] = []
+
+
+def _reset_shared_azure_after_fork() -> None:
+    """Stop sharing in a forked child, and replace a possibly locked parent
+    mutex."""
+    global _sharing, _sharing_lock
+    if _sharing is not None:
+        _parents_sharing.append(_sharing)
+    _sharing = None
+    _sharing_lock = Lock()
+
+
+os.register_at_fork(after_in_child=_reset_shared_azure_after_fork)
+
+
+def _account_identity(settings: Settings) -> Hashable:
+    """Every setting that selects the account and its credential; never log it."""
+    return (
+        settings.azure_blob_account_url, settings.azure_blob_account_name,
+        settings.azure_blob_auth, settings.azure_blob_account_key,
+        settings.azure_blob_managed_identity_client_id,
+    )
+
+
+def share_azure_client_on_this_loop() -> None:
+    """Let stores on the running event loop share one client.
+
+    Only a service whose loop lasts as long as the process calls this, and it
+    calls ``close_shared_azure_client`` before that loop ends. A store on any
+    other loop opens and closes its own client, so no client outlives the
+    loop that owns its connections."""
+    global _sharing
+    with _sharing_lock:
+        _sharing = _Sharing(os.getpid(), asyncio.get_running_loop())
+
+
+async def close_shared_azure_client() -> None:
+    """Stop sharing and close the shared client, from the loop that shares it."""
+    global _sharing
+    with _sharing_lock:
+        sharing = _sharing
+        if sharing is None:
+            return
+        if sharing.pid != os.getpid() or sharing.loop is not asyncio.get_running_loop():
+            logger.warning("Refusing to close shared Azure Blob client from another loop or process")
+            return
+        _sharing = None
+    shared = sharing.client
+    if shared is None:
+        return
+    try:
+        await shared.service.close()
+    finally:
+        close_credential = getattr(shared.credential, "close", None)
+        if close_credential is not None:
+            await close_credential()
+
+
 class AzureObjectStore:
-    """One configured container, with provider-owned connection lifecycle."""
+    """One configured container, with provider-owned connection lifecycle.
+
+    On a service's sharing loop (``share_azure_client_on_this_loop``) the
+    store borrows the shared client, which ``close_shared_azure_client``
+    closes. On any other loop, or with other account settings, the store
+    opens its own client and closes it on exit."""
 
     def __init__(self, namespace: str, settings: Settings):
         if not namespace:
@@ -250,6 +345,7 @@ class AzureObjectStore:
         self._credential: Any = None
         self._service: Any = None
         self._container: Any = None
+        self._owns_client = True
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -295,6 +391,9 @@ class AzureObjectStore:
     async def close(self) -> None:
         service, credential = self._service, self._credential
         self._service = self._container = self._credential = None
+        if not self._owns_client:
+            self._owns_client = True
+            return
         try:
             if service is not None:
                 await service.close()
@@ -304,6 +403,36 @@ class AzureObjectStore:
                 await close_credential()
 
     async def _ensure_client(self) -> None:
+        account = _account_identity(self._settings)
+        with _sharing_lock:
+            sharing = _sharing
+            if (
+                sharing is not None
+                and sharing.pid == os.getpid()
+                and sharing.loop is asyncio.get_running_loop()
+            ):
+                if sharing.client is None:
+                    # Raising here leaves the half-built client owned by this
+                    # store, so __aenter__ closes it.
+                    self._open_client()
+                    sharing.client = _SharedClient(account, self._service, self._credential)
+                    self._owns_client = False
+                shared = sharing.client
+                if shared.account == account:
+                    container = shared.containers.get(self._namespace)
+                    if container is None:
+                        container = shared.service.get_container_client(self._namespace)
+                        shared.containers[self._namespace] = container
+                    self._service, self._credential = shared.service, shared.credential
+                    self._container = container
+                    self._owns_client = False
+                    return
+        # Off the sharing loop, or with other account settings, this store
+        # owns its own client.
+        self._open_client()
+        self._container = self._service.get_container_client(self._namespace)
+
+    def _open_client(self) -> None:
         from azure.storage.blob.aio import BlobServiceClient
 
         settings = self._settings
@@ -327,7 +456,6 @@ class AzureObjectStore:
             )
         self._credential = credential
         self._service = BlobServiceClient(settings.azure_blob_account_url, credential=credential)
-        self._container = self._service.get_container_client(self._namespace)
 
     def serialize_version(self, version: ObjectVersion) -> str:
         # Versions are already opaque quoted entity-tags; persist them verbatim.

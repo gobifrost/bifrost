@@ -385,22 +385,25 @@ async def test_runner_refuses_unknown_payload_version(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_runner_closes_shared_storage_then_the_database_when_a_job_fails(
+async def test_runner_shares_storage_and_closes_it_before_the_database_when_a_job_fails(
     monkeypatch,
 ) -> None:
     from src.jobs.platform import runner
 
-    closed: list[str] = []
+    events: list[str] = []
     monkeypatch.setattr(runner, "init_db", AsyncMock())
+    monkeypatch.setattr(
+        runner, "share_storage_clients", MagicMock(side_effect=lambda: events.append("share"))
+    )
     monkeypatch.setattr(
         runner, "run_claimed_platform_job", AsyncMock(side_effect=RuntimeError("job failed"))
     )
     monkeypatch.setattr(
-        runner, "close_shared_storage_clients", AsyncMock(side_effect=lambda: closed.append("storage"))
+        runner, "close_shared_storage_clients", AsyncMock(side_effect=lambda: events.append("storage"))
     )
-    monkeypatch.setattr(runner, "close_db", AsyncMock(side_effect=lambda: closed.append("database")))
+    monkeypatch.setattr(runner, "close_db", AsyncMock(side_effect=lambda: events.append("database")))
 
     with pytest.raises(RuntimeError, match="job failed"):
         await runner._main(str(uuid4()), str(uuid4()))
 
-    assert closed == ["storage", "database"]
+    assert events == ["share", "storage", "database"]

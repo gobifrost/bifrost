@@ -1,5 +1,6 @@
 """Synthetic Azure Blob boundaries; these do not qualify a live identity."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -10,9 +11,10 @@ from pydantic import SecretStr, ValidationError
 
 from src.config import Settings
 from src.core.storage import (
-    object_store, storage_configured, storage_identity, sync_object_store,
-    workspace_mirror,
+    close_shared_storage_clients, object_store, share_storage_clients,
+    storage_configured, storage_identity, sync_object_store, workspace_mirror,
 )
+from src.core.storage import azure as azure_storage
 from src.core.storage.azure import (
     AzureObjectStore, SyncAzureObjectStore, _content_settings, _metadata,
     _service_error, _unmetadata, _version,
@@ -69,6 +71,12 @@ def _props(**overrides):
     }
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+@pytest.fixture(autouse=True)
+def no_shared_client(monkeypatch):
+    monkeypatch.setattr(azure_storage, "_sharing", None)
+    monkeypatch.setattr(azure_storage, "_parents_sharing", [])
 
 
 @pytest.fixture
@@ -821,8 +829,23 @@ def test_sync_construction_failure_releases_owned_identity(monkeypatch):
     credential.close.assert_called_once()
 
 
+def _services(monkeypatch) -> list[MagicMock]:
+    import azure.storage.blob.aio
+
+    made: list[MagicMock] = []
+
+    def service(*_args, **_kwargs):
+        made.append(MagicMock(close=AsyncMock()))
+        return made[-1]
+
+    monkeypatch.setattr(azure.storage.blob.aio, "BlobServiceClient", MagicMock(side_effect=service))
+    return made
+
+
 @pytest.mark.asyncio
-async def test_async_identity_selection_and_closure(monkeypatch):
+async def test_stores_on_a_sharing_loop_share_one_identity_and_client_until_the_service_closes_them(
+    monkeypatch,
+):
     import azure.identity.aio
     import azure.storage.blob.aio
 
@@ -834,13 +857,124 @@ async def test_async_identity_selection_and_closure(monkeypatch):
     monkeypatch.setattr(azure.identity.aio, "ManagedIdentityCredential", identity)
     monkeypatch.setattr(azure.storage.blob.aio, "BlobServiceClient", factory)
     config = settings(azure_blob_auth="managed_identity", azure_blob_account_key=None)
-    async with AzureObjectStore("contract", config) as store:
-        identity.assert_called_once_with(client_id=None)
-        factory.assert_called_once_with(config.azure_blob_account_url, credential=credential)
-        service.get_container_client.assert_called_once_with("contract")
-        assert store._container is service.get_container_client.return_value
+    share_storage_clients()
+    async with AzureObjectStore("contract", config) as first:
+        assert first._container is service.get_container_client.return_value
+    async with AzureObjectStore("contract", config) as second:
+        assert second._container is service.get_container_client.return_value
+
+    identity.assert_called_once_with(client_id=None)
+    factory.assert_called_once_with(config.azure_blob_account_url, credential=credential)
+    service.get_container_client.assert_called_once_with("contract")
+    service.close.assert_not_awaited()
+    credential.close.assert_not_awaited()
+
+    await close_shared_storage_clients()
     service.close.assert_awaited_once()
     credential.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_loop_that_does_not_share_gives_each_store_its_own_client(monkeypatch):
+    made = _services(monkeypatch)
+
+    async with AzureObjectStore("contract", settings()):
+        pass
+    async with AzureObjectStore("contract", settings()):
+        pass
+
+    [first, second] = made
+    first.close.assert_awaited_once()
+    second.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_store_on_another_loop_owns_and_closes_its_client(monkeypatch):
+    made = _services(monkeypatch)
+    share_storage_clients()
+    async with AzureObjectStore("contract", settings()):
+        pass
+
+    async def use() -> None:
+        async with AzureObjectStore("contract", settings()):
+            pass
+
+    await asyncio.to_thread(asyncio.run, use())
+
+    [shared, other_loop] = made
+    shared.close.assert_not_awaited()
+    other_loop.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_only_the_sharing_loop_closes_the_shared_client(monkeypatch):
+    made = _services(monkeypatch)
+    share_storage_clients()
+    async with AzureObjectStore("contract", settings()):
+        pass
+
+    await asyncio.to_thread(asyncio.run, close_shared_storage_clients())
+    made[0].close.assert_not_awaited()
+
+    await close_shared_storage_clients()
+    made[0].close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_other_account_settings_get_their_own_client(monkeypatch):
+    made = _services(monkeypatch)
+    share_storage_clients()
+
+    async with AzureObjectStore("contract", settings()):
+        pass
+    async with AzureObjectStore(
+        "contract", settings(azure_blob_account_url="https://other.blob.core.windows.net")
+    ):
+        pass
+
+    [shared, other_account] = made
+    shared.close.assert_not_awaited()
+    other_account.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_forked_child_keeps_but_never_uses_or_closes_the_parents_client(monkeypatch):
+    made = _services(monkeypatch)
+    share_storage_clients()
+    async with AzureObjectStore("contract", settings()):
+        pass
+
+    azure_storage._reset_shared_azure_after_fork()
+    async with AzureObjectStore("contract", settings()) as child:
+        assert child._service is made[1]
+    await close_shared_storage_clients()
+
+    parent, child_client = made
+    parent.close.assert_not_awaited()
+    child_client.close.assert_awaited_once()
+    [inherited] = azure_storage._parents_sharing
+    assert inherited.client is not None and inherited.client.service is parent
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_fails_to_build_is_released_and_never_shared(monkeypatch):
+    import azure.identity.aio
+    import azure.storage.blob.aio
+
+    credential = SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr(azure.identity.aio, "ManagedIdentityCredential", MagicMock(return_value=credential))
+    monkeypatch.setattr(
+        azure.storage.blob.aio, "BlobServiceClient", MagicMock(side_effect=RuntimeError("build"))
+    )
+    config = settings(azure_blob_auth="managed_identity", azure_blob_account_key=None)
+    share_storage_clients()
+
+    with pytest.raises(RuntimeError, match="build"):
+        async with AzureObjectStore("contract", config):
+            pass
+
+    credential.close.assert_awaited_once()
+    assert azure_storage._sharing is not None and azure_storage._sharing.client is None
 
 
 def test_sync_read_validates_and_maps_errors():
