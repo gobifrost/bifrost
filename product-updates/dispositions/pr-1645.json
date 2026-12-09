@@ -1,0 +1,10 @@
+{
+  "key": "pr:1645",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine repair to permission proposals for existing integration mapping SDK helpers.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1645"]
+  }
+}
