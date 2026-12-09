@@ -14,7 +14,6 @@ from bifrost.models import AgentReceiveRequest
 from src.models.enums import ADDRESSED_CHANNEL
 from src.models.orm import Conversation
 from src.models.orm.agent_intake import AgentConversationAddress, AgentIntakeReceipt
-from tests.e2e.api.test_agent_intake import addressed_model  # noqa: F401 (shared Worker fixture)
 
 
 def legacy_digest(value):

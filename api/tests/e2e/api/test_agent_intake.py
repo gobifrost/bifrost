@@ -8,7 +8,6 @@ from sqlalchemy import delete, select
 
 from src.models.enums import MessageRole
 from src.models.orm import AgentRun, Conversation, Event, EventSource, Message
-from src.models.orm.ai_models import AIModelAssignment
 from tests.e2e.api.test_builtin_events import _wait_for_delivery
 from tests.e2e.conftest import write_and_register
 
@@ -43,55 +42,6 @@ async def accept_addressed_reply(_event: dict) -> dict:
         "verified_destination": destination,
     }
 '''
-
-
-@pytest_asyncio.fixture
-async def addressed_model(e2e_client, platform_admin, db_session):
-    headers = platform_admin.headers
-    assignments_path = "/api/admin/ai/assignments"
-    previous = e2e_client.get(assignments_path, headers=headers)
-    assert previous.is_success, previous.text
-    previous_id = next(
-        (entry["profile_id"] for entry in previous.json() if entry["assignment_key"] == "chat_default"),
-        None,
-    )
-    connection = e2e_client.post("/api/admin/ai/connections", headers=headers, json={
-        "name": f"Addressed Chat {uuid4().hex[:8]}",
-        "provider": "openai_compatible",
-        "api_key": "fixture-key",
-        "endpoint": "http://scheduler-fixtures:8080/v1",
-    })
-    assert connection.status_code == 201, connection.text
-    connection_id = connection.json()["id"]
-    profile_id = None
-    try:
-        profile = e2e_client.post("/api/admin/ai/profiles", headers=headers, json={
-            "name": f"Addressed Chat {uuid4().hex[:8]}",
-            "connection_id": connection_id,
-            "model": "fixture-addressed-chat",
-            "capabilities": {"source": "manual", "tool_calling": True},
-            "enabled_for_chat": True,
-        })
-        assert profile.status_code == 201, profile.text
-        profile_id = profile.json()["id"]
-        assigned = e2e_client.put(
-            f"{assignments_path}/chat_default", headers=headers, json={"profile_id": profile_id},
-        )
-        assert assigned.is_success, assigned.text
-        yield profile_id
-    finally:
-        if profile_id is not None:
-            if previous_id is not None:
-                e2e_client.put(
-                    f"{assignments_path}/chat_default", headers=headers, json={"profile_id": previous_id},
-                ).raise_for_status()
-            # The first configured model also receives the other default assignments.
-            await db_session.execute(
-                delete(AIModelAssignment).where(AIModelAssignment.profile_id == UUID(profile_id))
-            )
-            await db_session.commit()
-            e2e_client.delete(f"/api/admin/ai/profiles/{profile_id}", headers=headers).raise_for_status()
-        e2e_client.delete(f"/api/admin/ai/connections/{connection_id}", headers=headers).raise_for_status()
 
 
 @pytest_asyncio.fixture
@@ -280,12 +230,16 @@ async def test_external_thread_continues_when_intake_workflow_changes(
     e2e_client, platform_admin, alice_user, org1, addressed_model, addressed_relay, db_session,
 ):
     """Authorized intake workflows share one verified external conversation."""
-    from tests.e2e.conftest import execute_workflow_sync
+    from tests.e2e.conftest import execute_workflow_sync, poll_until
 
     headers = platform_admin.headers
     reply_workflow_id, sources = addressed_relay
     paths = []
     receipts = []
+
+    def is_settled(run_id):
+        result = e2e_client.get(f"/api/agent-runs/{run_id}", headers=headers)
+        return result.is_success and result.json()["status"] in {"completed", "failed", "cancelled"}
 
     def run(workflow_id, message_id, subject="teams.dm", **input_data):
         job = execute_workflow_sync(
@@ -359,11 +313,7 @@ async def {name}(
             assert opened.status_code == 404
     finally:
         # Finish queued runs before discarding the installed fixtures.
-        from tests.e2e.conftest import poll_until
         for run_id in {entry["run_id"] for entry in receipts if entry.get("run_id")}:
-            def settled():
-                result = e2e_client.get(f"/api/agent-runs/{run_id}", headers=headers)
-                return result.is_success and result.json()["status"] in {"completed","failed","cancelled"}
-            assert poll_until(settled, max_wait=30, interval=0.2)
+            assert poll_until(lambda: is_settled(run_id), max_wait=30, interval=0.2)
         for path in paths:
             e2e_client.delete(f"/api/files/editor?path={path}", headers=headers).raise_for_status()
