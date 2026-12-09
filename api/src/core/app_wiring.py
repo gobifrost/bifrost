@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.exc import IntegrityError, NoResultFound, OperationalError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.models.contracts.common import ErrorResponse
 
@@ -207,6 +209,27 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
 
+class _HTTPMiddleware:
+    """Run ``call`` around each HTTP request as plain ASGI.
+
+    ``@app.middleware("http")`` (Starlette's ``BaseHTTPMiddleware``) runs the
+    rest of the app in a separate task and streams its response through a
+    memory stream and a wrapper response, on every request. This runs it in
+    the request's own task and passes its messages straight through."""
+
+    def __init__(
+        self, app: ASGIApp, call: Callable[[Scope, Receive, Send, ASGIApp], Awaitable[None]]
+    ) -> None:
+        self.app = app
+        self.call = call
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        await self.call(scope, receive, send, self.app)
+
+
 def install_request_context_middleware(app: FastAPI) -> None:
     """Install the request-scoped context middleware on ``app``.
 
@@ -226,9 +249,9 @@ def install_request_context_middleware(app: FastAPI) -> None:
     part of the public ASGI routing contract, not a FastAPI/Starlette
     implementation detail. ``emit_audit()`` reads ``scope["route"]`` at
     emission time to resolve the catalog operation id for the audit row;
-    this middleware also reads it (after ``call_next`` returns, once routing
-    has necessarily happened) to feed the workflow-operation-usage counter
-    for engine-token requests carrying an ``engine_workflow_id`` claim.
+    this middleware also reads it (when the response starts, once routing
+    has necessarily happened) to feed the workflow-operation-usage
+    counter for engine-token requests carrying an ``engine_workflow_id`` claim.
     """
     from shared import access_checks
     from src.core.rate_limit import get_client_ip
@@ -250,8 +273,10 @@ def install_request_context_middleware(app: FastAPI) -> None:
         set_request_scope,
     )
 
-    @app.middleware("http")
-    async def request_context_middleware(request: Request, call_next):
+    async def request_context_middleware(
+        scope: Scope, receive: Receive, send: Send, downstream: ASGIApp
+    ) -> None:
+        request = Request(scope)
         # Set watch session ID from header
         set_request_session_id(request.headers.get("x-bifrost-watch-session"))
 
@@ -351,24 +376,11 @@ def install_request_context_middleware(app: FastAPI) -> None:
         # Attribution only: feeds the workflow-operation-usage counter below,
         # never read for authorization.
         engine_workflow_id = None if runtime_principal is None else runtime_principal.workflow_id
+        if engine_workflow_id:
+            send = _counting_operation_usage(send, str(engine_workflow_id), scope)
 
         try:
-            response = await call_next(request)
-            # Routing has necessarily happened by now, so request.scope["route"]
-            # (if any route matched) is populated. A request whose credential
-            # was refused (401) used no operation.
-            if engine_workflow_id and response.status_code != 401:
-                route = request.scope.get("route")
-                if route is not None:
-                    operation_key = (
-                        getattr(route, "operation_id", None)
-                        or f"{request.method} {route.path}"
-                    )
-                    await _record_workflow_operation_usage(
-                        str(engine_workflow_id), operation_key
-                    )
-            if collector is not None:
-                _judge_after_response(request, response, collector)
+            await downstream(scope, receive, send)
         finally:
             access_checks.stop_collecting(checks_token)
             # Reset context after request
@@ -376,27 +388,42 @@ def install_request_context_middleware(app: FastAPI) -> None:
             set_request_session_id(None)
             clear_actor(actor_token)
             clear_request_scope(scope_token)
-        return response
+        if collector is not None:
+            await _judge_after_response(request, collector)
+
+    app.add_middleware(_HTTPMiddleware, call=request_context_middleware)
 
 
-def _judge_after_response(request: Request, response, collector) -> None:
-    """Write a request's collected access checks after the
-    response is sent (see ``shared.access_checks``), so the client never waits for it."""
-    from starlette.background import BackgroundTask, BackgroundTasks
+def _counting_operation_usage(send: Send, workflow_id: str, scope: Scope) -> Send:
+    """Wrap ``send`` to count the matched operation once its response starts.
 
+    Routing has necessarily happened by then, so ``scope["route"]`` (if any
+    route matched) is populated. A request whose credential was refused
+    (401) used no operation."""
+
+    async def send_counting_usage(message: Message) -> None:
+        if message["type"] == "http.response.start" and message["status"] != 401:
+            route = scope.get("route")
+            if route is not None:
+                operation_key = (
+                    getattr(route, "operation_id", None)
+                    or f"{scope['method']} {route.path}"
+                )
+                await _record_workflow_operation_usage(workflow_id, operation_key)
+        await send(message)
+
+    return send_counting_usage
+
+
+async def _judge_after_response(request: Request, collector) -> None:
+    """Write a request's collected access checks once its whole response
+    has been sent (see ``shared.access_checks``), so the client never waits for it."""
     from src.services.access_check_writer import flush_detached
 
     route = request.scope.get("route")
     path = getattr(route, "path", None) or request.url.path
     operation = getattr(route, "operation_id", None) or f"{request.method} {path}"
-    judge = BackgroundTask(flush_detached, collector, operation=operation, route=(request.method, path))
-    if response.background is None:
-        response.background = judge
-        return
-    tasks = BackgroundTasks()
-    tasks.add_task(response.background)
-    tasks.add_task(judge)
-    response.background = tasks
+    await flush_detached(collector, operation=operation, route=(request.method, path))
 
 
 async def _record_workflow_operation_usage(workflow_id: str, operation_key: str) -> None:
