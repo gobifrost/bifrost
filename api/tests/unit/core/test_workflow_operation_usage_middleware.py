@@ -3,7 +3,7 @@ counter increment.
 
 Previously a synthetic per-route FastAPI dependency; now inline in the
 request-context middleware (src/core/app_wiring.py), read from
-``request.scope["route"]`` after ``call_next`` returns — routing has
+``request.scope["route"]`` when the response starts — routing has
 necessarily happened by then. Driven through the worker-local SDK socket
 app (the same middleware install_request_context_middleware wires onto the
 main app too, so this one app's coverage is representative of the shared
@@ -15,6 +15,8 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
 from src.core.principal import UserPrincipal
 from tests.helpers.runtime_tokens import legacy_engine_token
@@ -207,3 +209,67 @@ class TestWorkflowOperationUsageMiddleware:
                     headers={"Authorization": f"Bearer {token}"},
                 )
         assert response.status_code == 200, response.text
+
+    @pytest.mark.asyncio
+    async def test_a_refused_credential_counts_no_operation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        app = build_worker_sdk_app()
+
+        @app.get("/__test__/wf-usage-refused")
+        async def _refused():
+            raise HTTPException(status_code=401, detail="Not authenticated")
+
+        execution_id = uuid4()
+        token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
+        _install_runtime_principal(monkeypatch, execution_id, uuid4())
+
+        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        transport = httpx.ASGITransport(app=app)
+        with patch(
+            "src.core.redis_client.get_redis_client", return_value=fake_redis_client
+        ):
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://bifrost-engine"
+            ) as client:
+                response = await client.get(
+                    "/__test__/wf-usage-refused",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        assert response.status_code == 401, response.text
+        fake_pipe.hincrby.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_response_that_fails_after_starting_is_still_counted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The operation ran once its response started, even if the body
+        then fails or the client goes away."""
+        app = build_worker_sdk_app()
+
+        @app.get("/__test__/wf-usage-broken-stream")
+        async def _broken_stream():
+            async def body():
+                yield b"partial"
+                raise RuntimeError("stream broke")
+
+            return StreamingResponse(body())
+
+        execution_id = uuid4()
+        token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
+        _install_runtime_principal(monkeypatch, execution_id, uuid4())
+
+        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        transport = httpx.ASGITransport(app=app)
+        with patch(
+            "src.core.redis_client.get_redis_client", return_value=fake_redis_client
+        ):
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://bifrost-engine"
+            ) as client:
+                with pytest.raises(RuntimeError, match="stream broke"):
+                    await client.get(
+                        "/__test__/wf-usage-broken-stream",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+        fake_pipe.hincrby.assert_called_once()
