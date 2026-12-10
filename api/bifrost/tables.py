@@ -21,6 +21,7 @@ All methods are async and must be awaited.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import urlencode
 
@@ -34,6 +35,16 @@ from .models import (
     BulkUpsertResult,
 )
 from ._context import resolve_scope, _execution_context, get_effective_solution
+
+logger = logging.getLogger(__name__)
+
+# Unresolved tables already reported, per execution, so a read repeated in a
+# loop warns once in each run's log. Pooled worker processes outlive many
+# runs, so only the most recent executions are remembered.
+_REPORTED_EXECUTIONS_LIMIT = 256
+_reported_unresolved_tables: dict[
+    str | None, set[tuple[str, str | None, str | None]]
+] = {}
 
 
 def _current_context():
@@ -58,6 +69,62 @@ def _raise_unresolved_dev_table(response, client) -> None:
             request=response.request,
             response=response,
         )
+
+
+def _names_unresolved_table(response) -> bool:
+    """Whether a 404 says the table, rather than a document, was not found.
+
+    Table resolution answers ``Table '<ref>' not found`` for a table that does
+    not exist or is outside the caller's reach; a missing row answers
+    ``Document not found``.
+    """
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return False
+    return (
+        isinstance(detail, str)
+        and detail.startswith("Table '")
+        and detail.endswith("' not found")
+    )
+
+
+def _report_unresolved_table(
+    operation: str,
+    table: str,
+    scope: str | None,
+    solution: str | None,
+    result: str,
+) -> None:
+    """Warn, once per table per execution, that a read found no such table.
+
+    The read still returns its documented empty result; this only makes the
+    miss visible. Like the server, it does not say whether the table is
+    missing or inaccessible.
+    """
+    context = _current_context()
+    execution = context.execution_id if context is not None else None
+    reported = _reported_unresolved_tables.get(execution)
+    if reported is None:
+        if len(_reported_unresolved_tables) >= _REPORTED_EXECUTIONS_LIMIT:
+            del _reported_unresolved_tables[next(iter(_reported_unresolved_tables))]
+        reported = _reported_unresolved_tables[execution] = set()
+    key = (table, scope, solution)
+    if key in reported:
+        return
+    reported.add(key)
+    logger.warning(
+        "tables.%s: table %r was not found or is not accessible in %s%s; "
+        "returning %s",
+        operation,
+        table,
+        f"scope {scope!r}" if scope else "the default scope",
+        f" (solution {solution!r})" if solution else "",
+        result,
+        # Attribute the record to the line that called tables.<operation>:
+        # the engine keeps records from workflow code in the run's log.
+        stacklevel=3,
+    )
 
 
 def _scope_query(scope: str | None, solution: str | None = None) -> str:
@@ -445,7 +512,9 @@ class tables:
                 resolved scope. Unset → own install or _repo/. Per-call only.
 
         Returns:
-            DocumentData if found, None if not found.
+            DocumentData if found, None if not found. A table that does not
+            exist or is outside the caller's reach also returns None and
+            logs a warning, once per table per execution.
 
         Example:
             >>> doc = await tables.get("customers", "acme-001")
@@ -461,6 +530,8 @@ class tables:
             f"/api/tables/{table}/documents/{doc_id}{_scope_query(effective_scope, solution)}",
         )
         if response.status_code == 404:
+            if _names_unresolved_table(response):
+                _report_unresolved_table("get", table, effective_scope, solution, "None")
             return None
         raise_for_status_with_detail(response)
         data = response.json()
@@ -871,7 +942,9 @@ class tables:
 
         Returns:
             DocumentList: Query results with documents, total count, and
-            pagination info. Returns an empty list if the table doesn't exist,
+            pagination info. Returns an empty list, and logs a warning once per
+            table per execution, if the table doesn't exist or is outside the
+            caller's reach,
             except in Solution development where an unresolved table raises.
 
         Example:
@@ -901,7 +974,11 @@ class tables:
             retry_transient=True,
         )
         if response.status_code == 404:
+            # This route answers 404 only when the table does not resolve.
             _raise_unresolved_dev_table(response, client)
+            _report_unresolved_table(
+                "query", table, effective_scope, solution, "no documents"
+            )
             return DocumentList(documents=[], total=0, limit=limit, offset=offset)
         raise_for_status_with_detail(response)
         return DocumentList.model_validate(response.json())

@@ -6,6 +6,7 @@ Integration tests for actual API calls are in tests/integration/platform/.
 """
 
 import importlib
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -242,6 +243,87 @@ async def test_tables_query_forwards_document_id_pagination_and_skip_count(monke
             "skip_count": True,
         },
         retry_transient=True,
+    )
+
+
+def _not_found(detail: str) -> MagicMock:
+    response = MagicMock(status_code=404)
+    response.json.return_value = {"detail": detail}
+    return response
+
+
+@pytest.mark.asyncio
+async def test_tables_query_of_an_unresolved_table_warns_once(monkeypatch, caplog):
+    module = importlib.import_module("bifrost.tables")
+    from bifrost import tables
+
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=_not_found("Table 'customers' not found"))
+    monkeypatch.setattr(module, "get_client", lambda: client)
+    monkeypatch.setattr(module, "_reported_unresolved_tables", {})
+
+    with caplog.at_level(logging.WARNING, logger="bifrost.tables"):
+        first = await tables.query("customers", scope="global")
+        second = await tables.query("customers", scope="global")
+
+    assert first.documents == second.documents == []
+    assert first.total == second.total == 0
+    (record,) = caplog.records
+    assert record.getMessage() == (
+        "tables.query: table 'customers' was not found or is not accessible "
+        "in scope 'global'; returning no documents"
+    )
+    # Attributed to the calling line, which the engine keeps in a run's log.
+    assert record.pathname == __file__
+
+
+@pytest.mark.asyncio
+async def test_tables_unresolved_table_warns_once_in_each_execution(monkeypatch, caplog):
+    """A pooled worker process runs many executions; each run's log gets the warning."""
+    module = importlib.import_module("bifrost.tables")
+    from bifrost import tables
+
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=_not_found("Table 'customers' not found"))
+    monkeypatch.setattr(module, "get_client", lambda: client)
+    monkeypatch.setattr(module, "_reported_unresolved_tables", {})
+    runs = iter([MagicMock(execution_id="run-1")] * 2 + [MagicMock(execution_id="run-2")])
+    monkeypatch.setattr(module, "_current_context", lambda: next(runs))
+
+    with caplog.at_level(logging.WARNING, logger="bifrost.tables"):
+        for _ in range(3):
+            await tables.query("customers", scope="global")
+
+    assert len(caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_tables_get_warns_for_an_unresolved_table_not_a_missing_document(
+    monkeypatch, caplog
+):
+    module = importlib.import_module("bifrost.tables")
+    from bifrost import tables
+
+    client = MagicMock()
+    client.engine_request = AsyncMock(
+        side_effect=[
+            _not_found("Document not found"),
+            _not_found("Table 'customers' not found"),
+        ]
+    )
+    monkeypatch.setattr(module, "get_client", lambda: client)
+    monkeypatch.setattr(module, "_reported_unresolved_tables", {})
+
+    with caplog.at_level(logging.WARNING, logger="bifrost.tables"):
+        missing_document = await tables.get("customers", "acme-001", scope="global")
+        assert caplog.records == []
+        missing_table = await tables.get("customers", "acme-001", scope="global")
+
+    assert missing_document is None and missing_table is None
+    (record,) = caplog.records
+    assert record.getMessage() == (
+        "tables.get: table 'customers' was not found or is not accessible "
+        "in scope 'global'; returning None"
     )
 
 

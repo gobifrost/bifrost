@@ -40,6 +40,7 @@ def live_table_keys():
         "tag": tag,
         "table": f"slive_tbl_{tag}",
         "missing_table": f"slive_tbl_missing_{tag}",
+        "missing_get_table": f"slive_tbl_missing_get_{tag}",
         "write_table": f"slive_wtbl_{tag}",
     }
 
@@ -101,6 +102,7 @@ def live_tables_workflow(
     path = f"{name}.py"
     table = live_table_keys["table"]
     missing = live_table_keys["missing_table"]
+    missing_get = live_table_keys["missing_get_table"]
     created_name = f"slive_new_{live_table_keys['tag']}"
     content = f'''"""Stage 3a local table definitions/reads E2E workflow."""
 from bifrost import workflow, tables
@@ -118,6 +120,7 @@ async def {name}():
     active_total = await tables.count("{table}", where={{"status": "active"}})
     missing_doc = await tables.get("{table}", "row-missing")
     missing_query = await tables.query("{missing}")
+    missing_table_doc = await tables.get("{missing_get}", "row-a")
     missing_count = await tables.count("{missing}")
     created = await tables.create("{created_name}", description="stage 3a")
     listed_names = [t.name for t in await tables.list()]
@@ -133,6 +136,7 @@ async def {name}():
         "missing_doc": missing_doc,
         "missing_docs": missing_query.documents,
         "missing_total": missing_query.total,
+        "missing_table_doc": missing_table_doc,
         "missing_count": missing_count,
         "created_id": created.id,
         "created_listed": "{created_name}" in listed_names,
@@ -262,7 +266,22 @@ class TestSdkTablesLocalLiveE2E:
         assert out["missing_doc"] is None
         assert out["missing_docs"] == []
         assert out["missing_total"] == 0
+        assert out["missing_table_doc"] is None
         assert out["missing_count"] == 0
+        # Reads of an unresolved table say so in the run's log; a missing
+        # row in a table that resolves does not.
+        logs = e2e_client.get(
+            f"/api/executions/{result['execution_id']}/logs",
+            headers=platform_admin.headers,
+        )
+        assert logs.status_code == 200, logs.text
+        unresolved = sorted(
+            log["message"] for log in logs.json()
+            if log["level"] == "WARNING" and log["message"].startswith("tables.")
+        )
+        assert [message.split(":")[0] for message in unresolved] == ["tables.get", "tables.query"]
+        assert live_table_keys["missing_get_table"] in unresolved[0]
+        assert f"'{live_table_keys['missing_table']}'" in unresolved[1]
         # Definitions: create/list/delete round-trip through the live worker.
         assert out["created_id"]
         assert out["created_listed"] is True
