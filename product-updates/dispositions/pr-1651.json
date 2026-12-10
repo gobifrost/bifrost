@@ -1,0 +1,12 @@
+{
+  "key": "pr:1651",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational fix: the CLI watch-session listing reads an index instead of scanning Redis. Same sessions and responses; no user-facing change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1651"
+    ]
+  }
+}

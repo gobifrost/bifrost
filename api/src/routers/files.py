@@ -11,7 +11,6 @@ Auth: named workspace permissions and scoped file policy management.
 import asyncio
 import base64
 import hashlib
-import json
 import logging
 from datetime import datetime, timezone
 from typing import Literal
@@ -67,10 +66,12 @@ from shared.file_access import (
     tiers_for_backend_mode as _tiers_for_backend_mode,
 )
 from src.services.operation_catalog import operation_route
+from src.services.watch_sessions import (
+    active_watch_sessions,
+    end_watch_session,
+    record_watch_session,
+)
 from src.services.authorization.enforce import Caller, load_caller, require_permission, require_operation, authorize_operation, org_target, GLOBAL, allows_permission, user_reach
-
-# Watch session TTL — must be > CLI heartbeat interval (WATCH_HEARTBEAT_SECONDS in bifrost.cli)
-WATCH_SESSION_TTL_SECONDS = 120
 
 logger = logging.getLogger(__name__)
 
@@ -1298,17 +1299,16 @@ async def manage_watch_session(
     from src.core.pubsub import publish_file_activity
 
     session_id = request.session_id or "unknown"
-    key = f"bifrost:watch:{user.user_id}:{request.prefix}"
     r = await get_shared_redis()
 
     if request.action in ("start", "heartbeat"):
-        await r.setex(key, WATCH_SESSION_TTL_SECONDS, json.dumps({
-            "user_id": str(user.user_id),
-            "user_name": user.name or user.email or "CLI",
-            "prefix": request.prefix,
-            "session_id": session_id,
-            "started_at": datetime.now(timezone.utc).isoformat(),
-        }))
+        await record_watch_session(
+            r,
+            user_id=str(user.user_id),
+            user_name=user.name or user.email or "CLI",
+            prefix=request.prefix,
+            session_id=session_id,
+        )
         if request.action == "start":
             await publish_file_activity(
                 user_id=str(user.user_id),
@@ -1318,7 +1318,7 @@ async def manage_watch_session(
                 session_id=session_id,
             )
     elif request.action == "stop":
-        await r.delete(key)
+        await end_watch_session(r, user_id=str(user.user_id), prefix=request.prefix)
         await publish_file_activity(
             user_id=str(user.user_id),
             user_name=user.name or user.email or "CLI",
@@ -1338,14 +1338,7 @@ async def list_active_watchers(
     await authorize_operation(db, user, "workspace.files.watchers", GLOBAL)
     from src.core.cache.redis_client import get_shared_redis
 
-    r = await get_shared_redis()
-    keys = [k async for k in r.scan_iter("bifrost:watch:*")]
-    watchers = []
-    for key in keys:
-        data = await r.get(key)
-        if data:
-            watchers.append(json.loads(data))
-    return {"watchers": watchers}
+    return {"watchers": await active_watch_sessions(await get_shared_redis())}
 
 
 # =============================================================================

@@ -2234,7 +2234,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         "The scanner also counts two completion-marker dict.get calls on the hgetall result.",
     ),
     "src.routers.events._get_rate_limited_count": (1, "Rate-limit counter."),
-    "src.routers.files.list_active_watchers": (1, "Active file watchers (diagnostics)."),
     "src.routers.health.check_redis": (1, "Health probe."),
     "src.routers.jobs.get_job_status": (2, "Status of a job the caller started."),
     "src.routers.packages.get_packages_from_workers": (1, "Installed packages reported by workers."),
@@ -2288,6 +2287,7 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     "src.services.service_claim.ServiceClaimLoop._report_memory": (1, "Service memory report."),
     "src.services.service_log_flush.flush_attempt_logs": (2, "Moves a service attempt's log lines into the database."),
     "src.services.service_memory.read_service_memory": (1, "Service memory report."),
+    "src.services.watch_sessions.active_watch_sessions": (2, "Active CLI watch sessions (diagnostics)."),
     "src.services.work_dispatch.largest_budget": (1, "Largest executor budget the worker controller can launch."),
     "src.services.worker_pool.controller._publish_live": (
         1, "Which worker controllers are live and the builds they run (replacing outdated Jobs).",
