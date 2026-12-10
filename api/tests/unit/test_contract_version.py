@@ -447,7 +447,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
     # Addressed agent intake and the optional worker drain acknowledgement are additive.
-    "3d13f3a8504c27198be0634f9cbc83d4a95051ff23cdb57b071450574e4a304e"
+    # Magic login and its optional presentation branding are additive.
+    "9b71dd2816b96a5f605187a9998a51df252fc84161b9fc9ce59119ff5e3f3873"
 )
 
 

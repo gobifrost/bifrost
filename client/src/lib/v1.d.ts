@@ -25185,6 +25185,8 @@ export interface components {
             expires_in?: number | null;
             /** Display Name */
             display_name?: string | null;
+            /** Branding App Slug */
+            branding_app_slug?: string | null;
         };
         /** MagicLoginIssueResponse */
         MagicLoginIssueResponse: {
@@ -25204,7 +25206,11 @@ export interface components {
         /** MagicLoginPresentation */
         MagicLoginPresentation: {
             /** Display Name */
-            display_name: string | null;
+            display_name?: string | null;
+            /** App Name */
+            app_name?: string | null;
+            /** App Logo Webp */
+            app_logo_webp?: string | null;
         };
         /** MagicLoginRedeemRequest */
         MagicLoginRedeemRequest: {

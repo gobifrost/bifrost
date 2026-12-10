@@ -13,11 +13,14 @@ import { useApplicationName } from "@/lib/applicationName";
 export function SignInCard({
 	description,
 	children,
+	branding,
 }: {
 	description: ReactNode;
 	children: ReactNode;
+	branding?: { name: string; logo?: string };
 }) {
-	const applicationName = useApplicationName();
+	const platformName = useApplicationName();
+	const title = branding?.name ?? platformName;
 	const reducedMotion = useReducedMotion();
 
 	return (
@@ -39,15 +42,23 @@ export function SignInCard({
 							transition={{ duration: reducedMotion ? 0 : 0.22 }}
 							className="flex justify-center"
 						>
-							<Logo
-								type="square"
-								className="h-16 w-16"
-								alt={applicationName}
-							/>
+							{branding?.logo ? (
+								<img
+									src={branding.logo}
+									className="h-16 w-16 object-contain"
+									alt={title}
+								/>
+							) : (
+								<Logo
+									type="square"
+									className="h-16 w-16"
+									alt={platformName}
+								/>
+							)}
 						</motion.div>
 						<div className="space-y-1">
-							<h1 className="font-display text-2xl font-semibold tracking-tight">
-								{applicationName}
+							<h1 className="font-display text-2xl font-semibold tracking-tight break-words">
+								{title}
 							</h1>
 							<CardDescription className="text-base">
 								{description}

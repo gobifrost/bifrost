@@ -1,6 +1,7 @@
 """Credential issuing requires a live actor and a separate workflow approval."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from pydantic import ValidationError
 from shared.magic_login import (
     ISSUE_LOGIN_LINKS,
     MagicLoginUnavailable,
+    is_magic_login_enabled,
     require_issuer,
     validate_redirect_path,
 )
@@ -94,3 +96,21 @@ def test_display_name_is_optional_trimmed_plain_text(fields: dict, expected: str
 def test_display_name_requires_bounded_printable_text(display_name: str) -> None:
     with pytest.raises(ValidationError):
         MagicLoginIssueRequest(display_name=display_name)
+
+
+@pytest.mark.parametrize(("environment", "url", "enabled", "mfa", "expected"), [
+    ("development", "http://localhost:3000", False, False, True),
+    ("testing", "http://localhost:3000", False, True, True),
+    ("production", "https://bifrost.example.com", False, False, False),
+    ("production", "https://bifrost.example.com", True, True, False),
+    ("production", "http://bifrost.example.com", True, False, False),
+    ("production", "https://bifrost.example.com/subpath", True, False, False),
+    ("production", "https://bifrost.example.com", True, False, True),
+])
+def test_magic_login_respects_release_and_mfa_policy(
+    monkeypatch: pytest.MonkeyPatch, environment: str, url: str, enabled: bool, mfa: bool, expected: bool,
+) -> None:
+    monkeypatch.setattr("shared.magic_login.get_settings", lambda: SimpleNamespace(
+        environment=environment, public_url=url, magic_login_enabled=enabled, mfa_enabled=mfa,
+    ))
+    assert is_magic_login_enabled() is expected

@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/button";
 import type { components } from "@/lib/v1";
 
 export function MagicLink({ token }: { token?: string }) {
-	const [displayName, setDisplayName] = useState<string | null>(null);
+	const [presentation, setPresentation] = useState<
+		components["schemas"]["MagicLoginPresentation"] | null
+	>(null);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [failed, setFailed] = useState(false);
 
@@ -14,7 +16,7 @@ export function MagicLink({ token }: { token?: string }) {
 		if (!token) return;
 		const controller = new AbortController();
 
-		async function loadDisplayName() {
+		async function loadPresentation() {
 			try {
 				const response = await fetch("/auth/magic-link/presentation", {
 					method: "POST",
@@ -23,17 +25,16 @@ export function MagicLink({ token }: { token?: string }) {
 					signal: controller.signal,
 				});
 				if (response.ok) {
-					const label: components["schemas"]["MagicLoginPresentation"] =
+					const result: components["schemas"]["MagicLoginPresentation"] =
 						await response.json();
-					if (!controller.signal.aborted)
-						setDisplayName(label.display_name);
+					if (!controller.signal.aborted) setPresentation(result);
 				}
 			} catch {
 				// A display-only lookup does not gate confirmation.
 			}
 		}
 
-		void loadDisplayName();
+		void loadPresentation();
 		return () => controller.abort();
 	}, [token]);
 
@@ -67,8 +68,22 @@ export function MagicLink({ token }: { token?: string }) {
 		}
 	}
 
+	const appName = presentation?.app_name;
+	const appLogo = presentation?.app_logo_webp;
+	const branding = appName
+		? { name: appName, logo: appLogo ? `data:image/webp;base64,${appLogo}` : undefined }
+		: undefined;
+	const continueName = presentation?.display_name ?? appName ?? "Bifrost";
+
 	return (
-		<SignInCard description="Confirm to sign in to your account.">
+		<SignInCard
+			branding={branding}
+			description={
+				appName
+					? "Confirm to sign in with Bifrost."
+					: "Confirm to sign in to your account."
+			}
+		>
 			{!token || failed ? (
 				<Alert variant="destructive">
 					<AlertDescription>
@@ -86,7 +101,7 @@ export function MagicLink({ token }: { token?: string }) {
 				>
 					{isSubmitting
 						? "Signing You In…"
-						: `Continue to ${displayName || "Bifrost"}`}
+						: `Continue to ${continueName}`}
 				</Button>
 			)}
 		</SignInCard>

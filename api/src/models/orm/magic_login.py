@@ -19,6 +19,9 @@ class MagicLoginLink(Base):
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     redirect_path: Mapped[str] = mapped_column(String(1024))
     display_name: Mapped[str | None] = mapped_column(String(80))
+    branding_app_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL"), index=True,
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

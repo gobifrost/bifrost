@@ -1,6 +1,7 @@
 """Issue and consume one-time credentials for ordinary Bifrost browser sessions."""
 
 import re
+from base64 import b64encode
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -8,13 +9,17 @@ from secrets import token_urlsafe
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.human_sessions import SessionTokens, prepare_human_session, stage_human_session
+from shared.logo_processing import LOGO_THUMBNAIL_CONTENT_TYPE, LOGO_THUMBNAIL_MAX_BYTES
+from shared.models import MagicLoginPresentation
+from shared.resource_access import ResourceAccessResolver, ResourceKind
 from src.config import get_settings
 from src.core.database import get_db_context
 from src.models.contracts.workflow_permissions import WorkflowPermissionMode
+from src.models.orm.applications import Application
 from src.models.orm.magic_login import MagicLoginLink
 from src.models.orm.organizations import Organization
 from src.models.orm.users import User
@@ -38,11 +43,21 @@ class IssuedMagicLogin:
     url: str
 
 
-def is_local_magic_login_enabled() -> bool:
-    """The spike is reachable only on a loopback development instance."""
+def is_magic_login_enabled() -> bool:
+    """Keep local development available and honor the deployment's sign-in policy."""
     settings = get_settings()
     origin = urlsplit(settings.public_url)
-    return settings.environment == "development" and origin.hostname in {"localhost", "127.0.0.1", "::1"}
+    if (
+        not origin.hostname
+        or origin.username is not None
+        or origin.path not in {"", "/"}
+        or origin.query
+        or origin.fragment
+    ):
+        return False
+    if settings.environment in {"development", "testing"}:
+        return origin.scheme in {"http", "https"} and origin.hostname in {"localhost", "127.0.0.1", "::1"}
+    return settings.magic_login_enabled and origin.scheme == "https" and not settings.mfa_enabled
 
 
 def validate_redirect_path(path: str) -> str:
@@ -58,7 +73,7 @@ def validate_redirect_path(path: str) -> str:
     return path
 
 
-def require_issuer(caller: Caller, organization_id: UUID) -> None:
+def require_issuer(caller: Caller, organization_id: UUID) -> Caller:
     principal = caller.principal
     runtime = principal.runtime_authority
     if principal.embed or principal.workload_credential_id or principal.impersonation_session_id:
@@ -83,6 +98,7 @@ def require_issuer(caller: Caller, organization_id: UUID) -> None:
     # Workflow powers can never substitute for the run user's own role.
     actor = Caller(replace(principal, runtime_authority=None), caller.ctx)
     require_named_permission(actor, ISSUE_LOGIN_LINKS, organization_id)
+    return actor
 
 
 def _digest(value: str) -> str:
@@ -107,24 +123,49 @@ async def _eligible(db: AsyncSession, user: User, organization_id: UUID) -> bool
     )
 
 
+async def _resolve_branding_app(
+    db: AsyncSession, caller: Caller, organization_id: UUID, slug: str,
+) -> Application:
+    app = await db.scalar(
+        select(Application).where(
+            Application.slug == slug,
+            or_(Application.organization_id == organization_id, Application.organization_id.is_(None)),
+        )
+        .order_by(Application.organization_id.is_(None), Application.id)
+        .limit(1)
+        .with_for_update(read=True)
+    )
+    if app is None or not await ResourceAccessResolver(db, caller).can_read(
+        ResourceKind.APP, app, selected_organization_id=organization_id,
+    ):
+        raise MagicLoginUnavailable("Branding app is unavailable")
+    return app
+
+
 async def issue_magic_login(
     db: AsyncSession, caller: Caller, user_id: UUID, redirect_path: str, expires_in: int,
-    *, display_name: str | None = None,
+    *, display_name: str | None = None, branding_app_slug: str | None = None,
 ) -> IssuedMagicLogin:
     target = await db.get(User, user_id, with_for_update=True)
     if target is None or target.organization_id is None:
         raise MagicLoginUnavailable("User is unavailable")
-    require_issuer(caller, target.organization_id)
+    actor = require_issuer(caller, target.organization_id)
     if not await _eligible(db, target, target.organization_id):
         raise MagicLoginUnavailable("User is unavailable")
+    redirect_path = validate_redirect_path(redirect_path)
+    branding_app = (
+        await _resolve_branding_app(db, actor, target.organization_id, branding_app_slug)
+        if branding_app_slug is not None else None
+    )
     raw = token_urlsafe(32)
     link = MagicLoginLink(
         user_id=target.id,
         organization_id=target.organization_id,
         email=target.email,
         token_digest=_digest(raw),
-        redirect_path=validate_redirect_path(redirect_path),
+        redirect_path=redirect_path,
         display_name=display_name,
+        branding_app_id=branding_app.id if branding_app is not None else None,
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
     )
     db.add(link)
@@ -137,18 +178,41 @@ async def issue_magic_login(
     return IssuedMagicLogin(link, url)
 
 
-async def read_magic_login_display_name(db: AsyncSession, raw: str) -> str | None:
-    """Read only the issuer's label, without preparing a session or consuming the link."""
+async def read_magic_login_presentation(db: AsyncSession, raw: str) -> MagicLoginPresentation:
+    """Read only the confirmation copy and safe logo for a live credential."""
     if not _TOKEN.fullmatch(raw):
-        return None
-    return await db.scalar(
-        select(MagicLoginLink.display_name).where(
-            MagicLoginLink.token_digest == _digest(raw),
-            MagicLoginLink.revoked_at.is_(None),
-            MagicLoginLink.consumed_at.is_(None),
-            MagicLoginLink.expires_at > datetime.now(timezone.utc),
+        return MagicLoginPresentation()
+    row = (
+        await db.execute(
+            select(
+                MagicLoginLink.display_name, Application.name,
+                Application.logo_thumbnail_data, Application.logo_thumbnail_content_type,
+            )
+            .outerjoin(
+                Application,
+                (MagicLoginLink.branding_app_id == Application.id)
+                & or_(
+                    Application.organization_id == MagicLoginLink.organization_id,
+                    Application.organization_id.is_(None),
+                ),
+            )
+            .where(
+                MagicLoginLink.token_digest == _digest(raw),
+                MagicLoginLink.revoked_at.is_(None),
+                MagicLoginLink.consumed_at.is_(None),
+                MagicLoginLink.expires_at > datetime.now(timezone.utc),
+            )
         )
-    )
+    ).one_or_none()
+    if row is None:
+        return MagicLoginPresentation()
+    display_name, app_name, logo, content_type = row
+    if app_name:
+        app_name = "".join(character for character in app_name if character.isprintable()).strip()
+    app_logo_webp = None
+    if logo and len(logo) <= LOGO_THUMBNAIL_MAX_BYTES and content_type == LOGO_THUMBNAIL_CONTENT_TYPE:
+        app_logo_webp = b64encode(logo).decode("ascii")
+    return MagicLoginPresentation(display_name=display_name, app_name=app_name or None, app_logo_webp=app_logo_webp)
 
 
 async def redeem_magic_login(db: AsyncSession, raw: str) -> tuple[SessionTokens, str, User]:

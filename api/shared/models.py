@@ -644,6 +644,7 @@ class MagicLoginIssueRequest(BaseModel):
     redirect_path: str = Field(default="/", max_length=1024)
     expires_in: int | None = Field(default=None, ge=300, le=86400)
     display_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+    branding_app_slug: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = None
 
     @field_validator("display_name")
     @classmethod
@@ -664,7 +665,9 @@ class MagicLoginRedeemRequest(BaseModel):
 
 
 class MagicLoginPresentation(BaseModel):
-    display_name: str | None
+    display_name: str | None = None
+    app_name: str | None = None
+    app_logo_webp: str | None = None
 
 
 class MagicLoginRedeemResponse(BaseModel):

@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from shared.magic_login import (
-    MagicLoginUnavailable, is_local_magic_login_enabled, issue_magic_login, revoke_magic_login,
+    MagicLoginUnavailable, is_magic_login_enabled, issue_magic_login, revoke_magic_login,
 )
 from shared.models import MagicLoginIssueRequest, MagicLoginIssueResponse
 from src.config import get_settings
@@ -700,7 +700,7 @@ async def create_magic_login_link(
     user: CurrentActiveUser,
     db: DbSession,
 ) -> MagicLoginIssueResponse:
-    if not is_local_magic_login_enabled():
+    if not is_magic_login_enabled():
         raise HTTPException(404)
     await _magic_login_issuer_limit.check("magic_login_issue", str(user.user_id))
     try:
@@ -708,6 +708,7 @@ async def create_magic_login_link(
             db, await load_caller(db, user), user_id, request.redirect_path,
             request.expires_in or get_settings().magic_login_default_seconds,
             display_name=request.display_name,
+            branding_app_slug=request.branding_app_slug,
         )
     except PermissionDenied as exc:
         raise HTTPException(403, exc.detail) from None
@@ -724,7 +725,7 @@ async def create_magic_login_link(
     **operation_route("users.magic_login_links.revoke"),
 )
 async def revoke_magic_login_link(link_id: UUID, user: CurrentActiveUser, db: DbSession) -> None:
-    if not is_local_magic_login_enabled():
+    if not is_magic_login_enabled():
         raise HTTPException(404)
     try:
         await revoke_magic_login(db, await load_caller(db, user), link_id)

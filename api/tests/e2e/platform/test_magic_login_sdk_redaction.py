@@ -36,9 +36,12 @@ async def {name}(fail: bool = False):
     }})
     sdk = import_module("bifrost.users")
     with patch.object(sdk, "get_client", return_value=client):
-        link = await users.create_magic_link("fake-user-id", display_name={DISPLAY_NAME!r})
+        link = await users.create_magic_link(
+            "fake-user-id", display_name={DISPLAY_NAME!r}, branding_app_slug="review-desk",
+        )
     assert link.url == {FAKE_URL!r}
     assert client.engine_request.call_args.kwargs["json"]["display_name"] == {DISPLAY_NAME!r}
+    assert client.engine_request.call_args.kwargs["json"]["branding_app_slug"] == "review-desk"
     credential = link.url.split("#token=", 1)[1]
     message = f"Issued for {DISPLAY_NAME} using {{link.url}} and {{credential}}"
     logging.getLogger(__name__).info(message)

@@ -7118,6 +7118,112 @@
           "status": "intentionally_unsupported"
         },
         "rest": {
+          "operation_id": "users.magic_login_links.create",
+          "status": "exact_parity"
+        },
+        "sdk": {
+          "binding": null,
+          "status": "intentionally_unsupported"
+        }
+      },
+      "operation": {
+        "action_scopes": [
+          "users.issueloginlinks"
+        ],
+        "async_policy": "synchronous",
+        "audit_event": "auth.magic_link.issued",
+        "authorization_resolver": "Issue Login Links at the target user's organization and explicit restricted workflow grant if called from a workflow",
+        "cli": null,
+        "exclusions": {
+          "cli": "User lifecycle administration is available through the administrative UI and REST API, not the coding CLI.",
+          "manifest": "Users and their Role assignments are deployment-local identities, not portable manifest content.",
+          "mcp": "User lifecycle administration is intentionally excluded from coding-harness MCP tools.",
+          "native_builder": "User lifecycle administration is not a coding target.",
+          "sdk": "User lifecycle administration is not available to application SDKs."
+        },
+        "manifest": null,
+        "mcp": null,
+        "native_builder": false,
+        "operation_id": "users.magic_login_links.create",
+        "rest": {
+          "method": "POST",
+          "path": "/api/users/{user_id}/magic-login-links",
+          "request_model": "MagicLoginIssueRequest",
+          "response_model": "MagicLoginIssueResponse"
+        },
+        "side_effects": [],
+        "summary": "Issue a one-time sign-in link for a user",
+        "target_kind": "resource"
+      }
+    },
+    {
+      "observed": {
+        "cli": {
+          "path": null,
+          "status": "intentionally_unsupported"
+        },
+        "manifest": {
+          "entity": null,
+          "status": "intentionally_unsupported"
+        },
+        "mcp": {
+          "name": null,
+          "status": "intentionally_unsupported"
+        },
+        "rest": {
+          "operation_id": "users.magic_login_links.revoke",
+          "status": "exact_parity"
+        },
+        "sdk": {
+          "binding": null,
+          "status": "intentionally_unsupported"
+        }
+      },
+      "operation": {
+        "action_scopes": [
+          "users.issueloginlinks"
+        ],
+        "async_policy": "synchronous",
+        "audit_event": "auth.magic_link.revoked",
+        "authorization_resolver": "Issue Login Links at the link's organization and explicit restricted workflow grant if called from a workflow",
+        "cli": null,
+        "exclusions": {
+          "cli": "User lifecycle administration is available through the administrative UI and REST API, not the coding CLI.",
+          "manifest": "Users and their Role assignments are deployment-local identities, not portable manifest content.",
+          "mcp": "User lifecycle administration is intentionally excluded from coding-harness MCP tools.",
+          "native_builder": "User lifecycle administration is not a coding target.",
+          "sdk": "User lifecycle administration is not available to application SDKs."
+        },
+        "manifest": null,
+        "mcp": null,
+        "native_builder": false,
+        "operation_id": "users.magic_login_links.revoke",
+        "rest": {
+          "method": "DELETE",
+          "path": "/api/users/magic-login-links/{link_id}",
+          "request_model": null,
+          "response_model": null
+        },
+        "side_effects": [],
+        "summary": "Revoke a pending sign-in link",
+        "target_kind": "resource"
+      }
+    },
+    {
+      "observed": {
+        "cli": {
+          "path": null,
+          "status": "intentionally_unsupported"
+        },
+        "manifest": {
+          "entity": null,
+          "status": "intentionally_unsupported"
+        },
+        "mcp": {
+          "name": null,
+          "status": "intentionally_unsupported"
+        },
+        "rest": {
           "operation_id": "users.update",
           "status": "exact_parity"
         },
@@ -11863,7 +11969,7 @@
     "cli": 196,
     "manifest": 16,
     "mcp": 108,
-    "rest": 798,
+    "rest": 802,
     "sdk": 21
   },
   "schema_version": 1,
@@ -16814,6 +16920,20 @@
         "path": "/auth/logout",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/auth/magic-link/presentation",
+        "reason": "Reads the display label for a sign-in link without consuming it.",
+        "status": "transport_only"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/auth/magic-link/redeem",
+        "reason": "Redeems a one-use sign-in link and issues standard browser credentials.",
+        "status": "transport_only"
       },
       {
         "method": "GET",

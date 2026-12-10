@@ -55,3 +55,29 @@ it("shows the standard unavailable state when there is no credential", () => {
 	);
 	expect(fetch).not.toHaveBeenCalled();
 });
+
+
+it.each([
+	{ displayName: null, buttonName: "Continue to Review Desk", logo: "V0VCUA==" },
+	{ displayName: "Quarterly Review", buttonName: "Continue to Quarterly Review", logo: null },
+])("uses the app identity with $buttonName", async ({ displayName, buttonName, logo }) => {
+	const fetch = vi.fn().mockResolvedValue(
+		Response.json({ app_name: "Review Desk", app_logo_webp: logo, display_name: displayName }),
+	);
+	vi.stubGlobal("fetch", fetch);
+
+	render(<MagicLink token="fake-test-credential" />);
+
+	expect(await screen.findByRole("heading", { name: "Review Desk" })).toBeVisible();
+	expect(screen.getByRole("button", { name: buttonName })).toBeEnabled();
+	expect(screen.getByText("Confirm to sign in with Bifrost.")).toBeVisible();
+	if (logo) {
+		expect(screen.getByRole("img", { name: "Review Desk" })).toHaveAttribute(
+			"src",
+			`data:image/webp;base64,${logo}`,
+		);
+	} else {
+		expect(screen.getByRole("img", { name: "Bifrost" })).toBeVisible();
+	}
+	expect(fetch).toHaveBeenCalledTimes(1);
+});
