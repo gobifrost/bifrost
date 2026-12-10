@@ -345,7 +345,8 @@ async def update_mcp_server(
 ) -> MCPServerPublic:
     """Update a server template."""
     repo = MCPServerRepository(session=ctx.db, org_id=None)
-    server = await repo.get_server(server_id, connection_reach=NOWHERE)
+    # Keep the current authorization scope stable through the write.
+    server = await repo.get_server(server_id, connection_reach=NOWHERE, for_update=True)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -404,7 +405,7 @@ async def delete_mcp_server(
 ) -> None:
     """Soft-delete (default) or hard-delete an MCP server template."""
     repo = MCPServerRepository(session=ctx.db, org_id=None)
-    server = await repo.get_server(server_id, connection_reach=NOWHERE)
+    server = await repo.get_server(server_id, connection_reach=NOWHERE, for_update=True)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

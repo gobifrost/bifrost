@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from src.repositories.external_mcp import MCPConnectionRepository, MCPServerRepository
 from src.services.authorization.reach import NOWHERE, OrgReach
@@ -39,3 +40,18 @@ async def test_template_list_keeps_global_as_selected_org_shared_default() -> No
 
     statement = session.execute.await_args.args[0]
     assert "mcp_servers.organization_id IS NULL" in str(statement)
+
+
+@pytest.mark.asyncio
+async def test_template_write_load_locks_and_refreshes_the_template() -> None:
+    """Write authorization uses the current scope of the locked template."""
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock())
+
+    await MCPServerRepository(session, org_id=None).get_server(
+        uuid4(), connection_reach=NOWHERE, for_update=True
+    )
+
+    statement = session.execute.await_args.args[0]
+    assert "FOR UPDATE OF mcp_servers" in str(statement.compile(dialect=postgresql.dialect()))
+    assert statement.get_execution_options()["populate_existing"] is True

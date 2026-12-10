@@ -86,7 +86,11 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
         return list(result.scalars().unique().all())
 
     async def get_server(
-        self, server_id: UUID, *, connection_reach: OrgReach | None = None
+        self,
+        server_id: UUID,
+        *,
+        connection_reach: OrgReach | None = None,
+        for_update: bool = False,
     ) -> MCPServer | None:
         """Load a template and, when supplied, only reachable connections."""
         query = select(MCPServer).where(MCPServer.id == server_id).options(
@@ -100,6 +104,8 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
                         MCPConnection, connection_filter, include_aliases=True
                     )
                 )
+        if for_update:
+            query = query.with_for_update(of=MCPServer).execution_options(populate_existing=True)
         result = await self.session.execute(query)
         return result.unique().scalar_one_or_none()
 
