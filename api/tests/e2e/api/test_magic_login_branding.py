@@ -37,7 +37,8 @@ def test_branded_link_uses_the_recipients_organization(e2e_client, platform_admi
         denied = e2e_client.post(issue_path, headers=headers, json={"branding_app_slug": slug})
         assert denied.status_code == 403
         assert denied.json()["detail"] == "Branding app is unavailable"
-        assert e2e_client.delete(f"/api/applications/{other_app}", headers=headers).status_code == 204
+        removed = e2e_client.delete(f"/api/applications/{other_app}", headers=headers)
+        assert removed.status_code == 204
         app_ids.remove(other_app)
 
         app_id = create_app(org1["id"], "Review Desk")
@@ -54,9 +55,11 @@ def test_branded_link_uses_the_recipients_organization(e2e_client, platform_admi
         assert result.headers["Cache-Control"] == "no-store"
         assert result.json() == {"display_name": None, "app_name": "Review Desk", "app_logo_webp": None}
 
-        assert e2e_client.delete(f"/api/applications/{app_id}", headers=headers).status_code == 204
+        removed = e2e_client.delete(f"/api/applications/{app_id}", headers=headers)
+        assert removed.status_code == 204
         app_ids.remove(app_id)
-        assert presentation().json() == {"display_name": None, "app_name": None, "app_logo_webp": None}
+        result = presentation()
+        assert result.json() == {"display_name": None, "app_name": None, "app_logo_webp": None}
     finally:
         for app_id in app_ids:
             e2e_client.delete(f"/api/applications/{app_id}", headers=headers)
