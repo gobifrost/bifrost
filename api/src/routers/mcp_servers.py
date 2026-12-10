@@ -36,6 +36,7 @@ from src.models.contracts.external_mcp import (
 )
 from src.models.orm.external_mcp import MCPConnection, MCPServer
 from src.models.orm.oauth import OAuthProvider
+from src.models.orm.organizations import Organization
 from src.repositories.external_mcp import MCPServerRepository
 from src.services.mcp_client.discovery import discover_oauth_metadata
 from src.services.authorization.enforce import (
@@ -344,7 +345,8 @@ async def update_mcp_server(
 ) -> MCPServerPublic:
     """Update a server template."""
     repo = MCPServerRepository(session=ctx.db, org_id=None)
-    server = await repo.get_server(server_id, connection_reach=NOWHERE)
+    # Keep the current authorization scope stable through the write.
+    server = await repo.get_server(server_id, connection_reach=NOWHERE, for_update=True)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -354,6 +356,17 @@ async def update_mcp_server(
     require_operation(caller, "PATCH /api/mcp-servers/{server_id}", org_target(server.organization_id))
 
     update_fields = request.model_dump(exclude_unset=True)
+    if "organization_id" in update_fields and request.organization_id != server.organization_id:
+        target_org = request.organization_id
+        require_operation(caller, "PATCH /api/mcp-servers/{server_id}", org_target(target_org))
+        if target_org is not None:
+            exists = await ctx.db.scalar(select(Organization.id).where(Organization.id == target_org))
+            if exists is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Target organization does not exist",
+                )
+
     for key, value in update_fields.items():
         setattr(server, key, value)
     server.updated_at = datetime.now(timezone.utc)
@@ -392,7 +405,7 @@ async def delete_mcp_server(
 ) -> None:
     """Soft-delete (default) or hard-delete an MCP server template."""
     repo = MCPServerRepository(session=ctx.db, org_id=None)
-    server = await repo.get_server(server_id, connection_reach=NOWHERE)
+    server = await repo.get_server(server_id, connection_reach=NOWHERE, for_update=True)
     if server is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
