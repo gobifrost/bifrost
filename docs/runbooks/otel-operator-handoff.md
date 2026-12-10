@@ -8,7 +8,7 @@ you own collection, storage, retention, dashboards, and alerts.
 
 | Signal | Content | Notes |
 |---|---|---|
-| Traces | HTTP server spans (auto, one per request), outbound HTTP-client spans (auto), `run.<handler>` spans covering one dispatch (claim → routed or finished) with a `bifrost.queue.wait_s` attribute, a `workflow.run` span for each forked workflow run (opening with `workflow.startup`), and a `workflow.launch` span for each remote-launcher fork | No database or Redis spans (query cost comes from `pg_stat_statements`), no log bodies, no raw URL paths or queries: `http.target`/`http.url`/`url.full`/`url.path` are dropped at export; `http.route` (the template) remains |
+| Traces | HTTP server spans (auto, one per request), outbound HTTP-client spans (auto), `run.<handler>` spans covering one dispatch (claim → routed or finished) with a `bifrost.queue.wait_s` attribute, a `workflow.run` span for each forked workflow run (opening with `workflow.startup`), and a `workflow.launch` span for each remote-launcher fork | No database or Redis spans (query cost comes from `pg_stat_statements`), no log bodies, no raw URL paths or queries: `http.target`/`http.url`/`url.full`/`url.path` are dropped at export; `http.route` (the template) remains. A request that matches no route carries `bifrost.http.unrouted_path` instead: its path with each segment that is not a literal segment of a registered route replaced by `*` |
 | Error status | `ERROR` with the exception *type* only | Messages and stack traces never leave the process |
 | Span attributes | IDs only (`bifrost.execution.id`, `bifrost.workflow.id`, `bifrost.handler`, protocol/host/port metadata) | No user content, keys, tokens, or request/response bodies |
 | Logs | Unchanged plain text to your existing pipeline | Not exported, and no trace/span IDs are injected into records in v1: that needs a structured log format, which the design keeps out of scope |
@@ -112,7 +112,9 @@ never filters.
   database or Redis clients. The scrubber also filters these attributes
   from spans supplied by external instrumentation.
 - Raw URLs entirely: `http.target`, `http.url`, `url.full`, `url.path`,
-  `url.query`. Route templates (`http.route`) remain for grouping.
+  `url.query`. Route templates (`http.route`) remain for grouping, and an
+  unrouted request keeps only the route-table literals in its path
+  (`bifrost.http.unrouted_path`, for example `/api/device/jobs/*`).
 - Captured request/response headers, if an operator enables header
   capture: those attribute families are dropped at export.
 - Log bodies. `log_safety` rules still apply to anything that reaches

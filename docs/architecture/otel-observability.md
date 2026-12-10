@@ -126,7 +126,11 @@ Operator resource attributes must also be documented as exported data.
   operation names, never user-supplied URLs as span names/attributes.
   Implemented by dropping `http.target`, `http.url`, `url.full`, `url.path`,
   `url.query` and any `http.*.header.*` attribute at export; `http.route`
-  (the template) is retained.
+  (the template) is retained. A request that matches no route has no
+  template, so its server span carries `bifrost.http.unrouted_path`
+  instead: the path with each segment that is not a literal segment of a
+  registered route replaced by `*`, without the query string. It holds
+  only names already fixed in the route table.
 - Exceptions: suppress messages, stack/source text and exception events that
   may carry user data; report fixed error categories and status only. Check
   automatic error status descriptions as well as attributes and events.
