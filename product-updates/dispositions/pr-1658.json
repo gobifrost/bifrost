@@ -1,0 +1,12 @@
+{
+  "key": "pr:1658",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine workflow validation hardening with the existing metadata API and editor flow.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1658"
+    ]
+  }
+}

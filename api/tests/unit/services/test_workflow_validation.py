@@ -287,3 +287,149 @@ class TestConvertWorkflowMetadataToModel:
         result = _convert_workflow_metadata_to_model(metadata)
         assert result.relative_file_path == path
         assert result.source_file_path == path
+
+
+@pytest.mark.asyncio
+async def test_validation_extracts_metadata_without_executing_module(tmp_path):
+    marker = tmp_path / "marker"
+    source = f'''\nfrom pathlib import Path\nfrom bifrost import workflow\nPath({str(marker)!r}).write_text("executed")\n\n@workflow(name="example", category="Testing", tags=["safe"])\ndef run(count: int, message: str = "hello"):\n    """Run a workflow.\n\n    More details.\n    """\n    pass\n'''
+    result = await validate_workflow_file("workflows/example.py", source)
+
+    assert not marker.exists()
+    assert result.valid is True
+    assert result.metadata is not None
+    assert result.metadata.name == "example"
+    assert result.metadata.description == "Run a workflow."
+    assert result.metadata.category == "Testing"
+    assert result.metadata.tags == ["safe"]
+    assert result.metadata.source_file_path == "workflows/example.py"
+    assert [(p.name, p.type, p.required, p.default_value) for p in result.metadata.parameters] == [
+        ("count", "int", True, None),
+        ("message", "string", False, "hello"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bindings_control_flow_and_parameter_kinds():
+    source = '''
+import bifrost as bf
+from bifrost import workflow as wf
+alias = wf
+if flag:
+    @alias(**{"name": "chosen", **{"description": "Example"}})
+    def run(a: int, b: str = "b", c: int = 3, *, d: str, e: int = 5):
+        pass
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert result.valid
+    assert result.metadata is not None
+    assert result.metadata.name == "chosen"
+    assert [(p.name, p.required, p.default_value) for p in result.metadata.parameters] == [
+        ("a", True, None), ("b", False, "b"), ("c", False, 3),
+        ("d", True, None), ("e", False, 5),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decorator", ["bf.workflow", "wf"])
+async def test_bare_bound_decorators(decorator):
+    source = f'''import bifrost as bf
+from bifrost import workflow as wf
+@{decorator}
+def run():
+    """Description."""
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert result.valid
+    assert result.metadata is not None and result.metadata.name == "run"
+
+
+@pytest.mark.asyncio
+async def test_shadowed_decorator_is_not_discovered():
+    source = '''from bifrost import workflow
+workflow = other
+@workflow(name="fake", description="Fake")
+def run(): pass
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert not result.valid
+    assert result.metadata is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["return 1", "break", "await example()"])
+async def test_contextual_syntax_errors(source):
+    result = await validate_workflow_file("example.py", source)
+    assert not result.valid
+    assert any("Syntax error" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ['name=42', 'description=42', 'tags=42', 'category=42'])
+async def test_malformed_metadata_returns_validation_issue(setting):
+    result = await validate_workflow_file("example.py", f'''from bifrost import workflow
+@workflow({setting})
+def run():
+    """Description."""
+''')
+    assert not result.valid
+    assert any("Validation error" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+async def test_malformed_parameter_default_returns_validation_issue():
+    source = '''from bifrost import workflow
+@workflow(description="Example")
+def run(value={[]: 1}): pass
+'''
+    result = await validate_workflow_file("example.py", source)
+    assert not result.valid
+    assert any("Invalid parameter metadata" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parameter_type", ["int", "list[ExecutionContext]"])
+async def test_validation_rejects_positional_only_inputs(parameter_type):
+    result = await validate_workflow_file(
+        "example.py",
+        "from bifrost import workflow\n"
+        "@workflow(description='Example')\n"
+        f"def run(value: {parameter_type}, /): pass\n",
+    )
+
+    assert not result.valid
+    assert any("by keyword" in issue.message for issue in result.issues)
+
+
+@pytest.mark.asyncio
+async def test_validation_preserves_literal_defaults_without_inventing_dynamic_values():
+    result = await validate_workflow_file(
+        "example.py",
+        "from bifrost import workflow\n"
+        "@workflow(description='Example')\n"
+        "def run(limits: list = [-1, None], computed: list = [dynamic, 2], opaque={1, 2}): pass\n",
+    )
+
+    assert result.valid
+    assert result.metadata is not None
+    limits, computed, opaque = result.metadata.parameters
+    assert limits.default_value == [-1, None]
+    assert computed.required is False
+    assert computed.default_value is None
+    assert opaque.required is False
+    assert opaque.default_value is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("context_parameter", ["context", "runtime: ExecutionContext"])
+async def test_validation_accepts_injected_positional_context(context_parameter):
+    result = await validate_workflow_file(
+        "example.py",
+        "from bifrost import workflow\n"
+        "@workflow(description='Example')\n"
+        f"def run({context_parameter}, /, value: int): pass\n",
+    )
+
+    assert result.valid
+    assert result.metadata is not None
+    assert [parameter.name for parameter in result.metadata.parameters] == ["value"]

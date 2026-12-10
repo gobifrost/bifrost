@@ -93,7 +93,7 @@ async def e2e_test_validation(name: str, count: int = 1) -> dict:
         assert len(data["metadata"]["parameters"]) == 2
 
     def test_validate_workflow_requires_platform_admin(self, e2e_client, org1_user):
-        """Validation imports the submitted module, so only platform admins may call it."""
+        """Validation remains restricted to platform admins."""
         response = e2e_client.post(
             "/api/workflows/validate",
             headers=org1_user.headers,

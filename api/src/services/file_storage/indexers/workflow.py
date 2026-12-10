@@ -6,6 +6,7 @@ decorators without importing the module.
 """
 
 import ast
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -497,6 +498,23 @@ class WorkflowIndexer:
                 return None
         return None
 
+    @staticmethod
+    def _static_parameter_default(node: ast.expr | None) -> Any:
+        """Return a literal default only when it can be stored in the parameter schema."""
+        if node is None:
+            return None
+        try:
+            value = ast.literal_eval(node)
+        except ValueError:
+            # Dynamic defaults are evaluated only by the workflow runtime.
+            return None
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError):
+            # The runtime can still use defaults the JSON schema cannot store.
+            return None
+        return value
+
     def _extract_parameters_from_ast(
         self,
         func_node: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -511,12 +529,15 @@ class WorkflowIndexer:
         parameters: list[dict[str, Any]] = []
         args = func_node.args
 
-        # Get defaults - they align with the end of the args list
-        defaults = args.defaults
-        num_defaults = len(defaults)
-        num_args = len(args.args)
+        positional = [*args.posonlyargs, *args.args]
+        defaults: list[ast.expr | None] = [None] * (len(positional) - len(args.defaults))
+        defaults.extend(args.defaults)
+        # Match defaults across the full signature before omitting inputs that
+        # the execution engine cannot supply by keyword.
+        arguments = list(zip(positional, defaults, strict=True))[len(args.posonlyargs):]
+        arguments.extend(zip(args.kwonlyargs, args.kw_defaults, strict=True))
 
-        for i, arg in enumerate(args.args):
+        for arg, default_node in arguments:
             param_name = arg.arg
 
             # Skip 'self', 'cls', and context parameters
@@ -530,14 +551,10 @@ class WorkflowIndexer:
                     continue
 
             # Determine if parameter has a default
-            default_index = i - (num_args - num_defaults)
-            has_default = default_index >= 0
+            has_default = default_node is not None
 
             # Get default value
-            default_value = None
-            if has_default:
-                default_node = defaults[default_index]
-                default_value = self._ast_value_to_python(default_node)
+            default_value = self._static_parameter_default(default_node)
 
             # Determine type from annotation
             ui_type = "string"
