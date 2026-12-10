@@ -5,7 +5,6 @@ Database operations for workflow executions.
 Handles CRUD operations for Execution and ExecutionLog tables.
 """
 
-import json
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -258,8 +257,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             error_type: Error type if failed (not stored, for logging)
             duration_ms: Execution duration in milliseconds
             logs: Execution logs to persist
-            variables: Runtime variables
-            execution_context: Execution context (trigger, user, source metadata)
+            variables: Runtime variables normalized for JSONB
+            execution_context: Execution context normalized for JSONB
             metrics: Resource metrics (peak_memory_bytes, cpu_*_seconds)
             time_saved: Final time saved in minutes
             value: Final value generated
@@ -300,10 +299,10 @@ class ExecutionRepository(BaseRepository[Execution]):
             update_values["completed_at"] = datetime.now(timezone.utc)
 
         if variables is not None:
-            update_values["variables"] = json.loads(json.dumps(variables, default=str))
+            update_values["variables"] = variables
 
         if execution_context is not None:
-            update_values["execution_context"] = json.loads(json.dumps(execution_context, default=str))
+            update_values["execution_context"] = execution_context
 
         # Resource metrics
         if metrics is not None:

@@ -63,8 +63,8 @@ async def test_preserves_storage_and_sync_bytes(value):
 
 @pytest.mark.parametrize("text", [r"\u0000", r"\\\u0000", r"\ud800", "😀", "\\😀"])
 def test_storable_unicode_escapes_skip_normalized_value_scan(monkeypatch, text):
-    scan = Mock(wraps=workflow_result._unstorable_character)
-    monkeypatch.setattr(workflow_result, "_unstorable_character", scan)
+    scan = Mock(wraps=workflow_result.unstorable_jsonb_character)
+    monkeypatch.setattr(workflow_result, "unstorable_jsonb_character", scan)
     value = [1, 2, text]
 
     assert workflow_result.encode_workflow_result(value).value == value

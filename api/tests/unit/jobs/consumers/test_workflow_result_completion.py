@@ -104,6 +104,31 @@ async def test_unstorable_result_completes_as_failure(completion, value, problem
         wire.rpush.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("field", "subject"),
+    [("variables", "Captured workflow variables"), ("execution_context", "Workflow execution context")],
+)
+async def test_unstorable_completion_metadata_completes_as_failure(completion, field, subject):
+    consumer, session, wire, _notification = completion
+    execution_id = str(uuid4())
+
+    await consumer._handle_result({
+        "execution_id": execution_id,
+        "success": True,
+        "result": "valid",
+        "sync": True,
+        field: {"nested": [NulResult()]},
+    })
+
+    session.commit.assert_awaited_once()
+    written = session.execute.await_args.args[0].compile().params
+    assert written["status"] == "Failed"
+    assert field not in written
+    reply = json.loads(wire.rpush.await_args.args[1])
+    assert reply["error_type"] == "SerializationError"
+    assert reply["error"] == f"SerializationError: {subject} contains a NUL character."
+
+
 async def test_result_is_stringified_once_for_storage_and_delivery(completion):
     class ChangingResult:
         calls = 0

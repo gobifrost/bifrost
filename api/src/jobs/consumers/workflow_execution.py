@@ -348,8 +348,14 @@ class WorkflowExecutionConsumer:
 
         completion_started = time.perf_counter()
         raw_result = result.get("result")
+        variables = result.get("variables")
+        execution_context = result.get("execution_context")
         try:
             workflow_result = encode_workflow_result(raw_result) if raw_result is not None else None
+            if variables is not None:
+                variables = encode_workflow_result(variables, subject="Captured workflow variables").value
+            if execution_context is not None:
+                execution_context = encode_workflow_result(execution_context, subject="Workflow execution context").value
         except SerializationError as exc:
             await self._process_failure(
                 execution_id,
@@ -402,8 +408,8 @@ class WorkflowExecutionConsumer:
                 error_message=result.get("error"),
                 error_type=result.get("error_type"),
                 duration_ms=duration_ms,
-                variables=result.get("variables"),
-                execution_context=result.get("execution_context"),
+                variables=variables,
+                execution_context=execution_context,
                 metrics=result.get("metrics"),
                 time_saved=roi_time_saved,
                 value=roi_value,
