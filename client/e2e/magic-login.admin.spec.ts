@@ -54,16 +54,23 @@ test("an app-branded sign-in link opens a normal session after Continue", async 
 		expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 		expect((await context.request.get("/api/auth/me")).status()).toBe(401);
 
+		const refreshed = page.waitForResponse(
+			(response) => new URL(response.url()).pathname === "/api/auth/refresh" && response.ok(),
+		);
 		await page.getByRole("button", { name: "Continue to Review Desk" }).click();
 		await expect(page).toHaveURL(/\/apps$/);
+		await refreshed;
 		const profile = await context.request.get("/api/auth/me");
 		expect(profile.ok()).toBe(true);
 		expect((await profile.json()).email).toBe(email);
-		expect((await context.request.post("/api/auth/refresh")).ok()).toBe(true);
 
-		await page.goto(url);
-		await page.getByRole("button", { name: "Continue to Bifrost" }).click();
-		await expect(page.getByRole("alert")).toContainText("This sign-in link is unavailable.");
+		const issuedUrl = new URL(url);
+		const token = new URLSearchParams(issuedUrl.hash.slice(1)).get("token");
+		const replay = await context.request.post("/auth/magic-link/redeem", {
+			headers: { Origin: issuedUrl.origin },
+			data: { token },
+		});
+		expect(replay.status()).toBe(401);
 	} finally {
 		await context.close();
 		if (appId) await api.delete(`/api/applications/${appId}`);
