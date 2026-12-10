@@ -1,0 +1,12 @@
+{
+  "key": "pr:1657",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Diagnostic fix: tables.query and tables.get return what they returned before and now also log a warning when the table itself cannot be resolved. No API or UI change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1657"
+    ]
+  }
+}
