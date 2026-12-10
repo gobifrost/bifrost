@@ -1,0 +1,12 @@
+{
+  "key": "pr:1659",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine authorization hardening for existing MCP template management.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1659"
+    ]
+  }
+}
