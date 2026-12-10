@@ -360,6 +360,43 @@ def current_runtime_authority():
 
 
 @pytest.mark.asyncio
+async def test_dispatch_span_keeps_a_registered_workflow_name_out(monkeypatch) -> None:
+    """The consumer hands the name to the run; the dispatch span gets none of it."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    name = "Contoso Pediatric Dental - Payroll Export"
+    workflow_id = "00000000-0000-0000-0000-000000000002"
+    metadata = {
+        "name": name, "function_name": "run", "path": "workflows/payroll.py",
+        "type": "workflow", "cache_ttl_seconds": 0, "timeout_seconds": 300,
+        "time_saved": 0, "value": 0, "organization_id": None, "solution_id": None,
+    }
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    sink = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(sink))
+    consumer = _consumer()
+
+    with (
+        patch(f"{MODULE}.create_execution", new=AsyncMock()),
+        patch(f"{MODULE}.publish_execution_update", new=AsyncMock()),
+        patch(f"{MODULE}.publish_history_update", new=AsyncMock()),
+        patch("src.services.execution.queue_tracker.request_queue_position_refresh", new=Mock()),
+        provider.get_tracer(__name__).start_as_current_span("run.workflow.execute"),
+    ):
+        await consumer.process_message(  # type: ignore[arg-type]
+            {"execution_id": EXECUTION_ID, "workflow_id": workflow_id, "dispatch_metadata": metadata},
+            _claimed(workflow_id=workflow_id, script_name=None),
+        )
+
+    assert consumer._pool.route_execution.await_args.kwargs["context"]["name"] == name
+    (dispatch,) = sink.get_finished_spans()
+    assert "Contoso" not in dispatch.to_json()
+
+
+@pytest.mark.asyncio
 async def test_routed_context_carries_the_dispatch_trace_context_only_when_tracing(monkeypatch) -> None:
     """The forked child parents its run span on the active dispatch span."""
     from opentelemetry import trace
