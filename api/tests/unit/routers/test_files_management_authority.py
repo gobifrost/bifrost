@@ -40,11 +40,7 @@ async def _person(db, *permissions, global_grant=False, actor_flag=False):
 async def test_workspace_read_grant_admits_watcher_snapshot_without_admin_flag(db_session, monkeypatch):
     user, _home, _foreign = await _person(db_session, "repository.read", global_grant=True)
 
-    async def no_keys(*_args):
-        for key in ():
-            yield key
-
-    redis = SimpleNamespace(scan_iter=no_keys)
+    redis = SimpleNamespace(smembers=AsyncMock(return_value=set()))
     connect = AsyncMock(return_value=redis)
     monkeypatch.setattr("src.core.cache.redis_client.get_shared_redis", connect)
     assert await files.list_active_watchers(user, db_session) == {"watchers": []}

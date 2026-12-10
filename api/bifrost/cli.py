@@ -218,7 +218,8 @@ def _build_file_filter(local_root: pathlib.Path) -> "pathspec.PathSpec":
     return pathspec.PathSpec.from_lines("gitwildmatch", lines)
 
 
-# Watch session heartbeat must be < Redis TTL (WATCH_SESSION_TTL_SECONDS in files.py)
+# Watch session heartbeat must be < Redis TTL (WATCH_SESSION_TTL_SECONDS in
+# src/services/watch_sessions.py)
 WATCH_HEARTBEAT_SECONDS = 60
 
 
