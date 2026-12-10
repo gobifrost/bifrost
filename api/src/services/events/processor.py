@@ -24,6 +24,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from shared.event_filters import EventFilterDecision, evaluate_event_filter
+from shared.jsonb_text import UnstorableJsonText, validate_jsonb_text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -451,6 +452,7 @@ class EventProcessor:
         active subscriptions, and marks them PENDING for queue_event_deliveries.
         """
         validate_topic(topic)
+        validate_jsonb_text(data, subject="Topic event payload")
 
         source = await self._source_repo.get_by_topic(topic, solution_id=solution_id)
         if source is None:
@@ -561,6 +563,11 @@ class EventProcessor:
         Creates event record, finds subscriptions, creates deliveries,
         and queues workflow executions.
         """
+        try:
+            validate_jsonb_text(deliver.data, subject="Webhook payload")
+        except UnstorableJsonText as exc:
+            return Rejected(message=str(exc), status_code=422)
+
         # Create event record
         if deliver.delivery_id is not None:
             from shared.webhook_delivery_identity import accept_identified_webhook

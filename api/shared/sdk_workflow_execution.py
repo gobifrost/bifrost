@@ -40,6 +40,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared import access_checks
+from shared.jsonb_text import UnstorableJsonText, validate_jsonb_text
 from shared.run_lineage import RunLineage, lineage_columns, principal_lineage
 from src.core.principal import UserPrincipal
 from src.services.durable_impersonation import current_durable_impersonation
@@ -122,6 +123,7 @@ async def insert_scheduled_execution(
     from src.models.orm.workflows import Workflow
     from shared.execution_lanes import FastPathUnavailable, resolve_admitted_execution_lane
 
+    validate_jsonb_text(parameters, subject="Workflow run input")
     exec_id = uuid4()
     workflow_lane = await db.scalar(
         select(Workflow.execution_lane).where(Workflow.id == workflow_id)
@@ -578,24 +580,27 @@ async def execute_sdk_workflow(
 
         # Schedule-with-code is rejected by the contract validator; workflow must exist.
         assert workflow is not None
-        exec_id = await insert_scheduled_execution(
-            db=session,
-            workflow_id=workflow.id,
-            workflow_name=workflow.name,
-            parameters=request.input_data,
-            scheduled_at=scheduled_at,
-            organization_id=execution_org_id,
-            executed_by=UUID(exec_user_id),
-            executed_by_name=exec_user_name,
-            form_id=UUID(request.form_id) if request.form_id else None,
-            api_key_id=None,  # API-key-triggered scheduling not supported in v1
-            is_platform_admin=exec_is_admin,
-            lineage=lineage,
-            run_as=scheduled_run_as,
-            execution_origin=provenance.origin,
-            agent_id=provenance.agent_id,
-            trusted_app_context=trusted_app_context,
-        )
+        try:
+            exec_id = await insert_scheduled_execution(
+                db=session,
+                workflow_id=workflow.id,
+                workflow_name=workflow.name,
+                parameters=request.input_data,
+                scheduled_at=scheduled_at,
+                organization_id=execution_org_id,
+                executed_by=UUID(exec_user_id),
+                executed_by_name=exec_user_name,
+                form_id=UUID(request.form_id) if request.form_id else None,
+                api_key_id=None,  # API-key-triggered scheduling not supported in v1
+                is_platform_admin=exec_is_admin,
+                lineage=lineage,
+                run_as=scheduled_run_as,
+                execution_origin=provenance.origin,
+                agent_id=provenance.agent_id,
+                trusted_app_context=trusted_app_context,
+            )
+        except UnstorableJsonText as exc:
+            raise SdkWorkflowExecutionError(422, str(exc)) from exc
         return WorkflowExecutionResponse(
             execution_id=str(exec_id),
             workflow_id=str(workflow.id),
@@ -808,6 +813,8 @@ async def execute_sdk_workflow(
         raise SdkWorkflowExecutionError(404, str(e)) from None
     except WorkflowLoadError as e:
         raise SdkWorkflowExecutionError(500, str(e)) from None
+    except UnstorableJsonText as exc:
+        raise SdkWorkflowExecutionError(422, str(exc)) from exc
     except ValueError as e:
         raise SdkWorkflowExecutionError(400, str(e)) from None
     except Exception as e:

@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.jsonb_text import validate_jsonb_text
 from shared.run_cancellation import claim_pending_run_for_dispatch
 from shared.run_lineage import lineage_columns
 from src.core.database import get_db_context
@@ -187,6 +188,7 @@ async def stage_workflow_run(
     """Add the run's durable records to the caller's transaction."""
     from shared.execution_provenance import execution_provenance
 
+    validate_jsonb_text(pending, subject="Workflow run input")
     provenance = execution_provenance(pending.get("execution_origin"), pending.get("agent_id"))
     execution_id = UUID(pending["execution_id"])
     if record_exists:

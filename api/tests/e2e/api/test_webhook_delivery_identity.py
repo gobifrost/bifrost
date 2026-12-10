@@ -42,7 +42,16 @@ def test_signed_webhook_redelivery_reuses_the_persisted_event(e2e_client, platfo
         subscription = e2e_client.post(f"/api/events/sources/{source['id']}/subscriptions",
             headers=platform_admin.headers, json={"workflow_id": workflow["id"], "event_type": "pull_request"})
         assert subscription.status_code == 201, subscription.text
-        # No previous POST: all callers race first acceptance of the same ID.
+        invalid_body = br'{"action":"opened","value":"\u0000"}'
+        invalid_headers = {
+            **headers,
+            "X-Hub-Signature-256": "sha256=" + hmac.new(secret.encode(), invalid_body, hashlib.sha256).hexdigest(),
+        }
+        refused = e2e_client.post(path, content=invalid_body, headers=invalid_headers)
+        assert refused.status_code == 422, refused.text
+        assert "NUL character" in refused.text
+
+        # The rejected request left the ID free for the first valid acceptance.
         with ThreadPoolExecutor(max_workers=4) as pool:
             statuses = list(pool.map(lambda _: e2e_client.post(path, content=body, headers=headers).status_code, range(4)))
         assert statuses == [202] * 4

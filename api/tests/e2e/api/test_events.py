@@ -520,6 +520,16 @@ class TestWebhookReceiver:
         assert response.status_code == 202, f"Expected 202, got {response.status_code}: {response.text}"
         assert response.text == "Accepted"
 
+    def test_webhook_rejects_unstorable_payload(self, e2e_client, platform_admin, event_source):
+        source_id = event_source["id"]
+        response = e2e_client.post(f"/api/hooks/{source_id}", json={"value": "\x00"})
+        assert response.status_code == 422, response.text
+        assert "NUL character" in response.text
+
+        events = e2e_client.get(f"/api/events/sources/{source_id}/events", headers=platform_admin.headers)
+        assert events.status_code == 200, events.text
+        assert events.json()["items"] == []
+
     def test_teams_bot_webhook_requires_microsoft_bearer_token(
         self, e2e_client, platform_admin
     ):
@@ -1455,6 +1465,21 @@ class TestTopicEmitEndpoints:
         assert "event_id" in body
         assert isinstance(body["event_id"], str)
         assert body["subscribers_notified"] == 0
+
+    def test_emit_rejects_unstorable_payload(self, e2e_client, platform_admin, topic_source):
+        response = e2e_client.post(
+            "/api/events/emit",
+            headers=platform_admin.headers,
+            json={"topic": topic_source["event_type"], "data": {"value": "\x00"}},
+        )
+        assert response.status_code == 422, response.text
+        assert "NUL character" in response.json()["detail"]
+
+        events = e2e_client.get(
+            f"/api/events/sources/{topic_source['id']}/events", headers=platform_admin.headers,
+        )
+        assert events.status_code == 200, events.text
+        assert events.json()["items"] == []
 
     def test_emit_invalid_topic_returns_400(self, e2e_client, platform_admin):
         """POST /api/events/emit with invalid topic returns 400."""

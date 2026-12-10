@@ -53,6 +53,7 @@ from src.models.contracts.forms import (
     FormSubmissionRequest,
     FormSubmissionResponse,
 )
+from shared.jsonb_text import UnstorableJsonText
 from shared.sdk_forms import (
     SdkFormError,
     attach_form_logo_fields,
@@ -1750,6 +1751,10 @@ async def submit_form(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to load workflow: {str(e)}",
         )
+    except UnstorableJsonText as exc:
+        if ctx.user.embed and not external_workflow_accepted:
+            await release_external_submission(ctx.user)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         if ctx.user.embed and not external_workflow_accepted:
             await release_external_submission(ctx.user)
@@ -1950,6 +1955,8 @@ async def execute_startup_workflow(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to load launch workflow: {str(e)}",
         )
+    except UnstorableJsonText as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:
