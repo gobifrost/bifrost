@@ -1,0 +1,15 @@
+{
+  "key": "pr:1646",
+  "classification": "highlight",
+  "entry_ids": [
+    "8c47a141-7b12-4854-af07-bd15a4e0d40e"
+  ],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1646",
+      "Jack approved the proposed wording in T3 Code, requested the standard settings footer link, and authorized merge.",
+      "Copy checked against the Product Updates authoring guide. The Platform Admin settings route /settings/magic-login-links was verified in the production-client browser test."
+    ]
+  }
+}

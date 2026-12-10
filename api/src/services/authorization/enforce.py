@@ -51,6 +51,7 @@ _ACTION_PHRASES: dict[str, str] = {
     "users.read": "view users",
     "users.readwrite": "manage users",
     "userlifecycle.readwrite": "create, move, or delete users or change their base role",
+    "users.issueloginlinks": "issue or revoke sign-in links",
     "roleassignments.read": "view role assignments",
     "roleassignments.readwrite": "assign roles",
     "roles.read": "view roles",

@@ -43,6 +43,14 @@ class SessionTokens:
     expires_at: datetime
 
 
+@dataclass(frozen=True)
+class PreparedHumanSession:
+    user_id: UUID
+    session_id: UUID
+    access_token: str
+    access_expires_at: datetime
+
+
 class HumanSessionUnavailable(Exception):
     """The requested human refresh session cannot issue credentials."""
 
@@ -130,41 +138,57 @@ async def issue_human_session(
     user_id: UUID, *, derived_from_session_id: UUID | None = None,
 ) -> SessionTokens:
     """Create and commit a durable human refresh session before returning it."""
-    session_id = uuid4()
-    access_token, access_expires_at = await _issue_access_token(user_id, session_id)
-
+    candidate = await prepare_human_session(user_id)
     async with _human_session_transaction() as db:
-        user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
-        if not _is_human_user(user):
-            raise HumanSessionUnavailable("The human account is not available.")
-
-        if derived_from_session_id is not None:
-            source = await db.scalar(select(HumanAuthSession.id).where(
-                HumanAuthSession.id == derived_from_session_id,
-                HumanAuthSession.user_id == user_id,
-                HumanAuthSession.revoked_at.is_(None),
-                HumanAuthSession.expires_at > datetime.now(timezone.utc),
-            ))
-            if source is None:
-                raise HumanSessionUnavailable("The source session is no longer available.")
-
-        await db.execute(
-            delete(HumanAuthSession).where(
-                HumanAuthSession.user_id == user_id,
-                HumanAuthSession.expires_at <= datetime.now(timezone.utc),
-            )
+        return await stage_human_session(
+            db, candidate, derived_from_session_id=derived_from_session_id,
         )
-        refresh_token, jti, expires_at = _mint_refresh_token(user_id, session_id)
-        db.add(
-            HumanAuthSession(
-                id=session_id,
-                user_id=user_id,
-                current_jti_hash=_jti_hash(jti),
-                expires_at=expires_at,
-            )
+
+
+async def prepare_human_session(user_id: UUID) -> PreparedHumanSession:
+    """Mint the read-only candidate before opening the session write transaction."""
+    session_id = uuid4()
+    access_token, expires_at = await _issue_access_token(user_id, session_id)
+    return PreparedHumanSession(user_id, session_id, access_token, expires_at)
+
+
+async def stage_human_session(
+    db: AsyncSession, candidate: PreparedHumanSession, *, derived_from_session_id: UUID | None = None,
+) -> SessionTokens:
+    """Stage a human session in a transaction owned by the sign-in caller."""
+    user_id, session_id = candidate.user_id, candidate.session_id
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if not _is_human_user(user):
+        raise HumanSessionUnavailable("The human account is not available.")
+
+    now = datetime.now(timezone.utc)
+    if derived_from_session_id is not None:
+        source = await db.scalar(select(HumanAuthSession.id).where(
+            HumanAuthSession.id == derived_from_session_id,
+            HumanAuthSession.user_id == user_id,
+            HumanAuthSession.revoked_at.is_(None),
+            HumanAuthSession.expires_at > now,
+        ))
+        if source is None:
+            raise HumanSessionUnavailable("The source session is no longer available.")
+
+    await db.execute(
+        delete(HumanAuthSession).where(
+            HumanAuthSession.user_id == user_id,
+            HumanAuthSession.expires_at <= now,
         )
-        await db.flush()
-        return SessionTokens(access_token, refresh_token, access_expires_at)
+    )
+    refresh_token, jti, expires_at = _mint_refresh_token(user_id, session_id)
+    db.add(
+        HumanAuthSession(
+            id=session_id,
+            user_id=user_id,
+            current_jti_hash=_jti_hash(jti),
+            expires_at=expires_at,
+        )
+    )
+    await db.flush()
+    return SessionTokens(candidate.access_token, refresh_token, candidate.access_expires_at)
 
 
 async def rotate_human_session(raw_refresh_token: str) -> SessionTokens:

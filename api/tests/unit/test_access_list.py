@@ -1955,6 +1955,8 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "shared.form_provider.execute_form_field_provider": (2, "internal_authorized_resource"),
     "shared.form_execution.create_form_execution_context": (1, "actor_facts"),
     "shared.form_publication._resolve_form_workflow": (1, "internal_authorized_resource"),
+    # Excludes protected recipients at issuance and redemption.
+    "shared.magic_login._eligible": (1, "current_role_derivation"),
     "shared.sdk_agent_runs.enqueue_sdk_agent_run": (2, "actor_facts"),
     "shared.sdk_config.get_sdk_config_value": (1, "internal_authorized_resource"),
     "shared.sdk_config.list_sdk_config_values": (1, "internal_authorized_resource"),
@@ -1986,6 +1988,7 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.routers.agent_runs.execute_agent_run": (2, "actor_facts"),
     "src.routers.agent_runs.rerun_agent_run": (2, "actor_facts"),
     "src.routers.auth.get_frame_signin_settings": (1, "route"),  # Instance-wide framing policy is Platform Admin only.
+    "src.routers.auth.get_magic_login_admin_settings": (1, "route"),  # Instance-wide framing policy is Platform Admin only.
     "src.routers.auth.get_current_user_info": (2, "actor_facts"),
     "src.routers.auth.register_user": (4, "actor_facts"),
     "src.routers.endpoints.execute_endpoint": (1, "internal_authorized_resource"),

@@ -12,10 +12,17 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
 
+from shared.magic_login import (
+    MagicLoginUnavailable, is_magic_login_enabled, issue_magic_login, revoke_magic_login,
+)
+from shared.models import MagicLoginIssueRequest, MagicLoginIssueResponse
+from src.config import get_settings
+from src.core.rate_limit import RateLimiter
 from src.core.auth import CurrentActiveUser
 from src.core.db_deps import DbSession
 from src.services.authorization.enforce import (
     Caller,
+    PermissionDenied,
     load_caller,
     operation_reach,
     org_target,
@@ -47,6 +54,7 @@ from src.models.contracts.user_invites import (
 from src.services.operation_catalog import operation_route
 
 logger = logging.getLogger(__name__)
+_magic_login_issuer_limit = RateLimiter(max_requests=30, window_seconds=60)
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
@@ -679,3 +687,49 @@ async def check_user_access(
             )
     trace = await test_access(db, subject.id, target, entry, body.workflow_id)
     return AccessTrace.model_validate(trace.as_dict())
+
+
+@router.post(
+    "/{user_id}/magic-login-links", status_code=201,
+    **operation_route("users.magic_login_links.create"),
+)
+async def create_magic_login_link(
+    user_id: UUID,
+    request: MagicLoginIssueRequest,
+    response: Response,
+    user: CurrentActiveUser,
+    db: DbSession,
+) -> MagicLoginIssueResponse:
+    if not await is_magic_login_enabled(db):
+        raise HTTPException(404)
+    await _magic_login_issuer_limit.check("magic_login_issue", str(user.user_id))
+    try:
+        issued = await issue_magic_login(
+            db, await load_caller(db, user), user_id, request.redirect_path,
+            request.expires_in or get_settings().magic_login_default_seconds,
+            display_name=request.display_name,
+            branding_app_slug=request.branding_app_slug,
+        )
+    except PermissionDenied as exc:
+        raise HTTPException(403, exc.detail) from None
+    except MagicLoginUnavailable as exc:
+        raise HTTPException(403, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    response.headers["Cache-Control"] = "no-store"
+    return MagicLoginIssueResponse(link_id=issued.link.id, url=issued.url, expires_at=issued.link.expires_at)
+
+
+@router.delete(
+    "/magic-login-links/{link_id}", status_code=204,
+    **operation_route("users.magic_login_links.revoke"),
+)
+async def revoke_magic_login_link(link_id: UUID, user: CurrentActiveUser, db: DbSession) -> None:
+    if not await is_magic_login_enabled(db):
+        raise HTTPException(404)
+    try:
+        await revoke_magic_login(db, await load_caller(db, user), link_id)
+    except PermissionDenied as exc:
+        raise HTTPException(403, exc.detail) from None
+    except MagicLoginUnavailable as exc:
+        raise HTTPException(403, str(exc)) from None

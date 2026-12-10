@@ -84,6 +84,21 @@ def _rest_disposition(method: str, path: str) -> dict[str, str]:
                 "owns no entity state."
             ),
         }
+    if path == "/auth/magic-link/settings" and method in {"GET", "PUT"}:
+        return {
+            "status": OperationSurfaceStatus.INTENTIONALLY_UNSUPPORTED.value,
+            "reason": "Platform-admin authentication settings have no CLI, SDK, MCP, or manifest operation.",
+        }
+    if (method, path) == ("POST", "/auth/magic-link/presentation"):
+        return {
+            "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,
+            "reason": "Reads the display label for a sign-in link without consuming it.",
+        }
+    if (method, path) == ("POST", "/auth/magic-link/redeem"):
+        return {
+            "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,
+            "reason": "Redeems a one-use sign-in link and issues standard browser credentials.",
+        }
     if (method, path) == ("POST", "/auth/impersonate/{user_id}"):
         return {
             "status": OperationSurfaceStatus.TRANSPORT_ONLY.value,

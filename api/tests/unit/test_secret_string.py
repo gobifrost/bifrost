@@ -229,3 +229,14 @@ class TestRemoveCircularRefsSecretString:
         # The actual assertion is that isinstance check works
         assert isinstance(s, SecretString)
         assert isinstance(s, str)
+
+
+def test_redact_overlapping_credentials_and_keep_ordinary_mapping_keys():
+    token = "fake-login-token-for-redaction"
+    url = f"https://bifrost.invalid/auth/magic-link#token={token}"
+    value = {"[REDACTED_KEY_1]": "existing", token: url, url: token}
+    assert redact_secrets(value, {token, url}) == {
+        "[REDACTED_KEY_1]": "existing",
+        "[REDACTED_KEY_2]": "[REDACTED]",
+        "[REDACTED_KEY_3]": "[REDACTED]",
+    }

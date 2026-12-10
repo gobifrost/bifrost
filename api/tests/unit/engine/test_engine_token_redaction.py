@@ -286,3 +286,32 @@ async def test_printed_serialized_secret_is_redacted_before_streaming_and_retent
     assert result.status == ExecutionStatus.SUCCESS
     write_log.assert_called_once_with(level="INFO", message=expected)
     assert [row["message"] for row in result.logs] == [expected]
+
+
+async def test_sdk_registers_magic_login_before_response_validation(monkeypatch):
+    from importlib import import_module
+    from unittest.mock import AsyncMock
+
+    from httpx import Response
+
+    from bifrost import users
+
+    credential = "fake-credential-in-malformed-sdk-response"
+    url = f"https://bifrost.invalid/auth/magic-link#token={credential}"
+    client = AsyncMock()
+    client.engine_request.return_value = Response(201, json={
+        "link_id": "fake-link-id",
+        "expires_at": url,
+        "url": url,
+    })
+    monkeypatch.setattr(import_module("bifrost.users"), "get_client", lambda: client)
+
+    async def workflow():
+        return await users.create_magic_link("fake-user-id")
+
+    result = await execute(_request(workflow, engine_token=None))
+    assert result.status == ExecutionStatus.FAILED
+    assert "expires_at" in (result.error_message or "")
+    diagnostics = json.dumps({"error": result.error_message, "logs": result.logs})
+    assert "input_value=" not in diagnostics
+    assert "malformed-sdk-response" not in diagnostics

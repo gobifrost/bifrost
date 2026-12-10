@@ -235,6 +235,8 @@ ORGANIZATION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 USER_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/users": frozenset({"GET", "POST"}),
     "/api/users/{user_id}": frozenset({"GET", "PATCH", "DELETE"}),
+    "/api/users/{user_id}/magic-login-links": frozenset({"POST"}),
+    "/api/users/magic-login-links/{link_id}": frozenset({"DELETE"}),
 }
 
 # The SDK role facade routes, selected from ``src.routers.roles`` by path

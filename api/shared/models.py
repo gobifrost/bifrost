@@ -638,3 +638,45 @@ class KnowledgeImagePublic(BaseModel):
     filename: str
     description: str
     url: str
+
+
+class MagicLoginSettingsUpdate(BaseModel):
+    enabled: bool
+
+
+class MagicLoginSettings(MagicLoginSettingsUpdate):
+    unavailable_reason: str | None
+
+
+class MagicLoginIssueRequest(BaseModel):
+    redirect_path: str = Field(default="/", max_length=1024)
+    expires_in: int | None = Field(default=None, ge=300, le=86400)
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+    branding_app_slug: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = None
+
+    @field_validator("display_name")
+    @classmethod
+    def normalize_display_name(cls, value: str | None) -> str | None:
+        if value and not value.isprintable():
+            raise ValueError("Display name must contain printable characters")
+        return value or None
+
+
+class MagicLoginIssueResponse(BaseModel):
+    link_id: UUID
+    url: str = Field(repr=False)
+    expires_at: datetime
+
+
+class MagicLoginRedeemRequest(BaseModel):
+    token: SecretStr
+
+
+class MagicLoginPresentation(BaseModel):
+    display_name: str | None = None
+    app_name: str | None = None
+    app_logo_webp: str | None = None
+
+
+class MagicLoginRedeemResponse(BaseModel):
+    redirect_path: str

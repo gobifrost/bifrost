@@ -979,6 +979,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/magic-link/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Magic Login Admin Settings */
+        get: operations["get_magic_login_admin_settings_auth_magic_link_settings_get"];
+        /** Update Magic Login Admin Settings */
+        put: operations["update_magic_login_admin_settings_auth_magic_link_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/magic-link/presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Magic Login Presentation */
+        post: operations["magic_login_presentation_auth_magic_link_presentation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/magic-link/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem Magic Login Link */
+        post: operations["redeem_magic_login_link_auth_magic_link_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/authorization": {
         parameters: {
             query?: never;
@@ -1854,6 +1906,40 @@ export interface paths {
          */
         post: operations["check_user_access_api_users__user_id__access_check_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/magic-login-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Magic Login Link */
+        post: operations["users.magic_login_links.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/magic-login-links/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Magic Login Link */
+        delete: operations["users.magic_login_links.revoke"];
         options?: never;
         head?: never;
         patch?: never;
@@ -25106,6 +25192,69 @@ export interface components {
              */
             token_type: string;
         };
+        /** MagicLoginIssueRequest */
+        MagicLoginIssueRequest: {
+            /**
+             * Redirect Path
+             * @default /
+             */
+            redirect_path: string;
+            /** Expires In */
+            expires_in?: number | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Branding App Slug */
+            branding_app_slug?: string | null;
+        };
+        /** MagicLoginIssueResponse */
+        MagicLoginIssueResponse: {
+            /**
+             * Link Id
+             * Format: uuid
+             */
+            link_id: string;
+            /** Url */
+            url: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** MagicLoginPresentation */
+        MagicLoginPresentation: {
+            /** Display Name */
+            display_name?: string | null;
+            /** App Name */
+            app_name?: string | null;
+            /** App Logo Webp */
+            app_logo_webp?: string | null;
+        };
+        /** MagicLoginRedeemRequest */
+        MagicLoginRedeemRequest: {
+            /**
+             * Token
+             * Format: password
+             */
+            token: string;
+        };
+        /** MagicLoginRedeemResponse */
+        MagicLoginRedeemResponse: {
+            /** Redirect Path */
+            redirect_path: string;
+        };
+        /** MagicLoginSettings */
+        MagicLoginSettings: {
+            /** Enabled */
+            enabled: boolean;
+            /** Unavailable Reason */
+            unavailable_reason: string | null;
+        };
+        /** MagicLoginSettingsUpdate */
+        MagicLoginSettingsUpdate: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /**
          * MaintenanceStatus
          * @description Current maintenance status of the workspace.
@@ -36158,6 +36307,125 @@ export interface operations {
             };
         };
     };
+    get_magic_login_admin_settings_auth_magic_link_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginSettings"];
+                };
+            };
+        };
+    };
+    update_magic_login_admin_settings_auth_magic_link_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLoginSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    magic_login_presentation_auth_magic_link_presentation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLoginRedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginPresentation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redeem_magic_login_link_auth_magic_link_redeem_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLoginRedeemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginRedeemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_my_authorization_auth_authorization_get: {
         parameters: {
             query?: never;
@@ -37475,6 +37743,70 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AccessTrace"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "users.magic_login_links.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLoginIssueRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginIssueResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "users.magic_login_links.revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

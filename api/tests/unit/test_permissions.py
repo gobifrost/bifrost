@@ -64,7 +64,7 @@ VOCABULARY = frozenset(
         "tableattribution.read", "tableattribution.readwrite",
         "tables.read", "tables.readwrite",
         "userlifecycle.read", "userlifecycle.readwrite",
-        "users.impersonate", "users.read", "users.readwrite",
+        "users.impersonate", "users.issueloginlinks", "users.read", "users.readwrite",
         "workflows.execute", "workflows.read", "workflows.readwrite",
         "workloadidentities.read", "workloadidentities.readwrite",
     }
@@ -144,6 +144,7 @@ def test_rejects_anything_outside_the_grammar(permission: str) -> None:
         ("executions.read.all", "Read All Workflow Runs"),
         ("agents.readwrite.all", "Read and Write All Agents"),
         ("users.impersonate", "Impersonate Users"),
+        ("users.issueloginlinks", "Issue Login Links"),
         ("apps.publish", "Publish Apps"),
         ("userlifecycle.readwrite", "Read and Write User Lifecycle"),
         ("privilegedaccess.readwrite", "Read and Write Privileged Access"),
@@ -203,6 +204,7 @@ def test_privileged_set_is_the_reviewed_list() -> None:
     assert PRIVILEGED_PERMISSIONS == {
         "users.readwrite",
         "users.impersonate",
+        "users.issueloginlinks",
         "userlifecycle.readwrite",
         "privilegedaccess.readwrite",
         "roles.readwrite",
