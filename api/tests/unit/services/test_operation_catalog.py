@@ -533,6 +533,20 @@ USER_ADMIN_OPERATIONS = {
         None,
         False,
     ),
+    "users.magic_login_links.create": (
+        "POST",
+        "/api/users/{user_id}/magic-login-links",
+        None,
+        None,
+        False,
+    ),
+    "users.magic_login_links.revoke": (
+        "DELETE",
+        "/api/users/magic-login-links/{link_id}",
+        None,
+        None,
+        False,
+    ),
     "users.mfa.reset": (
         "POST",
         "/api/users/{user_id}/mfa/reset",

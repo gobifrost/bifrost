@@ -210,6 +210,9 @@ IDENTITY_MODELS: set[str] = {
     "WorkflowRunDaily",
     "KnowledgeStorageDaily",
     "User",
+    # A login credential is looked up by token digest or link ID. Issue and
+    # revoke check the exact recipient organization without scope fallback.
+    "MagicLoginLink",
     "AIUsage",
     # A role-assignment boundary row (which org a user_roles grant applies
     # at). It belongs to an org but is never resolved by name with cascade
