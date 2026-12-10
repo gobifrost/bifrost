@@ -809,11 +809,42 @@ class TestAuthTokenCommand:
     vite dev config can read the credential store (device-code login stores the
     token in keyring/JSON, NOT in a nearby .env) — R7-P2-f."""
 
+    @pytest.mark.parametrize("flag", ["-h", "--help"])
+    def test_token_help_uses_no_credentials(self, monkeypatch, capsys, flag):
+        from bifrost.cli import main
+
+        def unexpected_access(*args, **kwargs):
+            pytest.fail("help must work offline without resolving credentials")
+
+        monkeypatch.setattr("bifrost.cli.credentials.get_credentials", unexpected_access)
+        monkeypatch.setattr("bifrost.cli._check_cli_version", unexpected_access)
+
+        assert main(["auth", "token", flag]) == 0
+        assert capsys.readouterr().out == "Usage: bifrost auth token [--url URL]\n"
+
+    @pytest.mark.parametrize("args", [["--url"], ["--url", "--help"], ["--unknown"],
+                                      ["--url", ""], ["--url", "http://localhost", "extra"]])
+    def test_invalid_token_arguments_use_no_credentials(self, monkeypatch, capsys, args):
+        from bifrost.cli import main
+
+        def unexpected_access(*args, **kwargs):
+            pytest.fail("invalid arguments must fail before resolving credentials")
+
+        monkeypatch.setattr("bifrost.cli.credentials.get_credentials", unexpected_access)
+        monkeypatch.setattr("bifrost.cli._check_cli_version", unexpected_access)
+
+        assert main(["auth", "token", *args]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "Usage: bifrost auth token [--url URL]\n"
+
     def test_token_emits_json_when_authenticated(self, monkeypatch, capsys):
         import json
 
-        from bifrost.cli import handle_auth
+        from bifrost.cli import main
 
+        checks = []
+        monkeypatch.setattr("bifrost.cli._check_cli_version", lambda: checks.append(True))
         monkeypatch.setattr(
             "bifrost.cli.credentials.get_credentials",
             lambda api_url=None: {
@@ -824,8 +855,9 @@ class TestAuthTokenCommand:
             },
         )
         monkeypatch.setattr("bifrost.cli.credentials.is_token_expired", lambda api_url=None: False)
-        rc = handle_auth(["token"])
+        rc = main(["auth", "token"])
         assert rc == 0
+        assert checks == [True]
         out = json.loads(capsys.readouterr().out)
         # Only url + access token are emitted (no refresh token in dev surface).
         assert out == {
