@@ -9724,6 +9724,20 @@
   {
     "access_class": "permission",
     "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "DELETE",
+    "operation_id": "users.magic_login_links.revoke",
+    "path": "/api/users/magic-login-links/{link_id}",
+    "permission": "users.issueloginlinks",
+    "reason": "Revokes a pending sign-in credential after checking Issue Login Links at the recorded organization and the issuer session or explicit workflow grant."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
     "current_gate": "evaluator",
     "inline_checks": [],
     "inline_effect": null,
@@ -9860,6 +9874,20 @@
     "path": "/api/users/{user_id}/invite/send",
     "permission": "users.readwrite",
     "reason": "User support action on an ordinary user (users domain). Decided by the evaluator (src.services.authorization.enforce) at the user's organization; protected users only for a Platform Admin."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": "users.magic_login_links.create",
+    "path": "/api/users/{user_id}/magic-login-links",
+    "permission": "users.issueloginlinks",
+    "reason": "Issues a one-time credential after checking Issue Login Links at the recipient organization, the issuer session or explicit workflow grant, and recipient eligibility."
   },
   {
     "access_class": "permission",
@@ -10596,6 +10624,34 @@
     "path": "/auth/logout",
     "permission": null,
     "reason": "User's own account/profile/security state."
+  },
+  {
+    "access_class": "public",
+    "boundary": null,
+    "current_gate": "none",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": null,
+    "path": "/auth/magic-link/presentation",
+    "permission": null,
+    "reason": "Reads the confirmation branding for an unexpired one-time sign-in credential without consuming it."
+  },
+  {
+    "access_class": "public",
+    "boundary": null,
+    "current_gate": "none",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": null,
+    "path": "/auth/magic-link/redeem",
+    "permission": null,
+    "reason": "Consumes a live one-time credential for an eligible recipient in the same transaction that creates their browser session."
   },
   {
     "access_class": "personal",
