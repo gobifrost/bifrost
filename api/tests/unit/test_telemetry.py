@@ -394,6 +394,44 @@ async def test_request_span_reset_preserves_http_suppression(monkeypatch):
     assert [span.name for span in exporter.get_finished_spans()] == ["leaked"]
 
 
+async def test_unrouted_request_span_names_its_path_by_route_literals(monkeypatch):
+    """A request no route matched is attributable without exporting its path.
+
+    Segments that are literals of a registered route are kept; any other
+    segment, and the query string, never reach the exported span. A routed
+    request keeps only its template.
+    """
+    import httpx
+    from fastapi import FastAPI
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")
+    exporter = _capture()
+    app = FastAPI()
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    async def cancel(job_id: str):
+        return {"ok": True}
+
+    @app.post("/api/auth/device/code")
+    async def device_code():
+        return {"ok": True}
+
+    assert telemetry.instrument_fastapi_app(app)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+        unrouted = await client.post("/api/device/jobs/s3cr3t-claim?token=s3cr3t")
+        routed = await client.post("/api/jobs/s3cr3t-job/cancel")
+    assert (unrouted.status_code, routed.status_code) == (404, 200)
+
+    inner = _capture_inner()
+    ScrubbingSpanExporter(inner).export(exporter.get_finished_spans())
+    spans = {span.name: dict(span.attributes) for span in inner.get_finished_spans()}
+    assert spans["POST"][telemetry.UNROUTED_PATH_ATTRIBUTE] == "/api/device/jobs/*"
+    routed_span = spans["POST /api/jobs/{job_id}/cancel"]
+    assert telemetry.UNROUTED_PATH_ATTRIBUTE not in routed_span
+    assert "s3cr3t" not in repr(spans)
+
+
 def test_http_server_duration_buckets_reach_past_ten_seconds():
     """The instrumented route's histogram uses the extended boundaries."""
     from fastapi import FastAPI

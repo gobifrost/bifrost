@@ -25,7 +25,7 @@ import os
 import re
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from opentelemetry import metrics, trace
 from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -77,6 +77,9 @@ _DROPPED_ATTRIBUTE_PREFIXES = (
     "http.request.header.",
     "http.response.header.",
 )
+# A request no route matched has no http.route; its span carries the path
+# reduced to route-table literals instead (see _unrouted_path_recorder).
+UNROUTED_PATH_ATTRIBUTE = "bifrost.http.unrouted_path"
 # An ERROR description is kept only when it is a bare exception type name.
 # Anything longer came from an SDK auto-description ("Type: message") and
 # may carry user data.
@@ -259,6 +262,7 @@ def instrument_fastapi_app(app: Any) -> bool:
         # does not.
         FastAPIInstrumentor.instrument_app(
             app,
+            server_request_hook=_unrouted_path_recorder(app),
             exclude_spans=["send", "receive"],
             excluded_urls=(
                 os.environ.get("OTEL_PYTHON_FASTAPI_EXCLUDED_URLS")
@@ -270,6 +274,41 @@ def instrument_fastapi_app(app: Any) -> bool:
     except Exception as e:  # noqa: BLE001 — never break startup
         logger.warning("FastAPI instrumentation unavailable: %s", e)
         return False
+
+
+def _unrouted_path_recorder(app: Any) -> Callable[[Any, dict[str, Any]], None]:
+    """Server-request hook naming the path of a request that matched no route.
+
+    Raw paths never leave the process, so a request without an ``http.route``
+    would otherwise be anonymous. Its span records the path's shape instead:
+    a segment that is a literal segment of a registered route is kept, any
+    other segment becomes ``*``, and the query string is not read. The value
+    therefore holds only names already fixed in the route table.
+    """
+    literals: frozenset[str] | None = None
+
+    def record(span: Any, scope: dict[str, Any]) -> None:
+        nonlocal literals
+        if not span.is_recording() or "http.route" in span.attributes:
+            return
+        if literals is None:
+            # Routers are included after instrumentation, so the table is
+            # read on first use.
+            literals = frozenset(
+                segment
+                for route in app.routes
+                for segment in getattr(route, "path", "").split("/")
+                if "{" not in segment
+            )
+        span.set_attribute(
+            UNROUTED_PATH_ATTRIBUTE,
+            "/".join(
+                segment if segment in literals else "*"
+                for segment in scope["path"].split("/")
+            ),
+        )
+
+    return record
 
 
 def _start_each_request_untraced(app: Any) -> None:
