@@ -1,0 +1,12 @@
+{
+  "key": "pr:1647",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Test-only fix: the pool readiness unit test no longer reads host memory, so it cannot hang on a busy host. No product behavior changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1647"
+    ]
+  }
+}
