@@ -1,0 +1,12 @@
+{
+  "key": "pr:1649",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational performance fix: Azure Blob stores on a service's own event loop share one client, and platform job runners close shared storage at exit. Object operations return the same results. No user-facing behavior change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1649"
+    ]
+  }
+}
