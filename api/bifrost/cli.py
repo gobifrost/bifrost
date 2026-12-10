@@ -705,7 +705,9 @@ def main(args: list[str] | None = None) -> int:
     # An incompatible CLI must still be able to replace itself. Running the
     # compatibility gate before `update` would block the recovery command in
     # exactly the state where it is needed most.
-    if not help_requested and command != "update":
+    # Token export validates its arguments before resolving a connection.
+    token_command = command == "auth" and len(args) > 1 and args[1].lower() == "token"
+    if not help_requested and command != "update" and not token_command:
         _check_cli_version()
 
     try:
@@ -719,7 +721,7 @@ def main(args: list[str] | None = None) -> int:
             return handle_logout(args[1:])
 
         if command == "auth":
-            return handle_auth(args[1:])
+            return handle_auth(args[1:], check_token_compatibility=True)
 
         if command == "run":
             return handle_run(args[1:])
@@ -1326,7 +1328,7 @@ Examples:
     return 0
 
 
-def handle_auth(args: list[str]) -> int:
+def handle_auth(args: list[str], *, check_token_compatibility: bool = False) -> int:
     """Handle 'bifrost auth' subcommands."""
     if not args or args[0] in ("--help", "-h", "help"):
         print("""
@@ -1349,16 +1351,26 @@ Examples:
 
     sub = args[0].lower()
     if sub == "token":
+        usage = "Usage: bifrost auth token [--url URL]"
+        rest = args[1:]
+        if rest in (["-h"], ["--help"]):
+            print(usage)
+            return 0
+        if rest and (
+            len(rest) != 2 or rest[0] != "--url" or not rest[1].strip() or rest[1].startswith("-")
+        ):
+            print(usage, file=sys.stderr)
+            return 1
+        if check_token_compatibility:
+            _check_cli_version()
+
         # Emit the resolved url + access token as JSON so a scaffolded Solution
         # vite dev config can read the credential store — device-code login
         # stores the token in keyring/JSON, not a nearby .env, so env/.env alone
         # leave `npm run dev` tokenless (R7-P2-f). Only url + access token are
         # printed (never the refresh token); the vite config injects it for
         # `serve` only, so the production bundle stays tokenless (R6-P1-c).
-        url_override = None
-        rest = args[1:]
-        if rest and rest[0] == "--url" and len(rest) > 1:
-            url_override = rest[1]
+        url_override = rest[1] if rest else None
         creds = credentials.get_credentials(url_override)
         if not creds or not creds.get("access_token"):
             print("Not authenticated. Run `bifrost login` first.", file=sys.stderr)
