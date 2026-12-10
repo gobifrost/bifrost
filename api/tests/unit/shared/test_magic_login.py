@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from shared.magic_login import (
     ISSUE_LOGIN_LINKS,
     MagicLoginUnavailable,
-    is_magic_login_enabled,
+    magic_login_unavailable_reason,
     require_issuer,
     validate_redirect_path,
 )
@@ -98,19 +98,19 @@ def test_display_name_requires_bounded_printable_text(display_name: str) -> None
         MagicLoginIssueRequest(display_name=display_name)
 
 
-@pytest.mark.parametrize(("environment", "url", "enabled", "mfa", "expected"), [
-    ("development", "http://localhost:3000", False, False, True),
-    ("testing", "http://localhost:3000", False, True, True),
-    ("production", "https://bifrost.example.com", False, False, False),
-    ("production", "https://bifrost.example.com", True, True, False),
-    ("production", "http://bifrost.example.com", True, False, False),
-    ("production", "https://bifrost.example.com/subpath", True, False, False),
-    ("production", "https://bifrost.example.com", True, False, True),
+@pytest.mark.parametrize(("environment", "url", "mfa", "allowed"), [
+    ("development", "http://localhost:3000", False, True),
+    ("testing", "http://localhost:3000", True, True),
+    ("development", "https://bifrost.example.com", False, False),
+    ("production", "https://bifrost.example.com", True, False),
+    ("production", "http://bifrost.example.com", False, False),
+    ("production", "https://bifrost.example.com/subpath", False, False),
+    ("production", "https://bifrost.example.com", False, True),
 ])
-def test_magic_login_respects_release_and_mfa_policy(
-    monkeypatch: pytest.MonkeyPatch, environment: str, url: str, enabled: bool, mfa: bool, expected: bool,
+def test_magic_login_preserves_the_deployment_and_mfa_policy(
+    monkeypatch: pytest.MonkeyPatch, environment: str, url: str, mfa: bool, allowed: bool,
 ) -> None:
     monkeypatch.setattr("shared.magic_login.get_settings", lambda: SimpleNamespace(
-        environment=environment, public_url=url, magic_login_enabled=enabled, mfa_enabled=mfa,
+        environment=environment, public_url=url, mfa_enabled=mfa,
     ))
-    assert is_magic_login_enabled() is expected
+    assert (magic_login_unavailable_reason() is None) is allowed

@@ -482,10 +482,6 @@ class Settings(BaseSettings):
     # ==========================================================================
     # Magic Login Links
     # ==========================================================================
-    magic_login_enabled: bool = Field(
-        default=False,
-        description="Enable magic login links on an HTTPS deployment without required password MFA.",
-    )
     magic_login_default_seconds: int = Field(default=900, ge=300, le=86400)
 
     # ==========================================================================

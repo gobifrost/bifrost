@@ -1988,6 +1988,7 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.routers.agent_runs.execute_agent_run": (2, "actor_facts"),
     "src.routers.agent_runs.rerun_agent_run": (2, "actor_facts"),
     "src.routers.auth.get_frame_signin_settings": (1, "route"),  # Instance-wide framing policy is Platform Admin only.
+    "src.routers.auth.get_magic_login_admin_settings": (1, "route"),  # Instance-wide framing policy is Platform Admin only.
     "src.routers.auth.get_current_user_info": (2, "actor_facts"),
     "src.routers.auth.register_user": (4, "actor_facts"),
     "src.routers.endpoints.execute_endpoint": (1, "internal_authorized_resource"),

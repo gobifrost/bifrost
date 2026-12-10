@@ -110,11 +110,19 @@ from shared.human_sessions import (
 from shared.identities import is_identity, refuse_identity_sign_in
 from shared.magic_login import (
     MagicLoginUnavailable,
+    get_magic_login_settings,
     is_magic_login_enabled,
     read_magic_login_presentation,
     redeem_magic_login,
+    save_magic_login_settings,
 )
-from shared.models import MagicLoginPresentation, MagicLoginRedeemRequest, MagicLoginRedeemResponse
+from shared.models import (
+    MagicLoginPresentation,
+    MagicLoginRedeemRequest,
+    MagicLoginRedeemResponse,
+    MagicLoginSettings,
+    MagicLoginSettingsUpdate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -2026,11 +2034,36 @@ async def register_from_invite_passkey_verify(
     )
 
 
+@router.get("/magic-link/settings")
+async def get_magic_login_admin_settings(user: CurrentActiveUser, db: DbSession) -> MagicLoginSettings:
+    if not user.is_platform_admin or user.auth_session_id is None or is_browser_impersonation(user):
+        raise HTTPException(status_code=403, detail="Platform admin sign-in required")
+    return await get_magic_login_settings(db)
+
+
+@router.put("/magic-link/settings")
+async def update_magic_login_admin_settings(
+    body: MagicLoginSettingsUpdate, user: CurrentActiveUser, db: DbSession,
+) -> MagicLoginSettings:
+    before = await get_magic_login_admin_settings(user, db)
+    if body.enabled and before.unavailable_reason is not None:
+        raise HTTPException(status_code=409, detail=before.unavailable_reason)
+    await save_magic_login_settings(db, body.enabled, user.email)
+    await emit_audit(
+        db,
+        "settings.magic_login.update",
+        resource_type="system_config",
+        details={"before": {"enabled": before.enabled}, "after": {"enabled": body.enabled}},
+    )
+    await db.commit()
+    return MagicLoginSettings(enabled=body.enabled, unavailable_reason=before.unavailable_reason)
+
+
 @router.post("/magic-link/presentation")
 async def magic_login_presentation(
     body: MagicLoginRedeemRequest, request: Request, response: Response, db: DbSession,
 ) -> MagicLoginPresentation:
-    if not is_magic_login_enabled():
+    if not await is_magic_login_enabled(db):
         raise HTTPException(404)
     if request.headers.get("origin") != get_settings().public_url.rstrip("/"):
         raise HTTPException(403, "Sign-in link is unavailable")
@@ -2043,7 +2076,7 @@ async def magic_login_presentation(
 async def redeem_magic_login_link(
     body: MagicLoginRedeemRequest, request: Request, response: Response, db: DbSession,
 ) -> MagicLoginRedeemResponse:
-    if not is_magic_login_enabled():
+    if not await is_magic_login_enabled(db):
         raise HTTPException(404)
     if (
         request.headers.get("origin") != get_settings().public_url.rstrip("/")

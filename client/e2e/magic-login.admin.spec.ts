@@ -13,7 +13,7 @@ const logo = {
 test.use({ trace: "off" });
 
 test("an app-branded sign-in link opens a normal session after Continue", async ({
-	api, browser, baseURL,
+	api, browser, baseURL, page: settingsPage,
 }) => {
 	const slug = `review-desk-${crypto.randomUUID()}`;
 	const orgs = await api.get("/api/organizations");
@@ -26,8 +26,21 @@ test("an app-branded sign-in link opens a normal session after Continue", async 
 	expect(createUser.ok()).toBe(true);
 	const { id: userId } = await createUser.json();
 	const context = await browser.newContext({ baseURL });
+	const settingsPath = "/auth/magic-link/settings";
+	const existing = await api.get(settingsPath);
+	expect(existing.ok()).toBe(true);
+	const { enabled: initiallyEnabled } = await existing.json();
 	let appId: string | undefined;
 	try {
+		await settingsPage.goto("/settings/magic-login-links");
+		const switchControl = settingsPage.getByRole("switch", { name: "Enable Magic Login Links" });
+		await expect(switchControl).toBeEnabled();
+		expect(initiallyEnabled).toBe(false);
+		await switchControl.click();
+		await expect(switchControl).toBeChecked();
+		await settingsPage.reload();
+		await expect(switchControl).toBeChecked();
+
 		const createApp = await api.post("/api/applications", {
 			data: {
 				name: "Review Desk", slug, organization_id: organizationId,
@@ -73,6 +86,7 @@ test("an app-branded sign-in link opens a normal session after Continue", async 
 		expect(replay.status()).toBe(401);
 	} finally {
 		await context.close();
+		await api.put(settingsPath, { data: { enabled: initiallyEnabled } });
 		if (appId) await api.delete(`/api/applications/${appId}`);
 		await api.delete(`/api/users/${userId}`);
 	}

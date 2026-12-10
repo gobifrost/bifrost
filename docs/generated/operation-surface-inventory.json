@@ -11969,7 +11969,7 @@
     "cli": 196,
     "manifest": 16,
     "mcp": 108,
-    "rest": 802,
+    "rest": 804,
     "sdk": 21
   },
   "schema_version": 1,
@@ -16934,6 +16934,20 @@
         "path": "/auth/magic-link/redeem",
         "reason": "Redeems a one-use sign-in link and issues standard browser credentials.",
         "status": "transport_only"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/auth/magic-link/settings",
+        "reason": "Platform-admin authentication settings have no CLI, SDK, MCP, or manifest operation.",
+        "status": "intentionally_unsupported"
+      },
+      {
+        "method": "PUT",
+        "operation_id": "",
+        "path": "/auth/magic-link/settings",
+        "reason": "Platform-admin authentication settings have no CLI, SDK, MCP, or manifest operation.",
+        "status": "intentionally_unsupported"
       },
       {
         "method": "GET",

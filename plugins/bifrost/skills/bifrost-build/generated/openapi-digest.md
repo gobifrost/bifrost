@@ -729,6 +729,8 @@
 | POST | `/auth/logout` |
 | POST | `/auth/magic-link/presentation` |
 | POST | `/auth/magic-link/redeem` |
+| GET | `/auth/magic-link/settings` |
+| PUT | `/auth/magic-link/settings` |
 | GET | `/auth/me` |
 | DELETE | `/auth/mfa` |
 | POST | `/auth/mfa/login` |

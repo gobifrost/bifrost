@@ -640,6 +640,14 @@ class KnowledgeImagePublic(BaseModel):
     url: str
 
 
+class MagicLoginSettingsUpdate(BaseModel):
+    enabled: bool
+
+
+class MagicLoginSettings(MagicLoginSettingsUpdate):
+    unavailable_reason: str | None
+
+
 class MagicLoginIssueRequest(BaseModel):
     redirect_path: str = Field(default="/", max_length=1024)
     expires_in: int | None = Field(default=None, ge=300, le=86400)

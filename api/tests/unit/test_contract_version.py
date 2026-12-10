@@ -448,7 +448,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
     # Addressed agent intake and the optional worker drain acknowledgement are additive.
     # Magic login and its optional presentation branding are additive.
-    "9b71dd2816b96a5f605187a9998a51df252fc84161b9fc9ce59119ff5e3f3873"
+    # Browser-only magic login settings models are also additive.
+    "ade846d1c2d34575f7ef5f3cac00635d70c003d5692c92de13241db88692a7e3"
 )
 
 

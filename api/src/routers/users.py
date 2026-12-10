@@ -700,7 +700,7 @@ async def create_magic_login_link(
     user: CurrentActiveUser,
     db: DbSession,
 ) -> MagicLoginIssueResponse:
-    if not is_magic_login_enabled():
+    if not await is_magic_login_enabled(db):
         raise HTTPException(404)
     await _magic_login_issuer_limit.check("magic_login_issue", str(user.user_id))
     try:
@@ -725,7 +725,7 @@ async def create_magic_login_link(
     **operation_route("users.magic_login_links.revoke"),
 )
 async def revoke_magic_login_link(link_id: UUID, user: CurrentActiveUser, db: DbSession) -> None:
-    if not is_magic_login_enabled():
+    if not await is_magic_login_enabled(db):
         raise HTTPException(404)
     try:
         await revoke_magic_login(db, await load_caller(db, user), link_id)

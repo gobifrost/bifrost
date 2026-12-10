@@ -9,17 +9,19 @@ from secrets import token_urlsafe
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.human_sessions import SessionTokens, prepare_human_session, stage_human_session
 from shared.logo_processing import LOGO_THUMBNAIL_CONTENT_TYPE, LOGO_THUMBNAIL_MAX_BYTES
-from shared.models import MagicLoginPresentation
+from shared.models import MagicLoginPresentation, MagicLoginSettings
 from shared.resource_access import ResourceAccessResolver, ResourceKind
 from src.config import get_settings
 from src.core.database import get_db_context
 from src.models.contracts.workflow_permissions import WorkflowPermissionMode
 from src.models.orm.applications import Application
+from src.models.orm.config import SystemConfig
 from src.models.orm.magic_login import MagicLoginLink
 from src.models.orm.organizations import Organization
 from src.models.orm.users import User
@@ -29,6 +31,7 @@ from src.services.authorization.enforce import Caller, privileged_user_ids, requ
 from src.services.oauth_config_service import OAuthConfigService
 
 ISSUE_LOGIN_LINKS = "users.issueloginlinks"
+_SETTINGS_ID = UUID("c9337c84-ecbf-437f-acdc-593c819052e1")
 _PATH = re.compile(r"/[A-Za-z0-9._~/-]*")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -43,21 +46,58 @@ class IssuedMagicLogin:
     url: str
 
 
-def is_magic_login_enabled() -> bool:
-    """Keep local development available and honor the deployment's sign-in policy."""
+def magic_login_unavailable_reason() -> str | None:
+    """Explain which deployment requirement prevents enabling direct sign-in."""
     settings = get_settings()
     origin = urlsplit(settings.public_url)
-    if (
-        not origin.hostname
-        or origin.username is not None
-        or origin.path not in {"", "/"}
-        or origin.query
-        or origin.fragment
-    ):
-        return False
+    valid_origin = (
+        origin.hostname
+        and origin.username is None
+        and origin.path in {"", "/"}
+        and not origin.query
+        and not origin.fragment
+    )
     if settings.environment in {"development", "testing"}:
-        return origin.scheme in {"http", "https"} and origin.hostname in {"localhost", "127.0.0.1", "::1"}
-    return settings.magic_login_enabled and origin.scheme == "https" and not settings.mfa_enabled
+        if valid_origin and origin.scheme in {"http", "https"} and origin.hostname in {"localhost", "127.0.0.1", "::1"}:
+            return None
+        return "Magic login links require a loopback origin in development and testing."
+    if not valid_origin or origin.scheme != "https":
+        return "Magic login links require an HTTPS public URL."
+    if settings.mfa_enabled:
+        return "This instance requires password MFA. Magic login links are unavailable."
+    return None
+
+
+async def get_magic_login_settings(db: AsyncSession) -> MagicLoginSettings:
+    config = await db.get(SystemConfig, _SETTINGS_ID)
+    return MagicLoginSettings(
+        enabled=bool(config and config.value_json and config.value_json.get("enabled") is True),
+        unavailable_reason=magic_login_unavailable_reason(),
+    )
+
+
+async def save_magic_login_settings(db: AsyncSession, enabled: bool, actor: str) -> None:
+    statement = insert(SystemConfig).values(
+        id=_SETTINGS_ID,
+        category="authentication",
+        key="magic_login",
+        value_json={"enabled": enabled},
+        created_by=actor,
+        updated_by=actor,
+    )
+    await db.execute(statement.on_conflict_do_update(
+        index_elements=[SystemConfig.id],
+        set_={
+            "value_json": statement.excluded.value_json,
+            "updated_at": func.now(),
+            "updated_by": actor,
+        },
+    ))
+
+
+async def is_magic_login_enabled(db: AsyncSession) -> bool:
+    policy = await get_magic_login_settings(db)
+    return policy.enabled and policy.unavailable_reason is None
 
 
 def validate_redirect_path(path: str) -> str:

@@ -10654,6 +10654,38 @@
     "reason": "Consumes a live one-time credential for an eligible recipient in the same transaction that creates their browser session."
   },
   {
+    "access_class": "permission",
+    "boundary": "platform",
+    "current_gate": "authenticated",
+    "inline_checks": [
+      "is_platform_admin"
+    ],
+    "inline_effect": "deny_unless_superuser",
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "GET",
+    "operation_id": null,
+    "path": "/auth/magic-link/settings",
+    "permission": "settings.read",
+    "reason": "Reads instance magic login policy for a signed-in Platform Admin."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "platform",
+    "current_gate": "authenticated",
+    "inline_checks": [
+      "is_platform_admin"
+    ],
+    "inline_effect": "deny_unless_superuser",
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "PUT",
+    "operation_id": null,
+    "path": "/auth/magic-link/settings",
+    "permission": "settings.readwrite",
+    "reason": "Updates instance magic login policy through the same Platform Admin guard as the settings read."
+  },
+  {
     "access_class": "personal",
     "boundary": null,
     "current_gate": "authenticated",

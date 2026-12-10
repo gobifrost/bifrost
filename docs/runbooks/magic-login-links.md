@@ -5,9 +5,13 @@ A magic link signs an existing, eligible user in to Bifrost after they choose
 redirect can point to a Bifrost page, including an app, within the same instance.
 The app's normal access rules still apply.
 
-On an HTTPS deployment where password MFA is already optional, set
-`BIFROST_MAGIC_LOGIN_ENABLED=true` to enable the feature. Use the public Bifrost
-origin for `BIFROST_PUBLIC_URL`. The default link lifetime is 900 seconds and
+Magic login links are off by default. A Platform Admin can enable them under
+**Settings → Security → Magic Login Links**. On hosted
+deployments the switch is available when the public Bifrost URL uses HTTPS
+and password MFA is optional. Turning the switch off blocks new issuance and
+redemption. Existing sessions continue under the normal session policy.
+
+The default link lifetime is 900 seconds and
 can be set via `BIFROST_MAGIC_LOGIN_DEFAULT_SECONDS` or overridden per link,
 between 300 and 86,400 seconds. Unused links can be revoked with
 `users.revoke_magic_link(link_id)`. A redeemed link cannot be reused or used

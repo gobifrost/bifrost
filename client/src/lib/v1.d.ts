@@ -979,6 +979,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/magic-link/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Magic Login Admin Settings */
+        get: operations["get_magic_login_admin_settings_auth_magic_link_settings_get"];
+        /** Update Magic Login Admin Settings */
+        put: operations["update_magic_login_admin_settings_auth_magic_link_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/magic-link/presentation": {
         parameters: {
             query?: never;
@@ -25225,6 +25243,18 @@ export interface components {
             /** Redirect Path */
             redirect_path: string;
         };
+        /** MagicLoginSettings */
+        MagicLoginSettings: {
+            /** Enabled */
+            enabled: boolean;
+            /** Unavailable Reason */
+            unavailable_reason: string | null;
+        };
+        /** MagicLoginSettingsUpdate */
+        MagicLoginSettingsUpdate: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /**
          * MaintenanceStatus
          * @description Current maintenance status of the workspace.
@@ -36264,6 +36294,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupPasskeyVerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_magic_login_admin_settings_auth_magic_link_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginSettings"];
+                };
+            };
+        };
+    };
+    update_magic_login_admin_settings_auth_magic_link_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLoginSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagicLoginSettings"];
                 };
             };
             /** @description Validation Error */
