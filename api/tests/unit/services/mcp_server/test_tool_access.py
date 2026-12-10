@@ -130,9 +130,9 @@ async def test_role_acl_uses_original_user_id_instead_of_actor_roles(has_role):
     result = await MCPToolAccessService(session).get_tools_for_agent(agent.id, caller)
 
     assert (result is not None) is has_role
-    query = session.execute.await_args_list[1].args[0].compile()
-    assert caller.ctx.user_id in query.params.values()
-    assert caller.principal.user_id not in query.params.values()
+    _, parameters = session.execute.await_args_list[1].args
+    assert parameters == {"user_id": caller.ctx.user_id}
+    assert caller.ctx.user_id != caller.principal.user_id
 
 
 @pytest.mark.asyncio

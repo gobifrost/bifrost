@@ -2,9 +2,10 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cache
 from uuid import UUID
 
-from sqlalchemy import and_, func, null, or_, select
+from sqlalchemy import CompoundSelect, and_, bindparam, func, null, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import CTE
 
@@ -161,10 +162,15 @@ class RoleMemberships:
         return roles
 
 
-async def load_role_memberships(db: AsyncSession, user_id: UUID) -> RoleMemberships:
-    """Load once, then project membership at each resource target."""
+@cache
+def _memberships_statement() -> CompoundSelect:
+    """One user's direct roles and boundary-inherited roles, for ``:user_id``.
+
+    Built on first use and shared: constructing the recursive CTE costs more
+    CPU than running it, and this runs for every policy-checked request."""
     edge = RoleInclusion
     boundary = UserRoleBoundary
+    user_id = bindparam("user_id")
     inherited = (
         select(edge.included_role_id.label("role_id"), boundary.kind, boundary.organization_id)
         .join_from(boundary, edge, edge.role_id == boundary.role_id)
@@ -183,7 +189,12 @@ async def load_role_memberships(db: AsyncSession, user_id: UUID) -> RoleMembersh
     inherited_query = select(
         Role.id, Role.name, inherited.c.kind, inherited.c.organization_id
     ).join_from(inherited, Role, Role.id == inherited.c.role_id)
-    rows = (await db.execute(direct_query.union_all(inherited_query))).all()
+    return direct_query.union_all(inherited_query)
+
+
+async def load_role_memberships(db: AsyncSession, user_id: UUID) -> RoleMemberships:
+    """Load once, then project membership at each resource target."""
+    rows = (await db.execute(_memberships_statement(), {"user_id": user_id})).all()
     memberships = RoleMemberships()
     for role_id, name, kind, organization_id in rows:
         if kind is None:
