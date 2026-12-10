@@ -1,0 +1,12 @@
+{
+  "key": "pr:1656",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Tests only: regression coverage that exported spans identify a workflow by ID, not name, and that a workflow's name resolves only inside the caller's organization reach. No product change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1656"
+    ]
+  }
+}

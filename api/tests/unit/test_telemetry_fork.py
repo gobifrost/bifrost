@@ -7,6 +7,7 @@ OTLP exporter package is faked in ``sys.modules``: these tests need no
 collector, database, or network.
 """
 
+import json
 import sys
 import types
 from uuid import uuid4
@@ -29,6 +30,10 @@ from src.core import telemetry
 _ENDPOINT = "http://collector.invalid:4318"
 _TRACE_ID = int("ab" * 16, 16)
 _SPAN_ID = int("cd" * 8, 16)
+# Workspace authors name workflows after customers. Exported spans identify a
+# workflow by ID only; its name is resolved, if at all, where the viewer's
+# organization reach applies.
+_CUSTOMER_LIKE_NAME = "Contoso Pediatric Dental - Payroll Export"
 
 
 class _FakeSpanExporter(InMemorySpanExporter):
@@ -258,6 +263,36 @@ def test_child_run_span_exports_only_approved_identity_attributes(monkeypatch):
     assert startup["attributes"] == {"bifrost.execution.id": "exec-1"}
 
 
+def test_a_registered_workflow_name_never_leaves_in_run_spans(monkeypatch):
+    """The routed context names the workflow; the exported spans do not."""
+    sink = InMemorySpanExporter()
+    monkeypatch.setattr(telemetry, "_relay_processor", SimpleSpanProcessor(sink))
+    _prepared_child(monkeypatch)
+    carrier = {}
+    with trace_api.use_span(trace_api.get_current_span(_parent_context())):
+        telemetry.inject_traceparent(carrier)
+    context = {
+        "workflow_id": "wf-1",
+        "name": _CUSTOMER_LIKE_NAME,
+        "organization": {"id": uuid4(), "name": _CUSTOMER_LIKE_NAME},
+        **carrier,
+    }
+
+    with telemetry.child_run_span("exec-1", context) as span:
+        with trace_api.get_tracer(__name__).start_as_current_span("GET"):
+            pass
+        telemetry.mark_child_run(
+            span, {"success": False, "error_type": "ValueError", "error": _CUSTOMER_LIKE_NAME}
+        )
+    telemetry.relay_child_spans(telemetry.take_child_spans())
+
+    exported = sink.get_finished_spans()
+    assert {span.name for span in exported} == {"workflow.startup", "GET", "workflow.run"}
+    (run,) = [span for span in exported if span.name == "workflow.run"]
+    assert run.attributes["bifrost.workflow.id"] == "wf-1"
+    assert "Contoso" not in json.dumps([json.loads(span.to_json()) for span in exported])
+
+
 def test_parent_relays_returned_spans_through_its_batch_processor(monkeypatch):
     sink = InMemorySpanExporter()
     processor = SimpleSpanProcessor(sink)
@@ -379,3 +414,26 @@ def test_launch_span_parents_on_the_dispatch_and_marks_failure(monkeypatch):
     assert failed.status.status_code == StatusCode.ERROR
     assert failed.status.description == "MemoryError"  # type only
     assert failed.events == ()
+
+
+def test_a_registered_workflow_name_never_leaves_in_the_launch_span(monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", _ENDPOINT)
+    from opentelemetry.sdk.trace import TracerProvider
+
+    sink = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(sink))
+    telemetry._discard_inherited_providers()
+    trace_api.set_tracer_provider(provider)
+    context = {
+        "workflow_id": "wf-1",
+        "name": _CUSTOMER_LIKE_NAME,
+        "organization": {"id": uuid4(), "name": _CUSTOMER_LIKE_NAME},
+    }
+
+    with telemetry.launch_span("exec-1", context):
+        pass
+
+    (launch,) = sink.get_finished_spans()
+    assert dict(launch.attributes) == {"bifrost.execution.id": "exec-1", "bifrost.workflow.id": "wf-1"}
+    assert "Contoso" not in launch.to_json()
