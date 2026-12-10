@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from src.core.database import close_db, get_db_context, init_db
 from src.core.log_safety import configure_service_logging
+from src.core.storage import close_shared_storage_clients, share_storage_clients
 from src.jobs.platform.registry import get_platform_job_definition
 from src.jobs.schedulers.platform_jobs import (
     LEASE_DURATION,
@@ -115,11 +116,15 @@ async def run_kubernetes_platform_job(job_id: UUID, lease_token: UUID) -> bool:
 async def _main(job_id: str, lease_token: str) -> int:
     configure_service_logging()
     await init_db()
+    share_storage_clients()
     try:
         completed = await run_kubernetes_platform_job(UUID(job_id), UUID(lease_token))
         return 0 if completed else 1
     finally:
-        await close_db()
+        try:
+            await close_shared_storage_clients()
+        finally:
+            await close_db()
 
 
 if __name__ == "__main__":

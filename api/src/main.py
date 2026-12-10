@@ -14,7 +14,7 @@ from fastapi import FastAPI
 
 from src.config import get_settings
 from src.core.cache.redis_client import close_shared_redis, initialize_shared_redis
-from src.core.storage import close_shared_storage_clients
+from src.core.storage import close_shared_storage_clients, share_storage_clients
 from src.core.csrf import CSRFMiddleware
 from src.core.embed_middleware import EmbedScopeMiddleware
 from src.core.request_body_limit import RouteBodyLimitMiddleware
@@ -146,6 +146,8 @@ async def app_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Startup
     logger.info("Starting Bifrost API...")
     settings = get_settings()
+    # Closed by close_shared_storage_clients() at shutdown.
+    share_storage_clients()
 
     # Observability providers are installed in create_app(), before the app
     # and its middleware stack exist. No-op unless OTEL_EXPORTER_OTLP_ENDPOINT

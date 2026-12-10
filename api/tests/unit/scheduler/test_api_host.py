@@ -179,6 +179,8 @@ async def test_lifespan_hosts_control_and_remote_launchers(
     shared_s3_close = AsyncMock(side_effect=lambda: shutdown.append("s3"))
     monkeypatch.setattr(api_main, "initialize_shared_redis", shared_redis_start)
     monkeypatch.setattr(api_main, "close_shared_redis", shared_redis_close)
+    share_storage = MagicMock()
+    monkeypatch.setattr(api_main, "share_storage_clients", share_storage)
     monkeypatch.setattr(api_main, "close_shared_storage_clients", shared_s3_close)
     monkeypatch.setattr(
         api_main.pubsub_manager,
@@ -196,6 +198,7 @@ async def test_lifespan_hosts_control_and_remote_launchers(
     async with api_main.app_lifespan(application):
         protocol_start.assert_awaited_once_with()
         shared_redis_start.assert_awaited_once()
+        share_storage.assert_called_once_with()
         [host] = hosts
         host.start.assert_awaited_once()
         host.stop.assert_not_awaited()
@@ -242,6 +245,7 @@ async def test_lifespan_imports_kubernetes_settings_before_serving(
     monkeypatch.setattr(api_main, "record_protocol_start", AsyncMock())
     monkeypatch.setattr(api_main, "initialize_shared_redis", AsyncMock())
     monkeypatch.setattr(api_main, "close_shared_redis", AsyncMock())
+    monkeypatch.setattr(api_main, "share_storage_clients", MagicMock())
     monkeypatch.setattr(api_main, "close_shared_storage_clients", AsyncMock())
     monkeypatch.setattr(api_main.pubsub_manager, "close", AsyncMock())
     monkeypatch.setattr(api_main, "close_health_check_clients", AsyncMock())
