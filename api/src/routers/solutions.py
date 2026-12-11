@@ -2677,6 +2677,7 @@ async def _run_deploy_job(
                 # S3 only after the DB is durable — a failed commit changes no running
                 # code (P1-c). Still inside the lock so finalize can't race another deploy.
                 await _set_phase("storing source artifact and runtime files")
+                await result.notify_policy_changes()
                 await result.finalize_s3()
                 await _report("Persisting Solution source index", 98)
                 await db.commit()  # source search index rows written by finalize

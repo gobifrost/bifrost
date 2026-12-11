@@ -269,5 +269,6 @@ async def _run_sync_once(db: AsyncSession, solution: Solution) -> None:
     # can't interleave. The bundle is in-memory, so finalizing after the checkout
     # temp dir is gone is fine.
     await db.commit()
+    await result.notify_policy_changes()
     await result.finalize_s3()
     await db.commit()  # source search index rows written by finalize

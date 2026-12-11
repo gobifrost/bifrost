@@ -579,6 +579,7 @@ class ManifestResolver:
         # Cache identities for standalone Config rows touched by this import.
         # The caller invalidates them after commit.
         self.config_scopes_touched: set[str | None] = set()
+        self.table_policy_changes: set[str] = set()
         self._skip_role_sync = False
         # Target scope for workspace-partial lookups (None = global). Set only
         # for the duration of plan_partial_import.
@@ -2836,6 +2837,11 @@ class ManifestResolver:
             existing_by_natural = (await self.db.execute(natural_q)).scalar_one_or_none()
 
         if existing_by_natural is not None:
+            previous_access = (await self.db.execute(
+                select(Table.access).where(Table.id == existing_by_natural)
+            )).scalar_one()
+            if previous_access != access or existing_by_natural != table_id:
+                self.table_policy_changes.add(str(existing_by_natural))
             if existing_by_natural != table_id:
                 # ID mismatch (cross-env) — realign the DB row's ID to the manifest ID.
                 # Documents have ON UPDATE CASCADE on table_id so they follow along.
@@ -2864,6 +2870,11 @@ class ManifestResolver:
             ).scalar_one_or_none()
 
         if existing_by_id is not None:
+            previous_access = (await self.db.execute(
+                select(Table.access).where(Table.id == table_id)
+            )).scalar_one()
+            if previous_access != access:
+                self.table_policy_changes.add(str(table_id))
             await self.db.execute(
                 update(Table)
                 .where(Table.id == table_id)

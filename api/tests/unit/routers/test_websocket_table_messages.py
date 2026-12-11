@@ -33,8 +33,9 @@ async def test_table_invalidated_for_active_subscription_forwards_canonical_payl
     table_id = str(uuid.uuid4())
     websocket = _websocket_with_subscriptions(table_id)
     user = _user()
+    table = SimpleNamespace()
     monkeypatch.setattr(
-        ws_mod, "_current_table_policy_user", AsyncMock(return_value=user)
+        ws_mod, "_current_table_policy_user", AsyncMock(return_value=(user, table))
     )
     monkeypatch.setattr(
         ws_mod, "_load_policies_for_table", AsyncMock(return_value=TablePolicies.model_validate({
@@ -53,7 +54,7 @@ async def test_table_invalidated_for_active_subscription_forwards_canonical_payl
         "type": "table_invalidated",
         "table_id": table_id,
     })
-    ws_mod._load_policies_for_table.assert_awaited_once_with(table_id, user)
+    ws_mod._load_policies_for_table.assert_awaited_once_with(table_id, user, table)
 
 
 async def test_table_invalidated_without_active_subscription_does_not_send(monkeypatch):
@@ -354,3 +355,27 @@ def test_websocket_audit_and_access_checks_retain_operator():
         assert collector.impersonation_session_id == user.impersonation_session_id
     finally:
         access_checks.stop_collecting(token)
+
+async def test_committed_policy_change_is_enforced_without_notification(monkeypatch):
+    table_id = str(uuid.uuid4())
+    websocket = _websocket_with_subscriptions(table_id)
+    user = _user()
+    table = SimpleNamespace(
+        access={"policies": [{"name": "read", "actions": ["read"]}]},
+        organization_id=user.organization_id,
+        solution_id=None,
+    )
+
+    @asynccontextmanager
+    async def context():
+        yield AsyncMock()
+
+    monkeypatch.setattr(ws_mod, "get_db_context", context)
+    monkeypatch.setattr(ws_mod, "_current_table_policy_user", AsyncMock(return_value=(user, table)))
+    monkeypatch.setattr(ws_mod, "resolve_policy_refs", AsyncMock())
+    monkeypatch.setattr(ws_mod, "preresolve_for_policies", AsyncMock())
+    channel = f"table:{table_id}"
+    assert await ws_mod._handle_table_message(websocket, user, channel, {"type": "table_invalidated"})
+    table.access = {"policies": []}
+    assert not await ws_mod._handle_table_message(websocket, user, channel, {"type": "document_change"})
+    assert websocket.send_json.await_args_list[-1] == call({"type": "subscription_revoked", "channel": channel})

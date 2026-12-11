@@ -821,6 +821,7 @@ async def _install_workspace(
         await db.commit()
         # S3 only after the DB is durable; still inside the lock so finalize
         # can't race another writer.
+        await result.notify_policy_changes()
         await result.finalize_s3()
         await db.commit()  # source search index rows written by finalize
 
