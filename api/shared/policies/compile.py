@@ -12,7 +12,10 @@ from typing import Any
 from uuid import UUID
 
 import json
+import math
+import operator
 
+from sqlalchemy import Text
 from sqlalchemy import and_ as sa_and
 from sqlalchemy import cast as sa_cast
 from sqlalchemy import case
@@ -22,25 +25,23 @@ from sqlalchemy import literal
 from sqlalchemy import not_ as sa_not
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import true as sa_true
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.sql import ColumnElement
 
 from shared.claims.registry import unresolved_claim_names
-from shared.policies.evaluate import is_dynamic_row, is_json_scalar, resolve_policy_authority, resolve_user_field
+from shared.policies.evaluate import (
+    MAPPED_ROW_FIELDS,
+    resolve_policy_authority,
+    resolve_user_field,
+    uses_dynamic_json_ordering,
+)
 from shared.policies.functions import FUNCTIONS
 from src.models.contracts.policies import Expr
 from src.models.orm.tables import Document
 
 # Column-mapped row references — read from the SQL column, not JSONB.
-_COLUMN_MAPPED_ROW_FIELDS: dict[str, Any] = {
-    "id": Document.id,
-    "organization_id": None,  # documents has no organization_id; comes from join — see note below
-    "created_by": Document.created_by,
-    "updated_by": Document.updated_by,
-    "created_at": Document.created_at,
-    "updated_at": Document.updated_at,
-    "table_id": Document.table_id,
-}
+_COLUMN_MAPPED_ROW_FIELDS = {field: getattr(Document, field) for field in MAPPED_ROW_FIELDS}
+_ORDERING_OPERATORS = {"lt": operator.lt, "lte": operator.le, "gt": operator.gt, "gte": operator.ge}
 
 # NOTE on `organization_id`: documents are scoped via their parent table.
 # When the compiler is invoked from a query handler, the handler already
@@ -99,11 +100,9 @@ def _resolve_claims_to_literal(user: Any, name: str) -> _ClaimsLiteral:
 
 
 def _resolve_row_to_column(path: str) -> ColumnElement:
+    if path in _COLUMN_MAPPED_ROW_FIELDS:
+        return _COLUMN_MAPPED_ROW_FIELDS[path]
     parts = path.split(".")
-    if len(parts) == 1 and parts[0] in _COLUMN_MAPPED_ROW_FIELDS:
-        col = _COLUMN_MAPPED_ROW_FIELDS[parts[0]]
-        if col is not None:
-            return col
     # JSONB path
     if len(parts) == 1:
         return Document.data[parts[0]].astext
@@ -120,11 +119,9 @@ def _resolve_row_to_jsonb(path: str) -> ColumnElement | None:
     The JSONB compare form `data->'field' = 'true'::jsonb` is type-aware and
     silently returns false on type mismatch instead of raising.
     """
+    if path in _COLUMN_MAPPED_ROW_FIELDS:
+        return None  # column-mapped — caller uses the native column
     parts = path.split(".")
-    if len(parts) == 1 and parts[0] in _COLUMN_MAPPED_ROW_FIELDS:
-        col = _COLUMN_MAPPED_ROW_FIELDS[parts[0]]
-        if col is not None:
-            return None  # column-mapped — caller falls back to text path
     if len(parts) == 1:
         return Document.data[parts[0]]
     return Document.data[parts]
@@ -230,6 +227,20 @@ def _compile_comparison_operands(
     return _compile_node(left_node, user), _compile_node(right_node, user)
 
 
+def _json_ordering_operand(node: Any) -> tuple[ColumnElement, ColumnElement]:
+    if isinstance(node, dict):
+        value = Document.data.expression
+        for key in node["row"].split("."):
+            # Text keys traverse objects, matching the evaluator's row lookup.
+            value = value.op("->", return_type=JSONB)(key)
+        return value, value.op("#>>", return_type=Text)(array([], type_=Text))
+
+    if isinstance(node, float) and not math.isfinite(node):
+        node = None
+    # The text expression is only used when the JSON value is a string.
+    return _jsonb_literal(node), literal(node if isinstance(node, str) else "", type_=Text)
+
+
 def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
     if op == "and":
         return sa_and(*(_compile_node(item, user) for item in value))
@@ -241,43 +252,30 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
         # SQL unknown semantics survive the negation.
         return sa_not(_compile_node(value, user).self_group())
     if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
-        if op in ("lt", "lte", "gt", "gte"):
-            left_node, right_node = value
-            if ((is_dynamic_row(left_node) and (is_dynamic_row(right_node) or is_json_scalar(right_node)))
-                    or (is_dynamic_row(right_node) and is_json_scalar(left_node))):
-                left = (_resolve_row_to_jsonb(left_node["row"]) if is_dynamic_row(left_node)
-                        else _jsonb_literal(left_node))
-                right = (_resolve_row_to_jsonb(right_node["row"]) if is_dynamic_row(right_node)
-                         else _jsonb_literal(right_node))
-                left_type, right_type = func.jsonb_typeof(left), func.jsonb_typeof(right)
+        if op in _ORDERING_OPERATORS and uses_dynamic_json_ordering(*value):
+            left, left_text = _json_ordering_operand(value[0])
+            right, right_text = _json_ordering_operand(value[1])
+            compare = _ORDERING_OPERATORS[op]
+            left_type, right_type = func.jsonb_typeof(left), func.jsonb_typeof(right)
 
-                def compare(a: Any, b: Any) -> ColumnElement:
-                    return {"lt": lambda: a < b, "lte": lambda: a <= b,
-                            "gt": lambda: a > b, "gte": lambda: a >= b}[op]()
-
-                # C collation follows UTF-8 code point order, as Python strings do.
-                left_text = left.astext if is_dynamic_row(left_node) else literal(left_node if isinstance(left_node, str) else "")
-                right_text = right.astext if is_dynamic_row(right_node) else literal(right_node if isinstance(right_node, str) else "")
-                return case(
-                    (sa_and(left_type == "string", right_type == "string"),
-                     compare(left_text.collate("C"), right_text.collate("C"))),
-                    (sa_and(left_type == right_type, left_type.in_(["number", "boolean"])),
-                     compare(left, right)),
-                    else_=None,
-                )
+            # C collation follows UTF-8 code point order, as Python strings do.
+            return case(
+                (
+                    sa_and(left_type == "string", right_type == "string"),
+                    compare(left_text.collate("C"), right_text.collate("C")),
+                ),
+                (
+                    sa_and(left_type == right_type, left_type.in_(["number", "boolean"])),
+                    compare(left, right),
+                ),
+                else_=None,
+            )
         left, right = _compile_comparison_operands(value[0], value[1], user)
         if op == "eq":
             return left == right
         if op == "neq":
             return left != right
-        if op == "lt":
-            return left < right
-        if op == "lte":
-            return left <= right
-        if op == "gt":
-            return left > right
-        if op == "gte":
-            return left >= right
+        return _ORDERING_OPERATORS[op](left, right)
     if op == "in":
         left_node, right_node = value[0], value[1]
         # Claims-RHS short-circuit: `{in: [{row: x}, {claims: name}]}` expands

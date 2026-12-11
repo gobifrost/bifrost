@@ -281,6 +281,7 @@ async def test_dynamic_ordering_matches_evaluator(db_session):
     rows = [
         {"label": "number", "x": 2, "y": 10},
         {"label": "decimal", "x": 2.5, "y": 2},
+        {"label": "large number", "x": 10**23, "y": 1e23},
         {"label": "string", "x": "ä", "y": "z"},
         {"label": "boolean", "x": False, "y": True},
         {"label": "mixed", "x": True, "y": 1},
@@ -288,18 +289,28 @@ async def test_dynamic_ordering_matches_evaluator(db_session):
         {"label": "object", "x": {}, "y": {}},
         {"label": "null", "x": None, "y": 2},
         {"label": "missing", "y": 2},
+        {"label": "nested object", "x": {"0": 1}, "y": 2},
+        {"label": "nested array", "x": [1], "y": 2},
     ]
     table = await _seed_table_with_rows(db_session, rows)
     user = _User()
     for op in ("lt", "lte", "gt", "gte"):
-        for left, right in (({"row": "x"}, {"row": "y"}),
-                            ({"row": "x"}, 2), (2, {"row": "x"}),
-                            ({"row": "x"}, "z"), ({"row": "x"}, True)):
+        for left, right in (
+            ({"row": "x"}, {"row": "y"}),
+            ({"row": "x.0"}, {"row": "y"}),
+            ({"row": "x"}, 2),
+            (2, {"row": "x"}),
+            ({"row": "x"}, "z"),
+            ({"row": "x"}, True),
+        ):
             for negated in (False, True):
                 rule = {op: [left, right]}
                 expr = Expr({"not": rule} if negated else rule)
-                result = await db_session.execute(select(Document.data).where(
-                    Document.table_id == table.id, compile_to_sql(expr, user)))
+                result = await db_session.execute(
+                    select(Document.data).where(
+                        Document.table_id == table.id, compile_to_sql(expr, user)
+                    )
+                )
                 actual = {item[0]["label"] for item in result}
                 expected = {row["label"] for row in rows if evaluate(expr, row, user)}
                 assert actual == expected, (op, left, right, negated, actual, expected)
