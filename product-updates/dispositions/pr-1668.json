@@ -1,0 +1,12 @@
+{
+  "key": "pr:1668",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine hardening of trusted-device sign-in through the existing MFA flow.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1668"
+    ]
+  }
+}

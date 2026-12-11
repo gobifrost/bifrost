@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from http.cookies import SimpleCookie
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,8 @@ from shared.auth_cookies import (
     read_frame_socket_cookie,
     set_auth_cookies,
     set_frame_transport_cookies,
+    set_trusted_device_cookie,
+    trusted_device_cookie_name,
 )
 from src.core.security import create_access_token, create_refresh_token, decode_token
 
@@ -23,6 +26,31 @@ def _cookies(response: Response) -> dict[str, str]:
     for header in response.headers.getlist("set-cookie"):
         jar.load(header)
     return {name: morsel.value for name, morsel in jar.items() if morsel.value}
+
+
+def test_production_trusted_device_cookie_is_account_and_auth_scoped(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "shared.auth_cookies.get_settings",
+        lambda: SimpleNamespace(is_production=True, mfa_trusted_device_days=7),
+    )
+    user_id = uuid4()
+    response = Response()
+    set_trusted_device_cookie(response, user_id, "test-proof")
+
+    name = trusted_device_cookie_name(user_id)
+    headers = response.headers.getlist("set-cookie")
+    assert len(headers) == 2
+    paths: set[str] = set()
+    for header in headers:
+        cookies: SimpleCookie = SimpleCookie()
+        cookies.load(header)
+        assert list(cookies) == [name]
+        assert cookies[name].value == "test-proof"
+        assert cookies[name]["secure"] and cookies[name]["httponly"]
+        assert cookies[name]["samesite"] == "lax"
+        assert int(cookies[name]["max-age"]) == 7 * 86_400
+        paths.add(cookies[name]["path"])
+    assert paths == {"/auth", "/api/auth"}
 
 
 @pytest.mark.parametrize("size", [50, 3900, 9000])
