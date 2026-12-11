@@ -345,3 +345,86 @@ async def test_dynamic_ordering_resolved_values_matches_evaluator(db_session, re
                 assert {item[0]["label"] for item in result} == {
                     row["label"] for row in rows if evaluate(expr, row, user)
                 }
+
+
+@pytest.mark.asyncio
+async def test_dynamic_equality_membership_parity(db_session):
+    from types import SimpleNamespace
+
+    from shared.policies.evaluate import evaluate
+
+    rows = [
+        {"label": "bool", "x": True, "y": 1},
+        {"label": "number", "x": 1, "y": 1.0},
+        {"label": "decimal", "x": 10**23, "y": 1e23},
+        {"label": "text", "x": "1", "y": 1},
+        {"label": "null", "x": None, "y": None},
+        {"label": "missing", "y": 1},
+        {"label": "object", "x": {"0": 1}, "y": 1},
+        {"label": "array", "x": [1], "y": 1},
+    ]
+    table = await _seed_table_with_rows(db_session, rows)
+    user = SimpleNamespace(email="1", role_ids=[], claims={"scope": [True, 1e23, "1", None, uuid4()], "native": [uuid4()]})
+    rules = [
+        {op: operands} for op in ("eq", "neq") for operands in (
+            [{"row": "x"}, {"row": "y"}],
+            [{"row": "x"}, "1"], [True, {"row": "x"}],
+            [{"row": "x.0"}, 1], [{"row": "x"}, {"user": "email"}],
+        )
+    ] + [
+        {"in": [{"row": "x"}, [True, "1", 1e23]]},
+        {"in": [{"row": "x.0"}, [1, None]]},
+        {"in": [{"row": "x"}, {"claims": "scope"}]},
+        {"in": [{"row": "x"}, {"claims": "native"}]},
+        {"is_null": {"row": "x.0"}},
+    ]
+    expected_examples = {
+        0: {"number", "decimal"},
+        1: {"text"},
+        2: {"bool"},
+        3: {"object"},
+        10: {"bool", "decimal", "text"},
+    }
+    for index, rule in enumerate(rules):
+        for negated in (False, True):
+            expr = Expr({"not": rule} if negated else rule)
+            result = await db_session.execute(select(Document.data).where(
+                Document.table_id == table.id, compile_to_sql(expr, user)
+            ))
+            actual = {item[0]["label"] for item in result}
+            expected = {row["label"] for row in rows if evaluate(expr, row, user)}
+            assert actual == expected, (rule, negated, actual, expected)
+            if not negated and index in expected_examples:
+                assert actual == expected_examples[index]
+
+
+@pytest.mark.asyncio
+async def test_mapped_timestamp_and_identifier_policy_parity(db_session: AsyncSession):
+    from datetime import datetime, timezone
+
+    from shared.policies.evaluate import evaluate
+    from shared.table_batch_writes import _row_from_doc
+
+    table = await _seed_table_with_rows(db_session, [{"operator": {"name": "operator"}}])
+    doc = (await db_session.execute(select(Document).where(Document.table_id == table.id))).scalar_one()
+    doc.created_at = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
+    doc.updated_at = doc.created_at
+    doc.created_by = "operator"
+    await db_session.flush()
+    row = _row_from_doc(doc)
+    cases = [
+        ({"eq": [{"row": "created_at"}, "2026-01-02T07:00:00-05:00"]}, True),
+        ({"eq": [{"row": "created_at"}, {"row": "updated_at"}]}, True),
+        ({"gt": [{"row": "created_at"}, "2026-01-02T11:00:00Z"]}, True),
+        ({"not": {"eq": [{"row": "created_at"}, "invalid"]}}, False),
+        ({"in": [{"row": "created_at"}, ["invalid", "2026-01-02T12:00:00Z"]]}, True),
+        ({"not": {"in": [{"row": "created_at"}, ["invalid"]]}}, False),
+        ({"eq": [{"row": "table_id"}, str(table.id)]}, True),
+        ({"eq": [{"row": "created_by"}, "operator"]}, True),
+        ({"eq": [{"row": "created_by"}, {"row": "operator.name"}]}, True),
+        ({"lte": [{"row": "operator.name"}, {"row": "created_by"}]}, True),
+    ]
+    for expression, expected in cases:
+        expr = Expr.model_validate(expression)
+        assert evaluate(expr, row, _User()) is expected
+        assert bool(await _run(db_session, table, expression)) is expected

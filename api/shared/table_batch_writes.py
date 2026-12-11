@@ -102,15 +102,22 @@ def _find_duplicate_ids(rows: Sequence[NormalizedBatchWriteRow]) -> list[str]:
     return duplicates
 
 
-def _candidate_row(
-    table: Table, row: NormalizedBatchWriteRow, now: datetime
+def create_candidate_row(
+    table: Table,
+    data: dict[str, Any],
+    *,
+    doc_id: str,
+    created_by: str | None,
+    updated_by: str | None,
+    now: datetime,
 ) -> dict[str, Any]:
+    """Project the server-owned columns that will be stored on insert."""
     return {
-        **row.data,
-        "id": row.id,
+        **data,
+        "id": doc_id,
         "table_id": str(table.id),
-        "created_by": row.created_by,
-        "updated_by": row.updated_by if row.updated_by is not None else row.created_by,
+        "created_by": created_by,
+        "updated_by": updated_by if updated_by is not None else created_by,
         "created_at": now.isoformat(),
         "updated_at": now.isoformat(),
     }
@@ -200,7 +207,11 @@ def _check_policies(
                 denied.append(row.submission_index)
             continue
 
-        if not evaluate_action("create", policies, _candidate_row(table, row, now), user):
+        candidate = create_candidate_row(
+            table, row.data, doc_id=row.id, created_by=row.created_by,
+            updated_by=row.updated_by, now=now,
+        )
+        if not evaluate_action("create", policies, candidate, user):
             denied.append(row.submission_index)
 
     if denied:

@@ -431,3 +431,36 @@ async def test_subscribe_to_other_org_table_rejected(
         assert "not found" in ack.get("message", "").lower()
     finally:
         await ws.close()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_timestamp_policy_read_write_and_subscription(raw_platform_admin_headers, alice_user, human_minter):
+    async with httpx.AsyncClient(base_url=TEST_API_URL) as client:
+        response = await client.post(
+            "/api/tables", headers=raw_platform_admin_headers,
+            json={"name": f"sub_time_{uuid.uuid4().hex[:8]}", "organization_id": None,
+                  "policies": {"policies": [{"name": "recent", "actions": ["read", "create", "update"],
+                      "when": {"gte": [{"row": "created_at"}, "2020-01-01T00:00:00Z"]}}]}},
+        )
+        assert response.status_code == 201, response.text
+        table_id = response.json()["id"]
+        ws, ack = await _ws_subscribe(alice_user, human_minter, [f"table:{table_id}"])
+        try:
+            assert ack["type"] == "subscribed", ack
+            response = await client.post(f"/api/tables/{table_id}/documents/batch", headers=alice_user.headers,
+                                         json={"documents": [{"data": {"label": "visible"}}]})
+            assert response.status_code == 200, response.text
+            message = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+            assert message["type"] == "table_invalidated"
+            response = await client.post(f"/api/tables/{table_id}/documents/query", headers=alice_user.headers, json={})
+            assert response.status_code == 200, response.text
+            documents = response.json()["documents"]
+            assert len(documents) == 1
+            response = await client.patch(f"/api/tables/{table_id}/documents/{documents[0]['id']}",
+                                          headers=alice_user.headers, json={"data": {"label": "updated"}})
+            assert response.status_code == 200, response.text
+            message = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+            assert message["row"]["label"] == "updated"
+        finally:
+            await ws.close()

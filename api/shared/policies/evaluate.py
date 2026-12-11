@@ -16,23 +16,23 @@ from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
 from shared.claims.registry import unresolved_claim_names
 from shared.path_matching import path_within_any
 from shared.policies.functions import FUNCTIONS
+from shared.policies.mapped import MAPPED_ROW_FIELDS, field_family, mapped_field, normalize_mapped
 from src.models.contracts.policies import Expr
 
 Resolver = Callable[[str], Any]
 
-# These row paths are native document columns, not values in document JSON.
-MAPPED_ROW_FIELDS = frozenset({"id", "created_by", "updated_by", "created_at", "updated_at", "table_id"})
+
+
+def _is_dynamic_row(node: Any) -> bool:
+    return isinstance(node, dict) and set(node) == {"row"} and node["row"] not in MAPPED_ROW_FIELDS
 
 
 def uses_dynamic_json_ordering(left: Any, right: Any) -> bool:
-    def is_dynamic_row(node: Any) -> bool:
-        return isinstance(node, dict) and set(node) == {"row"} and node["row"] not in MAPPED_ROW_FIELDS
-
     def is_resolved_reference(node: Any) -> bool:
         return isinstance(node, dict) and set(node) in ({"user"}, {"authority"})
 
-    left_is_dynamic = is_dynamic_row(left)
-    right_is_dynamic = is_dynamic_row(right)
+    left_is_dynamic = _is_dynamic_row(left)
+    right_is_dynamic = _is_dynamic_row(right)
     if left_is_dynamic and right_is_dynamic:
         return True
     if left_is_dynamic:
@@ -190,17 +190,33 @@ def _eval_op(
     if op == "not":
         result = _eval_node(value, row, user, resolvers)
         return None if result is None else not result
-    if op == "eq":
-        return _scalar_eq(
+    if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
+        left_field, right_field = mapped_field(value[0]), mapped_field(value[1])
+        if left_field or right_field:
+            field = left_field or right_field
+            assert field is not None
+            other = value[1] if left_field else value[0]
+            if left_field and right_field and field_family(left_field) != field_family(right_field):
+                return None
+            left = _eval_node(value[0], row, user, resolvers)
+            right = _eval_node(value[1], row, user, resolvers)
+            if _is_dynamic_row(other):
+                other_value = right if left_field else left
+                if field_family(field) != "string" or not isinstance(other_value, str):
+                    return None
+            a = normalize_mapped(field, left)
+            b = normalize_mapped(field, right)
+            if a is None or b is None:
+                return None
+            return {"eq": lambda: a == b, "neq": lambda: a != b,
+                    "lt": lambda: a < b, "lte": lambda: a <= b,
+                    "gt": lambda: a > b, "gte": lambda: a >= b}[op]()
+    if op in ("eq", "neq"):
+        result = (_json_scalar_eq if uses_dynamic_json_ordering(*value) else _scalar_eq)(
             _eval_node(value[0], row, user, resolvers),
             _eval_node(value[1], row, user, resolvers),
         )
-    if op == "neq":
-        result = _scalar_eq(
-            _eval_node(value[0], row, user, resolvers),
-            _eval_node(value[1], row, user, resolvers),
-        )
-        return None if result is None else not result
+        return result if result is None or op == "eq" else not result
     if op in ("lt", "lte", "gt", "gte"):
         a = _eval_node(value[0], row, user, resolvers)
         b = _eval_node(value[1], row, user, resolvers)
@@ -232,9 +248,21 @@ def _eval_op(
             return False
         if a is None:
             return None
-        if any(item is not None and a == item for item in b):
-            return True
-        return None if None in b else False
+        field = mapped_field(value[0])
+        if field:
+            a = normalize_mapped(field, a)
+            b = [normalize_mapped(field, item) for item in b]
+            if a is None:
+                return None
+        compare = _json_scalar_eq if _is_dynamic_row(value[0]) else _scalar_eq
+        unknown = False
+        for item in b:
+            result = compare(a, item)
+            if result is True:
+                return True
+            if result is None:
+                unknown = True
+        return None if unknown else False
     if op == "path_within_any":
         path = _eval_node(value[0], row, user, resolvers)
         prefixes = _eval_node(value[1], row, user, resolvers)
@@ -248,4 +276,39 @@ def _scalar_eq(a: Any, b: Any) -> bool | None:
     """Return SQL equality, including unknown for null operands."""
     if a is None or b is None:
         return None
+    return a == b
+
+
+def _is_json_value(value: Any) -> bool:
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return Decimal(str(value)).is_finite()
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _is_json_value(item) for key, item in value.items())
+    return False
+
+
+def _json_scalar_eq(a: Any, b: Any) -> bool | None:
+    """JSON equality with SQL unknown for null and decimal number semantics."""
+    if a is None or b is None:
+        return None
+    if any(type(v) is float and not Decimal(str(v)).is_finite() for v in (a, b)):
+        return None
+    if not _is_json_value(a) or not _is_json_value(b):
+        return False
+    return _json_nested_eq(a, b)
+
+
+def _json_nested_eq(a: Any, b: Any) -> bool:
+    if type(a) in (int, float) and type(b) in (int, float):
+        return Decimal(str(a)) == Decimal(str(b))
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_json_nested_eq(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_json_nested_eq(a[k], b[k]) for k in a)
     return a == b

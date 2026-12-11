@@ -218,6 +218,8 @@ class DocumentRepository:
         created_by: str | None,
         doc_id: str | None = None,
         updated_by: str | None = None,
+        *,
+        write_time: datetime | None = None,
     ) -> Document:
         """Insert a new document.
 
@@ -235,6 +237,9 @@ class DocumentRepository:
         }
         if doc_id is not None:
             kwargs["id"] = doc_id
+        if write_time is not None:
+            kwargs["created_at"] = write_time
+            kwargs["updated_at"] = write_time
         doc = Document(**kwargs)
         self.session.add(doc)
         await self.session.flush()
@@ -267,6 +272,8 @@ class DocumentRepository:
         doc_id: str,
         data: dict[str, Any],
         updated_by: str | None,
+        *,
+        write_time: datetime | None = None,
     ) -> Document | None:
         """Update a document (partial update, merges with existing)."""
         doc = await self.get_for_update(doc_id)
@@ -277,6 +284,8 @@ class DocumentRepository:
         merged_data = {**doc.data, **data}
         doc.data = merged_data
         doc.updated_by = updated_by
+        if write_time is not None:
+            doc.updated_at = write_time
 
         await self.session.flush()
         await self.session.refresh(doc)
@@ -289,6 +298,7 @@ class DocumentRepository:
         *,
         created_by: str | None,
         updated_by: str | None,
+        write_time: datetime | None = None,
     ) -> tuple[Document, bool]:
         """Atomic upsert by ``(table_id, id)`` — single round trip.
 
@@ -302,7 +312,7 @@ class DocumentRepository:
         """
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        now = datetime.now(timezone.utc)
+        now = write_time if write_time is not None else datetime.now(timezone.utc)
         effective_updated_by = updated_by if updated_by is not None else created_by
         stmt = (
             pg_insert(Document)

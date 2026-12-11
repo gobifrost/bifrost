@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Sequence
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,7 @@ from shared.table_batch_writes import (
     InsertConflict,
     _row_from_doc,
     _update_post_image_row,
+    create_candidate_row,
     write_table_batch,
 )
 from shared.table_documents import (
@@ -209,6 +210,7 @@ async def insert_table_document(
     resolved_created_by, resolved_updated_by = await resolve_attribution(
         user, created_by, updated_by, db=db, organization_id=table.organization_id,
     )
+    now = datetime.now(timezone.utc)
 
     if upsert and doc_id:
         existing = await repo.get_for_update(doc_id)
@@ -218,11 +220,11 @@ async def insert_table_document(
                 old_row,
                 data,
                 updated_by=resolved_updated_by,
-                now=datetime.now(timezone.utc),
+                now=now,
                 replace=False,
             )
             await require_update_policy(table, old_row, new_row, user, db=db)
-            doc = await repo.update(doc_id, data, updated_by=resolved_updated_by)
+            doc = await repo.update(doc_id, data, updated_by=resolved_updated_by, write_time=now)
             if doc is None:
                 raise TableWriteNotFound("Document not found")
             await db.commit()
@@ -234,18 +236,18 @@ async def insert_table_document(
             )
             return doc
 
-    candidate_row: dict[str, Any] = {
-        **data,
-        "id": doc_id,
-        "created_by": resolved_created_by,
-        "updated_by": resolved_updated_by,
-    }
+    actual_id = doc_id if doc_id is not None else str(uuid4())
+    candidate_row = create_candidate_row(
+        table, data, doc_id=actual_id, created_by=resolved_created_by,
+        updated_by=resolved_updated_by, now=now,
+    )
     await _check_action("create", table, candidate_row, user, db=db)
     doc = await repo.insert(
         data,
         created_by=resolved_created_by,
-        doc_id=doc_id,
+        doc_id=actual_id,
         updated_by=resolved_updated_by,
+        write_time=now,
     )
     await db.commit()
     await publish_document_change(
@@ -278,6 +280,7 @@ async def upsert_table_document(
     resolved_created_by, resolved_updated_by = await resolve_attribution(
         user, created_by, updated_by, db=db, organization_id=table.organization_id,
     )
+    now = datetime.now(timezone.utc)
 
     existing = await repo.get(doc_id)
     old_row: dict[str, Any] | None = None
@@ -287,20 +290,20 @@ async def upsert_table_document(
             old_row,
             data,
             updated_by=resolved_updated_by,
-            now=datetime.now(timezone.utc),
+            now=now,
             replace=True,
         )
         await require_update_policy(table, old_row, new_row, user, db=db)
-    candidate_row: dict[str, Any] = {
-        **data,
-        "id": doc_id,
-        "created_by": resolved_created_by,
-        "updated_by": resolved_updated_by,
-    }
+        candidate_row = new_row
+    else:
+        candidate_row = create_candidate_row(
+            table, data, doc_id=doc_id, created_by=resolved_created_by,
+            updated_by=resolved_updated_by, now=now,
+        )
     await _check_action("create", table, candidate_row, user, db=db)
 
     doc, inserted = await repo.upsert(
-        doc_id, data, created_by=resolved_created_by, updated_by=resolved_updated_by
+        doc_id, data, created_by=resolved_created_by, updated_by=resolved_updated_by, write_time=now
     )
     await db.commit()
     await publish_document_change(
@@ -333,15 +336,16 @@ async def update_table_document(
     if existing is None:
         raise TableWriteNotFound("Document not found")
     old_row = _row_from_doc(existing)
+    now = datetime.now(timezone.utc)
     new_row = _update_post_image_row(
         old_row,
         data,
         updated_by=resolved_updated_by,
-        now=datetime.now(timezone.utc),
+        now=now,
         replace=False,
     )
     await require_update_policy(table, old_row, new_row, user, db=db)
-    doc = await repo.update(doc_id, data, updated_by=resolved_updated_by)
+    doc = await repo.update(doc_id, data, updated_by=resolved_updated_by, write_time=now)
     if doc is None:
         raise TableWriteNotFound("Document not found")
     await db.commit()
