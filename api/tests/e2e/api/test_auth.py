@@ -116,6 +116,56 @@ class TestMFAFlow:
         # Already has MFA, so should require verification
         assert data.get("mfa_required") is True
 
+    def test_trusted_device_requires_browser_proof_and_respects_revocation(
+        self, private_client, platform_admin
+    ):
+        def login():
+            response = private_client.post(
+                "/auth/login",
+                data={"username": platform_admin.email, "password": platform_admin.password},
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        first = login()
+        assert first["mfa_required"]
+        verified = complete_mfa_login(
+            private_client, first["mfa_token"], platform_admin.totp_secret,
+            trust_device=True,
+        )
+        assert verified.status_code == 200
+        cookie_name = f"bifrost_trusted_device_{platform_admin.user_id}"
+        proof = private_client.cookies.get(cookie_name)
+        assert proof
+        assert "httponly" in verified.headers.get("set-cookie", "").lower()
+        assert login().get("access_token")
+        devices = private_client.get("/auth/mfa/trusted-devices", headers=platform_admin.headers)
+        assert devices.status_code == 200
+        current = next(d for d in devices.json()["devices"] if d["is_current"])
+        private_client.cookies.delete(cookie_name)
+        assert login()["mfa_required"]
+        private_client.cookies.set(cookie_name, "A" * 43)
+        assert login()["mfa_required"]
+        private_client.cookies.delete(cookie_name)
+        private_client.cookies.set(cookie_name, proof)
+        revoked = private_client.delete(
+            f"/auth/mfa/trusted-devices/{current['id']}", headers=platform_admin.headers
+        )
+        assert revoked.status_code == 200
+        reverify = login()
+        assert reverify["mfa_required"]
+        private_client.cookies.delete(cookie_name)
+        verified_again = complete_mfa_login(
+            private_client, reverify["mfa_token"], platform_admin.totp_secret,
+            trust_device=True,
+        )
+        assert verified_again.status_code == 200
+        assert login().get("access_token")
+        assert private_client.delete(
+            "/auth/mfa/trusted-devices", headers=platform_admin.headers
+        ).status_code == 200
+        assert login()["mfa_required"]
+
     def test_mfa_status_shows_enabled(self, e2e_client, platform_admin):
         """MFA status should show enabled for enrolled user."""
         response = e2e_client.get(

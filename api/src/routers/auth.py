@@ -15,6 +15,7 @@ Key Features:
 """
 
 import logging
+import secrets
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Annotated, NoReturn
@@ -98,7 +99,10 @@ from src.core.security import (
 )
 from src.repositories.users import UserRepository
 from src.services.user_provisioning import ensure_user_provisioned
-from shared.auth_cookies import clear_auth_cookies, clear_frame_transport_cookies, set_auth_cookies, set_frame_transport_cookies
+from shared.auth_cookies import (
+    clear_auth_cookies, clear_frame_transport_cookies, set_auth_cookies,
+    set_frame_transport_cookies, set_trusted_device_cookie, trusted_device_cookie_name,
+)
 from shared.human_sessions import (
     HumanSessionUnavailable,
     has_live_refresh_token_jti,
@@ -361,11 +365,11 @@ async def login(
 
     # User has MFA - check for trusted device
     if request:
-        user_agent = request.headers.get("user-agent", "")
-        fingerprint = MFAService.generate_device_fingerprint(user_agent)
+        proof = request.cookies.get(trusted_device_cookie_name(user.id))
+        fingerprint = MFAService.trusted_device_fingerprint(proof)
         client_ip = request.client.host if request.client else None
 
-        if await mfa_service.is_device_trusted(user.id, fingerprint, client_ip):
+        if fingerprint and await mfa_service.is_device_trusted(user.id, fingerprint, client_ip):
             # Trusted device - skip MFA verification
             logger.info(
                 f"Trusted device login for user: {user.email}",
@@ -691,9 +695,10 @@ async def verify_mfa_login(
             )
 
     # Optionally trust this device
-    if mfa_request.trust_device and request:
-        user_agent = request.headers.get("user-agent", "")
-        fingerprint = MFAService.generate_device_fingerprint(user_agent)
+    if mfa_request.trust_device and request and response:
+        proof = secrets.token_urlsafe(32)
+        fingerprint = MFAService.trusted_device_fingerprint(proof)
+        assert fingerprint is not None
         client_ip = request.client.host if request.client else None
 
         await mfa_service.create_trusted_device(
@@ -702,6 +707,7 @@ async def verify_mfa_login(
             device_name=mfa_request.device_name,
             ip_address=client_ip,
         )
+        set_trusted_device_cookie(response, user.id, proof)
 
     await db.commit()
 

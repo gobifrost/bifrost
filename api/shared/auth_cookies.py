@@ -31,6 +31,19 @@ _FRAME_SOCKET_COOKIE = "__Secure-bifrost_frame_socket"
 _FRAME_SOCKET_PATH = "/ws/connect"
 
 
+def trusted_device_cookie_name(user_id: object) -> str:
+    return f"bifrost_trusted_device_{user_id}"
+
+
+def set_trusted_device_cookie(response: Response, user_id: object, proof: str) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        trusted_device_cookie_name(user_id), proof, httponly=True,
+        secure=settings.is_production, samesite="lax", path="/",
+        max_age=settings.mfa_trusted_device_days * 86400,
+    )
+
+
 def read_frame_asset_cookie(request: Request) -> tuple[bool, str | None]:
     """Authenticate same-origin browser requests for native App imports only."""
     pathname = request.url.path

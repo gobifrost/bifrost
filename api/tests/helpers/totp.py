@@ -70,6 +70,8 @@ def complete_mfa_login(
     client: httpx.Client,
     mfa_token: str,
     secret: str,
+    *,
+    trust_device: bool = False,
 ) -> httpx.Response:
     """Submit once, waiting beforehand only for a known consumed code."""
     code = generate_totp_code(secret)
@@ -79,7 +81,7 @@ def complete_mfa_login(
         code = generate_totp_code(secret)
     response = client.post(
         "/auth/mfa/login",
-        json={"mfa_token": mfa_token, "code": code},
+        json={"mfa_token": mfa_token, "code": code, "trust_device": trust_device},
     )
     if response.status_code == 200:
         record_accepted_totp_code(secret, code)

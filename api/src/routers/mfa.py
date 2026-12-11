@@ -8,6 +8,7 @@ Provides endpoints for Multi-Factor Authentication:
 """
 
 import logging
+from shared.auth_cookies import trusted_device_cookie_name
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -384,8 +385,9 @@ async def list_trusted_devices(
     devices = await mfa_service.get_trusted_devices(current_user.user_id)
 
     # Get current device fingerprint for comparison
-    user_agent = request.headers.get("user-agent", "")
-    current_fingerprint = MFAService.generate_device_fingerprint(user_agent)
+    current_fingerprint = MFAService.trusted_device_fingerprint(
+        request.cookies.get(trusted_device_cookie_name(current_user.user_id))
+    )
 
     device_list = [
         TrustedDeviceResponse(
