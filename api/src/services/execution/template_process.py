@@ -36,6 +36,12 @@ from contextlib import suppress
 from multiprocessing.connection import Connection
 from typing import Any, Literal, get_args
 
+from shared.process_credentials import (
+    LAUNCHER_ONLY_CREDENTIALS,
+    is_platform_credential,
+    make_non_dumpable,
+    split_platform_credentials,
+)
 from src.core.log_safety import configure_service_logging
 from src.core.secret_string import redact_stream_text
 from src.core.workflow_result import (
@@ -43,11 +49,51 @@ from src.core.workflow_result import (
     SerializationError,
     encode_workflow_result,
 )
+from src.services.execution.oom_priority import ForkOomScore
 
 logger = logging.getLogger(__name__)
 
 # How long a template may take to import and warm before it reports ready.
 TEMPLATE_START_TIMEOUT_SECONDS = 120
+
+# Upper bound on the credential frame a template accepts at start-up.
+_CREDENTIALS_MAX_BYTES = 1 << 20
+
+# Platform storage settings and credentials the workflow profile never holds.
+# Withheld from its exec-time environment, and scrubbed again in-process.
+_WORKFLOW_SCRUB_KEYS = (
+    "BIFROST_DATABASE_URL",
+    "BIFROST_DATABASE_URL_SYNC",
+    # Retired broker; an install upgraded with its old compose file or
+    # manifests still sets this URL, credentials included.
+    "BIFROST_RABBITMQ_URL",
+    "BIFROST_REDIS_URL",
+    "REDIS_URL",
+    "REDIS_HOST",
+    "REDIS_PORT",
+    "REDIS_USERNAME",
+    "REDIS_PASSWORD",
+    "CACHE_REDIS_URL",
+    # S3 credentials: child uses API endpoint fallback (Phase 2 step 2).
+    "BIFROST_S3_ACCESS_KEY",
+    "BIFROST_S3_SECRET_KEY",
+    "BIFROST_S3_ENDPOINT_URL",
+    "BIFROST_S3_BUCKET",
+    "BIFROST_S3_REGION",
+    "BIFROST_S3_PUBLIC_ENDPOINT_URL",
+    # Blob is also parent-only. Forked workflows use the same SDK boundary.
+    "BIFROST_OBJECT_STORAGE_PROVIDER",
+    "BIFROST_AZURE_BLOB_ACCOUNT_URL",
+    "BIFROST_AZURE_BLOB_CONTAINER",
+    "BIFROST_AZURE_BLOB_ACCOUNT_NAME",
+    "BIFROST_AZURE_BLOB_ACCOUNT_KEY",
+    "BIFROST_AZURE_BLOB_AUTH",
+    "BIFROST_AZURE_BLOB_MANAGED_IDENTITY_CLIENT_ID",
+    # Execution children receive a freshly minted process-scoped SDK token
+    # only after fork. Never let ambient API credentials cross the template.
+    "BIFROST_ACCESS_TOKEN",
+    "BIFROST_REFRESH_TOKEN",
+)
 
 
 class _SendQueue:
@@ -204,6 +250,7 @@ def _reap_children(exit_statuses: dict[int, int]) -> None:
 def _template_main(
     pipe: Connection,
     profile: TemplateProfile = "workflow",
+    fork_oom_score: ForkOomScore | None = None,
 ) -> None:
     """
     Entry point for the template process.
@@ -216,6 +263,8 @@ def _template_main(
         pipe: Connection to receive commands from and send responses to consumer.
         profile: ``workflow`` (scrubbed execution engine) or ``agent``
             (agent runtime with platform credentials).
+        fork_oom_score: Forks children at the work OOM score when this
+            template is non-dumpable (the agent profile).
     """
     # Configure logging (no thread-based handlers)
     logging.basicConfig(
@@ -293,7 +342,7 @@ def _template_main(
             sdk_socket_path = cmd.get("sdk_socket_path")
             _handle_fork_request(
                 pipe, worker_id, work_recv, result_send,
-                sdk_socket_path, profile,
+                sdk_socket_path, profile, fork_oom_score,
             )
 
     logger.info("Template process exiting")
@@ -376,48 +425,18 @@ def _load_workflow_runtime(pipe: Connection) -> dict[str, Any] | None:
     except Exception as e:
         logger.warning(f"Could not check get_settings cache state: {e}")
 
-    _SCRUB_KEYS = [
-        "BIFROST_DATABASE_URL",
-        "BIFROST_DATABASE_URL_SYNC",
-        # Retired broker; an install upgraded with its old compose file or
-        # manifests still sets this URL, credentials included.
-        "BIFROST_RABBITMQ_URL",
-        "BIFROST_REDIS_URL",
-        "REDIS_URL",
-        "REDIS_HOST",
-        "REDIS_PORT",
-        "REDIS_USERNAME",
-        "REDIS_PASSWORD",
-        "CACHE_REDIS_URL",
-        # S3 credentials: child uses API endpoint fallback (Phase 2 step 2).
-        "BIFROST_S3_ACCESS_KEY",
-        "BIFROST_S3_SECRET_KEY",
-        "BIFROST_S3_ENDPOINT_URL",
-        "BIFROST_S3_BUCKET",
-        "BIFROST_S3_REGION",
-        "BIFROST_S3_PUBLIC_ENDPOINT_URL",
-        # Blob is also parent-only. Forked workflows use the same SDK boundary.
-        "BIFROST_OBJECT_STORAGE_PROVIDER",
-        "BIFROST_AZURE_BLOB_ACCOUNT_URL",
-        "BIFROST_AZURE_BLOB_CONTAINER",
-        "BIFROST_AZURE_BLOB_ACCOUNT_NAME",
-        "BIFROST_AZURE_BLOB_ACCOUNT_KEY",
-        "BIFROST_AZURE_BLOB_AUTH",
-        "BIFROST_AZURE_BLOB_MANAGED_IDENTITY_CLIENT_ID",
-        # Execution children receive a freshly minted process-scoped SDK token
-        # only after fork. Never let ambient API credentials cross the template.
-        "BIFROST_ACCESS_TOKEN",
-        "BIFROST_REFRESH_TOKEN",
+    # TemplateProcess.start() already withholds these from the exec-time
+    # environment, which os.environ deletion cannot erase (/proc/self/environ).
+    scrubbed = [
+        key for key, value in os.environ.items()
+        if key in _WORKFLOW_SCRUB_KEYS or is_platform_credential(key, value)
     ]
-    scrubbed = []
-    for key in _SCRUB_KEYS:
-        if key in os.environ:
-            del os.environ[key]
-            scrubbed.append(key)
+    for key in scrubbed:
+        del os.environ[key]
     if scrubbed:
         logger.info(f"Scrubbed {len(scrubbed)} env var(s) from template before fork: {scrubbed}")
     else:
-        logger.info("Env scrub: no forbidden vars found (already absent — expected in tests)")
+        logger.info("Env scrub: no forbidden vars found (withheld at exec)")
 
     # BIFROST_SECRET_KEY needs more than deletion: Settings.secret_key is
     # required (min_length=32, no default), and child code calls get_settings()
@@ -529,7 +548,17 @@ def _template_subprocess_entry(control_fd: int, profile: TemplateProfile) -> Non
     private inherited control Connection. That happens before any Connection
     descriptors are received, preserving multiprocessing.resource_sharer
     authentication without putting the authkey in argv or the environment.
+
+    Platform credentials follow on the same Connection, never in the
+    exec-time environment: same-UID workflow children can read any dumpable
+    process's ``/proc/<pid>/environ``. The workflow profile receives none.
+    The agent profile becomes non-dumpable before its credentials arrive.
     """
+    fork_oom_score: ForkOomScore | None = None
+    if profile == "agent":
+        if sys.platform == "linux":
+            fork_oom_score = ForkOomScore()
+        make_non_dumpable()
     multiprocessing.set_start_method("spawn", force=True)
     multiprocessing.current_process().name = "template-process"
     pipe = Connection(control_fd)
@@ -537,7 +566,8 @@ def _template_subprocess_entry(control_fd: int, profile: TemplateProfile) -> Non
     if not authkey:
         raise RuntimeError("template subprocess received an empty authkey")
     multiprocessing.current_process().authkey = authkey
-    _template_main(pipe, profile)
+    os.environ.update(json.loads(pipe.recv_bytes(maxlength=_CREDENTIALS_MAX_BYTES)))
+    _template_main(pipe, profile, fork_oom_score)
 
 
 def _handle_fork_request(
@@ -547,6 +577,7 @@ def _handle_fork_request(
     result_send: Connection,
     sdk_socket_path: str | None = None,
     profile: TemplateProfile = "workflow",
+    fork_oom_score: ForkOomScore | None = None,
 ) -> None:
     """
     Handle a fork request: fork and wire up pre-created pipe connections.
@@ -572,13 +603,15 @@ def _handle_fork_request(
         sdk_socket_path: Worker-local Unix socket the child should use for
             engine SDK HTTP calls, or None when no socket is served.
         profile: The template's profile; selects the child's entry.
+        fork_oom_score: Set for a non-dumpable template, whose children
+            cannot volunteer for the OOM killer themselves.
     """
     if profile == "workflow":
         # The virtual import hook preloads a parent-side HTTP client. Clear
         # that and any sync Redis source-cache client immediately before fork
         # so the child reconstructs only its injected worker-UDS transport.
         _clear_pre_fork_source_clients()
-    child_pid = os.fork()
+    child_pid = fork_oom_score.fork() if fork_oom_score is not None else os.fork()
 
     if child_pid > 0:
         # ----- Parent (template) -----
@@ -900,19 +933,30 @@ class TemplateProcess:
             self.profile,
         ]
 
+        # Credentials never enter a template's exec-time environment, which its
+        # children inherit and same-UID processes can read. The agent profile
+        # receives them on the control Connection; the workflow profile, whose
+        # children run customer code, receives none. Edge credentials belong
+        # only to the physical launcher.
+        exec_env, credentials = split_platform_credentials(os.environ)
+        for name in LAUNCHER_ONLY_CREDENTIALS:
+            credentials.pop(name, None)
+        if self.profile == "workflow":
+            exec_env = {name: value for name, value in exec_env.items()
+                        if name not in _WORKFLOW_SCRUB_KEYS}
+            credentials = {}
+
         process: subprocess.Popen[bytes] | None = None
         try:
             process = subprocess.Popen(
                 argv,
                 pass_fds=(child_conn.fileno(),),
                 close_fds=True,
-                # Edge credentials belong only to the physical launcher, never
-                # to either template profile or the user-code children it forks.
-                env={name: value for name, value in os.environ.items()
-                     if name != "BIFROST_WORKER_CONTROL_HEADERS"},
+                env=exec_env,
             )
             child_conn.close()
             parent_conn.send_bytes(authkey)
+            parent_conn.send_bytes(json.dumps(credentials).encode())
 
             self._process = process
             self._pipe = parent_conn
