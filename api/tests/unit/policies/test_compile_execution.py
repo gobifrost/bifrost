@@ -224,3 +224,20 @@ async def test_independent_allow_rule_survives_unresolved_claim(db_session):
     )
     assert {row[0]["scope"] for row in result} == {"a"}
     assert {row["scope"] for row in rows if evaluate_action("read", policies, row, user)} == {"a"}
+
+
+@pytest.mark.asyncio
+async def test_mapped_timestamp_ordering_preserves_offset(db_session):
+    from datetime import datetime, timezone
+
+    table = await _seed_table_with_rows(db_session, [{}])
+    doc = await db_session.scalar(select(Document).where(Document.table_id == table.id))
+    doc.created_at = datetime(2025, 1, 1, 0, 30, tzinfo=timezone.utc)
+    await db_session.flush()
+    doc.updated_at = datetime.fromisoformat("2025-01-01T02:00:00+02:00")
+    await db_session.flush()
+    # updated_at is 00:00 UTC despite its later local clock time.
+    matched = await _run(db_session, table, {
+        "gt": [{"row": "created_at"}, {"row": "updated_at"}],
+    })
+    assert matched == {doc.id}
