@@ -1,0 +1,12 @@
+{
+  "key": "pr:1671",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine hardening of policy decisions when custom claims cannot be resolved.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1671"
+    ]
+  }
+}

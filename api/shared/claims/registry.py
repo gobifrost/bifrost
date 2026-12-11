@@ -82,3 +82,9 @@ def find_cycle(graph: dict[str, set[str]]) -> list[str] | None:
             if cycle:
                 return cycle
     return None
+
+
+def unresolved_claim_names(expr: object, user: object) -> set[str]:
+    """Return references that have no successfully resolved cached value."""
+    cache = getattr(user, "claims", None) or {}
+    return {name for name in referenced_claim_names(expr) if name not in cache}

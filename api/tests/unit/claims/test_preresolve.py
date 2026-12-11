@@ -155,11 +155,11 @@ async def test_load_claims_prefers_solution_claim_over_repo_claim(db_session):
 
 
 @pytest.mark.asyncio
-async def test_run_claim_query_returns_empty_when_source_table_denies_read(monkeypatch):
+async def test_run_claim_query_unresolved_when_source_table_denies_read(monkeypatch):
     """Regression: claims must NOT bypass the source table's read filter.
 
     If `compile_read_filter` returns None for the source table (no rule grants
-    read to the caller), the claim resolves to [] without touching Document.
+    read to the caller), the claim remains unresolved without touching Document.
     """
     from shared.claims import preresolve
     from src.models.contracts.policies import TablePolicies
@@ -193,4 +193,38 @@ async def test_run_claim_query_returns_empty_when_source_table_denies_read(monke
         db=_FakeDB(),  # type: ignore[arg-type]
         resolving=set(),
     )
-    assert rows == []
+    assert rows is None
+
+
+@pytest.mark.asyncio
+async def test_missing_source_and_failed_dependency_remain_unresolved(monkeypatch):
+    from shared.claims import preresolve
+    from src.models.contracts.policies import Expr
+
+    async def missing_source(*args):
+        return None
+
+    monkeypatch.setattr(preresolve, "_resolve_claim_source_table", missing_source)
+    user = SimpleNamespace(claims={})
+    claim = _claim("missing_source")
+    await preresolve._resolve_claim(claim, {claim.name: claim}, user, None, set())
+    assert claim.name not in user.claims
+
+    dependent = _claim("dependent")
+    dependent.query.where = Expr({"not": {"in": [{"row": "campus_id"}, {"claims": "missing_source"}]}})
+    await preresolve._resolve_claim(dependent, {claim.name: claim, dependent.name: dependent}, user, None, set())
+    assert dependent.name not in user.claims
+
+
+@pytest.mark.asyncio
+async def test_successful_empty_query_is_cached(monkeypatch):
+    from shared.claims import preresolve
+
+    async def empty_query(*args):
+        return []
+
+    monkeypatch.setattr(preresolve, "_run_claim_query", empty_query)
+    user = SimpleNamespace(claims={})
+    claim = _claim("empty")
+    await preresolve._resolve_claim(claim, {claim.name: claim}, user, None, set())
+    assert user.claims == {"empty": []}

@@ -23,6 +23,7 @@ from sqlalchemy import true as sa_true
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import ColumnElement
 
+from shared.claims.registry import unresolved_claim_names
 from shared.policies.evaluate import resolve_policy_authority, resolve_user_field
 from shared.policies.functions import FUNCTIONS
 from src.models.contracts.policies import Expr
@@ -49,6 +50,8 @@ _COLUMN_MAPPED_ROW_FIELDS: dict[str, Any] = {
 
 def compile_to_sql(expr: Expr, user: Any) -> ColumnElement:
     """Compile an Expr to a SQLAlchemy boolean expression."""
+    if unresolved_claim_names(expr, user):
+        return sa_false()
     return _compile_node(expr.root, user)
 
 

@@ -90,8 +90,7 @@ async def _resolve_claim(
     if claim.name in cache:
         return cache[claim.name]
     if claim.name in resolving:
-        cache[claim.name] = [] if claim.type == "list" else None
-        return cache[claim.name]
+        return None
 
     resolving.add(claim.name)
     try:
@@ -99,8 +98,12 @@ async def _resolve_claim(
             dependency_claim = claims.get(dependency)
             if dependency_claim is not None:
                 await _resolve_claim(dependency_claim, claims, user, db, resolving)
+            if dependency not in cache:
+                return None
 
         rows = await _run_claim_query(claim, claims, user, db, resolving)
+        if rows is None:
+            return None
         values = [row.get(claim.query.select) for row in rows]
         result = values if claim.type == "list" else (values[0] if values else None)
         cache[claim.name] = result
@@ -123,34 +126,35 @@ async def _run_claim_query(
     user: Any,
     db: AsyncSession,
     resolving: set[str],
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
     table_name = claim.query.table
     org_id = claim.organization_id
 
     source = await _resolve_claim_source_table(db, claim, table_name, org_id)
     if source is None:
         logger.warning(
-            "claim %r references unknown table %r in org %s; returning []",
+            "claim %r references unknown table %r in org %s; unresolved",
             claim.name,
             table_name,
             org_id,
         )
-        return []
+        return None
 
     # Strict refinement of the caller's read access: claims must NEVER expose
     # rows the user couldn't read directly from the source table. We pre-resolve
-    # any claims the source table's read policy itself depends on (a cycle
-    # back to the in-progress claim resolves to [] via the existing `resolving`
-    # set, which compiles to `IN ()` → false → fail-closed).
+    # any claims the source table's read policy itself depends on. A cycle
+    # or unresolved dependency leaves this claim unresolved as well.
     source_policies = await _load_source_policies(source, db)
     for dep_name in _read_policy_claim_deps(source_policies):
         dep_claim = claims.get(dep_name)
         if dep_claim is not None:
             await _resolve_claim(dep_claim, claims, user, db, resolving)
+        if dep_name not in _get_or_init_cache(user):
+            return None
     read_filter = compile_read_filter(source_policies, user)
     if read_filter is None:
-        # No rule grants read on the source table → claim resolves to [].
-        return []
+        # No rule grants read on the source table → claim is unresolved.
+        return None
 
     stmt = select(Document).where(Document.table_id == source.id, read_filter)
     if claim.query.where is not None:
@@ -163,11 +167,11 @@ async def _run_claim_query(
             stmt = stmt.where(compile_to_sql(expr, user))
         except Exception as exc:  # noqa: BLE001 - fail closed on bad claim queries
             logger.warning(
-                "claim %r WHERE failed to compile (%s); returning []",
+                "claim %r WHERE failed to compile (%s); unresolved",
                 claim.name,
                 exc,
             )
-            return []
+            return None
 
     select_key = claim.query.select
     rows = (await db.execute(stmt)).scalars().all()
@@ -225,7 +229,7 @@ async def _load_source_policies(source: Table, db: AsyncSession) -> TablePolicie
     try:
         await resolve_policy_refs(policies, repo=repo, action_domain="table")
     except (PolicyRuleNotFound, PolicyRuleDomainMismatch):
-        return TablePolicies()  # source unreadable → claim resolves to [] (fail-closed)
+        return TablePolicies()  # source unreadable → claim remains unresolved
 
     return policies
 

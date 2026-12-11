@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import UUID
 
+from shared.claims.registry import unresolved_claim_names
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
 from shared.path_matching import path_within_any
 from shared.policies.functions import FUNCTIONS
@@ -31,6 +32,8 @@ def evaluate(
     with no payload). Missing keys resolve to None. UUID-typed values
     in user are stringified before comparison.
     """
+    if unresolved_claim_names(expr, user):
+        return False
     return bool(_eval_node(expr.root, row, user, resolvers or {}))
 
 
