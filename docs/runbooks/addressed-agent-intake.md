@@ -2,6 +2,8 @@
 
 Keep provider verification, tenant lookup, and delivery in the existing connector workflows. After verification, use `agents.receive()` to start or continue a Bifrost conversation. Pass the selected Bifrost organization from trusted connector configuration or routing. An external company or tenant ID is part of the address and carries no authority to select a Bifrost organization.
 
+Intake ends when the workflow receives its durable enqueue receipt. The Worker executes the turn asynchronously with the verified author’s current permissions, including for agent selection, delegation, and tool calls. The connector owns the address and delivery route.
+
 The workflow must resolve the provider sender to an active verified Bifrost user. The workflow's identity must have the existing Run As grant when it submits for someone else. An external-only Halo contact without a verified Bifrost account stays on the existing Halo workflow.
 
 ## Submit an inbound message
@@ -137,7 +139,7 @@ await agents.receive(
 )
 ```
 
-The accepted answer becomes evidence on the original conversation. The Worker retains the original execution identity, agent, and workflow permission source and checks them again before continuing. Matching retries return the same receipt. The next attempt to answer a consumed request with a different message is declined.
+The accepted answer becomes evidence on the original conversation. The Worker retains the original author’s execution authority and agent and checks them again before continuing. Matching retries return the same receipt. The next attempt to answer a consumed request with a different message is declined.
 
 ## Existing conversations during upgrade
 

@@ -16,7 +16,7 @@ from bifrost.models import (
     AgentRecordSentRequest,
     AgentSentReceipt,
 )
-from shared.run_lineage import principal_lineage, run_user_lineage
+from shared.run_lineage import person_lineage
 from shared.scope_resolver import ScopeNotAllowed, UNSET, resolve_effective_scope
 from shared.sdk_agent_runs import SdkAgentRunError, resolve_executable_agent
 from src.core.principal import UserPrincipal
@@ -69,7 +69,7 @@ async def _connector_caller(db: AsyncSession, principal: UserPrincipal) -> Calle
 
 async def _verified_scope_user(
     db: AsyncSession, user_id: UUID, organization_id: UUID | None,
-) -> User:
+) -> Caller:
     try:
         user_caller = await load_human_caller(db, user_id)
     except CallerUnavailable as exc:
@@ -79,12 +79,12 @@ async def _verified_scope_user(
         raise SdkAgentRunError(403, "An active verified platform user is required")
     if not user_reach(user_caller).covers(organization_id):
         raise SdkAgentRunError(403, "The verified user cannot participate in the selected organization")
-    return user
+    return user_caller
 
 
 async def _verified_author(
     db: AsyncSession, caller: Caller, author_id: UUID, organization_id: UUID | None,
-) -> tuple[User, dict | None]:
+) -> tuple[Caller, dict | None]:
     try:
         acting = await acting_target(db, caller.principal, author_id)
     except RunAsError as exc:
@@ -163,14 +163,15 @@ async def receive(
         raise SdkAgentRunError(422, "A message requires text")
     owner_id = caller.ctx.user_id
     runtime = caller.principal.runtime_authority
-    permission_workflow_id = runtime.workflow_id if runtime else None
     try:
         organization_id = resolve_effective_scope(
             caller=caller, requested_scope=request.organization_id or UNSET,
         )
     except ScopeNotAllowed as exc:
         raise SdkAgentRunError(403, str(exc)) from exc
-    author, author_grant = await _verified_author(db, caller, request.author_user_id, organization_id)
+    author_caller, author_grant = await _verified_author(db, caller, request.author_user_id, organization_id)
+    author_id = request.author_user_id
+    execution_user_id = author_id
     address_data = request.address.model_dump(mode="json")
     canonical_key = _digest([str(owner_id), str(organization_id), address_data])
     key = canonical_key
@@ -178,10 +179,10 @@ async def receive(
     fingerprint = _digest(payload)
     if request.input_request_id is not None:
         question = await db.get(AgentIntakeReceipt, request.input_request_id)
-        if question is None or question.respondent_id != author.id:
+        if question is None or question.respondent_id != author_id:
             raise SdkAgentRunError(404, "Input request not found")
         bound = await db.get_one(AgentConversationAddress, question.address_key)
-        self_answer = runtime is None and owner_id == author.id
+        self_answer = runtime is None and owner_id == author_id
         same_connector = bound.owner_id == owner_id
         if (
             thread_address(bound.address) != address_data or bound.organization_id != organization_id
@@ -212,19 +213,19 @@ async def receive(
 
     target_id: UUID | None = None
     reply_workflow_id = request.reply_workflow_id
-    respondent_id = request.respondent_user_id or author.id
+    respondent_id = request.respondent_user_id or author_id
     origin = None
     pending = None
     if request.input_request_id is None:
-        if respondent_id != author.id:
+        if respondent_id != author_id:
             await _verified_scope_user(db, respondent_id, organization_id)
         if request.agent_name is not None:
             agent = await resolve_executable_agent(
-                db, agent_name=request.agent_name, principal=caller.principal,
+                db, agent_name=request.agent_name, principal=author_caller.principal,
                 selected_organization_id=organization_id,
             )
             target_id = agent.id
-        await _authorize_target(db, caller, target_id, organization_id)
+        await _authorize_target(db, author_caller, target_id, organization_id)
         if reply_workflow_id is not None:
             workflow = await WorkflowRepository(db, organization_id, caller=caller).get(id=reply_workflow_id)
             if workflow is None or not workflow.is_active or workflow.type != "workflow":
@@ -272,6 +273,9 @@ async def receive(
         ):
             raise SdkAgentRunError(409, "The answer must use the original execution authority")
         reply_workflow_id = pending.reply_workflow_id
+        if origin.acting_user_id is None:
+            raise SdkAgentRunError(409, "The original author is no longer available")
+        execution_user_id = origin.acting_user_id
         target_id = origin.agent_id
         origin_input = origin.input or {}
         author_grant = origin_input.get("intake_author_grant")
@@ -286,7 +290,7 @@ async def receive(
     receipt = AgentIntakeReceipt(
         id=uuid4(), address_key=key, sequence=(last_sequence or 0) + 1,
         external_message_id=request.external_message_id,
-        author_id=author.id, respondent_id=respondent_id, fingerprint=fingerprint,
+        author_id=author_id, respondent_id=respondent_id, fingerprint=fingerprint,
         reply_workflow_id=reply_workflow_id,
     )
     staged = await stage_agent_run_request(
@@ -306,9 +310,8 @@ async def receive(
         caller_email=origin.caller_email if origin else caller.principal.email,
         caller_name=origin.caller_name if origin else caller.principal.name,
         conversation_id=str(address.conversation_id),
-        lineage=run_user_lineage(origin.run_user_id) if origin else await principal_lineage(db, caller.principal),
-        permission_workflow_id=origin.permission_workflow_id if origin else permission_workflow_id,
-        run_as_user_id=origin.run_as_user_id if origin else author.id if author.id != owner_id else None,
+        lineage=person_lineage(execution_user_id),
+        run_as_user_id=origin.run_as_user_id if origin else author_id if author_id != owner_id else None,
         impersonation=DurableImpersonationProvenance(
             origin.impersonated_by_user_id, origin.impersonation_session_id,
         ) if origin else None,

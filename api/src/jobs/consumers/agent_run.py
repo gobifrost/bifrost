@@ -300,6 +300,11 @@ class AgentRunConsumer:
                 acting = loaded_actor
 
                 is_addressed = agent_run.trigger_type == ADDRESSED_TRIGGER
+                if is_addressed:
+                    # An older API may have queued this turn with connector authority.
+                    # The verified actor is already durable, including on continuations.
+                    agent_run.run_user_id = agent_run.acting_user_id
+                    agent_run.permission_workflow_id = None
                 is_chat_trigger = trigger_type == "chat" or context.get("trigger_type") == "chat"
                 if (is_chat_trigger or is_addressed) and not is_specialist:
                     agent_execution_mode = await AIBehaviorService(

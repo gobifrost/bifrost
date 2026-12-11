@@ -26,7 +26,7 @@ from src.jobs.consumers.agent_run import (
     AgentRunConsumer,
 )
 from src.models.contracts.agents import ChatStreamChunk
-from src.models.enums import MessageRole
+from src.models.enums import ADDRESSED_TRIGGER, MessageRole
 from src.models.orm.agents import Conversation, Message
 from src.models.orm.agent_runs import AgentRun, AgentRunStep
 from src.models.orm.ai_usage import AIUsage
@@ -647,8 +647,9 @@ async def test_chat_run_interruption_persists_partial_output_and_terminal_event(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("addressed", [False, True], ids=["native", "legacy-addressed"])
 async def test_agentless_chat_skips_agent_lookup_and_socket_dependencies(
-    consumer,
+    consumer, addressed,
 ):
     run_id = str(uuid4())
     original_user_id = uuid4()
@@ -657,6 +658,8 @@ async def test_agentless_chat_skips_agent_lookup_and_socket_dependencies(
     queued_run = MagicMock(
         id=UUID(run_id),
         status="queued",
+        trigger_type=ADDRESSED_TRIGGER if addressed else "chat",
+        permission_workflow_id=uuid4(),
         conversation_id=uuid4(),
         run_user_id=original_user_id,
         acting_user_id=actor_user_id,
@@ -725,6 +728,7 @@ async def test_agentless_chat_skips_agent_lookup_and_socket_dependencies(
         ),
         patch("src.jobs.consumers.agent_run.publish_chat_run_event", publish_chat),
         patch("src.jobs.consumers.agent_run.publish_agent_run_update", AsyncMock()),
+        patch("src.services.agent_intake.prepare_addressed_turn", new_callable=AsyncMock),
         patch.object(consumer, "_process_chat_run", process_chat),
     ):
         await consumer.process_message(
@@ -746,6 +750,12 @@ async def test_agentless_chat_skips_agent_lookup_and_socket_dependencies(
     assert process_chat.await_args.kwargs["agent"] is None
     assert process_chat.await_args.kwargs["agent_execution_mode"] == "automatic"
     assert queued_run.status == "running"
+    if addressed:
+        assert queued_run.run_user_id == actor_user_id
+        assert queued_run.permission_workflow_id is None
+        publish_chat.assert_not_awaited()
+        return
+    assert queued_run.run_user_id == original_user_id
     publish_chat.assert_awaited_once()
     assert publish_chat.await_args.kwargs["kind"] == "run_status"
     assert publish_chat.await_args.kwargs["status"] == "running"

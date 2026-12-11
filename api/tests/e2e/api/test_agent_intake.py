@@ -7,10 +7,13 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 
-from src.models.enums import MessageRole
+from src.models.enums import AgentAccessLevel, MessageRole
 from src.models.orm import AgentRun, Conversation, Event, EventSource, Message
+from src.models.orm.agent_intake import AgentConversationAddress
+from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
+from src.models.orm.workflows import Workflow
 from tests.e2e.api.test_builtin_events import _wait_for_delivery
-from tests.e2e.conftest import write_and_register
+from tests.e2e.conftest import execute_workflow_sync, poll_until, write_and_register
 
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
@@ -133,6 +136,11 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             opened = submit(inbound)
             conversation_ids.append(UUID(opened["conversation_id"]))
             receipt_ids.append(opened["receipt_id"])
+            original_run = await db_session.get_one(AgentRun, UUID(opened["run_id"]))
+            assert original_run.acting_user_id == author.user_id
+            assert original_run.run_user_id == author.user_id
+            assert original_run.caller_user_id == str(platform_admin.user_id)
+            assert original_run.permission_workflow_id is None
             assert submit(inbound) == {**opened, "duplicate": True}
             followup_payload = {**inbound, "external_message_id": "fast-followup", "content": "One extra detail."}
             followup = submit(followup_payload)
@@ -181,7 +189,9 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             assert chat.status_code == 404
             continuation = await db_session.get_one(AgentRun, UUID(continued["run_id"]))
             assert continuation.acting_user_id == author.user_id
-            assert continuation.run_user_id == platform_admin.user_id
+            assert continuation.run_user_id == original_run.run_user_id
+            assert continuation.caller_user_id == original_run.caller_user_id
+            assert continuation.permission_workflow_id is None
             rerun = e2e_client.post(f"/api/agent-runs/{continued['run_id']}/rerun", headers=headers)
             assert rerun.status_code == 409
             assert continuation.agent_id == (UUID(specialist_id) if subject == "teams.channel" else None)
@@ -223,6 +233,143 @@ async def test_addressed_conversations_publish_input_and_reply_once(
         await db_session.commit()
         if specialist_id is not None:
             e2e_client.delete(f"/api/agents/{specialist_id}", headers=headers).raise_for_status()
+
+
+async def test_workflow_intake_uses_verified_author_permissions_and_retains_them_in_worker(
+    e2e_client, platform_admin, org1, db_session, addressed_model,
+):
+    """A connector workflow has no authority over the verified message author."""
+    suffix = uuid4().hex[:8]
+    allowed_role_id, denied_role_id = uuid4(), uuid4()
+    allowed_author_id, denied_author_id = uuid4(), uuid4()
+    path = f"fixtures/verified_author_intake_{suffix}.py"
+    conversation_id = None
+    agent_id = None
+
+    try:
+        org_id = UUID(org1["id"])
+        db_session.add_all([
+            Role(id=allowed_role_id, name=f"Can receive {suffix}", created_by="test"),
+            Role(id=denied_role_id, name=f"Cannot receive {suffix}", created_by="test"),
+            RolePermission(role_id=allowed_role_id, permission="agents.execute"),
+            RolePermission(role_id=allowed_role_id, permission="agents.readbasic"),
+            RolePermission(role_id=denied_role_id, permission="agents.readbasic"),
+            User(
+                id=allowed_author_id, email=f"receive-allowed-{suffix}@example.test",
+                name="Permitted Author", organization_id=org_id, base_role_id=allowed_role_id,
+                is_active=True, is_verified=True,
+            ),
+            User(
+                id=denied_author_id, email=f"receive-denied-{suffix}@example.test",
+                name="Denied Author", organization_id=org_id, base_role_id=denied_role_id,
+                is_active=True, is_verified=True,
+            ),
+            UserRole(user_id=allowed_author_id, role_id=allowed_role_id, assigned_by="test"),
+            UserRoleBoundary(
+                user_id=allowed_author_id, role_id=allowed_role_id,
+                kind="organization", organization_id=org_id,
+            ),
+        ])
+        await db_session.commit()
+        name = f"verified_author_intake_{suffix}"
+        agent_name = f"Verified author specialist {suffix}"
+        agent = e2e_client.post(
+            "/api/agents",
+            headers=platform_admin.headers,
+            json={
+                "name": agent_name,
+                "description": "Restricts connector receipt admission to the verified author.",
+                "system_prompt": "Reply concisely.",
+                "access_level": AgentAccessLevel.ROLE_BASED.value,
+                "role_ids": [str(allowed_role_id)],
+                "organization_id": org1["id"],
+                "llm_profile_id": addressed_model,
+            },
+        )
+        assert agent.status_code == 201, agent.text
+        agent_id = agent.json()["id"]
+        registered = write_and_register(
+            e2e_client,
+            platform_admin.headers,
+            path,
+            f'''from bifrost import agents, workflow
+from bifrost.client import BifrostAPIError
+from bifrost.models import AgentConversationAddress
+
+@workflow(name="{name}")
+async def {name}(allowed_author_id: str, denied_author_id: str) -> dict:
+    address = AgentConversationAddress(
+        subject="ticket.public", tenant_id="fixture-{suffix}", external_conversation_id="authority",
+    )
+    try:
+        await agents.receive(
+            address, "denied", denied_author_id, "Denied author message",
+            agent_name="{agent_name}", organization_id="{org1['id']}",
+        )
+    except BifrostAPIError as exc:
+        denied_status = exc.response.status_code
+    else:
+        denied_status = None
+    accepted = await agents.receive(
+        address, "accepted", allowed_author_id, "Permitted author message",
+        agent_name="{agent_name}", organization_id="{org1['id']}",
+    )
+    return {{"denied_status": denied_status, "accepted": accepted.model_dump(mode="json")}}
+''',
+            name,
+            organization_id=org1["id"],
+        )
+        workflow = await db_session.get_one(Workflow, UUID(registered["id"]))
+        workflow.permission_mode = "restricted"
+        await db_session.commit()
+
+        execution = execute_workflow_sync(
+            e2e_client,
+            platform_admin.headers,
+            registered["id"],
+            org_id=org1["id"],
+            input_data={
+                "allowed_author_id": str(allowed_author_id),
+                "denied_author_id": str(denied_author_id),
+            },
+        )
+        assert execution["status"] in {"Success", "Completed"}, execution.get("error")
+        result = execution["result"]
+        assert result["denied_status"] == 404
+        receipt = result["accepted"]
+        conversation_id = UUID(receipt["conversation_id"])
+        run_id = UUID(receipt["run_id"])
+
+        def completed() -> dict | None:
+            response = e2e_client.get(f"/api/agent-runs/{run_id}", headers=platform_admin.headers)
+            if not response.is_success:
+                return None
+            run = response.json()
+            assert run["status"] not in {"failed", "cancelled"}, run
+            return run if run["status"] == "completed" else None
+
+        assert poll_until(completed, max_wait=30, interval=0.2) is not None
+        accepted_run = await db_session.get_one(AgentRun, run_id, populate_existing=True)
+        address = await db_session.scalar(
+            select(AgentConversationAddress).where(
+                AgentConversationAddress.conversation_id == conversation_id
+            )
+        )
+        assert address is not None
+        assert address.owner_id == platform_admin.user_id
+        assert accepted_run.acting_user_id == allowed_author_id
+        assert accepted_run.run_user_id == allowed_author_id
+        assert accepted_run.caller_user_id == str(platform_admin.user_id)
+        assert accepted_run.permission_workflow_id is None
+    finally:
+        if agent_id is not None:
+            e2e_client.delete(f"/api/agents/{agent_id}", headers=platform_admin.headers).raise_for_status()
+        if conversation_id is not None:
+            await db_session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+        await db_session.execute(delete(User).where(User.id.in_([allowed_author_id, denied_author_id])))
+        await db_session.execute(delete(Role).where(Role.id.in_([allowed_role_id, denied_role_id])))
+        await db_session.commit()
+        e2e_client.delete(f"/api/files/editor?path={path}", headers=platform_admin.headers).raise_for_status()
 
 
 async def test_external_thread_continues_when_intake_workflow_changes(
