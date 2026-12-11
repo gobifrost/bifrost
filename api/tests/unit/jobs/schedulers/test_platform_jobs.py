@@ -36,6 +36,19 @@ from src.services.platform_jobs import enqueue_platform_job
 from src.services.worker_pool.sizing import JobSizing
 
 
+class _CredentialPipe:
+    """Stdin of a runner spawned by ``exec_with_credentials``: its credential pipe."""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
 
 # A free budget every test job fits.
 AMPLE = 2**40
@@ -1050,6 +1063,7 @@ async def test_timeout_stops_child_and_requeues_fenced_attempt(
     class NeverExits:
         pid = 999999
         returncode = None
+        stdin = _CredentialPipe()
 
         async def wait(self):
             await asyncio.Future()
@@ -1093,6 +1107,7 @@ async def test_hard_memory_pressure_stops_child_and_requeues_attempt(
     class NeverExits:
         pid = 999999
         returncode = None
+        stdin = _CredentialPipe()
 
         async def wait(self):
             await asyncio.Future()
@@ -1145,6 +1160,7 @@ async def test_missing_heartbeat_republishes_durable_terminal_state_after_lease_
     class NeverExits:
         pid = 999999
         returncode = None
+        stdin = _CredentialPipe()
 
         async def wait(self):
             await asyncio.Future()
@@ -1208,7 +1224,7 @@ async def test_unreported_build_runner_exit_does_not_claim_confirmed_oom(
     assert claim is not None
     job.attempt = job.max_attempts
     await db_session.flush()
-    process = SimpleNamespace(returncode=returncode)
+    process = SimpleNamespace(returncode=returncode, stdin=_CredentialPipe())
     monkeypatch.setattr(scheduler.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
 
     assert not await scheduler.run_claimed_platform_job(claim)
@@ -1229,6 +1245,7 @@ async def test_cancelling_worker_stops_active_child(
     class NeverExits:
         pid = 999999
         returncode = None
+        stdin = _CredentialPipe()
 
         async def wait(self):
             waiting.set()
@@ -1368,3 +1385,20 @@ async def test_oauth_refresh_requires_a_trusted_runtime_with_memory_headroom(
         memory_sample=(895 * MIB, 2048 * MIB),
     )
     assert claim is not None and claim.id == job.id
+
+
+@pytest.mark.asyncio
+async def test_local_runner_uses_credential_bootstrap_and_work_oom_priority(monkeypatch):
+    claim = scheduler.ClaimedPlatformJob(
+        id=uuid4(), lease_token=uuid4(), timeout_seconds=60,
+        hard_memory_ratio=0.9, memory_required_bytes=1024, job_type="application.deploy",
+    )
+    spawn = AsyncMock(return_value=MagicMock())
+    monkeypatch.setattr(scheduler, "exec_with_credentials", spawn)
+
+    await scheduler._LocalPlatformJobExecutionBackend().spawn(claim)
+
+    spawn.assert_awaited_once_with(
+        "src.jobs.platform.runner", str(claim.id), str(claim.lease_token),
+        volunteer_for_oom_kill=True, start_new_session=True,
+    )

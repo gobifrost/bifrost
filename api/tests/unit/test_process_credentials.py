@@ -70,3 +70,71 @@ def test_agent_fork_restores_parent_oom_score(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(oom_priority.os, "fork", lambda: 123)
     assert oom_priority.ForkOomScore().fork() == 123
     assert writes == [b"1000", b"0"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("storage", [
+    {"BIFROST_S3_ACCESS_KEY": "synthetic-access", "BIFROST_S3_SECRET_KEY": "synthetic-secret"},
+    {"BIFROST_AZURE_BLOB_AUTH": "managed_identity", "BIFROST_AZURE_BLOB_ACCOUNT_KEY": "synthetic-key"},
+])
+async def test_build_runner_bootstrap_delivers_database_and_storage_configuration(monkeypatch, storage):
+    import json
+    from unittest.mock import AsyncMock, Mock
+
+    from shared import process_credentials
+
+    env = {"PATH": "/usr/bin", "BIFROST_DATABASE_URL": "synthetic-db", **storage,
+           "BIFROST_WORKER_CONTROL_HEADERS": "synthetic-launcher-only"}
+    monkeypatch.setattr(process_credentials.os, "environ", env)
+    pipe = Mock()
+    pipe.drain = AsyncMock()
+    process = Mock(stdin=pipe)
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(process_credentials.asyncio, "create_subprocess_exec", spawn)
+
+    await process_credentials.exec_with_credentials(
+        "src.jobs.platform.runner", "job", "lease", volunteer_for_oom_kill=True,
+        start_new_session=True,
+    )
+
+    args, kwargs = spawn.call_args
+    assert args[1:] == ("-m", "shared.process_credentials", "--volunteer-for-oom-kill",
+                        "src.jobs.platform.runner", "job", "lease")
+    assert kwargs["env"] == {"PATH": "/usr/bin"}
+    assert kwargs["start_new_session"] is True
+    assert json.loads(pipe.write.call_args.args[0]) == {
+        "BIFROST_DATABASE_URL": "synthetic-db", **storage,
+    }
+    pipe.close.assert_called_once()
+
+
+def test_bootstrap_restores_configuration_before_importing_runner(monkeypatch):
+    import io
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from shared import process_credentials
+    from src.services.execution import oom_priority
+
+    events = []
+    env = {}
+    monkeypatch.setattr(process_credentials.os, "environ", env)
+    monkeypatch.setattr(process_credentials.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(
+        json.dumps({"BIFROST_DATABASE_URL": "synthetic-db", "BIFROST_S3_BUCKET": "synthetic"}).encode()
+    )))
+    monkeypatch.setattr(process_credentials.os, "open", lambda *args: 10)
+    monkeypatch.setattr(process_credentials.os, "dup2", Mock())
+    monkeypatch.setattr(process_credentials.os, "close", Mock())
+    monkeypatch.setattr(oom_priority, "volunteer_for_oom_kill", lambda: events.append("oom"))
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: events.append("protect"))
+
+    def run(module, **kwargs):
+        assert module == "src.jobs.platform.runner"
+        assert env == {"BIFROST_DATABASE_URL": "synthetic-db", "BIFROST_S3_BUCKET": "synthetic"}
+        events.append("run")
+
+    monkeypatch.setattr(process_credentials.runpy, "run_module", run)
+    monkeypatch.setattr(process_credentials.sys, "argv", [])
+    process_credentials._run_with_credentials(["--volunteer-for-oom-kill", "src.jobs.platform.runner"])
+    assert events == ["oom", "protect", "run"]
