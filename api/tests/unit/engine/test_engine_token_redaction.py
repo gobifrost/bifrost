@@ -118,11 +118,14 @@ async def test_engine_token_redacted_from_error_message():
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, TypeError])
-async def test_multiline_secret_is_redacted_before_traceback_is_split(error_type):
+@pytest.mark.parametrize("format_secret", [str, repr], ids=["plain", "escaped"])
+async def test_multiline_secret_is_redacted_from_rendered_logs_and_errors(error_type, format_secret):
     secret = "fixture-first-line\nfixture-second-line"
 
     async def fails():
-        raise error_type(f"fixture failed with {secret}")
+        credential = format_secret(secret)
+        logging.getLogger(__name__).info("fixture credential: %s", credential)
+        raise error_type(f"fixture failed with {credential}")
 
     stream = StringIO()
     console = logging.StreamHandler(stream)

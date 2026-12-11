@@ -124,7 +124,7 @@ def _sanitize_runtime_log_message(message: str, secret_values: set[str]) -> str:
     sanitized = _RUNTIME_HEADER_LINE_RE.sub(
         lambda match: f"{match.group(1)}[REDACTED]", sanitized
     )
-    return redact_secrets(sanitized, secret_values)
+    return redact_stream_text(sanitized, secret_values)
 
 
 def _redacted_traceback_lines(error: BaseException, secret_values: set[str]) -> list[str]:
@@ -132,7 +132,7 @@ def _redacted_traceback_lines(error: BaseException, secret_values: set[str]) -> 
     import traceback
 
     rendered = "".join(traceback.format_exception(type(error), error, error.__traceback__))
-    return redact_secrets(rendered, secret_values).split("\n")
+    return redact_stream_text(rendered, secret_values).split("\n")
 
 
 class _RuntimeLogSanitizingFormatter(logging.Formatter):
