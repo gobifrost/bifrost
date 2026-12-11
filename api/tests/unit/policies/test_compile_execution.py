@@ -314,3 +314,34 @@ async def test_dynamic_ordering_matches_evaluator(db_session):
                 actual = {item[0]["label"] for item in result}
                 expected = {row["label"] for row in rows if evaluate(expr, row, user)}
                 assert actual == expected, (op, left, right, negated, actual, expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reference", [{"user": "email"}, {"authority": "platform_admin"}])
+async def test_dynamic_ordering_resolved_values_matches_evaluator(db_session, reference):
+    from types import SimpleNamespace
+
+    from shared.policies.evaluate import evaluate
+
+    rows = [
+        {"label": "string", "x": "a"},
+        {"label": "number", "x": 1},
+        {"label": "boolean", "x": True},
+        {"label": "null", "x": None},
+        {"label": "missing"},
+    ]
+    table = await _seed_table_with_rows(db_session, rows)
+    user = SimpleNamespace(email="z", role_ids=[], policy_authorities=set())
+    for op in ("lt", "lte", "gt", "gte"):
+        for operands in (({"row": "x"}, reference), (reference, {"row": "x"})):
+            for negated in (False, True):
+                rule = {op: list(operands)}
+                expr = Expr({"not": rule} if negated else rule)
+                result = await db_session.execute(
+                    select(Document.data).where(
+                        Document.table_id == table.id, compile_to_sql(expr, user)
+                    )
+                )
+                assert {item[0]["label"] for item in result} == {
+                    row["label"] for row in rows if evaluate(expr, row, user)
+                }
