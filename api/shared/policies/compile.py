@@ -211,6 +211,11 @@ def _compile_comparison_operands(
                 return literal(None), literal(None)
             return _compile_node(left_node, user), _compile_node(right_node, user)
         other = right_node if left_field else left_node
+        if field_family(field) == "string" and _is_dynamic_row(other):
+            json_value, text_value = _json_ordering_operand(other, user)
+            operand = case((func.jsonb_typeof(json_value) == "string", text_value), else_=None).collate("C")
+            column = _compile_node(left_node if left_field else right_node, user).collate("C")
+            return (column, operand) if left_field else (operand, column)
         scalar = _resolve_to_scalar(other, user)
         if scalar is not _NOT_SCALAR:
             typed = normalize_mapped(field, scalar)

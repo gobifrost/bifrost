@@ -196,12 +196,16 @@ def _eval_op(
             field = left_field or right_field
             assert field is not None
             other = value[1] if left_field else value[0]
-            if _is_dynamic_row(other):
-                return None
             if left_field and right_field and field_family(left_field) != field_family(right_field):
                 return None
-            a = normalize_mapped(field, _eval_node(value[0], row, user, resolvers))
-            b = normalize_mapped(field, _eval_node(value[1], row, user, resolvers))
+            left = _eval_node(value[0], row, user, resolvers)
+            right = _eval_node(value[1], row, user, resolvers)
+            if _is_dynamic_row(other):
+                other_value = right if left_field else left
+                if field_family(field) != "string" or not isinstance(other_value, str):
+                    return None
+            a = normalize_mapped(field, left)
+            b = normalize_mapped(field, right)
             if a is None or b is None:
                 return None
             return {"eq": lambda: a == b, "neq": lambda: a != b,

@@ -41,7 +41,10 @@ def normalize_mapped(field: str, value: Any) -> Any:
                 return None
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             return None
-        return value.astimezone(timezone.utc)
+        try:
+            return value.astimezone(timezone.utc)
+        except OverflowError:
+            return None
     if family == "uuid":
         try:
             return UUID(str(value)) if isinstance(value, (str, UUID)) else None

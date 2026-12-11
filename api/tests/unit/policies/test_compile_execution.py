@@ -405,7 +405,7 @@ async def test_mapped_timestamp_and_identifier_policy_parity(db_session: AsyncSe
     from shared.policies.evaluate import evaluate
     from shared.table_batch_writes import _row_from_doc
 
-    table = await _seed_table_with_rows(db_session, [{}])
+    table = await _seed_table_with_rows(db_session, [{"operator": {"name": "operator"}}])
     doc = (await db_session.execute(select(Document).where(Document.table_id == table.id))).scalar_one()
     doc.created_at = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
     doc.updated_at = doc.created_at
@@ -421,6 +421,8 @@ async def test_mapped_timestamp_and_identifier_policy_parity(db_session: AsyncSe
         ({"not": {"in": [{"row": "created_at"}, ["invalid"]]}}, False),
         ({"eq": [{"row": "table_id"}, str(table.id)]}, True),
         ({"eq": [{"row": "created_by"}, "operator"]}, True),
+        ({"eq": [{"row": "created_by"}, {"row": "operator.name"}]}, True),
+        ({"lte": [{"row": "operator.name"}, {"row": "created_by"}]}, True),
     ]
     for expression, expected in cases:
         expr = Expr.model_validate(expression)
