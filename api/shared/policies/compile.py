@@ -16,6 +16,7 @@ import json
 from sqlalchemy import and_ as sa_and
 from sqlalchemy import cast as sa_cast
 from sqlalchemy import false as sa_false
+from sqlalchemy import func
 from sqlalchemy import literal
 from sqlalchemy import not_ as sa_not
 from sqlalchemy import or_ as sa_or
@@ -217,13 +218,13 @@ def _compile_comparison_operands(
         if scalar is not _NOT_SCALAR and isinstance(scalar, (bool, int, float)) and not isinstance(scalar, str):
             jsonb_col = _resolve_row_to_jsonb(left_row)
             if jsonb_col is not None:
-                return jsonb_col, _jsonb_literal(scalar)
+                return func.nullif(jsonb_col, _jsonb_literal(None)), _jsonb_literal(scalar)
     if right_row is not None and left_row is None:
         scalar = _resolve_to_scalar(left_node, user)
         if scalar is not _NOT_SCALAR and isinstance(scalar, (bool, int, float)) and not isinstance(scalar, str):
             jsonb_col = _resolve_row_to_jsonb(right_row)
             if jsonb_col is not None:
-                return _jsonb_literal(scalar), jsonb_col
+                return _jsonb_literal(scalar), func.nullif(jsonb_col, _jsonb_literal(None))
 
     return _compile_node(left_node, user), _compile_node(right_node, user)
 
@@ -236,7 +237,7 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
     if op == "not":
         # `.self_group()` prevents SQLAlchemy from collapsing
         # `not_(x == y)` into `x != y`; we want a literal NOT(...) so
-        # NULL-as-false semantics survive the negation.
+        # SQL unknown semantics survive the negation.
         return sa_not(_compile_node(value, user).self_group())
     if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
         left, right = _compile_comparison_operands(value[0], value[1], user)

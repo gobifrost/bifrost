@@ -155,34 +155,35 @@ def _eval_op(
     row: dict | None,
     user: Any,
     resolvers: Mapping[str, Resolver],
-) -> bool:
-    if op == "and":
+) -> bool | None:
+    if op in ("and", "or"):
+        unknown = False
         for item in value:
-            if not _eval_node(item, row, user, resolvers):
-                return False
-        return True
-    if op == "or":
-        for item in value:
-            if _eval_node(item, row, user, resolvers):
-                return True
-        return False
+            result = _eval_node(item, row, user, resolvers)
+            if result is None:
+                unknown = True
+            elif bool(result) == (op == "or"):
+                return op == "or"
+        return None if unknown else op == "and"
     if op == "not":
-        return not _eval_node(value, row, user, resolvers)
+        result = _eval_node(value, row, user, resolvers)
+        return None if result is None else not result
     if op == "eq":
         return _scalar_eq(
             _eval_node(value[0], row, user, resolvers),
             _eval_node(value[1], row, user, resolvers),
         )
     if op == "neq":
-        return not _scalar_eq(
+        result = _scalar_eq(
             _eval_node(value[0], row, user, resolvers),
             _eval_node(value[1], row, user, resolvers),
         )
+        return None if result is None else not result
     if op in ("lt", "lte", "gt", "gte"):
         a = _eval_node(value[0], row, user, resolvers)
         b = _eval_node(value[1], row, user, resolvers)
         if a is None or b is None:
-            return False
+            return None
         try:
             if op == "lt":
                 return a < b
@@ -193,15 +194,17 @@ def _eval_op(
             if op == "gte":
                 return a >= b
         except TypeError:
-            return False
+            return None
     if op == "in":
         a = _eval_node(value[0], row, user, resolvers)
-        if a is None:
-            return False
         b = _eval_node(value[1], row, user, resolvers)
-        if not isinstance(b, list):
+        if not isinstance(b, list) or not b:
             return False
-        return a in b
+        if a is None:
+            return None
+        if any(item is not None and a == item for item in b):
+            return True
+        return None if None in b else False
     if op == "path_within_any":
         path = _eval_node(value[0], row, user, resolvers)
         prefixes = _eval_node(value[1], row, user, resolvers)
@@ -211,14 +214,8 @@ def _eval_op(
     raise ValueError(f"unknown operator {op!r}")
 
 
-def _scalar_eq(a: Any, b: Any) -> bool:
-    """Equality with NULL-as-false semantics (matches SQL).
-
-    If either operand resolves to None at evaluate time (e.g. a {"row": ...}
-    reference to a missing field), returns False. Literal None is rejected at
-    validate time, so the only legitimate caller of this guard is a reference
-    resolving to None. Use `is_null` to test for null.
-    """
+def _scalar_eq(a: Any, b: Any) -> bool | None:
+    """Return SQL equality, including unknown for null operands."""
     if a is None or b is None:
-        return False
+        return None
     return a == b

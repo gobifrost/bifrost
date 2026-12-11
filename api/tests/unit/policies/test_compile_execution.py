@@ -241,3 +241,41 @@ async def test_mapped_timestamp_ordering_preserves_offset(db_session):
         "gt": [{"row": "created_at"}, {"row": "updated_at"}],
     })
     assert matched == {doc.id}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", ["eq", "neq", "lt", "lte", "gt", "gte"])
+async def test_json_null_and_missing_comparisons_agree_with_evaluator(db_session, op):
+    from shared.policies.evaluate import evaluate
+
+    rows = [{"label": "missing"}, {"label": "null", "x": None},
+            {"label": "equal", "x": 5}, {"label": "other", "x": 8}]
+    table = await _seed_table_with_rows(db_session, rows)
+    expr = Expr({"not": {op: [{"row": "x"}, 5]}})
+    user = _User()
+    result = await db_session.execute(
+        select(Document.data).where(Document.table_id == table.id, compile_to_sql(expr, user))
+    )
+    actual = {row[0]["label"] for row in result}
+    assert actual == {row["label"] for row in rows if evaluate(expr, row, user)}
+    assert not actual.intersection({"missing", "null"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("items", [[], ["a"], [None, "a"]])
+async def test_negated_membership_nulls_agree_with_evaluator(db_session, items):
+    from types import SimpleNamespace
+
+    from shared.policies.evaluate import evaluate
+
+    rows = [{"label": "missing"}, {"label": "null", "x": None},
+            {"label": "match", "x": "a"}, {"label": "other", "x": "b"}]
+    table = await _seed_table_with_rows(db_session, rows)
+    expr = Expr({"not": {"in": [{"row": "x"}, {"claims": "scope"}]}})
+    user = SimpleNamespace(claims={"scope": items})
+    result = await db_session.execute(
+        select(Document.data).where(Document.table_id == table.id, compile_to_sql(expr, user))
+    )
+    assert {row[0]["label"] for row in result} == {
+        row["label"] for row in rows if evaluate(expr, row, user)
+    }
