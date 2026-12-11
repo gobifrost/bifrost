@@ -8,9 +8,11 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from pydantic import ValidationError
 from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.contracts.mcp import MCPConfigRequest
 from src.models.orm.config import SystemConfig
 
 logger = logging.getLogger(__name__)
@@ -69,15 +71,25 @@ class MCPConfigService:
         )
         config = result.scalars().first()
 
-        if config is None or config.value_json is None:
-            # Return defaults
+        if config is None:
             return MCPConfig()
 
         data = config.value_json
+        if not isinstance(data, dict) or "enabled" not in data:
+            raise ValueError("Stored MCP configuration must explicitly set enabled")
+        settings_data = data.copy()
+        # Older releases stored this retired field. Current authorization does
+        # not consult it, but persisted settings still carry its boolean value.
+        if not isinstance(settings_data.pop("require_platform_admin", False), bool):
+            raise ValueError("Stored MCP configuration is invalid")
+        try:
+            settings = MCPConfigRequest.model_validate(settings_data, strict=True, extra="forbid")
+        except ValidationError:
+            raise ValueError("Stored MCP configuration is invalid") from None
         return MCPConfig(
-            enabled=data.get("enabled", True),
-            allowed_tool_ids=data.get("allowed_tool_ids"),
-            blocked_tool_ids=data.get("blocked_tool_ids", []),
+            enabled=settings.enabled,
+            allowed_tool_ids=settings.allowed_tool_ids,
+            blocked_tool_ids=settings.blocked_tool_ids,
             configured_at=config.updated_at,
             configured_by=config.updated_by,
         )

@@ -506,18 +506,13 @@ class BifrostAuthProvider:
         try:
             async with get_db_context() as db:
                 config = await get_mcp_config_cached(db)
-            logger.info(
-                f"MCP access check: config loaded - enabled={config.enabled if config else 'N/A'}"
-            )
-        except Exception as e:
-            logger.warning(f"MCP access check: Failed to get config: {e}")
-            config = None
-
-        if config is not None and not config.enabled:
-            logger.info("MCP access check: External MCP access is disabled")
+        except Exception:
+            logger.warning("MCP access check could not load configuration")
             return False
 
-        return True
+        if not config.enabled:
+            logger.info("MCP access check: External MCP access is disabled")
+        return config.enabled
 
     async def verify_token(self, token: str) -> Any:
         """

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1661",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine validation hardening for existing external MCP settings.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1661"
+    ]
+  }
+}
