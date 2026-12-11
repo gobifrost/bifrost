@@ -146,14 +146,17 @@ class TestMFAFlow:
         assert includes_browser_proof("/auth/login")
         assert includes_browser_proof("/api/auth/login")
         assert not includes_browser_proof("/api/applications")
-        assert login().get("access_token")
+        trusted_login = login()
+        assert trusted_login.get("access_token")
         devices = private_client.get("/auth/mfa/trusted-devices", headers=platform_admin.headers)
         assert devices.status_code == 200
         current = next(d for d in devices.json()["devices"] if d["is_current"])
         private_client.cookies.delete(cookie_name, path="/auth")
-        assert login()["mfa_required"]
+        login_without_proof = login()
+        assert login_without_proof["mfa_required"]
         private_client.cookies.set(cookie_name, "A" * 43, path="/auth")
-        assert login()["mfa_required"]
+        login_with_invalid_proof = login()
+        assert login_with_invalid_proof["mfa_required"]
         private_client.cookies.delete(cookie_name, path="/auth")
         private_client.cookies.set(cookie_name, proof, path="/auth")
         revoked = private_client.delete(
@@ -168,11 +171,14 @@ class TestMFAFlow:
             trust_device=True,
         )
         assert verified_again.status_code == 200
-        assert login().get("access_token")
-        assert private_client.delete(
+        trusted_again = login()
+        assert trusted_again.get("access_token")
+        revoked_all = private_client.delete(
             "/auth/mfa/trusted-devices", headers=platform_admin.headers
-        ).status_code == 200
-        assert login()["mfa_required"]
+        )
+        assert revoked_all.status_code == 200
+        after_revoke_all = login()
+        assert after_revoke_all["mfa_required"]
 
     def test_mfa_status_shows_enabled(self, e2e_client, platform_admin):
         """MFA status should show enabled for enrolled user."""
