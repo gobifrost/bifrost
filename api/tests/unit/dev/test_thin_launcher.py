@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from src.services.execution.template_process import _RecvQueue, _SendQueue
+from src.services.execution.template_process import _RecvQueue, _SendQueue, _send_child_result
 from src.worker.remote.launcher import (
     Child,
     Launcher,
@@ -585,7 +585,7 @@ class _FakeTemplate:
         self.alive = False
         self.shutdowns += 1
 
-    def fork(self, worker_id="worker", persistent=False, *, sdk_socket_path=None):
+    def fork(self, worker_id="worker", *, sdk_socket_path=None):
         work_recv, work_send = multiprocessing.Pipe(duplex=False)
         result_recv, result_send = multiprocessing.Pipe(duplex=False)
         self.forks.append((worker_id, work_recv, result_send))
@@ -688,7 +688,7 @@ async def test_agent_task_forks_from_the_agent_template_and_reports_agent_exit(a
         "pid": os.getpid(), "memory_request_bytes": 32 * 1024 * 1024,
     }]
 
-    result_send.send({"ok": True})
+    assert _send_child_result(result_send, {"ok": True})
     await _until(lambda: launcher.pending_terminal)
 
     exit_event = _sent(socket)[-1]

@@ -48,7 +48,8 @@ def _active(execution_id: str) -> ActiveExecution:
 
 
 @pytest.mark.asyncio
-async def test_routes_remote_workflow_and_delivers_remote_resource_metrics() -> None:
+@pytest.mark.parametrize("reported_id", ["exec-1", "different-execution"])
+async def test_routes_remote_workflow_and_delivers_remote_resource_metrics(reported_id: str) -> None:
     transport = _Transport()
     on_result = AsyncMock()
     pool = ThinRemoteProcessPool(transport, on_result=on_result)
@@ -90,12 +91,16 @@ async def test_routes_remote_workflow_and_delivers_remote_resource_metrics() -> 
         {
             "event": "result",
             "route_id": payload["route_id"],
-            "result": {"type": "result", "execution_id": "exec-1", "success": True},
+            "result": {"type": "result", "execution_id": reported_id, "success": True},
         }
     )
 
     result = on_result.await_args.args[0]
     assert result["sync"] is True
+    assert result["execution_id"] == "exec-1"
+    assert result["success"] is (reported_id == "exec-1")
+    if reported_id != "exec-1":
+        assert result["error_type"] == "ResultIdentityMismatch"
     assert result["metrics"] == {
         "peak_memory_growth_bytes": 111,
         "peak_process_rss_bytes": 222,

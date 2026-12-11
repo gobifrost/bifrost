@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from queue import Empty
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
 
 import psutil
 import redis.asyncio as redis
@@ -329,8 +329,20 @@ class ExecutionInfo:
         return self.timeout_seconds > 0 and self.elapsed_seconds > self.timeout_seconds
 
     def attach_transport_metadata(self, result: dict[str, Any]) -> dict[str, Any]:
-        """Attach parent-owned metadata required after Redis loss."""
-        return {**result, "sync": self.active_execution["sync"]}
+        """Bind the completion to the parent's assignment on either transport."""
+        if "execution_id" in result and result["execution_id"] != self.execution_id:
+            result = {
+                "type": "result",
+                "success": False,
+                "error": "The worker result did not match the active execution",
+                "error_type": "ResultIdentityMismatch",
+                "duration_ms": int(self.elapsed_seconds * 1000),
+            }
+        return {
+            **result,
+            "execution_id": self.execution_id,
+            "sync": self.active_execution["sync"],
+        }
 
 
 @dataclass
@@ -787,11 +799,8 @@ class ProcessPoolManager:
         self._process_counter += 1
         process_id = f"process-{self._process_counter}"
 
-        # Fork from template (COW memory sharing). persistent=False is
-        # the only mode: child runs one execution then exits.
         child_pid, work_queue, result_queue = self._template.fork(
             worker_id=process_id,
-            persistent=False,
             sdk_socket_path=self._sdk_http.socket_path,
         )
 
@@ -2168,12 +2177,29 @@ class ProcessPoolManager:
         """Merge a service child result with parent-owned attempt identity."""
         service = handle.service
         assert service is not None
-        envelope = dict(result)
-        envelope.setdefault("service", {})
-        if isinstance(envelope["service"], dict):
-            envelope["service"].setdefault("service_id", service.service_id)
-            envelope["service"].setdefault("attempt_id", service.attempt_id)
-            envelope["service"].setdefault("lease_token", service.lease_token)
+        identity = {
+            "service_id": service.service_id,
+            "attempt_id": service.attempt_id,
+            "lease_token": service.lease_token,
+        }
+        reported = result.get("service", {})
+        if (
+            not isinstance(reported, dict)
+            or any(key in reported and reported[key] != value for key, value in identity.items())
+            or ("attempt_id" in result and result["attempt_id"] != service.attempt_id)
+        ):
+            result = {
+                "type": "result",
+                "success": False,
+                "status": "Failed",
+                "error": "The worker result did not match the active service attempt",
+                "error_type": "ResultIdentityMismatch",
+            }
+        envelope = {
+            **result,
+            "attempt_id": service.attempt_id,
+            "service": identity,
+        }
         envelope["recycled"] = service.recycled
         if service.recycle_reason is not None:
             envelope["recycle_reason"] = service.recycle_reason
@@ -2297,7 +2323,7 @@ class ProcessPoolManager:
         )
 
         # Store pool metadata in Redis hash
-        await r.hset(  # type: ignore[misc]
+        updated = r.hset(
             redis_key,
             mapping={
                 "started_at": datetime.now(timezone.utc).isoformat(),
@@ -2307,6 +2333,7 @@ class ProcessPoolManager:
                 "module_roots": json.dumps(module_roots),
             }
         )
+        await cast(Awaitable[int], updated)
         await r.expire(redis_key, self.registration_ttl_seconds)
 
         logger.info(
@@ -2337,13 +2364,14 @@ class ProcessPoolManager:
                 asyncio.to_thread(_get_installed_packages),
                 asyncio.to_thread(_get_installed_module_roots),
             )
-            await r.hset(  # type: ignore[misc]
+            updated = r.hset(
                 redis_key,
                 mapping={
                     "packages": json.dumps(packages),
                     "module_roots": json.dumps(module_roots),
                 },
             )
+            await cast(Awaitable[int], updated)
             logger.info(f"Updated packages in Redis: {len(packages)} packages")
         except Exception as e:
             logger.warning(f"Failed to update packages in Redis: {e}")
