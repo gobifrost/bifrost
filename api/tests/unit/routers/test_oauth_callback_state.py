@@ -81,3 +81,51 @@ async def test_valid_state_is_consumed_before_exchange_and_replay_rejected(mappi
         assert exc.value.status_code == 400
         assert exchange.await_count == 1
         assert repo.store_token.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["workload_credential_id", "engine_execution_id", "service_id", "service_attempt_id", "impersonation_session_id"])
+async def test_workload_and_session_binding_rejects_changed_authority(field):
+    from dataclasses import replace
+
+    user = UserPrincipal(user_id=uuid4(), email="user@example.test", organization_id=None)
+    value = uuid4() if field in {"workload_credential_id", "impersonation_session_id"} else "fixture-authority"
+    originating_user = replace(user, **{field: value})
+    redirect = "https://example.test/callback"
+    state, _ = encode_state(provider_id=uuid4(), user=originating_user, redirect_uri=redirect)
+    ctx = MagicMock()
+    ctx.db.get = AsyncMock()
+    with patch("src.routers.oauth_connections.load_caller", new_callable=AsyncMock) as load:
+        with pytest.raises(HTTPException) as exc:
+            await oauth_callback("fixture", OAuthCallbackRequest(code="fixture", state=state, redirect_uri=redirect), ctx, user)
+    assert exc.value.status_code == 400
+    load.assert_not_awaited()
+    ctx.db.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_provider_mismatch_rejected_before_nonce_and_exchange():
+    user = UserPrincipal(user_id=uuid4(), email="user@example.test", organization_id=None)
+    redirect = "https://example.test/callback"
+    state, _ = encode_state(provider_id=uuid4(), user=user, redirect_uri=redirect)
+    provider = MagicMock(id=uuid4(), organization_id=None)
+    repo = MagicMock()
+    repo.get_by_connection_name = AsyncMock(return_value=provider)
+    reach = MagicMock()
+    reach.covers.return_value = True
+    ctx = MagicMock()
+    with (
+        patch("src.routers.oauth_connections.load_caller", new_callable=AsyncMock),
+        patch("src.routers.oauth_connections.user_reach", return_value=reach),
+        patch("src.routers.oauth_connections.require_permission"),
+        patch("src.routers.oauth_connections.resolve_effective_scope", return_value=None),
+        patch("src.routers.oauth_connections.OAuthProviderRepository", return_value=repo),
+        patch("src.routers.oauth_connections.consume_nonce", new_callable=AsyncMock) as consume,
+        patch("src.services.oauth_provider.OAuthProviderClient.exchange_code_for_token", new_callable=AsyncMock) as exchange,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await oauth_callback("fixture", OAuthCallbackRequest(code="fixture", state=state, redirect_uri=redirect), ctx, user)
+    assert exc.value.status_code == 400
+    consume.assert_not_awaited()
+    exchange.assert_not_awaited()
+    repo.store_token.assert_not_called()

@@ -853,3 +853,67 @@ class TestClearEntityIdSource:
                 f"/api/integrations/{integration['id']}",
                 headers=platform_admin.headers,
             )
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_mapping_oauth_round_trip_stores_token_in_mapping_scope(
+    e2e_client, secrets_reader_platform_admin, db_session, org1
+):
+    """Exercise the API, fixture provider, Redis nonce and persisted mapping token."""
+    import httpx
+    from sqlalchemy import select
+    from uuid import uuid4
+    from src.core.security import decrypt_secret
+    from src.models.orm import IntegrationMapping
+
+    headers = secrets_reader_platform_admin.headers
+    integration = e2e_client.post(
+        "/api/integrations", headers=headers, json={"name": f"oauth_roundtrip_{uuid4().hex[:8]}"}
+    )
+    assert integration.status_code == 201, integration.text
+    integration = integration.json()
+    try:
+        connection = e2e_client.post("/api/oauth/connections", headers=headers, json={
+            "integration_id": integration["id"], "oauth_flow_type": "authorization_code",
+            "client_id": "scheduler-fixture-client", "client_secret": "scheduler-fixture-secret",
+            "authorization_url": "https://fixture.example.test/oauth/authorize",
+            "token_url": "https://fixture.example.test/oauth/token", "scopes": "fixture.read",
+        })
+        assert connection.status_code == 201, connection.text
+        provider = (await db_session.execute(select(OAuthProvider).where(
+            OAuthProvider.integration_id == UUID(integration["id"])
+        ))).scalar_one()
+        provider.authorization_url = "http://scheduler-fixtures:8080/oauth/authorize"
+        provider.token_url = "http://scheduler-fixtures:8080/oauth/token"
+        await db_session.commit()
+        mapping = e2e_client.post(f"/api/integrations/{integration['id']}/mappings", headers=headers,
+                                  json={"organization_id": str(org1["id"]), "entity_id": "fixture"})
+        assert mapping.status_code == 201, mapping.text
+        mapping_id = UUID(mapping.json()["id"])
+        redirect_uri = "http://client:80/oauth/callback"
+        authorize = e2e_client.post(
+            f"/api/integrations/{integration['id']}/mappings/{mapping_id}/oauth/authorize",
+            headers=headers, json={"redirect_uri": redirect_uri},
+        )
+        assert authorize.status_code == 200, authorize.text
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            provider_response = await client.get(authorize.json()["authorization_url"])
+        assert provider_response.status_code == 302
+        params = parse_qs(urlparse(provider_response.headers["location"]).query)
+        callback = e2e_client.post(
+            f"/api/oauth/callback/{integration['name']}", headers=headers,
+            json={"code": params["code"][0], "state": params["state"][0], "redirect_uri": redirect_uri},
+        )
+        assert callback.status_code == 200, callback.text
+        assert callback.json()["success"] is True
+        db_session.expire_all()
+        row = await db_session.get(IntegrationMapping, mapping_id)
+        assert row is not None and row.oauth_token_id is not None
+        token = await db_session.get(OAuthToken, row.oauth_token_id)
+        assert token is not None and token.organization_id == UUID(str(org1["id"]))
+        assert decrypt_secret(token.encrypted_access_token.decode()) == "scheduler-fixture-access-authorized"
+        assert decrypt_secret(token.encrypted_refresh_token.decode()) == "scheduler-fixture-refresh"
+        tokens = (await db_session.execute(select(OAuthToken).where(OAuthToken.provider_id == token.provider_id))).scalars().all()
+        assert len(tokens) == 1
+    finally:
+        e2e_client.delete(f"/api/integrations/{integration['id']}", headers=headers)

@@ -83,3 +83,13 @@ def test_expired_token_rejected():
     )
     with pytest.raises(OAuthStateError):
         decode_state(token)
+
+
+@pytest.mark.asyncio
+async def test_nonce_store_unavailable_fails_closed():
+    from unittest.mock import patch
+    from src.services.oauth_state import consume_nonce, remember_nonce
+
+    with patch("src.core.redis_client.get_redis_client", side_effect=ConnectionError("fixture unavailable")):
+        await remember_nonce("fixture-nonce")
+        assert await consume_nonce("fixture-nonce") is False
