@@ -12,6 +12,7 @@ import hmac
 import time
 from collections.abc import Mapping
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from fastapi import Request, Response, WebSocket
 
@@ -31,15 +32,15 @@ _FRAME_SOCKET_COOKIE = "__Secure-bifrost_frame_socket"
 _FRAME_SOCKET_PATH = "/ws/connect"
 
 
-def trusted_device_cookie_name(user_id: object) -> str:
+def trusted_device_cookie_name(user_id: UUID) -> str:
     return f"bifrost_trusted_device_{user_id}"
 
 
-def set_trusted_device_cookie(response: Response, user_id: object, proof: str) -> None:
+def set_trusted_device_cookie(response: Response, user_id: UUID, proof: str) -> None:
     settings = get_settings()
     response.set_cookie(
         trusted_device_cookie_name(user_id), proof, httponly=True,
-        secure=settings.is_production, samesite="lax", path="/",
+        secure=settings.is_production, samesite="lax", path="/auth",
         max_age=settings.mfa_trusted_device_days * 86400,
     )
 

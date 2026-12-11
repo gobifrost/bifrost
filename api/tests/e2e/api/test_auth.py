@@ -137,7 +137,11 @@ class TestMFAFlow:
         cookie_name = f"bifrost_trusted_device_{platform_admin.user_id}"
         proof = private_client.cookies.get(cookie_name)
         assert proof
-        assert "httponly" in verified.headers.get("set-cookie", "").lower()
+        proof_header = next(
+            header for header in verified.headers.get_list("set-cookie")
+            if header.startswith(f"{cookie_name}=")
+        )
+        assert "httponly" in proof_header.lower()
         assert login().get("access_token")
         devices = private_client.get("/auth/mfa/trusted-devices", headers=platform_admin.headers)
         assert devices.status_code == 200

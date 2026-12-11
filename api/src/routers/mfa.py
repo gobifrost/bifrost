@@ -8,7 +8,6 @@ Provides endpoints for Multi-Factor Authentication:
 """
 
 import logging
-from shared.auth_cookies import trusted_device_cookie_name
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -19,6 +18,7 @@ from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
 from src.core.security import verify_password
 from src.services.mfa_service import MFAService
+from shared.auth_cookies import trusted_device_cookie_name
 from shared.browser_impersonation import is_browser_impersonation
 from shared.human_sessions import issue_human_session
 from shared.identities import refuse_identity_sign_in
