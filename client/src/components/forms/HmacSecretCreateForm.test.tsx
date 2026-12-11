@@ -18,3 +18,12 @@ it("preserves controlled entries on error, submits on Enter and locks pending co
 	expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 	expect(screen.getByRole("button", { name: "Creating..." })).toBeDisabled();
 });
+
+it("offers Standard V2 as an explicit scheme", async () => {
+	const user = userEvent.setup();
+	const onScheme = vi.fn();
+	render(<HmacSecretCreateForm name="Example" secret="" scheme="shopify" busy={false} creating={false} error={false} onName={vi.fn()} onSecret={vi.fn()} onScheme={onScheme} onSubmit={vi.fn()} onCancel={vi.fn()} />);
+	await user.click(screen.getByRole("combobox", { name: "HMAC scheme" }));
+	await user.click(screen.getByRole("option", { name: "Standard V2" }));
+	expect(onScheme).toHaveBeenCalledWith("standard_v2");
+});

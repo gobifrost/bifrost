@@ -122,9 +122,7 @@ async def embed_app(
     Verifies the HMAC signature against the app's embed secrets,
     issues an 8-hour embed JWT cookie, and returns a confirmation response.
     """
-    query_params = dict(request.query_params)
-
-    if "hmac" not in query_params:
+    if "hmac" not in request.query_params:
         raise HTTPException(status_code=403, detail="Missing HMAC signature")
 
     # Look up the app and its active embed secrets (no auth required — public endpoint)
@@ -148,7 +146,7 @@ async def embed_app(
         for secret_record in (s for s in candidate.embed_secrets if s.is_active):
             raw_secret = decrypt_secret(secret_record.secret_encrypted)
             context = verified_embed_context(
-                query_params, raw_secret, secret_record.hmac_scheme
+                request.query_params.multi_items(), raw_secret, secret_record.hmac_scheme
             )
             if context is not None:
                 app = candidate
@@ -183,7 +181,7 @@ async def embed_app(
     # keeping the token client-side only. This avoids cross-origin cookie
     # issues when third-party sites embed Bifrost apps in iframes.
     redirect = RedirectResponse(
-        url=_app_redirect_url(f"/apps/{app.slug}", query_params, access_token),
+        url=_app_redirect_url(f"/apps/{app.slug}", dict(request.query_params), access_token),
         status_code=302,
     )
 
@@ -270,9 +268,7 @@ async def embed_form(
     """Public entry point for HMAC-authenticated form iframe embedding."""
     from uuid import UUID as PyUUID
 
-    query_params = dict(request.query_params)
-
-    if "hmac" not in query_params:
+    if "hmac" not in request.query_params:
         raise HTTPException(status_code=403, detail="Missing HMAC signature")
 
     # Parse form_id as UUID
@@ -310,7 +306,7 @@ async def embed_form(
     for secret_record in active_secrets:
         raw_secret = decrypt_secret(secret_record.secret_encrypted)
         context = verified_embed_context(
-            query_params, raw_secret, secret_record.hmac_scheme
+            request.query_params.multi_items(), raw_secret, secret_record.hmac_scheme
         )
         if context is not None:
             verified_context = context
@@ -342,7 +338,7 @@ async def embed_form(
 
     redirect = RedirectResponse(
         url=_form_redirect_url(
-            f"/embedded/forms/hmac/{form.id}", query_params, access_token
+            f"/embedded/forms/hmac/{form.id}", dict(request.query_params), access_token
         ),
         status_code=302,
     )
