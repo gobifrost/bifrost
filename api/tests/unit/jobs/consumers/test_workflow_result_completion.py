@@ -1,6 +1,7 @@
 """The execution completion callback shares one result across its transports."""
 
 import json
+from multiprocessing import Pipe
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from src.core.redis_client import RedisClient
 from src.jobs.consumers import workflow_execution
 from src.jobs.consumers.workflow_execution import WorkflowExecutionConsumer
 from src.models.enums import ExecutionStatus
+from src.services.execution.template_process import _RecvQueue, _send_child_result
 
 
 @pytest.fixture
@@ -45,6 +47,17 @@ def completion(monkeypatch):
 class NulResult:
     def __str__(self):
         return "private\x00result"
+
+
+@pytest.mark.parametrize("frame", [b"[]", b"{", b'{"success": NaN}', b'{"success": "true"}'])
+def test_child_pipe_rejects_invalid_frames(frame):
+    read_end, write_end = Pipe(duplex=False)
+    with read_end, write_end:
+        write_end.send_bytes(frame)
+        result = _RecvQueue(read_end).get(timeout=1)
+
+    assert result["success"] is False
+    assert result["error_type"] == "SerializationError"
 
 
 def _cycle():
@@ -108,17 +121,25 @@ async def test_unstorable_result_completes_as_failure(completion, value, problem
     ("field", "subject"),
     [("variables", "Captured workflow variables"), ("execution_context", "Workflow execution context")],
 )
-async def test_unstorable_completion_metadata_completes_as_failure(completion, field, subject):
+@pytest.mark.parametrize("through_child_pipe", [False, True])
+async def test_unstorable_completion_metadata_completes_as_failure(completion, field, subject, through_child_pipe):
     consumer, session, wire, _notification = completion
     execution_id = str(uuid4())
 
-    await consumer._handle_result({
+    result = {
         "execution_id": execution_id,
         "success": True,
         "result": "valid",
         "sync": True,
         field: {"nested": [NulResult()]},
-    })
+    }
+    if through_child_pipe:
+        read_end, write_end = Pipe(duplex=False)
+        with read_end, write_end:
+            assert not _send_child_result(write_end, result)
+            result = _RecvQueue(read_end).get(timeout=1)
+        result.update(execution_id=execution_id, sync=True)
+    await consumer._handle_result(result)
 
     session.commit.assert_awaited_once()
     written = session.execute.await_args.args[0].compile().params
@@ -129,29 +150,34 @@ async def test_unstorable_completion_metadata_completes_as_failure(completion, f
     assert reply["error"] == f"SerializationError: {subject} contains a NUL character."
 
 
-async def test_result_is_stringified_once_for_storage_and_delivery(completion):
+@pytest.mark.parametrize("through_child_pipe", [False, True])
+async def test_result_is_stringified_once_for_storage_and_delivery(completion, through_child_pipe):
     class ChangingResult:
         calls = 0
 
         def __str__(self):
             self.calls += 1
-            return "first" if self.calls == 1 else "later\x00"
+            return "<first>" if self.calls == 1 else "later\x00"
 
     consumer, session, wire, notification = completion
     execution_id = str(uuid4())
     value = ChangingResult()
-    await consumer._handle_result(
-        {"execution_id": execution_id, "success": True, "result": value, "sync": True}
-    )
+    result = {"execution_id": execution_id, "success": True, "result": value, "sync": True}
+    if through_child_pipe:
+        read_end, write_end = Pipe(duplex=False)
+        with read_end, write_end:
+            assert _send_child_result(write_end, result)
+            result = _RecvQueue(read_end).get(timeout=1)
+    await consumer._handle_result(result)
 
     assert value.calls == 1
     written = session.execute.await_args.args[0].compile().params
     assert written["status"] == "Success"
-    assert written["result"] == "first"
+    assert written["result"] == "<first>"
     assert written["result_type"] == "json"
-    assert json.loads(wire.rpush.await_args.args[1])["result"] == "first"
+    assert json.loads(wire.rpush.await_args.args[1])["result"] == "<first>"
     notification.assert_awaited_once_with(
-        execution_id, "Success", {"duration_ms": 0, "result": "first"}
+        execution_id, "Success", {"duration_ms": 0, "result": "<first>"}
     )
 
 

@@ -22,6 +22,7 @@ _UNSTORABLE_ESCAPE = re.compile(
     """,
     re.VERBOSE,
 )
+RESULT_PYTHON_TYPE_KEY = "_result_python_type"
 
 
 class SerializationError(ValueError):

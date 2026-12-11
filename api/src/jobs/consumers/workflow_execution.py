@@ -24,7 +24,7 @@ Execution Model:
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -40,7 +40,11 @@ from src.core.pubsub import (
     publish_history_update,
 )
 from src.core.redis_client import ActiveExecution, PendingExecution, get_redis_client
-from src.core.workflow_result import SerializationError, encode_workflow_result
+from src.core.workflow_result import (
+    RESULT_PYTHON_TYPE_KEY,
+    SerializationError,
+    encode_workflow_result,
+)
 from src.models.enums import ExecutionStatus
 from src.models.orm import Execution, User
 from src.repositories.executions import create_execution, update_execution
@@ -356,6 +360,9 @@ class WorkflowExecutionConsumer:
                 variables = encode_workflow_result(variables, subject="Captured workflow variables").value
             if execution_context is not None:
                 execution_context = encode_workflow_result(execution_context, subject="Workflow execution context").value
+            python_type = result.get(RESULT_PYTHON_TYPE_KEY)
+            if workflow_result is not None and isinstance(python_type, str) and python_type != "str":
+                workflow_result = replace(workflow_result, python_type=python_type)
         except SerializationError as exc:
             await self._process_failure(
                 execution_id,

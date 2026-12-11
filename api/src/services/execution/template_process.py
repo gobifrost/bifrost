@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import logging
 import multiprocessing
 import os
@@ -36,6 +37,11 @@ from multiprocessing.connection import Connection
 from typing import Any, Literal, get_args
 
 from src.core.log_safety import configure_service_logging
+from src.core.workflow_result import (
+    RESULT_PYTHON_TYPE_KEY,
+    SerializationError,
+    encode_workflow_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +85,7 @@ class _RecvQueue:
     def __init__(self, conn: Connection) -> None:
         self._conn = conn
 
-    def get(self, block: bool = True, timeout: float | None = None) -> Any:
+    def get(self, block: bool = True, timeout: float | None = None) -> dict[str, Any]:
         """Receive an item from the child."""
         from queue import Empty
         if timeout is not None:
@@ -88,9 +94,18 @@ class _RecvQueue:
         elif not block:
             if not self._conn.poll(0):
                 raise Empty
-        return self._conn.recv()
+        frame = self._conn.recv_bytes()
+        try:
+            result = json.loads(frame, parse_constant=_reject_json_constant)
+        except (ValueError, RecursionError):
+            return _child_serialization_failure("The child result could not be decoded.")
+        if not isinstance(result, dict):
+            return _child_serialization_failure("The child result must be a JSON object.")
+        if not (isinstance(result.get("success"), bool) or isinstance(result.get("ok"), bool)):
+            return _child_serialization_failure("The child result has no valid completion status.")
+        return result
 
-    def get_nowait(self) -> Any:
+    def get_nowait(self) -> dict[str, Any]:
         """Receive an item without blocking."""
         return self.get(block=False)
 
@@ -111,6 +126,49 @@ TemplateProfile = Literal["workflow", "agent"]
 CMD_FORK = "fork"
 CMD_GET_EXIT_STATUSES = "get_exit_statuses"
 CMD_SHUTDOWN = "shutdown"
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _encode_child_result(result: dict[str, Any]) -> bytes:
+    """Encode the child payload without changing the persisted result type."""
+    if result.get("success") is not True or "service" in result:
+        return json.dumps(result, default=str, allow_nan=False).encode()
+    output = encode_workflow_result(result["result"]) if result.get("result") is not None else None
+    envelope = {key: value for key, value in result.items() if key != "result"}
+    for key, subject in (("variables", "Captured workflow variables"), ("execution_context", "Workflow execution context")):
+        if envelope.get(key) is not None:
+            envelope[key] = encode_workflow_result(envelope[key], subject=subject).value
+    if output is None:
+        envelope["result"] = None
+        return json.dumps(envelope, default=str, allow_nan=False).encode()
+    envelope[RESULT_PYTHON_TYPE_KEY] = output.python_type
+    prefix = json.dumps(envelope, default=str, allow_nan=False)
+    return (prefix[:-1] + ', "result": ' + output.json_text + "}").encode()
+
+
+def _child_serialization_failure(error: str) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "success": False,
+        "status": "Failed",
+        "error": error,
+        "error_type": "SerializationError",
+    }
+
+
+def _send_child_result(conn: Connection, result: dict[str, Any]) -> bool:
+    try:
+        frame = _encode_child_result(result)
+    except Exception as exc:
+        # Metadata converters can raise exceptions containing arbitrary result data.
+        error = str(exc) if isinstance(exc, SerializationError) else "The child result could not be encoded."
+        conn.send_bytes(_encode_child_result(_child_serialization_failure(error)))
+        return False
+    conn.send_bytes(frame)
+    return True
 
 
 def _clear_pre_fork_source_clients() -> None:
@@ -224,12 +282,11 @@ def _template_main(
 
         if cmd.get("action") == CMD_FORK:
             worker_id = cmd.get("worker_id", "unknown")
-            persistent = cmd.get("persistent", False)
             work_recv: Connection = cmd["work_recv"]
             result_send: Connection = cmd["result_send"]
             sdk_socket_path = cmd.get("sdk_socket_path")
             _handle_fork_request(
-                pipe, worker_id, persistent, work_recv, result_send,
+                pipe, worker_id, work_recv, result_send,
                 sdk_socket_path, profile,
             )
 
@@ -480,7 +537,6 @@ def _template_subprocess_entry(control_fd: int, profile: TemplateProfile) -> Non
 def _handle_fork_request(
     pipe: Connection,
     worker_id: str,
-    persistent: bool,
     work_recv: Connection,
     result_send: Connection,
     sdk_socket_path: str | None = None,
@@ -505,8 +561,6 @@ def _handle_fork_request(
     Args:
         pipe: Control pipe to send response back to consumer.
         worker_id: ID to assign to the forked child worker.
-        persistent: If True, child loops for multiple executions.
-                    If False, child runs one execution and exits.
         work_recv: Read end of work pipe (child reads execution IDs from here).
         result_send: Write end of result pipe (child writes results here).
         sdk_socket_path: Worker-local Unix socket the child should use for
@@ -567,7 +621,7 @@ def _handle_fork_request(
             exit_code = 1
             try:
                 _run_forked_child(
-                    work_recv, result_send, worker_id, persistent,
+                    work_recv, result_send, worker_id,
                     sdk_socket_path=sdk_socket_path,
                 )
                 exit_code = 0
@@ -580,11 +634,10 @@ def _run_forked_child(
     work_recv: Connection,
     result_send: Connection,
     worker_id: str,
-    persistent: bool,
     sdk_socket_path: str | None = None,
 ) -> None:
     """
-    Entry point for a forked child process.
+    Entry point for a forked child process running one execution.
 
     The child inherits all loaded modules from the template via COW and creates
     its own event loop. Its execution context arrives on the private work pipe.
@@ -592,8 +645,7 @@ def _run_forked_child(
     parent injects as ``sdk_socket_path``; the child never receives DB, S3, or
     provider credentials.
 
-    Communication uses raw Connection objects (Pipe ends) that were
-    inherited via fork — no pickling required.
+    The pipe endpoints are inherited via fork.
 
     When the parent serves a socket (``sdk_socket_path`` is set), the
     engine socket transport is installed before user code runs and cleared
@@ -603,9 +655,8 @@ def _run_forked_child(
 
     Args:
         work_recv: Read end of work pipe; receives ``(execution_id, context)``.
-        result_send: Write end of result pipe; sends result dicts via .send().
+        result_send: Write end of result pipe; sends JSON result objects.
         worker_id: Identifier for logging.
-        persistent: If True, loop for multiple executions. If False, run once.
         sdk_socket_path: Worker-local Unix socket for engine SDK HTTP calls,
             injected only by the worker parent. When present the child sends
             the ordinary HTTP request over it instead of the network API.
@@ -645,7 +696,7 @@ def _run_forked_child(
     signal.signal(signal.SIGTERM, handle_sigterm)
     signal.signal(signal.SIGINT, handle_sigterm)
 
-    logger.info(f"Forked worker {worker_id} started (PID={os.getpid()}, persistent={persistent})")
+    logger.info(f"Forked worker {worker_id} started (PID={os.getpid()})")
 
     execution_id: str | None = None
 
@@ -709,18 +760,14 @@ def _run_forked_child(
             spans = take_child_spans()
             if spans:
                 result[CHILD_SPANS_KEY] = spans
-            result_send.send(result)
+            sent_original_result = _send_child_result(result_send, result)
 
             logger.info(
                 f"Worker {worker_id} completed execution: {execution_id[:8]}... "
-                f"success={result.get('success', False)}"
+                f"success={sent_original_result and result.get('success', False)}"
             )
 
-            execution_id = None
-
-            # On-demand mode: exit after one execution
-            if not persistent:
-                break
+            break
 
         except (EOFError, OSError):
             # Work pipe closed — consumer disconnected
@@ -733,7 +780,7 @@ def _run_forked_child(
             logger.exception(f"Worker {worker_id} error: {e}")
             if execution_id is not None:
                 try:
-                    result_send.send({
+                    _send_child_result(result_send, {
                         "execution_id": execution_id,
                         "success": False,
                         "error": str(e),
@@ -744,14 +791,8 @@ def _run_forked_child(
                 except (OSError, BrokenPipeError) as send_err:
                     # Result pipe closed (consumer gone) — child is about to exit anyway
                     logger.debug(f"could not send error result for {execution_id}: {send_err}")
-                execution_id = None
+            break
 
-            # On-demand mode: exit even on error
-            if not persistent:
-                break
-
-    # Engine teardown: drop the engine socket so a reused (persistent)
-    # child never serves the next execution on a stale socket.
     _clear_engine_socket()
 
     logger.info(f"Worker {worker_id} exiting")
@@ -793,7 +834,7 @@ def _run_agent_child(
     spans = take_child_spans()
     if spans:
         reply[CHILD_SPANS_KEY] = spans
-    result_send.send(reply)
+    _send_child_result(result_send, reply)
 
 
 class TemplateProcess:
@@ -899,7 +940,6 @@ class TemplateProcess:
     def fork(
         self,
         worker_id: str = "worker",
-        persistent: bool = False,
         *,
         sdk_socket_path: str | None = None,
     ) -> tuple[int, _SendQueue, _RecvQueue]:
@@ -918,8 +958,6 @@ class TemplateProcess:
 
         Args:
             worker_id: Identifier for the new worker (for logging).
-            persistent: If True, child loops for multiple executions.
-                        If False (default), child runs one execution and exits.
             sdk_socket_path: Worker-local Unix socket for engine SDK HTTP
                 calls, forwarded to the child at fork. None when the worker
                 serves no socket.
@@ -946,7 +984,6 @@ class TemplateProcess:
             self._pipe.send({
                 "action": CMD_FORK,
                 "worker_id": worker_id,
-                "persistent": persistent,
                 "work_recv": work_recv,
                 "result_send": result_send,
                 "sdk_socket_path": sdk_socket_path,

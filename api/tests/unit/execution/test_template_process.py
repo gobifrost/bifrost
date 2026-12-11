@@ -591,7 +591,7 @@ class TestForkPerformance:
             start = time.monotonic()
             for i in range(10):
                 child_pid, work_queue, result_queue = template.fork(
-                    worker_id=f"mem-{i}", persistent=True,
+                    worker_id=f"mem-{i}",
                 )
                 children.append((child_pid, work_queue, result_queue))
             fork_all_ms = (time.monotonic() - start) * 1000
