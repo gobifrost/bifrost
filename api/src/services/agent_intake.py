@@ -466,7 +466,7 @@ async def stage_addressed_result(
     processor = EventProcessor(db)
     event_id, matches = await processor.emit_topic(
         topic=topic,
-        data={**_base_body(organization_id=run.org_id), "receipt_id": str(receipt.id)},
+        data={**_base_body(organization_id=run.org_id), "event_type": topic, "receipt_id": str(receipt.id)},
         organization_id=run.org_id,
         target_workflow_id=receipt.reply_workflow_id,
         dispatch_to_subscribers=receipt.reply_workflow_id is not None,

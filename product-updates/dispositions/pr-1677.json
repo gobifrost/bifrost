@@ -1,0 +1,12 @@
+{
+  "key": "pr:1677",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores specialist tool execution in addressed Chat and identifies the existing delivery event in its body.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1677"
+    ]
+  }
+}
