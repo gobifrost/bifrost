@@ -15,8 +15,10 @@ without the correct configuration, unrelated clients can share rate limits.
 
 * **Compose:** The stock configuration gives nginx the reserved address
   `172.30.254.2` on an internal network shared only with the API, and trusts
-  that address. Docker network administration and the host must be restricted
-  to trusted operators. If the subnet overlaps an existing network, set both
+  that address. Nginx reaches the API only through that network. A separate
+  network carries traffic to the published listener.
+  Restrict Docker network administration and the host to trusted operators.
+  If the subnet overlaps an existing network, set
   `BIFROST_PROXY_SUBNET`, `BIFROST_PROXY_IP_RANGE`, and `BIFROST_PROXY_IP`
   in `.env` to a non-overlapping subnet, a dynamic allocation range within it,
   and a reserved proxy address outside that range, respectively. Recreating networks requires a maintenance

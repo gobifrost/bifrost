@@ -226,6 +226,7 @@ services:
     image: ghcr.io/gobifrost/bifrost-client:${BIFROST_VERSION:-latest}
     container_name: bifrost-client
     networks:
+      client_public:
       client_proxy:
         ipv4_address: ${BIFROST_PROXY_IP:-172.30.254.2}
     environment:
@@ -322,6 +323,7 @@ volumes:
 # Only the client proxy and API join this network. Docker administration must
 # be restricted to trusted operators; network membership is the trust boundary.
 networks:
+  client_public:
   client_proxy:
     internal: true
     ipam:
