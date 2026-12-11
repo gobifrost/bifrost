@@ -3,15 +3,19 @@ import subprocess
 from functools import lru_cache
 
 
-# Old CLIs below this (unreleased) floor cannot parse
-# PlatformJobStatus.requires_action while polling durable jobs, and SDKs <=
-# 1.4.1 require the removed WorkflowExecution.session_id field. SDKs <=
-# 1.4.1 also still send/expect `permissions` on RoleCreate/RoleUpdate/
-# RolePublic, which R2b removed (base roles + role_permissions replace it).
-# 1.4.2 is the first release compatible with both changes. The API exposes
-# this floor at /api/version and compatible CLIs hard-block command
-# dispatch until they are upgraded.
-MIN_CLI_VERSION = "1.4.2"
+# First stable release floor for the addressed SDK without connection_id.
+MIN_CLI_VERSION = "2.1.1"
+
+
+def minimum_cli_for_build(version: str) -> str:
+    """During this release's development series use the API-matched CLI.
+
+    A merge-queue candidate's immutable timestamp isn't known at authoring
+    time. Guessing it would admit older builds that still send connection_id.
+    """
+    if version.startswith(f"{MIN_CLI_VERSION}-dev."):
+        return version.partition("+")[0]
+    return MIN_CLI_VERSION
 
 
 @lru_cache(maxsize=1)

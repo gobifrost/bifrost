@@ -11969,7 +11969,7 @@
     "cli": 196,
     "manifest": 16,
     "mcp": 108,
-    "rest": 804,
+    "rest": 805,
     "sdk": 21
   },
   "schema_version": 1,
@@ -13488,6 +13488,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/agent-runs/receive",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/agent-runs/record-sent",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

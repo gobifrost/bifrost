@@ -16,7 +16,6 @@ from bifrost import AgentConversationAddress, agents
 # These values come from the verified Halo action and trusted connector mapping.
 halo_address = AgentConversationAddress(
     subject="ticket.private" if staff_only else "ticket.public",
-    connection_id=halo_connection_id,
     tenant_id=str(verified_halo_instance_id),
     external_conversation_id=str(verified_ticket_id),
 )
@@ -36,7 +35,6 @@ receipt = await agents.receive(
 ```python
 teams_address = AgentConversationAddress(
     subject="teams.channel" if verified_is_channel else "teams.dm",
-    connection_id=teams_connection_id,
     tenant_id=verified_entra_tenant_id,
     external_conversation_id=verified_channel_or_chat_id,
     root_message_id=verified_root_message_id if verified_is_channel else None,
@@ -52,11 +50,42 @@ receipt = await agents.receive(
 )
 ```
 
-Use a stable instance identifier for new Halo addresses. If an existing integration uses a Halo company identifier, preserve its address on upgrade. Changing that identifier also changes the thread.
+Use a stable Halo instance identifier as the external tenant ID for new Halo addresses. If an existing integration uses a Halo company identifier, preserve its address on upgrade. Changing that identifier also changes the thread.
 
 Omit `agent_name` to use the default assistant with specialists available under the current organization and caller permissions. An explicit agent selects the specialist for that turn. The default respondent is the verified author. The designated respondent must also be an active verified user with reach into the selected organization.
 
 A receipt means the Worker turn is durable. Additional messages on the same address are accepted and processed in admission order. Carry the return value for tracing. Connector workflows can finish once they have received it.
+
+## Record a proactive message
+
+Send the reminder through your existing provider connector. Once Teams confirms the
+send, use the activity ID from that confirmation and the same address and execution
+identity as the inbound DM workflow. An outbound message can start a thread.
+
+```python
+# confirmed_activity_id and delivered_text come from the connector's send receipt.
+await agents.record_sent(
+    address=teams_address,
+    organization_id=selected_org_id,
+    external_message_id=confirmed_activity_id,
+    content=delivered_text,
+)
+```
+
+This records what the recipient saw. It makes no provider call and starts no agent
+run. On retry, replay the saved acknowledgement. If the provider may have accepted
+the send but the workflow lost its acknowledgement, reconcile it with the provider
+before sending again. A retry of the record call alone cannot duplicate the
+provider message. Reusing the same activity ID with different text or in the
+opposite direction returns HTTP 409. Filter the bot’s own activities at ingress.
+
+A general question, an appointment reminder, and a later ticket notification can
+share the same Teams DM. Use the Teams chat ID as their external conversation ID
+and each activity's own ID as its external message ID. Include the ticket number
+or appointment reference in the delivered text when the recipient needs it. A
+reply in the DM continues there. A reply on the ticket uses the Halo address
+and its public or private subject. Writing a Teams response back to Halo is a
+separately authorized connector action.
 
 ## Read the committed result and own delivery
 
@@ -71,7 +100,6 @@ async def deliver_teams_agent_reply(_event: dict) -> None:
     result = await agents.get_addressed_result(receipt_id)
     # Look up the activity in the Teams connector's verified ingress records.
     inbound = await read_verified_teams_ingress(
-        connection_id=result.address.connection_id,
         tenant_id=result.address.tenant_id,
         conversation_id=result.address.external_conversation_id,
         activity_id=result.external_message_id,
@@ -88,7 +116,9 @@ async def deliver_teams_agent_reply(_event: dict) -> None:
 
 Use the verified ingress record for the Teams `serviceUrl` and activity ID. Multiple activities share the same durable conversation address. The authorized result identifies the activity for this turn, so the delivery workflow can recover its destination directly.
 
-Keep one outgoing effect owner per provider and audience. Before sending, verify that the address resolves to the expected connection, tenant and audience. Record the provider's send acknowledgement using the receipt ID. `agents.reply` means the reply is ready for delivery. The provider acknowledgement confirms whether it was sent.
+Keep one outgoing effect owner per provider and audience. Before sending, verify the tenant, conversation and audience against the connector’s authenticated ingress record. Record the provider's send acknowledgement using the receipt ID. `agents.reply` means the reply is ready for delivery. The provider acknowledgement confirms whether it was sent.
+
+The model’s own reply is already part of the conversation. Use the existing delivery receipt when sending it; reserve `record_sent` for outbound content the workflow originated.
 
 For a question, store `result.input_request_id` alongside the outgoing provider message or action ID. The existing delivery receipt can hold this mapping. Use `result.respondent_user_id` to direct the question to the authorized respondent on a suitable surface.
 
@@ -115,4 +145,6 @@ Ordinary intake matches the existing caller/owner, organization and external add
 
 An identical retry returns its original receipt and conversation, including on another historical fork. If both forks recorded that exact payload, the earliest matching thread supplies the receipt. Reusing the ID with a different payload from every recorded version returns HTTP 409. An answer carrying an outstanding request ID continues on the thread that asked the question. Existing transcripts, receipt links and completed provider effects stay in place.
 
-Finish switching the intake writers together because older binaries still lock by workflow. The SDK call stays the same. The configured reply subscriber still needs current reach, and a resumed run keeps its original execution authority.
+Finish switching the intake writers together because older binaries still lock by workflow. The configured reply subscriber still needs current reach, and a resumed run keeps its original execution authority.
+
+Remove the former `connection_id` argument from address constructors and delivery lookups when upgrading connector workflows. Historical threads and receipts retain their IDs. If two old connections under the same owner and organization used otherwise identical addresses, fresh intake returns 409 to prevent sharing their histories. Use distinct verified tenant or conversation IDs for those sources.

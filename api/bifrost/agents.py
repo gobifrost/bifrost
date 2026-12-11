@@ -19,7 +19,9 @@ from .client import get_client, raise_for_status_with_detail
 from .models import (
     AgentAddressedResult,
     AgentConversationAddress,
+    AgentRecordSentRequest,
     AgentReceiveReceipt,
+    AgentSentReceipt,
     AgentReceiveRequest,
     AgentRun,
     AgentRunHandle,
@@ -85,6 +87,27 @@ class agents:
         )
         raise_for_status_with_detail(response)
         return AgentReceiveReceipt.model_validate(response.json())
+
+    @staticmethod
+    async def record_sent(
+        address: AgentConversationAddress,
+        external_message_id: str,
+        content: str,
+        *,
+        organization_id: str | None = None,
+    ) -> AgentSentReceipt:
+        """Record a connector message that was sent to an addressed conversation."""
+        request = AgentRecordSentRequest.model_validate({
+            "address": address,
+            "external_message_id": external_message_id,
+            "content": content,
+            "organization_id": organization_id,
+        })
+        response = await get_client().engine_request(
+            "POST", "/api/agent-runs/record-sent", json=request.model_dump(mode="json"),
+        )
+        raise_for_status_with_detail(response)
+        return AgentSentReceipt.model_validate(response.json())
 
     @staticmethod
     async def get_addressed_result(receipt_id: str) -> AgentAddressedResult:

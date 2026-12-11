@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 196,  # Includes role inclusion and workload identity administration.
         "manifest": 16,
         "mcp": 108,  # Includes three role-inclusion tools.
-        "rest": 804,  # Includes magic login issue, revoke, presentation, redeem, and settings.
+        "rest": 805,  # Includes recording a confirmed outbound agent message.
         "sdk": 21,
     }
     for surface, rows in inventory["uncataloged"].items():

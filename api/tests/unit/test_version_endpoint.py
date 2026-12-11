@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from shared.contract_version import CONTRACT_VERSION
-from shared.version import MIN_CLI_VERSION
+from shared.version import minimum_cli_for_build
 
 
 @pytest.mark.asyncio
@@ -19,6 +19,6 @@ async def test_version_endpoint_reports_contract_version() -> None:
     result = await get_version_info()
 
     assert result.contract_version == CONTRACT_VERSION
-    assert result.min_cli_version == MIN_CLI_VERSION
+    assert result.min_cli_version == minimum_cli_for_build(result.version)
     # The build version string is still present (unchanged behavior).
     assert isinstance(result.version, str)

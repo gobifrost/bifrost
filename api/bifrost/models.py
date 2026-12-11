@@ -145,7 +145,6 @@ class AgentConversationAddress(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     subject: str | None = Field(default=None, min_length=1, max_length=256)
-    connection_id: str = Field(min_length=1, max_length=256)
     tenant_id: str = Field(min_length=1, max_length=256)
     external_conversation_id: str = Field(min_length=1, max_length=512)
     root_message_id: str | None = Field(default=None, min_length=1, max_length=512)
@@ -175,6 +174,21 @@ class AgentReceiveReceipt(BaseModel):
     receipt_id: str
     conversation_id: str
     run_id: str | None
+    duplicate: bool = False
+
+
+class AgentRecordSentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: AgentConversationAddress
+    external_message_id: str = Field(min_length=1, max_length=512)
+    content: str = Field(min_length=1, max_length=100_000)
+    organization_id: UUID | None = None
+
+
+class AgentSentReceipt(BaseModel):
+    receipt_id: str
+    conversation_id: str
     duplicate: bool = False
 
 

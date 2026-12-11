@@ -102,7 +102,9 @@ import inspect  # noqa: E402
 
 from pydantic import BaseModel  # noqa: E402
 
-from bifrost.models import AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest  # noqa: E402
+from bifrost.models import (  # noqa: E402
+    AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest, AgentRecordSentRequest, AgentSentReceipt,
+)
 
 from src.models.contracts import cli as _cli_contracts  # noqa: E402
 
@@ -131,6 +133,8 @@ _COMMAND_DTOS: list[type] = [
     AgentReceiveRequest,
     AgentReceiveReceipt,
     AgentAddressedResult,
+    AgentRecordSentRequest,
+    AgentSentReceipt,
     ApplicationCreate,
     ApplicationUpdate,
     PlatformJobAccepted,
@@ -449,7 +453,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Addressed agent intake and the optional worker drain acknowledgement are additive.
     # Magic login and its optional presentation branding are additive.
     # Browser-only magic login settings models are also additive.
-    "ade846d1c2d34575f7ef5f3cac00635d70c003d5692c92de13241db88692a7e3"
+    # Addressed workflows now omit connection_id and can record a confirmed send.
+    "afe03e14a0a59b5f190d7010854579c1944660b684ff4691fb4b2647d44f425a"
 )
 
 

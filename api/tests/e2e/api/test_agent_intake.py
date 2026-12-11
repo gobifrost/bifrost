@@ -17,12 +17,12 @@ pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
 RELAY = '''from bifrost import agents, workflow
 
-# Synthetic verified inbound receipts keyed by Teams account, tenant, conversation and activity.
+# Synthetic verified inbound receipts keyed by Teams tenant, conversation and activity.
 TEAMS_INGRESS = {
-    ("teams-connection-b", "entra-tenant-b", "4488", "42"): "https://initial.teams.fixture.invalid",
-    ("teams-connection-b", "entra-tenant-b", "4488", "fast-followup"): "https://followup.teams.fixture.invalid",
-    ("teams-connection-b", "entra-tenant-b", "4488", "43"): "https://answer.teams.fixture.invalid",
-    ("teams-connection-b-secondary", "entra-tenant-b-secondary", "4488", "42"): "https://secondary.teams.fixture.invalid",
+    ("entra-tenant-b", "4488", "42"): "https://initial.teams.fixture.invalid",
+    ("entra-tenant-b", "4488", "fast-followup"): "https://followup.teams.fixture.invalid",
+    ("entra-tenant-b", "4488", "43"): "https://answer.teams.fixture.invalid",
+    ("entra-tenant-b-secondary", "4488", "42"): "https://secondary.teams.fixture.invalid",
 }
 
 @workflow(name="accept_addressed_reply")
@@ -32,7 +32,6 @@ async def accept_addressed_reply(_event: dict) -> dict:
     destination = None
     if result.address.subject.startswith("teams."):
         destination = TEAMS_INGRESS[
-            result.address.connection_id,
             result.address.tenant_id,
             result.address.external_conversation_id,
             result.external_message_id,
@@ -113,12 +112,12 @@ async def test_addressed_conversations_publish_input_and_reply_once(
         })
         assert specialist.status_code == 201, specialist.text
         specialist_id = specialist.json()["id"]
-        for subject, author, respondent, connection, tenant in [
-            ("ticket.public", alice_user, bob_user, "halo-connection-a", "halo-company-a"),
-            ("teams.channel", bob_user, alice_user, "teams-connection-b", "entra-tenant-b"),
+        for subject, author, respondent, tenant in [
+            ("ticket.public", alice_user, bob_user, "halo-company-a"),
+            ("teams.channel", bob_user, alice_user, "entra-tenant-b"),
         ]:
             address = {
-                "subject": subject, "connection_id": connection, "tenant_id": tenant,
+                "subject": subject, "tenant_id": tenant,
                 "external_conversation_id": "4488",
                 **({"root_message_id": "root-1"} if subject == "teams.channel" else {}),
             }
@@ -161,7 +160,6 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             mismatched = {k: v for k, v in address.items() if k != "root_message_id"}
             submit({**answer, "address": {**mismatched, "subject": alternate}}, code=404)
             submit({**answer, "address": {**address, "tenant_id": "different-tenant"}}, code=404)
-            submit({**answer, "address": {**address, "connection_id": "different-connection"}}, code=404)
             if subject == "teams.channel":
                 submit({**answer, "address": {**address, "root_message_id": "another-root"}}, code=404)
             continued = submit(answer, sender=respondent.headers)
@@ -199,7 +197,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
 
             other_account_address = {
                 **mismatched, "subject": alternate,
-                "connection_id": f"{connection}-secondary", "tenant_id": f"{tenant}-secondary",
+                "tenant_id": f"{tenant}-secondary",
             }
             other = submit({
                 **inbound, "address": other_account_address, "content": "A separate account's message.",
@@ -267,7 +265,7 @@ async def {name}(
     input_request_id: str | None = None,
     reply_workflow_id: str | None = None,
 ) -> dict:
-    address = AgentConversationAddress(connection_id="fixture-install", tenant_id="fixture-tenant",
+    address = AgentConversationAddress(tenant_id="fixture-tenant",
         subject=subject, external_conversation_id="17")
     if action == "lookup":
         return (await agents.get_addressed_result(receipt_id)).model_dump(mode="json")

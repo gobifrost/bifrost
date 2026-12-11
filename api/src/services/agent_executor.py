@@ -35,7 +35,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from shared.chat_context import store_chat_context_usage
 from src.services.authorization.enforce import Caller
@@ -458,7 +458,11 @@ class AgentExecutor:
                 tool_definitions = list(composition.entry_definitions)
 
             # 5. Build message history and fix any corrupted ordering
-            messages = await self._build_message_history(agent, conversation)
+            messages = await self._build_message_history(
+                agent,
+                conversation,
+                up_to_message_id=user_message_uuid if addressed else None,
+            )
             messages = self._fix_interleaved_messages(messages)
             messages = self._fix_dangling_tool_calls(messages)
 
@@ -1148,7 +1152,11 @@ class AgentExecutor:
             logger.warning(f"Failed to create tool conflict notification: {e}")
 
     async def _build_message_history(
-        self, agent: Agent | None, conversation: Conversation
+        self,
+        agent: Agent | None,
+        conversation: Conversation,
+        *,
+        up_to_message_id: UUID | None = None,
     ) -> list[LLMMessage]:
         """Build the message history for LLM completion."""
         messages: list[LLMMessage] = []
@@ -1168,25 +1176,35 @@ class AgentExecutor:
 
         # Get conversation messages in order
         async with self._db() as session:
-            result = await session.execute(
+            cutoff_sequence = None
+            if up_to_message_id is not None:
+                cutoff = aliased(Message)
+                cutoff_sequence = select(cutoff.sequence).where(
+                    cutoff.id == up_to_message_id
+                ).scalar_subquery()
+            message_query = (
                 select(Message)
                 .options(selectinload(Message.attachments))
                 .where(Message.conversation_id == conversation.id)
                 .order_by(Message.sequence)
             )
+            if cutoff_sequence is not None:
+                message_query = message_query.where(Message.sequence <= cutoff_sequence)
+            result = await session.execute(message_query)
             db_messages = result.scalars().all()
-            invocation_anchors = (
-                await session.execute(
-                    select(
-                        ConversationToolInvocation.message_id,
-                        ConversationToolInvocation.model_message_id,
-                        ConversationToolInvocation.parent_id,
-                        ConversationToolInvocation.call_id,
-                    )
-                    .join(Message, Message.id == ConversationToolInvocation.message_id)
-                    .where(Message.conversation_id == conversation.id)
+            invocation_query = (
+                select(
+                    ConversationToolInvocation.message_id,
+                    ConversationToolInvocation.model_message_id,
+                    ConversationToolInvocation.parent_id,
+                    ConversationToolInvocation.call_id,
                 )
-            ).all()
+                .join(Message, Message.id == ConversationToolInvocation.message_id)
+                .where(Message.conversation_id == conversation.id)
+            )
+            if cutoff_sequence is not None:
+                invocation_query = invocation_query.where(Message.sequence <= cutoff_sequence)
+            invocation_anchors = (await session.execute(invocation_query)).all()
             native_call_message_ids = {
                 message_id
                 for message_id, _, _, call_id in invocation_anchors
