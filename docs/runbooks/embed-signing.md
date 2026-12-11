@@ -2,6 +2,11 @@
 
 App and form embed secrets select one scheme each. Select **Standard V2** (`standard_v2`) explicitly for both the secret and its signer; existing Standard (`shopify`) and HaloPSA secrets retain their current schemes. There is no automatic fallback. Use a distinct secret per scheme, since any other active secret can independently authorize a request.
 
+To migrate an existing Standard embed, create a separate Standard V2 secret,
+update the trusted signer to use the new secret and format, and verify that an
+embedded app or form opens with a URL produced by that signer. Revoke the
+legacy secret after all callers using it have switched.
+
 For Standard V2, build a URL query with unique decoded names, including exactly one `hmac`. Duplicate names (including duplicate `hmac`) are rejected after URL decoding. Use normal UTF-8 URL encoding for names and values; `+` decodes to space. Sign every decoded name and value except `hmac`, including presentation parameters. Do not normalize Unicode. Sort names by their UTF-8 bytes in ascending lexicographic order. Encode the following bytes:
 
 1. ASCII `bifrost-embed-standard-v2`, followed by one zero byte.
