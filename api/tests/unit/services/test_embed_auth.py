@@ -168,3 +168,20 @@ class TestVerifiedEmbedContextProjection:
         )
 
         assert context == {"agent_id": agent_id}
+
+
+def test_standard_v2_vectors_and_duplicates():
+    from src.services.embed_auth import SCHEME_STANDARD_V2, compute_standard_v2_hmac
+
+    vectors = [
+        ({}, "34b1bff14b1be589d3aca9212de03a5b00fa1795c30e72b9ff349c368ca7a22c"),
+        ({"agent_id": "42", "name": "Zoë & 李"}, "aeaa845b0b2e03ed0c046223d598421412ef35aa874874436a3ceb6c00dc22d7"),
+        ({"a=b": "x&y", "empty": ""}, "804e503fdc77331aeb4da975c9a688f3f59e7331c261bd6b2c710cdc7933c405"),
+    ]
+    for params, expected in vectors:
+        assert compute_standard_v2_hmac(params, "example-secret") == expected
+        assert verified_embed_context({**params, "hmac": expected}, "example-secret", SCHEME_STANDARD_V2) == params
+    sig = compute_standard_v2_hmac({"a": "1"}, "example-secret")
+    assert verified_embed_context([("a", "1"), ("a", "1"), ("hmac", sig)], "example-secret", SCHEME_STANDARD_V2) is None
+    assert verified_embed_context([("a", "1"), ("hmac", sig), ("hmac", sig)], "example-secret", SCHEME_STANDARD_V2) is None
+    assert verified_embed_context({"a": "1", "hmac": sig}, "example-secret", SCHEME_SHOPIFY) is None

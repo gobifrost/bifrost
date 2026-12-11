@@ -1,11 +1,12 @@
 """HMAC verification for embedded app authentication.
 
-Two signing schemes are supported, selected per stored secret via the
+Three signing schemes are supported, selected per stored secret via the
 `hmac_scheme` column:
 
 1. ``shopify`` — hex-encoded HMAC-SHA256 over the sorted query parameters
    (`key=value&key=value`). All params are signed.
-2. ``halopsa`` — base64-encoded HMAC-SHA256 over only the ``agent_id`` value.
+2. ``standard_v2`` — length-framed UTF-8 query parameters, signed with hex HMAC-SHA256.
+3. ``halopsa`` — base64-encoded HMAC-SHA256 over only the ``agent_id`` value.
    Other URL params are NOT covered by the signature and must be treated as
    untrusted user input.
 """
@@ -13,10 +14,12 @@ Two signing schemes are supported, selected per stored secret via the
 import base64
 import hashlib
 import hmac as hmac_module
+from collections.abc import Mapping, Sequence
 
 SCHEME_SHOPIFY = "shopify"
 SCHEME_HALOPSA = "halopsa"
-VALID_SCHEMES = frozenset({SCHEME_SHOPIFY, SCHEME_HALOPSA})
+SCHEME_STANDARD_V2 = "standard_v2"
+VALID_SCHEMES = frozenset({SCHEME_SHOPIFY, SCHEME_HALOPSA, SCHEME_STANDARD_V2})
 
 
 def compute_embed_hmac(params: dict[str, str], secret: str) -> str:
@@ -33,6 +36,15 @@ def compute_embed_hmac(params: dict[str, str], secret: str) -> str:
     return hmac_module.new(
         secret.encode(), message.encode(), hashlib.sha256
     ).hexdigest()
+
+
+def compute_standard_v2_hmac(params: Mapping[str, str], secret: str) -> str:
+    """Sign UTF-8 fields with a domain prefix and byte-length framing."""
+    fields = sorted((key.encode("utf-8"), value.encode("utf-8")) for key, value in params.items())
+    message = b"bifrost-embed-standard-v2\x00" + len(fields).to_bytes(4, "big")
+    for key, value in fields:
+        message += len(key).to_bytes(4, "big") + key + len(value).to_bytes(4, "big") + value
+    return hmac_module.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
 def _verify_shopify(query_params: dict[str, str], secret: str) -> bool:
@@ -57,7 +69,7 @@ def _verify_halopsa(query_params: dict[str, str], secret: str) -> bool:
 
 
 def verified_embed_context(
-    query_params: dict[str, str], secret: str, scheme: str
+    query_params: Mapping[str, str] | Sequence[tuple[str, str]], secret: str, scheme: str
 ) -> dict[str, str] | None:
     """Verify an embed signature and return only the fields it covers.
 
@@ -71,6 +83,16 @@ def verified_embed_context(
     Raises:
         ValueError: If ``scheme`` is not a recognized value.
     """
+    pairs = list(query_params.items()) if isinstance(query_params, Mapping) else list(query_params)
+    if scheme == SCHEME_STANDARD_V2 and len({key for key, _ in pairs}) != len(pairs):
+        return None
+    query_params = dict(pairs)
+    if scheme == SCHEME_STANDARD_V2:
+        signature = query_params.get("hmac")
+        params = {key: value for key, value in query_params.items() if key != "hmac"}
+        if not signature or not signature.isascii() or not hmac_module.compare_digest(compute_standard_v2_hmac(params, secret), signature):
+            return None
+        return params
     if scheme == SCHEME_SHOPIFY:
         if not _verify_shopify(query_params, secret):
             return None

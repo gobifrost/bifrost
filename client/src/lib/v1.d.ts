@@ -18916,11 +18916,11 @@ export interface components {
             secret?: string | null;
             /**
              * Hmac Scheme
-             * @description HMAC signing scheme. 'shopify' signs all query params; 'halopsa' signs only agent_id.
+             * @description HMAC signing scheme. 'shopify' signs all query params; 'halopsa' signs only agent_id; 'standard_v2' uses length-framed query parameters.
              * @default shopify
              * @enum {string}
              */
-            hmac_scheme: "shopify" | "halopsa";
+            hmac_scheme: "shopify" | "halopsa" | "standard_v2";
         };
         /**
          * EmbedSecretCreatedResponse
@@ -18937,7 +18937,7 @@ export interface components {
              * Hmac Scheme
              * @enum {string}
              */
-            hmac_scheme: "shopify" | "halopsa";
+            hmac_scheme: "shopify" | "halopsa" | "standard_v2";
             /** Created At */
             created_at: string;
             /** Raw Secret */
@@ -18958,7 +18958,7 @@ export interface components {
              * Hmac Scheme
              * @enum {string}
              */
-            hmac_scheme: "shopify" | "halopsa";
+            hmac_scheme: "shopify" | "halopsa" | "standard_v2";
             /** Created At */
             created_at: string;
         };
@@ -18972,7 +18972,7 @@ export interface components {
             /** Name */
             name?: string | null;
             /** Hmac Scheme */
-            hmac_scheme?: ("shopify" | "halopsa") | null;
+            hmac_scheme?: ("shopify" | "halopsa" | "standard_v2") | null;
         };
         /**
          * EmbeddingConfigRequest
