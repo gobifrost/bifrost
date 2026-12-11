@@ -39,4 +39,9 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    from shared.process_credentials import make_non_dumpable
+
+    # This container hosts a physical launcher too: deny its workflow
+    # children this process's environment (platform credentials).
+    make_non_dumpable()
     sys.exit(asyncio.run(main()))

@@ -130,6 +130,12 @@ async def _main(job_id: str, lease_token: str) -> int:
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         raise SystemExit("usage: platform.kubernetes_runner JOB_ID LEASE_TOKEN")
+    from shared.process_credentials import make_non_dumpable
+
+    # The pod delivers credentials in this process's environment, and the
+    # build steps it runs execute author code (npm scripts, Vite config)
+    # with its UID. None exists yet: deny them its environ and memory.
+    make_non_dumpable()
     raise SystemExit(asyncio.run(_main(sys.argv[1], sys.argv[2])))
 
 

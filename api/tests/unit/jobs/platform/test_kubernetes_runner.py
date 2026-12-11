@@ -296,3 +296,20 @@ async def test_runner_shares_storage_and_closes_it_before_the_database_when_a_jo
         await kubernetes_runner._main(str(uuid4()), str(uuid4()))
 
     assert events == ["share", "storage", "database"]
+
+
+def test_entrypoint_protects_credentials_before_starting_job(monkeypatch):
+    import runpy
+    import sys
+
+    from shared import process_credentials
+
+    events = []
+    monkeypatch.setattr(sys, "argv", ["runner", str(uuid4()), str(uuid4())])
+    monkeypatch.delitem(sys.modules, "src.jobs.platform.kubernetes_runner", raising=False)
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: events.append("protect"))
+    monkeypatch.setattr("asyncio.run", lambda coro: (coro.close(), events.append("run"), 0)[2])
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_module("src.jobs.platform.kubernetes_runner", run_name="__main__", alter_sys=True)
+    assert exit_info.value.code == 0
+    assert events == ["protect", "run"]

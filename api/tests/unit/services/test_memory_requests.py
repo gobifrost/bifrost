@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -139,18 +140,26 @@ def test_with_a_container_limit_pressure_is_its_working_set_ratio(monkeypatch) -
     assert not under_pressure(0.85), "at the threshold is not over it"
 
 
-def test_work_volunteers_to_be_the_kernels_first_out_of_memory_choice(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    import builtins
+@pytest.mark.parametrize(("initial_score", "expected_modes"), [
+    ("0\n", ["r", "w"]),
+    ("1000\n", ["r"]),
+])
+def test_work_volunteers_to_be_the_kernels_first_out_of_memory_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initial_score: str, expected_modes: list[str],
+) -> None:
+    from src.services.execution import oom_priority
 
     score = tmp_path / "oom_score_adj"
-    real_open = builtins.open
-    monkeypatch.setattr(
-        builtins, "open",
-        lambda path, *a, **k: real_open(score if path == "/proc/self/oom_score_adj" else path, *a, **k),
-    )
+    score.write_text(initial_score)
+    modes: list[str] = []
 
-    from src.services.execution.oom_priority import volunteer_for_oom_kill
+    def open_score(path: str, mode: str = "r"):
+        assert path == "/proc/self/oom_score_adj"
+        modes.append(mode)
+        return score.open(mode)
 
-    volunteer_for_oom_kill()
+    monkeypatch.setattr(oom_priority, "open", open_score, raising=False)
+    oom_priority.volunteer_for_oom_kill()
 
-    assert score.read_text() == "1000"
+    assert score.read_text().strip() == "1000"
+    assert modes == expected_modes

@@ -7,7 +7,6 @@ import logging
 import os
 import signal
 import socket
-import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -17,6 +16,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, or_, select, text
 
 from shared.app_build_errors import APP_BUILD_JOB_TYPES, app_build_memory_message
+from shared.process_credentials import exec_with_credentials
 from src.core.database import get_db_context
 from src.core.log_safety import HandledErrorEvent, report_handled_error
 from src.jobs.platform.catalog import get_platform_job_metadata
@@ -500,12 +500,13 @@ class _LocalPlatformJobExecutionBackend:
     """The scheduler's existing local subprocess runner behavior."""
 
     async def spawn(self, claim: ClaimedPlatformJob) -> PlatformJobProcess:
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
+        # Build steps in the runner execute author code with its UID:
+        # credentials travel on a private pipe to a non-dumpable runner.
+        process = await exec_with_credentials(
             "src.jobs.platform.runner",
             str(claim.id),
             str(claim.lease_token),
+            volunteer_for_oom_kill=True,
             start_new_session=True,
         )
         return _LocalPlatformJobProcess(process)

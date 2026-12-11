@@ -12,10 +12,11 @@ import asyncio
 import logging
 import os
 import signal
-import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+from shared.process_credentials import exec_with_credentials
 
 logger = logging.getLogger(__name__)
 SERVICE_ACCOUNT_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -74,11 +75,9 @@ async def legacy_control_process() -> AsyncIterator[None]:
         yield
         return
 
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "src.scheduler.kubernetes_host",
-    )
+    # Beside a launcher: same-UID workflow children must not read credentials
+    # from this helper's exec-time environment.
+    process = await exec_with_credentials("src.scheduler.kubernetes_host")
     try:
         yield
     finally:

@@ -59,7 +59,7 @@ async def test_launcher_wrapper_starts_no_control_helper_without_a_token(
 ) -> None:
     created = AsyncMock()
     monkeypatch.setattr(kubernetes_host, "has_service_account_token", lambda: False)
-    monkeypatch.setattr(kubernetes_host.asyncio, "create_subprocess_exec", created)
+    monkeypatch.setattr(kubernetes_host, "exec_with_credentials", created)
 
     async with kubernetes_host.legacy_control_process():
         pass
@@ -98,16 +98,17 @@ async def test_control_host_exits_when_the_role_is_denied(
 async def test_launcher_wrapper_stops_token_gated_control_helper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    process = SimpleNamespace(returncode=None, terminate=Mock(), wait=AsyncMock(return_value=0))
+    process = SimpleNamespace(
+        returncode=None, terminate=Mock(), wait=AsyncMock(return_value=0),
+    )
     created = AsyncMock(return_value=process)
     monkeypatch.setattr(kubernetes_host, "has_service_account_token", lambda: True)
-    monkeypatch.setattr(kubernetes_host.asyncio, "create_subprocess_exec", created)
+    monkeypatch.setattr(kubernetes_host, "exec_with_credentials", created)
 
     async with kubernetes_host.legacy_control_process():
         pass
 
-    created.assert_awaited_once()
-    assert created.await_args.args[1:] == ("-m", "src.scheduler.kubernetes_host")
+    created.assert_awaited_once_with("src.scheduler.kubernetes_host")
     process.terminate.assert_called_once_with()
     process.wait.assert_awaited_once()
 

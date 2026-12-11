@@ -145,6 +145,11 @@ async def app_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # Startup
     logger.info("Starting Bifrost API...")
+    # Build helpers this process spawns evaluate author code with its UID.
+    # Deny them its /proc/<pid>/environ and memory (platform credentials).
+    from shared.process_credentials import make_non_dumpable
+
+    make_non_dumpable()
     settings = get_settings()
     # Closed by close_shared_storage_clients() at shutdown.
     share_storage_clients()

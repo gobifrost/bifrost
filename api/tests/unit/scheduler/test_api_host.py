@@ -152,6 +152,10 @@ async def test_lifespan_hosts_control_and_remote_launchers(
 
     from src import main as api_main
 
+    from shared import process_credentials
+
+    startup: list[str] = []
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: startup.append("protected"))
     hosts: list[MagicMock] = []
     shutdown: list[str] = []
 
@@ -167,7 +171,7 @@ async def test_lifespan_hosts_control_and_remote_launchers(
         default_user_password=None,
         environment="testing",
     )
-    monkeypatch.setattr(api_main, "get_settings", lambda: settings)
+    monkeypatch.setattr(api_main, "get_settings", lambda: (startup.append("settings"), settings)[1])
     monkeypatch.setattr(api_main, "init_db", AsyncMock())
     monkeypatch.setattr(api_main, "close_db", AsyncMock())
     monkeypatch.setattr(api_main, "register_dynamic_workflow_endpoints", AsyncMock())
@@ -196,6 +200,7 @@ async def test_lifespan_hosts_control_and_remote_launchers(
 
     application = FastAPI()
     async with api_main.app_lifespan(application):
+        assert startup == ["protected", "settings"]
         protocol_start.assert_awaited_once_with()
         shared_redis_start.assert_awaited_once()
         share_storage.assert_called_once_with()
@@ -223,7 +228,9 @@ async def test_lifespan_imports_kubernetes_settings_before_serving(
 
     from src import main as api_main
     from src.services import kubernetes_execution
+    from shared import process_credentials
 
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: None)
     session = object()
 
     @asynccontextmanager

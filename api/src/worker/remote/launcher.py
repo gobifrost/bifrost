@@ -11,13 +11,13 @@ import json
 import logging
 import os
 import signal
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 from uuid import UUID, uuid4
 
+from shared.process_credentials import exec_with_credentials
 from shared.version import get_version
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
 from src.services.execution.memory_monitor import (
@@ -398,9 +398,10 @@ class Launcher:
         }
 
     async def helper(self, module: str, *args: str) -> dict[str, Any]:
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", module, *args,
-            stdout=asyncio.subprocess.PIPE, start_new_session=True,
+        # Credentials travel on a private pipe, never in an exec-time
+        # environment that same-UID workflow children could read.
+        process = await exec_with_credentials(
+            module, *args, stdout=asyncio.subprocess.PIPE, start_new_session=True,
         )
         try:
             stdout, _ = await process.communicate()
@@ -490,9 +491,10 @@ class Launcher:
                     raise ValueError("Duplicate route")
                 if generation != self.session_generation:
                     return
-                process = await asyncio.create_subprocess_exec(
-                    sys.executable, "-m", "src.jobs.platform.runner",
-                    payload["job_id"], payload["lease_token"], start_new_session=True,
+                process = await exec_with_credentials(
+                    "src.jobs.platform.runner",
+                    payload["job_id"], payload["lease_token"],
+                    volunteer_for_oom_kill=True, start_new_session=True,
                 )
                 self.jobs[route_id] = process
                 self.job_claims[route_id] = {
