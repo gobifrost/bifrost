@@ -180,16 +180,19 @@ async def test_detached_code_mode_scope_resets_after_parallel_failure() -> None:
     async def scope() -> object:
         return get_code_mode_tool_result_scope()
 
+    def failing_child() -> None:
+        with detached_code_mode_tool_results():
+            assert get_code_mode_tool_result_scope() is None
+            raise RuntimeError("child failed")
+
     with unbounded_model_tool_results() as parent_scope:
         parent_scope.outer_tool_call_id = "parent-run-code"
         with detached_code_mode_tool_results():
-            assert await asyncio.gather(scope(), scope()) == [None, None]
+            child_scopes = await asyncio.gather(scope(), scope())
+        assert child_scopes == [None, None]
         assert get_code_mode_tool_result_scope() is parent_scope
 
-        with pytest.raises(RuntimeError, match="child failed"):
-            with detached_code_mode_tool_results():
-                assert get_code_mode_tool_result_scope() is None
-                raise RuntimeError("child failed")
+        pytest.raises(RuntimeError, failing_child).match("child failed")
         assert get_code_mode_tool_result_scope() is parent_scope
 
 
