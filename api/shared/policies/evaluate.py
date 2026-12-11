@@ -28,14 +28,17 @@ def uses_dynamic_json_ordering(left: Any, right: Any) -> bool:
     def is_dynamic_row(node: Any) -> bool:
         return isinstance(node, dict) and set(node) == {"row"} and node["row"] not in MAPPED_ROW_FIELDS
 
+    def is_resolved_reference(node: Any) -> bool:
+        return isinstance(node, dict) and set(node) in ({"user"}, {"authority"})
+
     left_is_dynamic = is_dynamic_row(left)
     right_is_dynamic = is_dynamic_row(right)
     if left_is_dynamic and right_is_dynamic:
         return True
     if left_is_dynamic:
-        return right is None or type(right) in (str, int, float, bool)
+        return right is None or type(right) in (str, int, float, bool) or is_resolved_reference(right)
     if right_is_dynamic:
-        return left is None or type(left) in (str, int, float, bool)
+        return left is None or type(left) in (str, int, float, bool) or is_resolved_reference(left)
     return False
 
 

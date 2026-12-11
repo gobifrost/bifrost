@@ -1,0 +1,10 @@
+{
+  "key": "pr:1675",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance to align policy evaluation across Python and PostgreSQL.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1675"]
+  }
+}

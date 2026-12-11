@@ -227,14 +227,15 @@ def _compile_comparison_operands(
     return _compile_node(left_node, user), _compile_node(right_node, user)
 
 
-def _json_ordering_operand(node: Any) -> tuple[ColumnElement, ColumnElement]:
-    if isinstance(node, dict):
+def _json_ordering_operand(node: Any, user: Any) -> tuple[ColumnElement, ColumnElement]:
+    if isinstance(node, dict) and set(node) == {"row"}:
         value = Document.data.expression
         for key in node["row"].split("."):
             # Text keys traverse objects, matching the evaluator's row lookup.
             value = value.op("->", return_type=JSONB)(key)
         return value, value.op("#>>", return_type=Text)(array([], type_=Text))
 
+    node = _resolve_to_scalar(node, user)
     if isinstance(node, float) and not math.isfinite(node):
         node = None
     # The text expression is only used when the JSON value is a string.
@@ -253,8 +254,8 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
         return sa_not(_compile_node(value, user).self_group())
     if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
         if op in _ORDERING_OPERATORS and uses_dynamic_json_ordering(*value):
-            left, left_text = _json_ordering_operand(value[0])
-            right, right_text = _json_ordering_operand(value[1])
+            left, left_text = _json_ordering_operand(value[0], user)
+            right, right_text = _json_ordering_operand(value[1], user)
             compare = _ORDERING_OPERATORS[op]
             left_type, right_type = func.jsonb_typeof(left), func.jsonb_typeof(right)
 
