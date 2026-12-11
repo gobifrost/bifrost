@@ -21,6 +21,7 @@ from src.services.authorization.enforce import Caller
 from src.services.authorization.agent_runtime import AgentRuntimeAuthorizationError
 from src.services.execution.agent_helpers import find_delegated_agent
 from src.services.agent_runtime.toolset import (
+    detached_code_mode_tool_results,
     get_code_mode_tool_result_scope,
     unbounded_model_tool_results,
 )
@@ -171,6 +172,25 @@ def test_timeout_receipt_keeps_only_sanitized_terminal_tool_evidence() -> None:
 def test_failed_delegation_without_evidence_has_no_timeout_claim() -> None:
     """Non-timeout terminal outcomes share the neutral empty-evidence message."""
     assert _bounded_timeout_receipt([]) == "No completed tool evidence was captured."
+
+
+@pytest.mark.asyncio
+async def test_detached_code_mode_scope_resets_after_parallel_failure() -> None:
+    """A child-run boundary is local to its tasks and never consumes the parent scope."""
+    async def scope() -> object:
+        return get_code_mode_tool_result_scope()
+
+    with unbounded_model_tool_results() as parent_scope:
+        parent_scope.outer_tool_call_id = "parent-run-code"
+        with detached_code_mode_tool_results():
+            assert await asyncio.gather(scope(), scope()) == [None, None]
+        assert get_code_mode_tool_result_scope() is parent_scope
+
+        with pytest.raises(RuntimeError, match="child failed"):
+            with detached_code_mode_tool_results():
+                assert get_code_mode_tool_result_scope() is None
+                raise RuntimeError("child failed")
+        assert get_code_mode_tool_result_scope() is parent_scope
 
 
 def test_timeout_receipt_has_a_global_evidence_bound_and_omission_marker() -> None:
