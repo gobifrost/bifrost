@@ -133,13 +133,6 @@ async def test_exec_lt_int_executes_and_orders_numerics(db_session: AsyncSession
     (text-vs-int) raised. The JSONB-compare form `data->'count' < '10'::jsonb`
     runs cleanly.
 
-    For type mismatches in row data (e.g. `count = "five"`), JSONB's cross-
-    type ordering kicks in — Postgres orders by type tag, not the underlying
-    value. This isn't "silent false" the way `eq` is, but it never raises,
-    which is what matters for security policy enforcement. The pure-Python
-    evaluator does return silent-false on `lt` type mismatches (see
-    evaluate.py:_eval_op), but the compiler matches Postgres semantics here
-    rather than introducing per-row `jsonb_typeof` guards on the hot path.
     """
     rows = [
         {"count": 5, "label": "below"},
@@ -241,3 +234,83 @@ async def test_mapped_timestamp_ordering_preserves_offset(db_session):
         "gt": [{"row": "created_at"}, {"row": "updated_at"}],
     })
     assert matched == {doc.id}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op", ["eq", "neq", "lt", "lte", "gt", "gte"])
+async def test_json_null_and_missing_comparisons_agree_with_evaluator(db_session, op):
+    from shared.policies.evaluate import evaluate
+
+    rows = [{"label": "missing"}, {"label": "null", "x": None},
+            {"label": "equal", "x": 5}, {"label": "other", "x": 8}]
+    table = await _seed_table_with_rows(db_session, rows)
+    expr = Expr({"not": {op: [{"row": "x"}, 5]}})
+    user = _User()
+    result = await db_session.execute(
+        select(Document.data).where(Document.table_id == table.id, compile_to_sql(expr, user))
+    )
+    actual = {row[0]["label"] for row in result}
+    assert actual == {row["label"] for row in rows if evaluate(expr, row, user)}
+    assert not actual.intersection({"missing", "null"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("items", [[], ["a"], [None, "a"]])
+async def test_negated_membership_nulls_agree_with_evaluator(db_session, items):
+    from types import SimpleNamespace
+
+    from shared.policies.evaluate import evaluate
+
+    rows = [{"label": "missing"}, {"label": "null", "x": None},
+            {"label": "match", "x": "a"}, {"label": "other", "x": "b"}]
+    table = await _seed_table_with_rows(db_session, rows)
+    expr = Expr({"not": {"in": [{"row": "x"}, {"claims": "scope"}]}})
+    user = SimpleNamespace(claims={"scope": items})
+    result = await db_session.execute(
+        select(Document.data).where(Document.table_id == table.id, compile_to_sql(expr, user))
+    )
+    assert {row[0]["label"] for row in result} == {
+        row["label"] for row in rows if evaluate(expr, row, user)
+    }
+
+
+@pytest.mark.asyncio
+async def test_dynamic_ordering_matches_evaluator(db_session):
+    from shared.policies.evaluate import evaluate
+
+    rows = [
+        {"label": "number", "x": 2, "y": 10},
+        {"label": "decimal", "x": 2.5, "y": 2},
+        {"label": "large number", "x": 10**23, "y": 1e23},
+        {"label": "string", "x": "ä", "y": "z"},
+        {"label": "boolean", "x": False, "y": True},
+        {"label": "mixed", "x": True, "y": 1},
+        {"label": "array", "x": [1], "y": [2]},
+        {"label": "object", "x": {}, "y": {}},
+        {"label": "null", "x": None, "y": 2},
+        {"label": "missing", "y": 2},
+        {"label": "nested object", "x": {"0": 1}, "y": 2},
+        {"label": "nested array", "x": [1], "y": 2},
+    ]
+    table = await _seed_table_with_rows(db_session, rows)
+    user = _User()
+    for op in ("lt", "lte", "gt", "gte"):
+        for left, right in (
+            ({"row": "x"}, {"row": "y"}),
+            ({"row": "x.0"}, {"row": "y"}),
+            ({"row": "x"}, 2),
+            (2, {"row": "x"}),
+            ({"row": "x"}, "z"),
+            ({"row": "x"}, True),
+        ):
+            for negated in (False, True):
+                rule = {op: [left, right]}
+                expr = Expr({"not": rule} if negated else rule)
+                result = await db_session.execute(
+                    select(Document.data).where(
+                        Document.table_id == table.id, compile_to_sql(expr, user)
+                    )
+                )
+                actual = {item[0]["label"] for item in result}
+                expected = {row["label"] for row in rows if evaluate(expr, row, user)}
+                assert actual == expected, (op, left, right, negated, actual, expected)

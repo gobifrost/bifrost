@@ -389,3 +389,40 @@ def test_claims_in_compound_and_expression():
     ]})
     assert evaluate(expr, {"campus_id": "c1", "doc_type_id": "d1"}, user) is True
     assert evaluate(expr, {"campus_id": "c1", "doc_type_id": "d2"}, user) is False
+
+
+@pytest.mark.parametrize("op", ["eq", "neq", "lt", "lte", "gt", "gte"])
+def test_null_comparisons_remain_unknown_under_negation(op):
+    user = FakeUser()
+    expr = _e({"not": {op: [{"row": "x"}, 5]}})
+    assert evaluate(expr, {}, user) is False
+    assert evaluate(expr, {"x": None}, user) is False
+
+
+def test_unorderable_comparison_remains_unknown_under_negation():
+    assert evaluate(_e({"not": {"lt": [{"row": "x"}, 5]}}), {"x": "a"}, FakeUser()) is False
+
+
+@pytest.mark.parametrize(
+    ("operator", "other", "expected"),
+    [("and", True, False), ("and", False, True),
+     ("or", True, False), ("or", False, False)],
+)
+def test_unknown_boolean_truth_tables(operator, other, expected):
+    unknown = {"eq": [{"row": "x"}, 5]}
+    expr = _e({"not": {operator: [unknown, {"eq": [other, True]}]}})
+    assert evaluate(expr, {}, FakeUser()) is expected
+
+
+@pytest.mark.parametrize(
+    ("value", "items", "expected"),
+    [(None, [], True), (None, ["a"], False),
+     ("a", [None, "a"], False), ("b", [None, "a"], False),
+     ("b", ["a"], True)],
+)
+def test_negated_membership_null_semantics(value, items, expected):
+    from types import SimpleNamespace
+
+    user = SimpleNamespace(claims={"scope": items})
+    expr = _e({"not": {"in": [{"row": "x"}, {"claims": "scope"}]}})
+    assert evaluate(expr, {"x": value}, user) is expected
