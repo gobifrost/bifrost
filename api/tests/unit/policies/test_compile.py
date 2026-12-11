@@ -33,8 +33,8 @@ def _compile(d: dict, user=None) -> str:
 
 def test_eq_row_literal():
     sql = _compile({"eq": [{"row": "status"}, "open"]})
-    assert "data ->> 'status'" in sql or "data->>'status'" in sql.replace(" ", "")
-    assert "'open'" in sql
+    assert _is_jsonb_extract(sql, "status")
+    assert "open" in sql
 
 
 def test_eq_row_user_reference():
@@ -86,10 +86,10 @@ def test_not_compiles_to_NOT():
     assert "NOT" in sql.upper()
 
 
-def test_in_compiles_to_ANY():
+def test_in_compiles_to_typed_comparisons():
     sql = _compile({"in": [{"row": "status"}, ["draft", "review"]]})
-    # SQLAlchemy uses IN (...) here; either ANY or IN is acceptable as long as semantics hold
-    assert "IN (" in sql.upper() or "= ANY" in sql.upper()
+    assert "JSONB" in sql.upper()
+    assert "draft" in sql and "review" in sql
 
 
 def test_is_null_compiles_to_IS_NULL():
@@ -157,7 +157,7 @@ def test_compound_realistic_policy():
         user=user,
     )
     assert str(uid) in sql
-    assert "'open'" in sql
+    assert "open" in sql
     assert "AND" in sql.upper()
 
 
@@ -239,11 +239,10 @@ def test_eq_row_column_mapped_field_unchanged():
     assert str(uid) in sql
 
 
-def test_eq_row_jsonb_string_literal_unchanged():
-    """String literal path is unchanged — uses ->> (text) comparison."""
+def test_eq_row_jsonb_string_literal_is_typed():
     sql = _compile({"eq": [{"row": "status"}, "open"]})
-    assert "data ->> 'status'" in sql or "data->>'status'" in sql.replace(" ", "")
-    assert "'open'" in sql
+    assert _is_jsonb_extract(sql, "status")
+    assert "jsonb" in sql.lower()
 
 
 # --- Custom Claims: {claims: <name>} as in-RHS -----------------------------
@@ -267,7 +266,7 @@ def test_claims_rhs_compiles_to_in_clause():
     expr = Expr({"in": [{"row": "campus_id"}, {"claims": "allowed_campus_ids"}]})
     sql = compile_to_sql(expr, user)
     sql_str = str(sql.compile(compile_kwargs={"literal_binds": True}))
-    assert "'c1'" in sql_str and "'c2'" in sql_str
+    assert "c1" in sql_str and "c2" in sql_str
 
 
 def test_claims_rhs_empty_list_compiles_to_false():
@@ -339,4 +338,4 @@ def test_claims_rhs_compound_and():
     )
     sql = compile_to_sql(expr, user)
     sql_str = str(sql.compile(compile_kwargs={"literal_binds": True}))
-    assert "'c1'" in sql_str and "'d1'" in sql_str
+    assert "c1" in sql_str and "d1" in sql_str

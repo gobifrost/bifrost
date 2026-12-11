@@ -31,6 +31,8 @@ from sqlalchemy.sql import ColumnElement
 from shared.claims.registry import unresolved_claim_names
 from shared.policies.evaluate import (
     MAPPED_ROW_FIELDS,
+    _is_dynamic_row,
+    _is_json_value,
     resolve_policy_authority,
     resolve_user_field,
     uses_dynamic_json_ordering,
@@ -271,7 +273,13 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
                 ),
                 else_=None,
             )
-        left, right = _compile_comparison_operands(value[0], value[1], user)
+        if op in ("eq", "neq") and uses_dynamic_json_ordering(*value):
+            left, _ = _json_ordering_operand(value[0], user)
+            right, _ = _json_ordering_operand(value[1], user)
+            left = func.nullif(left, _jsonb_literal(None))
+            right = func.nullif(right, _jsonb_literal(None))
+        else:
+            left, right = _compile_comparison_operands(value[0], value[1], user)
         if op == "eq":
             return left == right
         if op == "neq":
@@ -279,6 +287,23 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
         return _ORDERING_OPERATORS[op](left, right)
     if op == "in":
         left_node, right_node = value[0], value[1]
+        if _is_dynamic_row(left_node):
+            if isinstance(right_node, dict) and set(right_node) == {"claims"}:
+                marker = _resolve_claims_to_literal(user, right_node["claims"])
+                values = marker.values if isinstance(marker.values, list) else []
+            else:
+                values = right_node
+            if not values:
+                return sa_false()
+            left, _ = _json_ordering_operand(left_node, user)
+            left = func.nullif(left, _jsonb_literal(None))
+            return sa_or(*(
+                left == func.nullif(_jsonb_literal(v), _jsonb_literal(None))
+                if _is_json_value(v)
+                else (literal(None) if isinstance(v, float) and not math.isfinite(v)
+                      else case((left.is_(None), None), else_=False))
+                for v in values
+            ))
         # Claims-RHS short-circuit: `{in: [{row: x}, {claims: name}]}` expands
         # to a SQL IN clause over the user's pre-resolved claim list.
         if isinstance(right_node, dict) and set(right_node.keys()) == {"claims"}:
@@ -291,5 +316,8 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
         left = _compile_node(left_node, user)
         return left.in_(right_node)
     if op == "is_null":
+        if _is_dynamic_row(value):
+            operand, _ = _json_ordering_operand(value, user)
+            return func.nullif(operand, _jsonb_literal(None)).is_(None)
         return _compile_node(value, user).is_(None)
     raise ValueError(f"unknown operator {op!r}")
