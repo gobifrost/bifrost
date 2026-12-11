@@ -264,12 +264,16 @@ async def test_workflow_intake_uses_verified_author_permissions_and_retains_them
                 name="Denied Author", organization_id=org_id, base_role_id=denied_role_id,
                 is_active=True, is_verified=True,
             ),
-            UserRole(user_id=allowed_author_id, role_id=allowed_role_id, assigned_by="test"),
+        ])
+        await db_session.flush()
+        db_session.add(UserRole(user_id=allowed_author_id, role_id=allowed_role_id, assigned_by="test"))
+        await db_session.flush()
+        db_session.add(
             UserRoleBoundary(
                 user_id=allowed_author_id, role_id=allowed_role_id,
                 kind="organization", organization_id=org_id,
             ),
-        ])
+        )
         await db_session.commit()
         name = f"verified_author_intake_{suffix}"
         agent_name = f"Verified author specialist {suffix}"
@@ -348,7 +352,8 @@ async def {name}(allowed_author_id: str, denied_author_id: str) -> dict:
             assert run["status"] not in {"failed", "cancelled"}, run
             return run if run["status"] == "completed" else None
 
-        assert poll_until(completed, max_wait=30, interval=0.2) is not None
+        completed_run = poll_until(completed, max_wait=30, interval=0.2)
+        assert completed_run is not None
         accepted_run = await db_session.get_one(AgentRun, run_id, populate_existing=True)
         address = await db_session.scalar(
             select(AgentConversationAddress).where(
