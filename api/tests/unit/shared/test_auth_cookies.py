@@ -37,15 +37,20 @@ def test_production_trusted_device_cookie_is_account_and_auth_scoped(monkeypatch
     response = Response()
     set_trusted_device_cookie(response, user_id, "test-proof")
 
-    cookies: SimpleCookie = SimpleCookie()
-    cookies.load(response.headers["set-cookie"])
     name = trusted_device_cookie_name(user_id)
-    assert list(cookies) == [name]
-    assert cookies[name].value == "test-proof"
-    assert cookies[name]["path"] == "/auth"
-    assert cookies[name]["secure"] and cookies[name]["httponly"]
-    assert cookies[name]["samesite"] == "lax"
-    assert int(cookies[name]["max-age"]) == 7 * 86_400
+    headers = response.headers.getlist("set-cookie")
+    assert len(headers) == 2
+    paths: set[str] = set()
+    for header in headers:
+        cookies: SimpleCookie = SimpleCookie()
+        cookies.load(header)
+        assert list(cookies) == [name]
+        assert cookies[name].value == "test-proof"
+        assert cookies[name]["secure"] and cookies[name]["httponly"]
+        assert cookies[name]["samesite"] == "lax"
+        assert int(cookies[name]["max-age"]) == 7 * 86_400
+        paths.add(cookies[name]["path"])
+    assert paths == {"/auth", "/api/auth"}
 
 
 @pytest.mark.parametrize("size", [50, 3900, 9000])

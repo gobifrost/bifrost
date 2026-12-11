@@ -38,11 +38,13 @@ def trusted_device_cookie_name(user_id: UUID) -> str:
 
 def set_trusted_device_cookie(response: Response, user_id: UUID, proof: str) -> None:
     settings = get_settings()
-    response.set_cookie(
-        trusted_device_cookie_name(user_id), proof, httponly=True,
-        secure=settings.is_production, samesite="lax", path="/auth",
-        max_age=settings.mfa_trusted_device_days * 86400,
-    )
+    name = trusted_device_cookie_name(user_id)
+    # The client proxies /api/auth to the same router as /auth.
+    for path in ("/auth", "/api/auth"):
+        response.set_cookie(
+            name, proof, httponly=True, secure=settings.is_production,
+            samesite="lax", path=path, max_age=settings.mfa_trusted_device_days * 86400,
+        )
 
 
 def read_frame_asset_cookie(request: Request) -> tuple[bool, str | None]:

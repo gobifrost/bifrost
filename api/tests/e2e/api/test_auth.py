@@ -135,30 +135,34 @@ class TestMFAFlow:
         )
         assert verified.status_code == 200
         cookie_name = f"bifrost_trusted_device_{platform_admin.user_id}"
-        proof = private_client.cookies.get(cookie_name)
+        proof = private_client.cookies.get(cookie_name, path="/auth")
         assert proof
-        proof_header = next(
-            header for header in verified.headers.get_list("set-cookie")
-            if header.startswith(f"{cookie_name}=")
-        )
-        assert "httponly" in proof_header.lower()
+
+        def includes_browser_proof(path: str) -> bool:
+            request = private_client.build_request("GET", path)
+            cookies = request.headers.get("cookie", "").split(";")
+            return any(cookie.strip().split("=", 1)[0] == cookie_name for cookie in cookies)
+
+        assert includes_browser_proof("/auth/login")
+        assert includes_browser_proof("/api/auth/login")
+        assert not includes_browser_proof("/api/applications")
         assert login().get("access_token")
         devices = private_client.get("/auth/mfa/trusted-devices", headers=platform_admin.headers)
         assert devices.status_code == 200
         current = next(d for d in devices.json()["devices"] if d["is_current"])
-        private_client.cookies.delete(cookie_name)
+        private_client.cookies.delete(cookie_name, path="/auth")
         assert login()["mfa_required"]
-        private_client.cookies.set(cookie_name, "A" * 43)
+        private_client.cookies.set(cookie_name, "A" * 43, path="/auth")
         assert login()["mfa_required"]
-        private_client.cookies.delete(cookie_name)
-        private_client.cookies.set(cookie_name, proof)
+        private_client.cookies.delete(cookie_name, path="/auth")
+        private_client.cookies.set(cookie_name, proof, path="/auth")
         revoked = private_client.delete(
             f"/auth/mfa/trusted-devices/{current['id']}", headers=platform_admin.headers
         )
         assert revoked.status_code == 200
         reverify = login()
         assert reverify["mfa_required"]
-        private_client.cookies.delete(cookie_name)
+        private_client.cookies.delete(cookie_name, path="/auth")
         verified_again = complete_mfa_login(
             private_client, reverify["mfa_token"], platform_admin.totp_secret,
             trust_device=True,
