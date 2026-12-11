@@ -30,7 +30,7 @@ import {
 	setImpersonationToken,
 } from "@/lib/auth-token";
 import { clearPreferredSsoRedirectAttempt } from "@/services/auth";
-import { authFetch, refreshAccessToken } from "@/lib/api-client";
+import { authFetch, getCsrfToken, refreshAccessToken } from "@/lib/api-client";
 import { getErrorMessage } from "@/lib/api-error";
 import type { components } from "@/lib/v1";
 
@@ -38,6 +38,13 @@ import type { components } from "@/lib/v1";
 // api-client does the same defensively before requests; this keeps auth state
 // correct even on a route whose first render has not imported an API service.
 consumeEmbedTokenFromHash();
+
+function supportSessionHeaders(token: string | null): Headers {
+	const headers = new Headers({ Authorization: `Bearer ${token}` });
+	const csrfToken = getCsrfToken();
+	if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
+	return headers;
+}
 
 // User info extracted from JWT
 export interface AuthUser {
@@ -469,7 +476,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 				const response = isImpersonating()
 					? await fetch("/api/auth/logout", {
 							method: "POST",
-							headers: { Authorization: `Bearer ${getActiveToken()}` },
+							headers: supportSessionHeaders(getActiveToken()),
 							credentials: "same-origin",
 						})
 					: await authFetch(isAppFrame() ? "/api/auth/app-frame-signin/logout" : "/api/auth/logout", { method: "POST" });
@@ -558,7 +565,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 		if (!operator) throw new Error("Your operator session has expired");
 		const response = await fetch("/api/auth/impersonation/end", {
 			method: "POST",
-			headers: { Authorization: `Bearer ${operator}` },
+			headers: supportSessionHeaders(operator),
 			credentials: "same-origin",
 		});
 		if (!response.ok) {
