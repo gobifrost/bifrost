@@ -7078,6 +7078,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-runs/record-sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Sent Agent Message
+         * @description Record a connector message sent to an addressed conversation.
+         */
+        post: operations["record_sent_agent_message_api_agent_runs_record_sent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent-runs/receipts/{receipt_id}": {
         parameters: {
             query?: never;
@@ -13832,8 +13852,6 @@ export interface components {
         AgentConversationAddress: {
             /** Subject */
             subject?: string | null;
-            /** Connection Id */
-            connection_id: string;
             /** Tenant Id */
             tenant_id: string;
             /** External Conversation Id */
@@ -14044,6 +14062,16 @@ export interface components {
             organization_id?: string | null;
             /** Respondent User Id */
             respondent_user_id?: string | null;
+        };
+        /** AgentRecordSentRequest */
+        AgentRecordSentRequest: {
+            address: components["schemas"]["AgentConversationAddress"];
+            /** External Message Id */
+            external_message_id: string;
+            /** Content */
+            content: string;
+            /** Organization Id */
+            organization_id?: string | null;
         };
         /**
          * AgentRunChildResponse
@@ -14410,6 +14438,18 @@ export interface components {
             peak_context_tokens?: number | null;
             /** Cache Hit Rate */
             cache_hit_rate?: number | null;
+        };
+        /** AgentSentReceipt */
+        AgentSentReceipt: {
+            /** Receipt Id */
+            receipt_id: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Duplicate
+             * @default false
+             */
+            duplicate: boolean;
         };
         /** AgentStatsResponse */
         AgentStatsResponse: {
@@ -47437,6 +47477,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentReceiveReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_sent_agent_message_api_agent_runs_record_sent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRecordSentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSentReceipt"];
                 };
             };
             /** @description Validation Error */

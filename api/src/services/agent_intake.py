@@ -9,7 +9,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bifrost.models import AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest
+from bifrost.models import (
+    AgentAddressedResult,
+    AgentReceiveReceipt,
+    AgentReceiveRequest,
+    AgentRecordSentRequest,
+    AgentSentReceipt,
+)
 from shared.run_lineage import principal_lineage, run_user_lineage
 from shared.scope_resolver import ScopeNotAllowed, UNSET, resolve_effective_scope
 from shared.sdk_agent_runs import SdkAgentRunError, resolve_executable_agent
@@ -17,7 +23,11 @@ from src.core.principal import UserPrincipal
 from src.models.enums import ADDRESSED_CHANNEL, ADDRESSED_TRIGGER, AgentAccessLevel, MessageRole
 from src.models.orm import AgentRun, Conversation, Message, User
 from src.repositories.workflows import WorkflowRepository
-from src.models.orm.agent_intake import AgentConversationAddress, AgentIntakeReceipt
+from src.models.orm.agent_intake import (
+    AgentConversationAddress,
+    AgentIntakeReceipt,
+    AgentSentReceipt as AgentSentReceiptORM,
+)
 from src.services.authorization.agent_runtime import (
     AgentRuntimeAuthorizationError,
     authorize_agent_execution,
@@ -30,7 +40,7 @@ from src.services.authorization.impersonation import (
     recheck_run_as,
     scheduled_run_as,
 )
-from src.services.agent_intake_address import _matching_addresses
+from src.services.agent_intake_address import _matching_addresses, thread_address
 from src.services.conversation_messages import add_conversation_message
 from src.services.durable_impersonation import DurableImpersonationProvenance
 from src.services.events import EventProcessor, QueuedDeliveries
@@ -83,6 +93,28 @@ async def _verified_author(
     return author, scheduled_run_as(caller.principal, acting) if acting else None
 
 
+async def _create_address(
+    db: AsyncSession,
+    *,
+    key: str,
+    owner_id: UUID,
+    organization_id: UUID | None,
+    address_data: dict,
+) -> AgentConversationAddress:
+    conversation = Conversation(
+        id=uuid4(), user_id=owner_id, channel=ADDRESSED_CHANNEL, is_active=True
+    )
+    db.add(conversation)
+    await db.flush()
+    address = AgentConversationAddress(
+        key=key, conversation_id=conversation.id, address=address_data,
+        owner_id=owner_id, organization_id=organization_id,
+    )
+    db.add(address)
+    await db.flush()
+    return address
+
+
 async def _authorize_target(
     db: AsyncSession, caller: Caller, agent_id: UUID | None, organization_id: UUID | None
 ) -> None:
@@ -112,6 +144,16 @@ def _public_receipt(
     )
 
 
+def _public_sent_receipt(
+    address: AgentConversationAddress, receipt: AgentSentReceiptORM, *, duplicate: bool
+) -> AgentSentReceipt:
+    return AgentSentReceipt(
+        receipt_id=str(receipt.id),
+        conversation_id=str(address.conversation_id),
+        duplicate=duplicate,
+    )
+
+
 async def receive(
     db: AsyncSession, principal: UserPrincipal, request: AgentReceiveRequest
 ) -> AgentReceiveReceipt:
@@ -132,7 +174,8 @@ async def receive(
     address_data = request.address.model_dump(mode="json")
     canonical_key = _digest([str(owner_id), str(organization_id), address_data])
     key = canonical_key
-    fingerprint = _digest(request.model_dump(mode="json"))
+    payload = request.model_dump(mode="json")
+    fingerprint = _digest(payload)
     if request.input_request_id is not None:
         question = await db.get(AgentIntakeReceipt, request.input_request_id)
         if question is None or question.respondent_id != author.id:
@@ -141,7 +184,7 @@ async def receive(
         self_answer = runtime is None and owner_id == author.id
         same_connector = bound.owner_id == owner_id
         if (
-            bound.address != address_data or bound.organization_id != organization_id
+            thread_address(bound.address) != address_data or bound.organization_id != organization_id
             or not (same_connector or self_answer)
         ):
             raise SdkAgentRunError(404, "Input request not found")
@@ -152,24 +195,19 @@ async def receive(
     # sequence in order, including turns accepted while another turn is running.
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(canonical_key, 0))))
     if request.input_request_id is not None:
+        if "connection_id" in bound.address:
+            await _matching_addresses(db, bound.owner_id, organization_id, address_data)
         matches = [bound]
     else:
         matches = await _matching_addresses(db, owner_id, organization_id, address_data)
     if matches:
         address = matches[0]
     else:
-        conversation = Conversation(
-            id=uuid4(), user_id=owner_id, channel=ADDRESSED_CHANNEL, is_active=True
-        )
-        db.add(conversation)
-        await db.flush()
-        address = AgentConversationAddress(
-            key=key, conversation_id=conversation.id, address=address_data,
-            owner_id=owner_id, organization_id=organization_id,
+        address = await _create_address(
+            db, key=key, owner_id=owner_id, organization_id=organization_id,
+            address_data=address_data,
         )
         matches.append(address)
-        db.add(address)
-        await db.flush()
     key = address.key
 
     target_id: UUID | None = None
@@ -204,10 +242,21 @@ async def receive(
     prior = {receipt.address_key: receipt for receipt in receipts}
     for match in matches:
         duplicate = prior.get(match.key)
-        if duplicate is not None and duplicate.fingerprint == fingerprint:
+        if duplicate is None:
+            continue
+        historical_fingerprint = _digest({**payload, "address": match.address})
+        if duplicate.fingerprint in (fingerprint, historical_fingerprint):
             return _public_receipt(match, duplicate, duplicate=True)
     if prior:
         raise SdkAgentRunError(409, "External message ID is already in use")
+    sent = await db.scalar(
+        select(AgentSentReceiptORM.id).where(
+            AgentSentReceiptORM.address_key.in_([match.key for match in matches]),
+            AgentSentReceiptORM.external_message_id == request.external_message_id,
+        )
+    )
+    if sent is not None:
+        raise SdkAgentRunError(409, "External message ID is already in use by an outbound message")
 
     if request.input_request_id is not None:
         pending = await db.get(AgentIntakeReceipt, request.input_request_id, populate_existing=True)
@@ -272,6 +321,86 @@ async def receive(
     await db.commit()
     await hand_off_staged_agent_run(staged)
     return _public_receipt(address, receipt, duplicate=False)
+
+
+async def record_sent(
+    db: AsyncSession, principal: UserPrincipal, request: AgentRecordSentRequest
+) -> AgentSentReceipt:
+    """Persist one provider-acknowledged outbound message without triggering a run."""
+    caller = await _connector_caller(db, principal)
+    assert caller.ctx is not None
+    if not request.content.strip():
+        raise SdkAgentRunError(422, "A message requires text")
+    owner_id = caller.ctx.user_id
+    try:
+        organization_id = resolve_effective_scope(
+            caller=caller, requested_scope=request.organization_id or UNSET,
+        )
+    except ScopeNotAllowed as exc:
+        raise SdkAgentRunError(403, str(exc)) from exc
+    require_named_permission(await refresh_caller(db, caller), "ai.execute", organization_id)
+
+    address_data = request.address.model_dump(mode="json")
+    canonical_key = _digest([str(owner_id), str(organization_id), address_data])
+    fingerprint = _digest({
+        "external_message_id": request.external_message_id,
+        "content": request.content,
+    })
+
+    # This shares the admission lock with inbound turns, so an address has one
+    # serialized receipt history even when the provider retries a send while
+    # another connector invocation is accepting an inbound message.
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(canonical_key, 0))))
+    matches = await _matching_addresses(db, owner_id, organization_id, address_data)
+    if matches:
+        address = matches[0]
+    else:
+        address = await _create_address(
+            db, key=canonical_key, owner_id=owner_id, organization_id=organization_id,
+            address_data=address_data,
+        )
+        matches.append(address)
+
+    receipts = await db.scalars(
+        select(AgentSentReceiptORM).where(
+            AgentSentReceiptORM.address_key.in_([match.key for match in matches]),
+            AgentSentReceiptORM.external_message_id == request.external_message_id,
+        )
+    )
+    prior = {receipt.address_key: receipt for receipt in receipts}
+    for match in matches:
+        duplicate = prior.get(match.key)
+        if duplicate is not None and duplicate.fingerprint == fingerprint:
+            return _public_sent_receipt(match, duplicate, duplicate=True)
+    if prior:
+        raise SdkAgentRunError(409, "External message ID is already in use")
+    inbound = await db.scalar(
+        select(AgentIntakeReceipt.id).where(
+            AgentIntakeReceipt.address_key.in_([match.key for match in matches]),
+            AgentIntakeReceipt.external_message_id == request.external_message_id,
+        )
+    )
+    if inbound is not None:
+        raise SdkAgentRunError(409, "External message ID is already in use by an inbound message")
+
+    message = Message(
+        id=uuid4(),
+        conversation_id=address.conversation_id,
+        role=MessageRole.ASSISTANT,
+        content=request.content,
+    )
+    await add_conversation_message(db, message)
+    await db.flush()
+    receipt = AgentSentReceiptORM(
+        id=uuid4(),
+        address_key=address.key,
+        external_message_id=request.external_message_id,
+        fingerprint=fingerprint,
+        message_id=message.id,
+    )
+    db.add(receipt)
+    await db.commit()
+    return _public_sent_receipt(address, receipt, duplicate=False)
 
 
 async def revalidate_addressed_run(db: AsyncSession, run: AgentRun, caller: Caller) -> None:
@@ -367,8 +496,11 @@ async def get_addressed_result(
         raise SdkAgentRunError(404, "Addressed receipt not found")
     if receipt.reply is None and receipt.question is None:
         raise SdkAgentRunError(409, "There is no committed reply or question")
+    result_address = thread_address(address.address)
+    if "connection_id" in address.address:
+        await _matching_addresses(db, address.owner_id, address.organization_id, result_address)
     return AgentAddressedResult.model_validate({
-        "address": address.address,
+        "address": result_address,
         "external_message_id": receipt.external_message_id,
         "reply": receipt.reply,
         "question": receipt.question,

@@ -198,6 +198,7 @@ EXECUTION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 AGENT_RUN_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/agent-runs/enqueue": frozenset({"POST"}),
     "/api/agent-runs/receive": frozenset({"POST"}),
+    "/api/agent-runs/record-sent": frozenset({"POST"}),
     "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
     "/api/agent-runs/{run_id}": frozenset({"GET"}),
 }

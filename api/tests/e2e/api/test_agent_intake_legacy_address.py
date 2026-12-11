@@ -29,24 +29,25 @@ async def test_existing_workflow_scoped_rows_replay_across_forks(
     author = alice_user.user_id
     org_id = UUID(org1["id"])
     request = AgentReceiveRequest.model_validate({
-        "address": {"subject": "ticket.public", "connection_id": "fixture-halo",
+        "address": {"subject": "ticket.public",
                     "tenant_id": "fixture-instance", "external_conversation_id": str(uuid4())},
         "organization_id": str(org_id), "external_message_id": "first-note",
         "author_user_id": str(author), "content": "Existing customer note",
     })
     payload = request.model_dump(mode="json")
-    address = payload["address"]
+    address = {**payload["address"], "connection_id": "fixture-halo"}
     conversations = []
 
-    async def historical_thread():
+    async def historical_thread(connection="fixture-halo"):
         # A deleted intake workflow leaves a null FK and its original digest.
-        key = legacy_digest([str(owner), str(uuid4()), str(org_id), address])
+        stored_address = {**address, "connection_id": connection}
+        key = legacy_digest([str(owner), str(uuid4()), str(org_id), stored_address])
         thread = Conversation(id=uuid4(), user_id=owner, channel=ADDRESSED_CHANNEL)
         conversations.append(thread.id)
         db_session.add(thread)
         await db_session.flush()
         db_session.add(AgentConversationAddress(key=key, owner_id=owner, organization_id=org_id,
-                                              address=address, conversation_id=thread.id))
+                                              address=stored_address, conversation_id=thread.id))
         await db_session.flush()
         return key
 
@@ -60,7 +61,7 @@ async def test_existing_workflow_scoped_rows_replay_across_forks(
         receipt_id = uuid4()
         db_session.add(AgentIntakeReceipt(id=receipt_id, address_key=key, author_id=author,
                                          external_message_id="first-note", sequence=1,
-                                         fingerprint=legacy_digest(payload), respondent_id=author,
+                                         fingerprint=legacy_digest({**payload, "address": address}), respondent_id=author,
                                          reply="Public reply already delivered"))
         await db_session.commit()
         replay = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers, json=payload)
@@ -73,6 +74,17 @@ async def test_existing_workflow_scoped_rows_replay_across_forks(
         saved = await db_session.get_one(AgentIntakeReceipt, receipt_id)
         assert saved.address_key == key
         assert saved.reply == "Public reply already delivered"
+        result_url = f"/api/agent-runs/receipts/{receipt_id}"
+        result = e2e_client.get(result_url, headers=platform_admin.headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["address"] == payload["address"]
+        await historical_thread("different-old-connection")
+        await db_session.commit()
+        ambiguous = e2e_client.post("/api/agent-runs/receive", headers=platform_admin.headers,
+                                    json={**payload, "external_message_id": "new-note"})
+        assert ambiguous.status_code == 409, ambiguous.text
+        ambiguous_result = e2e_client.get(result_url, headers=platform_admin.headers)
+        assert ambiguous_result.status_code == 409, ambiguous_result.text
     finally:
         await db_session.execute(delete(Conversation).where(Conversation.id.in_(conversations)))
         await db_session.commit()
@@ -90,7 +102,7 @@ async def test_pending_question_keeps_its_original_thread_despite_historical_for
     owner = platform_admin.user_id
     org_id = UUID(org1["id"])
     request = AgentReceiveRequest.model_validate({
-        "address": {"subject": "ticket.private", "connection_id": "fixture-halo",
+        "address": {"subject": "ticket.private",
                     "tenant_id": "fixture-instance", "external_conversation_id": str(uuid4())},
         "organization_id": str(org_id), "external_message_id": "first",
         "author_user_id": str(alice_user.user_id), "respondent_user_id": str(bob_user.user_id),
@@ -100,14 +112,15 @@ async def test_pending_question_keeps_its_original_thread_despite_historical_for
     threads = []
 
     async def old_address(day):
+        stored_address = {**payload["address"], "connection_id": "fixture-halo"}
         thread = Conversation(id=uuid4(), user_id=owner, channel=ADDRESSED_CHANNEL,
                               created_at=datetime(2026, 1, day, tzinfo=timezone.utc))
         threads.append(thread.id)
         db_session.add(thread)
         await db_session.flush()
         db_session.add(AgentConversationAddress(
-            key=legacy_digest([str(owner), str(uuid4()), str(org_id), payload["address"]]),
-            owner_id=owner, organization_id=org_id, address=payload["address"], conversation_id=thread.id,
+            key=legacy_digest([str(owner), str(uuid4()), str(org_id), stored_address]),
+            owner_id=owner, organization_id=org_id, address=stored_address, conversation_id=thread.id,
         ))
         await db_session.commit()
 

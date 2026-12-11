@@ -6,7 +6,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
 
-from bifrost.models import AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest
+from bifrost.models import (
+    AgentAddressedResult,
+    AgentReceiveReceipt,
+    AgentReceiveRequest,
+    AgentRecordSentRequest,
+    AgentSentReceipt,
+)
 from shared.sdk_agent_runs import (
     SdkAgentRunError,
     enqueue_sdk_agent_run,
@@ -81,6 +87,22 @@ async def receive_agent_message(
 
     try:
         return await receive(db, user, request)
+    except SdkAgentRunError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    except PermissionDenied as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+
+
+@enqueue_router.post("/record-sent", status_code=status.HTTP_201_CREATED)
+async def record_sent_agent_message(
+    request: AgentRecordSentRequest, db: DbSession, user: CurrentActiveUser,
+) -> AgentSentReceipt:
+    """Record a connector message sent to an addressed conversation."""
+    from src.services.agent_intake import record_sent
+    from src.services.authorization.enforce import PermissionDenied
+
+    try:
+        return await record_sent(db, user, request)
     except SdkAgentRunError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
     except PermissionDenied as exc:

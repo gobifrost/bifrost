@@ -253,7 +253,7 @@ async def test_receive_sends_verified_address_and_returns_receipt(monkeypatch):
     monkeypatch.setattr(mod, "get_client", lambda: client)
     user_id = "af903a97-c334-43f0-a844-b1265b824ad2"
     address = mod.AgentConversationAddress(
-        subject="teams.channel", connection_id="teams-1", tenant_id="tenant-1",
+        subject="teams.channel", tenant_id="tenant-1",
         external_conversation_id="channel-1", root_message_id="root-1",
     )
 
@@ -269,7 +269,7 @@ async def test_receive_sends_verified_address_and_returns_receipt(monkeypatch):
 @pytest.mark.parametrize("qualifiers", [{}, {"subject": "project.issue", "root_message_id": "comment-7"}])
 def test_connectors_define_their_own_conversation_boundaries(qualifiers):
     address = _agents_module().AgentConversationAddress(
-        connection_id="tracker", tenant_id="account-1", external_conversation_id="issue-3",
+        tenant_id="account-1", external_conversation_id="issue-3",
         **qualifiers,
     )
     assert address.subject == qualifiers.get("subject")
@@ -282,6 +282,29 @@ def test_teams_channel_address_requires_verified_root_id():
     mod = _agents_module()
     with pytest.raises(ValidationError, match="root message ID"):
         mod.AgentConversationAddress(
-            subject="teams.channel", connection_id="teams-1", tenant_id="tenant-1",
+            subject="teams.channel", tenant_id="tenant-1",
             external_conversation_id="channel-1",
         )
+
+
+@pytest.mark.asyncio
+async def test_record_sent_submits_confirmed_message_without_an_author(monkeypatch):
+    mod = _agents_module()
+    response = MagicMock(status_code=200, is_success=True)
+    response.json.return_value = {
+        "receipt_id": "receipt-1", "conversation_id": "conversation-1", "duplicate": True,
+    }
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=response)
+    monkeypatch.setattr(mod, "get_client", lambda: client)
+    address = mod.AgentConversationAddress(tenant_id="tenant-1", external_conversation_id="dm-1")
+
+    receipt = await mod.agents.record_sent(address, "activity-5", "Your appointment starts at 2.")
+
+    assert receipt.duplicate
+    client.engine_request.assert_awaited_once_with(
+        "POST", "/api/agent-runs/record-sent", json={
+            "address": address.model_dump(), "organization_id": None,
+            "external_message_id": "activity-5", "content": "Your appointment starts at 2.",
+        },
+    )

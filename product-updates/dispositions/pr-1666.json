@@ -1,0 +1,13 @@
+{
+  "key": "pr:1666",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Record proactive messages in agent conversations.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1666",
+      "Jack reviewed the proposed wording and directed removing the connector-upgrade sentences during the dev series."
+    ]
+  }
+}

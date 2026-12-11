@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,7 +25,7 @@ class AgentConversationAddress(Base):
         ForeignKey("organizations.id", ondelete="CASCADE")
     )
 
-    __table_args__ = (Index("ix_agent_addresses_value", "address", postgresql_using="hash"),)
+    __table_args__ = (Index("ix_agent_addresses_thread", text("(address - 'connection_id'::text)"), postgresql_using="hash"),)
 
 
 class AgentIntakeReceipt(Base):
@@ -56,3 +56,19 @@ class AgentIntakeReceipt(Base):
         UniqueConstraint("address_key", "external_message_id"),
         UniqueConstraint("address_key", "sequence"),
     )
+
+
+class AgentSentReceipt(Base):
+    __tablename__ = "agent_sent_receipts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    address_key: Mapped[str] = mapped_column(
+        ForeignKey("agent_conversation_addresses.key", ondelete="CASCADE")
+    )
+    external_message_id: Mapped[str] = mapped_column(String(512))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), unique=True
+    )
+
+    __table_args__ = (UniqueConstraint("address_key", "external_message_id"),)
