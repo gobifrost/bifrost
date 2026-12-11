@@ -15,6 +15,7 @@ import json
 
 from sqlalchemy import and_ as sa_and
 from sqlalchemy import cast as sa_cast
+from sqlalchemy import case
 from sqlalchemy import false as sa_false
 from sqlalchemy import func
 from sqlalchemy import literal
@@ -25,7 +26,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import ColumnElement
 
 from shared.claims.registry import unresolved_claim_names
-from shared.policies.evaluate import resolve_policy_authority, resolve_user_field
+from shared.policies.evaluate import is_dynamic_row, is_json_scalar, resolve_policy_authority, resolve_user_field
 from shared.policies.functions import FUNCTIONS
 from src.models.contracts.policies import Expr
 from src.models.orm.tables import Document
@@ -240,6 +241,30 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
         # SQL unknown semantics survive the negation.
         return sa_not(_compile_node(value, user).self_group())
     if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
+        if op in ("lt", "lte", "gt", "gte"):
+            left_node, right_node = value
+            if ((is_dynamic_row(left_node) and (is_dynamic_row(right_node) or is_json_scalar(right_node)))
+                    or (is_dynamic_row(right_node) and is_json_scalar(left_node))):
+                left = (_resolve_row_to_jsonb(left_node["row"]) if is_dynamic_row(left_node)
+                        else _jsonb_literal(left_node))
+                right = (_resolve_row_to_jsonb(right_node["row"]) if is_dynamic_row(right_node)
+                         else _jsonb_literal(right_node))
+                left_type, right_type = func.jsonb_typeof(left), func.jsonb_typeof(right)
+
+                def compare(a: Any, b: Any) -> ColumnElement:
+                    return {"lt": lambda: a < b, "lte": lambda: a <= b,
+                            "gt": lambda: a > b, "gte": lambda: a >= b}[op]()
+
+                # C collation follows UTF-8 code point order, as Python strings do.
+                left_text = left.astext if is_dynamic_row(left_node) else literal(left_node if isinstance(left_node, str) else "")
+                right_text = right.astext if is_dynamic_row(right_node) else literal(right_node if isinstance(right_node, str) else "")
+                return case(
+                    (sa_and(left_type == "string", right_type == "string"),
+                     compare(left_text.collate("C"), right_text.collate("C"))),
+                    (sa_and(left_type == right_type, left_type.in_(["number", "boolean"])),
+                     compare(left, right)),
+                    else_=None,
+                )
         left, right = _compile_comparison_operands(value[0], value[1], user)
         if op == "eq":
             return left == right

@@ -19,6 +19,18 @@ from src.models.contracts.policies import Expr
 
 Resolver = Callable[[str], Any]
 
+# These row paths are native document columns, not values in document JSON.
+MAPPED_ROW_FIELDS = frozenset({"id", "created_by", "updated_by", "created_at", "updated_at", "table_id"})
+
+
+def is_dynamic_row(node: Any) -> bool:
+    return (isinstance(node, dict) and set(node) == {"row"}
+            and node["row"] not in MAPPED_ROW_FIELDS)
+
+
+def is_json_scalar(node: Any) -> bool:
+    return node is None or type(node) in (str, int, float, bool)
+
 
 def evaluate(
     expr: Expr,
@@ -184,6 +196,12 @@ def _eval_op(
         b = _eval_node(value[1], row, user, resolvers)
         if a is None or b is None:
             return None
+        left, right = value
+        if ((is_dynamic_row(left) and (is_dynamic_row(right) or is_json_scalar(right)))
+                or (is_dynamic_row(right) and is_json_scalar(left))):
+            if not ((type(a) in (int, float) and type(b) in (int, float))
+                    or (type(a) is type(b) and type(a) in (str, bool))):
+                return None
         try:
             if op == "lt":
                 return a < b

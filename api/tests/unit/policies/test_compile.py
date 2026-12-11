@@ -224,9 +224,8 @@ def test_eq_row_jsonb_int():
 
 def test_lt_row_jsonb_int():
     sql = _compile({"lt": [{"row": "count"}, 10]})
-    assert not _is_jsonb_text_extract(sql, "count")
     assert _is_jsonb_extract(sql, "count")
-    assert "jsonb" in sql.lower()
+    assert "jsonb_typeof" in sql.lower()
 
 
 def test_eq_row_column_mapped_field_unchanged():
