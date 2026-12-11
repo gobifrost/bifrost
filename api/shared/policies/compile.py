@@ -31,7 +31,6 @@ from sqlalchemy.sql import ColumnElement
 
 from shared.claims.registry import unresolved_claim_names
 from shared.policies.evaluate import (
-    MAPPED_ROW_FIELDS,
     _is_dynamic_row,
     _is_json_value,
     resolve_policy_authority,
@@ -39,6 +38,7 @@ from shared.policies.evaluate import (
     uses_dynamic_json_ordering,
 )
 from shared.policies.functions import FUNCTIONS
+from shared.policies.mapped import MAPPED_ROW_FIELDS, field_family, mapped_field, normalize_mapped
 from src.models.contracts.policies import Expr
 from src.models.orm.tables import Document
 
@@ -202,6 +202,23 @@ def _compile_comparison_operands(
     is type-aware: type mismatches in row data return false instead of
     raising. Spec: docs/superpowers/specs/2026-04-30-table-policies-design.md
     """
+    left_field, right_field = mapped_field(left_node), mapped_field(right_node)
+    if left_field or right_field:
+        field = left_field or right_field
+        assert field is not None
+        if left_field and right_field:
+            if field_family(left_field) != field_family(right_field):
+                return literal(None), literal(None)
+            return _compile_node(left_node, user), _compile_node(right_node, user)
+        other = right_node if left_field else left_node
+        scalar = _resolve_to_scalar(other, user)
+        if scalar is not _NOT_SCALAR:
+            typed = normalize_mapped(field, scalar)
+            operand = literal(typed)
+            column = _compile_node(left_node if left_field else right_node, user)
+            return (column, operand) if left_field else (operand, column)
+        return literal(None), literal(None)
+
     left_row = (
         left_node["row"]
         if isinstance(left_node, dict) and set(left_node.keys()) == {"row"}
@@ -307,6 +324,17 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
             if not operands:
                 return case((left.is_(None), None), else_=False)
             return left.in_(operands)
+        field = mapped_field(left_node)
+        if field:
+            if isinstance(right_node, dict) and set(right_node) == {"claims"}:
+                marker = _resolve_claims_to_literal(user, right_node["claims"])
+                values = marker.values if isinstance(marker.values, list) else []
+            else:
+                values = right_node
+            if not values:
+                return sa_false()
+            operands = [normalize_mapped(field, item) for item in values]
+            return _compile_node(left_node, user).in_([literal(item) if item is not None else null() for item in operands])
         # Claims-RHS short-circuit: `{in: [{row: x}, {claims: name}]}` expands
         # to a SQL IN clause over the user's pre-resolved claim list.
         if isinstance(right_node, dict) and set(right_node.keys()) == {"claims"}:

@@ -16,12 +16,11 @@ from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
 from shared.claims.registry import unresolved_claim_names
 from shared.path_matching import path_within_any
 from shared.policies.functions import FUNCTIONS
+from shared.policies.mapped import MAPPED_ROW_FIELDS, field_family, mapped_field, normalize_mapped
 from src.models.contracts.policies import Expr
 
 Resolver = Callable[[str], Any]
 
-# These row paths are native document columns, not values in document JSON.
-MAPPED_ROW_FIELDS = frozenset({"id", "created_by", "updated_by", "created_at", "updated_at", "table_id"})
 
 
 def _is_dynamic_row(node: Any) -> bool:
@@ -191,6 +190,23 @@ def _eval_op(
     if op == "not":
         result = _eval_node(value, row, user, resolvers)
         return None if result is None else not result
+    if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
+        left_field, right_field = mapped_field(value[0]), mapped_field(value[1])
+        if left_field or right_field:
+            field = left_field or right_field
+            assert field is not None
+            other = value[1] if left_field else value[0]
+            if _is_dynamic_row(other):
+                return None
+            if left_field and right_field and field_family(left_field) != field_family(right_field):
+                return None
+            a = normalize_mapped(field, _eval_node(value[0], row, user, resolvers))
+            b = normalize_mapped(field, _eval_node(value[1], row, user, resolvers))
+            if a is None or b is None:
+                return None
+            return {"eq": lambda: a == b, "neq": lambda: a != b,
+                    "lt": lambda: a < b, "lte": lambda: a <= b,
+                    "gt": lambda: a > b, "gte": lambda: a >= b}[op]()
     if op in ("eq", "neq"):
         result = (_json_scalar_eq if uses_dynamic_json_ordering(*value) else _scalar_eq)(
             _eval_node(value[0], row, user, resolvers),
@@ -228,6 +244,12 @@ def _eval_op(
             return False
         if a is None:
             return None
+        field = mapped_field(value[0])
+        if field:
+            a = normalize_mapped(field, a)
+            b = [normalize_mapped(field, item) for item in b]
+            if a is None:
+                return None
         compare = _json_scalar_eq if _is_dynamic_row(value[0]) else _scalar_eq
         unknown = False
         for item in b:
