@@ -142,7 +142,7 @@ class TestOAuthConnectionCRUD:
                 headers=headers,
                 json={"code": "unused-test-code", "redirect_uri": "https://fixture-oauth.example.test/callback"},
             )
-            assert stale_callback.status_code == 409, stale_callback.text
+            assert stale_callback.status_code == 400, stale_callback.text
             saved = e2e_client.get(connection_url, headers=headers)
             assert saved.status_code == 200, saved.text
             assert saved.json()["status"] == "completed"

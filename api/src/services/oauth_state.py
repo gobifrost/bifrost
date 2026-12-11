@@ -1,18 +1,14 @@
-"""Tamper-proof ``state`` parameter for per-mapping integration OAuth.
+"""Signed, expiring and single-use state for integration OAuth callbacks.
 
-Thin wrapper over :mod:`src.services.oauth_state_core` that pins the audience
-to integration OAuth and validates the payload shape (``provider_id``,
-``mapping_id``).
-
-The per-mapping authorize endpoint encodes; the callback decodes and
-verifies the nonce hasn't been seen before. Replay protection is critical
-because the same state can otherwise be replayed for the full TTL window.
+State binds the provider, optional mapping, redirect URI and authenticated caller.
 """
 
 from __future__ import annotations
 
 from typing import Any
 from uuid import UUID
+
+from src.core.principal import UserPrincipal
 
 from src.services.oauth_state_core import (
     StateDecodeError,
@@ -34,30 +30,46 @@ OAuthStateError = StateDecodeError
 def encode_state(
     *,
     provider_id: UUID,
-    mapping_id: UUID,
+    mapping_id: UUID | None = None,
+    user: UserPrincipal,
+    redirect_uri: str,
 ) -> tuple[str, str]:
-    """Encode a per-mapping OAuth ``state`` token and return ``(token, nonce)``.
+    """Encode an integration OAuth ``state`` token and return ``(token, nonce)``.
 
     The caller is expected to record the nonce via :func:`remember_nonce`
     so the callback can reject replays.
     """
     claims: dict[str, Any] = {
         "provider_id": str(provider_id),
-        "mapping_id": str(mapping_id),
+        "mapping_id": str(mapping_id) if mapping_id else None,
+        "caller": caller_binding(user),
+        "redirect_uri": redirect_uri,
     }
     return encode_state_jwt(audience=_STATE_AUDIENCE, claims=claims)
 
 
+def caller_binding(user: UserPrincipal) -> dict[str, str | None]:
+    """Bind a flow to the authenticated person or workload and its authority."""
+    return {
+        "user_id": str(user.user_id),
+        "workload_credential_id": str(user.workload_credential_id) if user.workload_credential_id else None,
+        "engine_execution_id": user.engine_execution_id,
+        "service_id": user.service_id,
+        "service_attempt_id": user.service_attempt_id,
+        "impersonation_session_id": str(user.impersonation_session_id) if user.impersonation_session_id else None,
+    }
+
+
 def decode_state(token: str) -> dict[str, Any]:
-    """Verify the per-mapping ``state`` JWT and return its payload.
+    """Verify the integration ``state`` JWT and return its payload.
 
     Raises:
         OAuthStateError: any signature/expiry/format issue, or missing
-        per-mapping fields.
+        binding fields.
     """
     payload = decode_state_jwt(token, audience=_STATE_AUDIENCE)
 
-    for required in ("provider_id", "mapping_id"):
+    for required in ("provider_id", "mapping_id", "caller", "redirect_uri", "exp", "iat"):
         if required not in payload:
             raise OAuthStateError(f"state missing required field: {required}")
 
