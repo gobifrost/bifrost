@@ -79,10 +79,10 @@ def complete_mfa_login(
         interval = TOTP(secret).interval
         time.sleep(interval - (time.time() % interval) + 0.5)
         code = generate_totp_code(secret)
-    response = client.post(
-        "/auth/mfa/login",
-        json={"mfa_token": mfa_token, "code": code, "trust_device": trust_device},
-    )
+    payload: dict[str, str | bool] = {"mfa_token": mfa_token, "code": code}
+    if trust_device:
+        payload["trust_device"] = True
+    response = client.post("/auth/mfa/login", json=payload)
     if response.status_code == 200:
         record_accepted_totp_code(secret, code)
     return response
