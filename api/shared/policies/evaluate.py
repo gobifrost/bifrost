@@ -191,17 +191,12 @@ def _eval_op(
     if op == "not":
         result = _eval_node(value, row, user, resolvers)
         return None if result is None else not result
-    if op == "eq":
-        return (_json_scalar_eq if uses_dynamic_json_ordering(*value) else _scalar_eq)(
-            _eval_node(value[0], row, user, resolvers),
-            _eval_node(value[1], row, user, resolvers),
-        )
-    if op == "neq":
+    if op in ("eq", "neq"):
         result = (_json_scalar_eq if uses_dynamic_json_ordering(*value) else _scalar_eq)(
             _eval_node(value[0], row, user, resolvers),
             _eval_node(value[1], row, user, resolvers),
         )
-        return None if result is None else not result
+        return result if result is None or op == "eq" else not result
     if op in ("lt", "lte", "gt", "gte"):
         a = _eval_node(value[0], row, user, resolvers)
         b = _eval_node(value[1], row, user, resolvers)
@@ -234,10 +229,14 @@ def _eval_op(
         if a is None:
             return None
         compare = _json_scalar_eq if _is_dynamic_row(value[0]) else _scalar_eq
-        results = [compare(a, item) for item in b]
-        if any(result is True for result in results):
-            return True
-        return None if any(result is None for result in results) else False
+        unknown = False
+        for item in b:
+            result = compare(a, item)
+            if result is True:
+                return True
+            if result is None:
+                unknown = True
+        return None if unknown else False
     if op == "path_within_any":
         path = _eval_node(value[0], row, user, resolvers)
         prefixes = _eval_node(value[1], row, user, resolvers)
@@ -274,9 +273,12 @@ def _json_scalar_eq(a: Any, b: Any) -> bool | None:
         return None
     if not _is_json_value(a) or not _is_json_value(b):
         return False
+    return _json_nested_eq(a, b)
+
+
+def _json_nested_eq(a: Any, b: Any) -> bool:
     if type(a) in (int, float) and type(b) in (int, float):
-        left, right = Decimal(str(a)), Decimal(str(b))
-        return left == right if left.is_finite() and right.is_finite() else None
+        return Decimal(str(a)) == Decimal(str(b))
     if type(a) is not type(b):
         return False
     if isinstance(a, list):
@@ -284,9 +286,3 @@ def _json_scalar_eq(a: Any, b: Any) -> bool | None:
     if isinstance(a, dict):
         return a.keys() == b.keys() and all(_json_nested_eq(a[k], b[k]) for k in a)
     return a == b
-
-
-def _json_nested_eq(a: Any, b: Any) -> bool:
-    if a is None or b is None:
-        return a is None and b is None
-    return _json_scalar_eq(a, b) is True

@@ -23,6 +23,7 @@ from sqlalchemy import false as sa_false
 from sqlalchemy import func
 from sqlalchemy import literal
 from sqlalchemy import not_ as sa_not
+from sqlalchemy import null
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import true as sa_true
 from sqlalchemy.dialects.postgresql import JSONB, array
@@ -297,13 +298,15 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
                 return sa_false()
             left, _ = _json_ordering_operand(left_node, user)
             left = func.nullif(left, _jsonb_literal(None))
-            return sa_or(*(
-                left == func.nullif(_jsonb_literal(v), _jsonb_literal(None))
-                if _is_json_value(v)
-                else (literal(None) if isinstance(v, float) and not math.isfinite(v)
-                      else case((left.is_(None), None), else_=False))
-                for v in values
-            ))
+            operands = []
+            for item in values:
+                if item is None or (isinstance(item, float) and not math.isfinite(item)):
+                    operands.append(sa_cast(null(), JSONB))
+                elif _is_json_value(item):
+                    operands.append(_jsonb_literal(item))
+            if not operands:
+                return case((left.is_(None), None), else_=False)
+            return left.in_(operands)
         # Claims-RHS short-circuit: `{in: [{row: x}, {claims: name}]}` expands
         # to a SQL IN clause over the user's pre-resolved claim list.
         if isinstance(right_node, dict) and set(right_node.keys()) == {"claims"}:
