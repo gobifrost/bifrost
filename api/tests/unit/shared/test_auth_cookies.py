@@ -74,6 +74,21 @@ def test_cookie_transport_round_trips_exact_token_with_bounded_headers(size: int
     assert 4897 <= lifetime <= 4900
 
 
+def test_csrf_cookie_last_as_long_as_the_refresh_session() -> None:
+    token = create_access_token({"sub": str(uuid4())}, timedelta(minutes=30))
+    refresh, _ = create_refresh_token({"sub": str(uuid4())}, timedelta(days=2))
+    response = Response()
+    set_auth_cookies(response, token, refresh)
+
+    cookies: SimpleCookie = SimpleCookie()
+    for header in response.headers.getlist("set-cookie"):
+        cookies.load(header)
+
+    assert cookies["csrf_token"]["max-age"] == cookies["refresh_token"]["max-age"]
+    assert int(cookies["csrf_token"]["max-age"]) > int(cookies["access_token"]["max-age"])
+    assert cookies["csrf_token"]["samesite"] == "strict"
+
+
 def test_missing_changed_or_mixed_fragments_never_resolve() -> None:
     token = create_access_token({"padding": "a" * 9000})
     refresh, _ = create_refresh_token({"sub": str(uuid4())})

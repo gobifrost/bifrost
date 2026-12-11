@@ -339,10 +339,30 @@ class TestCSRFProtection:
         assert response.status_code == 201, f"Bearer auth should not require CSRF: {response.text}"
 
         # Cleanup
-        e2e_client.delete(
-            "/api/config/csrf_test_key",
+        config_id = response.json()["id"]
+        cleanup = e2e_client.delete(
+            f"/api/config/{config_id}",
             headers=platform_admin.headers,
         )
+        assert cleanup.status_code == 204, cleanup.text
+
+    def test_browser_session_can_mutate_with_csrf_header(self, private_client, platform_admin):
+        assert platform_admin.access_token
+        key = f"browser_csrf_{uuid4().hex}"
+        csrf_token = uuid4().hex
+        private_client.cookies.set("access_token", platform_admin.access_token)
+        private_client.cookies.set("csrf_token", csrf_token)
+        headers = {"X-CSRF-Token": csrf_token}
+
+        response = private_client.post(
+            "/api/config",
+            json={"key": key, "value": "test", "is_secret": False, "type": "string"},
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        config_id = response.json()["id"]
+        cleanup = private_client.delete(f"/api/config/{config_id}", headers=headers)
+        assert cleanup.status_code == 204, cleanup.text
 
 
 @pytest.mark.e2e

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from http.cookies import SimpleCookie
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -33,6 +34,9 @@ def _owned_browser_session(user: E2EUser) -> Iterator[tuple[httpx.Client, E2EUse
     assert caller.refresh_token is not None
 
     with _anonymous_client() as browser:
+        csrf_token = uuid4().hex
+        browser.cookies.set("csrf_token", csrf_token)
+        browser.headers["X-CSRF-Token"] = csrf_token
         try:
             yield browser, caller
         finally:
@@ -52,7 +56,7 @@ def test_browser_impersonation_cookie_overrides_human_credentials_and_exits_fail
     platform_admin, org1_user
 ) -> None:
     with _owned_browser_session(platform_admin) as (browser, caller):
-        # The credential exchange used a separate client, so this precheck has no cookies.
+        # The credential exchange used a separate client, so there are no auth cookies yet.
         non_browser = browser.post(
             f"/auth/impersonate/{org1_user.user_id}",
             headers=caller.headers,
@@ -62,7 +66,8 @@ def test_browser_impersonation_cookie_overrides_human_credentials_and_exits_fail
         browser.cookies.set("access_token", caller.access_token)
         browser.cookies.set("refresh_token", caller.refresh_token)
         original_cookie = (
-            f"access_token={caller.access_token}; refresh_token={caller.refresh_token}"
+            f"access_token={caller.access_token}; refresh_token={caller.refresh_token}; "
+            f"csrf_token={browser.cookies['csrf_token']}"
         )
         started = browser.post(
             f"/auth/impersonate/{org1_user.user_id}",
@@ -148,7 +153,8 @@ def test_browser_impersonation_cookie_overrides_human_credentials_and_exits_fail
             expires_delta=timedelta(seconds=-1),
         )
         expired_cookie = (
-            f"impersonation_token={expired_marker}; refresh_token={caller.refresh_token}"
+            f"impersonation_token={expired_marker}; refresh_token={caller.refresh_token}; "
+            f"csrf_token={browser.cookies['csrf_token']}"
         )
         expired = browser.post("/auth/impersonation/end", headers={"Cookie": expired_cookie})
         assert expired.status_code == 204

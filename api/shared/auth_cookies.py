@@ -175,7 +175,8 @@ def set_auth_cookies(response: Response, access_token: str, refresh_token: str) 
     )
     response.set_cookie(
         "csrf_token", generate_csrf_token(), httponly=False, secure=secure,
-        samesite="strict", max_age=_max_age(access_token, "access"), path="/",
+        # Impersonation exit can use the original refresh session after access expires.
+        samesite="strict", max_age=refresh_age, path="/",
     )
 
 
