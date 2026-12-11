@@ -131,6 +131,20 @@ def _chat_content(request: dict[str, object]) -> str:
     if request.get("model") == "fixture-addressed-chat":
         messages = request.get("messages")
         if isinstance(messages, list):
+            if messages and "[fixture:verify-addressed-history]" in str(messages[-1].get("content")):
+                history = [str(message.get("content")) for message in messages]
+                expected = (
+                    "Reminder: please reply to ticket INC-42 before the customer callback.",
+                    "Unrelated question: where is the nearest coffee shop?",
+                    "Ticket INC-42: the customer confirmed Thursday at 10 AM.",
+                    "Thanks, I will follow up with the customer now.",
+                )
+                if all(any(entry in content for content in history) for entry in expected) and not any(
+                    "Private ticket INC-42 note: do not send this to the DM." in content
+                    for content in history
+                ):
+                    return "Fixture outbound history verified."
+                return "Fixture outbound history missing."
             parts = [str(message.get("content")) for message in messages if message.get("role") == "system"]
             if "Fixture specialist instructions." in " ".join(parts):
                 if any(SPECIALIST_FOLLOWUP in str(message.get("content")) for message in messages):
