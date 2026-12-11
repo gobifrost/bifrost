@@ -1,0 +1,10 @@
+{
+  "key": "pr:1672",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine audit logging maintenance.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1672"]
+  }
+}
