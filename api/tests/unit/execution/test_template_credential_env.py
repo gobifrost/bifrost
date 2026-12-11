@@ -44,6 +44,8 @@ def _start_capturing(monkeypatch: pytest.MonkeyPatch, profile: str) -> dict[str,
             conn = Connection(os.dup(int(argv[3])))
 
             def serve() -> None:
+                if profile == "agent":
+                    conn.send_bytes(template_process.PROTECTION_READY)
                 captured["authkey"] = conn.recv_bytes()
                 captured["credentials"] = json.loads(conn.recv_bytes())
                 conn.send({"status": "error", "error": "fake template stops here"})

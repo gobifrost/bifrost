@@ -89,7 +89,14 @@ async def test_build_runner_bootstrap_delivers_database_and_storage_configuratio
     pipe = Mock()
     pipe.drain = AsyncMock()
     process = Mock(stdin=pipe)
-    spawn = AsyncMock(return_value=process)
+    async def spawn_child(*args, **kwargs):
+        import os
+        import socket
+        with socket.socket(fileno=os.dup(kwargs["pass_fds"][0])) as ready:
+            ready.sendall(process_credentials.PROTECTION_READY)
+        return process
+
+    spawn = AsyncMock(side_effect=spawn_child)
     monkeypatch.setattr(process_credentials.asyncio, "create_subprocess_exec", spawn)
 
     await process_credentials.exec_with_credentials(
@@ -98,8 +105,8 @@ async def test_build_runner_bootstrap_delivers_database_and_storage_configuratio
     )
 
     args, kwargs = spawn.call_args
-    assert args[1:] == ("-m", "shared.process_credentials", "--volunteer-for-oom-kill",
-                        "src.jobs.platform.runner", "job", "lease")
+    assert args[1:4] == ("-m", "shared.process_credentials", "--volunteer-for-oom-kill")
+    assert args[5:] == ("src.jobs.platform.runner", "job", "lease")
     assert kwargs["env"] == {"PATH": "/usr/bin"}
     assert kwargs["start_new_session"] is True
     assert json.loads(pipe.write.call_args.args[0]) == {
@@ -136,5 +143,173 @@ def test_bootstrap_restores_configuration_before_importing_runner(monkeypatch):
 
     monkeypatch.setattr(process_credentials.runpy, "run_module", run)
     monkeypatch.setattr(process_credentials.sys, "argv", [])
-    process_credentials._run_with_credentials(["--volunteer-for-oom-kill", "src.jobs.platform.runner"])
+    import socket
+    parent, child = socket.socketpair()
+    process_credentials._run_with_credentials([
+        "--volunteer-for-oom-kill", str(child.detach()), "src.jobs.platform.runner"
+    ])
+    assert parent.recv(100) == process_credentials.PROTECTION_READY
+    parent.close()
     assert events == ["oom", "protect", "run"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [b"invalid", b""])
+async def test_invalid_or_missing_protection_confirmation_sends_no_credentials(monkeypatch, reply):
+    import os
+    import socket
+    from unittest.mock import AsyncMock, Mock
+    from shared import process_credentials
+
+    pipe = Mock()
+    process = Mock(stdin=pipe, returncode=None)
+    process.wait = AsyncMock()
+
+    async def spawn(*args, **kwargs):
+        with socket.socket(fileno=os.dup(kwargs["pass_fds"][0])) as ready:
+            ready.sendall(reply)
+        return process
+
+    monkeypatch.setattr(process_credentials.asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(RuntimeError, match="confirm process protection"):
+        await process_credentials.exec_with_credentials("synthetic")
+    pipe.write.assert_not_called()
+    pipe.close.assert_called_once()
+    process.kill.assert_called_once()
+    process.wait.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_protection_confirmation_timeout_sends_no_credentials(monkeypatch):
+    import os
+    import socket
+    from unittest.mock import AsyncMock, Mock
+    from shared import process_credentials
+
+    pipe = Mock()
+    process = Mock(stdin=pipe, returncode=None)
+    process.wait = AsyncMock()
+    peers = []
+
+    async def spawn(*args, **kwargs):
+        peers.append(socket.socket(fileno=os.dup(kwargs["pass_fds"][0])))
+        return process
+
+    monkeypatch.setattr(process_credentials.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(process_credentials, "PROTECTION_READY_TIMEOUT", 0.01)
+    try:
+        with pytest.raises(TimeoutError):
+            await process_credentials.exec_with_credentials("synthetic")
+        pipe.write.assert_not_called()
+        process.kill.assert_called_once()
+        process.wait.assert_awaited_once()
+    finally:
+        for peer in peers:
+            peer.close()
+
+
+def test_agent_template_confirms_only_after_protection(monkeypatch):
+    from unittest.mock import Mock
+    from src.services.execution import template_process
+
+    events = []
+    pipe = Mock()
+    pipe.recv_bytes.side_effect = [b"auth", b"{}"]
+    pipe.send_bytes.side_effect = lambda frame: events.append(("ready", frame))
+    monkeypatch.setattr(template_process, "Connection", lambda fd: pipe)
+    monkeypatch.setattr(template_process, "make_non_dumpable", lambda: events.append("protect"))
+    monkeypatch.setattr(template_process, "ForkOomScore", lambda: events.append("oom"))
+    monkeypatch.setattr(template_process, "_template_main", lambda *args: events.append("main"))
+    monkeypatch.setattr(template_process.multiprocessing, "set_start_method", lambda *a, **k: None)
+    monkeypatch.setattr(template_process.multiprocessing, "current_process", lambda: Mock())
+    template_process._template_subprocess_entry(1, "agent")
+    assert events == ["oom", "protect", ("ready", template_process.PROTECTION_READY), "main"]
+
+
+@pytest.mark.parametrize("condition", ["invalid", "missing", "timeout"])
+def test_agent_template_failure_sends_no_credentials_and_reaps(monkeypatch, condition):
+    from unittest.mock import Mock
+    from src.services.execution import template_process
+
+    parent, child = Mock(), Mock()
+    parent.poll.return_value = condition != "timeout"
+    parent.recv_bytes.side_effect = EOFError() if condition == "missing" else None
+    parent.recv_bytes.return_value = b"invalid"
+    process = Mock(pid=123)
+    process.poll.return_value = None
+    monkeypatch.setattr(template_process.multiprocessing, "Pipe", lambda: (parent, child))
+    monkeypatch.setattr(template_process.subprocess, "Popen", lambda *a, **kw: process)
+    with pytest.raises((RuntimeError, EOFError)):
+        template_process.TemplateProcess("agent").start()
+    parent.send_bytes.assert_not_called()
+    parent.close.assert_called_once()
+    process.kill.assert_called_once()
+    process.wait.assert_called_once()
+
+
+def test_agent_template_protection_failure_never_confirms(monkeypatch):
+    from unittest.mock import Mock
+    from src.services.execution import template_process
+
+    pipe = Mock()
+    monkeypatch.setattr(template_process, "Connection", lambda fd: pipe)
+    monkeypatch.setattr(template_process, "ForkOomScore", Mock())
+    monkeypatch.setattr(template_process, "make_non_dumpable", Mock(side_effect=OSError("failed")))
+    with pytest.raises(OSError, match="failed"):
+        template_process._template_subprocess_entry(1, "agent")
+    pipe.send_bytes.assert_not_called()
+
+
+def test_workflow_template_sends_no_platform_credentials(monkeypatch):
+    import json
+    from unittest.mock import Mock
+    from src.services.execution import template_process
+
+    parent, child = Mock(), Mock()
+    parent.poll.return_value = True
+    parent.recv.return_value = {"status": "ready", "pid": 123}
+    process = Mock(pid=123)
+    process.poll.return_value = None
+    monkeypatch.setattr(template_process.os, "environ", {"BIFROST_SECRET_KEY": "synthetic"})
+    monkeypatch.setattr(template_process.multiprocessing, "Pipe", lambda: (parent, child))
+    monkeypatch.setattr(template_process.subprocess, "Popen", lambda *a, **kw: process)
+    template_process.TemplateProcess("workflow").start()
+    assert json.loads(parent.send_bytes.call_args_list[1].args[0]) == {}
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_delivers_synthetic_configuration_to_real_child(monkeypatch, tmp_path):
+    import sys
+    from shared import process_credentials
+
+    (tmp_path / "synthetic_receiver.py").write_text(
+        "import os, pathlib, sys\n"
+        "pathlib.Path(sys.argv[1]).write_text(os.environ['BIFROST_TEST_SECRET'])\n"
+    )
+    destination = tmp_path / "result"
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path) + ":" + ":".join(sys.path))
+    monkeypatch.setenv("BIFROST_TEST_SECRET", "synthetic-value")
+    process = await process_credentials.exec_with_credentials("synthetic_receiver", str(destination))
+    assert await process.wait() == 0
+    assert destination.read_text() == "synthetic-value"
+
+
+def test_agent_template_waits_for_confirmation_before_sending(monkeypatch):
+    import json
+    from unittest.mock import Mock
+    from src.services.execution import template_process
+
+    parent, child = Mock(), Mock()
+    parent.poll.return_value = True
+    events = []
+    parent.recv_bytes.side_effect = lambda **kw: events.append("ready") or template_process.PROTECTION_READY
+    parent.send_bytes.side_effect = lambda data: events.append(data)
+    parent.recv.return_value = {"status": "ready", "pid": 123}
+    process = Mock(pid=123)
+    process.poll.return_value = None
+    monkeypatch.setattr(template_process.os, "environ", {"BIFROST_SECRET_KEY": "synthetic"})
+    monkeypatch.setattr(template_process.multiprocessing, "Pipe", lambda: (parent, child))
+    monkeypatch.setattr(template_process.subprocess, "Popen", lambda *a, **kw: process)
+    template_process.TemplateProcess("agent").start()
+    assert events[0] == "ready"
+    assert json.loads(events[2]) == {"BIFROST_SECRET_KEY": "synthetic"}

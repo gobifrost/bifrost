@@ -26,11 +26,14 @@ import json
 import os
 import re
 import runpy
+import socket
 import sys
 from collections.abc import Mapping
 from typing import Any
 
 _PR_SET_DUMPABLE = 4
+PROTECTION_READY = b"bifrost-protected-v1"
+PROTECTION_READY_TIMEOUT = 30
 
 # Connection strings whose credentials may not appear as URL userinfo.
 _CREDENTIAL_NAMES = frozenset({
@@ -123,19 +126,50 @@ async def exec_with_credentials(
     argv = [sys.executable, "-m", "shared.process_credentials"]
     if volunteer_for_oom_kill:
         argv.append("--volunteer-for-oom-kill")
-    process = await asyncio.create_subprocess_exec(
-        *argv, module, *args, stdin=asyncio.subprocess.PIPE, env=exec_env, **kwargs,
-    )
-    assert process.stdin is not None
+    parent_ready, child_ready = socket.socketpair()
+    parent_ready.setblocking(False)
+    process: asyncio.subprocess.Process | None = None
     try:
+        process = await asyncio.create_subprocess_exec(
+            *argv, str(child_ready.fileno()), module, *args,
+            stdin=asyncio.subprocess.PIPE, env=exec_env,
+            pass_fds=(child_ready.fileno(),), **kwargs,
+        )
+        child_ready.close()
+
+        async def read_ready() -> bytes:
+            data = b""
+            while len(data) <= len(PROTECTION_READY):
+                chunk = await asyncio.get_running_loop().sock_recv(
+                    parent_ready, len(PROTECTION_READY) + 1 - len(data)
+                )
+                if not chunk:
+                    break
+                data += chunk
+            return data
+
+        ready = await asyncio.wait_for(read_ready(), timeout=PROTECTION_READY_TIMEOUT)
+        if ready != PROTECTION_READY:
+            raise RuntimeError("credential receiver did not confirm process protection")
+        assert process.stdin is not None
         process.stdin.write(json.dumps(credentials).encode())
         await process.stdin.drain()
-    except (BrokenPipeError, ConnectionResetError):
-        # The child exited before reading; its exit status reports why.
-        pass
-    finally:
         process.stdin.close()
-    return process
+        return process
+    except BaseException:
+        if process is not None:
+            if process.stdin is not None:
+                process.stdin.close()
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            await process.wait()
+        raise
+    finally:
+        parent_ready.close()
+        child_ready.close()
 
 
 def _run_with_credentials(argv: list[str]) -> None:
@@ -146,9 +180,12 @@ def _run_with_credentials(argv: list[str]) -> None:
         from src.services.execution.oom_priority import volunteer_for_oom_kill
 
         volunteer_for_oom_kill()
-    if not argv:
-        raise SystemExit("usage: python -m shared.process_credentials [--volunteer-for-oom-kill] MODULE [ARGS...]")
-    make_non_dumpable()
+    if len(argv) < 2:
+        raise SystemExit("usage: python -m shared.process_credentials [--volunteer-for-oom-kill] READY_FD MODULE [ARGS...]")
+    ready_fd = int(argv.pop(0))
+    with socket.socket(fileno=ready_fd) as ready:
+        make_non_dumpable()
+        ready.sendall(PROTECTION_READY)
     os.environ.update(json.loads(sys.stdin.buffer.read()))
     devnull = os.open(os.devnull, os.O_RDONLY)
     os.dup2(devnull, 0)

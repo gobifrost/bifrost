@@ -38,6 +38,7 @@ from typing import Any, Literal, get_args
 
 from shared.process_credentials import (
     LAUNCHER_ONLY_CREDENTIALS,
+    PROTECTION_READY,
     is_platform_credential,
     make_non_dumpable,
     split_platform_credentials,
@@ -562,6 +563,8 @@ def _template_subprocess_entry(control_fd: int, profile: TemplateProfile) -> Non
     multiprocessing.set_start_method("spawn", force=True)
     multiprocessing.current_process().name = "template-process"
     pipe = Connection(control_fd)
+    if profile == "agent":
+        pipe.send_bytes(PROTECTION_READY)
     authkey = pipe.recv_bytes(maxlength=256)
     if not authkey:
         raise RuntimeError("template subprocess received an empty authkey")
@@ -955,6 +958,11 @@ class TemplateProcess:
                 env=exec_env,
             )
             child_conn.close()
+            if self.profile == "agent":
+                if not parent_conn.poll(timeout=TEMPLATE_START_TIMEOUT_SECONDS):
+                    raise RuntimeError("Template process did not confirm process protection in time")
+                if parent_conn.recv_bytes(maxlength=len(PROTECTION_READY)) != PROTECTION_READY:
+                    raise RuntimeError("Template process did not confirm process protection")
             parent_conn.send_bytes(authkey)
             parent_conn.send_bytes(json.dumps(credentials).encode())
 
@@ -978,13 +986,15 @@ class TemplateProcess:
             self.process_name = msg.get("process_name")
             self.frozen_objects = msg.get("frozen_objects")
             logger.info(f"Template process ready (PID={self.pid}, profile={self.profile})")
-        except Exception:
+        except BaseException:
             with suppress(OSError, BrokenPipeError):
                 child_conn.close()
             with suppress(OSError, BrokenPipeError):
                 parent_conn.close()
-            if process is not None and process.poll() is None:
-                process.kill()
+            if process is not None:
+                if process.poll() is None:
+                    with suppress(ProcessLookupError):
+                        process.kill()
                 process.wait(timeout=5)
             self._process = None
             self._pipe = None

@@ -36,20 +36,6 @@ from src.services.platform_jobs import enqueue_platform_job
 from src.services.worker_pool.sizing import JobSizing
 
 
-class _CredentialPipe:
-    """Stdin of a runner spawned by ``exec_with_credentials``: its credential pipe."""
-
-    def write(self, data: bytes) -> None:
-        pass
-
-    async def drain(self) -> None:
-        pass
-
-    def close(self) -> None:
-        pass
-
-
-
 # A free budget every test job fits.
 AMPLE = 2**40
 # Settings -> Kubernetes defaults: Worker memory 2 GiB, Largest worker 8 GiB.
@@ -1063,15 +1049,14 @@ async def test_timeout_stops_child_and_requeues_fenced_attempt(
     class NeverExits:
         pid = 999999
         returncode = None
-        stdin = _CredentialPipe()
 
         async def wait(self):
             await asyncio.Future()
 
     process = NeverExits()
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=process),
     )
     monkeypatch.setattr(scheduler, "HEARTBEAT_INTERVAL_SECONDS", 0.001)
@@ -1107,14 +1092,13 @@ async def test_hard_memory_pressure_stops_child_and_requeues_attempt(
     class NeverExits:
         pid = 999999
         returncode = None
-        stdin = _CredentialPipe()
 
         async def wait(self):
             await asyncio.Future()
 
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=NeverExits()),
     )
     monkeypatch.setattr(scheduler, "HEARTBEAT_INTERVAL_SECONDS", 0.001)
@@ -1160,15 +1144,14 @@ async def test_missing_heartbeat_republishes_durable_terminal_state_after_lease_
     class NeverExits:
         pid = 999999
         returncode = None
-        stdin = _CredentialPipe()
 
         async def wait(self):
             await asyncio.Future()
 
     publish = AsyncMock()
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=NeverExits()),
     )
     # The runner may already have disconnected after durably clearing its
@@ -1224,8 +1207,8 @@ async def test_unreported_build_runner_exit_does_not_claim_confirmed_oom(
     assert claim is not None
     job.attempt = job.max_attempts
     await db_session.flush()
-    process = SimpleNamespace(returncode=returncode, stdin=_CredentialPipe())
-    monkeypatch.setattr(scheduler.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+    process = SimpleNamespace(returncode=returncode)
+    monkeypatch.setattr(scheduler, "exec_with_credentials", AsyncMock(return_value=process))
 
     assert not await scheduler.run_claimed_platform_job(claim)
     await db_session.refresh(job)
@@ -1245,15 +1228,14 @@ async def test_cancelling_worker_stops_active_child(
     class NeverExits:
         pid = 999999
         returncode = None
-        stdin = _CredentialPipe()
 
         async def wait(self):
             waiting.set()
             await asyncio.Future()
 
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=NeverExits()),
     )
     terminate = AsyncMock()
