@@ -20,6 +20,10 @@ from src.services.agent_runtime import AgentRunBudget, BifrostToolset
 from src.services.authorization.enforce import Caller
 from src.services.authorization.agent_runtime import AgentRuntimeAuthorizationError
 from src.services.execution.agent_helpers import find_delegated_agent
+from src.services.agent_runtime.toolset import (
+    get_code_mode_tool_result_scope,
+    unbounded_model_tool_results,
+)
 from src.services.execution.autonomous_agent_executor import (
     ActingUser,
     AutonomousAgentExecutor,
@@ -27,6 +31,7 @@ from src.services.execution.autonomous_agent_executor import (
     DelegationOutcome,
     MAX_DELEGATION_DEPTH,
     ToolError,
+    _bounded_timeout_receipt,
     _parse_structured_output,
     format_delegation_timeout_receipt,
 )
@@ -161,6 +166,11 @@ def test_timeout_receipt_keeps_only_sanitized_terminal_tool_evidence() -> None:
     assert "side effects are unverified" in receipt
     assert "Nested Specialist) status=completed; completed receipt: nested completed receipt" in receipt
     assert "must not leak" not in receipt
+
+
+def test_failed_delegation_without_evidence_has_no_timeout_claim() -> None:
+    """Non-timeout terminal outcomes share the neutral empty-evidence message."""
+    assert _bounded_timeout_receipt([]) == "No completed tool evidence was captured."
 
 
 def test_timeout_receipt_has_a_global_evidence_bound_and_omission_marker() -> None:
@@ -1428,6 +1438,47 @@ class TestAutonomousAgentExecutor:
             "system_tool",
         }
         assert all("result_step" in invocation.audit for invocation in executor._pending_invocations)
+
+    @pytest.mark.asyncio
+    @patch("src.services.agent_runtime.model_factory.create_agent_model")
+    @patch("src.services.execution.autonomous_agent_executor.resolve_agent_tools")
+    async def test_delegated_run_does_not_inherit_parent_code_mode_call(
+        self, mock_resolve_tools, mock_create_model, mock_session, mock_agent
+    ):
+        """A child run owns native tool lifecycles, not its parent's ``run_code`` call."""
+        workflow_id = uuid4()
+        mock_resolve_tools.return_value = ([_tool("child_tool")], {"child_tool": workflow_id})
+        mock_create_model.return_value = _calls_one_tool("child_tool")
+
+        executor = AutonomousAgentExecutor(mock_session, _delegation_depth=1)
+        with (
+            patch(
+                "src.services.execution.autonomous_agent_executor.execute_agent_workflow_tool",
+                new_callable=AsyncMock,
+                return_value=WorkflowExecutionResponse(
+                    execution_id=str(uuid4()),
+                    status=ExecutionStatus.SUCCESS,
+                    result="child result",
+                ),
+            ),
+            unbounded_model_tool_results() as parent_scope,
+        ):
+            parent_scope.outer_tool_call_id = "parent-run-code"
+            result = await executor.run(
+                agent=mock_agent,
+                run_id=str(uuid4()),
+                caller=_canonical_caller(
+                    None, fallback_organization_id=mock_agent.organization_id
+                ),
+                run_user_id=None,
+                run_as=None,
+            )
+            assert get_code_mode_tool_result_scope() is parent_scope
+
+        assert result["status"] == "completed"
+        [invocation] = executor._pending_invocations
+        assert invocation.audit["tool_name"] == "child_tool"
+        assert invocation.parent_id is None
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

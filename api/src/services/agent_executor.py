@@ -856,6 +856,9 @@ class AgentExecutor:
             automatic_code_mode = (
                 self._agent_execution_mode == "automatic"
                 and (tool_definitions or composition is not None)
+                # An agentless addressed turn only routes to a specialist or asks
+                # its respondent a question. Expose those controls directly.
+                and not (addressed and agent is None)
             )
             toolset = (
                 composition.entry_toolset(

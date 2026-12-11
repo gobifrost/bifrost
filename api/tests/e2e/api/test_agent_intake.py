@@ -86,6 +86,10 @@ async def test_addressed_conversations_publish_input_and_reply_once(
     conversation_ids = []
     receipt_ids = []
     specialist_id = None
+    behavior_url = "/api/admin/ai/behavior"
+    behavior = e2e_client.get(behavior_url, headers=headers)
+    behavior.raise_for_status()
+    previous_mode = behavior.json()["agent_execution_mode"]
 
     def submit(payload, *, code=202, sender=headers):
         response = e2e_client.post("/api/agent-runs/receive", headers=sender, json=payload)
@@ -98,7 +102,8 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             e2e_client, headers, sources[topic], lambda event: event["data"]["receipt_id"] == receipt_id,
         )
         event_body = delivered["event"]["data"]
-        assert set(event_body) == {"schema_version", "occurred_at", "organization", "actor", "receipt_id"}
+        assert event_body["event_type"] == topic
+        assert set(event_body) == {"schema_version", "occurred_at", "organization", "actor", "event_type", "receipt_id"}
         execution_id = delivered["delivery"]["execution_id"]
         result = e2e_client.get(f"/api/executions/{execution_id}/result", headers=headers)
         assert result.is_success, result.text
@@ -119,6 +124,10 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             ("ticket.public", alice_user, bob_user, "halo-company-a"),
             ("teams.channel", bob_user, alice_user, "entra-tenant-b"),
         ]:
+            # Exercise the production Automatic agentless path. The fixture
+            # model requests input using the actual advertised native tool.
+            mode = "automatic" if subject == "ticket.public" else previous_mode
+            e2e_client.put(behavior_url, headers=headers, json={"agent_execution_mode": mode}).raise_for_status()
             address = {
                 "subject": subject, "tenant_id": tenant,
                 "external_conversation_id": "4488",
@@ -228,6 +237,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
         )
         assert sorted(emitted) == sorted(receipt_ids)
     finally:
+        e2e_client.put(behavior_url, headers=headers, json={"agent_execution_mode": previous_mode}).raise_for_status()
         await db_session.execute(delete(Event).where(Event.data["receipt_id"].as_string().in_(receipt_ids)))
         await db_session.execute(delete(Conversation).where(Conversation.id.in_(conversation_ids)))
         await db_session.commit()

@@ -91,15 +91,22 @@ separately authorized connector action.
 
 ## Read the committed result and own delivery
 
-Subscribe the configured delivery workflow to `agents.reply` and `agents.input_requested`. Both events contain a receipt ID. Workflow subscribers read it from `_event["body"]`. In the Events REST API, the same payload is under the event record's `data` field.
+Subscribe the configured delivery workflow to `agents.reply` and `agents.input_requested`. Each event body carries its purpose in `event_type` (`agents.reply` or `agents.input_requested`) and a `receipt_id`. A single delivery workflow can subscribe to both. Read the authorized receipt for the subject, destination, and response text. Workflow subscribers read it from `_event["body"]`. In the Events REST API, the same payload is under the event record's `data` field.
 
 ```python
 from bifrost import agents, workflow
 
 @workflow(name="deliver_teams_agent_reply")
 async def deliver_teams_agent_reply(_event: dict) -> None:
-    receipt_id = _event["body"]["receipt_id"]
+    body = _event["body"]
+    receipt_id = body["receipt_id"]
     result = await agents.get_addressed_result(receipt_id)
+    if body["event_type"] == "agents.input_requested":
+        content = result.question
+    elif body["event_type"] == "agents.reply":
+        content = result.reply
+    else:
+        raise ValueError("Unexpected addressed delivery event")
     # Look up the activity in the Teams connector's verified ingress records.
     inbound = await read_verified_teams_ingress(
         tenant_id=result.address.tenant_id,
@@ -109,7 +116,7 @@ async def deliver_teams_agent_reply(_event: dict) -> None:
     await send_with_existing_teams_delivery(
         service_url=inbound.service_url,
         activity_id=inbound.activity_id,
-        content=result.question or result.reply,
+        content=content,
         respondent_user_id=result.respondent_user_id,
         idempotency_key=receipt_id,
         input_request_id=result.input_request_id,
@@ -123,6 +130,17 @@ Keep one outgoing effect owner per provider and audience. Before sending, verify
 The model’s own reply is already part of the conversation. Use the existing delivery receipt when sending it; reserve `record_sent` for outbound content the workflow originated.
 
 For a question, store `result.input_request_id` alongside the outgoing provider message or action ID. The existing delivery receipt can hold this mapping. Use `result.respondent_user_id` to direct the question to the authorized respondent on a suitable surface.
+
+## Verify a Teams DM through the connector
+
+Use a designated internal DM and a user with access to a read-only specialist. From Teams, ask the specialist to read a known test record and report one field. Include a unique marker so the tester can find both sides of the exchange. For example, “Ask Work Tracking Agent to read the status of test ticket <ID> and reply with the status and marker <marker>. Leave the ticket unchanged.”
+
+1. Capture the Teams activity ID. Check that intake recorded the verified human as the run user and returned the conversation ID. Replaying the same activity must return the original receipt.
+2. Inspect the root run **and** the specialist run. Confirm the child completed a tool read and the returned field matches the test record. A completed root or a message explaining a failed child does not establish success.
+3. Match the committed reply receipt to the delivery workflow and its provider acknowledgement. Read the resulting message back from the original DM. Replaying delivery must leave one reply.
+4. Send a follow-up asking about the prior result. Verify the same conversation ID, a new activity ID, and a response consistent with the original record.
+
+A Teams client or delegated MCP connection used as the tester must be able to send as that user and read the resulting DM. A Bifrost bot post exercises the outbound side only.
 
 ## Resume from a verified answer
 

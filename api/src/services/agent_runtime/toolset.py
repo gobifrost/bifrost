@@ -75,6 +75,16 @@ def get_code_mode_tool_result_scope() -> CodeModeToolResultScope | None:
 
 
 @contextmanager
+def detached_code_mode_tool_results() -> Iterator[None]:
+    """Detach an independent run from an enclosing CodeMode tool call."""
+    token = _CODE_MODE_TOOL_RESULT_SCOPE.set(None)
+    try:
+        yield
+    finally:
+        _CODE_MODE_TOOL_RESULT_SCOPE.reset(token)
+
+
+@contextmanager
 def unbounded_model_tool_results() -> Iterator[CodeModeToolResultScope]:
     """Keep nested values intact while an outer CodeMode result remains bounded."""
     scope = CodeModeToolResultScope()
