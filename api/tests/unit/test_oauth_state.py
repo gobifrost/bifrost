@@ -92,4 +92,5 @@ async def test_nonce_store_unavailable_fails_closed():
 
     with patch("src.core.redis_client.get_redis_client", side_effect=ConnectionError("fixture unavailable")):
         await remember_nonce("fixture-nonce")
-        assert await consume_nonce("fixture-nonce") is False
+        consumed = await consume_nonce("fixture-nonce")
+        assert consumed is False
