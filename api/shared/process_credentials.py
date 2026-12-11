@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import runpy
@@ -30,6 +31,8 @@ import socket
 import sys
 from collections.abc import Mapping
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _PR_SET_DUMPABLE = 4
 PROTECTION_READY = b"bifrost-protected-v1"
@@ -164,7 +167,7 @@ async def exec_with_credentials(
                 try:
                     process.kill()
                 except ProcessLookupError:
-                    pass
+                    logger.debug("Credential receiver exited before it could be terminated")
             await process.wait()
         raise
     finally:
