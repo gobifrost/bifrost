@@ -18,7 +18,7 @@ import pytest
 
 from src.models.enums import ExecutionStatus
 from src.sdk.context import Caller, Organization
-from src.services.execution.engine import ExecutionRequest, execute
+from src.services.execution.engine import ExecutionRequest, _RuntimeLogSanitizingFormatter, execute
 
 _ENGINE_TOKEN = "eng-secret-jwt-abcdefghijklmnop"
 
@@ -117,14 +117,26 @@ async def test_engine_token_redacted_from_error_message():
     assert _ENGINE_TOKEN not in (result.error_message or "")
 
 
+@pytest.mark.parametrize("format_secret", [str, repr], ids=["plain", "escaped"])
+def test_multiline_secret_is_redacted_from_formatted_log_records(format_secret):
+    secret = "fixture-first-line\nfixture-second-line"
+    record = logging.LogRecord(
+        __name__, logging.INFO, __file__, 1, "fixture credential: %s", (format_secret(secret),), None,
+    )
+    formatter = _RuntimeLogSanitizingFormatter(logging.Formatter(), lambda: {secret})
+
+    formatted = formatter.format(record)
+
+    assert formatted == f"fixture credential: {format_secret('[REDACTED]')}"
+
+
 @pytest.mark.parametrize("error_type", [RuntimeError, TypeError])
 @pytest.mark.parametrize("format_secret", [str, repr], ids=["plain", "escaped"])
-async def test_multiline_secret_is_redacted_from_rendered_logs_and_errors(error_type, format_secret):
+async def test_multiline_secret_is_redacted_from_tracebacks_and_errors(error_type, format_secret):
     secret = "fixture-first-line\nfixture-second-line"
 
     async def fails():
         credential = format_secret(secret)
-        logging.getLogger(__name__).info("fixture credential: %s", credential)
         raise error_type(f"fixture failed with {credential}")
 
     stream = StringIO()
