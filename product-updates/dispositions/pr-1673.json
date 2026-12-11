@@ -1,0 +1,10 @@
+{
+  "key": "pr:1673",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Opt-in signer migration support with existing embed defaults preserved. The embed signing runbook covers adoption.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1673"]
+  }
+}
