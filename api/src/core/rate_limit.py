@@ -9,6 +9,7 @@ import logging
 from typing import Callable
 
 from fastapi import HTTPException, Request, status
+from starlette.requests import HTTPConnection
 
 from src.config import get_settings
 from src.core.cache import get_shared_redis
@@ -116,25 +117,12 @@ class RateLimiter:
         return max(0, self.max_requests - count)
 
 
-def get_client_ip(request: Request) -> str:
+def get_client_ip(request: HTTPConnection) -> str:
+    """Return the ASGI client identity, after server-side proxy verification.
+
+    Uvicorn only rewrites this address for configured trusted proxy peers.
+    Never interpret forwarding headers in application code.
     """
-    Get client IP address from request.
-
-    Handles X-Forwarded-For header for requests behind proxy/load balancer.
-
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        Client IP address
-    """
-    # Check for forwarded header (behind proxy)
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        # Take first IP (original client)
-        return forwarded.split(",")[0].strip()
-
-    # Direct connection
     if request.client:
         return request.client.host
 

@@ -38,5 +38,5 @@ async def test_embed_action_limit_uses_session_and_client_ip(monkeypatch):
 
     assert exc_info.value.status_code == 429
     assert limiter.calls == [
-        ("form_embed_provider", "session-1:203.0.113.4")
+        ("form_embed_provider", "session-1:127.0.0.1")
     ]

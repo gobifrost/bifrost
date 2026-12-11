@@ -17,7 +17,7 @@ from fastapi.responses import PlainTextResponse
 
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
-from src.core.rate_limit import RateLimiter
+from src.core.rate_limit import RateLimiter, get_client_ip
 from src.services.events.processor import (
     EventProcessor,
     QueuedDeliveries,
@@ -36,18 +36,8 @@ router = APIRouter(prefix="/api/hooks", tags=["Webhooks"])
 
 
 def _get_client_ip(request: Request) -> str | None:
-    """Extract client IP from request, handling proxies."""
-    # Check X-Forwarded-For header (set by reverse proxies)
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        # Take the first IP in the chain
-        return forwarded.split(",")[0].strip()
-
-    # Fall back to direct client IP
-    if request.client:
-        return request.client.host
-
-    return None
+    """Return the server-verified client identity, if available."""
+    return get_client_ip(request) if request.client else None
 
 
 def _normalize_headers(headers: dict) -> dict[str, str]:

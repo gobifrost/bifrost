@@ -33,6 +33,7 @@ from src.core.principal import UserPrincipal
 from src.core.database import get_db_context
 from src.core.log_safety import log_safe
 from src.core.pubsub import manager
+from src.core.rate_limit import get_client_ip
 from src.models import Conversation, Execution
 from src.models.enums import ADDRESSED_CHANNEL
 from src.models.contracts.policies import Expr, TablePolicies
@@ -550,12 +551,7 @@ async def _emit_file_subscribe_denial(
 
 def _websocket_actor(websocket: WebSocket, user: UserPrincipal) -> ActorContext:
     """Build the HTTP-equivalent audit actor for an upgraded connection."""
-    forwarded = websocket.headers.get("x-forwarded-for")
-    ip_address = (
-        forwarded.split(",", 1)[0].strip()
-        if forwarded
-        else websocket.client.host if websocket.client else "unknown"
-    )
+    ip_address = get_client_ip(websocket)
     return ActorContext(
         user_id=user.user_id,
         organization_id=user.organization_id,

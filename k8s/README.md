@@ -134,6 +134,9 @@ upgrading](../docs/runbooks/kubernetes-worker-deployment.md#removing-rabbitmq-an
 
 ## Exposing the Application
 
+Before exposing a proxied deployment, configure the verified proxy addresses as
+described in [Client addresses and trusted proxies](../docs/runbooks/trusted-proxies.md).
+
 The manifests don't include an Ingress. Choose your preferred method:
 
 ### Option A: Ingress Controller (nginx-ingress)

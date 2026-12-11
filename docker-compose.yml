@@ -157,6 +157,8 @@ services:
       # Core
       BIFROST_ENVIRONMENT: ${BIFROST_ENVIRONMENT:-production}
       BIFROST_DEBUG: ${BIFROST_DEBUG:-false}
+      # Trust only the reserved client proxy address by default.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-${BIFROST_PROXY_IP:-172.30.254.2}}
       BIFROST_USAGE_REPORTING_ENABLED: ${BIFROST_USAGE_REPORTING_ENABLED:-true}
       BIFROST_SECRET_KEY: ${BIFROST_SECRET_KEY:?BIFROST_SECRET_KEY is required (32+ chars)}
       # Database (via PgBouncer for connection pooling)
@@ -188,6 +190,9 @@ services:
       BIFROST_DEFAULT_USER_PASSWORD: ${BIFROST_DEFAULT_USER_PASSWORD:-}
       # Public URL - Set this to your public address (https://bifrost.yourdomain.com)
       BIFROST_PUBLIC_URL: ${BIFROST_PUBLIC_URL:-}
+    networks:
+      - default
+      - client_proxy
     # Note: API port 8000 not exposed - access via client proxy at http://localhost:3000
     # Debug port (5678) only exposed in docker-compose.dev.yml
     depends_on:
@@ -220,6 +225,9 @@ services:
     #   target: production
     image: ghcr.io/gobifrost/bifrost-client:${BIFROST_VERSION:-latest}
     container_name: bifrost-client
+    networks:
+      client_proxy:
+        ipv4_address: ${BIFROST_PROXY_IP:-172.30.254.2}
     environment:
       API_URL: http://api:8000
       WS_URL: ws://api:8000
@@ -310,3 +318,13 @@ volumes:
   postgres_data:
   redis_data:
   seaweedfs_data:
+
+# Only the client proxy and API join this network. Docker administration must
+# be restricted to trusted operators; network membership is the trust boundary.
+networks:
+  client_proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${BIFROST_PROXY_SUBNET:-172.30.254.0/24}
+          ip_range: ${BIFROST_PROXY_IP_RANGE:-172.30.254.128/25}
