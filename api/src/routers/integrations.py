@@ -1252,7 +1252,9 @@ async def authorize_mapping(
 
     defaults = await get_url_resolution_defaults(ctx.db, provider)
     resolved_url = resolve_url_template(url=provider.authorization_url, defaults=defaults)
-    state, nonce = encode_state(provider_id=provider.id, mapping_id=mapping_id)
+    state, nonce = encode_state(
+        provider_id=provider.id, mapping_id=mapping_id, user=user, redirect_uri=request.redirect_uri
+    )
     await remember_nonce(nonce)
     params = {
         "client_id": provider.client_id,

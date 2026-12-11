@@ -341,9 +341,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 client_id != FIXTURE_OAUTH_CLIENT_ID
                 or response_type != "code"
                 or not state
-                or not redirect_uri.endswith("/api/mcp/oauth/callback")
-                or not code_challenge
-                or code_challenge_method != "S256"
+                or not (
+                    redirect_uri == "http://client:80/oauth/callback"
+                    or (redirect_uri.endswith("/api/mcp/oauth/callback")
+                        and code_challenge and code_challenge_method == "S256")
+                )
             ):
                 self._json(400, {"error": "invalid_request"})
                 return
@@ -524,8 +526,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
             code_verifier = form.get("code_verifier", [""])[0]
             if (
                 any(form.get(key) != [value] for key, value in expected.items())
-                or not redirect_uri.endswith("/api/mcp/oauth/callback")
-                or len(code_verifier) < 32
+                or not (
+                    redirect_uri == "http://client:80/oauth/callback"
+                    or (redirect_uri.endswith("/api/mcp/oauth/callback")
+                        and len(code_verifier) >= 32)
+                )
             ):
                 self._json(
                     400,

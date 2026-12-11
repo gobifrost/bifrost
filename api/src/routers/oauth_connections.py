@@ -6,7 +6,6 @@ This is separate from oauth_sso.py which handles user authentication.
 """
 
 import logging
-import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -50,7 +49,9 @@ from shared.oauth_assertion_sources import AssertionSourceError
 from src.models.contracts.oauth import OAuthAssertionSourcePublic
 from src.services.oauth_assertion_bindings import available_sources, exchange_bound_source
 from src.repositories.oauth import OAuthProviderRepository
-from src.services.oauth_state import consume_nonce, decode_state, OAuthStateError
+from src.services.oauth_state import (
+    OAuthStateError, caller_binding, consume_nonce, decode_state, encode_state, remember_nonce,
+)
 from src.services.authorization.enforce import Caller, load_caller, require_permission, user_reach
 from shared.scope_resolver import UNSET, resolve_effective_scope
 
@@ -569,7 +570,8 @@ async def authorize_connection(
     )
 
     # Generate state for CSRF protection
-    state = secrets.token_urlsafe(32)
+    state, nonce = encode_state(provider_id=provider.id, user=user, redirect_uri=redirect_uri)
+    await remember_nonce(nonce)
 
     # Build authorization URL
     # Convert scopes list to space-separated string (OAuth standard format)
@@ -851,28 +853,24 @@ async def oauth_callback(
     from src.core.security import decrypt_secret
     from src.services.oauth_provider import OAuthProviderClient
 
-    # Per-mapping flows carry mapping_id in a signed state token. If present,
-    # the resulting OAuthToken must be scoped to the MAPPING'S org — otherwise
-    # store_token would upsert into the integration-level (organization_id IS NULL)
-    # slot and stomp the global fallback, leaving every "per-mapping" connection
-    # pointing at the same shared token row.
-    mapping_id_from_state: UUID | None = None
-    nonce_from_state: str | None = None
-    mapping_row: IntegrationMapping | None = None
-    if request.state:
-        try:
-            payload = decode_state(request.state)
-            nonce_from_state = payload.get("nonce")
-            mid = payload.get("mapping_id")
-            if mid:
-                mapping_id_from_state = UUID(mid)
-                mapping_row = await ctx.db.get(IntegrationMapping, mapping_id_from_state)
-                if mapping_row is None:
-                    raise _not_found(connection_name)
-        except (OAuthStateError, ValueError) as e:
-            # Legacy integration-level flows use secrets.token_urlsafe() as state —
-            # decoding is expected to fail. Fall through to global-token storage.
-            logger.warning(f"OAuth state decode failed (treating as legacy flow): {e}")
+    try:
+        if not request.state:
+            raise OAuthStateError("missing state")
+        payload = decode_state(request.state)
+        mapping_id_from_state = UUID(payload["mapping_id"]) if payload["mapping_id"] else None
+        if payload["caller"] != caller_binding(user) or payload["redirect_uri"] != request.redirect_uri:
+            raise OAuthStateError("state binding mismatch")
+        nonce_from_state = payload["nonce"]
+        if not isinstance(nonce_from_state, str) or not nonce_from_state:
+            raise OAuthStateError("invalid nonce")
+    except (OAuthStateError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid OAuth state") from exc
+
+    mapping_row = None
+    if mapping_id_from_state is not None:
+        mapping_row = await ctx.db.get(IntegrationMapping, mapping_id_from_state)
+        if mapping_row is None:
+            raise _not_found(connection_name)
 
     caller = await load_caller(ctx.db, user)
     if mapping_row is not None:
@@ -895,6 +893,8 @@ async def oauth_callback(
         raise _not_found(connection_name)
     require_permission(caller, "integrations.readwrite", provider.organization_id)
     require_permission(caller, "secrets.read", provider.organization_id)
+    if payload["provider_id"] != str(provider.id):
+        raise HTTPException(status_code=400, detail="Invalid OAuth state")
     # A delayed authorization-code callback must not replace a verified workload token.
     await ctx.db.refresh(provider, with_for_update=True)
     if provider.provider_metadata.get("assertion_source_id"):
@@ -904,7 +904,7 @@ async def oauth_callback(
     if mapping_row is not None and mapping_row.integration_id != provider.integration_id:
         raise _not_found(connection_name)
     if token_org_id is None:
-        # Legacy state has no mapping binding.  Persist only at the provider's
+        # Connection-level state has no mapping binding. Persist only at the provider's
         # stored target; request.organization_id is not an authority or token
         # scope selector.
         token_org_id = provider.organization_id
@@ -919,6 +919,9 @@ async def oauth_callback(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No token URL configured for this connection",
         )
+
+    if not await consume_nonce(nonce_from_state):
+        raise HTTPException(status_code=400, detail="Invalid or already used OAuth state")
 
     # Decrypt client secret
     client_secret = None
@@ -1023,22 +1026,16 @@ async def oauth_callback(
     # were already decoded at the top of this handler — see mapping_id_from_state.
     captured_value: str | None = None
     if mapping_id_from_state is not None:
-        # Single-use enforcement: reject replays of valid-signature state.
-        if nonce_from_state and not await consume_nonce(nonce_from_state):
-            logger.warning(
-                "OAuth state nonce already consumed — possible replay, skipping mapping link"
+        stored = await token_repo.get_token(connection_name)
+        if stored:
+            captured_value = await _apply_callback_to_mapping(
+                db=ctx.db,
+                mapping_id=mapping_id_from_state,
+                token=stored,
+                provider=provider,
+                callback_url_params=request.callback_url_params or {},
+                token_response=result,
             )
-        else:
-            stored = await token_repo.get_token(connection_name)
-            if stored:
-                captured_value = await _apply_callback_to_mapping(
-                    db=ctx.db,
-                    mapping_id=mapping_id_from_state,
-                    token=stored,
-                    provider=provider,
-                    callback_url_params=request.callback_url_params or {},
-                    token_response=result,
-                )
 
     # Invalidate cache (token was stored)
     if CACHE_INVALIDATION_AVAILABLE and invalidate_oauth_token:
