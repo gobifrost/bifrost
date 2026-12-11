@@ -284,12 +284,11 @@ def install_request_context_middleware(app: FastAPI) -> None:
         payload = None
         runtime_principal = None
         try:
-            auth_header = request.headers.get("authorization", "")
-            bearer_token = auth_header[7:] if auth_header.startswith("Bearer ") else None
-            # Keep audit/access-check attribution on the same browser-wide
-            # impersonation credential chosen by the auth dependency.
-            from src.core.auth import select_http_auth_token
+            # Keep audit attribution on the credential chosen by the auth dependency.
+            from src.core.auth import bearer_scheme, select_http_auth_token
 
+            credentials = await bearer_scheme(request)
+            bearer_token = credentials.credentials if credentials else None
             token = select_http_auth_token(request, bearer_token)
             if token:
                 payload = decode_token(token, expected_type="access")
