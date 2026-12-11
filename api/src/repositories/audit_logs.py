@@ -17,7 +17,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, Select, String, Text, and_, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.orm.audit import AuditLog, named_workflow_id
+from src.models.orm.audit import AUDIT_IP_ADDRESS_MAX_LENGTH, AuditLog, named_workflow_id
 from src.models.orm.organizations import Organization
 from src.models.orm.users import User
 from shared.audit_aggregation import AggregateInterval, AggregateSelector
@@ -222,6 +222,8 @@ class AuditLogRepository:
         impersonation_session_id: UUID | None = None,
     ) -> AuditLog:
         """Insert a new audit log row."""
+        if ip_address is not None and len(ip_address) > AUDIT_IP_ADDRESS_MAX_LENGTH:
+            ip_address = None
         log = AuditLog(
             action=action,
             user_id=user_id,

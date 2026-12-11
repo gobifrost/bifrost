@@ -36,9 +36,11 @@ class TestAuditLogEmission:
     """User-initiated actions should produce audit rows."""
 
     def test_user_create_emits_event(self, e2e_client, platform_admin, org1):
+        headers = platform_admin.headers
+        headers["Authorization"] = f"bearer {platform_admin.access_token}"
         create_resp = e2e_client.post(
             "/api/users",
-            headers=platform_admin.headers,
+            headers=headers,
             json={
                 "email": "audit-test-create@gobifrost.dev",
                 "name": "Audit Create",
@@ -61,7 +63,7 @@ class TestAuditLogEmission:
         ]
         assert matching, "Expected a user.create audit event for the new user"
         assert matching[0]["outcome"] == "success"
-        assert matching[0]["actor"]["user_id"] is not None
+        assert matching[0]["actor"]["user_id"] == str(platform_admin.user_id)
 
     def test_organization_create_emits_event(self, e2e_client, platform_admin):
         create_resp = e2e_client.post(

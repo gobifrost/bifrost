@@ -14,6 +14,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.models.orm.base import Base
 
 
+AUDIT_IP_ADDRESS_MAX_LENGTH = 45
+
+
 # Identity entity — write-only from execution path, not name-cascade resolved.
 # See api/src/repositories/README.md.
 class AuditLog(Base):
@@ -34,7 +37,7 @@ class AuditLog(Base):
     resource_type: Mapped[str | None] = mapped_column(String(100), default=None)
     resource_id: Mapped[UUID | None] = mapped_column(default=None)
     details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    ip_address: Mapped[str | None] = mapped_column(String(45), default=None)
+    ip_address: Mapped[str | None] = mapped_column(String(AUDIT_IP_ADDRESS_MAX_LENGTH), default=None)
     user_agent: Mapped[str | None] = mapped_column(Text, default=None)
     # Workflow execution that produced the event. No FK: service attempt ids
     # are not executions, and executions are retention-deleted.
