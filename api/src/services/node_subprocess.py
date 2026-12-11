@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shared.app_build_errors import subprocess_memory_error
+from shared.subprocess_env import package_tool_env
 
 
 @dataclass(frozen=True)
@@ -214,11 +215,14 @@ async def run_node_script(
     proc: asyncio.subprocess.Process | None = None
     tasks: list[asyncio.Task] = []
     try:
+        # Helpers evaluate author-supplied modules (an App's Tailwind config),
+        # so they get the same environment policy as other package tools.
         proc = await asyncio.create_subprocess_exec(
             "node", f"--max-old-space-size={policy.max_old_space_mb}", str(script),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=package_tool_env(),
         )
         assert proc.stdout is not None
         assert proc.stderr is not None
