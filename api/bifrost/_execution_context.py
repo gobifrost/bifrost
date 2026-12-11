@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from bifrost._context import collect_worker_secrets
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -358,7 +360,7 @@ class ExecutionContext:
         _register_dynamic_secret() (called by SDK modules like
         integrations.get() and config.get()).
         """
-        return set(self._dynamic_secrets)
+        return self._dynamic_secrets | collect_worker_secrets()
 
     def _register_dynamic_secret(self, value: str | None) -> None:
         """Register a dynamically obtained secret value for output scrubbing."""

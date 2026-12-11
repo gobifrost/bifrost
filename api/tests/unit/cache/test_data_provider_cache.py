@@ -22,19 +22,19 @@ class TestKeyGeneration:
     def test_data_provider_cache_key_partitions_by_workflow_and_authority(self):
         """A result is never shared across workflow or authority partitions."""
         key = data_provider_cache_key("org-123", "workflow-123", "authority-a", "abc123")
-        assert key == "bifrost:v2:org:org-123:dp:workflow-123:authority-a:abc123"
+        assert key == "bifrost:v3:org:org-123:dp:workflow-123:authority-a:abc123"
         assert key != data_provider_cache_key("org-123", "workflow-123", "authority-b", "abc123")
         assert key != data_provider_cache_key("org-123", "workflow-456", "authority-a", "abc123")
 
     def test_data_provider_cache_key_global(self):
         """Key uses global scope when org_id is None."""
         key = data_provider_cache_key(None, "workflow-123", "authority-a", "abc123")
-        assert key == "bifrost:v2:global:dp:workflow-123:authority-a:abc123"
+        assert key == "bifrost:v3:global:dp:workflow-123:authority-a:abc123"
 
     def test_data_provider_cache_key_global_string(self):
         """Key uses global scope when org_id is 'GLOBAL'."""
         key = data_provider_cache_key("GLOBAL", "workflow-123", "authority-a", "abc123")
-        assert key == "bifrost:v2:global:dp:workflow-123:authority-a:abc123"
+        assert key == "bifrost:v3:global:dp:workflow-123:authority-a:abc123"
 
 
 class TestComputeParamHash:
@@ -175,7 +175,7 @@ class TestInvalidateDataProvider:
         """Invalidates specific parameter combination."""
         mock_redis = AsyncMock()
         mock_redis.scan = AsyncMock(return_value=(0, [
-            "bifrost:v2:org:org-123:dp:workflow-123:authority-a:abc123",
+            "bifrost:v3:org:org-123:dp:workflow-123:authority-a:abc123",
         ]))
         mock_redis.delete = AsyncMock(return_value=1)
 
@@ -191,8 +191,8 @@ class TestInvalidateDataProvider:
         """Invalidates all cached results for a data provider."""
         mock_redis = AsyncMock()
         mock_redis.scan = AsyncMock(return_value=(0, [
-            "bifrost:v2:org:org-123:dp:workflow-123:authority-a:abc123",
-            "bifrost:v2:org:org-123:dp:workflow-123:authority-b:def456",
+            "bifrost:v3:org:org-123:dp:workflow-123:authority-a:abc123",
+            "bifrost:v3:org:org-123:dp:workflow-123:authority-b:def456",
         ]))
         mock_redis.delete = AsyncMock(return_value=2)
 

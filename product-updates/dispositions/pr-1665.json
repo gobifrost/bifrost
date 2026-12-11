@@ -1,0 +1,12 @@
+{
+  "key": "pr:1665",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine hardening of existing workflow output and log redaction.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1665"
+    ]
+  }
+}

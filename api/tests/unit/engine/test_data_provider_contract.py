@@ -330,3 +330,6 @@ async def test_engine_provider_cache_transport_sends_only_parameters_and_result(
     assert engine_request.await_args_list[1].kwargs["json"] == {
         "parameters": {"tenant": "contoso"}, "result": ["contoso"],
     }
+    assert engine_request.await_args_list[1].kwargs["headers"] == {
+        "X-Bifrost-Data-Provider-Cache-Version": "v3",
+    }

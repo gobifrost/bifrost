@@ -45,6 +45,27 @@ def test_matching_source_is_accepted():
     }) == digest
 
 
+def test_module_startup_streams_are_scrubbed_after_secret_registration(capsys):
+    from bifrost._context import capture_worker_secrets
+    from src.services.execution.module_loader import exec_from_db
+
+    path = f"workflows/test_{uuid4().hex}.py"
+    code = (
+        "from bifrost._context import register_secret\n"
+        "import sys\n"
+        "label = 'first-fixture-line\\nsecond-fixture-line'\n"
+        "register_secret(label)\n"
+        "print(label)\n"
+        "print({'label': label}, file=sys.stderr)\n"
+    )
+    with capture_worker_secrets():
+        exec_from_db(code, path=path, function_name="run")
+
+    captured = capsys.readouterr()
+    assert captured.out == "[REDACTED]\n"
+    assert captured.err == "{'label': '[REDACTED]'}\n"
+
+
 def test_solution_without_entry_pin_retains_existing_install_behavior():
     code = "VALUE = 'solution'\n"
     assert worker._verify_entry_source(code, {

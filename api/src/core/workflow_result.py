@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -50,10 +51,10 @@ class EncodedWorkflowResult:
 
 
 def encode_workflow_result(
-    value: Any, *, subject: str = "Workflow result"
+    value: Any, *, subject: str = "Workflow result", render: Callable[[Any], str] = str
 ) -> EncodedWorkflowResult:
     try:
-        encoded = json.dumps(value, default=str, allow_nan=False)
+        encoded = json.dumps(value, default=render, allow_nan=False)
         normalized = json.loads(encoded)
     except Exception as exc:
         raise SerializationError.from_json_error(exc, subject=subject) from None

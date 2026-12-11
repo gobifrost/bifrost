@@ -14,6 +14,7 @@ Secret protection in JSON serialization is handled by:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -53,10 +54,7 @@ def redact_secrets(obj: Any, secret_values: set[str]) -> Any:
         A new object with all secret substrings replaced. Original is not mutated.
     """
     # Filter out short secrets to avoid false positives
-    # Mask whole credentials before embedded pieces, such as a URL before its token.
-    effective_secrets = tuple(sorted(
-        (s for s in secret_values if len(s) >= _MIN_SECRET_LENGTH), key=len, reverse=True,
-    ))
+    effective_secrets = tuple(s for s in secret_values if len(s) >= _MIN_SECRET_LENGTH)
 
     if not effective_secrets:
         return obj
@@ -64,12 +62,60 @@ def redact_secrets(obj: Any, secret_values: set[str]) -> Any:
     return _redact_recursive(obj, effective_secrets)
 
 
+def redact_stream_text(text: str, secret_values: set[str]) -> str:
+    """Scrub plain text and the escaped representations printed by containers."""
+    spellings = {
+        escaped
+        for secret in secret_values
+        for escaped in (
+            json.dumps(secret)[1:-1],
+            json.dumps(secret, ensure_ascii=False)[1:-1],
+            repr(secret)[1:-1],
+        )
+    }
+    return _redact_text(
+        text, tuple(secret for secret in secret_values | spellings if len(secret) >= _MIN_SECRET_LENGTH),
+    )
+
+
+def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
+    # Locate matches in the original text so masking one never hides another.
+    spans: list[tuple[int, int]] = []
+    for secret in secrets:
+        start = value.find(secret)
+        while start != -1:
+            end = start + len(secret)
+            following = value.find(secret, start + 1)
+            while following != -1 and following < end:
+                end = following + len(secret)
+                following = value.find(secret, following + 1)
+            spans.append((start, end))
+            start = following
+
+    if not spans:
+        return value
+
+    spans.sort()
+    active_start, active_end = spans[0]
+    pieces = [value[:active_start], REDACTED]
+    for start, end in spans[1:]:
+        if start < active_end:
+            active_end = max(active_end, end)
+            continue
+        pieces.extend((value[active_end:start], REDACTED))
+        active_end = end
+    pieces.append(value[active_end:])
+    return "".join(pieces)
+
+
 def _redact_recursive(obj: Any, secrets: tuple[str, ...]) -> Any:
+    if isinstance(obj, SecretString):
+        return REDACTED
     if isinstance(obj, str):
-        result = obj
-        for secret in secrets:
-            result = result.replace(secret, REDACTED)
-        return result
+        return _redact_text(obj, secrets)
+    if isinstance(obj, bytes):
+        text = obj.decode("utf-8", errors="surrogateescape")
+        return _redact_text(text, secrets).encode("utf-8", errors="surrogateescape")
     if isinstance(obj, dict):
         redacted = {}
         key_index = 0

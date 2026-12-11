@@ -89,6 +89,17 @@ class TestRedactSecrets:
         assert result["output"] == "token is [REDACTED]"
         assert result["count"] == 42
 
+    def test_redacted_keys_keep_every_value_when_labels_collide(self):
+        result = redact_secrets(
+            {"first-key": 10, "[REDACTED_KEY_1]": 20, "second-key": 30},
+            {"first-key", "second-key"},
+        )
+        assert result == {"[REDACTED_KEY_2]": 10, "[REDACTED_KEY_1]": 20, "[REDACTED_KEY_3]": 30}
+
+    def test_redact_bytes_preserving_surrounding_non_utf8_data(self):
+        payload = b"\xff" + "snow-雪".encode() + b"\x81"
+        assert redact_secrets(payload, {"snow-雪"}) == b"\xff[REDACTED]\x81"
+
     def test_redact_in_nested_dict(self):
         obj = {"outer": {"inner": "my-secret-key"}}
         result = redact_secrets(obj, {"my-secret-key"})
@@ -110,6 +121,14 @@ class TestRedactSecrets:
         obj = "key1=aaaa key2=bbbb"
         result = redact_secrets(obj, {"aaaa", "bbbb"})
         assert result == "key1=[REDACTED] key2=[REDACTED]"
+
+    def test_redact_overlapping_spans_in_original_text(self):
+        result = redact_secrets("before alphabeta after", {"alphab", "habeta"})
+        assert result == "before [REDACTED] after"
+
+    def test_redact_overlapping_occurrences_of_the_same_value(self):
+        result = redact_secrets("before bananana after", {"anana"})
+        assert result == "before b[REDACTED] after"
 
     def test_skip_short_secrets(self):
         """Secrets shorter than 4 chars are skipped to avoid false positives."""
