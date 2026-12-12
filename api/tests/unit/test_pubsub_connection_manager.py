@@ -103,3 +103,29 @@ async def test_bridge_delivers_locally_without_republish():
 
         await manager._bridge_service_log("execution:abc", {"type": "x"})
         assert manager._send_local.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_websocket_listener_skips_executor_wake_hints(caplog):
+    """Executor wake-ups share the bifrost:* namespace but are not WebSocket frames."""
+    import logging
+    from types import SimpleNamespace
+
+    from src.core.redis_reconnect import ResilientPubSubListener
+    from src.services.work_dispatch import POOL_WAKE_CHANNEL
+
+    manager = ConnectionManager()
+    with (
+        patch("src.core.pubsub.get_settings", return_value=SimpleNamespace(redis_url="redis://unused")),
+        patch.object(ResilientPubSubListener, "start", AsyncMock()),
+        patch.object(manager, "_send_local", AsyncMock()) as send_local,
+        caplog.at_level(logging.WARNING),
+    ):
+        await manager._init_redis()
+        assert manager._pubsub_listener is not None
+        await manager._pubsub_listener._handle_message(
+            {"type": "pmessage", "pattern": b"bifrost:*", "channel": POOL_WAKE_CHANNEL.encode(), "data": b"workflow"}
+        )
+
+    send_local.assert_not_called()
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []

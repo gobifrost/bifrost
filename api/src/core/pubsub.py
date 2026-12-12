@@ -255,9 +255,14 @@ class ConnectionManager:
                 await self._send_local(local_channel, payload)
                 await self._bridge_service_log(local_channel, payload)
 
+            from src.services.work_dispatch import POOL_WAKE_CHANNEL
+
             self._pubsub_listener = ResilientPubSubListener(
                 redis_url=settings.redis_url,
                 patterns=["bifrost:*"],
+                # Executor wake-ups are bare family names for the workers, not
+                # WebSocket frames; decoding them would only log a warning.
+                ignored_channels=frozenset({POOL_WAKE_CHANNEL}),
                 on_message=on_message,
             )
             await self._pubsub_listener.start()

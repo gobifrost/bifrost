@@ -285,6 +285,26 @@ class TestResilientPubSubListenerAsync:
 
         await listener._cleanup()
 
+    async def test_handle_message_drops_ignored_channels_before_decoding(self, caplog):
+        """A pattern can match another consumer's non-JSON channel; it is dropped silently."""
+        import logging
+
+        callback = AsyncMock()
+        listener = ResilientPubSubListener(
+            redis_url="redis://localhost:6379",
+            patterns=["bifrost:*"],
+            ignored_channels=frozenset({"bifrost:pool:wake"}),
+            on_message=callback,
+        )
+
+        with caplog.at_level(logging.WARNING, logger="src.core.redis_reconnect"):
+            await listener._handle_message(
+                {"type": "pmessage", "pattern": b"bifrost:*", "channel": b"bifrost:pool:wake", "data": b"workflow"}
+            )
+
+        callback.assert_not_called()
+        assert caplog.records == []
+
     async def test_cleanup_closes_connections(self, mock_redis, mock_pubsub):
         """Test that _cleanup properly closes Redis connections."""
         from unittest.mock import patch

@@ -49,6 +49,9 @@ class ResilientPubSubListener:
     on_message: Callable[[str, dict], Awaitable[None]]
     channels: list[str] = field(default_factory=list)
     patterns: list[str] = field(default_factory=list)
+    # Channels a pattern matches that carry another protocol (not JSON) and
+    # belong to a different consumer; dropped before decoding.
+    ignored_channels: frozenset[str] = frozenset()
 
     # Backoff configuration
     initial_backoff: float = 1.0  # Initial retry delay in seconds
@@ -232,19 +235,13 @@ class ResilientPubSubListener:
             message: Raw message from Redis pub/sub.
         """
         try:
-            # Handle regular channel messages
-            if message["type"] == "message":
+            # Regular channel messages and pattern messages carry the same shape.
+            if message["type"] in ("message", "pmessage"):
                 channel = message["channel"]
                 if isinstance(channel, bytes):
                     channel = channel.decode()
-                data = json.loads(message["data"])
-                await self.on_message(channel, data)
-
-            # Handle pattern messages
-            elif message["type"] == "pmessage":
-                channel = message["channel"]
-                if isinstance(channel, bytes):
-                    channel = channel.decode()
+                if channel in self.ignored_channels:
+                    return
                 data = json.loads(message["data"])
                 await self.on_message(channel, data)
 
