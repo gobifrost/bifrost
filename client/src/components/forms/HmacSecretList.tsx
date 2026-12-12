@@ -3,12 +3,13 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RecordActionsMenu } from "@/components/common/RecordActionsMenu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { signedFieldsLabel } from "@/lib/embed-snippet";
 
 export interface HmacSecretSummary {
 	id: string;
 	name: string;
 	is_active: boolean;
-	hmac_scheme: "shopify" | "halopsa";
+	signed_field: string | null;
 	created_at: string;
 }
 
@@ -95,10 +96,8 @@ export function HmacSecretList({
 						>
 							{secret.is_active ? "Active" : "Inactive"}
 						</Badge>
-						<Badge variant="outline">
-							{secret.hmac_scheme === "halopsa"
-								? "HaloPSA"
-								: "Standard"}
+						<Badge variant="outline" className="[overflow-wrap:anywhere]">
+							{signedFieldsLabel(secret.signed_field)}
 						</Badge>
 					</div>
 					<div className="flex flex-wrap items-center gap-2">

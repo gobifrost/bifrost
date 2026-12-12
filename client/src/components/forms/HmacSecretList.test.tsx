@@ -6,7 +6,7 @@ import { HmacSecretList, type HmacSecretSummary } from "./HmacSecretList";
 it("keeps failures distinct from empty data and retains records during refresh", async () => {
 	const user = userEvent.setup();
 	const props = { loading: false, error: true, onRetry: vi.fn(), onToggle: vi.fn(), onDelete: vi.fn() };
-	const secret: HmacSecretSummary = { id: "one", name: "Production integration", is_active: true, hmac_scheme: "shopify", created_at: "2026-09-01" };
+	const secret: HmacSecretSummary = { id: "one", name: "Production integration", is_active: true, signed_field: null, created_at: "2026-09-01" };
 	const { rerender } = render(<HmacSecretList {...props} secrets={[]} />);
 	expect(screen.queryByText("No embed secrets configured.")).not.toBeInTheDocument();
 	await user.click(screen.getByRole("button", { name: "Retry embed secrets" }));
@@ -27,4 +27,23 @@ it("keeps failures distinct from empty data and retains records during refresh",
 	);
 	expect(props.onToggle).toHaveBeenCalledWith(secret);
 	expect(props.onDelete).toHaveBeenCalledWith(secret);
+});
+
+it("labels each secret by the fields it signs", () => {
+	const base = { is_active: true, created_at: "2026-09-01" };
+	render(
+		<HmacSecretList
+			loading={false}
+			error={false}
+			onRetry={vi.fn()}
+			onToggle={vi.fn()}
+			onDelete={vi.fn()}
+			secrets={[
+				{ ...base, id: "all", name: "All", signed_field: null },
+				{ ...base, id: "one", name: "One", signed_field: "agent_id" },
+			]}
+		/>,
+	);
+	expect(screen.getByText("All Fields")).toBeInTheDocument();
+	expect(screen.getByText("agent_id")).toBeInTheDocument();
 });

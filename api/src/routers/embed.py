@@ -148,7 +148,7 @@ async def embed_app(
         for secret_record in (s for s in candidate.embed_secrets if s.is_active):
             raw_secret = decrypt_secret(secret_record.secret_encrypted)
             context = verified_embed_context(
-                query_params, raw_secret, secret_record.hmac_scheme
+                query_params, raw_secret, secret_record.signed_field
             )
             if context is not None:
                 app = candidate
@@ -305,12 +305,12 @@ async def embed_form(
     if not active_secrets:
         raise HTTPException(status_code=403, detail="No embed secrets configured")
 
-    # Try each active secret using its configured scheme.
+    # Try each active secret using its configured signed field.
     verified_context: dict[str, str] | None = None
     for secret_record in active_secrets:
         raw_secret = decrypt_secret(secret_record.secret_encrypted)
         context = verified_embed_context(
-            query_params, raw_secret, secret_record.hmac_scheme
+            query_params, raw_secret, secret_record.signed_field
         )
         if context is not None:
             verified_context = context
