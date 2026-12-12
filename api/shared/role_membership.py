@@ -5,12 +5,12 @@ from dataclasses import dataclass, field
 from functools import cache
 from uuid import UUID
 
-from sqlalchemy import CompoundSelect, and_, bindparam, func, null, or_, select
+from sqlalchemy import CompoundSelect, bindparam, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import CTE
 
 from src.core.constants import PROVIDER_ORG_ID
-from src.models.orm.users import Role, RoleInclusion, RolePermission, UserRole, UserRoleBoundary
+from src.models.orm.users import Role, RoleInclusion, RolePermission, UserRole
 
 # Transaction-scoped lock shared by graph changes and role eligibility checks.
 _ROLE_GRAPH_LOCK = 6433078185383461537
@@ -75,25 +75,20 @@ async def direct_role_inclusion_edges(
 
 
 async def effective_role_holders(
-    db: AsyncSession, role_ids: Iterable[UUID], organization_id: UUID | None
+    db: AsyncSession, role_ids: Iterable[UUID]
 ) -> dict[UUID, set[UUID]]:
-    """Find direct holders and members who inherit a role at this target."""
+    """Find direct and transitive holders; resource reach is checked separately."""
     ids = set(role_ids)
     if not ids:
         return {}
     closure = _closure(ids, reverse=True)
     rows = await db.execute(
-        select(closure.c.root_id, UserRole.role_id, UserRole.user_id, UserRoleBoundary.kind, UserRoleBoundary.organization_id)
+        select(closure.c.root_id, UserRole.user_id)
         .join_from(closure, UserRole, UserRole.role_id == closure.c.role_id)
-        .outerjoin(UserRoleBoundary, and_(
-            UserRoleBoundary.user_id == UserRole.user_id,
-            UserRoleBoundary.role_id == UserRole.role_id,
-        ))
     )
     holders: dict[UUID, set[UUID]] = {role_id: set() for role_id in ids}
-    for root, assigned, user_id, kind, scope in rows:
-        if root == assigned or (kind is not None and boundary_covers(kind, scope, organization_id)):
-            holders[root].add(user_id)
+    for root, user_id in rows:
+        holders[root].add(user_id)
     return holders
 
 
@@ -145,68 +140,60 @@ async def direct_role_memberships(
 
 @dataclass
 class RoleMemberships:
-    """One user's direct identities and inherited identities with their boundaries."""
+    """One user's directly assigned and transitively included role identities."""
 
     direct: dict[UUID, str] = field(default_factory=dict)
-    inherited: dict[tuple[str, UUID | None], dict[UUID, str]] = field(default_factory=dict)
+    inherited: dict[UUID, str] = field(default_factory=dict)
 
     @property
     def all_role_ids(self) -> set[UUID]:
-        return set(self.direct).union(*self.inherited.values())
+        return set(self.direct) | set(self.inherited)
 
-    def at_target(self, organization_id: UUID | None) -> dict[UUID, str]:
-        roles = self.direct.copy()
-        for (kind, scope), inherited in self.inherited.items():
-            if boundary_covers(kind, scope, organization_id):
-                roles.update(inherited)
-        return roles
+    @property
+    def identities(self) -> dict[UUID, str]:
+        # Role identity is independent of the resource target. Permission grants
+        # and reach are resolved separately at their respective boundaries.
+        return self.direct | self.inherited
 
 
 @cache
 def _memberships_statement() -> CompoundSelect:
-    """One user's direct roles and boundary-inherited roles, for ``:user_id``.
-
-    Built on first use and shared: constructing the recursive CTE costs more
-    CPU than running it, and this runs for every policy-checked request."""
+    """One user's direct roles and transitive inclusions, for ``:user_id``."""
     edge = RoleInclusion
-    boundary = UserRoleBoundary
     user_id = bindparam("user_id")
     inherited = (
-        select(edge.included_role_id.label("role_id"), boundary.kind, boundary.organization_id)
-        .join_from(boundary, edge, edge.role_id == boundary.role_id)
-        .where(boundary.user_id == user_id)
+        select(edge.included_role_id.label("role_id"))
+        .join_from(UserRole, edge, edge.role_id == UserRole.role_id)
+        .where(UserRole.user_id == user_id)
         .cte(recursive=True)
     )
     inherited = inherited.union(
-        select(edge.included_role_id, inherited.c.kind, inherited.c.organization_id)
+        select(edge.included_role_id)
         .join_from(inherited, edge, edge.role_id == inherited.c.role_id)
     )
     direct_query = (
-        select(Role.id, Role.name, null(), null())
+        select(Role.id, Role.name, literal_column("true"))
         .join_from(UserRole, Role, Role.id == UserRole.role_id)
         .where(UserRole.user_id == user_id)
     )
-    inherited_query = select(
-        Role.id, Role.name, inherited.c.kind, inherited.c.organization_id
-    ).join_from(inherited, Role, Role.id == inherited.c.role_id)
+    inherited_query = select(Role.id, Role.name, literal_column("false")).join_from(
+        inherited, Role, Role.id == inherited.c.role_id
+    )
     return direct_query.union_all(inherited_query)
 
 
 async def load_role_memberships(db: AsyncSession, user_id: UUID) -> RoleMemberships:
-    """Load once, then project membership at each resource target."""
+    """Load direct and included role identities once for a user."""
     rows = (await db.execute(_memberships_statement(), {"user_id": user_id})).all()
     memberships = RoleMemberships()
-    for role_id, name, kind, organization_id in rows:
-        if kind is None:
-            memberships.direct[role_id] = name
-        else:
-            memberships.inherited.setdefault((kind, organization_id), {})[role_id] = name
+    for role_id, name, direct in rows:
+        (memberships.direct if direct else memberships.inherited)[role_id] = name
     return memberships
 
 
 async def effective_role_memberships(
-    db: AsyncSession, user_id: UUID, organization_id: UUID | None
+    db: AsyncSession, user_id: UUID
 ) -> tuple[list[UUID], list[str]]:
-    roles = (await load_role_memberships(db, user_id)).at_target(organization_id)
+    roles = (await load_role_memberships(db, user_id)).identities
     ordered = sorted(roles.items(), key=lambda role: (role[1], role[0]))
     return [role_id for role_id, _ in ordered], [name for _, name in ordered]

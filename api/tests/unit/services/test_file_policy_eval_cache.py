@@ -131,7 +131,7 @@ async def test_cache_builds_the_enforced_principal_once_per_caller(db_session, m
 
 
 async def test_cache_projects_a_principal_per_file_target(db_session, monkeypatch) -> None:
-    """A global policy must not reuse one org's inherited roles in another."""
+    """Inherited role identities are consistent across file targets."""
     from shared.role_membership import RoleMemberships
     from src.services import file_policy_service
 
@@ -152,7 +152,7 @@ async def test_cache_projects_a_principal_per_file_target(db_session, monkeypatc
         seed_admin_bypass=False,
     )
     memberships = RoleMemberships(
-        inherited={("organization", org_a.id): {role_id: "Scoped role"}}
+        inherited={role_id: "Scoped role"}
     )
     loaded: list[object] = []
 
@@ -173,7 +173,7 @@ async def test_cache_projects_a_principal_per_file_target(db_session, monkeypatc
     )
 
     assert first.allowed is True
-    assert second.allowed is False
+    assert second.allowed is True
     assert loaded == [user.user_id]
     assert set(cache.principals) == {
         (id(user), org_a.id, None),

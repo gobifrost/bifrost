@@ -458,7 +458,7 @@ class OrgScopedRepository(Generic[ModelT]):
         if not self._has_role_table():
             return True
 
-        roles = await self._roles_at(entity.organization_id)
+        roles = await self._roles()
         if not roles:
             return False
 
@@ -484,12 +484,12 @@ class OrgScopedRepository(Generic[ModelT]):
         # Check intersection
         return not roles.isdisjoint(entity_role_ids)
 
-    async def _roles_at(self, organization_id: UUID | None) -> set[UUID]:
+    async def _roles(self) -> set[UUID]:
         if self.user_id is None:
             return set()
         if self._memberships is None:
             self._memberships = await load_role_memberships(self.session, self.user_id)
-        return set(self._memberships.at_target(organization_id))
+        return self._memberships.all_role_ids
 
     # =========================================================================
     # Utility Properties

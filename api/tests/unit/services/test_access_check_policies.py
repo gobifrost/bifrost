@@ -166,9 +166,8 @@ async def test_target_projection_keeps_full_authority_and_scopes_roles(
     )
     principal.claims = {"stale_scope": ["old"]}  # type: ignore[attr-defined]
 
-    async def memberships(_db, user_id, organization_id):
+    async def memberships(_db, user_id):
         assert user_id == principal.user_id
-        assert organization_id == target
         return [inherited_role], ["Inherited"]
 
     monkeypatch.setattr(access_check_policies, "effective_role_memberships", memberships)

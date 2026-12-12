@@ -1734,9 +1734,8 @@ async def _access_details_by_entity(
     junction: type,
     fk_col: str,
     entity_ids: list[UUID],
-    entity_organization_ids: dict[UUID, UUID | None],
 ) -> dict[UUID, tuple[list[UUID], list[str], list[SolutionAccessUserSummary]]]:
-    """Return role bindings and target-scoped holders for solution entities."""
+    """Return role bindings and their direct and inherited holders."""
     if not entity_ids:
         return {}
 
@@ -1756,22 +1755,17 @@ async def _access_details_by_entity(
 
     role_ids_by_entity: dict[UUID, list[UUID]] = {}
     role_names_by_entity: dict[UUID, list[str]] = {}
-    role_ids_by_target: dict[UUID | None, set[UUID]] = {}
+    all_role_ids: set[UUID] = set()
     for entity_id, role_id, role_name in rows:
         role_ids_by_entity.setdefault(entity_id, [])
         role_names_by_entity.setdefault(entity_id, [])
         if role_id not in role_ids_by_entity[entity_id]:
             role_ids_by_entity[entity_id].append(role_id)
             role_names_by_entity[entity_id].append(role_name)
-            role_ids_by_target.setdefault(entity_organization_ids[entity_id], set()).add(role_id)
+            all_role_ids.add(role_id)
 
-    holders_by_target = {
-        organization_id: await effective_role_holders(ctx.db, role_ids, organization_id)
-        for organization_id, role_ids in role_ids_by_target.items()
-    }
-    holder_ids = set().union(
-        *(holder_ids for holders in holders_by_target.values() for holder_ids in holders.values())
-    )
+    holders = await effective_role_holders(ctx.db, all_role_ids)
+    holder_ids = set().union(*holders.values())
     user_rows = (
         (await ctx.db.execute(select(User).where(User.id.in_(holder_ids)))).scalars().all()
         if holder_ids
@@ -1781,7 +1775,6 @@ async def _access_details_by_entity(
 
     users_by_entity: dict[UUID, list[SolutionAccessUserSummary]] = {}
     for entity_id, role_ids in role_ids_by_entity.items():
-        holders = holders_by_target[entity_organization_ids[entity_id]]
         seen: set[UUID] = set()
         users: list[SolutionAccessUserSummary] = []
         for role_id in role_ids:
@@ -1814,7 +1807,6 @@ async def _workflow_summaries(ctx: Context, *where) -> list[SolutionEntitySummar
     rows = (await ctx.db.execute(select(Workflow).where(*where).order_by(Workflow.name))).scalars().all()
     access = await _access_details_by_entity(
         ctx, WorkflowRole, "workflow_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -1854,7 +1846,6 @@ async def _app_summaries(ctx: Context, *where) -> list[SolutionEntitySummary]:
     ).scalars().all()
     access = await _access_details_by_entity(
         ctx, AppRole, "app_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -1887,7 +1878,6 @@ async def _form_summaries(ctx: Context, *where) -> list[SolutionEntitySummary]:
     rows = (await ctx.db.execute(select(Form).where(*where).order_by(Form.name))).scalars().all()
     access = await _access_details_by_entity(
         ctx, FormRole, "form_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -1925,7 +1915,6 @@ async def _agent_summaries(ctx: Context, *where) -> list[SolutionEntitySummary]:
     ).scalars().all()
     access = await _access_details_by_entity(
         ctx, AgentRole, "agent_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:

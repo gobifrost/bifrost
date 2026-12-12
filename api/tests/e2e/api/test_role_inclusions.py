@@ -8,8 +8,7 @@ from sqlalchemy import delete
 
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
 from shared.policies.probe import evaluate_action
-from shared.role_membership import load_role_memberships, lock_role_graph
-from src.core.constants import PROVIDER_ORG_ID
+from shared.role_membership import effective_role_holders, load_role_memberships, lock_role_graph
 from src.core.principal import UserPrincipal
 from src.models.contracts.policies import FilePolicies, TablePolicies
 from src.models.orm.organizations import Organization
@@ -109,6 +108,8 @@ async def test_runtime_authority_and_policy_membership_follow_the_same_graph(db_
         UserRole(user_id=user.id, role_id=lead.id, assigned_by="test"),
     ])
     await db.flush()
+    assert viewer.id in (await load_role_memberships(db, user.id)).identities
+    assert (await effective_role_holders(db, [viewer.id]))[viewer.id] == {user.id}
     db.add(UserRoleBoundary(
         user_id=user.id, role_id=lead.id, kind="organization", organization_id=acme.id,
     ))
@@ -117,10 +118,12 @@ async def test_runtime_authority_and_policy_membership_follow_the_same_graph(db_
     context = await build_authorization_context(db, user.id)
     assert ("apps.read", Boundary(BoundaryKind.ORGANIZATION, other.id)) in context.effective_grants
     assert ("workflows.read", Boundary(BoundaryKind.ORGANIZATION, acme.id)) in context.effective_grants
+    assert ("workflows.read", Boundary(BoundaryKind.ORGANIZATION, other.id)) not in context.effective_grants
+    assert ("workflows.read", Boundary(BoundaryKind.PLATFORM)) not in context.effective_grants
     memberships = await load_role_memberships(db, user.id)
-    assert set(memberships.at_target(acme.id)) == {lead.id, triage.id, viewer.id}
-    assert set(memberships.at_target(other.id)) == {lead.id}
-    assert set(memberships.at_target(None)) == {lead.id}
+    assert set(memberships.identities) == {lead.id, triage.id, viewer.id}
+
+    assert (await effective_role_holders(db, [viewer.id]))[viewer.id] == {user.id}
 
     principal = UserPrincipal(user_id=user.id, email=user.email, organization_id=other.id)
     rule = {"name": "Viewer", "actions": ["read"], "when": {"call": "has_role", "args": [str(viewer.id)]}}
@@ -134,7 +137,7 @@ async def test_runtime_authority_and_policy_membership_follow_the_same_graph(db_
         policies=FilePolicies.model_validate({"policies": [rule]}), seed_admin_bypass=False,
     )
     file_cache = FilePolicyEvalCache()
-    for organization_id, allowed in ((acme.id, True), (other.id, False), (None, False)):
+    for organization_id, allowed in ((acme.id, True), (other.id, True), (None, True)):
         table_user = await policy_principal_at_target(db, principal, organization_id)
         assert evaluate_action("read", table_policies, {}, table_user) is allowed
         assert evaluate_action("read", negative_table_policies, {}, table_user) is not allowed
@@ -150,16 +153,15 @@ async def test_runtime_authority_and_policy_membership_follow_the_same_graph(db_
     ])
     await db.flush()
     memberships = await load_role_memberships(db, user.id)
-    assert viewer.id in memberships.at_target(other.id)
-    assert viewer.id in memberships.at_target(None)
-    assert viewer.id not in memberships.at_target(PROVIDER_ORG_ID)
+    assert viewer.id in memberships.identities
 
     edge = await db.get(RoleInclusion, (triage.id, viewer.id))
     assert edge is not None
     await db.delete(edge)
     await db.flush()
     assert "workflows.read" not in (await build_authorization_context(db, user.id)).held_permissions
-    assert viewer.id not in (await load_role_memberships(db, user.id)).at_target(acme.id)
+    assert viewer.id not in (await load_role_memberships(db, user.id)).identities
+    assert (await effective_role_holders(db, [viewer.id]))[viewer.id] == set()
     table_user = await policy_principal_at_target(db, principal, acme.id)
     assert not evaluate_action("read", table_policies, {}, table_user)
     assert evaluate_action("read", negative_table_policies, {}, table_user)

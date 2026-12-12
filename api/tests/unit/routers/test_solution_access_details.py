@@ -29,9 +29,8 @@ class _Db:
         return self.results.pop(0)
 
 
-async def test_access_details_include_target_scoped_inherited_holders(monkeypatch) -> None:
+async def test_access_details_include_inherited_holders(monkeypatch) -> None:
     entity_a, entity_b = uuid4(), uuid4()
-    org_a, org_b = uuid4(), uuid4()
     admin_role, reader_role = uuid4(), uuid4()
     direct_holder, inherited_holder, other_holder = uuid4(), uuid4(), uuid4()
     users = [
@@ -47,13 +46,11 @@ async def test_access_details_include_target_scoped_inherited_holders(monkeypatc
         _Result(users),
     ])
     ctx = SimpleNamespace(db=db)
-    calls: list[tuple[set, object]] = []
+    calls: list[set] = []
 
-    async def holders(_db, role_ids, organization_id):
-        calls.append((set(role_ids), organization_id))
-        if organization_id == org_a:
-            return {admin_role: {direct_holder, inherited_holder}}
-        return {reader_role: {other_holder}}
+    async def holders(_db, role_ids):
+        calls.append(set(role_ids))
+        return {admin_role: {direct_holder, inherited_holder}, reader_role: {other_holder}}
 
     monkeypatch.setattr(solutions, "effective_role_holders", holders)
 
@@ -62,10 +59,9 @@ async def test_access_details_include_target_scoped_inherited_holders(monkeypatc
         WorkflowRole,
         "workflow_id",
         [entity_a, entity_b],
-        {entity_a: org_a, entity_b: org_b},
     )
 
-    assert calls == [({admin_role}, org_a), ({reader_role}, org_b)]
+    assert calls == [{admin_role, reader_role}]
     assert details[entity_a][0:2] == ([admin_role], ["Admin"])
     assert [user.id for user in details[entity_a][2]] == [inherited_holder, direct_holder]
     assert details[entity_b][0:2] == ([reader_role], ["Reader"])

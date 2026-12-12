@@ -500,7 +500,7 @@ async def get_accessible_tools(
     tools = {
         workflow.id: workflow
         for workflow, role_id in result.all()
-        if role_id in roles.at_target(workflow.organization_id)
+        if role_id in roles.identities
     }
 
     return [
