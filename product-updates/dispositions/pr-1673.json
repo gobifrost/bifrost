@@ -1,0 +1,13 @@
+{
+  "key": "pr:1673",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Opt-in signer format that had no adopters; reverted by #1681 before any release.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1673",
+      "https://github.com/gobifrost/bifrost/pull/1681"
+    ]
+  }
+}
