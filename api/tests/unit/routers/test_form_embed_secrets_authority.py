@@ -19,7 +19,7 @@ async def test_settings_authority_can_list_embed_secret_metadata() -> None:
         id=uuid4(),
         name="Contoso webhook",
         is_active=True,
-        hmac_scheme="shopify",
+        signed_field="agent_id",
         created_at=datetime.now(timezone.utc),
     )
     query_result = MagicMock()
@@ -38,5 +38,6 @@ async def test_settings_authority_can_list_embed_secret_metadata() -> None:
     assert result[0].model_dump(exclude={"id", "created_at"}) == {
         "name": "Contoso webhook",
         "is_active": True,
-        "hmac_scheme": "shopify",
+        "signed_field": "agent_id",
+        "hmac_scheme": "halopsa",
     }

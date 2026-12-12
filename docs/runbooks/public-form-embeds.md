@@ -24,10 +24,11 @@ unrelated execution. Signed HMAC values are available to workflows under
 `context.embed`; validated visitor fields are under `context.form_inputs`;
 server-held launch output is under `context.startup`.
 
-The secret's signing scheme defines which query values can enter
-`context.embed`. Standard V2 and Shopify sign every query value except the signature itself. See [Embed signing contracts](embed-signing.md) for the Standard V2 signer specification.
-HaloPSA signs only `agent_id`; any other query values are untrusted and do not
-enter workflow context.
+The secret's Signed Fields setting defines which query values can enter
+`context.embed`. All Fields signs every query value except the signature
+itself. One Field signs only the named field (for example `agent_id`); any
+other query values are untrusted and do not enter workflow context. See
+[Embed signing](embed-signing.md) for the signature format and test vectors.
 
 ## Publishing and revocation
 
@@ -69,9 +70,9 @@ The iframe `src` accepts these presentation-only query parameters:
   theme with enough contrast against the host page when using transparency.
 
 These reserved parameters do not enter form inputs or HMAC workflow context.
-For Shopify HMAC embeds they are included in the signed query, then removed
-from the verified workflow context after signature validation. For HaloPSA
-HMAC embeds they remain presentation-only and are not signed.
+For All Fields secrets they are included in the signed query, then removed
+from the verified workflow context after signature validation. For One Field
+secrets they remain presentation-only and are not signed.
 
 Capability-affecting edits invalidate public access until an administrator
 reviews and republishes. Copy, description, and confirmation-message edits stay

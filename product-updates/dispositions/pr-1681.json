@@ -1,0 +1,13 @@
+{
+  "key": "pr:1681",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Security hardening of embed signature verification and a simplified secret settings control; existing signers continue to verify, and the maintainer chose no announcement.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1681",
+      "Maintainer directed no product update for this change on 2026-12-11."
+    ]
+  }
+}

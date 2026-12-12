@@ -38,31 +38,29 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authFetch } from "@/lib/api-client";
 import { copyToClipboard } from "@/lib/clipboard";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
-import { embedIframeSnippet } from "@/lib/embed-snippet";
+import { SignedFieldsControl } from "@/components/common/SignedFieldsControl";
+import {
+  ALL_FIELDS,
+  embedIframeSnippet,
+  signedFieldError,
+  signedFieldFromChoice,
+  signedFieldsLabel,
+} from "@/lib/embed-snippet";
 
 // ============================================================================
 // Types
 // ============================================================================
 
-type HmacScheme = "shopify" | "halopsa" | "standard_v2";
-
 interface EmbedSecret {
   id: string;
   name: string;
   is_active: boolean;
-  hmac_scheme: HmacScheme;
+  signed_field: string | null;
   created_at: string;
 }
 
@@ -91,8 +89,8 @@ export function EmbedSettingsDialog({
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createSecret, setCreateSecret] = useState("");
-  const [createScheme, setCreateScheme] = useState<HmacScheme>("shopify");
-  const [snippetScheme, setSnippetScheme] = useState<HmacScheme>("shopify");
+  const [createSignedFields, setCreateSignedFields] = useState(ALL_FIELDS);
+  const [snippetSignedFields, setSnippetSignedFields] = useState(ALL_FIELDS);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const createInFlightRef = useRef(false);
@@ -164,7 +162,7 @@ export function EmbedSettingsDialog({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name: createName.trim(),
-            hmac_scheme: createScheme,
+            signed_field: signedFieldFromChoice(createSignedFields),
             ...(createSecret.trim() && { secret: createSecret.trim() }),
           }),
         },
@@ -175,7 +173,7 @@ export function EmbedSettingsDialog({
       setIsCreateOpen(false);
       setCreateName("");
       setCreateSecret("");
-      setCreateScheme("shopify");
+      setCreateSignedFields(ALL_FIELDS);
       void refetch();
       toast.success("Embed secret created");
     } catch {
@@ -274,7 +272,7 @@ export function EmbedSettingsDialog({
 
   const embedUrl = `${window.location.origin}/embed/apps/${appSlug}`;
 
-  const iframeSnippet = embedIframeSnippet(embedUrl, snippetScheme);
+  const iframeSnippet = embedIframeSnippet(embedUrl, snippetSignedFields);
 
   // ========================================================================
   // Render
@@ -379,10 +377,8 @@ export function EmbedSettingsDialog({
                         >
                           {secret.is_active ? "Active" : "Inactive"}
                         </Badge>
-                        <Badge variant="outline">
-                          {secret.hmac_scheme === "standard_v2" ? "Standard V2" : secret.hmac_scheme === "halopsa"
-                            ? "HaloPSA"
-                            : "Standard"}
+                        <Badge variant="outline" className="[overflow-wrap:anywhere]">
+                          {signedFieldsLabel(secret.signed_field)}
                         </Badge>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -420,13 +416,11 @@ export function EmbedSettingsDialog({
               <p className="text-sm text-muted-foreground">
                 Embed this app in an iframe using HMAC-signed URLs.
               </p>
-              <div className="space-y-2">
-                <Label htmlFor="app-embed-scheme">Embed Scheme</Label>
-                <Select value={snippetScheme} onValueChange={(value: HmacScheme) => setSnippetScheme(value)}>
-                  <SelectTrigger id="app-embed-scheme"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="shopify">Standard</SelectItem><SelectItem value="standard_v2">Standard V2</SelectItem><SelectItem value="halopsa">HaloPSA</SelectItem></SelectContent>
-                </Select>
-              </div>
+              <SignedFieldsControl
+                legend="Example Signed Fields"
+                value={snippetSignedFields}
+                onChange={setSnippetSignedFields}
+              />
               <div className="relative overflow-hidden rounded-[var(--bf-radius-control)] border">
                 <SyntaxHighlighter
                   language="html"
@@ -499,27 +493,11 @@ export function EmbedSettingsDialog({
                   className="font-mono text-sm"
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="secret-scheme">HMAC scheme</Label>
-                <Select
-                  value={createScheme}
-                  onValueChange={(v) => setCreateScheme(v as HmacScheme)}
-                >
-                  <SelectTrigger id="secret-scheme">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="shopify">Standard</SelectItem>
-                    <SelectItem value="standard_v2">Standard V2</SelectItem><SelectItem value="halopsa">HaloPSA</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  {createScheme === "standard_v2"
-                    ? "Signs all query parameters using the Standard V2 contract."
-                    : createScheme === "shopify" ? "Signs all query parameters using the legacy Standard contract."
-                    : "Signs only agent_id. Use for HaloPSA Custom Tab embeds."}
-                </p>
-              </div>
+              <SignedFieldsControl
+                value={createSignedFields}
+                disabled={isCreating}
+                onChange={setCreateSignedFields}
+              />
             </div>
             {createError && <p role="alert" className="mb-4 text-sm text-[var(--bf-danger)]">{createError}</p>}
             <DialogFooter>
@@ -535,7 +513,11 @@ export function EmbedSettingsDialog({
               <Button
                 type="submit"
                 className="min-h-11"
-                disabled={isCreating || !createName.trim()}
+                disabled={
+                  isCreating ||
+                  !createName.trim() ||
+                  signedFieldError(createSignedFields) !== null
+                }
               >
                 {isCreating ? "Creating..." : "Create Secret"}
               </Button>

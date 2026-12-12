@@ -1,5 +1,5 @@
 import { FormEmbedCodePanel } from "./FormEmbedCodePanel";
-import { HmacSecretCreateForm, type HmacScheme } from "./HmacSecretCreateForm";
+import { HmacSecretCreateForm } from "./HmacSecretCreateForm";
 import { HmacSecretDeleteDialog } from "./HmacSecretDeleteDialog";
 import { HmacSecretReveal } from "./HmacSecretReveal";
 import { HmacSecretList, type HmacSecretSummary } from "./HmacSecretList";
@@ -15,7 +15,8 @@ import { Button } from "@/components/ui/button";
 
 import { authFetch } from "@/lib/api-client";
 import { toast } from "sonner";
-import { embedIframeSnippet } from "@/lib/embed-snippet";
+import { SignedFieldsControl } from "@/components/common/SignedFieldsControl";
+import { ALL_FIELDS, embedIframeSnippet, signedFieldFromChoice } from "@/lib/embed-snippet";
 
 // ============================================================================
 // Types
@@ -46,8 +47,8 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 	const [isCreateOpen, setIsCreateOpen] = useState(false);
 	const [createName, setCreateName] = useState("");
 	const [createSecret, setCreateSecret] = useState("");
-	const [createScheme, setCreateScheme] = useState<HmacScheme>("shopify");
-	const [snippetScheme, setSnippetScheme] = useState<HmacScheme>("shopify");
+	const [createSignedFields, setCreateSignedFields] = useState(ALL_FIELDS);
+	const [snippetSignedFields, setSnippetSignedFields] = useState(ALL_FIELDS);
 	const [isCreating, setIsCreating] = useState(false);
 	const [createError, setCreateError] = useState(false);
 
@@ -108,7 +109,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					name: createName.trim(),
-					hmac_scheme: createScheme,
+					signed_field: signedFieldFromChoice(createSignedFields),
 					...(createSecret.trim() && { secret: createSecret.trim() }),
 				}),
 			});
@@ -118,7 +119,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 			setIsCreateOpen(false);
 			setCreateName("");
 			setCreateSecret("");
-			setCreateScheme("shopify");
+			setCreateSignedFields(ALL_FIELDS);
 			fetchSecrets();
 			toast.success("Embed secret created");
 		} catch {
@@ -178,7 +179,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 
 	const embedUrl = `${window.location.origin}/embed/forms/${formId}`;
 
-	const iframeSnippet = embedIframeSnippet(embedUrl, snippetScheme);
+	const iframeSnippet = embedIframeSnippet(embedUrl, snippetSignedFields);
 	// ========================================================================
 	// Render
 	// ========================================================================
@@ -204,11 +205,11 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 
 					{/* Inline create form */}
 					{isCreateOpen && (
-						<HmacSecretCreateForm name={createName} secret={createSecret} scheme={createScheme} busy={busy} creating={isCreating} error={createError} onName={setCreateName} onSecret={setCreateSecret} onScheme={setCreateScheme} onSubmit={handleCreate} onCancel={() => {
+						<HmacSecretCreateForm name={createName} secret={createSecret} signedFields={createSignedFields} busy={busy} creating={isCreating} error={createError} onName={setCreateName} onSecret={setCreateSecret} onSignedFields={setCreateSignedFields} onSubmit={handleCreate} onCancel={() => {
 							setIsCreateOpen(false);
 							setCreateName("");
 							setCreateSecret("");
-							setCreateScheme("shopify");
+							setCreateSignedFields(ALL_FIELDS);
 							setCreateError(false);
 						}} />
 					)}
@@ -220,10 +221,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 				</div>
 
 				<div className="space-y-2">
-					<label className="text-sm font-medium" htmlFor="form-embed-scheme">Embed scheme</label>
-					<select id="form-embed-scheme" className="min-h-11 w-full rounded border bg-background px-3" value={snippetScheme} onChange={(event) => setSnippetScheme(event.target.value as HmacScheme)}>
-						<option value="shopify">Standard</option><option value="standard_v2">Standard V2</option><option value="halopsa">HaloPSA</option>
-					</select>
+					<SignedFieldsControl legend="Example Signed Fields" value={snippetSignedFields} onChange={setSnippetSignedFields} />
 					<FormEmbedCodePanel code={iframeSnippet} />
 				</div>
 			</div>

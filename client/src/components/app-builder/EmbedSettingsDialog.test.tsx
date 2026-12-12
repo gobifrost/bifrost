@@ -106,7 +106,7 @@ describe("EmbedSettingsDialog", () => {
 			id: "secret-1",
 			name: "Production",
 			is_active: true,
-			hmac_scheme: "shopify",
+			signed_field: null,
 			created_at: "2026-09-07T12:00:00.000Z",
 			raw_secret: "raw-secret-value",
 		};
@@ -253,7 +253,7 @@ describe("EmbedSettingsDialog", () => {
 						id: "secret-1",
 						name: "Production",
 						is_active: true,
-						hmac_scheme: "shopify",
+						signed_field: null,
 						created_at: "2026-09-07T12:00:00.000Z",
 					},
 				]),
@@ -284,7 +284,7 @@ describe("EmbedSettingsDialog", () => {
 						id: "secret-1",
 						name: "Production",
 						is_active: true,
-						hmac_scheme: "shopify",
+						signed_field: null,
 						created_at: "2026-09-07T12:00:00.000Z",
 					},
 				]),
@@ -339,7 +339,7 @@ describe("EmbedSettingsDialog", () => {
 						id: "secret-1",
 						name: "Production",
 						is_active: true,
-						hmac_scheme: "shopify",
+						signed_field: null,
 						created_at: "2026-09-07T12:00:00.000Z",
 					},
 				]),
@@ -417,7 +417,7 @@ describe("EmbedSettingsDialog", () => {
 			id: "secret-1",
 			name: "Production",
 			is_active: true,
-			hmac_scheme: "shopify",
+			signed_field: null,
 			created_at: "2026-09-07T12:00:00.000Z",
 			raw_secret: "raw-secret-value",
 		}));
@@ -426,4 +426,58 @@ describe("EmbedSettingsDialog", () => {
 		);
 	});
 
+	it("creates a one-field secret and labels secrets by their signed fields", async () => {
+		mockAuthFetch
+			.mockResolvedValueOnce(
+				makeResponse([
+					{
+						id: "secret-1",
+						name: "Production",
+						is_active: true,
+						signed_field: null,
+						created_at: "2026-09-07T12:00:00.000Z",
+					},
+				]),
+			)
+			.mockResolvedValueOnce(
+				makeResponse({
+					id: "secret-2",
+					name: "Agent",
+					is_active: true,
+					signed_field: "agent_id",
+					created_at: "2026-09-07T12:00:00.000Z",
+					raw_secret: "raw-secret-value",
+				}),
+			)
+			.mockResolvedValueOnce(makeResponse([]));
+
+		const { user } = renderDialog();
+
+		expect(await screen.findByText("All Fields")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /create secret/i }));
+		const createDialog = await screen.findByRole("dialog", {
+			name: /create embed secret/i,
+		});
+		await user.type(within(createDialog).getByLabelText(/^name$/i), "Agent");
+		expect(within(createDialog).getByRole("radio", { name: "All Fields" })).toBeChecked();
+		await user.click(within(createDialog).getByRole("radio", { name: "One Field" }));
+		const submit = within(createDialog).getByRole("button", { name: /create secret/i });
+		expect(submit).toBeDisabled();
+		expect(
+			within(createDialog).getByText("Only this field is verified. Other link values are untrusted."),
+		).toBeInTheDocument();
+		await user.type(within(createDialog).getByLabelText("Field Name"), "agent_id");
+		await user.click(submit);
+
+		await screen.findByRole("dialog", { name: /secret created/i });
+		const post = mockAuthFetch.mock.calls.find(
+			([, init]) => (init as RequestInit | undefined)?.method === "POST",
+		);
+		expect(post).toBeDefined();
+		const postInit = post![1] as RequestInit;
+		expect(JSON.parse(String(postInit.body))).toEqual({
+			name: "Agent",
+			signed_field: "agent_id",
+		});
+	});
 });

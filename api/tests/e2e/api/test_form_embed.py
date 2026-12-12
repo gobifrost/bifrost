@@ -1,26 +1,12 @@
 """E2E tests for form embed HMAC flow."""
 
-import base64
-import hashlib
-import hmac as hmac_module
 import uuid
 
 import pytest
 
 from src.core.security import decode_token
+from src.services.embed_auth import compute_embed_hmac, compute_signed_field_hmac
 from tests.helpers.polling import poll_until
-
-
-def _compute_hmac(params: dict, secret: str) -> str:
-    message = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
-    return hmac_module.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
-
-
-def _compute_halopsa_hmac(agent_id: str, secret: str) -> str:
-    digest = hmac_module.new(
-        secret.encode(), agent_id.encode(), hashlib.sha256
-    ).digest()
-    return base64.b64encode(digest).decode()
 
 
 @pytest.mark.e2e
@@ -51,7 +37,7 @@ class TestFormEmbed:
         """Valid HMAC should redirect with embed token in fragment."""
         form_id = form_with_secret["form"]["id"]
         params = {"agent_id": "42", "ticket_id": "1001"}
-        hmac_sig = _compute_hmac(params, form_with_secret["secret"])
+        hmac_sig = compute_embed_hmac(params, form_with_secret["secret"])
 
         r = e2e_client.get(
             f"/embed/forms/{form_id}",
@@ -63,31 +49,6 @@ class TestFormEmbed:
         assert location.startswith(
             f"/embedded/forms/hmac/{form_id}#embed_token="
         )
-
-    def test_standard_v2_entry(self, e2e_client, platform_admin, form_with_secret):
-        from src.services.embed_auth import compute_standard_v2_hmac
-
-        fixture = form_with_secret
-        entity = fixture["form"]["id"]
-        secret = "example-secret"
-        created = e2e_client.post(
-            f"/api/forms/{fixture['form']['id']}/embed-secrets",
-            headers=platform_admin.headers,
-            json={"name": "V2", "secret": secret, "hmac_scheme": "standard_v2"},
-        )
-        assert created.status_code == 201, created.text
-        fields = {"name": "Zoë & 李", "agent_id": "42"}
-        sig = compute_standard_v2_hmac(fields, secret)
-        url = f"/embed/forms/{entity}"
-        response = e2e_client.get(url, params={**fields, "hmac": sig}, follow_redirects=False)
-        assert response.status_code == 302, response.text
-        token = response.headers["location"].split("#embed_token=", 1)[1]
-        payload = decode_token(token, expected_type="access")
-        assert payload["verified_context"] == fields
-        duplicate = e2e_client.get(url, params=[*fields.items(), ("name", fields["name"]), ("hmac", sig)])
-        assert duplicate.status_code == 403
-        legacy = e2e_client.get(url, params={**fields, "hmac": _compute_hmac(fields, secret)})
-        assert legacy.status_code == 403
 
     def test_embed_form_invalid_hmac(self, e2e_client, form_with_secret):
         """Invalid HMAC should return 403."""
@@ -107,7 +68,7 @@ class TestFormEmbed:
         )
         assert r.status_code == 403
 
-    def test_halopsa_bootstrap_promotes_only_agent_id(
+    def test_one_field_bootstrap_promotes_only_signed_field(
         self, e2e_client, platform_admin, form_with_secret
     ):
         form_id = form_with_secret["form"]["id"]
@@ -118,7 +79,7 @@ class TestFormEmbed:
             json={
                 "name": "Contoso HaloPSA",
                 "secret": secret,
-                "hmac_scheme": "halopsa",
+                "signed_field": "agent_id",
             },
         )
         assert created.status_code == 201, created.text
@@ -129,7 +90,7 @@ class TestFormEmbed:
             params={
                 "agent_id": agent_id,
                 "customer": "Fabrikam",
-                "hmac": _compute_halopsa_hmac(agent_id, secret),
+                "hmac": compute_signed_field_hmac(agent_id, secret),
             },
             follow_redirects=False,
         )
@@ -158,7 +119,7 @@ class TestFormEmbed:
             "header": "false",
             "background": "transparent",
         }
-        hmac_sig = _compute_hmac(params, form_with_secret["secret"])
+        hmac_sig = compute_embed_hmac(params, form_with_secret["secret"])
 
         # Get the embed token via the redirect
         r = e2e_client.get(
@@ -278,7 +239,7 @@ class TestFormEmbed:
             params = {"trusted": "signed"}
             bootstrap = e2e_client.get(
                 f"/embed/forms/{form_id}",
-                params={**params, "hmac": _compute_hmac(params, secret)},
+                params={**params, "hmac": compute_embed_hmac(params, secret)},
                 follow_redirects=False,
             )
             token = bootstrap.headers["location"].split("#embed_token=")[1]
@@ -372,7 +333,7 @@ def _mint_form_embed_token(e2e_client, platform_admin, *, organization_id=None):
     params = {"agent_id": "1"}
     r = e2e_client.get(
         f"/embed/forms/{form['id']}",
-        params={**params, "hmac": _compute_hmac(params, secret)},
+        params={**params, "hmac": compute_embed_hmac(params, secret)},
         follow_redirects=False,
     )
     assert r.status_code == 302, r.text
@@ -400,7 +361,7 @@ def _mint_app_embed_token(e2e_client, platform_admin, *, organization_id=None):
     params = {"agent_id": "1"}
     r = e2e_client.get(
         f"/embed/apps/{app['slug']}",
-        params={**params, "hmac": _compute_hmac(params, raw_secret)},
+        params={**params, "hmac": compute_embed_hmac(params, raw_secret)},
         follow_redirects=False,
     )
     assert r.status_code == 302, r.text

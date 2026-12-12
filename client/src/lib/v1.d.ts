@@ -18901,9 +18901,20 @@ export interface components {
         };
         /**
          * EmbedSecretCreate
-         * @description Request to create an embed secret for an app.
+         * @description Request to create an embed secret for an app or form.
          */
         EmbedSecretCreate: {
+            /**
+             * Signed Field
+             * @description Query field the signature covers. Null signs all fields: hex HMAC-SHA256 over every query parameter except 'hmac'. A field name signs only that field's raw value with base64 HMAC-SHA256; other query values are untrusted.
+             */
+            signed_field?: string | null;
+            /**
+             * Hmac Scheme
+             * @deprecated
+             * @description Deprecated: use signed_field. 'shopify' signs all fields; 'halopsa' signs only agent_id.
+             */
+            hmac_scheme?: ("shopify" | "halopsa") | null;
             /**
              * Name
              * @description Label for this secret (e.g., 'Halo Production')
@@ -18914,13 +18925,6 @@ export interface components {
              * @description Shared secret. If omitted, one is auto-generated.
              */
             secret?: string | null;
-            /**
-             * Hmac Scheme
-             * @description HMAC signing scheme. 'shopify' signs all query params; 'halopsa' signs only agent_id; 'standard_v2' uses length-framed query parameters.
-             * @default shopify
-             * @enum {string}
-             */
-            hmac_scheme: "shopify" | "halopsa" | "standard_v2";
         };
         /**
          * EmbedSecretCreatedResponse
@@ -18934,14 +18938,21 @@ export interface components {
             /** Is Active */
             is_active: boolean;
             /**
-             * Hmac Scheme
-             * @enum {string}
+             * Signed Field
+             * @description Query field the signature covers. Null signs all fields: hex HMAC-SHA256 over every query parameter except 'hmac'. A field name signs only that field's raw value with base64 HMAC-SHA256; other query values are untrusted.
              */
-            hmac_scheme: "shopify" | "halopsa" | "standard_v2";
+            signed_field: string | null;
             /** Created At */
             created_at: string;
             /** Raw Secret */
             raw_secret: string;
+            /**
+             * Hmac Scheme
+             * @deprecated
+             * @description Deprecated: use signed_field. 'shopify' signs all fields; 'halopsa' signs only agent_id.
+             * @enum {string}
+             */
+            readonly hmac_scheme: "shopify" | "halopsa";
         };
         /**
          * EmbedSecretResponse
@@ -18955,24 +18966,43 @@ export interface components {
             /** Is Active */
             is_active: boolean;
             /**
-             * Hmac Scheme
-             * @enum {string}
+             * Signed Field
+             * @description Query field the signature covers. Null signs all fields: hex HMAC-SHA256 over every query parameter except 'hmac'. A field name signs only that field's raw value with base64 HMAC-SHA256; other query values are untrusted.
              */
-            hmac_scheme: "shopify" | "halopsa" | "standard_v2";
+            signed_field: string | null;
             /** Created At */
             created_at: string;
+            /**
+             * Hmac Scheme
+             * @deprecated
+             * @description Deprecated: use signed_field. 'shopify' signs all fields; 'halopsa' signs only agent_id.
+             * @enum {string}
+             */
+            readonly hmac_scheme: "shopify" | "halopsa";
         };
         /**
          * EmbedSecretUpdate
          * @description Request to update an embed secret.
+         *
+         *     ``signed_field`` changes the signing only when present; an explicit null
+         *     switches the secret to All Fields.
          */
         EmbedSecretUpdate: {
+            /**
+             * Signed Field
+             * @description Query field the signature covers. Null signs all fields: hex HMAC-SHA256 over every query parameter except 'hmac'. A field name signs only that field's raw value with base64 HMAC-SHA256; other query values are untrusted.
+             */
+            signed_field?: string | null;
+            /**
+             * Hmac Scheme
+             * @deprecated
+             * @description Deprecated: use signed_field. 'shopify' signs all fields; 'halopsa' signs only agent_id.
+             */
+            hmac_scheme?: ("shopify" | "halopsa") | null;
             /** Is Active */
             is_active?: boolean | null;
             /** Name */
             name?: string | null;
-            /** Hmac Scheme */
-            hmac_scheme?: ("shopify" | "halopsa" | "standard_v2") | null;
         };
         /**
          * EmbeddingConfigRequest

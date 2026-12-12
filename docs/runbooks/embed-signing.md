@@ -1,26 +1,63 @@
-# Embed signing contracts
+# Embed signing
 
-App and form embed secrets select one scheme each. Select **Standard V2** (`standard_v2`) explicitly for both the secret and its signer; existing Standard (`shopify`) and HaloPSA secrets retain their current schemes. There is no automatic fallback. Use a distinct secret per scheme, since any other active secret can independently authorize a request.
+Each app or form embed secret sets **Signed Fields**, which decides what its
+signature covers and which query values may enter verified `context.embed`.
+Keep the shared secret on the trusted server that builds the link; never put
+it in browser code. A signature does not provide expiry or replay prevention.
 
-To migrate an existing Standard embed, create a separate Standard V2 secret,
-update the trusted signer to use the new secret and format, and verify that an
-embedded app or form opens with a URL produced by that signer. Revoke the
-legacy secret after all callers using it have switched.
+Every active secret can independently authorize a request, so use a separate
+secret for each signer.
 
-For Standard V2, build a URL query with unique decoded names, including exactly one `hmac`. Duplicate names (including duplicate `hmac`) are rejected after URL decoding. Use normal UTF-8 URL encoding for names and values; `+` decodes to space. Sign every decoded name and value except `hmac`, including presentation parameters. Do not normalize Unicode. Sort names by their UTF-8 bytes in ascending lexicographic order. Encode the following bytes:
+## All Fields
 
-1. ASCII `bifrost-embed-standard-v2`, followed by one zero byte.
-2. Number of signed fields as an unsigned 32-bit big-endian integer.
-3. For each sorted field: unsigned 32-bit big-endian UTF-8 byte length of the name, name bytes, unsigned 32-bit big-endian UTF-8 byte length of the value, value bytes.
+The signature covers every query parameter except `hmac`, and every signed
+parameter enters verified context.
 
-Compute HMAC-SHA256 over those bytes using the UTF-8 bytes of the shared secret; send the lowercase hexadecimal digest as `hmac`. The signer must construct and sign exactly the values sent, before URL encoding. Keep the secret on the trusted server, never in browser code. The signature does not itself provide expiry or replay prevention.
+1. Take each decoded query name and value except `hmac`.
+2. Escape them, replacing `%` first:
+   - in names and values: `%` with `%25`, then `&` with `%26`;
+   - in names only: `=` with `%3D`.
+3. Sort the parameters by name and join them as `name=value` pairs separated
+   by `&`.
+4. Compute HMAC-SHA256 over the UTF-8 bytes of that string with the UTF-8
+   bytes of the shared secret, and send the lowercase hexadecimal digest as
+   `hmac`.
 
-These benign vectors use UTF-8 secret `example-secret` and decoded fields (excluding `hmac`):
+Values without `%` or `&`, and names without `%`, `&`, or `=`, are unchanged
+by step 2, so their signatures are the same as plain `name=value` joining.
+Sign exactly the values you send, before URL encoding.
+
+Test vectors with secret `example-secret` (fields exclude `hmac`):
 
 | Fields | HMAC-SHA256 hex |
 | --- | --- |
-| `{}` | `34b1bff14b1be589d3aca9212de03a5b00fa1795c30e72b9ff349c368ca7a22c` |
-| `{"agent_id":"42","name":"Zoë & 李"}` | `aeaa845b0b2e03ed0c046223d598421412ef35aa874874436a3ceb6c00dc22d7` |
-| `{"a=b":"x&y","empty":""}` | `804e503fdc77331aeb4da975c9a688f3f59e7331c261bd6b2c710cdc7933c405` |
+| `{}` | `39c03ddd7ffd888623a2a2d4439cf722a5cba27ca1f32753975b8dfa0b46f991` |
+| `{"agent_id":"42","name":"Bob"}` | `31aa5b62ae3966268751d609e7f7aa6bb9d6bdeea6bbe5725c6ae33d7d77d1a0` |
+| `{"name":"x&tier=gold"}` | `8262477acc073fc041a151549a5bd9b253f359b6fd6bf91604036f1878453770` |
+| `{"name":"x","tier":"gold"}` | `50f8294a6baac39571f2c529781006dafa4460892a9115ef6ef90d000eecdca2` |
+| `{"a=b":"x&y","empty":"","pct":"100%"}` | `fc893835ae753344fb83c7433ec17bc7b7d5634f89538ec0daa627f763da9dcf` |
 
-Legacy Standard joins decoded sorted fields as `key=value` separated by `&` and signs the UTF-8 result with hex HMAC-SHA256. Existing independently implemented signers may encode these fields differently; adopting V2 requires changing the signer and selecting V2 for its secret. HaloPSA signs only the UTF-8 `agent_id` value with base64 HMAC-SHA256; only `agent_id` enters verified context.
+## One Field
+
+The signature covers only the raw UTF-8 value of the named field (for
+example `agent_id`). Compute HMAC-SHA256 over that value with the shared
+secret and send the base64 digest as `hmac`, URL-encoded in the link.
+
+Only the named field enters verified context. Every other query value is
+untrusted input: validate it and check access in the workflow before using it.
+HaloPSA custom tabs use One Field with `agent_id`.
+
+Test vector: secret `example-secret`, value `42` →
+`yRe5jbR3B4+lYbNY9mgYmwuuYVvIxQIqF+rvRcJMC1c=`.
+
+## API
+
+Embed secret requests take `signed_field`: `null` (or omitted) for All Fields,
+or the field name for One Field. The field name must not be empty, have
+surrounding whitespace, or be `hmac`. On update, omit `signed_field` to keep
+the current setting and send `null` to switch to All Fields.
+
+The deprecated `hmac_scheme` input is still accepted: `shopify` means All
+Fields and `halopsa` means One Field with `agent_id`. A request that sends
+both must agree. Responses include `signed_field` and the derived
+`hmac_scheme`.
