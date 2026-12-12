@@ -343,7 +343,7 @@ def test_websocket_audit_and_access_checks_retain_operator():
     user = _user()
     user.impersonated_by_user_id = uuid.uuid4()
     user.impersonation_session_id = uuid.uuid4()
-    actor = ws_mod._websocket_actor(MagicMock(), user)
+    actor = ws_mod._websocket_actor(SimpleNamespace(client=None, headers={}), user)
     assert actor.impersonated_by_user_id == user.impersonated_by_user_id
     assert actor.impersonation_session_id == user.impersonation_session_id
     token = ws_mod._collect_websocket_checks(user)

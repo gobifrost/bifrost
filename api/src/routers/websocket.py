@@ -28,6 +28,7 @@ from shared.policy_rules import PolicyRuleDomainMismatch, PolicyRuleNotFound, re
 from src.repositories.policy_rule import PolicyRuleRepository
 from shared.policies.subscription import decide_visibility_change
 from src.core.auth import get_current_user_ws
+from src.core.client_address import client_address
 from src.core.exceptions import AccessDeniedError
 from src.core.principal import UserPrincipal
 from src.core.database import get_db_context
@@ -550,18 +551,12 @@ async def _emit_file_subscribe_denial(
 
 def _websocket_actor(websocket: WebSocket, user: UserPrincipal) -> ActorContext:
     """Build the HTTP-equivalent audit actor for an upgraded connection."""
-    forwarded = websocket.headers.get("x-forwarded-for")
-    ip_address = (
-        forwarded.split(",", 1)[0].strip()
-        if forwarded
-        else websocket.client.host if websocket.client else "unknown"
-    )
     return ActorContext(
         user_id=user.user_id,
         organization_id=user.organization_id,
         email=user.email,
         name=user.name,
-        ip_address=ip_address,
+        ip_address=client_address(websocket) or "unknown",
         user_agent=websocket.headers.get("user-agent"),
         impersonated_by_user_id=user.impersonated_by_user_id,
         impersonation_session_id=user.impersonation_session_id,

@@ -21,6 +21,8 @@ forward to the configured origin. It never takes the origin from the request.
   embedded-form HTML and its matching bundles still come from the gateway.
 - Wrangler authenticated for the target account (`wrangler login`).
 - Workers Paid recommended for production (see Limits).
+- Cloudflare's published ranges in `BIFROST_TRUSTED_PROXY_CIDRS` on the API, so
+  users keep distinct client addresses (see [trusted proxies](trusted-proxies.md)).
 
 ## Deploy
 

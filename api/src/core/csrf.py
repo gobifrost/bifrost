@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse
 from shared.auth_cookies import read_access_cookie
 from shared.browser_impersonation import IMPERSONATION_COOKIE_NAME
 from src.core.auth import bearer_scheme, select_http_auth_token
+from src.core.client_address import client_address
 from src.core.security import validate_csrf_token
 
 logger = logging.getLogger(__name__)
@@ -123,9 +124,7 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                     extra={
                         "has_cookie": bool(csrf_cookie),
                         "has_header": bool(csrf_header),
-                        "client_ip": request.client.host
-                        if request.client
-                        else "unknown",
+                        "client_ip": client_address(request),
                     },
                 )
                 return JSONResponse(
@@ -137,9 +136,7 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                 logger.warning(
                     f"CSRF token mismatch for {request.method} {path}",
                     extra={
-                        "client_ip": request.client.host
-                        if request.client
-                        else "unknown",
+                        "client_ip": client_address(request),
                     },
                 )
                 return JSONResponse(

@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request, status
 from src.config import get_settings
 from src.core.cache import get_shared_redis
 from src.core.cache.keys import rate_limit_key, TTL_RATE_LIMIT
+from src.core.client_address import client_address
 
 logger = logging.getLogger(__name__)
 
@@ -117,28 +118,8 @@ class RateLimiter:
 
 
 def get_client_ip(request: Request) -> str:
-    """
-    Get client IP address from request.
-
-    Handles X-Forwarded-For header for requests behind proxy/load balancer.
-
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        Client IP address
-    """
-    # Check for forwarded header (behind proxy)
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        # Take first IP (original client)
-        return forwarded.split(",")[0].strip()
-
-    # Direct connection
-    if request.client:
-        return request.client.host
-
-    return "unknown"
+    """Client address for rate limiting; "unknown" when there is no peer."""
+    return client_address(request) or "unknown"
 
 
 def rate_limit(
