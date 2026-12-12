@@ -292,6 +292,9 @@ class TestAuditArchiver:
         assert plan["eligible_rows"] == 3
         assert [(d["day"], d["rows"]) for d in plan["days"]] == [("2001-01-01", 2), ("2001-01-02", 1)]
         assert plan["estimated_bytes"] > 0
+        # Bytes are a per-row estimate, so they follow each day's row count.
+        first, second = plan["days"]
+        assert abs(first["bytes"] - 2 * second["bytes"]) <= 1
         assert plan["expiring_segments"] == 0
         # Rows still in Postgres past the expiry are archived and expired in the same run.
         expiring = await plan_archive(db_session, cutoff=CUTOFF, expiry=datetime(2001, 1, 2, tzinfo=UTC))
