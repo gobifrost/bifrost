@@ -168,3 +168,51 @@ An identical retry returns its original receipt and conversation, including on a
 Finish switching the intake writers together because older binaries still lock by workflow. The configured reply subscriber still needs current reach, and a resumed run keeps its original execution authority.
 
 Remove the former `connection_id` argument from address constructors and delivery lookups when upgrading connector workflows. Historical threads and receipts retain their IDs. If two old connections under the same owner and organization used otherwise identical addresses, fresh intake returns 409 to prevent sharing their histories. Use distinct verified tenant or conversation IDs for those sources.
+
+## Keep a ticket conversation without starting a second Worker
+
+When the ticket dispatcher already owns a provider action, it can record the
+verified author's message without delegating the dispatcher's permissions.
+Select the organization from a trusted mapping. Load the exact Halo action and
+verify its visibility, origin and author against the directory. Never infer
+identity from an email header or an unverified webhook field.
+
+```python
+thread = AgentConversationAddress(
+    tenant_id=halo_host,
+    subject="ticket.private" if staff_only else "ticket.public",
+    external_conversation_id=str(ticket_id),
+)
+receipt = await agents.receive(
+    thread, str(action.id), verified_user_id, action.text,
+    organization_id=organization_id, start_run=False,
+)
+# The existing ticket claim still controls who may act. After a successful
+# provider write, use the confirmed action and its verified audience.
+await agents.record_sent(
+    thread, str(confirmed_action.id), confirmed_action.text,
+    organization_id=organization_id,
+)
+```
+
+A history-only receipt has no run, reply event, respondent or input request.
+The connector needs AI execution permission in the selected scope in addition
+to the normal author checks. Ordinary receive still starts a turn. It reads
+previously recorded messages at that address. A separate autonomous enqueue
+uses its own supplied input, so continue to read the authoritative ticket.
+The addressed thread remains outside native Chat.
+
+Replay the exact request after an uncertain response. Changing start_run for
+the same message is a conflict. If a prior turn is queued or running, a new
+history-only message returns 409 to avoid overtaking it. Retry after the
+turn settles. Never replay a provider action just to repair its history.
+
+## Shared-channel follow-up to verify separately
+
+A first mention halfway through a Teams thread does not supply earlier messages
+automatically. Before enabling catch-up, verify channel membership and the
+permitted history for that audience. Test a first mention asking about the
+preceding issue, a second participant with narrower permissions, a revoked
+participant, an unrelated root, and retries. No earlier private tool result,
+DM, or staff note may become channel context. Keep team-wide reads disabled
+unless separately authorized.

@@ -14062,6 +14062,11 @@ export interface components {
             organization_id?: string | null;
             /** Respondent User Id */
             respondent_user_id?: string | null;
+            /**
+             * Start Run
+             * @default true
+             */
+            start_run: boolean;
         };
         /** AgentRecordSentRequest */
         AgentRecordSentRequest: {

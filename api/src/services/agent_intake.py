@@ -176,6 +176,9 @@ async def receive(
     canonical_key = _digest([str(owner_id), str(organization_id), address_data])
     key = canonical_key
     payload = request.model_dump(mode="json")
+    # Existing receipts predate start_run. Ordinary retries must still match them.
+    if request.start_run:
+        payload.pop("start_run")
     fingerprint = _digest(payload)
     if request.input_request_id is not None:
         question = await db.get(AgentIntakeReceipt, request.input_request_id)
@@ -293,6 +296,25 @@ async def receive(
         author_id=author_id, respondent_id=respondent_id, fingerprint=fingerprint,
         reply_workflow_id=reply_workflow_id,
     )
+    if not request.start_run:
+        require_named_permission(caller, "ai.execute", organization_id)
+        # Worker turns append their input at pickup. Never jump ahead of one.
+        busy = await db.scalar(
+            select(AgentIntakeReceipt.id)
+            .join(AgentRun, AgentRun.id == AgentIntakeReceipt.run_id)
+            .where(
+                AgentIntakeReceipt.address_key == key,
+                AgentRun.status.in_(("queued", "running", "cancelling")),
+            ).limit(1)
+        )
+        if busy is not None:
+            raise SdkAgentRunError(409, "An earlier turn is still running. Retry after it settles.")
+        receipt.respondent_id = None
+        db.add(receipt)
+        await _append_inbound(db, receipt, address.conversation_id, uuid4(), request.content, None)
+        await db.commit()
+        return _public_receipt(address, receipt, duplicate=False)
+
     staged = await stage_agent_run_request(
         db,
         agent_id=str(target_id) if target_id else None,
@@ -418,6 +440,22 @@ async def revalidate_addressed_run(db: AsyncSession, run: AgentRun, caller: Call
     await _authorize_target(db, caller, run.agent_id, run.org_id)
 
 
+async def _append_inbound(
+    db: AsyncSession, receipt: AgentIntakeReceipt, conversation_id: UUID,
+    message_id: UUID, content: str, input_request_id: str | None,
+) -> None:
+    await add_conversation_message(
+        db, Message(
+            id=message_id, conversation_id=conversation_id, role=MessageRole.USER,
+            content=content, local_id=str(message_id),
+            thread_input={
+                "author_user_id": str(receipt.author_id),
+                "input_request_id": input_request_id,
+            },
+        ),
+    )
+
+
 async def prepare_addressed_turn(db: AsyncSession, run: AgentRun, caller: Caller) -> bool:
     """Append the admitted message only once the Worker takes its turn."""
     await revalidate_addressed_run(db, run, caller)
@@ -426,15 +464,8 @@ async def prepare_addressed_turn(db: AsyncSession, run: AgentRun, caller: Caller
         raise ValueError("Addressed run lost its admission")
     await _verified_scope_user(db, receipt.author_id, run.org_id)
     message_id = UUID(run.input["user_message_id"])
-    await add_conversation_message(
-        db, Message(
-            id=message_id, conversation_id=run.conversation_id, role=MessageRole.USER,
-            content=run.input["content"], local_id=str(message_id),
-            thread_input={
-                "author_user_id": str(receipt.author_id),
-                "input_request_id": run.input.get("input_request_id"),
-            },
-        ),
+    await _append_inbound(
+        db, receipt, run.conversation_id, message_id, run.input["content"], run.input.get("input_request_id"),
     )
     pending = await db.scalar(
         select(AgentIntakeReceipt.id).where(

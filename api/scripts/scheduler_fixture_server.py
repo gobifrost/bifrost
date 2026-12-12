@@ -135,6 +135,7 @@ def _chat_content(request: dict[str, object]) -> str:
                 history = [str(message.get("content")) for message in messages]
                 expected = (
                     "Reminder: please reply to ticket INC-42 before the customer callback.",
+                    "The ticket is about a monitor at the reception desk.",
                     "Unrelated question: where is the nearest coffee shop?",
                     "Ticket INC-42: the customer confirmed Thursday at 10 AM.",
                     "Thanks, I will follow up with the customer now.",

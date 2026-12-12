@@ -140,7 +140,7 @@ from bifrost.client import BifrostAPIError
 from bifrost.models import AgentConversationAddress
 
 @workflow(name="{inbound_name}")
-async def {inbound_name}(message_id: str, content: str, check_outbound_echo: bool = False) -> dict:
+async def {inbound_name}(message_id: str, content: str, check_outbound_echo: bool = False, start_run: bool = True) -> dict:
     address = AgentConversationAddress(
         subject="teams.dm",
         tenant_id="{address['tenant_id']}",
@@ -148,7 +148,8 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
     )
     receipt = await agents.receive(
         address, message_id, "{alice_user.user_id}", content,
-        agent_name="{agent_name}", organization_id="{org1['id']}",
+        agent_name="{agent_name}" if start_run else None, organization_id="{org1['id']}",
+        start_run=start_run,
     )
     result = receipt.model_dump(mode="json")
     if check_outbound_echo:
@@ -242,6 +243,36 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
         )
         assert denied.status_code == 403, denied.text
 
+        context_text = "The ticket is about a monitor at the reception desk."
+        history = execute(inbound["id"], message_id="context", content=context_text, start_run=False)
+        assert history["conversation_id"] == sent["conversation_id"]
+        assert history["run_id"] is None and not history["duplicate"]
+        recorded = await db_session.scalar(select(Message).where(
+            Message.conversation_id == conversation_id, Message.content == context_text,
+        ))
+        assert recorded is not None and recorded.thread_input is not None
+        assert recorded.thread_input["author_user_id"] == str(alice_user.user_id)
+        assert await db_session.scalar(
+            select(func.count()).select_from(AgentRun).where(AgentRun.conversation_id == conversation_id)
+        ) == 0
+        duplicate = execute(inbound["id"], message_id="context", content=context_text, start_run=False)
+        assert duplicate == {**history, "duplicate": True}
+        passive = {
+            "address": address, "external_message_id": "context", "author_user_id": str(alice_user.user_id),
+            "content": context_text, "organization_id": org1["id"], "start_run": False,
+        }
+        for changes, code in [
+            ({"start_run": True, "agent_name": agent_name}, 409),
+            ({"content": "different"}, 409),
+            ({"reply_workflow_id": str(uuid4())}, 422),
+            ({"input_request_id": str(uuid4())}, 422),
+            ({"agent_name": agent_name}, 422),
+            ({"respondent_user_id": str(alice_user.user_id)}, 422),
+            ({"author_user_id": str(org2_user.user_id)}, 403),
+        ]:
+            response = e2e_client.post("/api/agent-runs/receive", headers=headers, json={**passive, **changes})
+            assert response.status_code == code, response.text
+
         first_inbound = execute(
             inbound["id"],
             message_id="incoming-unrelated",
@@ -283,7 +314,7 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
         ) == 2
 
         sent_receipts = [
-            sent["receipt_id"], same_text_new_provider_message["receipt_id"],
+            history["receipt_id"], sent["receipt_id"], same_text_new_provider_message["receipt_id"],
             separate_ticket_thread["receipt_id"], notification["receipt_id"],
         ]
         event_count = await db_session.scalar(
@@ -300,6 +331,7 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
         assert [(message.role, message.content) for message in messages] == [
             (MessageRole.ASSISTANT, reminder),
             (MessageRole.ASSISTANT, reminder),
+            (MessageRole.USER, context_text),
             (MessageRole.USER, unrelated_question),
             (MessageRole.ASSISTANT, "ok"),
             (MessageRole.ASSISTANT, ticket_notification),

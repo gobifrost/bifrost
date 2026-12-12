@@ -168,6 +168,15 @@ class AgentReceiveRequest(BaseModel):
     reply_workflow_id: UUID | None = None
     organization_id: UUID | None = None
     respondent_user_id: UUID | None = None
+    start_run: bool = Field(default=True, strict=True)
+
+    @model_validator(mode="after")
+    def validate_record_only(self) -> "AgentReceiveRequest":
+        if not self.start_run and any((
+            self.agent_name, self.input_request_id, self.reply_workflow_id, self.respondent_user_id,
+        )):
+            raise ValueError("A history-only message cannot target an agent, delivery workflow, or question")
+        return self
 
 
 class AgentReceiveReceipt(BaseModel):

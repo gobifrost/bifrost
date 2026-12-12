@@ -34,7 +34,8 @@ async def test_existing_workflow_scoped_rows_replay_across_forks(
         "organization_id": str(org_id), "external_message_id": "first-note",
         "author_user_id": str(author), "content": "Existing customer note",
     })
-    payload = request.model_dump(mode="json")
+    # The stored receipt predates start_run, even on clients now defaulting it to true.
+    payload = request.model_dump(mode="json", exclude={"start_run"})
     address = {**payload["address"], "connection_id": "fixture-halo"}
     conversations = []
 

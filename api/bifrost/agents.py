@@ -69,8 +69,9 @@ class agents:
         reply_workflow_id: str | None = None,
         organization_id: str | None = None,
         respondent_user_id: str | None = None,
+        start_run: bool = True,
     ) -> AgentReceiveReceipt:
-        """Accept a verified external message or answer without waiting for execution."""
+        """Admit a verified message. Use start_run=False for history owned by another process."""
         request = AgentReceiveRequest.model_validate({
             "address": address,
             "external_message_id": external_message_id,
@@ -81,9 +82,11 @@ class agents:
             "reply_workflow_id": reply_workflow_id,
             "organization_id": organization_id,
             "respondent_user_id": respondent_user_id,
+            "start_run": start_run,
         })
         response = await get_client().engine_request(
-            "POST", "/api/agent-runs/receive", json=request.model_dump(mode="json"),
+            "POST", "/api/agent-runs/receive",
+            json=request.model_dump(mode="json", exclude={"start_run"} if request.start_run else None),
         )
         raise_for_status_with_detail(response)
         return AgentReceiveReceipt.model_validate(response.json())
