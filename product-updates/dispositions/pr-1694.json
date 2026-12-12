@@ -1,0 +1,10 @@
+{
+  "key": "pr:1694",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine repair of inherited role membership and existing access decisions.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1694"]
+  }
+}

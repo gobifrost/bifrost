@@ -1089,7 +1089,7 @@ async def get_current_user_info(
     """
     Get current authenticated user information.
 
-    Returns user info, including roles effective in the user's current organization.
+    Returns user info, including directly assigned and included roles.
 
     Args:
         current_user: Current authenticated user (from JWT)
@@ -1102,7 +1102,7 @@ async def get_current_user_info(
     roles = current_user.roles
     if not current_user.embed:
         _, effective_names = await effective_role_memberships(
-            db, current_user.user_id, current_user.organization_id
+            db, current_user.user_id
         )
         roles = list(dict.fromkeys([*roles, *effective_names]))
     return UserResponse(

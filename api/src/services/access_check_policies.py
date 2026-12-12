@@ -111,18 +111,16 @@ async def project_policy_principal(
 ) -> UserPrincipal:
     """Project durable policy-role facts for one resource target.
 
-    Direct additional roles remain visible for compatibility with existing
-    ``has_role`` policies. Included roles are added only when their assignment
-    boundary covers the persisted target. The copy retains runtime policy
-    authority (including Full workflow authority) without mutating the caller's
+    Direct and included role identities are independent of the target. The copy
+    retains runtime policy authority (including Full workflow authority) without mutating the caller's
     transport principal.
     """
     if memberships is None:
         role_ids, role_names = await effective_role_memberships(
-            db, principal.user_id, organization_id
+            db, principal.user_id
         )
     else:
-        roles = memberships.at_target(organization_id)
+        roles = memberships.identities
         ordered = sorted(roles.items(), key=lambda role: (role[1], role[0]))
         role_ids = [role_id for role_id, _ in ordered]
         role_names = [name for _, name in ordered]

@@ -121,8 +121,7 @@ def _policy_items(
     for action in actions:
         if action.kind != "policy":
             continue
-        target = action.target if isinstance(action.target, UUID) else None
-        roles = holder.memberships.at_target(target)
+        roles = holder.memberships.identities
         held = set(roles.values()) | {str(role_id) for role_id in roles}
         for entry in action.missing:
             if not entry.startswith(_ROLE_PREFIX) or entry[len(_ROLE_PREFIX):] in held:

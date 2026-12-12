@@ -532,7 +532,7 @@ async def get_user_forms(
     ).all() if roles.all_role_ids else []
     form_ids = sorted({
         str(form_id) for form_id, organization_id, role_id in rows
-        if role_id in roles.at_target(organization_id)
+        if role_id in roles.identities
     })
 
     return UserFormsResponse(
