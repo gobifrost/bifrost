@@ -72,6 +72,46 @@ def test_connection_without_peer_has_no_address():
     assert client_address(request) is None
 
 
+def _request(peer: str, forwarded_for: str) -> Request:
+    return Request({
+        "type": "http",
+        "headers": [(b"x-forwarded-for", forwarded_for.encode())],
+        "client": (peer, 443),
+    })
+
+
+@pytest.mark.parametrize(
+    ("peer", "forwarded_for", "expected", "warns"),
+    [
+        # Public proxy in front of the bundled proxy, not listed as trusted.
+        ("10.0.0.9", "198.51.100.7, 104.16.0.1", "104.16.0.1", True),
+        # Public proxy connecting to the API directly.
+        ("104.16.0.1", "198.51.100.7", "104.16.0.1", True),
+        # Ordinary users behind private proxies.
+        ("10.0.0.9", "198.51.100.7, 10.0.0.5", "198.51.100.7", False),
+        ("10.0.0.9", "198.51.100.7", "198.51.100.7", False),
+    ],
+)
+def test_untrusted_forwarder_warning(monkeypatch, caplog, peer, forwarded_for, expected, warns):
+    import src.core.client_address as module
+
+    monkeypatch.setattr(module, "_last_untrusted_forwarder_warning", None)
+    with caplog.at_level("WARNING", logger=module.__name__):
+        assert client_address(_request(peer, forwarded_for)) == expected
+    warnings = [r for r in caplog.records if "BIFROST_TRUSTED_PROXY_CIDRS" in r.getMessage()]
+    assert len(warnings) == (1 if warns else 0)
+
+
+def test_untrusted_forwarder_warning_is_rate_limited(monkeypatch, caplog):
+    import src.core.client_address as module
+
+    monkeypatch.setattr(module, "_last_untrusted_forwarder_warning", None)
+    with caplog.at_level("WARNING", logger=module.__name__):
+        for _ in range(3):
+            client_address(_request("10.0.0.9", "198.51.100.7, 104.16.0.1"))
+    assert sum("BIFROST_TRUSTED_PROXY_CIDRS" in r.getMessage() for r in caplog.records) == 1
+
+
 def test_trusted_proxy_cidrs_setting(monkeypatch):
     monkeypatch.setenv("BIFROST_TRUSTED_PROXY_CIDRS", " 173.245.48.0/20, 2400:cb00::/32 ,")
     assert Settings().trusted_proxy_cidrs == (ip_network("173.245.48.0/20"), ip_network("2400:cb00::/32"))

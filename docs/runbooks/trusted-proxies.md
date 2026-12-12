@@ -33,13 +33,26 @@ change freely within these ranges. The bundled `client/nginx.conf` appends its
 peer with `$proxy_add_x_forwarded_for`, which is what this rule expects. Any
 proxy in front of it must also append to `X-Forwarded-For` rather than replace it.
 
+## Who needs to set anything
+
+Most installations need nothing. Bifrost trusts proxies on private addresses
+automatically, which covers:
+
+- the stock Docker Compose setup, including on a VPS with a public IP, because
+  the bundled client container is the proxy;
+- Kubernetes ingress controllers and service meshes;
+- Cloudflare Tunnel, Traefik, nginx or Caddy running inside your network.
+
 ## `BIFROST_TRUSTED_PROXY_CIDRS`
 
-Set this on the API only when a proxy with a **public** address forwards to
-Bifrost, for example a CDN such as Cloudflare (including the
-[Cloudflare frontend](cloudflare-frontend.md)) or a cloud load balancer that
-connects from public addresses. Without it, every user behind that proxy
-resolves to the proxy's address and shares one rate-limit bucket.
+Set this on the API only when a proxy with a **public IP address** sits in front
+of Bifrost. The common case is Cloudflare's proxied (orange-cloud) DNS, or the
+[Cloudflare frontend](cloudflare-frontend.md) Worker, pointed at a server's
+public IP. Bifrost cannot tell such a proxy apart from any other internet host,
+so without this setting every user behind it resolves to the proxy's address and
+shares one login rate-limit bucket. Nothing else stops working. When this
+happens, the API logs a warning at most once an hour that names the public
+address and this setting. A Cloudflare Tunnel avoids the setting entirely.
 
 The value is a comma-separated list of CIDRs, added to the defaults:
 
@@ -47,6 +60,8 @@ The value is a comma-separated list of CIDRs, added to the defaults:
 BIFROST_TRUSTED_PROXY_CIDRS="173.245.48.0/20,103.21.244.0/22,2400:cb00::/32"
 ```
 
-Use the provider's published ranges and keep them current. List only proxies
+Use the provider's published ranges and keep them current. For Cloudflare, use
+the lists at <https://www.cloudflare.com/ips-v4> and
+<https://www.cloudflare.com/ips-v6>. List only proxies
 you operate or contract: a trusted hop's `X-Forwarded-For` entries are believed.
 An invalid CIDR stops the API at startup with a settings validation error.
