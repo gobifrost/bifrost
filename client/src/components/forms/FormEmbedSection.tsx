@@ -222,7 +222,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 				<div className="space-y-2">
 					<label className="text-sm font-medium" htmlFor="form-embed-scheme">Embed scheme</label>
 					<select id="form-embed-scheme" className="min-h-11 w-full rounded border bg-background px-3" value={snippetScheme} onChange={(event) => setSnippetScheme(event.target.value as HmacScheme)}>
-						<option value="shopify">Standard</option><option value="standard_v2">Standard V2</option><option value="halopsa">HaloPSA</option>
+						<option value="shopify">Standard</option><option value="halopsa">HaloPSA</option>
 					</select>
 					<FormEmbedCodePanel code={iframeSnippet} />
 				</div>

@@ -25,7 +25,7 @@ unrelated execution. Signed HMAC values are available to workflows under
 server-held launch output is under `context.startup`.
 
 The secret's signing scheme defines which query values can enter
-`context.embed`. Standard V2 and Shopify sign every query value except the signature itself. See [Embed signing contracts](embed-signing.md) for the Standard V2 signer specification.
+`context.embed`. Shopify signs every query value except the signature itself.
 HaloPSA signs only `agent_id`; any other query values are untrusted and do not
 enter workflow context.
 

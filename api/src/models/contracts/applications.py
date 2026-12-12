@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 import re
 from typing import Literal
 
-EmbedHmacScheme = Literal["shopify", "halopsa", "standard_v2"]
+EmbedHmacScheme = Literal["shopify", "halopsa"]
 ApplicationSdkStatus = Literal[
     "not_applicable",
     "unknown",
@@ -440,7 +440,7 @@ class EmbedSecretCreate(BaseModel):
     secret: str | None = Field(default=None, description="Shared secret. If omitted, one is auto-generated.")
     hmac_scheme: EmbedHmacScheme = Field(
         default="shopify",
-        description="HMAC signing scheme. 'shopify' signs all query params; 'halopsa' signs only agent_id; 'standard_v2' uses length-framed query parameters.",
+        description="HMAC signing scheme. 'shopify' signs all query params; 'halopsa' signs only agent_id.",
     )
 
 

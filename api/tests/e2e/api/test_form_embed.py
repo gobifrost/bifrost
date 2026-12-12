@@ -64,31 +64,6 @@ class TestFormEmbed:
             f"/embedded/forms/hmac/{form_id}#embed_token="
         )
 
-    def test_standard_v2_entry(self, e2e_client, platform_admin, form_with_secret):
-        from src.services.embed_auth import compute_standard_v2_hmac
-
-        fixture = form_with_secret
-        entity = fixture["form"]["id"]
-        secret = "example-secret"
-        created = e2e_client.post(
-            f"/api/forms/{fixture['form']['id']}/embed-secrets",
-            headers=platform_admin.headers,
-            json={"name": "V2", "secret": secret, "hmac_scheme": "standard_v2"},
-        )
-        assert created.status_code == 201, created.text
-        fields = {"name": "Zoë & 李", "agent_id": "42"}
-        sig = compute_standard_v2_hmac(fields, secret)
-        url = f"/embed/forms/{entity}"
-        response = e2e_client.get(url, params={**fields, "hmac": sig}, follow_redirects=False)
-        assert response.status_code == 302, response.text
-        token = response.headers["location"].split("#embed_token=", 1)[1]
-        payload = decode_token(token, expected_type="access")
-        assert payload["verified_context"] == fields
-        duplicate = e2e_client.get(url, params=[*fields.items(), ("name", fields["name"]), ("hmac", sig)])
-        assert duplicate.status_code == 403
-        legacy = e2e_client.get(url, params={**fields, "hmac": _compute_hmac(fields, secret)})
-        assert legacy.status_code == 403
-
     def test_embed_form_invalid_hmac(self, e2e_client, form_with_secret):
         """Invalid HMAC should return 403."""
         form_id = form_with_secret["form"]["id"]

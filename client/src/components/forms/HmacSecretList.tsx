@@ -8,7 +8,7 @@ export interface HmacSecretSummary {
 	id: string;
 	name: string;
 	is_active: boolean;
-	hmac_scheme: "shopify" | "halopsa" | "standard_v2";
+	hmac_scheme: "shopify" | "halopsa";
 	created_at: string;
 }
 
@@ -96,7 +96,7 @@ export function HmacSecretList({
 							{secret.is_active ? "Active" : "Inactive"}
 						</Badge>
 						<Badge variant="outline">
-							{secret.hmac_scheme === "standard_v2" ? "Standard V2" : secret.hmac_scheme === "halopsa"
+							{secret.hmac_scheme === "halopsa"
 								? "HaloPSA"
 								: "Standard"}
 						</Badge>

@@ -56,7 +56,7 @@ import { embedIframeSnippet } from "@/lib/embed-snippet";
 // Types
 // ============================================================================
 
-type HmacScheme = "shopify" | "halopsa" | "standard_v2";
+type HmacScheme = "shopify" | "halopsa";
 
 interface EmbedSecret {
   id: string;
@@ -380,7 +380,7 @@ export function EmbedSettingsDialog({
                           {secret.is_active ? "Active" : "Inactive"}
                         </Badge>
                         <Badge variant="outline">
-                          {secret.hmac_scheme === "standard_v2" ? "Standard V2" : secret.hmac_scheme === "halopsa"
+                          {secret.hmac_scheme === "halopsa"
                             ? "HaloPSA"
                             : "Standard"}
                         </Badge>
@@ -424,7 +424,7 @@ export function EmbedSettingsDialog({
                 <Label htmlFor="app-embed-scheme">Embed Scheme</Label>
                 <Select value={snippetScheme} onValueChange={(value: HmacScheme) => setSnippetScheme(value)}>
                   <SelectTrigger id="app-embed-scheme"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="shopify">Standard</SelectItem><SelectItem value="standard_v2">Standard V2</SelectItem><SelectItem value="halopsa">HaloPSA</SelectItem></SelectContent>
+                  <SelectContent><SelectItem value="shopify">Standard</SelectItem><SelectItem value="halopsa">HaloPSA</SelectItem></SelectContent>
                 </Select>
               </div>
               <div className="relative overflow-hidden rounded-[var(--bf-radius-control)] border">
@@ -510,13 +510,12 @@ export function EmbedSettingsDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="shopify">Standard</SelectItem>
-                    <SelectItem value="standard_v2">Standard V2</SelectItem><SelectItem value="halopsa">HaloPSA</SelectItem>
+                    <SelectItem value="halopsa">HaloPSA</SelectItem>
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  {createScheme === "standard_v2"
-                    ? "Signs all query parameters using the Standard V2 contract."
-                    : createScheme === "shopify" ? "Signs all query parameters using the legacy Standard contract."
+                  {createScheme === "shopify"
+                    ? "Signs all query parameters (recommended for most integrations)."
                     : "Signs only agent_id. Use for HaloPSA Custom Tab embeds."}
                 </p>
               </div>

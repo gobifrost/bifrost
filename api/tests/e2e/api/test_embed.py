@@ -69,31 +69,6 @@ class TestEmbedEntryPoint:
         assert parse_qs(redirect.query) == {"ticket_id": [params["ticket_id"]]}
         assert redirect.fragment.startswith("embed_token=")
 
-    def test_standard_v2_entry(self, e2e_client, platform_admin, test_app_with_secret):
-        from src.services.embed_auth import compute_standard_v2_hmac
-
-        fixture = test_app_with_secret
-        entity = fixture["app"]["slug"]
-        secret = "example-secret"
-        created = e2e_client.post(
-            f"/api/applications/{fixture['app']['id']}/embed-secrets",
-            headers=platform_admin.headers,
-            json={"name": "V2", "secret": secret, "hmac_scheme": "standard_v2"},
-        )
-        assert created.status_code == 201, created.text
-        fields = {"name": "Zoë & 李", "agent_id": "42"}
-        sig = compute_standard_v2_hmac(fields, secret)
-        url = f"/embed/apps/{entity}"
-        response = e2e_client.get(url, params={**fields, "hmac": sig}, follow_redirects=False)
-        assert response.status_code == 302, response.text
-        token = response.headers["location"].split("#embed_token=", 1)[1]
-        payload = jwt.decode(token, options={"verify_signature": False})
-        assert payload["verified_context"] == fields
-        duplicate = e2e_client.get(url, params=[*fields.items(), ("name", fields["name"]), ("hmac", sig)])
-        assert duplicate.status_code == 403
-        legacy = e2e_client.get(url, params={**fields, "hmac": _compute_hmac(fields, secret)})
-        assert legacy.status_code == 403
-
     def test_invalid_hmac_rejected(self, e2e_client, test_app_with_secret):
         app = test_app_with_secret["app"]
         r = e2e_client.get(
