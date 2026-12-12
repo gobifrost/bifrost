@@ -15,8 +15,8 @@ Agent execution operations.
 **`agents.get_run(run_id: str) -> AgentRun`**
   Get the current status and result for an agent run.
 
-**`agents.receive(address: AgentConversationAddress, external_message_id: str, author_user_id: str, content: str, agent_name: str | None = None, input_request_id: str | None = None, reply_workflow_id: str | None = None, organization_id: str | None = None, respondent_user_id: str | None = None) -> AgentReceiveReceipt`**
-  Accept a verified external message or answer without waiting for execution.
+**`agents.receive(address: AgentConversationAddress, external_message_id: str, author_user_id: str, content: str, agent_name: str | None = None, input_request_id: str | None = None, reply_workflow_id: str | None = None, organization_id: str | None = None, respondent_user_id: str | None = None, start_run: bool = True) -> AgentReceiveReceipt`**
+  Admit a verified message. Use start_run=False for history owned by another process.
 
 **`agents.record_sent(address: AgentConversationAddress, external_message_id: str, content: str, organization_id: str | None = None) -> AgentSentReceipt`**
   Record a connector message that was sent to an addressed conversation.
