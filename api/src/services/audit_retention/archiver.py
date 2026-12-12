@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, literal_column, select, tuple_
+from sqlalchemy import delete, func, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -252,21 +252,31 @@ async def plan_archive(
     cutoff: datetime,
     expiry: datetime | None,
 ) -> dict[str, Any]:
-    """What a run would archive and expire, from SQL aggregates only. JSON-ready."""
+    """What a run would archive and expire, from SQL aggregates only. JSON-ready.
+
+    Rows are counted per day from ``created_at`` alone, which the
+    ``(created_at, id)`` index covers, so the preview never reads event
+    bodies. Bytes are an estimate: each day's row count times the table's
+    average stored size per row (heap plus TOAST).
+    """
     day = func.date_trunc("day", func.timezone("UTC", AuditLog.created_at)).label("day")
     eligible = (
         await db.execute(
-            select(
-                day,
-                func.count().label("rows"),
-                func.sum(func.pg_column_size(literal_column("audit_logs.*"))).label("bytes"),
-            )
+            select(day, func.count().label("rows"))
             .where(AuditLog.created_at < cutoff)
             .group_by(day)
             .order_by(day)
         )
     ).all()
-    days = [{"day": d.date().isoformat(), "rows": n, "bytes": int(size)} for d, n, size in eligible]
+    table_bytes, estimated_rows = (
+        await db.execute(
+            text("SELECT pg_table_size(oid), reltuples FROM pg_class WHERE oid = CAST(:table AS regclass)"),
+            {"table": AuditLog.__tablename__},
+        )
+    ).one()
+    total = sum(n for _, n in eligible)
+    per_row = table_bytes / max(estimated_rows, total, 1)
+    days = [{"day": d.date().isoformat(), "rows": n, "bytes": round(n * per_row)} for d, n in eligible]
     return {
         "cutoff": cutoff.isoformat(),
         "expiry": expiry.isoformat() if expiry else None,
