@@ -1,0 +1,18 @@
+{
+  "key": "pr:1682",
+  "classification": "highlight",
+  "entry_ids": [
+    "1b732a29-aae7-462d-84a5-016d9334c4fc"
+  ],
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1682"
+  },
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1682",
+      "Jack approved the exact Action Required notice text on 2026-12-11 in the owner session."
+    ]
+  }
+}
