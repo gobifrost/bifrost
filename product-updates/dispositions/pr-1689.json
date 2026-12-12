@@ -1,0 +1,12 @@
+{
+  "key": "pr:1689",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: the API stops logging a spurious warning for executor wake-ups; no user-facing change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1689"
+    ]
+  }
+}
