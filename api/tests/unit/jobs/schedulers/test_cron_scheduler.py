@@ -766,3 +766,31 @@ async def test_occurrence_fired_by_an_older_leader_is_not_repeated(
     events = await _events_for_source(db_session, source.id)
     assert [event.id for event in events] == [legacy.id]
     assert result.details["duplicates_skipped"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_frequent_schedule_warning_is_logged_once_per_expression(db_session, caplog):
+    """The processor runs every minute; a frequent schedule warns once, not every pass."""
+    source, ss, sub = _make_source_and_subscription(cron="* * * * *")
+    db_session.add_all([source, ss, sub])
+    await db_session.commit()
+
+    mock_sub_repo = AsyncMock()
+    mock_sub_repo.get_active_for_event = AsyncMock(return_value=[])
+    mock_processor = AsyncMock()
+    mock_processor.queue_event_deliveries = AsyncMock(return_value=0)
+
+    from src.jobs.schedulers.cron_scheduler import process_schedule_sources
+
+    with (
+        patch(PATH_DB_CTX, return_value=_DbCtx(db_session)),
+        patch(PATH_IS_VALID, return_value=True),
+        patch(PATH_SUB_REPO, return_value=mock_sub_repo),
+        patch(PATH_PROCESSOR, return_value=mock_processor),
+        caplog.at_level("WARNING", logger="src.jobs.schedulers.cron_scheduler"),
+    ):
+        await process_schedule_sources()
+        await process_schedule_sources()
+
+    warnings = [r for r in caplog.records if f"Schedule interval for source {source.name} " in r.getMessage()]
+    assert len(warnings) == 1

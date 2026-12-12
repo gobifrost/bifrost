@@ -51,6 +51,9 @@ DEFAULT_SCAN_WINDOW = timedelta(seconds=60)
 # Longest outage whose missed occurrences still fire; matches the trigger
 # misfire grace so a delayed run and a failover behave the same way.
 MAX_CATCH_UP = timedelta(minutes=10)
+# Frequent-schedule warnings already logged in this process, by source and
+# expression. The processor runs every minute; one warning per change is enough.
+_frequent_schedule_warned: dict[uuid.UUID, str] = {}
 
 
 def _next_interval_seconds(cron_expression: str, now_utc: datetime, timezone_name: str) -> float:
@@ -182,7 +185,11 @@ async def process_schedule_sources() -> ScheduledTaskOutcome:
                             ss.timezone,
                         )
 
-                        if interval_seconds < 300:  # Less than 5 minutes
+                        if (
+                            interval_seconds < 300  # Less than 5 minutes
+                            and _frequent_schedule_warned.get(source.id) != cron_expression
+                        ):
+                            _frequent_schedule_warned[source.id] = cron_expression
                             logger.warning(
                                 f"Schedule interval for source {source.name} is "
                                 f"{interval_seconds}s (< 5 minutes)"
