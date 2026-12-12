@@ -417,6 +417,43 @@ def test_forked_child_logs_execution_id_with_worker_prefix_and_redaction(capfd):
     assert error_line.count(f"execution_id={execution_id}") == 1
 
 
+def test_forked_child_logs_http_client_warnings_but_not_each_request(capfd):
+    template = TemplateProcess()
+    template.start()
+    # Scripts get a wrapped logging module, so log through httpx's own logger as
+    # the SDK's requests do.
+    code = (
+        b'import httpx\n'
+        b'httpx._client.logger.info("HTTP Request: synthetic-request-line")\n'
+        b'httpx._client.logger.warning("synthetic-httpx-warning")\n'
+        b'raise TypeError("done")'
+    )
+    try:
+        _, work_queue, result_queue = template.fork(worker_id="child-httpx-log-test")
+        try:
+            work_queue.put(("22222222-2222-4222-8222-222222222222", {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": "synthetic-httpx-log-token",
+                "name": "httpx-log-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is False
+    stderr = capfd.readouterr().err
+    assert "synthetic-httpx-warning" in stderr
+    assert "synthetic-request-line" not in stderr
+
+
 def test_forked_child_redacts_long_secret_in_correlation_field(capfd):
     template = TemplateProcess()
     template.start()

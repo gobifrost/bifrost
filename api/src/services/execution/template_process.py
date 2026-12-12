@@ -675,6 +675,19 @@ def _handle_fork_request(
         os._exit(0)
 
 
+# Every SDK call from a run is an httpx request to the API. At INFO, httpx
+# logs each one, which made those lines most of a busy worker's output. The
+# engine already keeps these loggers out of workflow logs.
+_QUIET_CHILD_LOGGERS = ("httpx", "httpcore")
+
+
+def _configure_child_logging(worker_id: str) -> None:
+    """Log this child's records with its worker prefix; library chatter at WARNING."""
+    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", level=logging.INFO, force=True)
+    for name in _QUIET_CHILD_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def _run_forked_child(
     work_recv: Connection,
     result_send: Connection,
@@ -706,8 +719,7 @@ def _run_forked_child(
             injected only by the worker parent. When present the child sends
             the ordinary HTTP request over it instead of the network API.
     """
-    # Reconfigure logging for this child
-    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", level=logging.INFO, force=True)
+    _configure_child_logging(worker_id)
     from src.core.telemetry import (
         CHILD_SPANS_KEY,
         child_run_span,
@@ -859,7 +871,7 @@ def _run_agent_child(
     ``{"ok": False, "error_type": ..., "error": ...}``. A child that dies
     without replying is reported as a crash by its supervisor.
     """
-    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", level=logging.INFO, force=True)
+    _configure_child_logging(worker_id)
     try:
         work_item = work_recv.recv()
     except (EOFError, OSError):
