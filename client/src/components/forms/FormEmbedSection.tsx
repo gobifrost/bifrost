@@ -3,6 +3,7 @@ import { HmacSecretCreateForm } from "./HmacSecretCreateForm";
 import { HmacSecretDeleteDialog } from "./HmacSecretDeleteDialog";
 import { HmacSecretReveal } from "./HmacSecretReveal";
 import { HmacSecretList, type HmacSecretSummary } from "./HmacSecretList";
+import { ShareDisclosure, ShareSection } from "./ShareSection";
 /**
  * Form HMAC Integration Section
  *
@@ -60,6 +61,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 	const [deleteTarget, setDeleteTarget] = useState<EmbedSecret | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [isToggling, setIsToggling] = useState(false);
+	const [exampleOpen, setExampleOpen] = useState(false);
 	const [deleteError, setDeleteError] = useState(false);
 	const mutationPending = useRef(false);
 	const busy = isCreating || isDeleting || isToggling;
@@ -186,24 +188,19 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 
 	return (
 		<>
-			<div className="space-y-4">
-				{/* ============ Secrets ============ */}
-				<div className="space-y-3">
-					<div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-						<p className="text-sm text-muted-foreground">
-							Shared secrets for HMAC-authenticated iframe
-							embedding. After submission, the iframe opens the
-							execution result for that signed session.
-						</p>
-						<Button type="button" className="min-h-11 shrink-0" disabled={busy} onClick={() => { setCreateError(false); setIsCreateOpen(true); }}>
-							<Plus className="mr-2 h-4 w-4" />
+			<div className="space-y-6">
+				<ShareSection
+					title="Embed Secrets"
+					description="Trusted systems sign iframe URLs with these secrets. After submission, the iframe opens the execution result for that signed session."
+					action={
+						<Button type="button" className="min-h-11" disabled={busy} onClick={() => { setCreateError(false); setIsCreateOpen(true); }}>
+							<Plus aria-hidden="true" className="size-4" />
 							Create Secret
 						</Button>
-					</div>
-
+					}
+				>
 					<HmacSecretList secrets={secrets} loading={isLoading} busy={busy} error={loadError} onRetry={() => void fetchSecrets()} onToggle={secret => void handleToggleActive(secret)} onDelete={secret => { setDeleteError(false); setDeleteTarget(secret); }} />
 
-					{/* Inline create form */}
 					{isCreateOpen && (
 						<HmacSecretCreateForm name={createName} secret={createSecret} signedFields={createSignedFields} busy={busy} creating={isCreating} error={createError} onName={setCreateName} onSecret={setCreateSecret} onSignedFields={setCreateSignedFields} onSubmit={handleCreate} onCancel={() => {
 							setIsCreateOpen(false);
@@ -214,16 +211,15 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 						}} />
 					)}
 
-					{/* One-time secret reveal */}
 					{revealedSecret && (
 						<HmacSecretReveal key={revealedSecret.id} value={revealedSecret.raw_secret} onDismiss={() => setRevealedSecret(null)} />
 					)}
-				</div>
+				</ShareSection>
 
-				<div className="space-y-2">
+				<ShareDisclosure title="Example Embed Code" description="An iframe snippet showing how to sign the embed URL." open={exampleOpen} onOpenChange={setExampleOpen}>
 					<SignedFieldsControl legend="Example Signed Fields" value={snippetSignedFields} onChange={setSnippetSignedFields} />
 					<FormEmbedCodePanel code={iframeSnippet} />
-				</div>
+				</ShareDisclosure>
 			</div>
 
 			{/* ============ Delete Confirmation ============ */}

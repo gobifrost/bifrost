@@ -91,7 +91,7 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent(/couldn’t load embed secrets/i);
+		expect(alert).toHaveTextContent(/embed secrets could not be loaded/i);
 		expect(alert).toHaveTextContent("offline");
 
 		await user.click(screen.getByRole("button", { name: /retry/i }));
@@ -200,7 +200,7 @@ describe("EmbedSettingsDialog", () => {
 		const view = renderDialog();
 
 		await screen.findByText(/no embed secrets configured/i);
-		await view.user.click(screen.getByRole("tab", { name: /integration guide/i }));
+		await view.user.click(screen.getByRole("button", { name: /integration guide/i }));
 		await view.user.click(screen.getByRole("button", { name: /copy embed snippet/i }));
 
 		view.unmount();
@@ -222,7 +222,7 @@ describe("EmbedSettingsDialog", () => {
 
 		await screen.findByText(/no embed secrets configured/i);
 		await user.click(
-			screen.getByRole("tab", { name: /integration guide/i }),
+			screen.getByRole("button", { name: /integration guide/i }),
 		);
 		await user.click(screen.getByRole("button", { name: /copy embed snippet/i }));
 
@@ -264,7 +264,8 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		expect(await screen.findByText("Production")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /delete production/i }));
+		await user.click(screen.getByRole("button", { name: "More actions for Production" }));
+		await user.click(screen.getByRole("menuitem", { name: "Delete Production" }));
 
 		const deleteDialog = await screen.findByRole("alertdialog");
 		expect(within(deleteDialog).getByText(/delete embed secret\?/i)).toBeInTheDocument();
@@ -296,7 +297,8 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		expect(await screen.findByText("Production")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /delete production/i }));
+		await user.click(screen.getByRole("button", { name: "More actions for Production" }));
+		await user.click(screen.getByRole("menuitem", { name: "Delete Production" }));
 		expect(screen.getByText(/delete embed secret\?/i)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /delete/i }));
@@ -355,7 +357,7 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		expect(await screen.findByText("Production")).toBeInTheDocument();
-		const toggleButton = screen.getByRole("button", { name: "Deactivate" });
+		const toggleButton = screen.getByRole("switch", { name: "Production active" });
 		await user.click(toggleButton);
 		expect(toggleButton).toBeDisabled();
 
