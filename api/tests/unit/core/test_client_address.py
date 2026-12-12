@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.testclient import TestClient
 
 from src.config import Settings
-from src.core.client_address import client_address, resolve_client_address
+from src.core.client_address import client_address, resolve_client_address, untrusted_forwarder_warning
 from src.core.rate_limit import rate_limit
 
 CLOUDFLARE = (ip_network("173.245.48.0/20"),)
@@ -93,20 +93,16 @@ def _request(peer: str, forwarded_for: str) -> Request:
     ],
 )
 def test_untrusted_forwarder_warning(monkeypatch, caplog, peer, forwarded_for, expected, warns):
-    import src.core.client_address as module
-
-    monkeypatch.setattr(module, "_last_untrusted_forwarder_warning", None)
-    with caplog.at_level("WARNING", logger=module.__name__):
+    monkeypatch.setattr(untrusted_forwarder_warning, "last_logged", None)
+    with caplog.at_level("WARNING", logger="src.core.client_address"):
         assert client_address(_request(peer, forwarded_for)) == expected
     warnings = [r for r in caplog.records if "BIFROST_TRUSTED_PROXY_CIDRS" in r.getMessage()]
     assert len(warnings) == (1 if warns else 0)
 
 
 def test_untrusted_forwarder_warning_is_rate_limited(monkeypatch, caplog):
-    import src.core.client_address as module
-
-    monkeypatch.setattr(module, "_last_untrusted_forwarder_warning", None)
-    with caplog.at_level("WARNING", logger=module.__name__):
+    monkeypatch.setattr(untrusted_forwarder_warning, "last_logged", None)
+    with caplog.at_level("WARNING", logger="src.core.client_address"):
         for _ in range(3):
             client_address(_request("10.0.0.9", "198.51.100.7, 104.16.0.1"))
     assert sum("BIFROST_TRUSTED_PROXY_CIDRS" in r.getMessage() for r in caplog.records) == 1

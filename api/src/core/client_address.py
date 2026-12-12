@@ -21,7 +21,6 @@ from src.config import get_settings
 logger = logging.getLogger(__name__)
 
 UNTRUSTED_FORWARDER_WARNING_INTERVAL_SECONDS = 3600
-_last_untrusted_forwarder_warning: float | None = None
 
 IPAddress = IPv4Address | IPv6Address
 IPNetwork = IPv4Network | IPv6Network
@@ -103,23 +102,30 @@ def resolve_client_address(
     return _resolve(peer, forwarded_for, extra_trusted)[0]
 
 
-def _warn_untrusted_forwarder(address: str) -> None:
+class _UntrustedForwarderWarning:
     """Log, at most hourly, that a public address forwarded client addresses."""
-    global _last_untrusted_forwarder_warning
-    now = time.monotonic()
-    if (
-        _last_untrusted_forwarder_warning is not None
-        and now - _last_untrusted_forwarder_warning < UNTRUSTED_FORWARDER_WARNING_INTERVAL_SECONDS
-    ):
-        return
-    _last_untrusted_forwarder_warning = now
-    logger.warning(
-        "Public address %s forwarded client addresses that Bifrost ignored. If it "
-        "is a proxy you operate, such as Cloudflare in front of a public IP, add "
-        "its ranges to BIFROST_TRUSTED_PROXY_CIDRS so each user keeps their own "
-        "address and rate limit. See docs/runbooks/trusted-proxies.md.",
-        address,
-    )
+
+    def __init__(self) -> None:
+        self.last_logged: float | None = None
+
+    def log(self, address: str) -> None:
+        now = time.monotonic()
+        if (
+            self.last_logged is not None
+            and now - self.last_logged < UNTRUSTED_FORWARDER_WARNING_INTERVAL_SECONDS
+        ):
+            return
+        self.last_logged = now
+        logger.warning(
+            "Public address %s forwarded client addresses that Bifrost ignored. If it "
+            "is a proxy you operate, such as Cloudflare in front of a public IP, add "
+            "its ranges to BIFROST_TRUSTED_PROXY_CIDRS so each user keeps their own "
+            "address and rate limit. See docs/runbooks/trusted-proxies.md.",
+            address,
+        )
+
+
+untrusted_forwarder_warning = _UntrustedForwarderWarning()
 
 
 def client_address(connection: HTTPConnection) -> str | None:
@@ -132,5 +138,5 @@ def client_address(connection: HTTPConnection) -> str | None:
         get_settings().trusted_proxy_cidrs,
     )
     if untrusted_forwarder:
-        _warn_untrusted_forwarder(address)
+        untrusted_forwarder_warning.log(address)
     return address
