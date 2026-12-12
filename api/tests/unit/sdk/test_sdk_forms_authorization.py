@@ -74,8 +74,8 @@ async def test_role_only_grant_reads_a_role_shared_form_at_its_placement():
     form = _form(organization_id=target)
     session = AsyncMock()
     session.execute.side_effect = (
-        # Role memberships: (role id, name, boundary kind, boundary org).
-        SimpleNamespace(all=lambda: [(role_id, "Form Readers", None, None)]),
+        # Role memberships: (role id, name, directly assigned).
+        SimpleNamespace(all=lambda: [(role_id, "Form Readers", True)]),
         SimpleNamespace(scalar_one_or_none=lambda: form.id),
     )
 

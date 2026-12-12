@@ -121,8 +121,8 @@ async def test_role_acl_uses_original_user_id_instead_of_actor_roles(has_role):
     role_id = uuid4()
     session = _session([agent])
     role_result = MagicMock()
-    # Role memberships: (role id, name, boundary kind, boundary org).
-    role_result.all.return_value = [(role_id, "Agent Users", None, None)]
+    # Role memberships: (role id, name, directly assigned).
+    role_result.all.return_value = [(role_id, "Agent Users", True)]
     acl_result = MagicMock()
     acl_result.scalar_one_or_none.return_value = agent.id if has_role else None
     session.execute.side_effect = [session.execute.return_value, role_result, acl_result]
