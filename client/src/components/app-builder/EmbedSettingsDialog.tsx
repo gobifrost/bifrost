@@ -6,14 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Plus,
-  Trash2,
-  Copy,
-  Check,
-  AlertTriangle,
-  Link,
-} from "lucide-react";
+import { Plus, Copy, Check, AlertTriangle } from "lucide-react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Button } from "@/components/ui/button";
@@ -37,8 +30,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { HmacSecretList, type HmacSecretSummary } from "@/components/forms/HmacSecretList";
+import { ShareDisclosure, ShareSection } from "@/components/forms/ShareSection";
 import { authFetch } from "@/lib/api-client";
 import { copyToClipboard } from "@/lib/clipboard";
 import { toast } from "sonner";
@@ -49,20 +42,13 @@ import {
   embedIframeSnippet,
   signedFieldError,
   signedFieldFromChoice,
-  signedFieldsLabel,
 } from "@/lib/embed-snippet";
 
 // ============================================================================
 // Types
 // ============================================================================
 
-interface EmbedSecret {
-  id: string;
-  name: string;
-  is_active: boolean;
-  signed_field: string | null;
-  created_at: string;
-}
+type EmbedSecret = HmacSecretSummary;
 
 interface EmbedSecretCreated extends EmbedSecret {
   raw_secret: string;
@@ -107,6 +93,7 @@ export function EmbedSettingsDialog({
   const [isDeleting, setIsDeleting] = useState(false);
   const deleteInFlightRef = useRef(false);
   const [updatingSecretId, setUpdatingSecretId] = useState<string | null>(null);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
   const updatingSecretIdsRef = useRef(new Set<string>());
 
   const {
@@ -298,124 +285,42 @@ export function EmbedSettingsDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <Tabs defaultValue="secrets" className="mt-2 min-w-0">
-            <TabsList className="grid min-h-14 w-full grid-cols-2">
-              <TabsTrigger className="min-h-11" value="secrets">Secrets</TabsTrigger>
-              <TabsTrigger className="min-h-11" value="guide">Integration Guide</TabsTrigger>
-            </TabsList>
-
-            {/* ============ Secrets Tab ============ */}
-            <TabsContent value="secrets" className="space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-muted-foreground">
-                  Shared secrets used to verify embed requests via HMAC-SHA256.
-                </p>
+          <div className="min-w-0 space-y-6">
+            <ShareSection
+              title="Embed Secrets"
+              description="Shared secrets used to verify embed requests via HMAC-SHA256."
+              action={
                 <Button
-                  size="sm"
-                  className="min-h-11 shrink-0"
+                  className="min-h-11"
                   onClick={() => setIsCreateOpen(true)}
                   disabled={isCreating || isDeleting}
                 >
-                  <Plus className="mr-2 h-4 w-4" />
+                  <Plus aria-hidden="true" className="size-4" />
                   Create Secret
                 </Button>
-              </div>
+              }
+            >
+              <HmacSecretList
+                secrets={secrets}
+                loading={isSecretsLoading}
+                busy={updatingSecretId !== null || isDeleting || isCreating}
+                error={isError}
+                errorDetail={error instanceof Error ? error.message : undefined}
+                onRetry={() => void refetch()}
+                onToggle={(secret) => void handleToggleActive(secret)}
+                onDelete={(secret) => {
+                  setDeleteError(null);
+                  setDeleteTarget(secret);
+                }}
+              />
+            </ShareSection>
 
-              {isSecretsLoading ? (
-                <div
-                  role="status"
-                  className="rounded-[var(--bf-radius-control)] border border-[color:var(--bf-info-soft)] bg-[color:var(--bf-info-soft)]/20 px-4 py-8 text-center text-sm text-muted-foreground"
-                >
-                  Loading embed secrets…
-                </div>
-              ) : isError ? (
-                <div
-                  role="alert"
-                  className="rounded-[var(--bf-radius-control)] border border-[color:var(--bf-danger-soft)] bg-[color:var(--bf-danger-soft)]/20 px-4 py-4 text-sm text-[var(--bf-danger)]"
-                >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <p>
-                      Couldn’t load embed secrets.
-                      {error instanceof Error ? ` ${error.message}` : ""}
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="min-h-11 shrink-0"
-                      onClick={() => void refetch()}
-                    >
-                      Retry
-                    </Button>
-                  </div>
-                </div>
-              ) : secrets.length === 0 ? (
-                <div className="rounded-[var(--bf-radius-control)] border border-dashed border-[color:var(--bf-info-soft)] px-4 py-8 text-center text-muted-foreground">
-                  <Link className="mx-auto mb-2 h-8 w-8 opacity-50" />
-                  <p className="text-sm">No embed secrets configured.</p>
-                  <p className="text-xs mt-1">
-                    Create a secret to enable iframe embedding.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {secrets.map((secret) => (
-                    <div
-                      key={secret.id}
-                      className="flex flex-col gap-3 rounded-[var(--bf-radius-surface)] border border-border/70 bg-card p-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex min-w-0 flex-wrap items-center gap-3">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium [overflow-wrap:anywhere]">{secret.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            Created{" "}
-                            {new Date(secret.created_at).toLocaleDateString()}
-                          </p>
-                        </div>
-                        <Badge
-                          variant="secondary"
-                          className={secret.is_active ? "bg-[var(--bf-success-soft)] text-[var(--bf-success)]" : undefined}
-                        >
-                          {secret.is_active ? "Active" : "Inactive"}
-                        </Badge>
-                        <Badge variant="outline" className="[overflow-wrap:anywhere]">
-                          {signedFieldsLabel(secret.signed_field)}
-                        </Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="min-h-11"
-                          disabled={updatingSecretId === secret.id || isDeleting}
-                          onClick={() => void handleToggleActive(secret)}
-                        >
-                          {updatingSecretId === secret.id
-                            ? "Updating..."
-                            : secret.is_active
-                              ? "Deactivate"
-                              : "Activate"}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-11"
-                          aria-label={`Delete ${secret.name}`}
-                          onClick={() => setDeleteTarget(secret)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </TabsContent>
-
-            {/* ============ Integration Guide Tab ============ */}
-            <TabsContent value="guide" className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                Embed this app in an iframe using HMAC-signed URLs.
-              </p>
+            <ShareDisclosure
+              title="Integration Guide"
+              description="Embed this app in an iframe using HMAC-signed URLs."
+              open={isGuideOpen}
+              onOpenChange={setIsGuideOpen}
+            >
               <SignedFieldsControl
                 legend="Example Signed Fields"
                 value={snippetSignedFields}
@@ -450,8 +355,8 @@ export function EmbedSettingsDialog({
                   )}
                 </Button>
               </div>
-            </TabsContent>
-          </Tabs>
+            </ShareDisclosure>
+          </div>
         </DialogContent>
       </Dialog>
 

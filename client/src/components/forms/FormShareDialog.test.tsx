@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderWithProviders, screen, waitFor } from "@/test-utils";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils";
 
 const mockAuthFetch = vi.fn();
 vi.mock("@/lib/api-client", () => ({
@@ -233,8 +233,9 @@ describe("FormShareDialog", () => {
 		);
 		expect(screen.getByText("Hidden")).toBeInTheDocument();
 		expect(screen.getByText("Transparent")).toBeInTheDocument();
-		const rotateButton = screen.getByRole("button", { name: "Rotate" });
-		expect(rotateButton.parentElement).toHaveClass("justify-end");
+		expect(
+			within(screen.getByRole("region", { name: "Rotate Embed Code" })).getByRole("button", { name: "Rotate" }),
+		).toBeEnabled();
 
 		await user.click(screen.getByRole("switch", { name: "Published" }));
 		expect(
@@ -345,6 +346,11 @@ describe("FormShareDialog", () => {
 		expect(
 			await screen.findByText("No embed secrets configured."),
 		).toBeInTheDocument();
+		expect(
+			screen.getAllByRole("tab", { selected: true }).map(tab => tab.textContent),
+		).toEqual(["HMAC"]);
+		expect(screen.getByRole("tablist")).toHaveAttribute("data-variant", "line");
+		expect(screen.getByRole("button", { name: /Example Embed Code/ })).toHaveAttribute("aria-expanded", "false");
 		expect(mockAuthFetch).toHaveBeenCalledWith(
 			"/api/forms/form-1/embed-secrets",
 		);
