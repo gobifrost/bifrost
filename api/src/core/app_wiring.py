@@ -254,7 +254,7 @@ def install_request_context_middleware(app: FastAPI) -> None:
     counter for engine-token requests carrying an ``engine_workflow_id`` claim.
     """
     from shared import access_checks
-    from src.core.rate_limit import get_client_ip
+    from src.core.client_address import client_address
     from src.core.request_actor import (
         actor_from_token_payload,
         resolve_self_reported_surface,
@@ -324,7 +324,7 @@ def install_request_context_middleware(app: FastAPI) -> None:
 
         # ``request.client`` is None on a worker-local Unix-socket request;
         # record no IP rather than the sentinel "unknown".
-        ip_address = None if request.client is None else get_client_ip(request)
+        ip_address = client_address(request)
         user_agent = request.headers.get("user-agent")
         surface_header = request.headers.get("x-bifrost-surface")
 

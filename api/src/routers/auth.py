@@ -62,6 +62,7 @@ from src.models.contracts.passkeys import (
 )
 from src.config import get_settings
 from src.core.auth import CurrentActiveUser, get_original_human_user
+from src.core.client_address import client_address
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
 from src.core.principal import UserPrincipal
@@ -367,7 +368,7 @@ async def login(
     if request:
         proof = request.cookies.get(trusted_device_cookie_name(user.id))
         fingerprint = MFAService.trusted_device_fingerprint(proof)
-        client_ip = request.client.host if request.client else None
+        client_ip = client_address(request)
 
         if fingerprint and await mfa_service.is_device_trusted(user.id, fingerprint, client_ip):
             # Trusted device - skip MFA verification
@@ -680,7 +681,7 @@ async def verify_mfa_login(
 
     if is_recovery:
         # Verify recovery code
-        client_ip = request.client.host if request and request.client else None
+        client_ip = client_address(request) if request else None
         if not await mfa_service.verify_recovery_code(user.id, mfa_request.code, client_ip):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -699,7 +700,7 @@ async def verify_mfa_login(
         proof = secrets.token_urlsafe(32)
         fingerprint = MFAService.trusted_device_fingerprint(proof)
         assert fingerprint is not None
-        client_ip = request.client.host if request.client else None
+        client_ip = client_address(request)
 
         await mfa_service.create_trusted_device(
             user_id=user.id,
