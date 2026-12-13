@@ -24,6 +24,8 @@ from src.services.audit_retention.archiver import (
     plan_archive,
     retention_info,
     select_batch,
+    snapshot_query,
+    snapshot_row,
 )
 from src.services.audit_retention.format import (
     ArchiveVerifyError,
@@ -134,7 +136,8 @@ async def lease(db_session: AsyncSession):
 
 
 async def _segments(db: AsyncSession, seeded: Seeded) -> list[Segment]:
-    rows = await select_batch(db, cutoff=CUTOFF)
+    records = await db.execute(snapshot_query().where(AuditLog.id.in_(seeded.ids)))
+    rows = [snapshot_row(*record) for record in records]
     await db.commit()
     assert {r.action for r in rows} == {seeded.action}, "rows outside this test were eligible"
     segments = build_segments(rows)
@@ -165,6 +168,24 @@ async def _catalog(db: AsyncSession, seeded: Seeded) -> list[AuditArchiveSegment
 @pytest.mark.e2e
 @pytest.mark.asyncio
 class TestAuditArchiver:
+    async def test_interleaved_events_fill_one_group_before_applying_limit(self, db_session, old_rows):
+        between = datetime(2001, 1, 1, 6, tzinfo=UTC)
+        global_id = uuid4()
+        db_session.add_all([
+            AuditLog(id=global_id, action=old_rows.action, created_at=between, organization_id=None),
+            AuditLog(id=uuid4(), action=old_rows.action, created_at=between + timedelta(days=1),
+                     organization_id=old_rows.org_id),
+        ])
+        await db_session.flush()
+
+        rows = await select_batch(db_session, cutoff=CUTOFF, limit=2)
+        assert [r.id for r in rows] == old_rows.ids[:2]
+        assert [r.id for r in await select_batch(db_session, cutoff=CUTOFF)] == old_rows.ids[:2]
+        assert [r.id for r in await select_batch(db_session, cutoff=between)] == old_rows.ids[:1]
+
+        await db_session.execute(delete(AuditLog).where(AuditLog.id.in_(old_rows.ids[:2])))
+        assert [r.id for r in await select_batch(db_session, cutoff=CUTOFF)] == [global_id]
+
     async def test_archive_moves_rows_to_verified_segments(self, db_session, store, old_rows, lease):
         segments = await _segments(db_session, old_rows)
         assert len(segments) == 2

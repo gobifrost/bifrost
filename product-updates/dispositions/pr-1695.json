@@ -1,0 +1,12 @@
+{
+  "key": "pr:1695",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine performance fix that reduces fragmentation of new audit archives without changing retention settings or requiring operator action.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1695"
+    ]
+  }
+}

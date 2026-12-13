@@ -8,7 +8,7 @@ A runner that lost its lease therefore can never delete anything.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -97,10 +97,27 @@ async def select_batch(
     limit: int = BATCH_ROWS,
     max_bytes: int = BATCH_BYTES,
 ) -> list[ArchiveRow]:
-    """Oldest events created before ``cutoff``, bounded by row count and encoded size."""
+    """Fill a bounded segment for the oldest eligible event's organization and UTC day."""
+    # Choose the group before applying the row limit. Each verified commit
+    # removes its rows, so the next call (including a retry) needs no cursor.
+    oldest = (await db.execute(
+        select(AuditLog.organization_id, AuditLog.created_at)
+        .where(AuditLog.created_at < cutoff)
+        .order_by(AuditLog.created_at, AuditLog.id)
+        .limit(1)
+    )).first()
+    if oldest is None:
+        return []
+
+    org_id, created_at = oldest
+    start = created_at.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     result = await db.execute(
         snapshot_query()
-        .where(AuditLog.created_at < cutoff)
+        .where(
+            AuditLog.organization_id == org_id,
+            AuditLog.created_at >= start,
+            AuditLog.created_at < min(cutoff, start + timedelta(days=1)),
+        )
         .order_by(AuditLog.created_at, AuditLog.id)
         .limit(limit)
     )
