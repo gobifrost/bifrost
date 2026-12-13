@@ -253,17 +253,12 @@ async def record_file_activity(
     actor_id: UUID | str | None,
     *,
     kind: Literal["read", "write"],
-    db: AsyncSession,
 ) -> None:
-    include, metered_organization_id = await resolve_metering_organization_id(
-        db, organization_id=organization_id, solution_id=solution_id
-    )
-    if not include:
-        return
+    """Use the authorized read tier or the committed file metadata scope."""
     await record_resource_activity(
         resource_type="file",
         resource_id=location,
-        organization_id=metered_organization_id,
+        organization_id=organization_id,
         solution_id=solution_id,
         kind=kind,
         actor_id=actor_id,

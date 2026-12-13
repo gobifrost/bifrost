@@ -208,8 +208,19 @@ async def test_read_prefers_solution_tier_over_org_and_global(monkeypatch) -> No
             ("doc.txt", "global"): b"global",
         },
     )
+    activity = AsyncMock()
+    monkeypatch.setattr("src.services.usage_metering.record_resource_activity", activity)
+    caller = _caller(org_id=None)
     result = await sdk_read_file(
-        _caller(), path="doc.txt", location="reports", scope=None
+        caller, path="doc.txt", location="reports", scope=None
+    )
+    activity.assert_awaited_once_with(
+        resource_type="file",
+        resource_id="reports",
+        organization_id=ORG_ID,
+        solution_id=SOLUTION_ID,
+        actor_id=caller.user.user_id,
+        kind="read",
     )
     assert result.content == b"own"
     assert result.binary is False
@@ -224,9 +235,13 @@ async def test_read_falls_through_tiers_in_order(monkeypatch) -> None:
     backend = _backend(
         monkeypatch, files={("doc.txt", "global"): b"shared"}
     )
+    activity = AsyncMock()
+    monkeypatch.setattr("src.services.usage_metering.record_resource_activity", activity)
     result = await sdk_read_file(
         _caller(), path="doc.txt", location="reports", scope=None
     )
+    assert activity.await_args.kwargs["organization_id"] is None
+    assert activity.await_args.kwargs["solution_id"] is None
     assert result.content == b"shared"
     assert [c.kwargs["scope"] for c in backend.read.await_args_list] == [
         str(SOLUTION_ID),

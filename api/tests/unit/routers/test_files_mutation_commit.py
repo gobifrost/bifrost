@@ -57,6 +57,16 @@ def mutation_context(monkeypatch):
     return ctx, db
 
 
+def _observe_activity(monkeypatch, events):
+    async def record(**kwargs):
+        assert kwargs["organization_id"] == ORG_ID
+        assert kwargs["solution_id"] == SOLUTION_ID
+        assert kwargs["kind"] == "write"
+        events.append("meter")
+
+    monkeypatch.setattr("src.services.usage_metering.record_resource_activity", record)
+
+
 @pytest.mark.asyncio
 async def test_cloud_write_commits_metadata_before_publishing(
     monkeypatch, mutation_context
@@ -64,6 +74,7 @@ async def test_cloud_write_commits_metadata_before_publishing(
     from shared import sdk_files as sdk_files_module
 
     events: list[str] = []
+    _observe_activity(monkeypatch, events)
     backend = MagicMock()
     backend.write = AsyncMock(side_effect=lambda *_args, **_kwargs: events.append("write"))
     storage = MagicMock()
@@ -96,7 +107,7 @@ async def test_cloud_write_commits_metadata_before_publishing(
         db,
     )
 
-    assert events == ["write", "metadata", "commit", "publish"]
+    assert events == ["write", "metadata", "commit", "meter", "publish"]
 
 
 @pytest.mark.asyncio
@@ -107,6 +118,7 @@ async def test_cloud_delete_commits_metadata_before_publishing(
     from src.services import file_policy_service
 
     events: list[str] = []
+    _observe_activity(monkeypatch, events)
     backend = MagicMock()
     backend.delete = AsyncMock(
         side_effect=lambda *_args, **_kwargs: events.append("delete")
@@ -137,7 +149,7 @@ async def test_cloud_delete_commits_metadata_before_publishing(
         db,
     )
 
-    assert events == ["delete", "metadata", "commit", "publish"]
+    assert events == ["delete", "metadata", "commit", "meter", "publish"]
 
 
 @pytest.mark.asyncio

@@ -141,7 +141,6 @@ async def sdk_read_file(
             selected_tier.solution_id if selected_tier else None,
             caller.user.user_id if caller.user else None,
             kind="read",
-            db=caller.db,
         )
         return FileReadResult(content=content, binary=binary)
     except FileServiceError:
@@ -492,6 +491,7 @@ async def sdk_write_file(
             from src.services.file_storage.object_storage import FileObjectStorage
 
             s3_path = resolve_s3_key(location, effective_scope, path)
+            install_org = await install_org_id(caller, solution_id)
             await FileStorageService(caller.db).record_file_write_metadata(
                 location=location,
                 scope=effective_scope,
@@ -503,7 +503,7 @@ async def sdk_write_file(
                 updated_by=updated_by,
                 user_id=str(caller.user.user_id),
                 solution_id=solution_id,
-                org_id=await install_org_id(caller, solution_id),
+                org_id=install_org,
             )
             # The yielded DB dependency commits after the response body is
             # sent. Commit here so a successful write response and its
@@ -512,7 +512,7 @@ async def sdk_write_file(
             from src.services.usage_metering import record_file_activity
 
             metered_org_id = (
-                await install_org_id(caller, solution_id)
+                install_org
                 if solution_id is not None
                 else scope_to_org_id(location, effective_scope)
             )
@@ -523,7 +523,6 @@ async def sdk_write_file(
                     solution_id,
                     caller.user.user_id,
                     kind="write",
-                    db=caller.db,
                 )
             await publish_file_change(
                 location=location,
@@ -639,7 +638,6 @@ async def sdk_delete_file(
                     solution_id,
                     caller.user.user_id,
                     kind="write",
-                    db=caller.db,
                 )
             await publish_file_change(
                 location=location,
