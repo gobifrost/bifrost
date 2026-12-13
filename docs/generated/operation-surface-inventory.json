@@ -11966,10 +11966,10 @@
     }
   ],
   "counts": {
-    "cli": 196,
+    "cli": 197,
     "manifest": 16,
     "mcp": 108,
-    "rest": 805,
+    "rest": 807,
     "sdk": 21
   },
   "schema_version": 1,
@@ -12462,6 +12462,15 @@
         "path": [
           "requirements",
           "remove"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "retention",
+          "export"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -15035,6 +15044,20 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/maintenance/reimport",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/maintenance/run-retention/export",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/maintenance/run-retention/export/{job_id}",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

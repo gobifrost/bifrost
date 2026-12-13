@@ -223,6 +223,9 @@ IDENTITY_MODELS: set[str] = {
     # The catalog of archived audit segments: belongs with AuditLog, read by
     # date range and reach, never name-resolved through the cascade.
     "AuditArchiveSegment",
+    # Execution payloads resolve by segment ID with an exact organization
+    # check. Maintenance exports select by completion date, never by name.
+    "PayloadArchiveSegment",
     # A Solution install belongs to a scope (organization_id) but is never
     # resolved by name with cascade — it is identity, like Organization.
     "Solution",
