@@ -355,7 +355,7 @@ class integrations:
             or not result.mapping.organization_id
         ):
             raise UserError("Expected one authorized organization mapping.")
-        return result.mapping
+        return _validate_mapping_instance(result.mapping, instance)
 
     @staticmethod
     async def upsert_mapping(

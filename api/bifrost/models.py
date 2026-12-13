@@ -52,6 +52,7 @@ class UserPublic(BaseModel):
     mfa_enabled: bool
     created_at: datetime | None
     updated_at: datetime | None
+    identity_kind: str | None = None
     invite_status: str = "active"
     registration_url: str | None = None
 

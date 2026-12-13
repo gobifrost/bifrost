@@ -122,7 +122,8 @@ class users:
             if user is None:
                 continue
             if (
-                not user.is_active or user.organization_id != organization_id
+                not user.is_active or not user.is_verified or user.identity_kind is not None
+                or user.organization_id != organization_id
                 or user.email.lower() != address or (match and match.id != user.id)
             ):
                 raise UserError("Could not verify a unique active user in the organization.")
