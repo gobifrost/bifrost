@@ -2225,6 +2225,14 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     "src.jobs.consumers.agent_run.AgentRunConsumer._cancel_watcher": (1, "Cancel flag; only stops a run."),
     "src.jobs.schedulers.worker_metrics_sampling.sample_worker_metrics": (1, "Worker metrics."),
     "src.jobs.schedulers.workflow_operation_usage_flush._drain_day_key": (1, "Operation usage counters."),
+    "src.jobs.schedulers.usage_metering_flush._stage_day_key": (
+        5,
+        "Stages and recovers Reporting activity counter batches.",
+    ),
+    "src.services.usage_metering.record_resource_activity": (
+        1,
+        "Atomically preserves one reporting activity high-water mark.",
+    ),
     "src.repositories.config.ConfigRepository.get_for_sdk": (
         1, "Point read of database-backed config after caller authorization; external callers bypass this cache.",
     ),

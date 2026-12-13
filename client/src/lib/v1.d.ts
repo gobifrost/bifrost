@@ -496,7 +496,7 @@ export interface paths {
          * Get Current User Info
          * @description Get current authenticated user information.
          *
-         *     Returns user info, including roles effective in the user's current organization.
+         *     Returns user info, including directly assigned and included roles.
          *
          *     Args:
          *         current_user: Current authenticated user (from JWT)
@@ -9001,6 +9001,26 @@ export interface paths {
          * @description Get per-execution workflow resource usage for a time window.
          */
         get: operations["get_workflow_resource_report_api_reports_workflow_resources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/explore/{report}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explore Report
+         * @description Rank usage and investigate individual contributors in the caller's authorized scope.
+         */
+        get: operations["explore_report_api_reports_explore__report__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28623,6 +28643,152 @@ export interface components {
              */
             dirty_since?: string | null;
         };
+        /** ReportPoint */
+        ReportPoint: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Value */
+            value: number;
+        };
+        /** ReportRow */
+        ReportRow: {
+            /** Organization Id */
+            organization_id?: string | null;
+            /**
+             * Organization
+             * @default Global
+             */
+            organization: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Resource Id */
+            resource_id?: string | null;
+            /** Name */
+            name: string;
+            /** Solution Id */
+            solution_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Provider */
+            provider?: string | null;
+            /** Initiator */
+            initiator?: string | null;
+            /** Initiator Id */
+            initiator_id?: string | null;
+            /** Execution Identity */
+            execution_identity?: string | null;
+            /** Ai Cost */
+            ai_cost?: string | null;
+            /** Provider Cost */
+            provider_cost?: string | null;
+            /** Calculated Cost */
+            calculated_cost?: string | null;
+            /**
+             * Unpriced Calls
+             * @default 0
+             */
+            unpriced_calls: number;
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Reasoning Tokens
+             * @default 0
+             */
+            reasoning_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /**
+             * Cache Write Tokens
+             * @default 0
+             */
+            cache_write_tokens: number;
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /** Uses */
+            uses?: number | null;
+            /** Users */
+            users?: number | null;
+            /** Failures */
+            failures?: number | null;
+            /** Cpu Seconds */
+            cpu_seconds?: number | null;
+            /** Min Cpu Seconds */
+            min_cpu_seconds?: number | null;
+            /** Max Cpu Seconds */
+            max_cpu_seconds?: number | null;
+            /** Min Duration Ms */
+            min_duration_ms?: number | null;
+            /** Max Duration Ms */
+            max_duration_ms?: number | null;
+            /** Min Peak Memory Bytes */
+            min_peak_memory_bytes?: number | null;
+            /** Max Peak Memory Bytes */
+            max_peak_memory_bytes?: number | null;
+            /** Max Peak Cpu Cores */
+            max_peak_cpu_cores?: number | null;
+            /** Max Peak Process Rss Bytes */
+            max_peak_process_rss_bytes?: number | null;
+            /** Measured Cpu */
+            measured_cpu?: number | null;
+            /** Measured Memory */
+            measured_memory?: number | null;
+            /** Measured Duration */
+            measured_duration?: number | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Average Bytes */
+            average_bytes?: number | null;
+            /** Growth Bytes */
+            growth_bytes?: number | null;
+            /** Observed Days */
+            observed_days?: number | null;
+            /** Items */
+            items?: number | null;
+            /** Documents */
+            documents?: number | null;
+            /** Index Bytes */
+            index_bytes?: number | null;
+            /** As Of */
+            as_of?: string | null;
+            /** Reads */
+            reads?: number | null;
+            /** Writes */
+            writes?: number | null;
+            /** Searches */
+            searches?: number | null;
+            /** Matched */
+            matched?: number | null;
+            /** Last Read */
+            last_read?: string | null;
+            /** Last Write */
+            last_write?: string | null;
+            /** Last Used */
+            last_used?: string | null;
+            /** Finding */
+            finding?: string | null;
+        };
         /** RequiredInstructionsResponse */
         RequiredInstructionsResponse: {
             /** Instructions */
@@ -32751,6 +32917,49 @@ export interface components {
              * @description File size in bytes
              */
             size: number;
+        };
+        /** UsageBreakdown */
+        UsageBreakdown: {
+            /**
+             * Report
+             * @enum {string}
+             */
+            report: "overview" | "ai" | "workflows" | "storage" | "activity" | "reconciliation";
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Rows */
+            rows: components["schemas"]["ReportRow"][];
+            /** Total Rows */
+            total_rows: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Trends */
+            trends?: components["schemas"]["ReportPoint"][];
+            /** Ai Cost */
+            ai_cost?: string | null;
+            /** Cpu Seconds */
+            cpu_seconds?: number | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Sessions */
+            sessions?: number | null;
+            /** Coverage */
+            coverage?: string[];
         };
         /**
          * UsageReportResponse
@@ -51470,6 +51679,60 @@ export interface operations {
             };
         };
     };
+    explore_report_api_reports_explore__report__get: {
+        parameters: {
+            query?: {
+                start_date?: string | null;
+                end_date?: string | null;
+                org_id?: string | null;
+                source?: "all" | "executions" | "chat" | "agents";
+                group_by?: string;
+                resource_id?: string | null;
+                resource_type?: ("app" | "table" | "knowledge_namespace" | "file" | "agent" | "form" | "workflow") | null;
+                kind?: ("tables" | "knowledge" | "files" | "archives" | "database") | null;
+                coverage?: ("observed" | "unknown") | null;
+                solution_id?: string | null;
+                model?: string | null;
+                provider?: string | null;
+                agent_id?: string | null;
+                workflow_id?: string | null;
+                workflow?: string | null;
+                initiator_id?: string | null;
+                status?: string | null;
+                sort?: string | null;
+                inactive_days?: number | null;
+                include_unknown?: boolean;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                report: "overview" | "ai" | "workflows" | "storage" | "activity" | "reconciliation";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageBreakdown"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_pricing_api_settings_ai_pricing_get: {
         parameters: {
             query?: never;
@@ -56245,7 +56508,10 @@ export interface operations {
     };
     "apps.get": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Record one production App launch */
+                launch?: boolean;
+            };
             header?: never;
             path: {
                 application_ref: string;

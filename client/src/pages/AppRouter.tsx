@@ -9,16 +9,19 @@
  * - /apps/:slug/* - Published mode (uses live files)
  */
 
+import { useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AppLoadingSkeleton } from "@/components/jsx-app/AppLoadingSkeleton";
 import { RouteUnavailableState } from "@/components/layout/RouteUnavailableState";
 import { useApplication } from "@/hooks/useApplications";
+import { apiClient } from "@/lib/api-client";
 import { isAppFrame } from "@/lib/auth-token";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentChrome } from "@/lib/useDocumentChrome";
 import { useApplicationName } from "@/lib/applicationName";
+import { appLaunchSessionId } from "@/lib/app-launch-session";
 import { term, useTerminology } from "@/lib/terminology";
 import { BundledAppShell } from "@/components/jsx-app/BundledAppShell";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -57,6 +60,29 @@ export function AppRouter({ preview = false }: AppRouterProps) {
 		logo: application?.logo,
 		enabled: !isEmbed,
 	});
+
+	useEffect(() => {
+		if (preview || error || !application?.is_published) return;
+		// Session storage can be blocked in an embedded app. Metering is best effort.
+		async function recordLaunch(id: string, slug: string) {
+			await apiClient.GET("/api/applications/{application_ref}", {
+				params: {
+					path: { application_ref: slug },
+					query: { launch: true },
+				},
+				headers: { "X-Bifrost-App-Session": appLaunchSessionId(id) },
+			});
+		}
+		void recordLaunch(application.id, application.slug).catch(() => {
+			console.warn("App launch measurement unavailable.");
+		});
+	}, [
+		application?.id,
+		application?.slug,
+		application?.is_published,
+		error,
+		preview,
+	]);
 
 	// Loading state
 	if (isLoading) {

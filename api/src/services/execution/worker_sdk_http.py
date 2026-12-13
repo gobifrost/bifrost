@@ -314,6 +314,13 @@ SDK_RUNTIME_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/sdk/runtime/data-provider-cache/write": frozenset({"POST"}),
 }
 
+# Reporting is a read-only workflow SDK surface.  Reuse the same route object
+# that serves the UI and standalone CLI so an engine call keeps the identical
+# authorization, scope, response schema, and audit behavior.
+REPORT_ROUTE_METHODS: dict[str, frozenset[str]] = {
+    "/api/reports/explore/{report}": frozenset({"GET"}),
+}
+
 
 def build_worker_sdk_app() -> Any:
     """Build a minimal ASGI app mounting only the existing SDK routes.
@@ -343,6 +350,7 @@ def build_worker_sdk_app() -> Any:
     from src.routers.organizations import router as organizations_router
     from src.routers.platform_jobs import router as platform_jobs_router
     from src.routers.roles import router as roles_router
+    from src.routers.usage_reports import router as usage_reports_router
     from src.routers.sdk_modules import router as sdk_modules_router
     from src.routers.sdk_runtime import router as sdk_runtime_router
     from src.routers.tables import router as tables_router
@@ -580,6 +588,14 @@ def build_worker_sdk_app() -> Any:
             app.router.routes.append(route)
             selected += 1
     expected += sum(len(methods) for methods in SDK_RUNTIME_ROUTE_METHODS.values())
+
+    for route in usage_reports_router.routes:
+        wanted = REPORT_ROUTE_METHODS.get(getattr(route, "path", None), frozenset())
+        methods = getattr(route, "methods", None) or frozenset()
+        if wanted and methods & wanted:
+            app.router.routes.append(route)
+            selected += 1
+    expected += sum(len(methods) for methods in REPORT_ROUTE_METHODS.values())
 
 
     if selected != expected:

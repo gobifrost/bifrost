@@ -208,6 +208,9 @@ class KnowledgeStorageDaily(Base):
         ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True
     )
     namespace: Mapped[str] = mapped_column(String(255), nullable=False)
+    # ``document_count`` remains the physical vector/chunk count.  A logical
+    # source document is represented by its canonical chunk-zero row.
+    logical_document_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     document_count: Mapped[int] = mapped_column(Integer, default=0)
     size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(

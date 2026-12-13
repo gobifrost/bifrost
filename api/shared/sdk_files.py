@@ -93,6 +93,7 @@ async def sdk_read_file(
         )
         backend = get_backend(mode, caller.db)
         content: bytes | None = None
+        selected_tier = None
         had_allowed_tier = False
         for tier in tiers:
             if not await authorize_file_policy(
@@ -108,6 +109,7 @@ async def sdk_read_file(
             had_allowed_tier = True
             try:
                 content = await backend.read(path, location, scope=tier.scope)
+                selected_tier = tier
                 break
             except FileNotFoundError:
                 continue
@@ -131,6 +133,16 @@ async def sdk_read_file(
                 raise FileServiceError(
                     400, "File is binary. Use binary=true to read as base64."
                 ) from exc
+        from src.services.usage_metering import record_file_activity
+
+        await record_file_activity(
+            location,
+            selected_tier.organization_id if selected_tier else None,
+            selected_tier.solution_id if selected_tier else None,
+            caller.user.user_id if caller.user else None,
+            kind="read",
+            db=caller.db,
+        )
         return FileReadResult(content=content, binary=binary)
     except FileServiceError:
         raise
@@ -305,9 +317,7 @@ async def sdk_file_stat(
             )
             if not allowed:
                 continue
-            stat = await get_file_stat(
-                caller.db, path, location, tier.scope, mode
-            )
+            stat = await get_file_stat(caller.db, path, location, tier.scope, mode)
             if stat.exists:
                 return stat
         from src.models import FileStatResponse
@@ -320,25 +330,38 @@ async def sdk_file_stat(
 
 
 async def _mutation_conflict_detail(
-    caller: FileCaller, current: Any, *, location: str, scope: str | None,
-    path: str, solution_id: UUID | None, create_only: bool = False,
+    caller: FileCaller,
+    current: Any,
+    *,
+    location: str,
+    scope: str | None,
+    path: str,
+    solution_id: UUID | None,
+    create_only: bool = False,
     expected_version: str | None = None,
 ) -> dict[str, object] | None:
     if create_only and current.exists:
         detail: dict[str, object] = {
-            "reason": "file_exists", "path": path,
+            "reason": "file_exists",
+            "path": path,
             "message": "File already exists; read it before replacing it.",
             "current_version": current.version,
             "current_last_modified": current.last_modified,
             "current_updated_by": current.updated_by,
         }
     elif expected_version is not None and not current.exists:
-        detail = {"reason": "file_missing", "path": path,
-                  "expected_version": expected_version, "message": "File no longer exists."}
+        detail = {
+            "reason": "file_missing",
+            "path": path,
+            "expected_version": expected_version,
+            "message": "File no longer exists.",
+        }
     elif expected_version is not None and current.version != expected_version:
         detail = {
-            "reason": "version_conflict", "path": path,
-            "expected_version": expected_version, "current_version": current.version,
+            "reason": "version_conflict",
+            "path": path,
+            "expected_version": expected_version,
+            "current_version": current.version,
             "message": "File changed after it was read.",
             "current_last_modified": current.last_modified,
             "current_updated_by": current.updated_by,
@@ -349,23 +372,35 @@ async def _mutation_conflict_detail(
     if location == "workspace":
         # Workspace's final authorizer raises on denial. This is only a probe:
         # an allowed mutation still returns a conflict when read is unavailable.
-        from src.services.authorization.enforce import decide_for, load_caller, org_target
+        from src.services.authorization.enforce import (
+            decide_for,
+            load_caller,
+            org_target,
+        )
         from src.services.authorization.explain import permission_entry
 
         # Inspect existing authority for disclosure only. This is a decision,
         # not a named operation guard from which conversion should grant powers.
         readable = decide_for(
             await load_caller(caller.db, caller.user),
-            permission_entry("repository.read"), org_target(None),
+            permission_entry("repository.read"),
+            org_target(None),
         ).allowed
     else:
         readable = await authorize_file_policy(
-            caller, action="read", location=location, scope=scope,
-            path=path, solution_id=solution_id,
+            caller,
+            action="read",
+            location=location,
+            scope=scope,
+            path=path,
+            solution_id=solution_id,
         )
     if readable:
         return detail
-    return {"reason": "precondition_failed", "message": "File mutation precondition failed."}
+    return {
+        "reason": "precondition_failed",
+        "message": "File mutation precondition failed.",
+    }
 
 
 async def sdk_write_file(
@@ -428,8 +463,13 @@ async def sdk_write_file(
                 mode,
             )
             conflict = await _mutation_conflict_detail(
-                caller, current_stat, location=location, scope=effective_scope,
-                path=path, solution_id=solution_id, create_only=create_only,
+                caller,
+                current_stat,
+                location=location,
+                scope=effective_scope,
+                path=path,
+                solution_id=solution_id,
+                create_only=create_only,
                 expected_version=expected_version,
             )
             if conflict is not None:
@@ -446,7 +486,7 @@ async def sdk_write_file(
             path, content_bytes, location, updated_by, scope=effective_scope
         )
         if mode == "cloud":
-            from shared.file_paths import resolve_s3_key
+            from shared.file_paths import SCOPE_SKIP, resolve_s3_key, scope_to_org_id
             from src.core.pubsub import publish_file_change
             from src.services.file_storage import FileStorageService
             from src.services.file_storage.object_storage import FileObjectStorage
@@ -469,6 +509,22 @@ async def sdk_write_file(
             # sent. Commit here so a successful write response and its
             # notification never race ahead of durable metadata.
             await caller.db.commit()
+            from src.services.usage_metering import record_file_activity
+
+            metered_org_id = (
+                await install_org_id(caller, solution_id)
+                if solution_id is not None
+                else scope_to_org_id(location, effective_scope)
+            )
+            if metered_org_id is not SCOPE_SKIP:
+                await record_file_activity(
+                    location,
+                    cast(UUID | None, metered_org_id),
+                    solution_id,
+                    caller.user.user_id,
+                    kind="write",
+                    db=caller.db,
+                )
             await publish_file_change(
                 location=location,
                 scope=effective_scope,
@@ -541,8 +597,13 @@ async def sdk_delete_file(
                 mode,
             )
             conflict = await _mutation_conflict_detail(
-                caller, current_stat, location=location, scope=effective_scope,
-                path=path, solution_id=solution_id, expected_version=expected_version,
+                caller,
+                current_stat,
+                location=location,
+                scope=effective_scope,
+                path=path,
+                solution_id=solution_id,
+                expected_version=expected_version,
             )
             if conflict is not None:
                 raise FileServiceError(409, conflict)
@@ -569,6 +630,17 @@ async def sdk_delete_file(
             # Do not acknowledge or publish the deletion while its metadata
             # is still visible to another transaction.
             await caller.db.commit()
+            from src.services.usage_metering import record_file_activity
+
+            if metadata_org_id is not SCOPE_SKIP:
+                await record_file_activity(
+                    location,
+                    cast(UUID | None, metadata_org_id),
+                    solution_id,
+                    caller.user.user_id,
+                    kind="write",
+                    db=caller.db,
+                )
             await publish_file_change(
                 location=location,
                 scope=effective_scope,
@@ -711,12 +783,19 @@ async def sdk_signed_url(
                 content_type=content_type,
                 solution_id=solution_id,
             )
-            request = await FileStorageService(caller.db).generate_signed_upload_request(
+            request = await FileStorageService(
+                caller.db
+            ).generate_signed_upload_request(
                 path=s3_path,
                 content_type=content_type,
                 expires_in=expires_in,
             )
-        return SignedUrlResult(url=request.url, path=s3_path, expires_in=expires_in, headers=dict(request.headers))
+        return SignedUrlResult(
+            url=request.url,
+            path=s3_path,
+            expires_in=expires_in,
+            headers=dict(request.headers),
+        )
     except FileServiceError:
         raise
 
@@ -775,7 +854,10 @@ def file_move_dedupe_key(
 
 def file_move_lock_key(location: str, scope: str) -> str:
     """Scheduler lock: one running move job per location and scope."""
-    return "files.move:" + hashlib.sha256(f"{location}:{scope}".encode("utf-8")).hexdigest()
+    return (
+        "files.move:"
+        + hashlib.sha256(f"{location}:{scope}".encode("utf-8")).hexdigest()
+    )
 
 
 def _move_path_error(location: str, scope: str, path: str) -> str | None:
@@ -792,7 +874,9 @@ def _move_path_error(location: str, scope: str, path: str) -> str | None:
     return None
 
 
-def _move_item_error(location: str, scope: str, source: str, destination: str) -> str | None:
+def _move_item_error(
+    location: str, scope: str, source: str, destination: str
+) -> str | None:
     """Why an item cannot be moved, checked before any policy or storage probe."""
     from shared.file_paths import resolve_s3_key
 
@@ -887,7 +971,9 @@ async def sdk_enqueue_file_moves(
     from src.services.solution_scope import inbound_allowed_for_context
 
     if location == "workspace":
-        raise FileServiceError(400, "files.move does not support the workspace location")
+        raise FileServiceError(
+            400, "files.move does not support the workspace location"
+        )
     try:
         validate_location_name(location)
         effective_scope = await resolve_effective_scope(caller, location, scope)
@@ -968,7 +1054,9 @@ async def sdk_enqueue_file_moves(
                 )
             )
             continue
-        work.append(FileMoveWorkItem(index=index, source=source, destination=destination))
+        work.append(
+            FileMoveWorkItem(index=index, source=source, destination=destination)
+        )
 
     total = len(items)
     return await platform_jobs.enqueue_platform_job(
@@ -989,7 +1077,9 @@ async def sdk_enqueue_file_moves(
         ),
         dedupe_key=dedupe_key,
         # A request with nothing to move must not queue behind a running move.
-        resource_lock_key=file_move_lock_key(location, effective_scope) if work else None,
+        resource_lock_key=file_move_lock_key(location, effective_scope)
+        if work
+        else None,
         priority=50 if work else 100,
         organization_id=organization_id,
         requested_by_user_id=caller.user.user_id,

@@ -9,7 +9,7 @@ import logging
 from datetime import date
 from typing import Any
 
-from sqlalchemy import String, case, delete, func, select
+from sqlalchemy import String, delete, func, select
 
 from src.core.database import get_session_factory
 from src.models.orm import KnowledgeStorageDaily, KnowledgeStore
@@ -28,7 +28,8 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
     Size calculation:
     - Content: octet_length(content)
     - Metadata: octet_length(metadata::text)
-    - Embedding: 6144 bytes (1536 floats x 4 bytes per float)
+    - Embedding: pg_column_size(embedding), preserving the stored vector's
+      actual dimension and representation
     - Attachments: original image bytes billed to the owning document scope
 
     Returns:
@@ -61,6 +62,9 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
                     KnowledgeStore.organization_id,
                     KnowledgeStore.namespace,
                     func.count(KnowledgeStore.id).label("doc_count"),
+                    func.count(KnowledgeStore.id)
+                    .filter(KnowledgeStore.chunk_index == 0)
+                    .label("logical_doc_count"),
                     func.sum(
                         func.coalesce(func.octet_length(KnowledgeStore.content), 0)
                         + func.coalesce(
@@ -69,10 +73,7 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
                             ),
                             0,
                         )
-                        + case(
-                            (KnowledgeStore.embedding.isnot(None), 6144),
-                            else_=0,
-                        )
+                        + func.coalesce(func.pg_column_size(KnowledgeStore.embedding), 0)
                         + func.coalesce(image_bytes, 0)
                     ).label("size_bytes"),
                 )
@@ -84,13 +85,16 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
 
             # Insert rows for today
             total_docs = 0
+            total_logical_docs = 0
             total_bytes = 0
             rows = []
 
             for row in rows_data:
                 doc_count = row.doc_count or 0
+                logical_doc_count = row.logical_doc_count or 0
                 size_bytes = row.size_bytes or 0
                 total_docs += doc_count
+                total_logical_docs += logical_doc_count
                 total_bytes += size_bytes
 
                 rows.append(
@@ -98,6 +102,7 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
                         snapshot_date=today,
                         organization_id=row.organization_id,
                         namespace=row.namespace,
+                        logical_document_count=logical_doc_count,
                         document_count=doc_count,
                         size_bytes=size_bytes,
                     )
@@ -110,7 +115,7 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
             size_mb = round(total_bytes / 1048576, 2)
             logger.info(
                 f"✓ Knowledge storage refreshed: "
-                f"{len(rows)} rows, {total_docs} documents, {size_mb} MB total "
+                f"{len(rows)} rows, {total_docs} chunks, {total_logical_docs} logical documents, {size_mb} MB total "
                 f"(deleted {deleted_count} old rows)"
             )
 
@@ -118,6 +123,7 @@ async def refresh_knowledge_storage_daily() -> dict[str, Any]:
                 "date": today.isoformat(),
                 "rows": len(rows),
                 "total_documents": total_docs,
+                "total_logical_documents": total_logical_docs,
                 "total_size_bytes": total_bytes,
                 "total_size_mb": size_mb,
             }

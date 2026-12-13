@@ -16,7 +16,17 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import Numeric, String, bindparam, case, cast, false, func, literal_column, select
+from sqlalchemy import (
+    Numeric,
+    String,
+    bindparam,
+    case,
+    cast,
+    false,
+    func,
+    literal_column,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
@@ -70,9 +80,7 @@ async def check_table_action_or_403(
         table.solution_id,
     )
     allowed = evaluate_action(action, policies, row, user)
-    await record_table_policy(
-        db, table, policies, user, action=action, allowed=allowed
-    )
+    await record_table_policy(db, table, policies, user, action=action, allowed=allowed)
     if allowed:
         return
 
@@ -114,12 +122,7 @@ def _escape_like(value: str) -> str:
 
 def _document_id_prefix_like_pattern(prefix: str) -> str:
     """Build a slash-escaped LIKE pattern for literal document ID prefixes."""
-    return (
-        prefix.replace("/", "//")
-        .replace("%", "/%")
-        .replace("_", "/_")
-        + "%"
-    )
+    return prefix.replace("/", "//").replace("%", "/%").replace("_", "/_") + "%"
 
 
 def _build_document_filters(base_query: Any, where: dict[str, Any]) -> Any:
@@ -142,45 +145,71 @@ def _build_document_filters(base_query: Any, where: dict[str, Any]) -> Any:
             for op, op_value in value.items():
                 if op == "eq":
                     if isinstance(op_value, (bool, int, float)):
-                        base_query = base_query.where(Document.data.contains({field: op_value}))
+                        base_query = base_query.where(
+                            Document.data.contains({field: op_value})
+                        )
                     else:
-                        base_query = base_query.where(json_field.astext == str(op_value))
+                        base_query = base_query.where(
+                            json_field.astext == str(op_value)
+                        )
                 elif op == "ne":
                     if isinstance(op_value, (bool, int, float)):
-                        base_query = base_query.where(~Document.data.contains({field: op_value}))
+                        base_query = base_query.where(
+                            ~Document.data.contains({field: op_value})
+                        )
                     else:
-                        base_query = base_query.where(json_field.astext != str(op_value))
+                        base_query = base_query.where(
+                            json_field.astext != str(op_value)
+                        )
                 elif op == "contains":
                     # Case-insensitive substring search
                     escaped = _escape_like(str(op_value))
-                    base_query = base_query.where(json_field.astext.ilike(f"%{escaped}%"))
+                    base_query = base_query.where(
+                        json_field.astext.ilike(f"%{escaped}%")
+                    )
                 elif op == "starts_with":
                     escaped = _escape_like(str(op_value))
-                    base_query = base_query.where(json_field.astext.ilike(f"{escaped}%"))
+                    base_query = base_query.where(
+                        json_field.astext.ilike(f"{escaped}%")
+                    )
                 elif op == "ends_with":
                     escaped = _escape_like(str(op_value))
-                    base_query = base_query.where(json_field.astext.ilike(f"%{escaped}"))
+                    base_query = base_query.where(
+                        json_field.astext.ilike(f"%{escaped}")
+                    )
                 elif op in ("gt", "gte", "lt", "lte"):
-                    if isinstance(op_value, (int, float)) and not isinstance(op_value, bool):
+                    if isinstance(op_value, (int, float)) and not isinstance(
+                        op_value, bool
+                    ):
                         # CASE protects the cast regardless of planner predicate ordering.
                         lhs = case(
-                            (func.jsonb_typeof(json_field) == "number",
-                             cast(json_field.astext, Numeric)),
+                            (
+                                func.jsonb_typeof(json_field) == "number",
+                                cast(json_field.astext, Numeric),
+                            ),
                             else_=None,
                         )
                         rhs = op_value
                     else:
                         lhs = json_field.astext
                         rhs = str(op_value)
-                    comparison = {"gt": lhs.__gt__, "gte": lhs.__ge__,
-                                  "lt": lhs.__lt__, "lte": lhs.__le__}[op]
+                    comparison = {
+                        "gt": lhs.__gt__,
+                        "gte": lhs.__ge__,
+                        "lt": lhs.__lt__,
+                        "lte": lhs.__le__,
+                    }[op]
                     base_query = base_query.where(comparison(rhs))
                 elif op in ("in", "in_"):
                     if isinstance(op_value, list):
+
                         def _jsonb_text(v: Any) -> str:
                             if isinstance(v, bool):
-                                return str(v).lower()  # True -> "true", False -> "false"
+                                return str(
+                                    v
+                                ).lower()  # True -> "true", False -> "false"
                             return str(v)
+
                         base_query = base_query.where(
                             json_field.astext.in_([_jsonb_text(v) for v in op_value])
                         )
@@ -374,9 +403,7 @@ class DocumentRepository:
         if query_params.document_ids is not None:
             unique_document_ids = list(dict.fromkeys(query_params.document_ids))
             base_query = base_query.where(
-                Document.id.in_(unique_document_ids)
-                if unique_document_ids
-                else false()
+                Document.id.in_(unique_document_ids) if unique_document_ids else false()
             )
 
         document_id_pagination = (
@@ -448,9 +475,7 @@ class DocumentRepository:
                     Document.created_at.desc(), Document.id
                 )
             else:
-                base_query = base_query.order_by(
-                    Document.created_at.asc(), Document.id
-                )
+                base_query = base_query.order_by(Document.created_at.asc(), Document.id)
 
         # Apply pagination
         base_query = base_query.offset(query_params.offset).limit(query_params.limit)
@@ -499,6 +524,11 @@ async def get_table_document(
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
     await check_table_action_or_403("read", table, _row_from_doc(doc), user, db=db)
+    from src.services.usage_metering import record_table_read
+
+    await record_table_read(
+        table.id, table.organization_id, table.solution_id, user.user_id, db=db
+    )
     return DocumentPublic.model_validate(doc)
 
 
@@ -527,7 +557,14 @@ async def query_table_documents(
         # No rule grants read → empty result. Don't 403 to avoid leaking
         # the table's existence to unauthorized callers.
         await record_table_policy(
-            db, table, policies, user, action="read", allowed=False, hidden=0, returned=0
+            db,
+            table,
+            policies,
+            user,
+            action="read",
+            allowed=False,
+            hidden=0,
+            returned=0,
         )
         return DocumentListResponse(
             table_id=table.id,
@@ -548,6 +585,11 @@ async def query_table_documents(
         allowed=True,
         hidden=0,
         returned=len(documents),
+    )
+    from src.services.usage_metering import record_table_read
+
+    await record_table_read(
+        table.id, table.organization_id, table.solution_id, user.user_id, db=db
     )
     return DocumentListResponse(
         table_id=table.id,
@@ -585,4 +627,10 @@ async def count_table_documents(
         return DocumentCountResponse(count=0)
 
     repo = DocumentRepository(db, table)
-    return DocumentCountResponse(count=await repo.count(where, extra_where=read_filter))
+    count = await repo.count(where, extra_where=read_filter)
+    from src.services.usage_metering import record_table_read
+
+    await record_table_read(
+        table.id, table.organization_id, table.solution_id, user.user_id, db=db
+    )
+    return DocumentCountResponse(count=count)

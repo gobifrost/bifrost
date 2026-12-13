@@ -44,6 +44,7 @@ from src.services.execution.worker_sdk_http import (
     ORGANIZATION_ROUTE_METHODS,
     PLATFORM_JOB_ROUTE_METHODS,
     ROLES_ROUTE_METHODS,
+    REPORT_ROUTE_METHODS,
     SDK_CONTEXT_ROUTE_METHODS,
     SDK_MODULES_ROUTE_METHODS,
     SDK_RUNTIME_ROUTE_METHODS,
@@ -234,6 +235,7 @@ class TestRouteReuse:
         from src.routers.sdk_modules import router as sdk_modules_router
         from src.routers.sdk_runtime import router as sdk_runtime_router
         from src.routers.tables import router as tables_router
+        from src.routers.usage_reports import router as usage_reports_router
         from src.routers.users import router as users_router
         from src.routers.workflows import router as workflows_router
 
@@ -365,6 +367,12 @@ class TestRouteReuse:
             if (wanted := SDK_RUNTIME_ROUTE_METHODS.get(getattr(route, "path", None)))
             for method in (getattr(route, "methods", None) or set()) & wanted
         }
+        report_originals = {
+            (route.path, method): route
+            for route in usage_reports_router.routes
+            if (wanted := REPORT_ROUTE_METHODS.get(getattr(route, "path", None)))
+            for method in (getattr(route, "methods", None) or set()) & wanted
+        }
 
         app = build_worker_sdk_app()
         mounted = [route for route in app.router.routes if isinstance(route, APIRoute)]
@@ -458,6 +466,12 @@ class TestRouteReuse:
             if route.path in SDK_RUNTIME_ROUTE_METHODS
             for method in route.methods
         }
+        mounted_reports = {
+            (route.path, method): route
+            for route in mounted
+            if route.path in REPORT_ROUTE_METHODS
+            for method in route.methods
+        }
 
         # Only the selected routes, and the exact registered objects — no
         # copied handlers and no rest of the API surface.
@@ -545,6 +559,11 @@ class TestRouteReuse:
             assert route is runtime_originals[key]
             assert route.endpoint is runtime_originals[key].endpoint
 
+        assert set(mounted_reports) == set(report_originals)
+        for key, route in mounted_reports.items():
+            assert route is report_originals[key]
+            assert route.endpoint is report_originals[key].endpoint
+
         # The shared ``/api/tables/{table_id}`` path must not drag in its
         # GET/PATCH metadata siblings.
         assert {
@@ -579,6 +598,12 @@ class TestRouteReuse:
             | FILES_ROUTE_PATHS
             | KNOWLEDGE_ROUTE_PATHS
         )
+
+    def test_reporting_route_selection_is_exact(self):
+        """Workflow report reads reuse only the authorized explore route."""
+        assert REPORT_ROUTE_METHODS == {
+            "/api/reports/explore/{report}": frozenset({"GET"}),
+        }
 
     def test_ai_route_selection_is_exact(self):
         """Gate C5f/C5g mounts the AI unary routes and the streaming POST."""

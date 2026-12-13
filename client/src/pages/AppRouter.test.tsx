@@ -4,9 +4,14 @@ import { renderWithProviders, screen } from "@/test-utils";
 import { AppRouter } from "./AppRouter";
 const state = vi.hoisted(() => ({
 	query: vi.fn(),
+	get: vi.fn().mockResolvedValue({}),
 	embed: false,
 	shell: vi.fn(),
 	refetch: vi.fn(),
+}));
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/api-client")>()),
+	apiClient: { GET: state.get },
 }));
 vi.mock("@/hooks/useApplications", () => ({
 	useApplication: () => state.query(),
@@ -127,4 +132,22 @@ it("does not offer host navigation to an embedded user in an unavailable app", (
 		screen.getByRole("button", { name: "Try again" }),
 	).toBeInTheDocument();
 	expect(screen.getAllByRole("button")).toHaveLength(1);
+});
+
+it("records a published launch with the slug and a session key", () => {
+	renderRoute();
+	expect(state.get).toHaveBeenCalledWith(
+		"/api/applications/{application_ref}",
+		{
+			params: {
+				path: { application_ref: "sample" },
+				query: { launch: true },
+			},
+			headers: { "X-Bifrost-App-Session": expect.any(String) },
+		},
+	);
+});
+it("does not count previews of published apps", () => {
+	renderRoute(true);
+	expect(state.get).not.toHaveBeenCalled();
 });
