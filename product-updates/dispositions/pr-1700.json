@@ -1,0 +1,18 @@
+{
+  "key": "pr:1700",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Plugin version alignment and client base image maintenance for 2.2.0. The release security review covers the NGINX advisories.",
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://nginx.org/en/security_advisories.html"
+  },
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1700",
+      "Jack approved the official NGINX 1.31.11 Alpine image pinned to sha256:05bbdd396baa23e1a0d84ea5d8794b5fc2ff3f1039570159041fd859d7fec96e and merge after verification on 2026-12-13.",
+      "https://nginx.org/en/security_advisories.html"
+    ]
+  }
+}
