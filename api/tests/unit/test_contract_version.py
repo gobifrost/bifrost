@@ -455,7 +455,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Browser-only magic login settings models are also additive.
     # Thread append replaces receive/record_sent. The 2.1.1 development floor
     # already requires the matching build for this breaking SDK change.
-    "d5216302afccefb3da504a802cffe5b1523b496677201d19b32778ce34856611"
+    # Optional archival settings preserve the days-only legacy update.
+    "11ce6213e547cfbfab9060bcb293ce69600ab906d5dfe364528ce60baf76c393"
 )
 
 

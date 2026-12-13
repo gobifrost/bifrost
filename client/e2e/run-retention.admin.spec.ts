@@ -20,6 +20,27 @@ test("changes the run history window and previews a run from Maintenance", async
 	await page.reload();
 	await expect(days).toHaveValue("45");
 
+	const archivePayloads = card.getByRole("switch", {
+		name: "Archive completed payloads",
+	});
+	await expect(archivePayloads).not.toBeChecked();
+	async function setArchive(enabled: boolean) {
+		const saved = page.waitForResponse(response =>
+			response.request().method() === "PUT" &&
+			response.url().endsWith("/api/maintenance/run-retention/settings"),
+		);
+		await archivePayloads.click();
+		const response = await saved;
+		expect(response.ok()).toBe(true);
+		expect((await response.json()).settings.payload_days).toBe(enabled ? 7 : null);
+		await expect(archivePayloads).toBeChecked({ checked: enabled });
+	}
+	await setArchive(true);
+	await expect(
+		card.getByLabel("Archive completed payloads after (days)"),
+	).toHaveValue("7");
+	await setArchive(false);
+
 	await card.getByRole("button", { name: "Preview" }).click();
 	// Preview is a PlatformJob: claim plus child-process start puts its floor at 4-6s.
 	await expect(

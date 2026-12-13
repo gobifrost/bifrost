@@ -126,6 +126,7 @@ class WorkflowExecution(BaseModel):
     executed_by: str | None
     executed_by_name: str | None
     status: str
+    payload_archived: bool = False
     input_data: dict | None = None
     result: Any = None
     result_type: str | None

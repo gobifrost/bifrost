@@ -2,7 +2,7 @@
 
 import time
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -16,7 +16,7 @@ SETTINGS = "/api/maintenance/run-retention/settings"
 RUN = "/api/maintenance/run-retention/run"
 PREVIEW = "/api/maintenance/run-retention/preview"
 PUBLIC = "/api/run-retention"
-DEFAULTS = {"days": 30}
+DEFAULTS = {"days": 30, "payload_days": None, "archive_days": None, "archive_follow_retention": True}
 SUFFIX = "Finished runs are removed after 30 days."
 PLAN_KEYS = {
     "cutoff",
@@ -106,7 +106,7 @@ class TestRunRetentionApi:
         assert "last_run" in body
         public = e2e_client.get(PUBLIC, headers=org1_user.headers)
         assert public.status_code == 200, public.text
-        assert public.json() == DEFAULTS
+        assert public.json() == {"days": 30}
 
     def test_update_validates_and_is_audited(
         self, e2e_client, platform_admin, org1_user, restore_defaults
@@ -116,7 +116,7 @@ class TestRunRetentionApi:
 
         forever = e2e_client.put(SETTINGS, json={"days": None}, headers=platform_admin.headers)
         assert forever.status_code == 200, forever.text
-        assert forever.json()["settings"] == {"days": None}
+        assert forever.json()["settings"] == {**DEFAULTS, "days": None}
         assert forever.json()["info"]["days"] is None
 
         public = e2e_client.get(PUBLIC, headers=org1_user.headers)
@@ -130,8 +130,8 @@ class TestRunRetentionApi:
         newest = events.json()["entries"][0]
         assert newest["action"] == "settings.run_retention.update"
         assert newest["resource_type"] == "system_config"
-        assert newest["details"]["before"] == {"days": 30}
-        assert newest["details"]["after"] == {"days": None}
+        assert newest["details"]["before"] == DEFAULTS
+        assert newest["details"]["after"] == {**DEFAULTS, "days": None}
 
     def test_preview_counts(self, e2e_client, platform_admin):
         response = e2e_client.get(f"{PREVIEW}?days=30", headers=platform_admin.headers)
@@ -152,6 +152,9 @@ class TestRunRetentionApi:
             "workflow_runs": 0,
             "agent_runs": 0,
             "events": 0,
+            "payloads_to_archive": 0,
+            "payload_bytes": 0,
+            "archived_payloads_to_expire": 0,
         }
 
     def test_dry_run_job_reports_plan(self, e2e_client, platform_admin):
@@ -225,3 +228,75 @@ class TestRunRetentionApi:
         assert e2e_client.put(SETTINGS, json=DEFAULTS, headers=headers).status_code == 403
         assert e2e_client.post(RUN, json={"dry_run": True}, headers=headers).status_code == 403
         assert e2e_client.get(f"{PREVIEW}?days=30", headers=headers).status_code == 403
+
+
+@pytest.mark.e2e
+async def test_payload_archive_detail_and_export(
+    e2e_client, platform_admin, org1_user, db_session, restore_defaults
+):
+    """One retention job moves the payload and a second job proves the catalog can be exported."""
+    import gzip
+    import json
+    from datetime import timedelta
+
+    from src.models.orm.payload_archive import PayloadArchiveSegment
+    from src.services.audit_retention.export import export_key
+    from src.services.audit_retention.store import AuditArchiveStore
+    from src.config import get_settings
+
+    headers = platform_admin.headers
+    completed = datetime.now(UTC) - timedelta(days=10)
+    run = Execution(
+        workflow_name=f"archive-{uuid4()}", status=ExecutionStatus.SUCCESS,
+        parameters={"city": "Oslo"}, result={"answer": 42}, variables={"var": 123},
+        execution_context={"kind": "test"}, executed_by_name="Archive Test",
+        started_at=completed, completed_at=completed,
+    )
+    db_session.add(run)
+    await db_session.commit()
+    run_id = run.id
+    db_session.expunge_all()
+    path = f"/api/executions/{run_id}"
+    export = "/api/maintenance/run-retention/export"
+    body = {"start_date": completed.date().isoformat(), "end_date": completed.date().isoformat()}
+    job_id = None
+    try:
+        assert e2e_client.post(export, json=body, headers=org1_user.headers).status_code == 403
+        saved = e2e_client.put(SETTINGS, json={**DEFAULTS, "payload_days": 7}, headers=headers)
+        assert saved.status_code == 200, saved.text
+        assert _start_and_wait(e2e_client, headers, dry_run=False)["result"]["payloads_archived"] >= 1
+        stored = await db_session.get(Execution, run_id)
+        assert stored.payload_archive_id and stored.parameters is None and stored.result is None
+        assert e2e_client.get(path, headers=org1_user.headers).status_code == 403
+        detail = e2e_client.get(path, headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["payload_archived"] and detail.json()["input_data"] == {"city": "Oslo"}
+        assert e2e_client.get(path + "/result", headers=headers).json()["result"] == {"answer": 42}
+        assert e2e_client.get(path + "/variables", headers=headers).json() == {"var": 123}
+        accepted = e2e_client.post(export, json=body, headers=headers)
+        assert accepted.status_code == 202, accepted.text
+        job_id = accepted.json()["id"]
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            job = e2e_client.get(f"/api/platform-jobs/{job_id}", headers=headers).json()
+            if job["status"] == "succeeded":
+                break
+            assert job["status"] not in {"failed", "cancelled"}, job
+            time.sleep(0.25)
+        download = e2e_client.get(f"{export}/{job_id}", headers=headers)
+        assert download.status_code == 200, download.text
+        rows = [json.loads(line) for line in gzip.decompress(download.content).splitlines()]
+        assert next(r for r in rows if r["execution_id"] == str(run_id))["parameters"] == {"city": "Oslo"}
+    finally:
+        await db_session.rollback()
+        segment_id = await db_session.scalar(select(Execution.payload_archive_id).where(Execution.id == run_id))
+        await db_session.execute(delete(Execution).where(Execution.id == run_id))
+        store = AuditArchiveStore(get_settings())
+        if segment_id:
+            segment = await db_session.get(PayloadArchiveSegment, segment_id)
+            if segment and segment.row_count == 1:
+                await store.delete(segment.object_key)
+                await db_session.delete(segment)
+        await db_session.commit()
+        if job_id:
+            await store.delete(export_key(UUID(job_id)))
