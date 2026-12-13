@@ -64,7 +64,7 @@ class PendingExecution(TypedDict):
     execution_origin: str | None
     agent_id: str | None
     # Trusted agent-tool provenance, separate from user-supplied parameters.
-    thread_trigger: NotRequired[dict[str, Any] | None]
+    thread_trigger: NotRequired[dict[str, Any]]
     event: dict[str, Any] | None  # EventContext fields if event-triggered; None otherwise
     artifact_workspace_id: str | None
     # Run lineage bound to this execution (shared.run_lineage). Absent on
@@ -103,7 +103,7 @@ def pending_execution_record(
     impersonation_provenance: dict[str, str] | None = None,
 ) -> PendingExecution:
     """The execution context an executor needs to run the workflow."""
-    return {
+    record: PendingExecution = {
         "execution_id": execution_id,
         "workflow_id": workflow_id,
         "script_name": script_name,
@@ -122,13 +122,15 @@ def pending_execution_record(
         "is_agent": is_agent,
         "execution_origin": execution_origin,
         "agent_id": agent_id,
-        "thread_trigger": thread_trigger,
         "event": event,
         "artifact_workspace_id": artifact_workspace_id,
         "lineage": lineage,
         "impersonation_provenance": impersonation_provenance,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
+    if thread_trigger is not None:
+        record["thread_trigger"] = thread_trigger
+    return record
 
 
 class ActiveExecution(TypedDict):
