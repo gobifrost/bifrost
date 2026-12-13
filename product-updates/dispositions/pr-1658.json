@@ -1,12 +1,18 @@
 {
   "key": "pr:1658",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Routine workflow validation hardening with the existing metadata API and editor flow.",
+  "classification": "highlight",
+  "entry_ids": [
+    "bbd399dc-bb60-484a-9b1c-4735f29f5e83"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1658"
+      "https://github.com/gobifrost/bifrost/pull/1658",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1658"
   }
 }

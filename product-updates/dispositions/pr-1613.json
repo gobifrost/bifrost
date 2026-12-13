@@ -1,12 +1,14 @@
 {
   "key": "pr:1613",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Routine fix: removes a duplicated assistant message when reopening a completed chat. No new user-facing capability or configuration.",
+  "classification": "highlight",
+  "entry_ids": [
+    "122c6e1b-356a-4a79-ab42-aa3efc940be8"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1613"
+      "https://github.com/gobifrost/bifrost/pull/1613",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
   }
 }
