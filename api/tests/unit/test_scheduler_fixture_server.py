@@ -34,6 +34,28 @@ def test_chat_completion_non_stream_contract_remains_openai_compatible_json() ->
     }
 
 
+def test_addressed_fixture_non_stream_selects_the_advertised_thread_trigger_tool() -> None:
+    payload = chat_completion_payload({
+        "model": "fixture-addressed-chat",
+        "messages": [{
+            "role": "user",
+            "content": "Please confirm this Teams channel message is attached to the right ticket.",
+        }],
+        "tools": [
+            {"function": {"name": "delegate_to_specialist", "description": "Delegate the task."}},
+            {"function": {"name": "wf_thread_trigger_tool_fixture", "description": "Read the addressed Teams trigger"}},
+        ],
+    })
+
+    completion = ChatCompletion.model_validate(payload)
+    tool_calls = completion.choices[0].message.tool_calls
+    assert completion.choices[0].finish_reason == "tool_calls"
+    assert tool_calls is not None
+    assert [(call.function.name, json.loads(call.function.arguments)) for call in tool_calls] == [
+        ("wf_thread_trigger_tool_fixture", {}),
+    ]
+
+
 def test_chat_completion_stream_contract_is_openai_compatible_sse() -> None:
     events = chat_completion_stream_events({"model": "fixture-chat", "stream": True})
     encoded = encode_sse_events(events).decode()

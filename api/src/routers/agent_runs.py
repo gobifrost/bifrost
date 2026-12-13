@@ -56,7 +56,7 @@ from src.models.orm.agents import Agent
 from src.models.orm.ai_usage import AIUsage
 from src.models.orm.summary_backfill_job import SummaryBackfillJob
 from src.core.redis_client import get_redis_client
-from src.routers.agent_run_sdk import detail_router, enqueue_router
+from src.routers.agent_run_sdk import detail_router, enqueue_router, thread_router
 from src.services.agent_run_usage_summary import summarize_run_usage
 from src.services.agent_write_policy import caller_user_id
 from src.services.authorization.enforce import (
@@ -943,6 +943,7 @@ async def dry_run_agent_run(
 
 
 router.routes.extend(enqueue_router.routes)
+router.routes.extend(thread_router.routes)
 
 
 @router.post("/execute")

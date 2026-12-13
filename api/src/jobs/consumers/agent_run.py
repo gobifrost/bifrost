@@ -300,13 +300,14 @@ class AgentRunConsumer:
                 acting = loaded_actor
 
                 is_addressed = agent_run.trigger_type == ADDRESSED_TRIGGER
-                if is_addressed:
+                thread_job = is_addressed and agent_run.trigger_source == "thread.job"
+                if is_addressed and not thread_job:
                     # An older API may have queued this turn with connector authority.
                     # The verified actor is already durable, including on continuations.
                     agent_run.run_user_id = agent_run.acting_user_id
                     agent_run.permission_workflow_id = None
                 is_chat_trigger = trigger_type == "chat" or context.get("trigger_type") == "chat"
-                if (is_chat_trigger or is_addressed) and not is_specialist:
+                if (is_chat_trigger or is_addressed) and not is_specialist and not thread_job:
                     agent_execution_mode = await AIBehaviorService(
                         db
                     ).resolve_agent_run_execution_mode(agent_run)
@@ -452,6 +453,12 @@ class AgentRunConsumer:
                 if runtime_caller.ctx is None:
                     raise ValueError("Agent run caller is unavailable")
 
+                thread_context = None
+                if thread_job:
+                    from src.services.agent_intake import job_thread_context
+
+                    thread_context = await job_thread_context(db, agent_run, runtime_caller)
+
                 if is_specialist:
                     from src.services.specialist_threads import prepare_turn
 
@@ -491,6 +498,7 @@ class AgentRunConsumer:
                     acting=acting,
                     agent_execution_mode=agent_execution_mode,
                     specialist_turn=specialist_turn,
+                    thread_context=thread_context,
                 ))
 
                 # Cancel watcher: polls Redis flag, force-cancels task if stuck
@@ -537,9 +545,11 @@ class AgentRunConsumer:
             # Update run record and flush buffered steps (brief DB session)
             duration_ms = int((time.time() - start_time) * 1000)
 
+            from src.services.events import QueuedDeliveries
+
             async def _write_result(
                 db: AsyncSession,
-            ) -> tuple[AgentRun, WorkDispatch | None] | None:
+            ) -> tuple[AgentRun, WorkDispatch | None, QueuedDeliveries] | None:
                 # Re-fetch the AgentRun in this session to update it, but only
                 # if it is still live. A scheduler may have already terminalized
                 # the row; in that case we must not overwrite the final status.
@@ -554,11 +564,17 @@ class AgentRunConsumer:
                     # An earlier attempt committed; only its acknowledgement
                     # was lost. Its summary dispatch, if any, is the
                     # reconciler's to hand off.
-                    return run_obj, None
+                    return run_obj, None, QueuedDeliveries()
                 consumer_applied_result = False
                 # A cancel requested after the executor finished does not
                 # undo the outcome it produced; the chat writer does the same.
                 if run_obj.status in ("running", "cancelling"):
+                    if thread_job and run_result.get("status", "completed") == "completed":
+                        from src.services.agent_intake import revalidate_addressed_run
+
+                        # Runtime credentials expire when the terminal status is written.
+                        assert runtime_caller is not None
+                        await revalidate_addressed_run(db, run_obj, runtime_caller)
                     run_obj.status = run_result.get("status", "completed")
                     run_obj.output = (
                         run_result.get("output")
@@ -597,6 +613,11 @@ class AgentRunConsumer:
                 # it is never stranded; failures and cancellations are not
                 # summarized (the UI offers regenerate from any state).
                 summary = None
+                deliveries = QueuedDeliveries()
+                if consumer_applied_result and thread_job and run_obj.status == "completed":
+                    from src.services.agent_intake import finish_thread_job
+
+                    deliveries = await finish_thread_job(db, run_obj)
                 if consumer_applied_result and specialist_turn is not None:
                     from src.services.specialist_threads import finish
 
@@ -610,7 +631,7 @@ class AgentRunConsumer:
                     summary = await stage_summary(db, run_obj.id)
 
                 await db.commit()
-                return run_obj, summary
+                return run_obj, summary, deliveries
 
             written = await run_with_database_retry(
                 self._session_factory,
@@ -621,7 +642,12 @@ class AgentRunConsumer:
             if written is None:
                 logger.info(f"Agent run {run_id}: final update skipped because row disappeared")
                 return
-            agent_run, summary = written
+            agent_run, summary, deliveries = written
+            await deliveries.hand_off()
+            if thread_job:
+                from src.services.execution.agent_run_dispatch import hand_off_agent_run
+
+                await hand_off_agent_run()
 
             # Clean up Redis Stream now that steps are committed to DB. Its TTL
             # bounds the leak if this best-effort delete cannot reach Redis.

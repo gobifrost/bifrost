@@ -66,6 +66,7 @@ export function ChatLayout({
 	const { data: conversation } = useConversation(
 		activeConversationId ?? undefined,
 	);
+	const readOnly = Boolean(conversation?.read_only);
 	const showChatNavigationTrigger = !isSidebarOpen || !isDesktop;
 	const chatTitle =
 		view === "artifacts"
@@ -103,7 +104,7 @@ export function ChatLayout({
 						</p>
 					)}
 			</div>
-			{view === "chat" && activeConversationId && (
+			{view === "chat" && activeConversationId && !readOnly && (
 				<ChatConversationSpaceMenu
 					conversationId={activeConversationId}
 					spaceId={conversation?.space_id}
@@ -189,6 +190,7 @@ export function ChatLayout({
 						conversationId={activeConversationId ?? undefined}
 						agentName={conversation?.agent_name}
 						textOnly={conversation?.channel === "specialist"}
+						readOnly={readOnly}
 						newConversationSpaceId={
 							activeConversationId ? undefined : selectedSpaceId ?? undefined
 						}

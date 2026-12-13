@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from bifrost.models import AgentConversationAddress
+
 
 def _agents_module():
     if "bifrost.agents" not in sys.modules:
@@ -222,7 +224,13 @@ async def test_run_passes_run_as_to_enqueue(monkeypatch):
 
     assert result == "done"
     enqueue.assert_awaited_once_with(
-        "Contoso Agent", {"ticket_id": 7}, output_schema=None, run_as=_CONTOSO_USER
+        "Contoso Agent",
+        {"ticket_id": 7},
+        output_schema=None,
+        run_as=_CONTOSO_USER,
+        message_id=None,
+        respondent_user_id=None,
+        reply_workflow_id=None,
     )
     wait.assert_awaited_once_with(_RUN_ID, output_schema=None, timeout=5.0)
 
@@ -237,38 +245,53 @@ async def test_run_without_run_as_passes_none(monkeypatch):
     await mod.agents.run("Contoso Agent")
 
     enqueue.assert_awaited_once_with(
-        "Contoso Agent", None, output_schema=None, run_as=None
+        "Contoso Agent",
+        None,
+        output_schema=None,
+        run_as=None,
+        message_id=None,
+        respondent_user_id=None,
+        reply_workflow_id=None,
     )
 
 
 @pytest.mark.asyncio
-async def test_receive_sends_verified_address_and_returns_receipt(monkeypatch):
+async def test_enqueue_message_passes_receipt_parameters(monkeypatch):
     mod = _agents_module()
     response = MagicMock(status_code=202, is_success=True)
     response.json.return_value = {
-        "receipt_id": "receipt-1", "run_id": "run-1", "conversation_id": "conversation-1",
+        "receipt_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "run_id": _RUN_ID,
+        "status": "queued",
     }
     client = MagicMock()
     client.engine_request = AsyncMock(return_value=response)
     monkeypatch.setattr(mod, "get_client", lambda: client)
-    user_id = "af903a97-c334-43f0-a844-b1265b824ad2"
-    address = mod.AgentConversationAddress(
-        subject="teams.channel", tenant_id="tenant-1",
-        external_conversation_id="channel-1", root_message_id="root-1",
+    message_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+
+    handle = await mod.agents.enqueue(
+        "Ticket Agent",
+        message_id=message_id,
+        respondent_user_id=_CONTOSO_USER,
+        reply_workflow_id="cccccccc-cccc-cccc-cccc-cccccccccccc",
     )
 
-    receipt = await mod.agents.receive(address, "message-1", user_id, "verified message")
-
-    assert receipt.receipt_id == "receipt-1"
-    call = client.engine_request.await_args
-    assert call.args == ("POST", "/api/agent-runs/receive")
-    assert call.kwargs["json"]["address"] == address.model_dump()
-    assert call.kwargs["json"]["author_user_id"] == user_id
+    assert handle.receipt_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    client.engine_request.assert_awaited_once_with(
+        "POST", "/api/agent-runs/enqueue", json={
+            "agent_name": "Ticket Agent",
+            "input": {},
+            "output_schema": None,
+            "message_id": message_id,
+            "respondent_user_id": _CONTOSO_USER,
+            "reply_workflow_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        },
+    )
 
 
 @pytest.mark.parametrize("qualifiers", [{}, {"subject": "project.issue", "root_message_id": "comment-7"}])
 def test_connectors_define_their_own_conversation_boundaries(qualifiers):
-    address = _agents_module().AgentConversationAddress(
+    address = AgentConversationAddress(
         tenant_id="account-1", external_conversation_id="issue-3",
         **qualifiers,
     )
@@ -279,32 +302,8 @@ def test_connectors_define_their_own_conversation_boundaries(qualifiers):
 def test_teams_channel_address_requires_verified_root_id():
     from pydantic import ValidationError
 
-    mod = _agents_module()
     with pytest.raises(ValidationError, match="root message ID"):
-        mod.AgentConversationAddress(
+        AgentConversationAddress(
             subject="teams.channel", tenant_id="tenant-1",
             external_conversation_id="channel-1",
         )
-
-
-@pytest.mark.asyncio
-async def test_record_sent_submits_confirmed_message_without_an_author(monkeypatch):
-    mod = _agents_module()
-    response = MagicMock(status_code=200, is_success=True)
-    response.json.return_value = {
-        "receipt_id": "receipt-1", "conversation_id": "conversation-1", "duplicate": True,
-    }
-    client = MagicMock()
-    client.engine_request = AsyncMock(return_value=response)
-    monkeypatch.setattr(mod, "get_client", lambda: client)
-    address = mod.AgentConversationAddress(tenant_id="tenant-1", external_conversation_id="dm-1")
-
-    receipt = await mod.agents.record_sent(address, "activity-5", "Your appointment starts at 2.")
-
-    assert receipt.duplicate
-    client.engine_request.assert_awaited_once_with(
-        "POST", "/api/agent-runs/record-sent", json={
-            "address": address.model_dump(), "organization_id": None,
-            "external_message_id": "activity-5", "content": "Your appointment starts at 2.",
-        },
-    )

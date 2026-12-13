@@ -197,8 +197,10 @@ EXECUTION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 # and summarization graph stays out of the worker SDK import closure.
 AGENT_RUN_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/agent-runs/enqueue": frozenset({"POST"}),
-    "/api/agent-runs/receive": frozenset({"POST"}),
-    "/api/agent-runs/record-sent": frozenset({"POST"}),
+    "/api/threads/append": frozenset({"POST"}),
+    "/api/threads/{thread_id}": frozenset({"GET", "PATCH"}),
+    "/api/threads/{thread_id}/share": frozenset({"POST"}),
+    "/api/threads/{thread_id}/share/{grant_id}": frozenset({"DELETE"}),
     "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
     "/api/agent-runs/{run_id}": frozenset({"GET"}),
 }
@@ -334,7 +336,7 @@ def build_worker_sdk_app() -> Any:
         install_request_context_middleware,
         register_exception_handlers,
     )
-    from src.routers.agent_run_sdk import detail_router, enqueue_router
+    from src.routers.agent_run_sdk import detail_router, enqueue_router, thread_router
     from src.routers.cli import router as sdk_router
     from src.routers.events import router as events_router
     from src.routers.executions import router as executions_router
@@ -470,7 +472,7 @@ def build_worker_sdk_app() -> Any:
 
     # The narrow agent-run routers expose only the SDK enqueue and detail
     # routes, so importing them avoids the main agent-run CRUD/tuning graph.
-    for agent_run_router in (detail_router, enqueue_router):
+    for agent_run_router in (detail_router, enqueue_router, thread_router):
         for route in agent_run_router.routes:
             wanted = AGENT_RUN_ROUTE_METHODS.get(
                 getattr(route, "path", None), frozenset()

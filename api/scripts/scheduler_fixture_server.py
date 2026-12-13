@@ -115,6 +115,7 @@ def prepare_solution_repository() -> None:
 NORTHBANK_SCHEDULING_QUESTION = "Is Northbank ready to schedule?"
 SPECIALIST_FOLLOWUP = "Who owns the follow-up?"
 SCHEDULING_FINDING = "The customer confirmed Thursday at 10 AM. Nina owns the ticket."
+THREAD_TRIGGER_TOOL_REQUEST = "Please confirm this Teams channel message is attached to the right ticket."
 
 
 def _chat_content(request: dict[str, object]) -> str:
@@ -189,6 +190,18 @@ def chat_completion_payload(request: dict[str, object]) -> dict[str, object]:
     }
     if request.get("model") == "fixture-missing-usage":
         del payload["usage"]
+    if request.get("model") == "fixture-addressed-chat":
+        tool_call = _chat_tool_call(request)
+        if tool_call is not None:
+            payload["choices"] = [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{key: value for key, value in tool_call.items() if key != "index"}],
+                },
+                "finish_reason": "tool_calls",
+            }]
     return payload
 
 
@@ -198,13 +211,30 @@ def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
     if not isinstance(messages, list) or not messages or not isinstance(tools, list):
         return None
     latest = messages[-1]
+    functions = {entry["function"]["name"]: entry["function"] for entry in tools}
     if latest.get("role") != "user":
         return None
     content = str(latest.get("content"))
-    functions = {entry["function"]["name"]: entry["function"] for entry in tools}
     if "[fixture:ask]" in content and "request_conversation_input" in functions:
         name = "request_conversation_input"
         arguments = {"question": "What is the synthetic confirmation code?"}
+    elif THREAD_TRIGGER_TOOL_REQUEST in content:
+        # The parent receives ordinary sender text and delegates it. The child
+        # receives that same text in its task and invokes its one exact bound
+        # workflow tool. Neither turn needs synthetic prompt metadata.
+        delegated = [name for name in functions if name.startswith("delegate_to_")]
+        workflow = next(
+            (name for name in functions if name.startswith("wf_thread_trigger_tool_")),
+            None,
+        )
+        if workflow is not None:
+            name = workflow
+            arguments = {}
+        elif len(delegated) == 1:
+            name = delegated[0]
+            arguments = {"task": content}
+        else:
+            return None
     elif NORTHBANK_SCHEDULING_QUESTION in content and "delegate_to_specialist" in functions:
         name = "delegate_to_specialist"
         description = functions[name]["description"]

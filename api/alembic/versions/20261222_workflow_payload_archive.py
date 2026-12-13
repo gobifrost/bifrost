@@ -1,7 +1,7 @@
 """Add verified workflow payload archive catalog and execution locator.
 
 Revision ID: 20261222_run_payload_archive
-Revises: 20261221_embed_signed_field
+Revises: 20261223_thread_binding
 
 Archive policy is intentionally not seeded: payload moves stay disabled until
 an administrator explicitly enables ``payload_days``.
@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "20261222_run_payload_archive"
-down_revision = "20261221_embed_signed_field"
+down_revision = "20261223_thread_binding"
 branch_labels = None
 depends_on = None
 

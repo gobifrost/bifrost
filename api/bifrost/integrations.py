@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from ._errors import UserError
 from .client import get_client, raise_for_status_with_detail
 from .models import IntegrationData, IntegrationMappingFindResult, IntegrationMappingResponse
 from ._context import resolve_scope, _execution_context
@@ -335,6 +336,26 @@ class integrations:
             return IntegrationMappingFindResult.model_validate(result)
         raise_for_status_with_detail(response)
         raise AssertionError("unreachable")
+
+    @staticmethod
+    async def require_mapping(
+        name: str, entity_id: str, *, instance: str | None = None,
+    ) -> IntegrationMappingResponse:
+        """Resolve a verified provider entity to one authorized organization.
+
+        Uses exact integration mapping lookup. Global, missing and ambiguous
+        mappings cannot route a tenant event. Never changes execution scope.
+        """
+        if not entity_id.strip():
+            raise UserError("An external entity ID is required.")
+        result = await integrations.find_mapping(name, entity_id, instance=instance)
+        if (
+            not result or result.status != "unique" or not result.mapping
+            or result.mapping.entity_id != entity_id
+            or not result.mapping.organization_id
+        ):
+            raise UserError("Expected one authorized organization mapping.")
+        return _validate_mapping_instance(result.mapping, instance)
 
     @staticmethod
     async def upsert_mapping(

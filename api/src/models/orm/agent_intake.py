@@ -24,8 +24,17 @@ class AgentConversationAddress(Base):
     organization_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE")
     )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="open", server_default=text("'open'")
+    )
+    assignee_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
-    __table_args__ = (Index("ix_agent_addresses_thread", text("(address - 'connection_id'::text)"), postgresql_using="hash"),)
+    __table_args__ = (
+        Index("ix_agent_addresses_thread", text("(address - 'connection_id'::text)"), postgresql_using="hash"),
+        Index("ix_agent_conversation_addresses_assignee_user_id", "assignee_user_id"),
+    )
 
 
 class AgentIntakeReceipt(Base):
@@ -37,7 +46,11 @@ class AgentIntakeReceipt(Base):
     )
     sequence: Mapped[int] = mapped_column(Integer)
     external_message_id: Mapped[str] = mapped_column(String(512))
-    author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), unique=True
+    )
+    author_grant: Mapped[dict | None] = mapped_column(JSONB)
+    author_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     respondent_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     fingerprint: Mapped[str] = mapped_column(String(64))
     run_id: Mapped[UUID | None] = mapped_column(
@@ -58,8 +71,11 @@ class AgentIntakeReceipt(Base):
     )
 
 
-class AgentSentReceipt(Base):
+class ThreadMessageReceipt(Base):
+    """External ID ledger for both directions. Keep the deployed table and keys."""
     __tablename__ = "agent_sent_receipts"
+
+    input_request_id: Mapped[UUID | None]
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     address_key: Mapped[str] = mapped_column(

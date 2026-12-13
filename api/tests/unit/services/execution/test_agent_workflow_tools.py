@@ -99,6 +99,9 @@ async def test_bound_tool_uses_original_user_for_authority_and_actor_for_effects
         "src.services.agent_write_policy.can_read_agent",
         allow_agent,
     )
+    trigger = MagicMock()
+    lookup = AsyncMock(return_value=trigger)
+    monkeypatch.setattr("src.services.agent_intake_address.workflow_thread_trigger", lookup)
     execute_tool = AsyncMock(return_value=MagicMock())
     monkeypatch.setattr("src.services.execution.service.execute_tool", execute_tool)
 
@@ -113,6 +116,8 @@ async def test_bound_tool_uses_original_user_for_authority_and_actor_for_effects
         result_wait_seconds=30,
     )
 
+    lookup.assert_awaited_once_with(session, caller, organization_id)
+    assert execute_tool.await_args.kwargs["thread_trigger"] == trigger.model_dump(mode="json")
     assert result is execute_tool.return_value
     assert require_calls == [
         (original_user_id, "agents.execute", organization_id),

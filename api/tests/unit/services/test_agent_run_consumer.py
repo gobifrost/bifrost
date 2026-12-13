@@ -1210,8 +1210,9 @@ def _recording_executor(runs: list[dict[str, Any]]):
             acting=None,
             agent_execution_mode=None,
             specialist_turn=None,
+            thread_context=None,
         ):
-            assert specialist_turn is None
+            assert specialist_turn is None and thread_context is None
             runs.append(
                 {
                     "caller": caller,
@@ -1535,8 +1536,9 @@ def _run_meeting_an_outage(
         acting=None,
         agent_execution_mode=None,
         specialist_turn=None,
+        thread_context=None,
     ):
-        assert specialist_turn is None
+        assert specialist_turn is None and thread_context is None
         self._buffer_ai_usage(
             agent=agent,
             run_id=run_id,

@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.models.enums import MessageRole
+from src.models.enums import ADDRESSED_CHANNEL, MessageRole
 from src.models.orm import Message
 from src.services.agent_executor import AgentExecutor
 from src.services.llm import LLMMessage, ToolCallRequest
@@ -69,27 +69,16 @@ async def test_history_stops_at_addressed_turn_user_message(executor: AgentExecu
         Message(id=current_user_id, role=MessageRole.USER, content="Current inbound", sequence=2),
         Message(id=uuid4(), role=MessageRole.ASSISTANT, content="Concurrent send", sequence=3),
     ]
-    message_result = MagicMock()
-    message_result.scalars.return_value.all.return_value = rows[:2]
-    anchor_result = MagicMock()
-    anchor_result.all.return_value = []
-
-    statements = []
-
-    async def execute(statement):
-        statements.append(statement)
-        sql = str(statement)
-        assert "sequence <=" in sql
-        assert current_user_id in statement.compile().params.values()
-        return message_result if len(statements) == 1 else anchor_result
-
+    # thread_history reads newest first and restores chronological order.
+    matching = MagicMock()
+    matching.all.return_value = [rows[1], rows[0]]
     session = executor._session_factory.return_value.__aenter__.return_value
-    session.execute.side_effect = execute
+    session.scalars.return_value = matching
     executor._get_default_system_prompt = AsyncMock(return_value="System")
 
     history = await executor._build_message_history(
         None,
-        SimpleNamespace(id=uuid4()),
+        SimpleNamespace(id=uuid4(), channel=ADDRESSED_CHANNEL),
         up_to_message_id=current_user_id,
     )
 
@@ -98,4 +87,7 @@ async def test_history_stops_at_addressed_turn_user_message(executor: AgentExecu
         ("assistant", "Earlier send"),
         ("user", "Current inbound"),
     ]
-    assert len(statements) == 2
+    session.scalars.assert_awaited_once()
+    statement = session.scalars.await_args.args[0]
+    assert "sequence <=" in str(statement)
+    assert current_user_id in statement.compile().params.values()

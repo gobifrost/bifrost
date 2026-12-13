@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterator, Mapping, get_type_hints, get_origin,
 from pydantic import BaseModel
 
 from bifrost._runtime_io import write_log
+from bifrost.models import ThreadTrigger
 
 from src.sdk.context import Caller, ExecutionContext, Organization
 from src.sdk.error_handling import WorkflowError
@@ -323,6 +324,7 @@ class ExecutionRequest:
     is_agent: bool = False
     execution_origin: str = "unknown"
     agent_id: str | None = None
+    thread_trigger: ThreadTrigger | None = None
     original_user_is_platform_admin: bool = False
     original_user_id: str | None = None
 
@@ -573,6 +575,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         is_agent=request.is_agent,
         execution_origin=request.execution_origin,
         agent_id=request.agent_id,
+        thread_trigger=request.thread_trigger,
         original_user_is_platform_admin=request.original_user_is_platform_admin,
         original_user_id=request.original_user_id,
         public_url=get_settings().public_url,

@@ -12,6 +12,7 @@ it("shows the agent as conversation context and groups deletion in chat actions"
 				title: "Review access",
 				updated_at: "2026-12-08T12:00:00Z",
 				last_message_preview: "I found two pending requests.",
+				read_only: false,
 			}}
 			active={false}
 			onSelect={vi.fn()}
@@ -40,6 +41,7 @@ it("offers persisted organization controls in the chat actions menu", async () =
 				title: "Review access",
 				updated_at: "2026-12-08T12:00:00Z",
 				last_message_preview: null,
+				read_only: false,
 			}}
 			active={false}
 			onSelect={vi.fn()}
@@ -76,6 +78,7 @@ it("opens the focused chat actions from a native context-menu gesture or keyboar
 		title: "Review access",
 		updated_at: "2026-12-08T12:00:00Z",
 		last_message_preview: null,
+		read_only: false,
 	};
 	const onDelete = vi.fn();
 	const { user } = renderWithProviders(
@@ -110,6 +113,7 @@ it("moves a focused reorder handle with the arrow keys", async () => {
 				title: "Review access",
 				updated_at: "2026-12-08T12:00:00Z",
 				last_message_preview: null,
+				read_only: false,
 			}}
 			active={false}
 			onSelect={vi.fn()}
@@ -133,4 +137,31 @@ it("moves a focused reorder handle with the arrow keys", async () => {
 
 	expect(onMoveEarlier).toHaveBeenCalledOnce();
 	expect(onMoveLater).toHaveBeenCalledOnce();
+});
+
+it("offers only a link for shared read-only correspondence", async () => {
+	const { user } = renderWithProviders(
+		<ConversationRecord
+			conversation={{
+				id: "shared",
+				title: "Ticket 123",
+				updated_at: "2026-12-08T12:00:00Z",
+				read_only: true,
+			}}
+			active={false}
+			onSelect={vi.fn()}
+			onDelete={vi.fn()}
+			work={{
+				nextUp: false,
+				onToggleNextUp: vi.fn(),
+				onOpenSnooze: vi.fn(),
+				onClearSnooze: vi.fn(),
+				onSetLabel: vi.fn(),
+			}}
+		/>,
+	);
+	expect(screen.getByText("Shared · Read Only")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Chat actions for Ticket 123" }));
+	expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+	expect(screen.getByRole("menuitem", { name: "Copy Chat Link" })).toBeVisible();
 });
