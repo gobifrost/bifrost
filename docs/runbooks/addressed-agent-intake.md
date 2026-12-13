@@ -1,154 +1,254 @@
 # Route Halo and Teams messages into agent conversations
 
-A workflow verifies the provider event and decides whether to act. `threads.append` records correspondence and returns a message ID. Pass that ID to `agents.enqueue` to schedule work, or to `agents.run` to wait for a result. Existing jobs without a message ID still take an agent name and structured input.
+This describes the development candidate. For the workflow decisions,
+see [SDK scenarios](../plans/agent-sdk-scenarios.md). The examples assume an
+authenticated provider event. Delivery helpers belong to the connector.
 
-## Teams DM or channel mention
+Record a message once with `threads.append`. When policy calls for a run,
+pass the returned `message_id` to `agents.enqueue`. Use `agents.run` to wait
+for a result. An append alone never dispatches an agent.
 
-Use the authenticated activity and a verified directory lookup for the **actual sender**. These examples assume the workflow has already rejected bot echoes and validated the destination. For a channel, use the root post ID even when the trigger is a nested reply. Appending earlier visible messages without enqueueing them is optional. A mention alone does not import Teams history.
+The caller's identity, effective organization and provider address determine
+continuity. Changing only the intake workflow preserves the conversation.
+The external message ID identifies a single action within it. The optional
+`author` label grants no authority. For interactive workflow turns, verify the
+sender and supply the matching Bifrost user ID as `run_as`.
 
-```python
-from bifrost import AgentConversationAddress, agents, threads
+### Halo staff note and external vendor automation
 
-address = AgentConversationAddress(
-    subject="teams.channel" if is_channel else "teams.dm",
-    tenant_id=tenant_id,
-    external_conversation_id=conversation_id,
-    root_message_id=root_post_id if is_channel else None,
-)
-message = await threads.append(
-    address, external_message_id=activity_id, content=text,
-    author=sender_display_name, organization_id=org_id,
-)
-if not is_channel or mentioned:
-    handle = await agents.enqueue(
-        message_id=message.message_id, run_as=verified_sender_id,
-        reply_workflow_id=delivery_workflow_id,
-    )
-```
-
-Omit the agent name for standard Chat. For a specialist, supply its name as the first argument. The workflow needs permission to act as the sender, whose own access controls the interactive turn. Set `respondent_user_id` when a different verified person should answer a question. A name or email in `author` is only a display label.
-
-## Halo ticket update
-
-Route on the action's real visibility. A ticket can have separate staff and customer conversations. Keep the authenticated Halo instance stable across company changes. A company number does not select a Bifrost organization. Resolve the organization explicitly under your own policy. If the client is unmapped, keep work internal to the provider and withhold client grants and delivery.
+Keep staff and customer visibility separate with different `subject` values.
+The stable Halo instance is `tenant_id`. A company number does not select a
+Bifrost organization. Only admit a conversational staff turn when the action
+is staff-visible and the connector has mapped the author to a verified active
+staff user. Do not treat a vendor, customer, or an unmapped author as staff.
 
 ```python
 from bifrost import AgentConversationAddress, agents, threads
 
+if not note.staff_only or verified_active_staff_user_id is None:
+    raise ValueError("Expected a verified private staff action")
+
 address = AgentConversationAddress(
-    subject="ticket.private" if staff_only else "ticket.public",
+    subject="ticket.private",
     tenant_id=halo_instance_id,
-    external_conversation_id=str(ticket.id),
+    external_conversation_id=str(note.ticket_id),
 )
 message = await threads.append(
-    address, external_message_id=str(action.id), content=action.note,
-    author=actual_sender_name, organization_id=org_id,
+    address,
+    external_message_id=str(note.action_id),
+    content=note.text,
+    author=note.author_display_name,
+    organization_id=resolved_org_id,
 )
-if policy_allows_worker:
-    handle = await agents.enqueue(
-        "Ticket Worker", {"ticket_id": ticket.id}, message_id=message.message_id,
+
+# Run this after either a new or duplicate append. It safely fills a crash gap
+# between recording the inbound action and binding its run.
+run = await agents.enqueue(
+    "Ticket Worker",
+    message_id=message.message_id,
+    run_as=verified_active_staff_user_id,
+    respondent_user_id=verified_technician_user_id,
+    reply_workflow_id=halo_delivery_workflow_id,
+)
+```
+
+Resolve `resolved_org_id` from verified connector routing. Do not derive it
+from a ticket or company value supplied in message text. The calling workflow
+needs authority to act as `verified_active_staff_user_id`. An unavailable or
+out-of-scope author is rejected. Do not turn that rejection into workflow
+automation.
+
+For a vendor's verified public reply, record the actual author. If policy
+permits, queue a named Worker under workflow authority. Keep the ticket
+writer responsible for outbound effects in this example. A vendor cannot
+confirm a customer's decision simply by replying on the same ticket.
+
+```python
+if not vendor_action.is_public:
+    raise ValueError("Private correspondence cannot enter the public thread")
+
+vendor_message = await threads.append(
+    AgentConversationAddress(
+        subject="ticket.public",
+        tenant_id=halo_instance_id,
+        external_conversation_id=str(ticket.id),
+    ),
+    external_message_id=str(vendor_action.id),
+    content=vendor_action.note,
+    author=vendor_action.author_display_name,
+    organization_id=resolved_org_id,
+)
+if vendor_policy_allows_worker:
+    job = await agents.enqueue(
+        "Ticket Worker",
+        {"ticket_id": ticket.id},
+        message_id=vendor_message.message_id,
     )
 ```
 
-The named job runs with the workflow's authority when the workflow omits `run_as`. The job gets the ticket ID as input and up to 20 correspondence messages through the triggering message as context. Tool traces stay private. Never let an external note select credentials or approve a change. Check the actual sender against any outstanding question before acting, including when a vendor replies on a customer's ticket. A denied human request must never be retried under workflow authority.
+Supplying structured `input` makes this an internal job. A structured job must
+name an agent and cannot ask a respondent or deliver a schema result as a text
+reply.
 
-An internal job with no reply workflow leaves delivery to the existing ticket writer. For a text job that delegates delivery, pass `reply_workflow_id` and disable the old writer for that effect. A structured output schema cannot be delivered as a text reply.
+### Teams DM or channel mention
 
-## Proactive messages
+Use the verified Entra tenant and the authenticated sender. A channel address
+requires its root post ID, including when the inbound activity is a reply.
+Only append messages the provider actually exposed. A mention does not import
+the rest of a channel.
 
-Send through the provider first. Record the acknowledged provider ID and exact delivered text. If the send result is uncertain, reconcile with the provider before retrying.
+```python
+address = AgentConversationAddress(
+    subject="teams.channel" if activity.is_channel else "teams.dm",
+    tenant_id=activity.entra_tenant_id,
+    external_conversation_id=activity.channel_or_chat_id,
+    root_message_id=activity.root_post_id if activity.is_channel else None,
+)
+message = await threads.append(
+    address,
+    external_message_id=activity.id,
+    content=activity.text,
+    author=activity.sender_display_name,
+    organization_id=resolved_org_id,
+)
+if not activity.is_channel or activity.mentions_bifrost:
+    run = await agents.enqueue(
+        message_id=message.message_id,
+        run_as=verified_sender_user_id,
+        reply_workflow_id=teams_delivery_workflow_id,
+    )
+```
+
+Ignore provider echoes before appending them as inbound. If the connector sends
+a proactive Teams or Halo message, append it only after a provider
+acknowledgement and set `sent=True`. Sent messages cannot be enqueued.
 
 ```python
 await threads.append(
-    address, external_message_id=confirmed_activity_id,
-    content=delivered_text, sent=True, organization_id=org_id,
+    address,
+    external_message_id=provider_send_ack.id,
+    content=delivered_text,
+    author="Bifrost",
+    sent=True,
+    organization_id=resolved_org_id,
 )
 ```
 
-A later reply uses the same address. Sent messages cannot trigger another run. A ticket update announced in a DM has two different provider IDs and two distinct audiences. Append only the text each audience actually saw.
+## Deliver replies and questions
 
-## Read the committed result and own delivery
-
-Subscribe the configured delivery workflow to `agents.reply` and `agents.input_requested`. Each event body carries its purpose in `event_type` (`agents.reply` or `agents.input_requested`) and a `receipt_id`. A single delivery workflow can subscribe to both. Read the authorized receipt for the subject, destination, and response text. Workflow subscribers read it from `_event["body"]`. In the Events REST API, the same payload is under the event record's `data` field.
+`reply_workflow_id` opts an addressed run into provider delivery. Subscribe
+that workflow to both `agents.reply` and `agents.input_requested`. The event
+only means that Bifrost committed a result. The connector owns the one
+outbound effect and must record or reconcile the provider acknowledgement.
 
 ```python
 from bifrost import agents, workflow
 
-@workflow(name="deliver_teams_agent_reply")
-async def deliver_teams_agent_reply(_event: dict) -> None:
+@workflow(name="deliver_teams_agent_output")
+async def deliver_teams_agent_output(_event: dict) -> None:
     body = _event["body"]
-    receipt_id = body["receipt_id"]
-    result = await agents.get_addressed_result(receipt_id)
-    if body["event_type"] == "agents.input_requested":
-        content = result.question
-    elif body["event_type"] == "agents.reply":
-        content = result.reply
-    else:
-        raise ValueError("Unexpected addressed delivery event")
-    # Look up the activity in the Teams connector's verified ingress records.
-    inbound = await read_verified_teams_ingress(
+    result = await agents.get_addressed_result(body["receipt_id"])
+    if result.address.subject not in {"teams.dm", "teams.channel"}:
+        raise ValueError("Unexpected provider")
+    content = result.question if body["event_type"] == "agents.input_requested" else result.reply
+    if not content:
+        raise ValueError("Expected text output for the addressed delivery event")
+
+    # Resolve the endpoint from connector-authenticated ingress, never from
+    # externally supplied text. result.external_message_id is the admitted
+    # inbound action to reply to.
+    ingress = await read_verified_teams_ingress(
         tenant_id=result.address.tenant_id,
         conversation_id=result.address.external_conversation_id,
+        root_message_id=result.address.root_message_id,
         activity_id=result.external_message_id,
     )
-    await send_with_existing_teams_delivery(
-        service_url=inbound.service_url,
-        activity_id=inbound.activity_id,
-        content=content,
+    await send_teams_once(
+        ingress=ingress,
+        text=content,
+        idempotency_key=body["receipt_id"],
         respondent_user_id=result.respondent_user_id,
-        idempotency_key=receipt_id,
         input_request_id=result.input_request_id,
     )
 ```
 
-Use the verified ingress record for the Teams `serviceUrl` and activity ID. Multiple activities share the same durable conversation address. The authorized result identifies the activity for this turn, so the delivery workflow can recover its destination directly.
-
-Keep one outgoing effect owner per provider and audience. Before sending, verify the tenant, conversation and audience against the connector’s authenticated ingress record. Record the provider's send acknowledgement using the receipt ID. `agents.reply` means the reply is ready for delivery. The provider acknowledgement confirms whether it was sent.
-
-Interactive Chat already records the assistant reply. Do not append it again. A structured job keeps its output in the run. If your workflow publishes a message from that output, append the actual delivered text once the provider acknowledges it.
-
-For a question, store `result.input_request_id` alongside the outgoing provider message or action ID. The existing delivery receipt can hold this mapping. Use `result.respondent_user_id` to direct the question to the authorized respondent on a suitable surface.
-
-## Verify a Teams DM through the connector
-
-Use a designated internal DM and a user with access to a read-only specialist. From Teams, ask the specialist to read a known test record and report one field. Include a unique marker so the tester can find both sides of the exchange. For example, “Ask Work Tracking Agent to read the status of test ticket <ID> and reply with the status and marker <marker>. Leave the ticket unchanged.”
-
-1. Capture the Teams activity ID. Check that intake recorded the verified human as the run user and returned the thread ID. Replaying the same activity must return the original receipt.
-2. Inspect the root run **and** the specialist run. Confirm the child completed a tool read and the returned field matches the test record. A completed root or a message explaining a failed child does not establish success.
-3. Match the committed reply receipt to the delivery workflow and its provider acknowledgement. Read the resulting message back from the original DM. Replaying delivery must leave one reply.
-4. Send a follow-up asking about the prior result. Verify the same conversation ID, a new activity ID, and a response consistent with the original record.
-
-A Teams client or delegated MCP connection used as the tester must be able to send as that user and read the resulting DM. A Bifrost bot post exercises the outbound side only.
-
-## Resume from a verified answer
-
-Resolve the provider's reply reference against the outgoing question receipt. A ticket ID alone cannot identify the question. Verify the respondent before appending.
+Only the address owner or that configured delivery workflow can read a receipt.
+Persist `input_request_id` with the provider message that carried a question.
+When the verified respondent answers that exact message, append the answer to
+the original address and then enqueue its message. The continuation locks the
+original run's agent, acting authority, and delivery workflow. Do not provide
+a new agent, structured input, output schema, or a different delivery workflow.
 
 ```python
 answer = await threads.append(
-    original_address, external_message_id=answer_activity_id, content=answer_text,
-    author=respondent_name, organization_id=org_id,
-    input_request_id=question.input_request_id,
+    original_address,
+    external_message_id=answer_activity_id,
+    content=answer_text,
+    author=respondent_display_name,
+    organization_id=resolved_org_id,
+    input_request_id=question_input_request_id,
 )
-handle = await agents.enqueue(message_id=answer.message_id, run_as=verified_respondent_id)
+continued = await agents.enqueue(
+    message_id=answer.message_id,
+    run_as=verified_respondent_user_id,
+)
 ```
 
-The answer resumes once under the original actor with the original delivery route. A new agent, new job input, or different respondent cannot override that binding.
+Reject an answer whose provider reference, address, organization, or verified
+respondent does not match the outstanding request. A duplicate append and
+enqueue return the same durable records. A second, distinct answer after the
+question closes conflicts.
 
-## Sharing and visibility
+## Share and manage a thread
 
-The thread ID is the conversation ID. Addressed messages stay outside ordinary private Chat until explicitly shared. An author label confers no access. The owner can grant access to users or roles within the thread's organization. Current reach and resolved role membership are checked on access. Global threads stay private. Assignment does not confer access. Removing a direct grant leaves any independent role grant in effect.
+The `thread_id` returned by `append` is the addressed conversation ID. The
+owner may grant an organization-scoped user or role access, revoke one grant,
+and set the status to `open`, `waiting`, or `done`.
 
 ```python
-thread = await threads.share(message.thread_id, user_ids=[technician_id])
-await threads.update(thread.id, status="waiting", assignee_user_id=technician_id)
+thread = await threads.share(message.thread_id, user_ids=[technician_user_id])
+await threads.update(thread.id, status="waiting", assignee_user_id=technician_user_id)
 current = await threads.get(thread.id)
-grant = next(g for g in current.grants if g.user_id == technician_id)
-await threads.revoke(thread.id, grant.id)
+direct_grant = next(grant for grant in current.grants if grant.user_id == technician_user_id)
+await threads.revoke(thread.id, direct_grant.id)
 ```
 
-## Retries and upgrades
+## Current sharing and status limits
 
-The key consists of the owner, effective organization and full address. Changing the intake workflow alone preserves history. The provider message ID identifies a single action within that address. Replaying an unchanged append returns the same IDs and `duplicate=True`. Always finish an intended enqueue even on duplicate append. A crash between calls can leave a recorded message with no job. Repeating the same enqueue returns the same run. Changed payloads conflict.
+- Only the address owner can share, revoke, or update status and assignment.
+  An assignee gains no access merely by being assigned. They must already have
+  a valid grant.
+- Only the address owner can bind a new ordinary message to a run. A read
+  grant gives no authority to claim a trigger, retrieve a result or deliver it. Granted users see an addressed thread as read-only in
+  native Chat. Correspondence excludes tool calls and tool results.
+- Grants are checked with the recipient's current organization reach and role
+  membership. Global threads cannot be shared. External users can be granted
+  only `ticket.public` threads.
+- The current candidate has no standalone lookup by external address, status
+  transition receipt, optimistic revision argument, or status-triggered
+  provider action. `threads.get` returns metadata, not a general transcript
+  or delivery ledger.
 
-Upgrade workflow code with the server. Replace `agents.receive` with append followed by enqueue and `agents.record_sent` with append using `sent=True`. Drain old callers before switching. Existing receipts remain readable. Pre-cutover inbound IDs without a new binding return a conflict instead of replaying work. Ambiguous historical addresses also conflict. Reconcile the original receipts before taking action. Keep the same owner and organization through the cutover.
+## Retries and migration from predecessor APIs
+
+`threads.append` is idempotent for the same address, external message ID, and
+payload. It returns `duplicate=True` on replay. If the original inbound event
+required a run, repeat its enqueue even on a duplicate append. The enqueue is idempotent for the same admitted
+message and request. A changed payload, a direction collision, or an
+ambiguous historical address conflicts instead of replaying uncertain work.
+
+Migrate a connector in this order:
+
+1. Replace `agents.receive(...)` with `threads.append(...)`, then
+   `agents.enqueue(message_id=...)`.
+2. Replace `agents.record_sent(...)` with `threads.append(..., sent=True)`
+   after the provider acknowledges the message.
+3. Keep the old connector delivery owner until the new delivery workflow has
+   subscribed to both result topics and has reconciled its provider receipts.
+4. Drain old callers before switching ingress. Pre-cutover inbound receipts
+   without a stored message binding intentionally return a conflict rather
+   than create a new run.
+
+Old address rows may retain a historical `connection_id` internally, but new
+SDK addresses do not set it. If multiple historical bindings match the same
+modern address, resolve that ambiguity before retrying.

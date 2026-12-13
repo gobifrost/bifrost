@@ -59,6 +59,14 @@ async def test_thread_grants_require_reach_and_survive_independent_revocation(
         assert waiting.json()["assignee_user_id"] == reader
         denied = e2e_client.patch(url, headers=alice_user.headers, json={"status": "done"})
         assert denied.status_code == 404
+        # A read grant and assignment cannot claim the only execution slot.
+        attempted = e2e_client.post(
+            "/api/agent-runs/enqueue",
+            headers=alice_user.headers,
+            json={"message_id": saved.json()["message_id"]},
+        )
+        assert attempted.status_code == 404, attempted.text
+        assert attempted.json()["detail"] == "Incoming message not found"
         direct = next(g for g in grants if g["user_id"])
         removed = e2e_client.delete(f"{url}/share/{direct['id']}", headers=headers)
         assert removed.status_code == 204

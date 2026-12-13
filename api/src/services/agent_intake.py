@@ -341,18 +341,10 @@ async def enqueue_message(
     answer = str(recorded.input_request_id) if recorded.input_request_id else None
     if not user_reach(caller).covers(org):
         raise SdkAgentRunError(404, "Incoming message not found")
+    # A read grant must never consume the connector's single run binding.
+    # Answers have their own respondent and original-author checks below.
     if address.owner_id != uid and not answer:
-        from src.services.thread_access import (
-            ThreadAccessUnavailable,
-            require_thread_access,
-        )
-
-        try:
-            await require_thread_access(db, caller, address.conversation_id)
-        except ThreadAccessUnavailable as exc:
-            raise SdkAgentRunError(404, "Incoming message not found") from exc
-        if request.run_as not in (None, uid):
-            raise SdkAgentRunError(403, "A shared reader can only act as themselves")
+        raise SdkAgentRunError(404, "Incoming message not found")
     await _lock_address(
         db, _digest([str(address.owner_id), str(org), thread_address(address.address)])
     )
@@ -432,10 +424,6 @@ async def enqueue_message(
             )
             target_id = agent.id
         if reply_id:
-            if uid != address.owner_id:
-                raise SdkAgentRunError(
-                    403, "Only the address owner may configure delivery"
-                )
             await _check_reply_workflow(db, caller, org, reply_id)
     await _authorize_target(db, author, target_id, org)
     automation = not answer and bool(
