@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, DateTime, Enum as SQLAlchemyEnum, Float, ForeignKey, Index, Integer, Numeric, SmallInteger, String, Text, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SQLAlchemyEnum, Float, ForeignKey, Index, Integer, Numeric, SmallInteger, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -45,7 +45,9 @@ class Execution(Base):
     execution_lane: Mapped[str] = mapped_column(
         String(20), nullable=False, default="normal", server_default=text("'normal'")
     )
-    parameters: Mapped[dict] = mapped_column(JSONB, default={})
+    # ``None`` means the payload was moved to a verified archive segment;
+    # an empty object remains a real, completed run input.
+    parameters: Mapped[dict | None] = mapped_column(JSONB, default={})
     result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     result_type: Mapped[str | None] = mapped_column(String(50), default=None)
     variables: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -113,6 +115,10 @@ class Execution(Base):
     # run refresh token; NULL = the legacy single runtime token (older code
     # does not know this column).
     credential_version: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    # Identity of the verified payload archive segment.  This intentionally
+    # has no FK: archived records must remain exportable after the run row is
+    # pruned, and the catalog must outlive the platform job that wrote it.
+    payload_archive_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
 
     # Relationships
     executed_by_user: Mapped["User"] = relationship(back_populates="executions", foreign_keys=[executed_by])
@@ -143,6 +149,13 @@ class Execution(Base):
         Index("ix_executions_created", "created_at"),
         Index("ix_executions_completed_id", "completed_at", "id"),
         Index("ix_executions_started_at", "started_at"),
+        CheckConstraint(
+            "(payload_archive_id IS NULL AND parameters IS NOT NULL) OR "
+            "(payload_archive_id IS NOT NULL AND parameters IS NULL AND result IS NULL "
+            "AND variables IS NULL AND execution_context IS NULL)",
+            name="ck_execution_payload_location",
+        ),
+        Index("ix_executions_payload_archive", "payload_archive_id", postgresql_where=payload_archive_id.isnot(None)),
         Index("ix_executions_user", "executed_by"),
         Index("ix_executions_workflow", "workflow_name"),
         Index("ix_executions_workflow_id", "workflow_id"),

@@ -454,7 +454,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Magic login and its optional presentation branding are additive.
     # Browser-only magic login settings models are also additive.
     # Addressed workflows now omit connection_id and can record a confirmed send.
-    "afe03e14a0a59b5f190d7010854579c1944660b684ff4691fb4b2647d44f425a"
+    # Optional archival settings preserve the days-only legacy update.
+    "c7d31376b7b5505bbcfe260a724cd9c08b1be26630ea24d722594a6a5538abc5"
 )
 
 

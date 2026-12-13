@@ -523,6 +523,19 @@ describe("ExecutionDetails — navigation fetch gating", () => {
 });
 
 describe("ExecutionDetails — compact header", () => {
+	it("marks archived payloads without changing the run outcome", async () => {
+		mockUseExecution.mockReturnValue({
+			data: { ...execution, payload_archived: true },
+			isLoading: false,
+			error: null,
+		});
+
+		await renderPage();
+
+		expect(screen.getByText("Payload archived")).toBeInTheDocument();
+		expect(screen.getByText("Success")).toBeInTheDocument();
+	});
+
 	it("keeps the workflow identity and named execution actions available", async () => {
 		mockAuth.mockReturnValue({
 			isPlatformAdmin: true,

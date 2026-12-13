@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Eye, Loader2, Trash2 } from "lucide-react";
+import { Archive, Download, Eye, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -26,7 +26,7 @@ import { Label } from "@/components/ui/label";
 import { SettingsToggleRow } from "@/components/shared/SettingsToggleRow";
 import { SettingsLoadError } from "@/components/shared/SettingsLoadError";
 import { ApiError, getErrorMessage } from "@/lib/api-error";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatBytes, formatRelativeTime } from "@/lib/utils";
 import {
 	formatAuditDay,
 	formatAuditTime,
@@ -35,6 +35,8 @@ import { watchAuditJob } from "@/services/auditRetention";
 import type { PlatformJob } from "@/services/platformJobs";
 import {
 	RUN_RETENTION_DAYS_QUERY_KEY,
+	createRunPayloadExport,
+	downloadRunPayloadExport,
 	getRunRetention,
 	previewRunRetention,
 	startRunRetention,
@@ -55,7 +57,15 @@ const TERMINAL = new Set([
 const MIN_DAYS = 30;
 const MAX_DAYS = 3650;
 
-type Draft = { days: string; forever: boolean };
+type Draft = {
+	days: string;
+	forever: boolean;
+	archivePayloads: boolean;
+	payloadDays: string;
+	followRetention: boolean;
+	archiveDays: string;
+	archiveForever: boolean;
+};
 type FailedSave = {
 	edit: Draft;
 	action: "save" | "preview";
@@ -66,6 +76,8 @@ type FailedSave = {
 
 const DAYS_INPUT_ID = "run-retention-days";
 const FOREVER_SWITCH_ID = "run-retention-forever";
+const PAYLOAD_DAYS_INPUT_ID = "run-retention-payload-days";
+const ARCHIVE_DAYS_INPUT_ID = "run-retention-archive-days";
 
 function failure(
 	edit: Draft,
@@ -109,23 +121,70 @@ function parseDays(value: string): number | null {
 function validate(
 	draft: Draft,
 ): { settings: RunRetentionSettingsUpdate } | { error: string } {
-	if (draft.forever) return { settings: { days: null } };
-	const days = parseDays(draft.days);
-	if (days === null || days < MIN_DAYS || days > MAX_DAYS) {
+	const days = draft.forever ? null : parseDays(draft.days);
+	if (days !== null && (days < MIN_DAYS || days > MAX_DAYS)) {
 		return {
 			error: `Keep finished runs and events for ${MIN_DAYS}–${MAX_DAYS.toLocaleString()} days.`,
 		};
 	}
-	return { settings: { days } };
+	if (!draft.archivePayloads)
+		return {
+			settings: {
+				days,
+				payload_days: null,
+				archive_follow_retention: draft.followRetention,
+				archive_days: draft.followRetention || draft.archiveForever
+					? null
+					: parseDays(draft.archiveDays),
+			},
+		};
+	const payloadDays = parseDays(draft.payloadDays);
+	if (payloadDays === null || payloadDays < 1 || payloadDays > MAX_DAYS) {
+		return { error: "Archive completed payloads after 1–3,650 days." };
+	}
+	if (days !== null && payloadDays >= days) {
+		return { error: "Archive payloads before the run expires." };
+	}
+	if (draft.followRetention)
+		return {
+			settings: {
+				days,
+				payload_days: payloadDays,
+				archive_follow_retention: true,
+				archive_days: null,
+			},
+		};
+	const archiveDays = draft.archiveForever ? null : parseDays(draft.archiveDays);
+	if ((!draft.archiveForever && archiveDays === null) || (archiveDays !== null && (archiveDays < MIN_DAYS || archiveDays > MAX_DAYS))) {
+		return { error: "Keep archived payloads for 30–3,650 days, or forever." };
+	}
+	if (archiveDays !== null && (days === null || archiveDays < days)) {
+		return { error: "Archived payloads must remain available for the life of the run." };
+	}
+	return {
+		settings: {
+			days,
+			payload_days: payloadDays,
+			archive_follow_retention: false,
+			archive_days: archiveDays,
+		},
+	};
 }
 
 /** The shorter window an edit would save, or null when it keeps runs longer. */
-function shorterWindow(
+function needsPreview(
 	saved: RunRetentionSettingsUpdate,
 	next: RunRetentionSettingsUpdate,
-): number | null {
-	if (next.days === null) return null;
-	return saved.days === null || next.days < saved.days ? next.days : null;
+): boolean {
+	const nextArchiveDays = next.archive_follow_retention ? next.days : next.archive_days ?? null;
+	const savedArchiveDays = saved.archive_follow_retention ? saved.days : saved.archive_days ?? null;
+	const shortensRuns =
+		next.days !== null &&
+		(saved.days === null || next.days < saved.days);
+	const shortensArchive =
+		nextArchiveDays !== null &&
+		(savedArchiveDays === null || nextArchiveDays < savedArchiveDays);
+	return shortensRuns || shortensArchive;
 }
 
 function count(n: number, noun: string): string {
@@ -145,9 +204,28 @@ function isEmpty(plan: RunRetentionPlan): boolean {
 }
 
 function planSummary(plan: RunRetentionPlan): string {
-	if (isEmpty(plan)) return "Nothing to delete.";
+	const payloadsToArchive = plan.payloads_to_archive ?? 0;
+	const payloadBytes = plan.payload_bytes ?? 0;
+	const archivedPayloadsToExpire = plan.archived_payloads_to_expire ?? 0;
+	if (
+		isEmpty(plan) &&
+		payloadsToArchive === 0 &&
+		archivedPayloadsToExpire === 0
+	)
+		return "Nothing to delete.";
 	const [workflowRuns, agentRuns, events] = planParts(plan);
-	return `Would delete ${workflowRuns}, ${agentRuns} and ${events}.`;
+	const parts = [`delete ${workflowRuns}, ${agentRuns} and ${events}`];
+	if (payloadsToArchive > 0)
+		parts.push(
+			`archive ${count(payloadsToArchive, "payload")} (${formatBytes(payloadBytes)})`,
+		);
+	if (archivedPayloadsToExpire > 0)
+		parts.push(
+			`expire ${count(archivedPayloadsToExpire, "archived payload")}`,
+		);
+	if (payloadsToArchive === 0 && archivedPayloadsToExpire === 0)
+		return `Would delete ${workflowRuns}, ${agentRuns} and ${events}.`;
+	return `Would ${parts.join("; ")}.`;
 }
 
 function lastRunSummary(job: PlatformJob): string {
@@ -159,14 +237,23 @@ function lastRunSummary(job: PlatformJob): string {
 	}
 	// A preview's counts are in the status line right below.
 	if (result.dry_run) return `${kind} ${when}.`;
+	const moved = Number(result.payloads_archived ?? 0);
+	const expired = Number(result.archived_payloads_expired ?? 0);
+	const archiveSummary = [
+		moved ? ` Archived ${count(moved, "payload")}.` : "",
+		expired ? ` Expired ${count(expired, "archived payload")}.` : "",
+	].join("");
 	if (result.skipped)
-		return `${kind} ${when}: skipped, runs are kept forever.`;
+		return `${kind} ${when}: skipped, runs are kept forever.${archiveSummary}`;
 	const [workflowRuns, agentRuns, events] = planParts({
 		workflow_runs: result.workflow_runs_deleted as number,
 		agent_runs: result.agent_runs_deleted as number,
 		events: result.events_deleted as number,
+		payloads_to_archive: 0,
+		payload_bytes: 0,
+		archived_payloads_to_expire: 0,
 	});
-	return `${kind} ${when}: deleted ${workflowRuns}, ${agentRuns}, ${events}.${result.continues ? " Continues tomorrow." : ""}`;
+	return `${kind} ${when}: deleted ${workflowRuns}, ${agentRuns}, ${events}.${archiveSummary}${result.continues ? " Continues tomorrow." : ""}`;
 }
 
 function storedSummary(info: RunRetentionStatus["info"]): string {
@@ -179,18 +266,27 @@ function storedSummary(info: RunRetentionStatus["info"]): string {
 	return `${oldest} ${rolledUp}`;
 }
 
-function shortenWarning(preview: RunRetentionPreview, days: number): string {
-	if (isEmpty(preview)) {
-		return `Nothing is old enough to delete yet. From now on, finished runs and events older than ${days} days are deleted at the daily run.`;
-	}
-	const [workflowRuns, agentRuns, events] = planParts(preview);
-	return `Deletes ${workflowRuns}, ${agentRuns} and ${events} at the next daily run. This can't be undone.`;
+function shortenWarning(preview: RunRetentionPreview): string {
+	const summary = planSummary(preview);
+	if (summary === "Nothing to delete.")
+		return "Nothing is old enough to delete yet. From now on, finished runs and events older than the selected window are deleted at the daily run.";
+	if (!preview.payloads_to_archive && !preview.archived_payloads_to_expire)
+		return `${summary.replace(/^Would /, "").replace(/^delete /, "Deletes ").replace(/\.$/, "")} at the next daily run. This can't be undone.`;
+	return `${summary.replace(/^Would /, "").replace(/\.$/, "")} at the next daily run. This can't be undone.`;
 }
 
 export function RunRetentionSettings() {
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<RunRetentionStatus | null>(null);
-	const [draft, setDraft] = useState<Draft>({ days: "30", forever: false });
+	const [draft, setDraft] = useState<Draft>({
+		days: "30",
+		forever: false,
+		archivePayloads: false,
+		payloadDays: "7",
+		followRetention: true,
+		archiveDays: "30",
+		archiveForever: false,
+	});
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState(false);
 	const [loadAttempt, setLoadAttempt] = useState(0);
@@ -198,12 +294,18 @@ export function RunRetentionSettings() {
 	const [validationError, setValidationError] = useState<string | null>(null);
 	const [failedSave, setFailedSave] = useState<FailedSave | null>(null);
 	const [confirm, setConfirm] = useState<{
-		days: number;
+		settings: RunRetentionSettingsUpdate;
 		preview: RunRetentionPreview;
 	} | null>(null);
+	const [exportDates, setExportDates] = useState({ start: "", end: "" });
+	const [exporting, setExporting] = useState(false);
+	const [exportError, setExportError] = useState<string | null>(null);
+	const [exportJob, setExportJob] = useState<string | null>(null);
+	const [exportReady, setExportReady] = useState<string | null>(null);
 	const [run, setRun] = useState<RunState>({ kind: "idle" });
 	const savePending = useRef(false);
 	const stopWatching = useRef<(() => void) | null>(null);
+	const stopExportWatching = useRef<(() => void) | null>(null);
 	// The control to focus after the shorten dialog closes and saving ends.
 	const returnFocusTo = useRef<string | null>(null);
 	const dialogOpen = confirm !== null;
@@ -218,6 +320,19 @@ export function RunRetentionSettings() {
 					? current.days
 					: String(next.settings.days),
 			forever: next.settings.days === null,
+			archivePayloads: next.settings.payload_days !== null,
+			payloadDays:
+				next.settings.payload_days === null
+					? current.payloadDays
+					: String(next.settings.payload_days),
+			followRetention: next.settings.archive_follow_retention,
+			archiveDays:
+				next.settings.archive_days === null
+					? current.archiveDays
+					: String(next.settings.archive_days),
+			archiveForever:
+				!next.settings.archive_follow_retention &&
+				next.settings.archive_days === null,
 		}));
 	};
 
@@ -238,7 +353,13 @@ export function RunRetentionSettings() {
 		};
 	}, [loadAttempt]);
 
-	useEffect(() => () => stopWatching.current?.(), []);
+	useEffect(
+		() => () => {
+			stopWatching.current?.();
+			stopExportWatching.current?.();
+		},
+		[],
+	);
 
 	const commit = async (
 		settings: RunRetentionSettingsUpdate,
@@ -271,19 +392,24 @@ export function RunRetentionSettings() {
 		setFailedSave(null);
 		const saved = status.settings;
 		const next = checked.settings;
-		if (next.days === saved.days) return;
-		const days = shorterWindow(saved, next);
-		if (days === null) {
+		if (
+			next.days === saved.days &&
+			next.payload_days === saved.payload_days &&
+			next.archive_follow_retention === saved.archive_follow_retention &&
+			next.archive_days === saved.archive_days
+		)
+			return;
+		if (!needsPreview(saved, next)) {
 			await commit(next, edit);
 			return;
 		}
 		savePending.current = true;
 		setSaving(true);
 		try {
-			const preview = await previewRunRetention(days);
+			const preview = await previewRunRetention(next);
 			returnFocusTo.current =
 				saved.days === null ? FOREVER_SWITCH_ID : DAYS_INPUT_ID;
-			setConfirm({ days, preview });
+			setConfirm({ settings: next, preview });
 		} catch (error) {
 			setFailedSave(failure(edit, "preview", error));
 		} finally {
@@ -343,6 +469,43 @@ export function RunRetentionSettings() {
 			// card keeps showing the previous status; the next load corrects it.
 			void getRunRetention().then(setStatus, () => undefined);
 		});
+	};
+
+	const startExport = async () => {
+		if (!exportDates.start || !exportDates.end) {
+			setExportError("Choose both dates for the archived-payload export.");
+			return;
+		}
+		setExporting(true);
+		setExportError(null);
+		setExportReady(null);
+		try {
+			const job = await createRunPayloadExport({
+				start_date: exportDates.start,
+				end_date: exportDates.end,
+			});
+			setExportJob(job.id);
+			stopExportWatching.current?.();
+			stopExportWatching.current = watchAuditJob(job.id, (next) => {
+				if (!TERMINAL.has(next.status)) return;
+				stopExportWatching.current?.();
+				stopExportWatching.current = null;
+				setExportJob(null);
+				if (next.status === "succeeded") {
+					setExportReady(job.id);
+					toast.success("Archived payload export is ready");
+				} else {
+					setExportError(
+						next.error?.message ??
+							`The export ended ${next.status}.`,
+					);
+				}
+			});
+		} catch (error) {
+			setExportError(getErrorMessage(error, "Couldn't start the export."));
+		} finally {
+			setExporting(false);
+		}
 	};
 
 	const disabled = loading || saving || loadError || dialogOpen;
@@ -432,6 +595,89 @@ export function RunRetentionSettings() {
 					}}
 				/>
 
+				<div className="space-y-4 rounded-[var(--bf-radius-surface)] border bg-muted/20 p-4">
+					<SettingsToggleRow
+						id="run-retention-payload-archive"
+						label="Archive completed payloads"
+						description="Move completed run inputs, results and context out of the database before the run expires."
+						checked={draft.archivePayloads}
+						disabled={disabled}
+						onChange={(archivePayloads) => {
+							const edit = { ...draft, archivePayloads };
+							setDraft(edit);
+							void saveDraft(edit);
+						}}
+					/>
+					{draft.archivePayloads && (
+						<>
+							<div className="space-y-2">
+								<Label htmlFor={PAYLOAD_DAYS_INPUT_ID}>
+									Archive completed payloads after (days)
+								</Label>
+								<Input
+									id={PAYLOAD_DAYS_INPUT_ID}
+									type="number"
+									min={1}
+									max={MAX_DAYS}
+									value={draft.payloadDays}
+									disabled={disabled}
+									onChange={(event) =>
+										editDraft({ payloadDays: event.target.value })
+									}
+									onBlur={() => void saveDraft(draft)}
+									className="min-h-11 w-full sm:w-32"
+								/>
+							</div>
+							<SettingsToggleRow
+								id="run-retention-archive-follow"
+								label="Expire archives with run history"
+								description="Archived payloads disappear when their run retention window ends."
+								checked={draft.followRetention}
+								disabled={disabled}
+								onChange={(followRetention) => {
+									const edit = { ...draft, followRetention };
+									setDraft(edit);
+									void saveDraft(edit);
+								}}
+							/>
+							{!draft.followRetention && (
+								<div className="space-y-4 border-l pl-4">
+									<div className="space-y-2">
+										<Label htmlFor={ARCHIVE_DAYS_INPUT_ID}>
+											Keep archived payloads (days)
+										</Label>
+										<Input
+											id={ARCHIVE_DAYS_INPUT_ID}
+											type="number"
+											min={MIN_DAYS}
+											max={MAX_DAYS}
+											value={draft.archiveDays}
+											disabled={disabled || draft.archiveForever}
+											onChange={(event) =>
+												editDraft({ archiveDays: event.target.value })
+											}
+											onBlur={() => void saveDraft(draft)}
+											className="min-h-11 w-full sm:w-32"
+										/>
+									</div>
+									<SettingsToggleRow
+										id="run-retention-archive-forever"
+										label="Keep archived payloads forever"
+										description="Archived payloads are never deleted automatically."
+										checked={draft.archiveForever}
+										disabled={disabled}
+										onChange={(archiveForever) => {
+											const edit = { ...draft, archiveForever };
+											setDraft(edit);
+											void saveDraft(edit);
+										}}
+									/>
+								</div>
+							)}
+						</>
+					)}
+				</div>
+
 				{failedSave && (
 					<div role="alert" className="space-y-3">
 						<p className="text-sm text-destructive [overflow-wrap:anywhere]">
@@ -454,6 +700,91 @@ export function RunRetentionSettings() {
 						)}
 					</div>
 				)}
+
+				<div className="space-y-3 border-t pt-5">
+					<div>
+						<h3 className="text-sm font-medium">Export archived payloads</h3>
+						<p className="mt-1 text-sm text-muted-foreground">
+							Download archived workflow payloads for an inclusive UTC date range.
+						</p>
+					</div>
+					<div className="grid gap-3 sm:grid-cols-2">
+						<div className="space-y-2">
+							<Label htmlFor="run-payload-export-start">Start date</Label>
+							<Input
+								id="run-payload-export-start"
+								type="date"
+								value={exportDates.start}
+								max={exportDates.end || undefined}
+								disabled={exporting || exportJob !== null}
+								onChange={(event) =>
+									setExportDates((current) => ({
+										...current,
+										start: event.target.value,
+									}))
+								}
+								className="min-h-11"
+							/>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="run-payload-export-end">End date</Label>
+							<Input
+								id="run-payload-export-end"
+								type="date"
+								value={exportDates.end}
+								min={exportDates.start || undefined}
+								disabled={exporting || exportJob !== null}
+								onChange={(event) =>
+									setExportDates((current) => ({
+										...current,
+										end: event.target.value,
+									}))
+								}
+								className="min-h-11"
+							/>
+						</div>
+					</div>
+					{exportError && (
+						<p role="alert" className="text-sm text-destructive">
+							{exportError}
+						</p>
+					)}
+					<div className="flex flex-wrap gap-2">
+						<Button
+							type="button"
+							variant="outline"
+							className="min-h-11"
+							disabled={exporting || exportJob !== null}
+							onClick={() => void startExport()}
+						>
+							{exporting || exportJob ? (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
+							) : (
+								<Archive className="mr-2 h-4 w-4" />
+							)}
+							{exportJob ? "Preparing export…" : "Prepare export"}
+						</Button>
+						{exportReady && (
+							<Button
+								type="button"
+								className="min-h-11"
+								onClick={() =>
+									void downloadRunPayloadExport(
+										exportReady,
+										`run-payloads-${exportDates.start}-${exportDates.end}.jsonl.gz`,
+									).catch((error: unknown) =>
+										setExportError(
+											getErrorMessage(error, "Couldn't download the export."),
+										),
+									)
+								}
+							>
+								<Download className="mr-2 h-4 w-4" />
+								Download export
+							</Button>
+						)}
+					</div>
+				</div>
 
 				<div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
 					<div className="min-w-0 space-y-1 text-sm">
@@ -533,8 +864,7 @@ export function RunRetentionSettings() {
 							Shorten the run history window?
 						</AlertDialogTitle>
 						<AlertDialogDescription>
-							{confirm &&
-								shortenWarning(confirm.preview, confirm.days)}
+							{confirm && shortenWarning(confirm.preview)}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -548,9 +878,9 @@ export function RunRetentionSettings() {
 								// Close through state, not Radix, so the close is not a cancel.
 								event.preventDefault();
 								if (!confirm) return;
-								const { days } = confirm;
+								const { settings } = confirm;
 								setConfirm(null);
-								void commit({ days }, draft);
+								void commit(settings, draft);
 							}}
 						>
 							Delete and save

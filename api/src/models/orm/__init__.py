@@ -42,6 +42,7 @@ from src.models.orm.app_roles import AppRole
 from src.models.orm.applications import Application
 from src.models.orm.audit import AuditLog
 from src.models.orm.audit_archive import AuditArchiveSegment
+from src.models.orm.payload_archive import PayloadArchiveSegment
 from src.models.orm.authz import AuthzProtocolState, AuthzVersion
 from src.models.orm.base import Base
 from src.models.orm.branding import GlobalBranding
@@ -221,6 +222,7 @@ __all__ = [
     # Audit
     "AuditLog",
     "AuditArchiveSegment",
+    "PayloadArchiveSegment",
     # MFA
     "UserMFAMethod",
     "MFARecoveryCode",

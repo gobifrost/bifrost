@@ -496,7 +496,7 @@ export interface paths {
          * Get Current User Info
          * @description Get current authenticated user information.
          *
-         *     Returns user info, including roles effective in the user's current organization.
+         *     Returns user info, including directly assigned and included roles.
          *
          *     Args:
          *         current_user: Current authenticated user (from JWT)
@@ -8604,6 +8604,46 @@ export interface paths {
         };
         /** Preview how many runs and events a retention window would delete */
         get: operations["preview_run_retention_api_maintenance_run_retention_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/run-retention/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Run Payloads
+         * @description Export archived runs completed within an inclusive UTC date range.
+         */
+        post: operations["export_run_payloads_api_maintenance_run_retention_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/run-retention/export/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Run Payloads
+         * @description Download the requesting administrator's completed archive export.
+         */
+        get: operations["download_run_payloads_api_maintenance_run_retention_export__job_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29096,6 +29136,19 @@ export interface components {
              */
             workflow_ids: string[];
         };
+        /** RunPayloadExportRequest */
+        RunPayloadExportRequest: {
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+        };
         /** RunRetentionInfo */
         RunRetentionInfo: {
             /** Days */
@@ -29119,6 +29172,21 @@ export interface components {
             agent_runs: number;
             /** Events */
             events: number;
+            /**
+             * Payloads To Archive
+             * @default 0
+             */
+            payloads_to_archive: number;
+            /**
+             * Payload Bytes
+             * @default 0
+             */
+            payload_bytes: number;
+            /**
+             * Archived Payloads To Expire
+             * @default 0
+             */
+            archived_payloads_to_expire: number;
         };
         /** RunRetentionPublic */
         RunRetentionPublic: {
@@ -29141,6 +29209,15 @@ export interface components {
              * @default 30
              */
             days: number | null;
+            /** Payload Days */
+            payload_days?: number | null;
+            /**
+             * Archive Follow Retention
+             * @default true
+             */
+            archive_follow_retention: boolean;
+            /** Archive Days */
+            archive_days?: number | null;
         };
         /** RunRetentionSettingsUpdate */
         RunRetentionSettingsUpdate: {
@@ -29149,6 +29226,15 @@ export interface components {
              * @description Days a finished run or event is kept; null keeps them forever.
              */
             days: number | null;
+            /** Payload Days */
+            payload_days?: number | null;
+            /**
+             * Archive Follow Retention
+             * @default true
+             */
+            archive_follow_retention: boolean;
+            /** Archive Days */
+            archive_days?: number | null;
         };
         /** RunRetentionStatus */
         RunRetentionStatus: {
@@ -33810,6 +33896,11 @@ export interface components {
              * @default 0
              */
             value: number;
+            /**
+             * Payload Archived
+             * @default false
+             */
+            payload_archived: boolean;
             /** Input Data */
             input_data: {
                 [key: string]: unknown;
@@ -50687,6 +50778,9 @@ export interface operations {
             query?: {
                 /** @description Retention window in days; omit to keep forever. */
                 days?: number | null;
+                payload_days?: number | null;
+                archive_days?: number | null;
+                archive_follow_retention?: boolean;
             };
             header?: never;
             path?: never;
@@ -50702,6 +50796,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RunRetentionPreview"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_run_payloads_api_maintenance_run_retention_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunPayloadExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformJobPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_run_payloads_api_maintenance_run_retention_export__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

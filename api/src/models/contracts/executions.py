@@ -113,6 +113,7 @@ class ExecutionSummary(BaseModel):
 
 class WorkflowExecution(ExecutionSummary):
     """Workflow execution entity — summary fields plus full payloads."""
+    payload_archived: bool = False
     input_data: dict[str, Any]
     result: dict[str, Any] | list[Any] | str | None = Field(default=None)  # Can be dict/list (JSON) or str (HTML/text)
     logs: list[dict[str, Any]] | None = None  # Structured logger output (replaces old ExecutionLog format)

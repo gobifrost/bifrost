@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import select, and_, desc
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 # Import existing Pydantic models for API compatibility
 from src.models import (
@@ -130,33 +130,35 @@ class ExecutionReadAdapter:
         user: UserPrincipal,
     ) -> tuple[Any, str | None]:
         """Get execution result only."""
-        result = await self.db.execute(
-            select(
-                ExecutionModel.result,
-                ExecutionModel.result_type,
-                ExecutionModel.executed_by,
-                ExecutionModel.started_by_user_id,
-                ExecutionModel.root_execution_id,
-                ExecutionModel.organization_id,
-            ).where(ExecutionModel.id == execution_id)
-        )
-        row = result.one_or_none()
-
-        if not row:
-            return None, "NotFound"
-
-        caller = await load_caller(self.db, user)
-        subject = SimpleNamespace(
-            id=execution_id,
-            executed_by=row.executed_by,
-            started_by_user_id=row.started_by_user_id,
-            root_execution_id=row.root_execution_id,
-            organization_id=row.organization_id,
-        )
-        if not (await current_execution_read_access(caller, subject)).visible:
-            return None, "Forbidden"
-
+        row, error = await self._read_payload(execution_id, user, diagnostics=False)
+        if row is None:
+            return None, error
         return {"result": row.result, "result_type": row.result_type}, None
+
+    async def _read_payload(
+        self, execution_id: UUID, user: UserPrincipal, *, diagnostics: bool
+    ) -> tuple[ExecutionModel | None, str | None]:
+        fields = [ExecutionModel.variables] if diagnostics else [ExecutionModel.result, ExecutionModel.result_type]
+        row = await self.db.scalar(
+            select(ExecutionModel).options(load_only(
+                ExecutionModel.id, ExecutionModel.payload_archive_id, ExecutionModel.organization_id,
+                ExecutionModel.executed_by, ExecutionModel.started_by_user_id, ExecutionModel.root_execution_id,
+                *fields,
+            )).where(ExecutionModel.id == execution_id)
+        )
+        if row is None:
+            return None, "NotFound"
+        access = await current_execution_read_access(await load_caller(self.db, user), row)
+        if not access.visible or (diagnostics and not access.diagnostics):
+            return None, "Forbidden"
+        if row.payload_archive_id is not None:
+            from src.services.run_retention.archive import PayloadUnavailable, hydrate_payload
+
+            try:
+                await hydrate_payload(row)
+            except PayloadUnavailable as exc:
+                raise HTTPException(503, "Archived workflow payload is unavailable.") from exc
+        return row, None
 
     async def get_execution_logs(
         self,
@@ -250,26 +252,9 @@ class ExecutionReadAdapter:
         user: UserPrincipal,
     ) -> tuple[dict | None, str | None]:
         """Get execution variables when the caller has diagnostic access."""
-        # Select lineage and org to distinguish "not found" from "null variables"
-        result = await self.db.execute(
-            select(
-                ExecutionModel.id,
-                ExecutionModel.variables,
-                ExecutionModel.executed_by,
-                ExecutionModel.started_by_user_id,
-                ExecutionModel.root_execution_id,
-                ExecutionModel.organization_id,
-            )
-            .where(ExecutionModel.id == execution_id)
-        )
-        row = result.one_or_none()
-
+        row, error = await self._read_payload(execution_id, user, diagnostics=True)
         if row is None:
-            return None, "NotFound"
-        caller = await load_caller(self.db, user)
-        if not (await current_execution_read_access(caller, row)).diagnostics:
-            return None, "Forbidden"
-
+            return None, error
         return row.variables or {}, None
 
     async def cancel_execution(
@@ -591,7 +576,7 @@ async def get_execution(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Execution {execution_id} not found." + await run_not_found_suffix(ctx.db),
             )
-        raise
+        raise HTTPException(e.status_code, e.detail) from e
 
 
 @router.get(
