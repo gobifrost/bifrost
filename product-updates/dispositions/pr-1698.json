@@ -1,0 +1,15 @@
+{
+  "key": "pr:1698",
+  "classification": "highlight",
+  "entry_ids": [
+    "f6ef5184-6d1b-4677-91b5-cb2d189766aa"
+  ],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1698",
+      "Jack approved the exact title and body in T3 Code on 2026-12-13 and authorized merge after reviewing the screens.",
+      "Copy checked against the Product Updates authoring guide. The /reports/usage route was verified in browser tests."
+    ]
+  }
+}
