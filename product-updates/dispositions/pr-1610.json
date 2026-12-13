@@ -1,13 +1,15 @@
 {
   "key": "pr:1610",
-  "classification": "other",
-  "entry_ids": [],
-  "summary": "Mention an agent for one Chat turn and open its delegated run inline. Connector workflows can now continue a conversation, deliver replies, and resume work when the designated person answers.",
+  "classification": "highlight",
+  "entry_ids": [
+    "122c6e1b-356a-4a79-ab42-aa3efc940be8"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1610",
-      "Jack approved this exact wording in the implementation thread."
+      "Jack approved this exact wording in the implementation thread.",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
   }
 }

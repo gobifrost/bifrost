@@ -1,13 +1,15 @@
 {
   "key": "pr:1666",
-  "classification": "other",
-  "entry_ids": [],
-  "summary": "Record proactive messages in agent conversations.",
+  "classification": "highlight",
+  "entry_ids": [
+    "0b1aaf9b-f258-4610-b978-88883e4ca5f7"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1666",
-      "Jack reviewed the proposed wording and directed removing the connector-upgrade sentences during the dev series."
+      "Jack reviewed the proposed wording and directed removing the connector-upgrade sentences during the dev series.",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
   }
 }

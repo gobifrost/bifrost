@@ -1,14 +1,15 @@
 {
   "key": "pr:1696",
-  "classification": "other",
-  "entry_ids": [],
-  "summary": "Record provider messages independently of agent runs. Share a read-only conversation in Chat and track its status and assignee. If your development workflows use agents.receive or agents.record_sent, migrate them to threads.append before upgrading.",
-  "action_required": true,
+  "classification": "highlight",
+  "entry_ids": [
+    "0b1aaf9b-f258-4610-b978-88883e4ca5f7"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1696",
-      "Jack confirmed prior approval of this exact announcement wording in the SDK rollout conversation on 2026-12-13. Migration guidance is in docs/runbooks/addressed-agent-intake.md."
+      "Jack confirmed prior approval of this exact announcement wording in the SDK rollout conversation on 2026-12-13. Migration guidance is in docs/runbooks/addressed-agent-intake.md.",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
   }
 }
