@@ -3,7 +3,7 @@ import subprocess
 from functools import lru_cache
 
 
-# First stable release floor for the addressed SDK without connection_id.
+# First stable release floor for the message-bound SDK.
 MIN_CLI_VERSION = "2.1.1"
 
 
@@ -11,7 +11,7 @@ def minimum_cli_for_build(version: str) -> str:
     """During this release's development series use the API-matched CLI.
 
     A merge-queue candidate's immutable timestamp isn't known at authoring
-    time. Guessing it would admit older builds that still send connection_id.
+    time. Guessing it would admit older builds that still use the retired addressed endpoints.
     """
     if version.startswith(f"{MIN_CLI_VERSION}-dev."):
         return version.partition("+")[0]

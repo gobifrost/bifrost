@@ -286,7 +286,7 @@ class ConversationPublic(BaseModel):
 
     id: UUID
     agent_id: UUID | None = None
-    user_id: UUID
+    user_id: UUID | None = None
     space_id: UUID | None = None
     channel: str
     title: str | None = None
@@ -297,10 +297,15 @@ class ConversationPublic(BaseModel):
     message_count: int | None = None
     last_message_at: datetime | None = None
     agent_name: str | None = None
+    read_only: bool = Field(default=False)
 
-    @field_serializer("id", "user_id")
+    @field_serializer("id")
     def serialize_uuid(self, v: UUID) -> str:
         return str(v)
+
+    @field_serializer("user_id")
+    def serialize_user_id(self, v: UUID | None) -> str | None:
+        return str(v) if v is not None else None
 
     @field_serializer("agent_id", "space_id")
     def serialize_agent_id(self, v: UUID | None) -> str | None:
@@ -322,6 +327,7 @@ class ConversationSummary(BaseModel):
     title: str | None = None
     updated_at: datetime
     last_message_preview: str | None = None
+    read_only: bool = Field(default=False)
 
     @field_serializer("id")
     def serialize_uuid(self, v: UUID) -> str:
@@ -381,6 +387,72 @@ class ConversationSpaceUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     space_id: UUID | None = None
+
+
+ThreadStatus = Literal["open", "waiting", "done"]
+
+
+class ThreadShareRequest(BaseModel):
+    """Persisted reader grants for one externally addressed thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    role_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def require_subjects(self) -> "ThreadShareRequest":
+        if not self.user_ids and not self.role_ids:
+            raise ValueError("Select at least one user or role")
+        if len(set(self.user_ids)) != len(self.user_ids) or len(set(self.role_ids)) != len(self.role_ids):
+            raise ValueError("Users and roles must be unique")
+        return self
+
+
+class ThreadUpdateRequest(BaseModel):
+    """Owner-managed operational state for an addressed thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: ThreadStatus | None = None
+    assignee_user_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def require_change(self) -> "ThreadUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("Provide a status or assignee")
+        return self
+
+
+class ThreadGrantPublic(BaseModel):
+    id: UUID
+    user_id: UUID | None = None
+    role_id: UUID | None = None
+    granted_by_user_id: UUID
+    created_at: datetime
+
+    @field_serializer("id", "user_id", "role_id", "granted_by_user_id")
+    def serialize_id(self, value: UUID | None) -> str | None:
+        return str(value) if value is not None else None
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        return value.isoformat()
+
+
+class ThreadPublic(BaseModel):
+    id: UUID
+    address: dict
+    owner_id: UUID
+    organization_id: UUID | None = None
+    status: ThreadStatus
+    assignee_user_id: UUID | None = None
+    grants: list[ThreadGrantPublic] = Field(default_factory=list)
+    read_only: bool
+
+    @field_serializer("id", "owner_id", "organization_id", "assignee_user_id")
+    def serialize_thread_id(self, value: UUID | None) -> str | None:
+        return str(value) if value is not None else None
 
 
 class ChatWorkMark(BaseModel):
@@ -504,6 +576,8 @@ class MessagePublic(BaseModel):
     conversation_id: UUID
     role: MessageRole
     content: str | None = None
+    # Display-only external author label for addressed-thread correspondence.
+    author: str | None = None
     attachments: list[AttachmentPublic] = Field(default_factory=list)
     tool_calls: list[ToolCall] | None = None
     tool_call_id: str | None = None

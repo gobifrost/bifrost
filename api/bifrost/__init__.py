@@ -93,6 +93,7 @@ from .tables import tables
 from .users import users
 from .workflows import workflows
 from .agents import agents
+from .threads import threads
 from .artifacts import artifacts
 
 # SDK Models (single source of truth)
@@ -106,8 +107,9 @@ from .models import (
     AgentRun,
     AgentAddressedResult,
     AgentConversationAddress,
-    AgentReceiveReceipt,
-    AgentSentReceipt,
+    ThreadAppendResponse,
+    ThreadGrantPublic,
+    ThreadPublic,
     AgentRunHandle,
     AgentRunPending,
     IntegrationData,
@@ -238,6 +240,7 @@ def __getattr__(name: str):
 __all__ = [
     # SDK Modules
     'agents',
+    'threads',
     'artifacts',
     'api',
     'ai',
@@ -263,8 +266,9 @@ __all__ = [
     'AgentRun',
     'AgentAddressedResult',
     'AgentConversationAddress',
-    'AgentReceiveReceipt',
-    'AgentSentReceipt',
+    'ThreadAppendResponse',
+    'ThreadGrantPublic',
+    'ThreadPublic',
     'AgentRunHandle',
     'AgentRunPending',
     'IntegrationData',

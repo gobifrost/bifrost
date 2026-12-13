@@ -18,11 +18,6 @@ from ._context import _execution_context
 from .client import get_client, raise_for_status_with_detail
 from .models import (
     AgentAddressedResult,
-    AgentConversationAddress,
-    AgentRecordSentRequest,
-    AgentReceiveReceipt,
-    AgentSentReceipt,
-    AgentReceiveRequest,
     AgentRun,
     AgentRunHandle,
     AgentRunPending,
@@ -58,58 +53,6 @@ class agents:
     """Agent execution operations."""
 
     @staticmethod
-    async def receive(
-        address: AgentConversationAddress,
-        external_message_id: str,
-        author_user_id: str,
-        content: str,
-        *,
-        agent_name: str | None = None,
-        input_request_id: str | None = None,
-        reply_workflow_id: str | None = None,
-        organization_id: str | None = None,
-        respondent_user_id: str | None = None,
-    ) -> AgentReceiveReceipt:
-        """Accept a verified external message or answer without waiting for execution."""
-        request = AgentReceiveRequest.model_validate({
-            "address": address,
-            "external_message_id": external_message_id,
-            "author_user_id": author_user_id,
-            "content": content,
-            "agent_name": agent_name,
-            "input_request_id": input_request_id,
-            "reply_workflow_id": reply_workflow_id,
-            "organization_id": organization_id,
-            "respondent_user_id": respondent_user_id,
-        })
-        response = await get_client().engine_request(
-            "POST", "/api/agent-runs/receive", json=request.model_dump(mode="json"),
-        )
-        raise_for_status_with_detail(response)
-        return AgentReceiveReceipt.model_validate(response.json())
-
-    @staticmethod
-    async def record_sent(
-        address: AgentConversationAddress,
-        external_message_id: str,
-        content: str,
-        *,
-        organization_id: str | None = None,
-    ) -> AgentSentReceipt:
-        """Record a connector message that was sent to an addressed conversation."""
-        request = AgentRecordSentRequest.model_validate({
-            "address": address,
-            "external_message_id": external_message_id,
-            "content": content,
-            "organization_id": organization_id,
-        })
-        response = await get_client().engine_request(
-            "POST", "/api/agent-runs/record-sent", json=request.model_dump(mode="json"),
-        )
-        raise_for_status_with_detail(response)
-        return AgentSentReceipt.model_validate(response.json())
-
-    @staticmethod
     async def get_addressed_result(receipt_id: str) -> AgentAddressedResult:
         """Read the committed result referenced by an agent event."""
         response = await get_client().engine_request(
@@ -120,16 +63,20 @@ class agents:
 
     @staticmethod
     async def enqueue(
-        agent_name: str,
+        agent_name: str | None = None,
         input: dict[str, Any] | None = None,
         *,
         output_schema: dict[str, Any] | None = None,
         run_as: str | None = None,
+        message_id: str | None = None,
+        respondent_user_id: str | None = None,
+        reply_workflow_id: str | None = None,
     ) -> AgentRunHandle:
         """Queue an agent and return as soon as the run is accepted.
 
         Args:
-            agent_name: Name of the agent to run.
+            agent_name: Name of the agent to run. Omit only when enqueuing a
+                previously appended ``message_id``.
             input: Structured input data for the agent.
             output_schema: JSON Schema for the expected output.
             run_as: User ID the run acts as. Requires Impersonate Users in
@@ -143,12 +90,19 @@ class agents:
         """
         client = get_client()
         body: dict[str, Any] = {
-            "agent_name": agent_name,
             "input": input or {},
             "output_schema": output_schema,
         }
+        if agent_name is not None:
+            body["agent_name"] = agent_name
         if run_as is not None:
             body["run_as"] = run_as
+        if message_id is not None:
+            body["message_id"] = message_id
+        if respondent_user_id is not None:
+            body["respondent_user_id"] = respondent_user_id
+        if reply_workflow_id is not None:
+            body["reply_workflow_id"] = reply_workflow_id
         response = await client.engine_request(
             "POST", "/api/agent-runs/enqueue", json=body,
         )
@@ -182,12 +136,15 @@ class agents:
 
     @staticmethod
     async def run(
-        agent_name: str,
+        agent_name: str | None = None,
         input: dict[str, Any] | None = None,
         *,
         output_schema: dict[str, Any] | None = None,
         timeout: float | None = None,
         run_as: str | None = None,
+        message_id: str | None = None,
+        respondent_user_id: str | None = None,
+        reply_workflow_id: str | None = None,
     ) -> dict[str, Any] | str | AgentRunPending:
         """Run an agent and wait for the result.
 
@@ -214,7 +171,13 @@ class agents:
         if timeout is not None and timeout < 0:
             raise ValueError("timeout must be non-negative")
         handle = await agents.enqueue(
-            agent_name, input, output_schema=output_schema, run_as=run_as,
+            agent_name,
+            input,
+            output_schema=output_schema,
+            run_as=run_as,
+            message_id=message_id,
+            respondent_user_id=respondent_user_id,
+            reply_workflow_id=reply_workflow_id,
         )
         return await agents.wait(handle.run_id, output_schema=output_schema, timeout=timeout)
 

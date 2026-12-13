@@ -11,29 +11,45 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bifrost.models import (
     AgentAddressedResult,
-    AgentReceiveReceipt,
-    AgentReceiveRequest,
-    AgentRecordSentRequest,
-    AgentSentReceipt,
+    ThreadAppendRequest,
+    ThreadAppendResponse,
 )
-from shared.run_lineage import person_lineage
+from src.models.contracts.agent_runs import (
+    AgentRunEnqueueRequest,
+    AgentRunEnqueueResponse,
+)
+from shared.run_lineage import person_lineage, principal_lineage
 from shared.scope_resolver import ScopeNotAllowed, UNSET, resolve_effective_scope
 from shared.sdk_agent_runs import SdkAgentRunError, resolve_executable_agent
 from src.core.principal import UserPrincipal
-from src.models.enums import ADDRESSED_CHANNEL, ADDRESSED_TRIGGER, AgentAccessLevel, MessageRole
+from src.models.enums import (
+    ADDRESSED_CHANNEL,
+    ADDRESSED_TRIGGER,
+    AgentAccessLevel,
+    MessageRole,
+)
 from src.models.orm import AgentRun, Conversation, Message, User
 from src.repositories.workflows import WorkflowRepository
 from src.models.orm.agent_intake import (
     AgentConversationAddress,
     AgentIntakeReceipt,
-    AgentSentReceipt as AgentSentReceiptORM,
+    ThreadMessageReceipt,
 )
 from src.services.authorization.agent_runtime import (
     AgentRuntimeAuthorizationError,
     authorize_agent_execution,
 )
-from src.services.authorization.callers import CallerUnavailable, load_human_caller, refresh_caller
-from src.services.authorization.enforce import Caller, load_caller, require_named_permission, user_reach
+from src.services.authorization.callers import (
+    CallerUnavailable,
+    load_human_caller,
+    refresh_caller,
+)
+from src.services.authorization.enforce import (
+    Caller,
+    load_caller,
+    require_named_permission,
+    user_reach,
+)
 from src.services.authorization.impersonation import (
     RunAsError,
     acting_target,
@@ -41,15 +57,17 @@ from src.services.authorization.impersonation import (
     scheduled_run_as,
 )
 from src.services.agent_intake_address import _matching_addresses, thread_address
-from src.services.conversation_messages import add_conversation_message
+from src.services.conversation_messages import add_conversation_message, thread_history
 from src.services.durable_impersonation import DurableImpersonationProvenance
 from src.services.events import EventProcessor, QueuedDeliveries
 from src.services.events.builtins import _base_body
-from src.services.execution.agent_run_service import hand_off_staged_agent_run, stage_agent_run_request
+from src.services.execution.agent_run_service import (
+    hand_off_staged_agent_run,
+    stage_agent_run_request,
+)
 
 REPLY_TOPIC = "agents.reply"
 INPUT_REQUEST_TOPIC = "agents.input_requested"
-
 
 
 def _digest(value: object) -> str:
@@ -68,27 +86,38 @@ async def _connector_caller(db: AsyncSession, principal: UserPrincipal) -> Calle
 
 
 async def _verified_scope_user(
-    db: AsyncSession, user_id: UUID, organization_id: UUID | None,
+    db: AsyncSession,
+    user_id: UUID,
+    organization_id: UUID | None,
 ) -> Caller:
     try:
         user_caller = await load_human_caller(db, user_id)
     except CallerUnavailable as exc:
-        raise SdkAgentRunError(403, "An active verified platform user is required") from exc
+        raise SdkAgentRunError(
+            403, "An active verified platform user is required"
+        ) from exc
     user = await db.get_one(User, user_id)
     if not user.is_verified or user.identity_kind is not None:
         raise SdkAgentRunError(403, "An active verified platform user is required")
     if not user_reach(user_caller).covers(organization_id):
-        raise SdkAgentRunError(403, "The verified user cannot participate in the selected organization")
+        raise SdkAgentRunError(
+            403, "The verified user cannot participate in the selected organization"
+        )
     return user_caller
 
 
 async def _verified_author(
-    db: AsyncSession, caller: Caller, author_id: UUID, organization_id: UUID | None,
+    db: AsyncSession,
+    caller: Caller,
+    author_id: UUID,
+    organization_id: UUID | None,
 ) -> tuple[Caller, dict | None]:
     try:
         acting = await acting_target(db, caller.principal, author_id)
     except RunAsError as exc:
-        raise SdkAgentRunError(403, "The verified author is unavailable to this connector") from exc
+        raise SdkAgentRunError(
+            403, "The verified author is unavailable to this connector"
+        ) from exc
     author = await _verified_scope_user(db, author_id, organization_id)
     return author, scheduled_run_as(caller.principal, acting) if acting else None
 
@@ -107,8 +136,11 @@ async def _create_address(
     db.add(conversation)
     await db.flush()
     address = AgentConversationAddress(
-        key=key, conversation_id=conversation.id, address=address_data,
-        owner_id=owner_id, organization_id=organization_id,
+        key=key,
+        conversation_id=conversation.id,
+        address=address_data,
+        owner_id=owner_id,
+        organization_id=organization_id,
     )
     db.add(address)
     await db.flush()
@@ -116,10 +148,15 @@ async def _create_address(
 
 
 async def _authorize_target(
-    db: AsyncSession, caller: Caller, agent_id: UUID | None, organization_id: UUID | None
+    db: AsyncSession,
+    caller: Caller,
+    agent_id: UUID | None,
+    organization_id: UUID | None,
 ) -> None:
     if agent_id is None:
-        require_named_permission(await refresh_caller(db, caller), "ai.execute", organization_id)
+        require_named_permission(
+            await refresh_caller(db, caller), "ai.execute", organization_id
+        )
         return
     try:
         _, agent = await authorize_agent_execution(
@@ -130,331 +167,487 @@ async def _authorize_target(
     if agent.access_level == AgentAccessLevel.PRIVATE:
         raise SdkAgentRunError(403, "A private agent cannot receive external messages")
     if agent.organization_id not in (None, organization_id):
-        raise SdkAgentRunError(403, "The selected agent is outside the conversation's organization")
+        raise SdkAgentRunError(
+            403, "The selected agent is outside the conversation's organization"
+        )
 
 
-def _public_receipt(
-    address: AgentConversationAddress, receipt: AgentIntakeReceipt, *, duplicate: bool
-) -> AgentReceiveReceipt:
-    return AgentReceiveReceipt(
-        receipt_id=str(receipt.id),
-        conversation_id=str(address.conversation_id),
-        run_id=str(receipt.run_id) if receipt.run_id is not None else None,
-        duplicate=duplicate,
-    )
+async def _lock_address(db: AsyncSession, key: str) -> None:
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
-def _public_sent_receipt(
-    address: AgentConversationAddress, receipt: AgentSentReceiptORM, *, duplicate: bool
-) -> AgentSentReceipt:
-    return AgentSentReceipt(
-        receipt_id=str(receipt.id),
-        conversation_id=str(address.conversation_id),
-        duplicate=duplicate,
-    )
-
-
-async def receive(
-    db: AsyncSession, principal: UserPrincipal, request: AgentReceiveRequest
-) -> AgentReceiveReceipt:
+async def append(
+    db: AsyncSession, principal: UserPrincipal, request: ThreadAppendRequest
+) -> ThreadAppendResponse:
+    """Record a provider message once. Display names never establish authority."""
     caller = await _connector_caller(db, principal)
     assert caller.ctx is not None
-    if not request.content.strip():
-        raise SdkAgentRunError(422, "A message requires text")
+    if not request.content.strip() or not request.external_message_id.strip():
+        raise SdkAgentRunError(422, "A message requires text and an external ID")
     owner_id = caller.ctx.user_id
-    runtime = caller.principal.runtime_authority
     try:
-        organization_id = resolve_effective_scope(
-            caller=caller, requested_scope=request.organization_id or UNSET,
+        org = resolve_effective_scope(
+            caller=caller, requested_scope=request.organization_id or UNSET
         )
     except ScopeNotAllowed as exc:
         raise SdkAgentRunError(403, str(exc)) from exc
-    author_caller, author_grant = await _verified_author(db, caller, request.author_user_id, organization_id)
-    author_id = request.author_user_id
-    execution_user_id = author_id
-    address_data = request.address.model_dump(mode="json")
-    canonical_key = _digest([str(owner_id), str(organization_id), address_data])
-    key = canonical_key
-    payload = request.model_dump(mode="json")
-    fingerprint = _digest(payload)
-    if request.input_request_id is not None:
-        question = await db.get(AgentIntakeReceipt, request.input_request_id)
-        if question is None or question.respondent_id != author_id:
+    require_named_permission(caller, "ai.execute", org)
+    data = request.address.model_dump(mode="json")
+    bound = None
+    if request.input_request_id:
+        pending = await db.get(AgentIntakeReceipt, request.input_request_id)
+        if not pending or not pending.question or request.sent:
             raise SdkAgentRunError(404, "Input request not found")
-        bound = await db.get_one(AgentConversationAddress, question.address_key)
-        self_answer = runtime is None and owner_id == author_id
-        same_connector = bound.owner_id == owner_id
+        bound = await db.get_one(AgentConversationAddress, pending.address_key)
         if (
-            thread_address(bound.address) != address_data or bound.organization_id != organization_id
-            or not (same_connector or self_answer)
+            thread_address(bound.address) != data
+            or bound.organization_id != org
+            or (
+                owner_id != bound.owner_id
+                and (
+                    caller.principal.runtime_authority
+                    or pending.respondent_id != owner_id
+                )
+            )
         ):
             raise SdkAgentRunError(404, "Input request not found")
-        canonical_key = _digest([str(bound.owner_id), str(organization_id), address_data])
-        key = bound.key
-
-    # Serialize address creation and admission. Workers claim the committed
-    # sequence in order, including turns accepted while another turn is running.
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(canonical_key, 0))))
-    if request.input_request_id is not None:
-        if "connection_id" in bound.address:
-            await _matching_addresses(db, bound.owner_id, organization_id, address_data)
-        matches = [bound]
-    else:
-        matches = await _matching_addresses(db, owner_id, organization_id, address_data)
-    if matches:
-        address = matches[0]
-    else:
-        address = await _create_address(
-            db, key=key, owner_id=owner_id, organization_id=organization_id,
-            address_data=address_data,
-        )
-        matches.append(address)
-    key = address.key
-
-    target_id: UUID | None = None
-    reply_workflow_id = request.reply_workflow_id
-    respondent_id = request.respondent_user_id or author_id
-    origin = None
-    pending = None
-    if request.input_request_id is None:
-        if respondent_id != author_id:
-            await _verified_scope_user(db, respondent_id, organization_id)
-        if request.agent_name is not None:
-            agent = await resolve_executable_agent(
-                db, agent_name=request.agent_name, principal=author_caller.principal,
-                selected_organization_id=organization_id,
+        owner_id = bound.owner_id
+    key = _digest([str(owner_id), str(org), data])
+    await _lock_address(db, key)
+    matches = await _matching_addresses(db, owner_id, org, data)
+    if not matches:
+        matches = [
+            await _create_address(
+                db, key=key, owner_id=owner_id, organization_id=org, address_data=data
             )
-            target_id = agent.id
-        await _authorize_target(db, author_caller, target_id, organization_id)
-        if reply_workflow_id is not None:
-            workflow = await WorkflowRepository(db, organization_id, caller=caller).get(id=reply_workflow_id)
-            if workflow is None or not workflow.is_active or workflow.type != "workflow":
-                raise SdkAgentRunError(404, "Reply workflow is unavailable")
-            if workflow.organization_id not in (None, organization_id):
-                raise SdkAgentRunError(403, "Reply workflow is outside the conversation's organization")
-            require_named_permission(caller, "workflows.execute", organization_id)
-
-    receipts = await db.scalars(
+        ]
+    address = bound or matches[0]
+    keys = [row.key for row in matches]
+    fingerprint = _digest(
+        {
+            "external_message_id": request.external_message_id,
+            "content": request.content,
+            **({"author": request.author} if request.author else {}),
+            **(
+                {"answer": str(request.input_request_id)}
+                if request.input_request_id
+                else {}
+            ),
+            **({} if request.sent else {"inbound": True}),
+        }
+    )
+    recorded = await db.scalar(
+        select(ThreadMessageReceipt).where(
+            ThreadMessageReceipt.address_key.in_(keys),
+            ThreadMessageReceipt.external_message_id == request.external_message_id,
+        )
+    )
+    if recorded:
+        if (
+            not recorded.message_id
+            or recorded.fingerprint != fingerprint
+            or (bound and recorded.address_key != bound.key)
+        ):
+            raise SdkAgentRunError(409, "External message ID is already in use")
+        thread = await db.get_one(AgentConversationAddress, recorded.address_key)
+        return ThreadAppendResponse(
+            thread_id=str(thread.conversation_id),
+            message_id=str(recorded.message_id),
+            duplicate=True,
+        )
+    if request.input_request_id:
+        # Enqueue closes the question under this same address lock. Replays
+        # above remain valid even after the original answer was accepted.
+        question = await db.get(
+            AgentIntakeReceipt, request.input_request_id, populate_existing=True
+        )
+        if not question or question.continuation_id:
+            raise SdkAgentRunError(409, "Input request is already closed")
+    # Old inbound receipts may outlive their run. Never fabricate a message or
+    # re-execute a retained provider action if its original payload is unavailable.
+    prior = await db.scalar(
         select(AgentIntakeReceipt).where(
-            AgentIntakeReceipt.address_key.in_([match.key for match in matches]),
+            AgentIntakeReceipt.address_key.in_(keys),
             AgentIntakeReceipt.external_message_id == request.external_message_id,
         )
     )
-    prior = {receipt.address_key: receipt for receipt in receipts}
-    for match in matches:
-        duplicate = prior.get(match.key)
-        if duplicate is None:
-            continue
-        historical_fingerprint = _digest({**payload, "address": match.address})
-        if duplicate.fingerprint in (fingerprint, historical_fingerprint):
-            return _public_receipt(match, duplicate, duplicate=True)
     if prior:
-        raise SdkAgentRunError(409, "External message ID is already in use")
-    sent = await db.scalar(
-        select(AgentSentReceiptORM.id).where(
-            AgentSentReceiptORM.address_key.in_([match.key for match in matches]),
-            AgentSentReceiptORM.external_message_id == request.external_message_id,
+        raise SdkAgentRunError(409, "External message ID belongs to a pre-cutover turn")
+    message = Message(
+        id=uuid4(),
+        conversation_id=address.conversation_id,
+        role=MessageRole.ASSISTANT if request.sent else MessageRole.USER,
+        content=request.content,
+        thread_input={"author": request.author},
+    )
+    await add_conversation_message(db, message)
+    await db.flush()
+    db.add(
+        ThreadMessageReceipt(
+            id=uuid4(),
+            address_key=address.key,
+            input_request_id=request.input_request_id,
+            message_id=message.id,
+            external_message_id=request.external_message_id,
+            fingerprint=fingerprint,
         )
     )
-    if sent is not None:
-        raise SdkAgentRunError(409, "External message ID is already in use by an outbound message")
+    await db.commit()
+    return ThreadAppendResponse(
+        thread_id=str(address.conversation_id),
+        message_id=str(message.id),
+        duplicate=False,
+    )
 
-    if request.input_request_id is not None:
-        pending = await db.get(AgentIntakeReceipt, request.input_request_id, populate_existing=True)
-        if pending is None or pending.question is None or pending.continuation_id is not None:
-            raise SdkAgentRunError(404, "Input request not found")
-        origin = await db.get(AgentRun, pending.run_id) if pending.run_id else None
-        if origin is None:
-            raise SdkAgentRunError(409, "The input request can no longer be resumed")
+
+async def _check_reply_workflow(db, caller, org, workflow_id):
+    workflow = await WorkflowRepository(db, org, caller=caller).get(id=workflow_id)
+    if workflow is None or not workflow.is_active or workflow.type != "workflow":
+        raise SdkAgentRunError(404, "Reply workflow is unavailable")
+    if workflow.organization_id not in (None, org):
+        raise SdkAgentRunError(
+            403, "Reply workflow is outside the conversation's organization"
+        )
+    require_named_permission(caller, "workflows.execute", org)
+
+
+async def enqueue_message(
+    db: AsyncSession, principal: UserPrincipal, request: AgentRunEnqueueRequest
+) -> AgentRunEnqueueResponse:
+    """Bind one authorized execution to an immutable incoming message."""
+    caller = await _connector_caller(db, principal)
+    assert caller.ctx is not None
+    uid = caller.ctx.user_id
+    result = (
+        await db.execute(
+            select(Message, ThreadMessageReceipt, AgentConversationAddress)
+            .join(ThreadMessageReceipt, ThreadMessageReceipt.message_id == Message.id)
+            .join(
+                AgentConversationAddress,
+                AgentConversationAddress.key == ThreadMessageReceipt.address_key,
+            )
+            .where(
+                Message.id == request.message_id,
+                Message.role == MessageRole.USER,
+                Message.conversation_id == AgentConversationAddress.conversation_id,
+            )
+        )
+    ).one_or_none()
+    if result is None:
+        raise SdkAgentRunError(404, "Incoming message not found")
+    message, recorded, address = result
+    org = address.organization_id
+    runtime = caller.principal.runtime_authority
+    answer = str(recorded.input_request_id) if recorded.input_request_id else None
+    if not user_reach(caller).covers(org):
+        raise SdkAgentRunError(404, "Incoming message not found")
+    if address.owner_id != uid and not answer:
+        from src.services.thread_access import (
+            ThreadAccessUnavailable,
+            require_thread_access,
+        )
+
+        try:
+            await require_thread_access(db, caller, address.conversation_id)
+        except ThreadAccessUnavailable as exc:
+            raise SdkAgentRunError(404, "Incoming message not found") from exc
+        if request.run_as not in (None, uid):
+            raise SdkAgentRunError(403, "A shared reader can only act as themselves")
+    await _lock_address(
+        db, _digest([str(address.owner_id), str(org), thread_address(address.address)])
+    )
+    fingerprint = _digest([str(uid), request.model_dump(mode="json")])
+    prior = await db.scalar(
+        select(AgentIntakeReceipt).where(AgentIntakeReceipt.message_id == message.id)
+    )
+    if prior:
+        if prior.fingerprint != fingerprint or not prior.run_id:
+            raise SdkAgentRunError(
+                409, "Message already bound to a different or expired run"
+            )
+        old_run = await db.get_one(AgentRun, prior.run_id)
+        return AgentRunEnqueueResponse(
+            run_id=prior.run_id,
+            receipt_id=prior.id,
+            run_as_user_id=old_run.run_as_user_id,
+        )
+    author_id = request.run_as
+    if author_id is None and not runtime:
+        author_id = uid
+    author = caller
+    grant = None
+    if author_id:
+        author, grant = await _verified_author(db, caller, author_id, org)
+    target_id = None
+    respondent = request.respondent_user_id or author_id
+    reply_id = request.reply_workflow_id
+    pending = None
+    origin = None
+    if answer:
+        pending = await db.get(AgentIntakeReceipt, UUID(answer), populate_existing=True)
         if (
-            request.agent_name is not None
-            or request.respondent_user_id is not None
-            or reply_workflow_id not in (None, pending.reply_workflow_id)
+            not pending
+            or pending.address_key != address.key
+            or not pending.question
+            or not author_id
+            or pending.respondent_id != author_id
+            or pending.continuation_id
+            or (address.owner_id != uid and runtime is not None)
         ):
-            raise SdkAgentRunError(409, "The answer must use the original execution authority")
-        reply_workflow_id = pending.reply_workflow_id
-        if origin.acting_user_id is None:
-            raise SdkAgentRunError(409, "The original author is no longer available")
-        execution_user_id = origin.acting_user_id
+            raise SdkAgentRunError(404, "Input request not found")
+        if (
+            request.agent_name
+            or request.respondent_user_id
+            or request.input
+            or request.output_schema
+            or reply_id not in (None, pending.reply_workflow_id)
+        ):
+            raise SdkAgentRunError(
+                409, "The answer must use the original execution authority"
+            )
+        origin = await db.get(AgentRun, pending.run_id) if pending.run_id else None
+        if not origin or not origin.acting_user_id:
+            raise SdkAgentRunError(409, "The input request can no longer be resumed")
+        author = await _verified_scope_user(db, origin.acting_user_id, org)
         target_id = origin.agent_id
-        origin_input = origin.input or {}
-        author_grant = origin_input.get("intake_author_grant")
-        if origin_input.get("agent_id") is not None and target_id is None:
+        if (origin.input or {}).get("agent_id") and target_id is None:
             raise SdkAgentRunError(409, "The original agent is no longer available")
-        if author_grant and await recheck_run_as(db, author_grant) is not None:
+        grant = (
+            pending.author_grant
+            if pending.message_id
+            else (origin.input or {}).get("intake_author_grant")
+        )
+        if grant and await recheck_run_as(db, grant) is not None:
             raise SdkAgentRunError(403, "The original author grant is no longer valid")
-
-    last_sequence = await db.scalar(
-        select(func.max(AgentIntakeReceipt.sequence)).where(AgentIntakeReceipt.address_key == key)
+        reply_id = pending.reply_workflow_id
+    else:
+        if respondent and respondent != author_id:
+            await _verified_scope_user(db, respondent, org)
+        if request.agent_name:
+            agent = await resolve_executable_agent(
+                db,
+                agent_name=request.agent_name,
+                principal=author.principal,
+                selected_organization_id=org,
+            )
+            target_id = agent.id
+        if reply_id:
+            if uid != address.owner_id:
+                raise SdkAgentRunError(
+                    403, "Only the address owner may configure delivery"
+                )
+            await _check_reply_workflow(db, caller, org, reply_id)
+    await _authorize_target(db, author, target_id, org)
+    automation = not answer and bool(
+        request.input or request.output_schema or (runtime and not request.run_as)
+    )
+    if automation and (
+        not target_id
+        or request.respondent_user_id
+        or (reply_id and request.output_schema)
+    ):
+        raise SdkAgentRunError(
+            422,
+            "Structured jobs require a named agent and cannot ask a respondent or deliver schema output",
+        )
+    if not automation and not author_id:
+        raise SdkAgentRunError(422, "A conversational turn requires a verified sender")
+    last = await db.scalar(
+        select(func.max(AgentIntakeReceipt.sequence)).where(
+            AgentIntakeReceipt.address_key == address.key
+        )
     )
     receipt = AgentIntakeReceipt(
-        id=uuid4(), address_key=key, sequence=(last_sequence or 0) + 1,
-        external_message_id=request.external_message_id,
-        author_id=author_id, respondent_id=respondent_id, fingerprint=fingerprint,
-        reply_workflow_id=reply_workflow_id,
+        id=uuid4(),
+        address_key=address.key,
+        sequence=(last or 0) + 1,
+        message_id=message.id,
+        external_message_id=recorded.external_message_id,
+        author_id=author_id,
+        respondent_id=respondent,
+        fingerprint=fingerprint,
+        reply_workflow_id=reply_id,
+        author_grant=grant,
+    )
+    execution_uid = origin.acting_user_id if origin else author_id
+    run_as = (
+        origin.run_as_user_id if origin else author_id if author_id != uid else None
     )
     staged = await stage_agent_run_request(
         db,
         agent_id=str(target_id) if target_id else None,
         trigger_type=ADDRESSED_TRIGGER,
-        input_data={
+        trigger_source="thread.job" if automation else "thread.chat",
+        input_data=request.input
+        if automation
+        else {
             "conversation_id": str(address.conversation_id),
-            "user_message_id": str(uuid4()),
-            "content": request.content,
+            "user_message_id": str(message.id),
+            "content": message.content,
             "agent_id": str(target_id) if target_id else None,
-            "intake_author_grant": author_grant,
-            "input_request_id": str(pending.id) if pending is not None else None,
+            "input_request_id": answer,
         },
-        org_id=str(organization_id) if organization_id else None,
-        caller_user_id=origin.caller_user_id if origin else str(owner_id),
-        caller_email=origin.caller_email if origin else caller.principal.email,
-        caller_name=origin.caller_name if origin else caller.principal.name,
+        output_schema=request.output_schema,
+        org_id=str(org) if org else None,
         conversation_id=str(address.conversation_id),
-        lineage=person_lineage(execution_user_id),
-        run_as_user_id=origin.run_as_user_id if origin else author_id if author_id != owner_id else None,
+        caller_user_id=origin.caller_user_id if origin else str(uid),
+        caller_email=origin.caller_email if origin else principal.email,
+        caller_name=origin.caller_name if origin else principal.name,
+        lineage=person_lineage(execution_uid)
+        if execution_uid
+        else await principal_lineage(db, principal),
+        run_as_user_id=run_as,
+        permission_workflow_id=runtime.workflow_id
+        if runtime and not execution_uid
+        else None,
         impersonation=DurableImpersonationProvenance(
-            origin.impersonated_by_user_id, origin.impersonation_session_id,
-        ) if origin else None,
+            origin.impersonated_by_user_id, origin.impersonation_session_id
+        )
+        if origin
+        else None,
     )
     receipt.run_id = UUID(staged.run_id)
     db.add(receipt)
     await db.flush()
-    if pending is not None:
+    if pending:
         pending.continuation_id = receipt.id
     await db.commit()
     await hand_off_staged_agent_run(staged)
-    return _public_receipt(address, receipt, duplicate=False)
-
-
-async def record_sent(
-    db: AsyncSession, principal: UserPrincipal, request: AgentRecordSentRequest
-) -> AgentSentReceipt:
-    """Persist one provider-acknowledged outbound message without triggering a run."""
-    caller = await _connector_caller(db, principal)
-    assert caller.ctx is not None
-    if not request.content.strip():
-        raise SdkAgentRunError(422, "A message requires text")
-    owner_id = caller.ctx.user_id
-    try:
-        organization_id = resolve_effective_scope(
-            caller=caller, requested_scope=request.organization_id or UNSET,
-        )
-    except ScopeNotAllowed as exc:
-        raise SdkAgentRunError(403, str(exc)) from exc
-    require_named_permission(await refresh_caller(db, caller), "ai.execute", organization_id)
-
-    address_data = request.address.model_dump(mode="json")
-    canonical_key = _digest([str(owner_id), str(organization_id), address_data])
-    fingerprint = _digest({
-        "external_message_id": request.external_message_id,
-        "content": request.content,
-    })
-
-    # This shares the admission lock with inbound turns, so an address has one
-    # serialized receipt history even when the provider retries a send while
-    # another connector invocation is accepting an inbound message.
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(canonical_key, 0))))
-    matches = await _matching_addresses(db, owner_id, organization_id, address_data)
-    if matches:
-        address = matches[0]
-    else:
-        address = await _create_address(
-            db, key=canonical_key, owner_id=owner_id, organization_id=organization_id,
-            address_data=address_data,
-        )
-        matches.append(address)
-
-    receipts = await db.scalars(
-        select(AgentSentReceiptORM).where(
-            AgentSentReceiptORM.address_key.in_([match.key for match in matches]),
-            AgentSentReceiptORM.external_message_id == request.external_message_id,
-        )
+    return AgentRunEnqueueResponse(
+        run_id=UUID(staged.run_id), receipt_id=receipt.id, run_as_user_id=run_as
     )
-    prior = {receipt.address_key: receipt for receipt in receipts}
-    for match in matches:
-        duplicate = prior.get(match.key)
-        if duplicate is not None and duplicate.fingerprint == fingerprint:
-            return _public_sent_receipt(match, duplicate, duplicate=True)
-    if prior:
-        raise SdkAgentRunError(409, "External message ID is already in use")
-    inbound = await db.scalar(
-        select(AgentIntakeReceipt.id).where(
-            AgentIntakeReceipt.address_key.in_([match.key for match in matches]),
-            AgentIntakeReceipt.external_message_id == request.external_message_id,
-        )
-    )
-    if inbound is not None:
-        raise SdkAgentRunError(409, "External message ID is already in use by an inbound message")
-
-    message = Message(
-        id=uuid4(),
-        conversation_id=address.conversation_id,
-        role=MessageRole.ASSISTANT,
-        content=request.content,
-    )
-    await add_conversation_message(db, message)
-    await db.flush()
-    receipt = AgentSentReceiptORM(
-        id=uuid4(),
-        address_key=address.key,
-        external_message_id=request.external_message_id,
-        fingerprint=fingerprint,
-        message_id=message.id,
-    )
-    db.add(receipt)
-    await db.commit()
-    return _public_sent_receipt(address, receipt, duplicate=False)
 
 
-async def revalidate_addressed_run(db: AsyncSession, run: AgentRun, caller: Caller) -> None:
+async def revalidate_addressed_run(
+    db: AsyncSession, run: AgentRun, caller: Caller
+) -> None:
     if run.acting_user_id is None:
         raise SdkAgentRunError(403, "The original actor is no longer available")
-    await _verified_scope_user(db, run.acting_user_id, run.org_id)
-    author_grant = (run.input or {}).get("intake_author_grant")
-    if author_grant and await recheck_run_as(db, author_grant) is not None:
+    receipt = (
+        await db.scalars(
+            select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id)
+        )
+    ).one()
+    address = await db.get_one(AgentConversationAddress, receipt.address_key)
+    if (
+        address.organization_id != run.org_id
+        or address.conversation_id != run.conversation_id
+    ):
+        raise SdkAgentRunError(403, "Conversation scope changed")
+    if run.caller_user_id != str(address.owner_id):
+        from src.services.thread_access import require_thread_access
+
+        await require_thread_access(db, caller, address.conversation_id)
+    if not receipt.author_id and run.trigger_source != "thread.job":
+        raise SdkAgentRunError(403, "The verified sender is no longer available")
+    if receipt.author_id:
+        await _verified_scope_user(db, run.acting_user_id, run.org_id)
+        await _verified_scope_user(db, receipt.author_id, run.org_id)
+    grant = (
+        receipt.author_grant
+        if run.trigger_source
+        else (run.input or {}).get("intake_author_grant")
+    )
+    if grant and await recheck_run_as(db, grant) is not None:
         raise SdkAgentRunError(403, "The original author grant is no longer valid")
-    if (run.input or {}).get("agent_id") and run.agent_id is None:
+    if run.trigger_source and not receipt.message_id:
+        raise SdkAgentRunError(409, "The triggering message is unavailable")
+    if (
+        run.trigger_source == "thread.job" or (run.input or {}).get("agent_id")
+    ) and run.agent_id is None:
         raise SdkAgentRunError(403, "The original agent is no longer available")
     await _authorize_target(db, caller, run.agent_id, run.org_id)
 
 
-async def prepare_addressed_turn(db: AsyncSession, run: AgentRun, caller: Caller) -> bool:
-    """Append the admitted message only once the Worker takes its turn."""
+async def job_thread_context(
+    db: AsyncSession, run: AgentRun, caller: Caller
+) -> list[dict]:
     await revalidate_addressed_run(db, run, caller)
-    receipt = await db.scalar(select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id))
+    source = (
+        await db.scalars(
+            select(Message)
+            .join(AgentIntakeReceipt, AgentIntakeReceipt.message_id == Message.id)
+            .where(
+                AgentIntakeReceipt.run_id == run.id,
+                Message.conversation_id == run.conversation_id,
+            )
+        )
+    ).one()
+    rows = await thread_history(db, source.conversation_id, source.sequence)
+    return [
+        {
+            "role": m.role.value,
+            "author": (m.thread_input or {}).get("author"),
+            "content": m.content,
+        }
+        for m in rows
+    ]
+
+
+async def prepare_addressed_turn(
+    db: AsyncSession, run: AgentRun, caller: Caller
+) -> bool:
+    """Revalidate admission and materialize only outstanding legacy messages."""
+    await revalidate_addressed_run(db, run, caller)
+    receipt = await db.scalar(
+        select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id)
+    )
     if receipt is None or run.conversation_id is None or run.input is None:
         raise ValueError("Addressed run lost its admission")
-    await _verified_scope_user(db, receipt.author_id, run.org_id)
-    message_id = UUID(run.input["user_message_id"])
-    await add_conversation_message(
-        db, Message(
-            id=message_id, conversation_id=run.conversation_id, role=MessageRole.USER,
-            content=run.input["content"], local_id=str(message_id),
-            thread_input={
-                "author_user_id": str(receipt.author_id),
-                "input_request_id": run.input.get("input_request_id"),
-            },
-        ),
-    )
+    if not receipt.message_id:
+        # Only pre-cutover admissions still have a deferred message write.
+        message_id = UUID(run.input["user_message_id"])
+        await add_conversation_message(
+            db,
+            Message(
+                id=message_id,
+                conversation_id=run.conversation_id,
+                role=MessageRole.USER,
+                content=run.input["content"],
+                local_id=str(message_id),
+                thread_input={"author": None},
+            ),
+        )
     pending = await db.scalar(
-        select(AgentIntakeReceipt.id).where(
+        select(AgentIntakeReceipt.id)
+        .where(
             AgentIntakeReceipt.address_key == receipt.address_key,
             AgentIntakeReceipt.question.is_not(None),
             AgentIntakeReceipt.continuation_id.is_(None),
-        ).limit(1)
+        )
+        .limit(1)
     )
     return pending is None
+
+
+async def finish_thread_job(db: AsyncSession, run: AgentRun) -> QueuedDeliveries:
+    """An internal analysis has no publication side effect. Delivery requires opt-in."""
+    receipt = (
+        await db.scalars(
+            select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id)
+        )
+    ).one()
+    if receipt.reply_workflow_id is None:
+        return QueuedDeliveries()
+    text = (run.output or {}).get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise SdkAgentRunError(409, "Delivery requires a text reply")
+    return await stage_addressed_result(db, run, reply=text, question=None)
 
 
 async def stage_addressed_result(
     db: AsyncSession, run: AgentRun, *, reply: str | None, question: str | None
 ) -> QueuedDeliveries:
-    receipt = await db.scalar(select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id))
+    receipt = await db.scalar(
+        select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id)
+    )
     if receipt is None:
         raise ValueError("Addressed run lost its receipt")
     if question:
         if receipt.respondent_id is None:
-            raise SdkAgentRunError(403, "The designated respondent is no longer available")
+            raise SdkAgentRunError(
+                403, "The designated respondent is no longer available"
+            )
         await _verified_scope_user(db, receipt.respondent_id, run.org_id)
         receipt.question = question
         topic = INPUT_REQUEST_TOPIC
@@ -466,13 +659,21 @@ async def stage_addressed_result(
     processor = EventProcessor(db)
     event_id, matches = await processor.emit_topic(
         topic=topic,
-        data={**_base_body(organization_id=run.org_id), "event_type": topic, "receipt_id": str(receipt.id)},
+        data={
+            **_base_body(organization_id=run.org_id),
+            "event_type": topic,
+            "receipt_id": str(receipt.id),
+        },
         organization_id=run.org_id,
         target_workflow_id=receipt.reply_workflow_id,
         dispatch_to_subscribers=receipt.reply_workflow_id is not None,
         require_source=True,
     )
-    return await processor.queue_event_deliveries(event_id) if matches else QueuedDeliveries()
+    return (
+        await processor.queue_event_deliveries(event_id)
+        if matches
+        else QueuedDeliveries()
+    )
 
 
 async def get_addressed_result(
@@ -480,11 +681,16 @@ async def get_addressed_result(
 ) -> AgentAddressedResult:
     caller = await _connector_caller(db, principal)
     assert caller.ctx is not None
-    result = (await db.execute(
-        select(AgentIntakeReceipt, AgentConversationAddress)
-        .join(AgentConversationAddress, AgentConversationAddress.key == AgentIntakeReceipt.address_key)
-        .where(AgentIntakeReceipt.id == receipt_id)
-    )).one_or_none()
+    result = (
+        await db.execute(
+            select(AgentIntakeReceipt, AgentConversationAddress)
+            .join(
+                AgentConversationAddress,
+                AgentConversationAddress.key == AgentIntakeReceipt.address_key,
+            )
+            .where(AgentIntakeReceipt.id == receipt_id)
+        )
+    ).one_or_none()
     if result is None:
         raise SdkAgentRunError(404, "Addressed receipt not found")
     receipt, address = result
@@ -495,18 +701,28 @@ async def get_addressed_result(
         and receipt.reply_workflow_id is not None
         and runtime.workflow_id == receipt.reply_workflow_id
     )
-    if not (owns_address or configured_reader) or not user_reach(caller).covers(address.organization_id):
+    if not (owns_address or configured_reader) or not user_reach(caller).covers(
+        address.organization_id
+    ):
         raise SdkAgentRunError(404, "Addressed receipt not found")
     if receipt.reply is None and receipt.question is None:
         raise SdkAgentRunError(409, "There is no committed reply or question")
     result_address = thread_address(address.address)
     if "connection_id" in address.address:
-        await _matching_addresses(db, address.owner_id, address.organization_id, result_address)
-    return AgentAddressedResult.model_validate({
-        "address": result_address,
-        "external_message_id": receipt.external_message_id,
-        "reply": receipt.reply,
-        "question": receipt.question,
-        "input_request_id": str(receipt.id) if receipt.question is not None else None,
-        "respondent_user_id": str(receipt.respondent_id) if receipt.question and receipt.respondent_id else None,
-    })
+        await _matching_addresses(
+            db, address.owner_id, address.organization_id, result_address
+        )
+    return AgentAddressedResult.model_validate(
+        {
+            "address": result_address,
+            "external_message_id": receipt.external_message_id,
+            "reply": receipt.reply,
+            "question": receipt.question,
+            "input_request_id": str(receipt.id)
+            if receipt.question is not None
+            else None,
+            "respondent_user_id": str(receipt.respondent_id)
+            if receipt.question and receipt.respondent_id
+            else None,
+        }
+    )

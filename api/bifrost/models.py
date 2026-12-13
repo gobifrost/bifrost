@@ -156,40 +156,41 @@ class AgentConversationAddress(BaseModel):
         return self
 
 
-class AgentReceiveRequest(BaseModel):
+class ThreadAppendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     address: AgentConversationAddress
     external_message_id: str = Field(min_length=1, max_length=512)
-    author_user_id: UUID
     content: str = Field(min_length=1, max_length=100_000)
-    agent_name: str | None = Field(default=None, min_length=1, max_length=255)
+    author: str | None = Field(default=None, max_length=512)
+    sent: bool = False
+    organization_id: UUID | None = None
     input_request_id: UUID | None = None
-    reply_workflow_id: UUID | None = None
-    organization_id: UUID | None = None
-    respondent_user_id: UUID | None = None
 
 
-class AgentReceiveReceipt(BaseModel):
-    receipt_id: str
-    conversation_id: str
-    run_id: str | None
+class ThreadAppendResponse(BaseModel):
+    thread_id: str
+    message_id: str
     duplicate: bool = False
 
 
-class AgentRecordSentRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ThreadGrantPublic(BaseModel):
+    id: str
+    user_id: str | None = None
+    role_id: str | None = None
+    granted_by_user_id: str
+    created_at: datetime
 
-    address: AgentConversationAddress
-    external_message_id: str = Field(min_length=1, max_length=512)
-    content: str = Field(min_length=1, max_length=100_000)
-    organization_id: UUID | None = None
 
-
-class AgentSentReceipt(BaseModel):
-    receipt_id: str
-    conversation_id: str
-    duplicate: bool = False
+class ThreadPublic(BaseModel):
+    id: str
+    address: dict
+    owner_id: str
+    organization_id: str | None = None
+    status: Literal["open", "waiting", "done"]
+    assignee_user_id: str | None = None
+    grants: list[ThreadGrantPublic] = Field(default_factory=list)
+    read_only: bool
 
 
 class AgentAddressedResult(BaseModel):
@@ -207,6 +208,7 @@ class AgentRunHandle(BaseModel):
     run_id: str
     status: Literal["queued"] = "queued"
     run_as_user_id: str | None = None
+    receipt_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AgentRunPending(BaseModel):

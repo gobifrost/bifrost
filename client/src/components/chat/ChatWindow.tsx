@@ -202,6 +202,7 @@ interface ChatWindowProps {
 	conversationId: string | undefined;
 	agentName?: string | null;
 	textOnly?: boolean;
+	readOnly?: boolean;
 }
 
 // Threshold in pixels - if within this distance from bottom, consider "at bottom"
@@ -214,6 +215,7 @@ export function ChatWindow({
 	conversationId,
 	agentName,
 	textOnly = false,
+	readOnly = false,
 }: ChatWindowProps) {
 	const navigate = useNavigate();
 	const { canAnywhere } = useAuthorization();
@@ -618,7 +620,7 @@ export function ChatWindow({
 						<ChatInput
 							key="composer"
 							onSend={handleSendMessage}
-							disabled={createConversation.isPending}
+						disabled={readOnly || createConversation.isPending}
 							placeholder="Send a message..."
 							modelProfiles={modelProfiles}
 							modelProfileId={effectiveModelProfileId}
@@ -726,7 +728,8 @@ export function ChatWindow({
 				<ChatInput
 					key="composer"
 					onSend={handleSendMessage}
-					placeholder="Send a message..."
+					disabled={readOnly}
+					placeholder={readOnly ? "Shared external thread" : "Send a message..."}
 					modelProfiles={modelProfiles}
 					modelProfileId={effectiveModelProfileId}
 					onModelProfileChange={setSelectedModelProfileId}
@@ -997,9 +1000,8 @@ export function ChatWindow({
 				onSend={handleSendMessage}
 				isLoading={isStreaming}
 				onStop={stopStreaming}
-				placeholder={
-					agentName ? `Message ${agentName}...` : "Send a message..."
-				}
+				disabled={readOnly}
+				placeholder={readOnly ? "Shared external thread" : agentName ? `Message ${agentName}...` : "Send a message..."}
 				modelProfiles={modelProfiles}
 				modelProfileId={effectiveModelProfileId}
 				onModelProfileChange={setSelectedModelProfileId}
