@@ -82,6 +82,16 @@ class TableWriteConflict(TableWriteError):
     status_code = 409
 
 
+async def _record_committed_write(
+    db: AsyncSession, table: Table, user: UserPrincipal
+) -> None:
+    from src.services.usage_metering import record_table_write
+
+    await record_table_write(
+        table.id, table.organization_id, table.solution_id, user.user_id, db=db
+    )
+
+
 async def resolve_attribution(
     user: UserPrincipal,
     body_created_by: str | None,
@@ -103,13 +113,21 @@ async def resolve_attribution(
     """
     has_override = body_created_by is not None or body_updated_by is not None
     if has_override:
-        from src.services.authorization.enforce import PermissionDenied, load_caller, require_named_permission
+        from src.services.authorization.enforce import (
+            PermissionDenied,
+            load_caller,
+            require_named_permission,
+        )
 
         authority = await load_caller(db, user)
         try:
-            require_named_permission(authority, "tableattribution.readwrite", organization_id)
+            require_named_permission(
+                authority, "tableattribution.readwrite", organization_id
+            )
         except PermissionDenied as exc:
-            raise TableWriteForbidden("You don't have permission to change table row attribution") from exc
+            raise TableWriteForbidden(
+                "You don't have permission to change table row attribution"
+            ) from exc
     caller = str(user.user_id)
     created_by = body_created_by or caller
     updated_by = body_updated_by or body_created_by or caller
@@ -139,9 +157,9 @@ async def require_update_policy(
         table.organization_id,
         table.solution_id,
     )
-    allowed = evaluate_action("update", policies, old_row, policy_user) and evaluate_action(
-        "update", policies, new_row, policy_user
-    )
+    allowed = evaluate_action(
+        "update", policies, old_row, policy_user
+    ) and evaluate_action("update", policies, new_row, policy_user)
     await record_table_policy(
         db, table, policies, policy_user, action="update", allowed=allowed
     )
@@ -208,7 +226,11 @@ async def insert_table_document(
     """
     repo = DocumentRepository(db, table)
     resolved_created_by, resolved_updated_by = await resolve_attribution(
-        user, created_by, updated_by, db=db, organization_id=table.organization_id,
+        user,
+        created_by,
+        updated_by,
+        db=db,
+        organization_id=table.organization_id,
     )
     now = datetime.now(timezone.utc)
 
@@ -224,10 +246,13 @@ async def insert_table_document(
                 replace=False,
             )
             await require_update_policy(table, old_row, new_row, user, db=db)
-            doc = await repo.update(doc_id, data, updated_by=resolved_updated_by, write_time=now)
+            doc = await repo.update(
+                doc_id, data, updated_by=resolved_updated_by, write_time=now
+            )
             if doc is None:
                 raise TableWriteNotFound("Document not found")
             await db.commit()
+            await _record_committed_write(db, table, user)
             await publish_document_change(
                 table_id=str(table.id),
                 action="update",
@@ -238,8 +263,12 @@ async def insert_table_document(
 
     actual_id = doc_id if doc_id is not None else str(uuid4())
     candidate_row = create_candidate_row(
-        table, data, doc_id=actual_id, created_by=resolved_created_by,
-        updated_by=resolved_updated_by, now=now,
+        table,
+        data,
+        doc_id=actual_id,
+        created_by=resolved_created_by,
+        updated_by=resolved_updated_by,
+        now=now,
     )
     await _check_action("create", table, candidate_row, user, db=db)
     doc = await repo.insert(
@@ -250,6 +279,7 @@ async def insert_table_document(
         write_time=now,
     )
     await db.commit()
+    await _record_committed_write(db, table, user)
     await publish_document_change(
         table_id=str(table.id),
         action="insert",
@@ -278,7 +308,11 @@ async def upsert_table_document(
     """
     repo = DocumentRepository(db, table)
     resolved_created_by, resolved_updated_by = await resolve_attribution(
-        user, created_by, updated_by, db=db, organization_id=table.organization_id,
+        user,
+        created_by,
+        updated_by,
+        db=db,
+        organization_id=table.organization_id,
     )
     now = datetime.now(timezone.utc)
 
@@ -297,15 +331,24 @@ async def upsert_table_document(
         candidate_row = new_row
     else:
         candidate_row = create_candidate_row(
-            table, data, doc_id=doc_id, created_by=resolved_created_by,
-            updated_by=resolved_updated_by, now=now,
+            table,
+            data,
+            doc_id=doc_id,
+            created_by=resolved_created_by,
+            updated_by=resolved_updated_by,
+            now=now,
         )
     await _check_action("create", table, candidate_row, user, db=db)
 
     doc, inserted = await repo.upsert(
-        doc_id, data, created_by=resolved_created_by, updated_by=resolved_updated_by, write_time=now
+        doc_id,
+        data,
+        created_by=resolved_created_by,
+        updated_by=resolved_updated_by,
+        write_time=now,
     )
     await db.commit()
+    await _record_committed_write(db, table, user)
     await publish_document_change(
         table_id=str(table.id),
         action="insert" if inserted else "update",
@@ -331,7 +374,9 @@ async def update_table_document(
     Missing rows raise :class:`TableWriteNotFound`.
     """
     repo = DocumentRepository(db, table)
-    _, resolved_updated_by = await resolve_attribution(user, None, updated_by, db=db, organization_id=table.organization_id)
+    _, resolved_updated_by = await resolve_attribution(
+        user, None, updated_by, db=db, organization_id=table.organization_id
+    )
     existing = await repo.get_for_update(doc_id)
     if existing is None:
         raise TableWriteNotFound("Document not found")
@@ -345,10 +390,13 @@ async def update_table_document(
         replace=False,
     )
     await require_update_policy(table, old_row, new_row, user, db=db)
-    doc = await repo.update(doc_id, data, updated_by=resolved_updated_by, write_time=now)
+    doc = await repo.update(
+        doc_id, data, updated_by=resolved_updated_by, write_time=now
+    )
     if doc is None:
         raise TableWriteNotFound("Document not found")
     await db.commit()
+    await _record_committed_write(db, table, user)
     await publish_document_change(
         table_id=str(table.id),
         action="update",
@@ -379,6 +427,7 @@ async def delete_table_document(
     deleted = await repo.delete(doc_id)
     await db.commit()
     if deleted:
+        await _record_committed_write(db, table, user)
         await publish_document_change(
             table_id=str(table.id),
             action="delete",
@@ -438,7 +487,11 @@ async def batch_write_table_documents(
     rows: list[BatchWriteRow] = []
     for index, item in enumerate(items):
         created_by, updated_by = await resolve_attribution(
-            user, item.created_by, item.updated_by, db=db, organization_id=table.organization_id,
+            user,
+            item.created_by,
+            item.updated_by,
+            db=db,
+            organization_id=table.organization_id,
         )
         rows.append(
             BatchWriteRow(
@@ -477,6 +530,7 @@ async def batch_write_table_documents(
 
     await db.commit()
     if ordered_documents:
+        await _record_committed_write(db, table, user)
         await publish_table_invalidated(str(table.id))
     return BatchWriteOutcome(
         ordered_documents=ordered_documents,
@@ -517,7 +571,9 @@ async def batch_delete_table_documents(
         if existing is None:
             continue
         existing_by_index[i] = existing
-        if not evaluate_action("delete", policies, _row_from_doc(existing), policy_user):
+        if not evaluate_action(
+            "delete", policies, _row_from_doc(existing), policy_user
+        ):
             denied.append(i)
 
     await record_table_policy(
@@ -539,5 +595,6 @@ async def batch_delete_table_documents(
 
     await db.commit()
     if deleted > 0:
+        await _record_committed_write(db, table, user)
         await publish_table_invalidated(str(table.id))
     return BatchDeleteOutcome(deleted=deleted, deleted_ids=deleted_ids)

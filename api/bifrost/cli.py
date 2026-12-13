@@ -808,7 +808,7 @@ Commands:
 Flags:
   -V, --version   Print the installed CLI version
 
-Entity mutation commands (see 'bifrost <entity> --help'):
+Entity commands (see 'bifrost <entity> --help'):
   orgs         Manage organizations
   roles        Manage roles
   permissions  Inspect the permission catalog
@@ -827,6 +827,7 @@ Entity mutation commands (see 'bifrost <entity> --help'):
    services     Manage supervised services
    audit        Read the audit log and explain access decisions
    users        Ask what a user's access would be (users access check)
+   reports      Explore AI costs, storage, workflows, and resource activity
    retention    Show and change run, event, and audit retention
    admin        Platform administration (admin authz legacy-status)
 

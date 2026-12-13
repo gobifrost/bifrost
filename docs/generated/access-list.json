@@ -7163,6 +7163,20 @@
     "mcp_tool": null,
     "method": "GET",
     "operation_id": null,
+    "path": "/api/reports/explore/{report}",
+    "permission": "metrics.read",
+    "reason": "Named operation permission at the selected or persisted resource boundary; lists apply original reach before aggregation."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "evaluator",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "GET",
+    "operation_id": null,
     "path": "/api/reports/roi/by-organization",
     "permission": "reports.read",
     "reason": "Named operation permission at the selected or persisted resource boundary; lists apply original reach before aggregation."

@@ -32,6 +32,7 @@ from .permissions import permissions_group
 from .policy_rules import policy_rule_group
 from .requirements import requirements_group
 from .retention import retention_group
+from .reports import reports_group
 from .roles import roles_group
 from .services import services_group
 from .tables import tables_group
@@ -60,6 +61,7 @@ ENTITY_GROUPS: dict[str, click.Group] = {
     "audit": audit_group,
     "users": users_group,
     "retention": retention_group,
+    "reports": reports_group,
     "admin": admin_group,
 }
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -171,11 +171,18 @@ def _can_view_application_repo_path(caller: Caller, application: Application) ->
     target = org_target(application.organization_id)
     # Optional response fields use current authority, never additional grants
     # inferred for a workflow that performs the operation.
-    return decide_for(
-        caller, permission_entry("apps.read"), target,
-    ).allowed or decide_for(
-        caller, permission_entry("apps.readwrite"), target,
-    ).allowed
+    return (
+        decide_for(
+            caller,
+            permission_entry("apps.read"),
+            target,
+        ).allowed
+        or decide_for(
+            caller,
+            permission_entry("apps.readwrite"),
+            target,
+        ).allowed
+    )
 
 
 async def application_to_public(
@@ -209,7 +216,8 @@ async def application_to_public(
         logo=(
             _logo_data_url(
                 application.logo_thumbnail_data or application.logo_data,
-                application.logo_thumbnail_content_type or application.logo_content_type,
+                application.logo_thumbnail_content_type
+                or application.logo_content_type,
             )
             if include_inline_logo
             else None
@@ -260,14 +268,19 @@ async def _enqueue_sdk_update_for_application(
 ) -> tuple[PlatformJobAccepted, PlatformJob]:
     try:
         result = await enqueue_application_sdk_upgrade(
-            ctx.db, application,
+            ctx.db,
+            application,
             requested_by_user_id=user.user_id,
             requested_by_email=user.email,
             requested_by_name=user.name or user.email or "Unknown",
         )
     except AppSdkUpgradeConflict as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    assert result is not None  # A manual request is never suppressed by automatic policy.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    assert (
+        result is not None
+    )  # A manual request is never suppressed by automatic policy.
     job, reused = result
     if reused and job.requested_by_user_id != str(user.user_id):
         raise HTTPException(
@@ -358,7 +371,8 @@ async def _get_application_for_caller(
         ) from None
     target_org = (
         shared_read_organization(caller, application.organization_id)
-        if permission == "apps.readbasic" else application.organization_id
+        if permission == "apps.readbasic"
+        else application.organization_id
     )
     # Keep the enforced decision in the Access Checks audit trail.
     require_named_permission(caller, permission, target_org)
@@ -394,11 +408,7 @@ async def get_application_or_404(
             select(Application).where(Application.slug == slug)
         )
         app = next(
-            (
-                a
-                for a in result.scalars().all()
-                if ctx.user.app_id == str(a.id)
-            ),
+            (a for a in result.scalars().all() if ctx.user.app_id == str(a.id)),
             None,
         )
         if app is not None:
@@ -458,9 +468,7 @@ async def get_application_for_write_or_404(
     Unavailable Apps remain 404; visible Apps without write permission
     retain the existing 403 response.
     """
-    return await get_application_by_id_or_404(
-        ctx, app_id, permission="apps.readwrite"
-    )
+    return await get_application_by_id_or_404(ctx, app_id, permission="apps.readwrite")
 
 
 # =============================================================================
@@ -473,7 +481,8 @@ async def get_application_for_write_or_404(
     response_model=ApplicationPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Create an application",
-**operation_route("apps.create"))
+    **operation_route("apps.create"),
+)
 async def create_application(
     data: ApplicationCreate,
     ctx: Context,
@@ -487,9 +496,13 @@ async def create_application(
         target_org_id = ctx.org_id
     caller = await load_caller(ctx.db, user)
     if not user_reach(caller).covers(target_org_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
+        )
     require_named_permission(caller, "apps.readwrite", target_org_id)
-    repo = await _application_repository(ctx, caller, org_id=target_org_id, permission="apps.readwrite")
+    repo = await _application_repository(
+        ctx, caller, org_id=target_org_id, permission="apps.readwrite"
+    )
 
     try:
         application = await repo.create_application(data, created_by=user.email)
@@ -508,7 +521,9 @@ async def create_application(
             details={
                 "name": application.name,
                 "slug": application.slug,
-                "organization_id": str(application.organization_id) if application.organization_id else None,
+                "organization_id": str(application.organization_id)
+                if application.organization_id
+                else None,
             },
         )
         # The default request-scoped database dependency commits during
@@ -534,7 +549,8 @@ async def create_application(
     "",
     response_model=ApplicationListResponse,
     summary="List applications",
-**operation_route("apps.list"))
+    **operation_route("apps.list"),
+)
 async def list_applications(
     ctx: Context,
     user: CurrentUser,
@@ -558,7 +574,9 @@ async def list_applications(
                 detail=f"Invalid scope value: {scope}",
             ) from exc
         if not user_reach(caller).covers(filter_org):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
+            )
         filter_type = OrgFilterType.ORG_PLUS_GLOBAL
         selected_organization_id = filter_org
     else:
@@ -657,16 +675,30 @@ async def batch_update_application_sdks(
     "/{application_ref}",
     response_model=ApplicationPublic,
     summary="Get application metadata",
-**operation_route("apps.get"))
+    **operation_route("apps.get"),
+)
 async def get_application(
     application_ref: str,
     ctx: Context,
     user: CurrentUser,
+    request: Request,
+    launch: bool = Query(default=False, description="Record one production App launch"),
 ) -> ApplicationPublic:
     """Get application metadata by slug (globally unique)."""
     caller = await load_caller(ctx.db, user)
     repo = await _application_repository(ctx, caller)
     application = await get_application_or_404(ctx, application_ref)
+    if launch and application.is_published:
+        from src.services.usage_metering import record_app_open
+
+        await record_app_open(
+            ctx.db,
+            application.id,
+            application.organization_id,
+            application.solution_id,
+            user.user_id,
+            session_id=request.headers.get("x-bifrost-app-session"),
+        )
     current_sdk = await load_current_sdk_metadata()
     return await application_to_public(
         application,
@@ -680,7 +712,8 @@ async def get_application(
     "/{application_ref}",
     response_model=ApplicationPublic,
     summary="Update application metadata",
-**operation_route("apps.update"))
+    **operation_route("apps.update"),
+)
 async def update_application(
     application_ref: UUID,
     data: ApplicationUpdate,
@@ -705,7 +738,9 @@ async def update_application(
                     detail="Application scope must be an organization UUID or 'global'.",
                 ) from exc
         if not user_reach(caller).covers(target_org_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
+            )
         require_named_permission(caller, "apps.readwrite", existing.organization_id)
         require_named_permission(caller, "apps.readwrite", target_org_id)
         allow_scope_change = True
@@ -764,7 +799,8 @@ async def update_application(
     "/{application_ref}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete application",
-**operation_route("apps.delete"))
+    **operation_route("apps.delete"),
+)
 async def delete_application(
     application_ref: UUID,
     ctx: Context,
@@ -989,7 +1025,9 @@ async def deploy_application(
             try:
                 await storage.delete()
             except Exception:
-                logger.warning("Failed to clean rejected App source upload", exc_info=True)
+                logger.warning(
+                    "Failed to clean rejected App source upload", exc_info=True
+                )
         raise
     finally:
         tmp_path.unlink(missing_ok=True)
@@ -1010,7 +1048,9 @@ async def download_application_source(
     ctx: Context,
     user: CurrentUser,
 ) -> StreamingResponse:
-    application = await get_application_by_id_or_404(ctx, app_id, permission="apps.read")
+    application = await get_application_by_id_or_404(
+        ctx, app_id, permission="apps.read"
+    )
     if (
         application.solution_id is not None
         or application.app_model != "standalone_v2"
@@ -1090,7 +1130,8 @@ async def update_application_sdk(
     response_model=PlatformJobAccepted,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Publish draft to live",
-**operation_route("apps.publish"))
+    **operation_route("apps.publish"),
+)
 async def publish_application(
     app_id: UUID,
     ctx: Context,
@@ -1184,7 +1225,8 @@ async def publish_application(
     "/{app_id}/replace",
     response_model=ApplicationPublic,
     summary="Repoint application source directory",
-**operation_route("apps.replace"))
+    **operation_route("apps.replace"),
+)
 async def replace_application_endpoint(
     app_id: UUID,
     data: ApplicationReplaceRequest,
@@ -1296,7 +1338,8 @@ async def swap_application_slugs(
     "/{app_id}/validate",
     response_model=AppValidationResponse,
     summary="Validate application files",
-**operation_route("apps.validate"))
+    **operation_route("apps.validate"),
+)
 async def validate_application(
     app_id: UUID,
     ctx: Context,
@@ -1340,18 +1383,22 @@ async def validate_application(
         index_path = f"{prefix}pages/index.tsx"
 
         if layout_path not in files:
-            errors.append(AppValidationIssue(
-                severity="error",
-                file="_layout.tsx",
-                message="Missing required _layout.tsx file",
-            ))
+            errors.append(
+                AppValidationIssue(
+                    severity="error",
+                    file="_layout.tsx",
+                    message="Missing required _layout.tsx file",
+                )
+            )
 
         if index_path not in files:
-            warnings.append(AppValidationIssue(
-                severity="warning",
-                file="pages/index.tsx",
-                message="Missing pages/index.tsx (home page)",
-            ))
+            warnings.append(
+                AppValidationIssue(
+                    severity="warning",
+                    file="pages/index.tsx",
+                    message="Missing pages/index.tsx (home page)",
+                )
+            )
 
     # Get declared dependencies and track referenced ones
     declared_deps = app.dependencies or {}
@@ -1360,16 +1407,20 @@ async def validate_application(
     # Collect all compilable TSX/TS files
     compilable_files = []
     for full_path, content in files.items():
-        rel_path = full_path[len(prefix):]
+        rel_path = full_path[len(prefix) :]
         if rel_path.endswith(".tsx") or rel_path.endswith(".ts"):
-            compilable_files.append({"path": rel_path, "source": content, "full_path": full_path})
+            compilable_files.append(
+                {"path": rel_path, "source": content, "full_path": full_path}
+            )
 
     # Compile all files via the server-side compiler
     if compilable_files:
         from src.services.app_compiler import AppCompilerService
 
         compiler = AppCompilerService()
-        compile_inputs = [{"path": f["path"], "source": f["source"]} for f in compilable_files]
+        compile_inputs = [
+            {"path": f["path"], "source": f["source"]} for f in compilable_files
+        ]
         compile_results = await compiler.compile_batch(compile_inputs)
 
         for comp_file, comp_result in zip(compilable_files, compile_results):
@@ -1378,44 +1429,52 @@ async def validate_application(
 
             # Report compilation errors
             if not comp_result.success:
-                errors.append(AppValidationIssue(
-                    severity="error",
-                    file=rel_path,
-                    message=f"Compilation failed: {comp_result.error}",
-                ))
+                errors.append(
+                    AppValidationIssue(
+                        severity="error",
+                        file=rel_path,
+                        message=f"Compilation failed: {comp_result.error}",
+                    )
+                )
 
             # Check for missing default export in pages and components
             if comp_result.success and comp_result.default_export is None:
                 if rel_path.startswith("pages/") or rel_path.startswith("components/"):
-                    errors.append(AppValidationIssue(
-                        severity="error",
-                        file=rel_path,
-                        message="Missing default export. Pages and components must have a default export (e.g., export default function MyComponent() { ... })",
-                    ))
+                    errors.append(
+                        AppValidationIssue(
+                            severity="error",
+                            file=rel_path,
+                            message="Missing default export. Pages and components must have a default export (e.g., export default function MyComponent() { ... })",
+                        )
+                    )
 
             # Check _layout.tsx uses <Outlet /> not {children} (v1-only convention)
             if not is_v2 and rel_path == "_layout.tsx":
                 if "{children}" in content and "Outlet" not in content:
-                    errors.append(AppValidationIssue(
-                        severity="error",
-                        file=rel_path,
-                        message="Layout uses {children} but should use <Outlet /> for page routing. Replace {children} with <Outlet />.",
-                    ))
+                    errors.append(
+                        AppValidationIssue(
+                            severity="error",
+                            file=rel_path,
+                            message="Layout uses {children} but should use <Outlet /> for page routing. Replace {children} with <Outlet />.",
+                        )
+                    )
 
             # Check for forbidden patterns
             forbidden = [
-                (r'\brequire\s*\(', "require() is not allowed"),
-                (r'\bmodule\.exports\b', "module.exports is not allowed"),
+                (r"\brequire\s*\(", "require() is not allowed"),
+                (r"\bmodule\.exports\b", "module.exports is not allowed"),
             ]
             for pattern, msg in forbidden:
                 for i, line in enumerate(content.split("\n"), 1):
                     if re.search(pattern, line) and not line.strip().startswith("//"):
-                        errors.append(AppValidationIssue(
-                            severity="error",
-                            file=rel_path,
-                            message=msg,
-                            line=i,
-                        ))
+                        errors.append(
+                            AppValidationIssue(
+                                severity="error",
+                                file=rel_path,
+                                message=msg,
+                                line=i,
+                            )
+                        )
 
             referenced_deps |= extract_external_deps(content)
 
@@ -1430,11 +1489,13 @@ async def validate_application(
                 try:
                     wf_uuid = UUID(wf_ref)
                 except ValueError:
-                    errors.append(AppValidationIssue(
-                        severity="error",
-                        file=rel_path,
-                        message=f"Workflow reference '{wf_ref}' is not a valid UUID. Use workflow IDs, not names.",
-                    ))
+                    errors.append(
+                        AppValidationIssue(
+                            severity="error",
+                            file=rel_path,
+                            message=f"Workflow reference '{wf_ref}' is not a valid UUID. Use workflow IDs, not names.",
+                        )
+                    )
                     continue
 
                 # Check workflow exists
@@ -1445,11 +1506,13 @@ async def validate_application(
                     )
                 )
                 if not wf_result.scalar_one_or_none():
-                    errors.append(AppValidationIssue(
-                        severity="error",
-                        file=rel_path,
-                        message=f"Workflow '{wf_ref}' not found or inactive",
-                    ))
+                    errors.append(
+                        AppValidationIssue(
+                            severity="error",
+                            file=rel_path,
+                            message=f"Workflow '{wf_ref}' not found or inactive",
+                        )
+                    )
 
     # Check for missing/unused dependencies. Host-provided modules
     # (DEFAULT_EXTERNALS — react, lucide-react, sonner, etc.) are
@@ -1461,18 +1524,22 @@ async def validate_application(
     user_referenced = referenced_deps - host_provided
     for dep in user_referenced:
         if dep not in declared_deps:
-            errors.append(AppValidationIssue(
-                severity="error",
-                file="dependencies",
-                message=f"Missing dependency: '{dep}' is imported but not declared in app dependencies",
-            ))
+            errors.append(
+                AppValidationIssue(
+                    severity="error",
+                    file="dependencies",
+                    message=f"Missing dependency: '{dep}' is imported but not declared in app dependencies",
+                )
+            )
     for dep in declared_deps:
         if dep not in user_referenced:
-            warnings.append(AppValidationIssue(
-                severity="warning",
-                file="dependencies",
-                message=f"Unused dependency: '{dep}' is declared but not imported by any file",
-            ))
+            warnings.append(
+                AppValidationIssue(
+                    severity="warning",
+                    file="dependencies",
+                    message=f"Unused dependency: '{dep}' is declared but not imported by any file",
+                )
+            )
 
     return AppValidationResponse(
         valid=len(errors) == 0,
@@ -1495,7 +1562,9 @@ async def export_application(
     app_id: UUID,
     ctx: Context,
     user: CurrentUser,
-    version_id: UUID | None = Query(default=None, description="Version UUID to export (defaults to draft)"),
+    version_id: UUID | None = Query(
+        default=None, description="Version UUID to export (defaults to draft)"
+    ),
 ) -> ApplicationPublic:
     """
     Export full application to JSON for GitHub sync/portability.
@@ -1505,7 +1574,9 @@ async def export_application(
     """
     caller = await load_caller(ctx.db, user)
     repo = await _application_repository(ctx, caller)
-    application = await get_application_by_id_or_404(ctx, app_id, permission="apps.read")
+    application = await get_application_by_id_or_404(
+        ctx, app_id, permission="apps.read"
+    )
     export_data = await repo.export_application(application, version_id)
     export_data["repo_path"] = (
         export_data.get("repo_path")
@@ -1548,7 +1619,9 @@ async def rollback_application(
         await repo.rollback_to_version(application, data.version_id)
         await ctx.db.flush()
         await ctx.db.refresh(application)
-        logger.info(f"Rolled back application {log_safe(app_id)} to version {log_safe(data.version_id)}")
+        logger.info(
+            f"Rolled back application {log_safe(app_id)} to version {log_safe(data.version_id)}"
+        )
         current_sdk = await load_current_sdk_metadata()
         return await application_to_public(
             application,
@@ -1586,7 +1659,9 @@ async def upload_application_logo(
 
     content = await file.read()
     try:
-        processed = await asyncio.to_thread(process_logo, content, file.content_type or "")
+        processed = await asyncio.to_thread(
+            process_logo, content, file.content_type or ""
+        )
     except LogoProcessingError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

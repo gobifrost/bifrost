@@ -233,6 +233,7 @@ class TestSubgroupRegistration:
             "services",
             "audit",
             "users",
+            "reports",
             "retention",
             "admin",
         }

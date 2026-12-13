@@ -86,6 +86,16 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger="cron", trigger_args={"hour": 2, "minute": 0}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
+        "usage_storage_snapshot", "Refresh Logical Storage Metrics", "Daily at 02:10 UTC",
+        callback="src.jobs.schedulers.usage_storage_snapshot:refresh_usage_storage_daily",
+        trigger="cron", trigger_args={"hour": 2, "minute": 10}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
+        "usage_metering_flush", "Flush Resource Activity Counters", "Every 15 minutes",
+        callback="src.jobs.schedulers.usage_metering_flush:flush_usage_metering_activity",
+        trigger_args={"minutes": 15}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
         "file_index_reconciliation", "Reconcile Workspace File Index", "Daily at 01:00 UTC", "durable_job",
         callback=f"{_MAINTENANCE}:enqueue_automatic_file_index_reconciliation",
         trigger="cron", trigger_args={"hour": 1, "minute": 0}, run_at_startup=True,

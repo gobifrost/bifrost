@@ -11966,10 +11966,10 @@
     }
   ],
   "counts": {
-    "cli": 197,
+    "cli": 203,
     "manifest": 16,
     "mcp": 108,
-    "rest": 810,
+    "rest": 811,
     "sdk": 21
   },
   "schema_version": 1,
@@ -12438,6 +12438,60 @@
         ],
         "reason": "Local authentication, source-control, or lifecycle command.",
         "status": "transport_only"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "reports",
+          "activity"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "reports",
+          "ai"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "reports",
+          "overview"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "reports",
+          "reconciliation"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "reports",
+          "storage"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "reports",
+          "workflows"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
       },
       {
         "kind": "operation",
@@ -15709,6 +15763,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/profile/password",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/reports/explore/{report}",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

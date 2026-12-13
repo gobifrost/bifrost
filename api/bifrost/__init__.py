@@ -95,6 +95,7 @@ from .workflows import workflows
 from .agents import agents
 from .threads import threads
 from .artifacts import artifacts
+from .reports import reports
 
 # SDK Models (single source of truth)
 from .models import (
@@ -252,6 +253,7 @@ __all__ = [
     'knowledge',
     'organizations',
     'roles',
+    'reports',
     'tables',
     'users',
     'workflows',

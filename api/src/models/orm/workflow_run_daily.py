@@ -43,6 +43,15 @@ class WorkflowRunDaily(Base):
     max_peak_cpu_cores: Mapped[float | None] = mapped_column(Float, default=None)
     max_peak_process_rss_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
     max_peak_memory_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    # Null on historical rollups that predate measurement coverage.
+    min_cpu_seconds: Mapped[float | None] = mapped_column(Float, default=None)
+    max_cpu_seconds: Mapped[float | None] = mapped_column(Float, default=None)
+    min_duration_ms: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    max_duration_ms: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    min_peak_memory_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    measured_cpu: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    measured_memory: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    measured_duration: Mapped[int | None] = mapped_column(BigInteger, default=None)
     total_ai_cost: Mapped[Decimal] = mapped_column(Numeric(16, 8), default=Decimal("0"), server_default=text("0"))
     total_ai_calls: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(

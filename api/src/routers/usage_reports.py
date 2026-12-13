@@ -11,7 +11,7 @@ Endpoint Structure:
 import logging
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
@@ -35,6 +35,7 @@ from src.models import (
     WorkflowResourceSummary as WorkflowResourceSummaryModel,
     WorkflowResourceWorkflow,
 )
+from src.models.contracts.reporting import ReportName, ReportQuery, UsageBreakdown
 from src.models.enums import ExecutionStatus
 from src.models.orm import (
     AIUsage,
@@ -756,3 +757,22 @@ async def _workflow_resource_workflows(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/explore/{report}", response_model=UsageBreakdown)
+async def explore_report(
+    report: ReportName,
+    user: CurrentActiveUser,
+    db: DbSession,
+    query: Annotated[ReportQuery, Query()],
+) -> UsageBreakdown:
+    """Rank usage and investigate individual contributors in the caller's authorized scope."""
+    from shared.reporting import explore
+
+    caller = await load_caller(db, user)
+    operation = "GET /api/reports/explore/{report}"
+    reach = report_scope(caller, operation, query.org_id)
+    if (report == "reconciliation" or query.kind == "database") and not reach.everything:
+        raise HTTPException(403, "Storage diagnostics require unrestricted reporting access.")
+    # Filtering down to one organization must not mask initiators for platform operators.
+    return await explore(db, report, query, reach, unrestricted=report_scope(caller, operation, None).everything)

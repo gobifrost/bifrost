@@ -209,6 +209,10 @@ IDENTITY_MODELS: set[str] = {
     # telemetry like WorkflowROIDaily, read by date range, never name-resolved.
     "WorkflowRunDaily",
     "KnowledgeStorageDaily",
+    # Reporting facts belong to a measured scope and resource ID, never a name cascade.
+    "ResourceActivityDaily",
+    "TableStorageDaily",
+    "FileStorageDaily",
     "User",
     # A login credential is looked up by token digest or link ID. Issue and
     # revoke check the exact recipient organization without scope fallback.

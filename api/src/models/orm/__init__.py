@@ -100,6 +100,13 @@ from src.models.orm.product_updates import ProductUpdateReceipt
 from src.models.orm.services import ServiceAttempt, ServiceDefinition, ServiceLog
 from src.models.orm.specialist_threads import SpecialistThread
 from src.models.orm.worker_metric import WorkerMetric
+from src.models.orm.usage_metering import (
+    FileStorageDaily,
+    ResourceActivityActorDaily,
+    ResourceActivityDaily,
+    TableStorageDaily,
+    UsageMeteringFlushReceipt,
+)
 
 __all__ = [
     "AgentConversationAddress",
@@ -247,6 +254,11 @@ __all__ = [
     "PolicyRule",
     # Worker Metrics
     "WorkerMetric",
+    "ResourceActivityDaily",
+    "ResourceActivityActorDaily",
+    "UsageMeteringFlushReceipt",
+    "TableStorageDaily",
+    "FileStorageDaily",
     # Events
     "EventSource",
     "WebhookSource",

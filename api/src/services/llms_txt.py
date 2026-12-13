@@ -11,7 +11,7 @@ _TEMPLATE_PATH = Path(__file__).parent.parent / "templates" / "llms.txt.md"
 
 PYTHON_SDK_MODULES = (
     "agents", "ai", "artifacts", "config", "events", "executions", "files",
-    "forms", "integrations", "knowledge", "organizations", "roles", "tables",
+    "forms", "integrations", "knowledge", "organizations", "reports", "roles", "tables",
     "users", "workflows",
 )
 

@@ -12,7 +12,7 @@ async def test_platform_docs_teach_inline_execution_and_include_all_python_sdk_f
     docs = result.structured_content["schema"]
     for module in (
         "agents", "ai", "artifacts", "config", "events", "executions", "files",
-        "forms", "integrations", "knowledge", "organizations", "roles", "tables",
+        "forms", "integrations", "knowledge", "organizations", "reports", "roles", "tables",
         "users", "workflows",
     ):
         assert f"### {module}\n" in docs
@@ -29,7 +29,7 @@ async def test_platform_docs_teach_inline_execution_and_include_all_python_sdk_f
 @pytest.mark.asyncio
 @pytest.mark.parametrize("module", [
     "agents", "ai", "artifacts", "config", "events", "executions", "files",
-    "forms", "integrations", "knowledge", "organizations", "roles", "tables",
+    "forms", "integrations", "knowledge", "organizations", "reports", "roles", "tables",
     "users", "workflows",
 ])
 async def test_focused_sdk_reference_survives_native_agent_result_limits(module):

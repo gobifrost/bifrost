@@ -411,6 +411,7 @@ async def get_sdk_schema(context: Any) -> ToolResult:  # noqa: ARG001
             integrations,
             knowledge,
             organizations,
+            reports,
             roles,
             tables,
             users,
@@ -421,7 +422,7 @@ async def get_sdk_schema(context: Any) -> ToolResult:  # noqa: ARG001
         lines.append("All SDK methods are async and must be awaited.")
         lines.append("")
         lines.append("```python")
-        lines.append("from bifrost import ai, config, files, integrations, knowledge, tables")
+        lines.append("from bifrost import ai, config, files, integrations, knowledge, reports, tables")
         lines.append("from bifrost import workflow, data_provider, context")
         lines.append("from bifrost import UserError, WorkflowError, ValidationError")
         lines.append("```")
@@ -450,6 +451,7 @@ async def get_sdk_schema(context: Any) -> ToolResult:  # noqa: ARG001
             ("integrations", integrations),
             ("knowledge", knowledge),
             ("organizations", organizations),
+            ("reports", reports),
             ("roles", roles),
             ("tables", tables),
             ("users", users),
