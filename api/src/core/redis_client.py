@@ -63,6 +63,8 @@ class PendingExecution(TypedDict):
     is_agent: bool
     execution_origin: str | None
     agent_id: str | None
+    # Trusted agent-tool provenance, separate from user-supplied parameters.
+    thread_trigger: NotRequired[dict[str, Any] | None]
     event: dict[str, Any] | None  # EventContext fields if event-triggered; None otherwise
     artifact_workspace_id: str | None
     # Run lineage bound to this execution (shared.run_lineage). Absent on
@@ -94,6 +96,7 @@ def pending_execution_record(
     is_agent: bool = False,
     execution_origin: str | None = None,
     agent_id: str | None = None,
+    thread_trigger: dict[str, Any] | None = None,
     event: dict[str, Any] | None = None,
     artifact_workspace_id: str | None = None,
     lineage: dict[str, str] | None,
@@ -119,6 +122,7 @@ def pending_execution_record(
         "is_agent": is_agent,
         "execution_origin": execution_origin,
         "agent_id": agent_id,
+        "thread_trigger": thread_trigger,
         "event": event,
         "artifact_workspace_id": artifact_workspace_id,
         "lineage": lineage,

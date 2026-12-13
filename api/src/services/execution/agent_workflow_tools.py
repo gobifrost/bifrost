@@ -55,6 +55,7 @@ async def execute_agent_workflow_tool(
     The parent Agent is the resource gate. A workflow role ACL is deliberately
     not consulted for a tool already bound to that Agent.
     """
+    from src.services.agent_intake_address import workflow_thread_trigger
     from src.services.agent_write_policy import can_read_agent
     from src.services.execution.service import execute_tool
     from src.services.solution_scope import check_inbound_allowed, solution_allows_global
@@ -123,6 +124,7 @@ async def execute_agent_workflow_tool(
         elif caller_solution_id is not None and not await solution_allows_global(db, caller_solution_id):
             raise AgentWorkflowAuthorizationError("Workflow tool is not available to this Solution")
 
+        trigger = await workflow_thread_trigger(db, refreshed, workflow_permission_org)
         response = await execute_tool(
             workflow_id=str(workflow.id),
             workflow_name=workflow.name,
@@ -137,6 +139,7 @@ async def execute_agent_workflow_tool(
             agent_id=str(agent.id),
             execution_id=execution_id,
             artifact_workspace_id=artifact_workspace_id,
+            thread_trigger=trigger.model_dump(mode="json") if trigger else None,
             sync=sync,
             result_wait_seconds=result_wait_seconds,
             lineage=await principal_lineage(db, refreshed.principal),

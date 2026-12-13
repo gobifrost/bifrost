@@ -277,3 +277,25 @@ sender ID for interactive execution. The directory lookup accepts only a
 single active home-organization match. Conflicting aliases stop the turn.
 A cross-organization technician needs a separately verified staff identity
 and authority in the destination organization. Neither helper grants access.
+
+## Open the Teams activity from a workflow tool
+
+Expose `teams_open_activity_context()` to the specialist with no arguments.
+Inside the tool, import `context` with `from bifrost import context` and
+read `context.thread_trigger`.
+For an addressed interactive turn it contains the verified
+`address`, `external_message_id` and `organization_id` for the inbound
+message. Bifrost resolves these from the calling agent run's intake receipt
+and follows delegated specialist runs under the same actor and organization.
+
+Use the full address and activity ID to load the connector's saved provider
+receipt. Verify its tenant, conversation, channel root, organization and
+sender against the trigger and current workflow identity. Resolve a quoted
+notification from that receipt and the connector's acknowledged delivery
+record. Check the caller's ticket access before returning ticket details.
+If the trigger, matching receipt or authority is missing, stop the action.
+
+Store the user's text in the shared conversation. Keep the service URL,
+provider envelope and routing identifiers in the connector receipt and out
+of tool results. Before granting access to a historical Teams thread,
+inspect its existing messages for routing envelopes written by older intake.

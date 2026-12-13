@@ -157,6 +157,16 @@ class AgentConversationAddress(BaseModel):
         return self
 
 
+class ThreadTrigger(BaseModel):
+    """Trusted conversation turn that directly launched an agent workflow tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: AgentConversationAddress
+    external_message_id: str
+    organization_id: str | None = None
+
+
 class ThreadAppendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

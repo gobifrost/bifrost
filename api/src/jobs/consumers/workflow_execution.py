@@ -861,6 +861,7 @@ class WorkflowExecutionConsumer:
         impersonation_provenance = pending.get("impersonation_provenance")
         execution_origin = pending.get("execution_origin")
         agent_id = pending.get("agent_id")
+        thread_trigger = pending.get("thread_trigger")
 
         # Determine if this is a code or workflow execution
         is_script = bool(code_base64)
@@ -1131,6 +1132,7 @@ class WorkflowExecutionConsumer:
                 "is_agent": origin == "agent",
                 "execution_origin": origin,
                 "agent_id": origin_agent_id,
+                "thread_trigger": thread_trigger,
                 "original_user_is_platform_admin": original_user_is_platform_admin,
                 "original_user_id": original_user_id,
                 "startup": startup,  # Launch workflow results (available via context.startup)

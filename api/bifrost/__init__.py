@@ -240,7 +240,6 @@ def __getattr__(name: str):
 __all__ = [
     # SDK Modules
     'agents',
-    'threads',
     'artifacts',
     'api',
     'ai',
@@ -256,6 +255,7 @@ __all__ = [
     'tables',
     'users',
     'workflows',
+    'threads',
     # SDK Models
     'Organization',
     'Role',

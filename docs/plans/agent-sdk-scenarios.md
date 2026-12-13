@@ -54,6 +54,13 @@ provider reply to the stored `input_request_id`, append it to the same address,
 and enqueue the returned message as the verified respondent. The continuation
 keeps the original agent, acting authority, and delivery workflow.
 
+An authorized workflow tool reads the triggering provider message from
+`context.thread_trigger`. A delegated specialist gets the same reference
+when it runs as the original sender in the same organization. The Teams
+connector can open the verified activity with a zero-argument tool, then
+resolve a quoted ticket notification from its stored delivery receipt.
+The provider routing envelope stays outside the shared conversation.
+
 ### Sharing and status
 
 The address owner may share an organization-scoped thread, revoke a grant, and

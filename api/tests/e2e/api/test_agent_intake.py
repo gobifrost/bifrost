@@ -8,8 +8,9 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 
 from src.models.enums import AgentAccessLevel, MessageRole
-from src.models.orm import AgentRun, Conversation, Event, EventSource, Message
+from src.models.orm import AgentRun, AgentRunStep, Conversation, Event, EventSource, Message
 from src.models.orm.agent_intake import AgentConversationAddress
+from src.models.orm.executions import Execution
 from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
 from src.models.orm.workflows import Workflow
 from tests.e2e.api.test_builtin_events import _wait_for_delivery
@@ -468,6 +469,172 @@ async def {name}(allowed_author_id: str, denied_author_id: str) -> dict:
         await db_session.execute(delete(Role).where(Role.id.in_([allowed_role_id, denied_role_id])))
         await db_session.commit()
         e2e_client.delete(f"/api/files/editor?path={path}", headers=platform_admin.headers).raise_for_status()
+
+
+async def test_addressed_delegated_tool_receives_thread_trigger(
+    e2e_client,
+    platform_admin,
+    bob_user,
+    org1,
+    addressed_model,
+    addressed_relay,
+    db_session,
+):
+    """A delegated Teams tool receives only the verified trigger and sender authority."""
+    headers = platform_admin.headers
+    suffix = uuid4().hex[:8]
+    workflow_name = f"thread_trigger_tool_{suffix}"
+    workflow_path = f"fixtures/{workflow_name}.py"
+    request_text = "Please confirm this Teams channel message is attached to the right ticket."
+    address = {
+        "subject": "teams.channel",
+        "tenant_id": "entra-thread-trigger",
+        "external_conversation_id": f"channel-{suffix}",
+        "root_message_id": "root-thread-trigger",
+    }
+    root = None
+    child = None
+    conversation_id = None
+    execution_id = None
+    behavior_url = "/api/admin/ai/behavior"
+    previous_mode = e2e_client.get(behavior_url, headers=headers).json()["agent_execution_mode"]
+
+    try:
+        tool = write_and_register(
+            e2e_client,
+            headers,
+            workflow_path,
+            f'''from bifrost import context, workflow
+
+@workflow(name={workflow_name!r}, description="Read the addressed Teams trigger", is_tool=True)
+async def {workflow_name}() -> dict:
+    trigger = context.thread_trigger
+    assert trigger is not None
+    assert str(context.user_id) == {str(bob_user.user_id)!r}
+    assert trigger.external_message_id == "thread-trigger-message"
+    assert trigger.organization_id == {org1["id"]!r}
+    assert trigger.address.model_dump(mode="json") == {address!r}
+    return {{"verified": True}}
+''',
+            workflow_name,
+            organization_id=org1["id"],
+        )
+        child_response = e2e_client.post(
+            "/api/agents",
+            headers=headers,
+            json={
+                "name": f"Teams Trigger Specialist {suffix}",
+                "description": "Checks one Teams channel message.",
+                "system_prompt": "Use the approved workflow tool for the request.",
+                "channels": ["chat"],
+                "access_level": "authenticated",
+                "organization_id": org1["id"],
+                "llm_profile_id": addressed_model,
+                "tool_ids": [tool["id"]],
+            },
+        )
+        assert child_response.status_code == 201, child_response.text
+        child = child_response.json()
+        root_response = e2e_client.post(
+            "/api/agents",
+            headers=headers,
+            json={
+                "name": f"Teams Trigger Coordinator {suffix}",
+                "description": "Delegates verified Teams channel work.",
+                "system_prompt": "Delegate the request to the approved specialist.",
+                "channels": ["chat"],
+                "access_level": "authenticated",
+                "organization_id": org1["id"],
+                "llm_profile_id": addressed_model,
+                "delegated_agent_ids": [child["id"]],
+            },
+        )
+        assert root_response.status_code == 201, root_response.text
+        root = root_response.json()
+
+        # Delegated mode presents the parent delegate and the child's exact
+        # workflow tool directly to the local provider fixture.
+        e2e_client.put(
+            behavior_url, headers=headers, json={"agent_execution_mode": "delegated"},
+        ).raise_for_status()
+        submitted = execute_workflow_sync(
+            e2e_client,
+            headers,
+            addressed_relay["intake_workflow_id"],
+            org_id=org1["id"],
+            input_data={
+                "address": address,
+                "external_message_id": "thread-trigger-message",
+                "content": request_text,
+                "verified_sender_id": str(bob_user.user_id),
+                "agent_name": root["name"],
+            },
+        )
+        assert submitted["status"] in {"Success", "Completed"}, submitted.get("error")
+        receipt = submitted["result"]
+        conversation_id = UUID(receipt["thread_id"])
+        run_id = receipt["run_id"]
+
+        def completed() -> dict | None:
+            response = e2e_client.get(f"/api/agent-runs/{run_id}", headers=headers)
+            assert response.is_success, response.text
+            result = response.json()
+            assert result["status"] not in {"failed", "cancelled", "timeout"}, result
+            return result if result["status"] == "completed" else None
+
+        assert poll_until(completed, max_wait=30, interval=0.2) is not None
+        executions = list(await db_session.scalars(
+            select(Execution)
+            .where(Execution.workflow_id == UUID(tool["id"]))
+            .order_by(Execution.created_at.desc())
+        ))
+        assert len(executions) == 1
+        execution = executions[0]
+        execution_id = execution.id
+        assert execution.executed_by == bob_user.user_id
+        assert execution.organization_id == UUID(org1["id"])
+        assert execution.result == {"verified": True}
+        delegated_run = await db_session.scalar(
+            select(AgentRun).where(AgentRun.parent_run_id == UUID(run_id))
+        )
+        assert delegated_run is not None
+        tool_steps = list(await db_session.scalars(
+            select(AgentRunStep)
+            .where(AgentRunStep.run_id == delegated_run.id, AgentRunStep.type == "tool_call")
+            .order_by(AgentRunStep.step_number)
+        ))
+        assert [step.projected_content["tool_name"] for step in tool_steps] == [f"wf_{workflow_name}"]
+
+        messages = list(await db_session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.sequence)
+        ))
+        assert [message.content for message in messages if message.role == MessageRole.USER] == [request_text]
+        assert all(
+            secret not in (message.content or "")
+            for message in messages
+            for secret in (
+                "thread-trigger-message",
+                org1["id"],
+                address["tenant_id"],
+                address["external_conversation_id"],
+                address["root_message_id"],
+            )
+        )
+    finally:
+        e2e_client.put(
+            behavior_url, headers=headers, json={"agent_execution_mode": previous_mode},
+        ).raise_for_status()
+        if execution_id is not None:
+            await db_session.execute(delete(Execution).where(Execution.id == execution_id))
+        if conversation_id is not None:
+            await db_session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+        await db_session.commit()
+        for agent in (root, child):
+            if agent is not None:
+                e2e_client.delete(f"/api/agents/{agent['id']}", headers=headers).raise_for_status()
+        e2e_client.delete(f"/api/files/editor?path={workflow_path}", headers=headers).raise_for_status()
 
 
 async def test_external_thread_continues_when_intake_workflow_changes(
