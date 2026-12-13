@@ -63,13 +63,19 @@ from src.services.specialist_threads import (
     authorize_specialist_thread,
     submit_specialist_message,
 )
+from src.services.thread_access import (
+    ThreadAccessUnavailable,
+    require_thread_access,
+    thread_messages,
+)
 
 
 def _conversation_public(conversation: Conversation, message_count: int) -> ConversationPublic:
     return ConversationPublic(
         id=conversation.id,
         agent_id=conversation.agent_id,
-        user_id=conversation.user_id,
+        user_id=None if conversation.channel == ADDRESSED_CHANNEL else conversation.user_id,
+        space_id=conversation.space_id,
         channel=conversation.channel,
         title=conversation.title,
         is_active=conversation.is_active,
@@ -77,6 +83,7 @@ def _conversation_public(conversation: Conversation, message_count: int) -> Conv
         updated_at=conversation.updated_at,
         message_count=message_count,
         agent_name=conversation.agent.name if conversation.agent else None,
+        read_only=conversation.channel == ADDRESSED_CHANNEL,
     )
 
 
@@ -112,7 +119,12 @@ async def load_conversation_or_404(
                 await authorize_specialist_thread(db, caller, conversation.id)
             except SpecialistThreadUnavailable:
                 conversation = None
-    elif conversation is None or conversation.channel == ADDRESSED_CHANNEL or conversation.user_id != _owner_id(caller):
+    elif conversation is not None and conversation.channel == ADDRESSED_CHANNEL:
+        try:
+            await require_thread_access(db, caller, conversation.id, require_grant=True)
+        except ThreadAccessUnavailable:
+            conversation = None
+    elif conversation is None or conversation.user_id != _owner_id(caller):
         conversation = None
     if conversation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Conversation {conversation_id} not found")
@@ -577,15 +589,22 @@ async def get_chat_state(
     conversation_id: UUID,
 ) -> ChatRunStateResponse:
     conversation = await load_conversation_or_404(db, conversation_id, caller)
-    message_count = await _conversation_message_count(db, conversation.id)
-    messages = await _conversation_messages(
-        db,
-        conversation.id,
-        redact_tool_evidence=conversation.channel == "specialist",
-    )
-    active_run = await _latest_run(db, conversation.id)
-    events = await replay_chat_run_events(conversation.id, limit=20_000)
-    latest_sequence = max((int(event.get("sequence") or 0) for event in events), default=0)
+    if conversation.channel == ADDRESSED_CHANNEL:
+        messages = await thread_messages(db, conversation.id)
+        message_count = len(messages)
+        active_run = None
+        events = []
+        latest_sequence = 0
+    else:
+        message_count = await _conversation_message_count(db, conversation.id)
+        messages = await _conversation_messages(
+            db,
+            conversation.id,
+            redact_tool_evidence=conversation.channel == "specialist",
+        )
+        active_run = await _latest_run(db, conversation.id)
+        events = await replay_chat_run_events(conversation.id, limit=20_000)
+        latest_sequence = max((int(event.get("sequence") or 0) for event in events), default=0)
     if conversation.channel == "specialist":
         events = [_project_specialist_event(event) for event in events]
     return ChatRunStateResponse(
@@ -594,7 +613,7 @@ async def get_chat_state(
         messages=messages,
         events=[_coerce_chat_event(event) for event in events],
         latest_sequence=latest_sequence,
-        context_usage=(conversation.extra_data or {}).get("context_usage"),
+        context_usage=None if conversation.channel == ADDRESSED_CHANNEL else (conversation.extra_data or {}).get("context_usage"),
     )
 
 
@@ -615,6 +634,8 @@ async def cancel_chat_run(
     if run is None or run.conversation_id is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
     conversation = await load_conversation_or_404(db, run.conversation_id, caller)
+    if conversation.channel == ADDRESSED_CHANNEL:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
     if conversation.channel == "specialist" and _owner_id(caller) not in {conversation.user_id, run.acting_user_id}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
 
@@ -772,13 +793,18 @@ def _public_message(
     redact_tool_evidence: bool = False,
 ) -> MessagePublic:
     """Expose only the viewer projection of restricted tool evidence."""
-    fields = {name: getattr(message, name) for name in MessagePublic.model_fields if name != "subagent"}
+    fields = {
+        name: getattr(message, name)
+        for name in MessagePublic.model_fields
+        if name not in {"subagent", "author"}
+    }
     fields.update(
         tool_input=message.viewer_tool_input,
         tool_state=message.viewer_tool_state,
         tool_result=message.viewer_tool_result,
         duration_ms=message.viewer_duration_ms,
         subagent=None if redact_tool_evidence else (message.viewer_tool or {}).get("subagent"),
+        author=(message.thread_input or {}).get("author"),
     )
     if redact_tool_evidence:
         fields["tool_calls"] = None

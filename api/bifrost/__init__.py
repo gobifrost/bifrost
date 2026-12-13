@@ -93,6 +93,7 @@ from .tables import tables
 from .users import users
 from .workflows import workflows
 from .agents import agents
+from .threads import threads
 from .artifacts import artifacts
 
 # SDK Models (single source of truth)
@@ -106,8 +107,9 @@ from .models import (
     AgentRun,
     AgentAddressedResult,
     AgentConversationAddress,
-    AgentReceiveReceipt,
-    AgentSentReceipt,
+    ThreadAppendResponse,
+    ThreadGrantPublic,
+    ThreadPublic,
     AgentRunHandle,
     AgentRunPending,
     IntegrationData,
@@ -253,6 +255,7 @@ __all__ = [
     'tables',
     'users',
     'workflows',
+    'threads',
     # SDK Models
     'Organization',
     'Role',
@@ -263,8 +266,9 @@ __all__ = [
     'AgentRun',
     'AgentAddressedResult',
     'AgentConversationAddress',
-    'AgentReceiveReceipt',
-    'AgentSentReceipt',
+    'ThreadAppendResponse',
+    'ThreadGrantPublic',
+    'ThreadPublic',
     'AgentRunHandle',
     'AgentRunPending',
     'IntegrationData',

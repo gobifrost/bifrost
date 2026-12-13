@@ -70,6 +70,18 @@ def _run(monkeypatch, payload, *, installed="1.2.3"):
 
 
 class TestContractGate:
+    @pytest.mark.parametrize("server", ["2.1.1-dev.101", "2.2.0-rc.1", "2.2.0"])
+    def test_thread_sdk_rejects_pre_cutover_cli_and_accepts_matching_build(
+        self, monkeypatch, server,
+    ):
+        from shared.version import minimum_cli_for_build
+
+        payload = {"version": server, "min_cli_version": minimum_cli_for_build(server)}
+        with pytest.raises(SystemExit) as blocked:
+            _run(monkeypatch, payload, installed="2.1.1-dev.100")
+        assert blocked.value.code == 1
+        assert _run(monkeypatch, payload, installed=server) == ""
+
     def test_contract_mismatch_does_not_override_server_minimum(self, monkeypatch):
         out = _run(
             monkeypatch,

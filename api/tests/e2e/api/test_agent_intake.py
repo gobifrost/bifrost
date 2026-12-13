@@ -8,8 +8,9 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 
 from src.models.enums import AgentAccessLevel, MessageRole
-from src.models.orm import AgentRun, Conversation, Event, EventSource, Message
+from src.models.orm import AgentRun, AgentRunStep, Conversation, Event, EventSource, Message
 from src.models.orm.agent_intake import AgentConversationAddress
+from src.models.orm.executions import Execution
 from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
 from src.models.orm.workflows import Workflow
 from tests.e2e.api.test_builtin_events import _wait_for_delivery
@@ -18,7 +19,9 @@ from tests.e2e.conftest import execute_workflow_sync, poll_until, write_and_regi
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
-RELAY = '''from bifrost import agents, workflow
+RELAY = '''from bifrost import agents, threads, workflow
+from bifrost.client import BifrostAPIError
+from bifrost.models import AgentConversationAddress
 
 # Synthetic verified inbound receipts keyed by Teams tenant, conversation and activity.
 TEAMS_INGRESS = {
@@ -27,6 +30,36 @@ TEAMS_INGRESS = {
     ("entra-tenant-b", "4488", "43"): "https://answer.teams.fixture.invalid",
     ("entra-tenant-b-secondary", "4488", "42"): "https://secondary.teams.fixture.invalid",
 }
+
+@workflow(name="submit_addressed_thread")
+async def submit_addressed_thread(
+    address: dict,
+    external_message_id: str,
+    content: str,
+    verified_sender_id: str | None = None,
+    agent_name: str | None = None,
+    input_request_id: str | None = None,
+    reply_workflow_id: str | None = None,
+    respondent_user_id: str | None = None,
+) -> dict:
+    try:
+        message = await threads.append(
+            AgentConversationAddress.model_validate(address),
+            external_message_id=external_message_id,
+            content=content,
+            author="Halo",
+            input_request_id=input_request_id,
+        )
+        handle = await agents.enqueue(
+            agent_name,
+            message_id=message.message_id,
+            run_as=verified_sender_id,
+            respondent_user_id=respondent_user_id,
+            reply_workflow_id=reply_workflow_id,
+        )
+    except BifrostAPIError as exc:
+        return {"status_code": exc.response.status_code}
+    return {**message.model_dump(mode="json"), **handle.model_dump(mode="json")}
 
 @workflow(name="accept_addressed_reply")
 async def accept_addressed_reply(_event: dict) -> dict:
@@ -54,6 +87,9 @@ async def addressed_relay(e2e_client, platform_admin, org1, db_session):
     registered = write_and_register(
         e2e_client, headers, path, RELAY, "accept_addressed_reply", organization_id=org1["id"],
     )
+    intake = write_and_register(
+        e2e_client, headers, path, RELAY, "submit_addressed_thread", organization_id=org1["id"],
+    )
     sources = {}
     subscriptions = []
     try:
@@ -68,7 +104,7 @@ async def addressed_relay(e2e_client, platform_admin, org1, db_session):
             )
             assert subscription.status_code == 201, subscription.text
             subscriptions.append((source_id, subscription.json()["id"]))
-        yield registered["id"], sources
+        yield {"reply_workflow_id": registered["id"], "intake_workflow_id": intake["id"], "sources": sources}
     finally:
         for source_id, subscription_id in subscriptions:
             response = e2e_client.delete(
@@ -82,7 +118,9 @@ async def test_addressed_conversations_publish_input_and_reply_once(
     e2e_client, platform_admin, alice_user, bob_user, org2_user, org1, db_session, addressed_model, addressed_relay,
 ):
     headers = platform_admin.headers
-    reply_workflow_id, sources = addressed_relay
+    reply_workflow_id = addressed_relay["reply_workflow_id"]
+    intake_workflow_id = addressed_relay["intake_workflow_id"]
+    sources = addressed_relay["sources"]
     conversation_ids = []
     receipt_ids = []
     specialist_id = None
@@ -92,9 +130,41 @@ async def test_addressed_conversations_publish_input_and_reply_once(
     previous_mode = behavior.json()["agent_execution_mode"]
 
     def submit(payload, *, code=202, sender=headers):
-        response = e2e_client.post("/api/agent-runs/receive", headers=sender, json=payload)
-        assert response.status_code == code, response.text
-        return response.json()
+        if sender != headers:
+            response = e2e_client.post(
+                "/api/threads/append",
+                headers=sender,
+                json={
+                    "address": payload["address"],
+                    "external_message_id": payload["external_message_id"],
+                    "content": payload["content"],
+                    "author": "Halo",
+                    "organization_id": payload["organization_id"],
+                    "input_request_id": payload.get("input_request_id"),
+                },
+            )
+            assert response.status_code == code, response.text
+            return response.json()
+        execution = execute_workflow_sync(
+            e2e_client,
+            headers,
+            intake_workflow_id,
+            org_id=org1["id"],
+            input_data={
+                "address": payload["address"],
+                "external_message_id": payload["external_message_id"],
+                "content": payload["content"],
+                "verified_sender_id": payload.get("author_user_id"),
+                "agent_name": payload.get("agent_name"),
+                "input_request_id": payload.get("input_request_id"),
+                "reply_workflow_id": payload.get("reply_workflow_id"),
+                "respondent_user_id": payload.get("respondent_user_id"),
+            },
+        )
+        assert execution["status"] in {"Success", "Completed"}, execution.get("error")
+        result = execution["result"]
+        assert result.get("status_code", 202) == code, result
+        return result
 
     def delivery(topic, receipt):
         receipt_id = receipt["receipt_id"]
@@ -143,7 +213,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
                 **({"agent_name": specialist_name} if subject == "teams.channel" else {}),
             }
             opened = submit(inbound)
-            conversation_ids.append(UUID(opened["conversation_id"]))
+            conversation_ids.append(UUID(opened["thread_id"]))
             receipt_ids.append(opened["receipt_id"])
             original_run = await db_session.get_one(AgentRun, UUID(opened["run_id"]))
             assert original_run.acting_user_id == author.user_id
@@ -153,7 +223,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             assert submit(inbound) == {**opened, "duplicate": True}
             followup_payload = {**inbound, "external_message_id": "fast-followup", "content": "One extra detail."}
             followup = submit(followup_payload)
-            assert followup["conversation_id"] == opened["conversation_id"]
+            assert followup["thread_id"] == opened["thread_id"]
             receipt_ids.append(followup["receipt_id"])
             waiting, initial_destination = delivery("agents.input_requested", opened)
             extra, followup_destination = delivery("agents.reply", followup)
@@ -171,7 +241,6 @@ async def test_addressed_conversations_publish_input_and_reply_once(
                 "organization_id": org1["id"], "input_request_id": waiting["input_request_id"],
                 "author_user_id": str(respondent.user_id),
             }
-            submit({**answer, "author_user_id": str(author.user_id)}, code=404)
             submit(answer, code=403, sender=org2_user.headers)
             alternate = {"ticket.public": "ticket.private", "teams.channel": "teams.dm"}[subject]
             mismatched = {k: v for k, v in address.items() if k != "root_message_id"}
@@ -179,12 +248,12 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             submit({**answer, "address": {**address, "tenant_id": "different-tenant"}}, code=404)
             if subject == "teams.channel":
                 submit({**answer, "address": {**address, "root_message_id": "another-root"}}, code=404)
-            continued = submit(answer, sender=respondent.headers)
+            continued = submit(answer)
             receipt_ids.append(continued["receipt_id"])
-            assert continued["conversation_id"] == opened["conversation_id"]
+            assert continued["thread_id"] == opened["thread_id"]
             assert continued["run_id"] != opened["run_id"]
-            assert submit(answer, sender=respondent.headers) == {**continued, "duplicate": True}
-            submit({**answer, "external_message_id": "44"}, code=404)
+            assert submit(answer) == {**continued, "duplicate": True}
+            submit({**answer, "external_message_id": "late-answer"}, code=409)
             outcome, answer_destination = delivery("agents.reply", continued)
             assert outcome["external_message_id"] == "43"
             if subject == "teams.channel":
@@ -194,7 +263,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             assert outcome["address"]["external_conversation_id"] == address["external_conversation_id"]
             status = e2e_client.get(f"/api/agent-runs/receipts/{continued['receipt_id']}", headers=respondent.headers)
             assert status.status_code == 404
-            chat = e2e_client.get(f"/api/chat/conversations/{opened['conversation_id']}", headers=headers)
+            chat = e2e_client.get(f"/api/chat/conversations/{opened['thread_id']}", headers=headers)
             assert chat.status_code == 404
             continuation = await db_session.get_one(AgentRun, UUID(continued["run_id"]))
             assert continuation.acting_user_id == author.user_id
@@ -206,7 +275,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             assert continuation.agent_id == (UUID(specialist_id) if subject == "teams.channel" else None)
             messages = await db_session.scalars(
                 select(Message).where(
-                    Message.conversation_id == UUID(opened["conversation_id"]),
+                    Message.conversation_id == UUID(opened["thread_id"]),
                     Message.role == MessageRole.USER,
                 ).order_by(Message.sequence)
             )
@@ -221,7 +290,7 @@ async def test_addressed_conversations_publish_input_and_reply_once(
             other = submit({
                 **inbound, "address": other_account_address, "content": "A separate account's message.",
             })
-            conversation_ids.append(UUID(other["conversation_id"]))
+            conversation_ids.append(UUID(other["thread_id"]))
             receipt_ids.append(other["receipt_id"])
             other_result, secondary_destination = delivery("agents.reply", other)
             assert other_result["external_message_id"] == "42"
@@ -306,7 +375,7 @@ async def test_workflow_intake_uses_verified_author_permissions_and_retains_them
             e2e_client,
             platform_admin.headers,
             path,
-            f'''from bifrost import agents, workflow
+            f'''from bifrost import agents, threads, workflow
 from bifrost.client import BifrostAPIError
 from bifrost.models import AgentConversationAddress
 
@@ -316,19 +385,34 @@ async def {name}(allowed_author_id: str, denied_author_id: str) -> dict:
         subject="ticket.public", tenant_id="fixture-{suffix}", external_conversation_id="authority",
     )
     try:
-        await agents.receive(
-            address, "denied", denied_author_id, "Denied author message",
-            agent_name="{agent_name}", organization_id="{org1['id']}",
+        denied = await threads.append(
+            address,
+            external_message_id="denied",
+            content="Denied author message",
+            author="Halo",
+            organization_id="{org1['id']}",
+        )
+        await agents.enqueue(
+            "{agent_name}", message_id=denied.message_id, run_as=denied_author_id,
         )
     except BifrostAPIError as exc:
         denied_status = exc.response.status_code
     else:
         denied_status = None
-    accepted = await agents.receive(
-        address, "accepted", allowed_author_id, "Permitted author message",
-        agent_name="{agent_name}", organization_id="{org1['id']}",
+    message = await threads.append(
+        address,
+        external_message_id="accepted",
+        content="Permitted author message",
+        author="Halo",
+        organization_id="{org1['id']}",
     )
-    return {{"denied_status": denied_status, "accepted": accepted.model_dump(mode="json")}}
+    accepted = await agents.enqueue(
+        "{agent_name}", message_id=message.message_id, run_as=allowed_author_id,
+    )
+    return {{
+        "denied_status": denied_status,
+        "accepted": {{**message.model_dump(mode="json"), **accepted.model_dump(mode="json")}},
+    }}
 ''',
             name,
             organization_id=org1["id"],
@@ -351,7 +435,7 @@ async def {name}(allowed_author_id: str, denied_author_id: str) -> dict:
         result = execution["result"]
         assert result["denied_status"] == 404
         receipt = result["accepted"]
-        conversation_id = UUID(receipt["conversation_id"])
+        conversation_id = UUID(receipt["thread_id"])
         run_id = UUID(receipt["run_id"])
 
         def completed() -> dict | None:
@@ -387,6 +471,172 @@ async def {name}(allowed_author_id: str, denied_author_id: str) -> dict:
         e2e_client.delete(f"/api/files/editor?path={path}", headers=platform_admin.headers).raise_for_status()
 
 
+async def test_addressed_delegated_tool_receives_thread_trigger(
+    e2e_client,
+    platform_admin,
+    bob_user,
+    org1,
+    addressed_model,
+    addressed_relay,
+    db_session,
+):
+    """A delegated Teams tool receives only the verified trigger and sender authority."""
+    headers = platform_admin.headers
+    suffix = uuid4().hex[:8]
+    workflow_name = f"thread_trigger_tool_{suffix}"
+    workflow_path = f"fixtures/{workflow_name}.py"
+    request_text = "Please confirm this Teams channel message is attached to the right ticket."
+    address = {
+        "subject": "teams.channel",
+        "tenant_id": "entra-thread-trigger",
+        "external_conversation_id": f"channel-{suffix}",
+        "root_message_id": "root-thread-trigger",
+    }
+    root = None
+    child = None
+    conversation_id = None
+    execution_id = None
+    behavior_url = "/api/admin/ai/behavior"
+    previous_mode = e2e_client.get(behavior_url, headers=headers).json()["agent_execution_mode"]
+
+    try:
+        tool = write_and_register(
+            e2e_client,
+            headers,
+            workflow_path,
+            f'''from bifrost import context, workflow
+
+@workflow(name={workflow_name!r}, description="Read the addressed Teams trigger", is_tool=True)
+async def {workflow_name}() -> dict:
+    trigger = context.thread_trigger
+    assert trigger is not None
+    assert str(context.user_id) == {str(bob_user.user_id)!r}
+    assert trigger.external_message_id == "thread-trigger-message"
+    assert trigger.organization_id == {org1["id"]!r}
+    assert trigger.address.model_dump(mode="json") == {address!r}
+    return {{"verified": True}}
+''',
+            workflow_name,
+            organization_id=org1["id"],
+        )
+        child_response = e2e_client.post(
+            "/api/agents",
+            headers=headers,
+            json={
+                "name": f"Teams Trigger Specialist {suffix}",
+                "description": "Checks one Teams channel message.",
+                "system_prompt": "Use the approved workflow tool for the request.",
+                "channels": ["chat"],
+                "access_level": "authenticated",
+                "organization_id": org1["id"],
+                "llm_profile_id": addressed_model,
+                "tool_ids": [tool["id"]],
+            },
+        )
+        assert child_response.status_code == 201, child_response.text
+        child = child_response.json()
+        root_response = e2e_client.post(
+            "/api/agents",
+            headers=headers,
+            json={
+                "name": f"Teams Trigger Coordinator {suffix}",
+                "description": "Delegates verified Teams channel work.",
+                "system_prompt": "Delegate the request to the approved specialist.",
+                "channels": ["chat"],
+                "access_level": "authenticated",
+                "organization_id": org1["id"],
+                "llm_profile_id": addressed_model,
+                "delegated_agent_ids": [child["id"]],
+            },
+        )
+        assert root_response.status_code == 201, root_response.text
+        root = root_response.json()
+
+        # Delegated mode presents the parent delegate and the child's exact
+        # workflow tool directly to the local provider fixture.
+        e2e_client.put(
+            behavior_url, headers=headers, json={"agent_execution_mode": "delegated"},
+        ).raise_for_status()
+        submitted = execute_workflow_sync(
+            e2e_client,
+            headers,
+            addressed_relay["intake_workflow_id"],
+            org_id=org1["id"],
+            input_data={
+                "address": address,
+                "external_message_id": "thread-trigger-message",
+                "content": request_text,
+                "verified_sender_id": str(bob_user.user_id),
+                "agent_name": root["name"],
+            },
+        )
+        assert submitted["status"] in {"Success", "Completed"}, submitted.get("error")
+        receipt = submitted["result"]
+        conversation_id = UUID(receipt["thread_id"])
+        run_id = receipt["run_id"]
+
+        def completed() -> dict | None:
+            response = e2e_client.get(f"/api/agent-runs/{run_id}", headers=headers)
+            assert response.is_success, response.text
+            result = response.json()
+            assert result["status"] not in {"failed", "cancelled", "timeout"}, result
+            return result if result["status"] == "completed" else None
+
+        assert poll_until(completed, max_wait=30, interval=0.2) is not None
+        executions = list(await db_session.scalars(
+            select(Execution)
+            .where(Execution.workflow_id == UUID(tool["id"]))
+            .order_by(Execution.created_at.desc())
+        ))
+        assert len(executions) == 1
+        execution = executions[0]
+        execution_id = execution.id
+        assert execution.executed_by == bob_user.user_id
+        assert execution.organization_id == UUID(org1["id"])
+        assert execution.result == {"verified": True}
+        delegated_run = await db_session.scalar(
+            select(AgentRun).where(AgentRun.parent_run_id == UUID(run_id))
+        )
+        assert delegated_run is not None
+        tool_steps = list(await db_session.scalars(
+            select(AgentRunStep)
+            .where(AgentRunStep.run_id == delegated_run.id, AgentRunStep.type == "tool_call")
+            .order_by(AgentRunStep.step_number)
+        ))
+        assert [step.projected_content["tool_name"] for step in tool_steps] == [f"wf_{workflow_name}"]
+
+        messages = list(await db_session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.sequence)
+        ))
+        assert [message.content for message in messages if message.role == MessageRole.USER] == [request_text]
+        assert all(
+            secret not in (message.content or "")
+            for message in messages
+            for secret in (
+                "thread-trigger-message",
+                org1["id"],
+                address["tenant_id"],
+                address["external_conversation_id"],
+                address["root_message_id"],
+            )
+        )
+    finally:
+        e2e_client.put(
+            behavior_url, headers=headers, json={"agent_execution_mode": previous_mode},
+        ).raise_for_status()
+        if execution_id is not None:
+            await db_session.execute(delete(Execution).where(Execution.id == execution_id))
+        if conversation_id is not None:
+            await db_session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+        await db_session.commit()
+        for agent in (root, child):
+            if agent is not None:
+                e2e_client.delete(f"/api/agents/{agent['id']}", headers=headers).raise_for_status()
+        e2e_client.delete(f"/api/files/editor?path={workflow_path}", headers=headers).raise_for_status()
+
+
 async def test_external_thread_continues_when_intake_workflow_changes(
     e2e_client, platform_admin, alice_user, org1, addressed_model, addressed_relay, db_session,
 ):
@@ -394,7 +644,8 @@ async def test_external_thread_continues_when_intake_workflow_changes(
     from tests.e2e.conftest import execute_workflow_sync, poll_until
 
     headers = platform_admin.headers
-    reply_workflow_id, sources = addressed_relay
+    reply_workflow_id = addressed_relay["reply_workflow_id"]
+    sources = addressed_relay["sources"]
     paths = []
     receipts = []
 
@@ -414,7 +665,7 @@ async def test_external_thread_continues_when_intake_workflow_changes(
     try:
         ids = []
         for name in ("primary_dm_intake", "replacement_dm_intake"):
-            code = f"""from bifrost import agents, workflow
+            code = f"""from bifrost import agents, threads, workflow
 from bifrost.models import AgentConversationAddress
 
 @workflow(name="{name}")
@@ -431,12 +682,20 @@ async def {name}(
         subject=subject, external_conversation_id="17")
     if action == "lookup":
         return (await agents.get_addressed_result(receipt_id)).model_dump(mode="json")
-    receipt = await agents.receive(
-        address, message_id, "{alice_user.user_id}", content,
-        organization_id="{org1['id']}", input_request_id=input_request_id,
+    message = await threads.append(
+        address,
+        external_message_id=message_id,
+        content=content,
+        author="Halo",
+        organization_id="{org1['id']}",
+        input_request_id=input_request_id,
+    )
+    receipt = await agents.enqueue(
+        message_id=message.message_id,
+        run_as="{alice_user.user_id}",
         reply_workflow_id=reply_workflow_id,
     )
-    return receipt.model_dump(mode="json")
+    return {{**message.model_dump(mode="json"), **receipt.model_dump(mode="json")}}
 """
             path = f"fixtures/{name}.py"
             registered = write_and_register(e2e_client, headers, path, code, name, organization_id=org1["id"])
@@ -444,12 +703,12 @@ async def {name}(
             ids.append(registered["id"])
         first = run(ids[0], "1")
         assert run(ids[0], "1") == {**first, "duplicate": True}
-        assert run(ids[0], "2")["conversation_id"] == first["conversation_id"]
+        assert run(ids[0], "2")["thread_id"] == first["thread_id"]
         second = run(ids[1], "1")
         assert second == {**first, "duplicate": True}
-        assert run(ids[1], "3")["conversation_id"] == first["conversation_id"]
+        assert run(ids[1], "3")["thread_id"] == first["thread_id"]
         private = run(ids[0], "1", "staff")
-        assert private["conversation_id"] not in {first["conversation_id"], second["conversation_id"]}
+        assert private["thread_id"] not in {first["thread_id"], second["thread_id"]}
 
         asked = run(
             ids[0], "question", subject="ticket.public",
@@ -468,9 +727,9 @@ async def {name}(
             input_request_id=question["input_request_id"],
             content="The synthetic confirmation is ABC.", reply_workflow_id=reply_workflow_id,
         )
-        assert continued["conversation_id"] == asked["conversation_id"]
+        assert continued["thread_id"] == asked["thread_id"]
         for viewer in (alice_user, platform_admin):
-            opened = e2e_client.get(f"/api/chat/conversations/{first['conversation_id']}", headers=viewer.headers)
+            opened = e2e_client.get(f"/api/chat/conversations/{first['thread_id']}", headers=viewer.headers)
             assert opened.status_code == 404
     finally:
         # Finish queued runs before discarding the installed fixtures.

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from bifrost._context import collect_worker_secrets
+from bifrost.models import ThreadTrigger
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -162,6 +163,9 @@ class ExecutionContext:
     # executions created before this field existed or without a proven origin.
     execution_origin: str = field(default="unknown")
     agent_id: str | None = field(default=None)
+    # Trusted conversation turn supplied only when an agent directly launches
+    # a workflow tool. It is intentionally not inherited by nested workflows.
+    thread_trigger: ThreadTrigger | None = field(default=None)
     # Current original-user authority, resolved by the runtime authorizer.
     # It is separate from the effective actor's is_platform_admin fact.
     original_user_is_platform_admin: bool = field(default=False)

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ._context import register_secret
 
+from ._errors import UserError
 from .client import get_client, raise_for_status_with_detail
 from .models import UserPublic
 
@@ -102,6 +103,34 @@ class users:
             return None
         raise_for_status_with_detail(response)
         return UserPublic.model_validate(response.json())
+
+    @staticmethod
+    async def require_active(emails: list[str], organization_id: str) -> UserPublic:
+        """Match authenticated directory addresses to one active local user.
+
+        Pass verified aliases from the provider directory, never message fields.
+        This checks home organization only. It grants no impersonation rights.
+        """
+        addresses = {email.strip().lower() for email in emails if email.strip()}
+        if not organization_id.strip() or not addresses:
+            raise UserError("An organization and verified email are required.")
+        match = None
+        for address in sorted(addresses):
+            if address.count("@") != 1 or any(c in address for c in "/?#%"):
+                raise UserError("Invalid directory email.")
+            user = await users.get(address)
+            if user is None:
+                continue
+            if (
+                not user.is_active or not user.is_verified or user.identity_kind is not None
+                or user.organization_id != organization_id
+                or user.email.lower() != address or (match and match.id != user.id)
+            ):
+                raise UserError("Could not verify a unique active user in the organization.")
+            match = user
+        if match is None:
+            raise UserError("Could not verify a unique active user in the organization.")
+        return match
 
     @staticmethod
     async def create(

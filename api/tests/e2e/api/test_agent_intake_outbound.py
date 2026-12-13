@@ -1,6 +1,7 @@
 """Outbound addressed turns retain one DM history without launching agent runs."""
 
 from functools import partial
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,7 +15,7 @@ from tests.e2e.conftest import execute_workflow_sync, poll_until, write_and_regi
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
 
-async def test_record_sent_is_idempotent_and_replays_outbound_dm_history(
+async def test_append_is_idempotent_and_replays_outbound_dm_history(
     e2e_client,
     platform_admin,
     alice_user,
@@ -43,7 +44,7 @@ async def test_record_sent_is_idempotent_and_replays_outbound_dm_history(
         "external_conversation_id": f"dm-{suffix}",
     }
 
-    def execute(workflow_id: str, **input_data: str | bool) -> dict:
+    def execute(workflow_id: str, **input_data: Any) -> dict:
         result = execute_workflow_sync(
             e2e_client,
             headers,
@@ -87,7 +88,7 @@ async def test_record_sent_is_idempotent_and_replays_outbound_dm_history(
             e2e_client,
             headers,
             outbound_path,
-            f'''from bifrost import agents, workflow
+            f'''from bifrost import threads, workflow
 from bifrost.client import BifrostAPIError
 from bifrost.models import AgentConversationAddress
 
@@ -106,19 +107,27 @@ async def {outbound_name}(
         external_conversation_id=external_conversation_id,
     )
     try:
-        receipt = await agents.record_sent(
-            address, message_id, content, organization_id="{org1['id']}",
+        message = await threads.append(
+            address,
+            external_message_id=message_id,
+            content=content,
+            author="Halo",
+            sent=True,
+            organization_id="{org1['id']}",
         )
     except BifrostAPIError as exc:
         if expect_conflict:
             return {{"status_code": exc.response.status_code}}
         raise
-    result = receipt.model_dump(mode="json")
+    result = message.model_dump(mode="json")
     if check_inbound_echo:
         try:
-            await agents.receive(
-                address, message_id, "{alice_user.user_id}", "Provider echo",
-                agent_name="{agent_name}", organization_id="{org1['id']}",
+            await threads.append(
+                address,
+                external_message_id=message_id,
+                content="Provider echo",
+                author="Halo",
+                organization_id="{org1['id']}",
             )
         except BifrostAPIError as exc:
             result["inbound_echo_status"] = exc.response.status_code
@@ -135,26 +144,45 @@ async def {outbound_name}(
             e2e_client,
             headers,
             inbound_path,
-            f'''from bifrost import agents, workflow
+            f'''from bifrost import agents, threads, workflow
 from bifrost.client import BifrostAPIError
 from bifrost.models import AgentConversationAddress
 
 @workflow(name="{inbound_name}")
-async def {inbound_name}(message_id: str, content: str, check_outbound_echo: bool = False) -> dict:
+async def {inbound_name}(
+    message_id: str,
+    content: str,
+    structured_input: dict | None = None,
+    check_outbound_echo: bool = False,
+) -> dict:
     address = AgentConversationAddress(
         subject="teams.dm",
         tenant_id="{address['tenant_id']}",
         external_conversation_id="{address['external_conversation_id']}",
     )
-    receipt = await agents.receive(
-        address, message_id, "{alice_user.user_id}", content,
-        agent_name="{agent_name}", organization_id="{org1['id']}",
+    message = await threads.append(
+        address,
+        external_message_id=message_id,
+        content=content,
+        author="Halo",
+        organization_id="{org1['id']}",
     )
-    result = receipt.model_dump(mode="json")
+    receipt = await agents.enqueue(
+        "{agent_name}" if structured_input else None,
+        structured_input,
+        message_id=message.message_id,
+        run_as=None if structured_input else "{alice_user.user_id}",
+    )
+    result = {{**message.model_dump(mode="json"), **receipt.model_dump(mode="json")}}
     if check_outbound_echo:
         try:
-            await agents.record_sent(
-                address, message_id, "Provider echo", organization_id="{org1['id']}",
+            await threads.append(
+                address,
+                external_message_id=message_id,
+                content="Provider echo",
+                author="Halo",
+                sent=True,
+                organization_id="{org1['id']}",
             )
         except BifrostAPIError as exc:
             result["outbound_echo_status"] = exc.response.status_code
@@ -166,9 +194,8 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
         workflow_paths.append(inbound_path)
 
         sent = execute(outbound["id"], message_id="sent-reminder", content=reminder)
-        conversation_id = UUID(sent["conversation_id"])
+        conversation_id = UUID(sent["thread_id"])
         conversation_ids.add(conversation_id)
-        receipt_ids.append(sent["receipt_id"])
         assert sent["duplicate"] is False
         assert await db_session.scalar(
             select(func.count()).select_from(AgentRun).where(AgentRun.conversation_id == conversation_id)
@@ -177,10 +204,9 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
         same_text_new_provider_message = execute(
             outbound["id"], message_id="sent-reminder-copy", content=reminder,
         )
-        receipt_ids.append(same_text_new_provider_message["receipt_id"])
         assert same_text_new_provider_message["duplicate"] is False
-        assert same_text_new_provider_message["receipt_id"] != sent["receipt_id"]
-        assert same_text_new_provider_message["conversation_id"] == sent["conversation_id"]
+        assert same_text_new_provider_message["message_id"] != sent["message_id"]
+        assert same_text_new_provider_message["thread_id"] == sent["thread_id"]
 
         separate_ticket_thread = execute(
             outbound["id"],
@@ -188,10 +214,9 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
             content=separate_ticket_notification,
             subject="ticket.private",
         )
-        separate_ticket_conversation_id = UUID(separate_ticket_thread["conversation_id"])
+        separate_ticket_conversation_id = UUID(separate_ticket_thread["thread_id"])
         conversation_ids.add(separate_ticket_conversation_id)
-        receipt_ids.append(separate_ticket_thread["receipt_id"])
-        assert separate_ticket_thread["conversation_id"] != sent["conversation_id"]
+        assert separate_ticket_thread["thread_id"] != sent["thread_id"]
         separate_ticket_message = await db_session.scalar(
             select(Message).where(Message.conversation_id == separate_ticket_conversation_id)
         )
@@ -227,16 +252,18 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
             external_conversation_id=f"collision-{suffix}",
             check_inbound_echo=True,
         )
-        conversation_ids.add(UUID(outbound_echo["conversation_id"]))
+        conversation_ids.add(UUID(outbound_echo["thread_id"]))
         assert outbound_echo["inbound_echo_status"] == 409
 
         denied = e2e_client.post(
-            "/api/agent-runs/record-sent",
+            "/api/threads/append",
             headers=org2_user.headers,
             json={
                 "address": address,
                 "external_message_id": "other-org-sent",
                 "content": "This organization cannot write to the first organization's DM.",
+                "author": "Halo",
+                "sent": True,
                 "organization_id": org1["id"],
             },
         )
@@ -246,22 +273,34 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
             inbound["id"],
             message_id="incoming-unrelated",
             content=unrelated_question,
+            structured_input={"ticket_id": "INC-42", "priority": "high"},
             check_outbound_echo=True,
         )
         receipt_ids.append(first_inbound["receipt_id"])
-        assert first_inbound["conversation_id"] == sent["conversation_id"]
+        assert first_inbound["thread_id"] == sent["thread_id"]
         assert first_inbound["outbound_echo_status"] == 409
+        replay = execute(
+            inbound["id"],
+            message_id="incoming-unrelated",
+            content=unrelated_question,
+            structured_input={"ticket_id": "INC-42", "priority": "high"},
+            check_outbound_echo=True,
+        )
+        assert replay == {**first_inbound, "duplicate": True}
+        assert await db_session.scalar(
+            select(func.count()).select_from(AgentRun).where(AgentRun.conversation_id == conversation_id)
+        ) == 1
         first_run = poll_until(
             partial(completed, first_inbound["run_id"]), max_wait=30, interval=0.2,
         )
         assert first_run is not None
         assert first_run["output"]["text"] == "ok"
+        assert first_run["input"] == {"ticket_id": "INC-42", "priority": "high"}
 
         notification = execute(
             outbound["id"], message_id="sent-ticket-notification", content=ticket_notification,
         )
-        receipt_ids.append(notification["receipt_id"])
-        assert notification["conversation_id"] == sent["conversation_id"]
+        assert notification["thread_id"] == sent["thread_id"]
         assert await db_session.scalar(
             select(func.count()).select_from(AgentRun).where(AgentRun.conversation_id == conversation_id)
         ) == 1
@@ -272,7 +311,7 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
             content=f"{reply} [fixture:verify-addressed-history]",
         )
         receipt_ids.append(received_reply["receipt_id"])
-        assert received_reply["conversation_id"] == sent["conversation_id"]
+        assert received_reply["thread_id"] == sent["thread_id"]
         reply_run = poll_until(
             partial(completed, received_reply["run_id"]), max_wait=30, interval=0.2,
         )
@@ -281,15 +320,6 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
         assert await db_session.scalar(
             select(func.count()).select_from(AgentRun).where(AgentRun.conversation_id == conversation_id)
         ) == 2
-
-        sent_receipts = [
-            sent["receipt_id"], same_text_new_provider_message["receipt_id"],
-            separate_ticket_thread["receipt_id"], notification["receipt_id"],
-        ]
-        event_count = await db_session.scalar(
-            select(func.count()).select_from(Event).where(Event.data["receipt_id"].as_string().in_(sent_receipts))
-        )
-        assert event_count == 0
 
         # Provider input was checked on the second inbound turn. Verify durable roles and order too.
         messages = await db_session.scalars(
@@ -301,7 +331,6 @@ async def {inbound_name}(message_id: str, content: str, check_outbound_echo: boo
             (MessageRole.ASSISTANT, reminder),
             (MessageRole.ASSISTANT, reminder),
             (MessageRole.USER, unrelated_question),
-            (MessageRole.ASSISTANT, "ok"),
             (MessageRole.ASSISTANT, ticket_notification),
             (MessageRole.USER, f"{reply} [fixture:verify-addressed-history]"),
             (MessageRole.ASSISTANT, "Fixture outbound history verified."),

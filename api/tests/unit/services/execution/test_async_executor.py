@@ -120,6 +120,27 @@ async def test_publish_pending_carries_authorized_dispatch_metadata():
     assert message["dispatch_metadata"] == dispatch_metadata
 
 
+@pytest.mark.asyncio
+async def test_publish_pending_carries_thread_trigger_separately_from_parameters():
+    trigger = {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
+    with patch(ACCEPT, new=AsyncMock()) as accept:
+        await _publish_pending(
+            **_publish_kwargs(parameters={"request": "value"}, thread_trigger=trigger)
+        )
+
+    pending, _ = accept.await_args.args
+    assert pending["thread_trigger"] == trigger
+    assert pending["parameters"] == {"request": "value"}
+
+
 def _context():
     return SimpleNamespace(
         org_id="org",
@@ -134,6 +155,7 @@ def _context():
         is_agent=True,
         execution_origin="agent",
         agent_id="00000000-0000-0000-0000-0000000000aa",
+        thread_trigger=None,
     )
 
 
@@ -199,6 +221,85 @@ async def test_enqueue_workflow_execution_binds_lineage_to_the_execution():
         "run_user_id": person,
         "started_by_user_id": person,
         "root_execution_id": execution_id,
+    }
+
+
+@pytest.mark.asyncio
+async def test_enqueue_workflow_execution_serializes_thread_trigger_from_context():
+    from bifrost.models import AgentConversationAddress, ThreadTrigger
+    from src.services.execution.async_executor import enqueue_workflow_execution
+
+    context = _context()
+    context.event = None
+    context.thread_trigger = ThreadTrigger(
+        address=AgentConversationAddress(
+            subject="teams.chat",
+            tenant_id="tenant-1",
+            external_conversation_id="conversation-1",
+        ),
+        external_message_id="message-1",
+    )
+    with patch(
+        "src.services.execution.async_executor._publish_pending", new=AsyncMock()
+    ) as publish:
+        await enqueue_workflow_execution(
+            context=context,
+            workflow_id="wf",
+            parameters={},
+            lineage=None,
+        )
+
+    assert publish.await_args.kwargs["thread_trigger"] == {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+            "root_message_id": None,
+        },
+        "external_message_id": "message-1",
+        "organization_id": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_retains_a_validated_thread_trigger_on_its_context():
+    from src.services.execution.service import execute_tool
+
+    trigger = {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
+    with patch(
+        "src.services.execution.service._enqueue_workflow_async", new=AsyncMock()
+    ) as enqueue:
+        await execute_tool(
+            workflow_id="wf",
+            workflow_name="Tool",
+            parameters={"request": "value"},
+            user_id="user",
+            user_email="user@example.com",
+            user_name="User",
+            lineage=None,
+            thread_trigger=trigger,
+            sync=False,
+        )
+
+    assert enqueue.await_args.kwargs["parameters"] == {"request": "value"}
+    assert "thread_trigger" not in enqueue.await_args.kwargs
+    assert enqueue.await_args.kwargs["context"].thread_trigger.model_dump() == {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+            "root_message_id": None,
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
     }
 
 

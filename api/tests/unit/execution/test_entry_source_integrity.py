@@ -1,5 +1,6 @@
 """Entry source is verified before either worker can execute module code."""
 
+import base64
 import hashlib
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -35,6 +36,44 @@ async def test_unverified_source_never_reaches_the_loader(monkeypatch, service, 
     assert "source" in result["error_message"].lower()
     loader.assert_not_called()
     execute.assert_not_awaited()
+
+
+async def test_worker_reconstructs_thread_trigger_for_the_sdk(monkeypatch):
+    monkeypatch.setattr(worker, "_set_process_engine_credentials", lambda _: True)
+    trigger = {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
+    code = (
+        "from bifrost._context import get_execution_context\n"
+        "result = get_execution_context().thread_trigger.model_dump()\n"
+    )
+
+    result = await worker.run_execution(
+        str(uuid4()),
+        {
+            "caller": {
+                "user_id": str(uuid4()),
+                "email": "test@example.com",
+                "name": "Test",
+            },
+            "name": "thread_trigger_script",
+            "code": base64.b64encode(code.encode()).decode(),
+            "thread_trigger": trigger,
+        },
+    )
+
+    assert result["status"] == "Success"
+    assert result["result"] == {
+        "address": {**trigger["address"], "root_message_id": None},
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
 
 
 def test_matching_source_is_accepted():

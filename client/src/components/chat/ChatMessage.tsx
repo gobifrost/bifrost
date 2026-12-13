@@ -176,6 +176,7 @@ function ChatMessageView({
 	isStreaming,
 }: ChatMessageProps) {
 	const isUser = message.role === "user";
+	const author = message.author;
 
 	// User message - right-aligned bubble with markdown rendering
 	if (isUser) {
@@ -185,6 +186,11 @@ function ChatMessageView({
 					data-pii-surface
 					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] border border-primary/15 bg-primary/5 px-4 py-3 text-foreground sm:max-w-[80%]"
 				>
+					{author && (
+						<p className="mb-1 text-xs font-medium text-muted-foreground">
+							{author}
+						</p>
+					)}
 					<ChatAttachmentList
 						conversationId={message.conversation_id}
 						attachments={message.attachments ?? []}

@@ -67,7 +67,7 @@ export function ConversationRecord({
 	active,
 	onSelect,
 	onDelete,
-	work,
+	work: controls,
 	space,
 	drag,
 }: {
@@ -90,9 +90,10 @@ export function ConversationRecord({
 	space?: ChatSpace;
 	drag?: { onDrop: (sourceId: string, targetId: string) => void };
 }) {
+	const work = conv.read_only ? undefined : controls;
 	const title = conv.title || conv.agent_name || "Untitled";
 	const snoozed = work?.snoozed;
-	const context = space?.name || conv.agent_name || "General Chat";
+	const context = conv.read_only ? "Shared · Read Only" : space?.name || conv.agent_name || "General Chat";
 	const returnsAt =
 		snoozed && work?.deferUntil ? new Date(work.deferUntil) : null;
 	const rowRef = useRef<HTMLDivElement>(null);
@@ -194,10 +195,14 @@ export function ConversationRecord({
 				<Item onSelect={() => void copyChatLink()}>
 					<Copy /> Copy Chat Link
 				</Item>
-				<Separator />
-				<Item variant="destructive" onSelect={() => onDelete(conv)}>
-					<Trash2 /> Delete Chat
-				</Item>
+				{!conv.read_only && (
+					<>
+						<Separator />
+						<Item variant="destructive" onSelect={() => onDelete(conv)}>
+							<Trash2 /> Delete Chat
+						</Item>
+					</>
+				)}
 			</>
 		);
 	}

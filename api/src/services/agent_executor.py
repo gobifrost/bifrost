@@ -48,7 +48,7 @@ from src.models.contracts.agents import (
     ToolProgress,
     ToolResult,
 )
-from src.models.enums import AgentAccessLevel, MessageRole
+from src.models.enums import ADDRESSED_CHANNEL, AgentAccessLevel, MessageRole
 from src.models.orm import Agent, Conversation, Message, MessageAttachment
 from src.models.orm.agents import ConversationToolInvocation
 from src.services.ai_model_service import AIModelService
@@ -1185,6 +1185,17 @@ class AgentExecutor:
                 cutoff_sequence = select(cutoff.sequence).where(
                     cutoff.id == up_to_message_id
                 ).scalar_subquery()
+            if conversation.channel == ADDRESSED_CHANNEL:
+                from src.services.conversation_messages import thread_history
+
+                history = await thread_history(session, conversation.id, cutoff_sequence)
+                for row in history:
+                    content = row.content or ""
+                    author = (row.thread_input or {}).get("author")
+                    if author and row.role == MessageRole.USER:
+                        content = f"{author}: {content}"
+                    messages.append(LLMMessage(role=row.role.value, content=content))
+                return messages
             message_query = (
                 select(Message)
                 .options(selectinload(Message.attachments))
