@@ -45,6 +45,12 @@ class AgentRun(Base):
     # workflow deletion so authority reload fails closed instead of falling
     # back to the user's permissions.
     permission_workflow_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
+    # Immutable connector identity that admitted a held message run. These
+    # fields are intentionally separate from the authority used when the run
+    # executes: a workflow can prepare work on behalf of another employee.
+    holding_user_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
+    holding_workflow_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
+    held_dispatch_context: Mapped[dict | None] = mapped_column(JSONB, default=None)
     # Whose identity tools use when it isn't the caller's; see run_as.
     run_as_user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), default=None

@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 197,  # Includes retention export.
         "manifest": 16,
         "mcp": 108,  # Includes three role-inclusion tools.
-        "rest": 810,  # Includes thread operations and both workflow archive export routes.
+        "rest": 812,  # Includes hold and start for message-bound agent runs.
         "sdk": 21,
     }
     for surface, rows in inventory["uncataloged"].items():

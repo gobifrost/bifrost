@@ -1143,6 +1143,8 @@ function isFailedRunStatus(status: string): boolean {
 
 function runStatusLabel(status: string): string {
 	switch (status) {
+		case "held":
+			return "Held";
 		case "queued":
 			return "Queued";
 		case "running":

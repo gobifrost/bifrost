@@ -7058,6 +7058,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-runs/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hold Agent Run Request
+         * @description Durably admit a named connector turn without making it runnable.
+         */
+        post: operations["hold_agent_run_request_api_agent_runs_hold_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-runs/{run_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Held Agent Run Request
+         * @description Release an authorized held connector turn into normal dispatch.
+         */
+        post: operations["start_held_agent_run_request_api_agent_runs__run_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent-runs/receipts/{receipt_id}": {
         parameters: {
             query?: never;
@@ -14299,6 +14339,11 @@ export interface components {
             respondent_user_id?: string | null;
             /** Reply Workflow Id */
             reply_workflow_id?: string | null;
+            /**
+             * Hold
+             * @default false
+             */
+            hold: boolean;
         };
         /** AgentRunEnqueueResponse */
         AgentRunEnqueueResponse: {
@@ -14313,6 +14358,56 @@ export interface components {
              * @constant
              */
             status: "queued";
+            /** Run As User Id */
+            run_as_user_id?: string | null;
+            /** Receipt Id */
+            receipt_id?: string | null;
+        };
+        /**
+         * AgentRunHoldRequest
+         * @description A named, message-bound agent run that remains non-runnable until started.
+         */
+        AgentRunHoldRequest: {
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+            /** Output Schema */
+            output_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Run As
+             * @description Run the agent as this user. Requires Impersonate Users in that user's organization.
+             */
+            run_as?: string | null;
+            /** Message Id */
+            message_id?: string | null;
+            /** Respondent User Id */
+            respondent_user_id?: string | null;
+            /** Reply Workflow Id */
+            reply_workflow_id?: string | null;
+            /**
+             * Hold
+             * @default true
+             * @constant
+             */
+            hold: true;
+        };
+        /**
+         * AgentRunHoldResponse
+         * @description Current state of an exact held-admission retry.
+         */
+        AgentRunHoldResponse: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Status */
+            status: string;
             /** Run As User Id */
             run_as_user_id?: string | null;
             /** Receipt Id */
@@ -14435,6 +14530,19 @@ export interface components {
             /** Parent Run Id */
             parent_run_id?: string | null;
             usage_summary?: components["schemas"]["AgentRunUsageSummary"] | null;
+        };
+        /**
+         * AgentRunStartResponse
+         * @description The durable state after asking a held run to enter normal dispatch.
+         */
+        AgentRunStartResponse: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Status */
+            status: string;
         };
         /** AgentRunStepResponse */
         AgentRunStepResponse: {
@@ -47658,6 +47766,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRunEnqueueResponse"] | components["schemas"]["PausedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hold_agent_run_request_api_agent_runs_hold_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRunHoldRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunHoldResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_held_agent_run_request_api_agent_runs__run_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunStartResponse"];
                 };
             };
             /** @description Validation Error */

@@ -124,6 +124,37 @@ class TestExecutionCleanupAgentRuns:
             (running.id, "timeout"),
         }
 
+    async def test_cleanup_abandons_stale_held_run_without_dispatching_it(
+        self,
+        db_session,
+        async_session_factory,
+        seed_agent,
+        monkeypatch,
+    ) -> None:
+        _patch_cleanup_dependencies(monkeypatch, async_session_factory)
+        seed_agent.max_run_timeout = 60
+        held = AgentRun(
+            id=uuid4(),
+            agent_id=seed_agent.id,
+            trigger_type="addressed",
+            status="held",
+            iterations_used=0,
+            tokens_used=0,
+            created_at=_stale_time(10),
+        )
+        db_session.add_all([seed_agent, held])
+        await db_session.commit()
+
+        results = await cleanup.cleanup_stuck_executions()
+
+        assert results["agent_run_held_timeouts"] == 1
+        assert results["agent_run_total_cleaned"] == 1
+        reloaded = await _load_run(async_session_factory, held.id)
+        assert reloaded.status == "failed"
+        assert reloaded.completed_at is not None
+        assert "expired before release" in reloaded.error
+        cleanup.publish_agent_run_update.assert_awaited_once()
+
     async def test_cleanup_is_idempotent_and_skips_active_runs(
         self,
         db_session,

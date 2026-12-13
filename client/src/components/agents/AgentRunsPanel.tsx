@@ -67,6 +67,7 @@ const AGENT_RUNS_SCROLL_STORAGE_PREFIX = "bifrost.agent-runs.scroll";
 const AGENT_RUN_STATUSES = [
 	{ value: "completed", label: "Completed" },
 	{ value: "running", label: "Running" },
+	{ value: "held", label: "Held" },
 	{ value: "queued", label: "Queued" },
 	{ value: "failed", label: "Failed" },
 	{ value: "cancelled", label: "Cancelled" },

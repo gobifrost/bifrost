@@ -697,12 +697,14 @@ class TestRouteReuse:
         """Mount only the supported agent-run SDK operations."""
         assert AGENT_RUN_ROUTE_METHODS == {
             "/api/agent-runs/enqueue": frozenset({"POST"}),
+            "/api/agent-runs/hold": frozenset({"POST"}),
             "/api/threads/append": frozenset({"POST"}),
             "/api/threads/{thread_id}": frozenset({"GET", "PATCH"}),
             "/api/threads/{thread_id}/share": frozenset({"POST"}),
             "/api/threads/{thread_id}/share/{grant_id}": frozenset({"DELETE"}),
             "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
             "/api/agent-runs/{run_id}": frozenset({"GET"}),
+            "/api/agent-runs/{run_id}/start": frozenset({"POST"}),
         }
         assert set(AGENT_RUN_ROUTE_METHODS).isdisjoint(
             SDK_ROUTE_PATHS

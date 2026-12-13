@@ -19,6 +19,8 @@ type AgentRun = components["schemas"]["AgentRunResponse"];
 
 export function RunStatusBadge({ status }: { status: string }) {
 	switch (status) {
+		case "held":
+			return <Badge variant="outline" className="min-w-24">Held</Badge>;
 		case "completed":
 			return (
 				<Badge

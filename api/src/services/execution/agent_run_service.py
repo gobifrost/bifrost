@@ -59,6 +59,39 @@ class StagedAgentRun:
     run_id: str
     agent_id: str | None
     trigger_type: str
+    held: bool = False
+
+
+def _dispatch_context(
+    *,
+    run_id: str,
+    agent_id: str | None,
+    trigger_type: str,
+    trigger_source: str | None,
+    input_data: dict | None,
+    output_schema: dict | None,
+    org_id: str | None,
+    caller: dict[str, Any] | None,
+    event_delivery_id: str | None,
+    conversation_id: str | None,
+    sync: bool,
+) -> dict[str, Any]:
+    """Build the one worker payload shape used at admission and release."""
+    context: dict[str, Any] = {
+        "run_id": run_id,
+        "agent_id": agent_id,
+        "trigger_type": trigger_type,
+        "trigger_source": trigger_source,
+        "input": input_data,
+        "output_schema": output_schema,
+        "org_id": org_id,
+        "event_delivery_id": event_delivery_id,
+        "conversation_id": conversation_id,
+        "sync": sync,
+    }
+    if caller is not None:
+        context["caller"] = caller
+    return context
 
 
 async def stage_agent_run_request(
@@ -84,8 +117,11 @@ async def stage_agent_run_request(
     lineage: RunLineage | None,
     run_as_user_id: UUID | None = None,
     permission_workflow_id: UUID | None = None,
+    holding_user_id: UUID | None = None,
+    holding_workflow_id: UUID | None = None,
     parent_run_id: UUID | None = None,
     impersonation: DurableImpersonationProvenance | None = None,
+    hold: bool = False,
 ) -> StagedAgentRun:
     """Add an agent run and its dispatch to the caller's transaction.
 
@@ -109,15 +145,15 @@ async def stage_agent_run_request(
         run_as_user_id=run_as_user_id,
     )
     impersonation = impersonation or current_durable_impersonation()
-    context: dict[str, Any] = {
-        "run_id": run_id,
-        "agent_id": agent_id,
-        "trigger_type": trigger_type,
-        "trigger_source": trigger_source,
-        "input": input_data,
-        "output_schema": output_schema,
-        "org_id": org_id,
-        "caller": {
+    context = _dispatch_context(
+        run_id=run_id,
+        agent_id=agent_id,
+        trigger_type=trigger_type,
+        trigger_source=trigger_source,
+        input_data=input_data,
+        output_schema=output_schema,
+        org_id=org_id,
+        caller={
             "user_id": caller_user_id,
             "email": caller_email,
             "name": caller_name,
@@ -127,10 +163,10 @@ async def stage_agent_run_request(
             "is_provider_org": caller_is_provider_org,
             "roles": caller_roles or [],
         },
-        "event_delivery_id": event_delivery_id,
-        "conversation_id": conversation_id,
-        "sync": sync,
-    }
+        event_delivery_id=event_delivery_id,
+        conversation_id=conversation_id,
+        sync=sync,
+    )
     db.add(
         AgentRun(
             id=run_uuid,
@@ -143,7 +179,7 @@ async def stage_agent_run_request(
             conversation_id=UUID(conversation_id) if conversation_id else None,
             input=input_data,
             output_schema=output_schema,
-            status="queued",
+            status="held" if hold else "queued",
             org_id=UUID(org_id) if org_id else None,
             caller_user_id=caller_user_id,
             caller_email=caller_email,
@@ -153,26 +189,31 @@ async def stage_agent_run_request(
             acting_user_id=acting_user_id,
             parent_run_id=parent_run_id,
             permission_workflow_id=permission_workflow_id,
+            holding_user_id=holding_user_id,
+            holding_workflow_id=holding_workflow_id,
+            held_dispatch_context=context if hold else None,
             **impersonation.columns(),
         )
     )
     # The AgentRun must exist before its dispatch references the subject.
     await db.flush()
-    stage_agent_run(
-        db,
-        run_id=run_uuid,
-        context=context,
-        message={
-            "run_id": run_id,
-            "agent_id": agent_id,
-            "trigger_type": trigger_type,
-            "sync": sync,
-        },
-    )
+    if not hold:
+        stage_agent_run(
+            db,
+            run_id=run_uuid,
+            context=context,
+            message={
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "trigger_type": trigger_type,
+                "sync": sync,
+            },
+        )
     return StagedAgentRun(
         run_id=run_id,
         agent_id=agent_id,
         trigger_type=trigger_type,
+        held=hold,
     )
 
 
@@ -185,6 +226,8 @@ async def hand_off_staged_agent_run(
     The run is claimable once committed; the wake only saves executors their
     poll interval.
     """
+    if staged.held:
+        return
     if before_queue_publish is not None:
         try:
             await before_queue_publish(staged.run_id)
@@ -228,6 +271,36 @@ async def enqueue_agent_run(
     return staged.run_id
 
 
+async def release_held_agent_run(db: AsyncSession, run: AgentRun) -> StagedAgentRun | None:
+    """Atomically turn a locked held run into one ordinary agent dispatch.
+
+    The caller owns authorization and the row lock. A non-held row means an
+    earlier exact request already released it (or it was abandoned), so no
+    second dispatch can be created.
+    """
+    if run.status != "held":
+        return None
+    if run.held_dispatch_context is None:
+        raise RuntimeError("Held agent run is missing its dispatch context")
+    run.status = "queued"
+    run_id = str(run.id)
+    agent_id = None if run.agent_id is None else str(run.agent_id)
+    stage_agent_run(
+        db,
+        run_id=run.id,
+        context=run.held_dispatch_context,
+        message={
+            "run_id": run_id,
+            "agent_id": agent_id,
+            "trigger_type": run.trigger_type,
+            "sync": False,
+        },
+    )
+    run.held_dispatch_context = None
+    await db.flush()
+    return StagedAgentRun(run_id=run_id, agent_id=agent_id, trigger_type=run.trigger_type)
+
+
 async def wait_for_agent_run_result(run_id: str, timeout: int = 1800) -> dict | None:
     """Block until agent run completes. Used for sync SDK calls.
 
@@ -268,7 +341,7 @@ class CancelRequest:
 async def request_agent_run_cancel(db: AsyncSession, run_id: UUID) -> CancelRequest:
     """Ask a live run to stop, and commit.
 
-    A queued run becomes ``cancelled``; a running one, ``cancelling``, for
+    A held or queued run becomes ``cancelled``; a running one, ``cancelling``, for
     its worker to wind down. Each change is a compare-and-set on the run's
     current status, so a run that ended after the caller last read it (its
     worker's terminal write committed in between) is never revived. A run
@@ -277,7 +350,7 @@ async def request_agent_run_cancel(db: AsyncSession, run_id: UUID) -> CancelRequ
     now = datetime.now(timezone.utc)
     cancelled = await db.scalar(
         update(AgentRun)
-        .where(AgentRun.id == run_id, AgentRun.status == "queued")
+        .where(AgentRun.id == run_id, AgentRun.status.in_(("held", "queued")))
         .values(status="cancelled", completed_at=now)
         .returning(AgentRun.id)
     )

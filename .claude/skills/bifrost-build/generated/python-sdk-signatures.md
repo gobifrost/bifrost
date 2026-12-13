@@ -6,7 +6,7 @@
 
 Agent execution operations.
 
-**`agents.enqueue(agent_name: str | None = None, input: dict[str, Any] | None = None, output_schema: dict[str, Any] | None = None, run_as: str | None = None, message_id: str | None = None, respondent_user_id: str | None = None, reply_workflow_id: str | None = None) -> AgentRunHandle`**
+**`agents.enqueue(agent_name: str | None = None, input: dict[str, Any] | None = None, output_schema: dict[str, Any] | None = None, run_as: str | None = None, message_id: str | None = None, respondent_user_id: str | None = None, reply_workflow_id: str | None = None, hold: bool = False) -> AgentRunHandle`**
   Queue an agent and return as soon as the run is accepted.
 
 **`agents.get_addressed_result(receipt_id: str) -> AgentAddressedResult`**
@@ -17,6 +17,9 @@ Agent execution operations.
 
 **`agents.run(agent_name: str | None = None, input: dict[str, Any] | None = None, output_schema: dict[str, Any] | None = None, timeout: float | None = None, run_as: str | None = None, message_id: str | None = None, respondent_user_id: str | None = None, reply_workflow_id: str | None = None) -> dict[str, Any] | str | AgentRunPending`**
   Run an agent and wait for the result.
+
+**`agents.start(run_id: str) -> AgentRunHandle`**
+  Release a held, message-bound run into normal dispatch.
 
 **`agents.wait(run_id: str, output_schema: dict[str, Any] | None = None, timeout: float | None = None) -> dict[str, Any] | str | AgentRunPending`**
   Wait for a previously enqueued run using short status requests.

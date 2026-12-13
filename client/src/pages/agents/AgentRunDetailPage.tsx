@@ -956,6 +956,8 @@ export function AgentRunDetailPage() {
 
 function RunStatusBadge({ status }: { status: string }) {
 	switch (status) {
+		case "held":
+			return <Badge variant="outline">Held</Badge>;
 		case "completed":
 			return (
 				<Badge

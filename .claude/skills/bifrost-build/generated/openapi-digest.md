@@ -56,6 +56,7 @@
 | POST | `/api/agent-runs/backfill-summaries` |
 | POST | `/api/agent-runs/enqueue` |
 | POST | `/api/agent-runs/execute` |
+| POST | `/api/agent-runs/hold` |
 | GET | `/api/agent-runs/metadata-keys` |
 | GET | `/api/agent-runs/metadata-values` |
 | GET | `/api/agent-runs/receipts/{receipt_id}` |
@@ -66,6 +67,7 @@
 | POST | `/api/agent-runs/{run_id}/flag-conversation/message` |
 | POST | `/api/agent-runs/{run_id}/regenerate-summary` |
 | POST | `/api/agent-runs/{run_id}/rerun` |
+| POST | `/api/agent-runs/{run_id}/start` |
 | DELETE | `/api/agent-runs/{run_id}/verdict` |
 | POST | `/api/agent-runs/{run_id}/verdict` |
 | GET | `/api/agents` |

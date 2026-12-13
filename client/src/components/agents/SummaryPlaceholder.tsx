@@ -87,6 +87,15 @@ function resolveSummary(
 	status: string | undefined | null,
 	runStatus: string | undefined | null,
 ): SummaryMeta {
+	if (runStatus === "held") {
+		return {
+			text: "Waiting for the workflow to start this run.",
+			ariaLabel: "Run held",
+			tone: "neutral",
+			icon: <Clock3 size={11} />,
+		};
+	}
+
 	if (runStatus === "running" || runStatus === "queued") {
 		return {
 			text: "Run in progress…",

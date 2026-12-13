@@ -197,12 +197,14 @@ EXECUTION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 # and summarization graph stays out of the worker SDK import closure.
 AGENT_RUN_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/agent-runs/enqueue": frozenset({"POST"}),
+    "/api/agent-runs/hold": frozenset({"POST"}),
     "/api/threads/append": frozenset({"POST"}),
     "/api/threads/{thread_id}": frozenset({"GET", "PATCH"}),
     "/api/threads/{thread_id}/share": frozenset({"POST"}),
     "/api/threads/{thread_id}/share/{grant_id}": frozenset({"DELETE"}),
     "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
     "/api/agent-runs/{run_id}": frozenset({"GET"}),
+    "/api/agent-runs/{run_id}/start": frozenset({"POST"}),
 }
 
 # The SDK event route, selected from ``src.routers.events`` by path AND

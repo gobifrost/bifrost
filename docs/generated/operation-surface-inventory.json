@@ -11969,7 +11969,7 @@
     "cli": 197,
     "manifest": 16,
     "mcp": 108,
-    "rest": 810,
+    "rest": 812,
     "sdk": 21
   },
   "schema_version": 1,
@@ -13473,6 +13473,13 @@
         "status": "missing_surface"
       },
       {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/agent-runs/hold",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
         "method": "GET",
         "operation_id": "",
         "path": "/api/agent-runs/metadata-keys",
@@ -13539,6 +13546,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/agent-runs/{run_id}/rerun",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/agent-runs/{run_id}/start",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

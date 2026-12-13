@@ -218,7 +218,7 @@ class AgentRunHandle(BaseModel):
     """Accepted non-blocking agent run."""
 
     run_id: str
-    status: Literal["queued"] = "queued"
+    status: str = "queued"
     run_as_user_id: str | None = None
     receipt_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -227,7 +227,7 @@ class AgentRunPending(BaseModel):
     """The SDK wait ended before an agent run's result was observed."""
 
     run_id: str
-    last_known_status: Literal["queued", "running", "cancelling"] | None = None
+    last_known_status: Literal["held", "queued", "running", "cancelling"] | None = None
     reason: Literal["wait_timeout", "workflow_deadline"]
 
 

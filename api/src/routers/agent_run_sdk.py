@@ -23,6 +23,9 @@ from src.models.contracts.agent_runs import (
     AgentRunDetailResponse,
     AgentRunEnqueueRequest,
     AgentRunEnqueueResponse,
+    AgentRunHoldRequest,
+    AgentRunHoldResponse,
+    AgentRunStartResponse,
     PausedResponse,
 )
 from src.models.contracts.agents import ThreadPublic, ThreadShareRequest, ThreadUpdateRequest
@@ -62,6 +65,11 @@ async def enqueue_agent_run_request(
     user: CurrentActiveUser,
 ) -> AgentRunEnqueueResponse | PausedResponse:
     """Queue an agent run and return without waiting for execution."""
+    if request.hold:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Held runs must use /api/agent-runs/hold",
+        )
     try:
         if request.message_id is not None:
             from src.services.agent_intake import enqueue_message
@@ -83,7 +91,53 @@ async def enqueue_agent_run_request(
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     if isinstance(result, PausedResponse):
         response.status_code = status.HTTP_200_OK
+        return result
+    assert isinstance(result, AgentRunEnqueueResponse)
     return result
+
+
+@enqueue_router.post(
+    "/hold",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=AgentRunHoldResponse,
+)
+async def hold_agent_run_request(
+    request: AgentRunHoldRequest,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> AgentRunHoldResponse:
+    """Durably admit a named connector turn without making it runnable."""
+    from src.services.agent_intake import enqueue_message
+
+    try:
+        result = await enqueue_message(db, user, request, hold=True)
+    except SdkAgentRunError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+    except PermissionDenied as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+    assert isinstance(result, AgentRunHoldResponse)
+    return result
+
+
+@enqueue_router.post(
+    "/{run_id}/start",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=AgentRunStartResponse,
+)
+async def start_held_agent_run_request(
+    run_id: UUID,
+    db: DbSession,
+    user: CurrentActiveUser,
+) -> AgentRunStartResponse:
+    """Release an authorized held connector turn into normal dispatch."""
+    from src.services.agent_intake import start_held_message_run
+
+    try:
+        return await start_held_message_run(db, user, run_id)
+    except SdkAgentRunError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+    except PermissionDenied as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
 
 
 @thread_router.post("/append", status_code=status.HTTP_201_CREATED)

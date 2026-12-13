@@ -16,7 +16,11 @@ from src.models.orm.agent_runs import AgentRun
 from src.models.orm.work_dispatches import WorkDispatch
 from src.services import work_dispatch
 from src.services.execution import agent_run_dispatch, agent_run_service
-from src.services.execution.agent_run_service import enqueue_agent_run
+from src.services.execution.agent_run_service import (
+    enqueue_agent_run,
+    release_held_agent_run,
+    request_agent_run_cancel,
+)
 
 
 @pytest.fixture
@@ -84,6 +88,62 @@ async def test_agent_run_and_context_are_accepted_together(
     assert dispatch is not None
     assert dispatch.assigned_worker_id is None
     assert dispatch.payload["input"] == {"task": "t"}
+
+
+async def test_held_agent_run_has_no_dispatch_until_released(
+    harness, async_session_factory
+) -> None:
+    run_id = await _enqueue(hold=True, caller_email="hold@test.local")
+
+    assert (await _run(async_session_factory, run_id)).status == "held"
+    assert await _dispatch(async_session_factory, run_id) is None
+
+    async with async_session_factory() as session:
+        run = await session.get(AgentRun, UUID(run_id), with_for_update={"of": AgentRun})
+        assert run is not None
+        released = await release_held_agent_run(session, run)
+        await session.commit()
+
+    assert released is not None
+    assert (await _run(async_session_factory, run_id)).status == "queued"
+    dispatch = await _dispatch(async_session_factory, run_id)
+    assert dispatch is not None
+    assert dispatch.payload["input"] == {"task": "t"}
+    assert dispatch.payload["caller"]["email"] == "hold@test.local"
+
+
+async def test_held_agent_run_release_is_idempotent(harness, async_session_factory) -> None:
+    run_id = await _enqueue(hold=True)
+
+    async with async_session_factory() as session:
+        run = await session.get(AgentRun, UUID(run_id), with_for_update={"of": AgentRun})
+        assert run is not None
+        assert await release_held_agent_run(session, run) is not None
+        await session.commit()
+    async with async_session_factory() as session:
+        run = await session.get(AgentRun, UUID(run_id), with_for_update={"of": AgentRun})
+        assert run is not None
+        assert await release_held_agent_run(session, run) is None
+        await session.commit()
+
+    async with async_session_factory() as session:
+        count = len((await session.execute(
+            select(WorkDispatch).where(WorkDispatch.subject_id == UUID(run_id))
+        )).scalars().all())
+    assert count == 1
+
+
+async def test_held_agent_run_can_be_abandoned_without_execution(
+    harness, async_session_factory
+) -> None:
+    run_id = await _enqueue(hold=True)
+
+    async with async_session_factory() as session:
+        cancelled = await request_agent_run_cancel(session, UUID(run_id))
+
+    assert (cancelled.status, cancelled.accepted) == ("cancelled", True)
+    assert (await _run(async_session_factory, run_id)).status == "cancelled"
+    assert await _dispatch(async_session_factory, run_id) is None
 
 
 async def test_unclaimed_agent_run_fails_visibly_and_wakes_its_caller(

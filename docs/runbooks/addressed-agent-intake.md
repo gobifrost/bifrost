@@ -58,6 +58,22 @@ needs authority to act as `verified_active_staff_user_id`. An unavailable or
 out-of-scope author is rejected. Do not turn that rejection into workflow
 automation.
 
+If the Worker requires the ticket to be assigned before it starts, pass
+`hold=True` to the named, message-bound `agents.enqueue` call above. Bifrost
+checks the caller, employee, destination, and agent before returning the run
+ID. A held run cannot reach a Worker. Save the ID with the ticket action,
+check that the returned status is `held`, claim the ticket, and call
+`await agents.start(run.run_id)` after Halo confirms the claim. Repeating start for the same run cannot dispatch a second Worker.
+
+A denial while requesting the hold leaves the ticket alone. If Halo times out
+while assigning it, keep the run held and read back the assignment before
+deciding whether to start. Retry from the admitting workflow under the same
+connector identity. Check the start result and the final run status.
+An abandoned hold expires under the agent run timeout policy. Access may be
+revoked after admission. Reconcile the original claim if the
+run cannot proceed. A generic enqueue with the same action or a different
+identity would lose that relationship.
+
 For a vendor's verified public reply, record the actual author. If policy
 permits, queue a named Worker under workflow authority. Keep the ticket
 writer responsible for outbound effects in this example. A vendor cannot

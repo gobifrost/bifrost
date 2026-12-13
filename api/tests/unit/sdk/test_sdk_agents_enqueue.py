@@ -65,6 +65,48 @@ async def test_enqueue_raises_agent_paused_error(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_enqueue_held_message_uses_the_non_compatible_hold_route(monkeypatch):
+    mod = _agents_module()
+    response = MagicMock(status_code=202, is_success=True)
+    response.json.return_value = {"run_id": _RUN_ID, "status": "held"}
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=response)
+    monkeypatch.setattr(mod, "get_client", lambda: client)
+
+    handle = await mod.agents.enqueue(
+        "Ticket Agent", message_id="22222222-2222-2222-2222-222222222222", hold=True
+    )
+
+    assert handle.status == "held"
+    client.engine_request.assert_awaited_once_with(
+        "POST",
+        "/api/agent-runs/hold",
+        json={
+            "agent_name": "Ticket Agent",
+            "input": {},
+            "output_schema": None,
+            "message_id": "22222222-2222-2222-2222-222222222222",
+            "hold": True,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_start_preserves_the_actual_terminal_replay_status(monkeypatch):
+    mod = _agents_module()
+    response = MagicMock(status_code=202, is_success=True)
+    response.json.return_value = {"run_id": _RUN_ID, "status": "cancelled"}
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=response)
+    monkeypatch.setattr(mod, "get_client", lambda: client)
+
+    handle = await mod.agents.start(_RUN_ID)
+
+    assert handle.status == "cancelled"
+    client.engine_request.assert_awaited_once_with("POST", f"/api/agent-runs/{_RUN_ID}/start")
+
+
+@pytest.mark.asyncio
 async def test_get_run_returns_typed_status(monkeypatch):
     mod = _agents_module()
     response = MagicMock(status_code=200, is_success=True)

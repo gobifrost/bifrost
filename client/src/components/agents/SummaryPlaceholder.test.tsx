@@ -10,6 +10,13 @@ import { render, screen } from "@testing-library/react";
 import { SummaryPlaceholder } from "./SummaryPlaceholder";
 
 describe("SummaryPlaceholder", () => {
+	it("shows a held run is waiting for its workflow", () => {
+		render(<SummaryPlaceholder status="pending" runStatus="held" />);
+		expect(screen.getByRole("status", { name: "Run held" })).toHaveTextContent(
+			"Waiting for the workflow to start this run.",
+		);
+	});
+
 	it("shows 'Summary pending…' when summary_status is pending and run is completed", () => {
 		render(<SummaryPlaceholder status="pending" runStatus="completed" />);
 		expect(screen.getByText(/summary pending/i)).toBeInTheDocument();

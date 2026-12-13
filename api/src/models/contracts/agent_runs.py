@@ -131,6 +131,9 @@ class AgentRunEnqueueRequest(BaseModel):
     message_id: UUID | None = None
     respondent_user_id: UUID | None = None
     reply_workflow_id: UUID | None = None
+    # Kept on the ordinary request so a new SDK can never silently turn a
+    # held admission into a normal queued run against an older route.
+    hold: bool = False
 
     @model_validator(mode="after")
     def validate_target(self) -> "AgentRunEnqueueRequest":
@@ -143,11 +146,39 @@ class AgentRunEnqueueRequest(BaseModel):
         return self
 
 
+class AgentRunHoldRequest(AgentRunEnqueueRequest):
+    """A named, message-bound agent run that remains non-runnable until started."""
+
+    hold: Literal[True] = True
+
+    @model_validator(mode="after")
+    def validate_hold_target(self) -> "AgentRunHoldRequest":
+        if self.agent_name is None or self.message_id is None:
+            raise ValueError("held agent runs require both agent_name and message_id")
+        return self
+
+
 class AgentRunEnqueueResponse(BaseModel):
     run_id: UUID
     status: Literal["queued"] = "queued"
     run_as_user_id: UUID | None = None
     receipt_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class AgentRunHoldResponse(BaseModel):
+    """Current state of an exact held-admission retry."""
+
+    run_id: UUID
+    status: str
+    run_as_user_id: UUID | None = None
+    receipt_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class AgentRunStartResponse(BaseModel):
+    """The durable state after asking a held run to enter normal dispatch."""
+
+    run_id: UUID
+    status: str
 
 
 class AgentRunRerunResponse(BaseModel):

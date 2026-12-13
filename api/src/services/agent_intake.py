@@ -17,6 +17,8 @@ from bifrost.models import (
 from src.models.contracts.agent_runs import (
     AgentRunEnqueueRequest,
     AgentRunEnqueueResponse,
+    AgentRunHoldResponse,
+    AgentRunStartResponse,
 )
 from shared.run_lineage import person_lineage, principal_lineage
 from shared.scope_resolver import ScopeNotAllowed, UNSET, resolve_effective_scope
@@ -63,6 +65,7 @@ from src.services.events import EventProcessor, QueuedDeliveries
 from src.services.events.builtins import _base_body
 from src.services.execution.agent_run_service import (
     hand_off_staged_agent_run,
+    release_held_agent_run,
     stage_agent_run_request,
 )
 
@@ -311,9 +314,60 @@ async def _check_reply_workflow(db, caller, org, workflow_id):
     require_named_permission(caller, "workflows.execute", org)
 
 
+async def _authorize_held_run_release(
+    db: AsyncSession,
+    caller: Caller,
+    run: AgentRun,
+    address: AgentConversationAddress,
+    *,
+    not_found: str,
+) -> None:
+    """Authorize the exact connector holder and current execution authority."""
+    assert caller.ctx is not None
+    runtime = caller.principal.runtime_authority
+    owns_address = (
+        runtime is None
+        and run.holding_workflow_id is None
+        and address.owner_id == caller.ctx.user_id
+        and run.holding_user_id == caller.ctx.user_id
+    )
+    admitting_workflow = (
+        runtime is not None
+        and runtime.kind == "workflow_execution"
+        and runtime.workflow_id == run.holding_workflow_id
+        and caller.ctx.user_id == run.holding_user_id
+    )
+    if not user_reach(caller).covers(address.organization_id) or not (
+        owns_address or admitting_workflow
+    ):
+        raise SdkAgentRunError(404, not_found)
+    if run.status != "held":
+        return
+
+    # The admitting connector and the durable execution actor differ for Run
+    # As. Each must still be authorized before the dispatch can exist.
+    await _authorize_target(db, caller, run.agent_id, run.org_id)
+    if run.permission_workflow_id is not None:
+        execution_caller = caller
+    else:
+        if run.acting_user_id is None:
+            raise SdkAgentRunError(403, "The original actor is no longer available")
+        try:
+            execution_caller = await load_human_caller(db, run.acting_user_id)
+        except CallerUnavailable as exc:
+            raise SdkAgentRunError(
+                403, "The original actor is no longer available"
+            ) from exc
+    await revalidate_addressed_run(db, run, execution_caller)
+
+
 async def enqueue_message(
-    db: AsyncSession, principal: UserPrincipal, request: AgentRunEnqueueRequest
-) -> AgentRunEnqueueResponse:
+    db: AsyncSession,
+    principal: UserPrincipal,
+    request: AgentRunEnqueueRequest,
+    *,
+    hold: bool = False,
+) -> AgentRunEnqueueResponse | AgentRunHoldResponse:
     """Bind one authorized execution to an immutable incoming message."""
     caller = await _connector_caller(db, principal)
     assert caller.ctx is not None
@@ -348,7 +402,13 @@ async def enqueue_message(
     await _lock_address(
         db, _digest([str(address.owner_id), str(org), thread_address(address.address)])
     )
-    fingerprint = _digest([str(uid), request.model_dump(mode="json")])
+    # Existing receipts predate ``hold``. Keep their exact normal-enqueue
+    # fingerprint so deployment cannot strand retries; held admissions add it
+    # deliberately so they cannot take over an already queued message.
+    fingerprint_body = request.model_dump(mode="json", exclude={"hold"})
+    if hold:
+        fingerprint_body["hold"] = True
+    fingerprint = _digest([str(uid), fingerprint_body])
     prior = await db.scalar(
         select(AgentIntakeReceipt).where(AgentIntakeReceipt.message_id == message.id)
     )
@@ -358,6 +418,16 @@ async def enqueue_message(
                 409, "Message already bound to a different or expired run"
             )
         old_run = await db.get_one(AgentRun, prior.run_id)
+        if hold:
+            await _authorize_held_run_release(
+                db, caller, old_run, address, not_found="Incoming message not found"
+            )
+            return AgentRunHoldResponse(
+                run_id=prior.run_id,
+                receipt_id=prior.id,
+                run_as_user_id=old_run.run_as_user_id,
+                status=old_run.status,
+            )
         return AgentRunEnqueueResponse(
             run_id=prior.run_id,
             receipt_id=prior.id,
@@ -426,6 +496,10 @@ async def enqueue_message(
         if reply_id:
             await _check_reply_workflow(db, caller, org, reply_id)
     await _authorize_target(db, author, target_id, org)
+    if hold:
+        # Held Run As work has two durable authorities: the connector allowed
+        # to release it and the selected employee allowed to execute it.
+        await _authorize_target(db, caller, target_id, org)
     automation = not answer and bool(
         request.input or request.output_schema or (runtime and not request.run_as)
     )
@@ -488,11 +562,14 @@ async def enqueue_message(
         permission_workflow_id=runtime.workflow_id
         if runtime and not execution_uid
         else None,
+        holding_user_id=uid if hold else None,
+        holding_workflow_id=runtime.workflow_id if hold and runtime else None,
         impersonation=DurableImpersonationProvenance(
             origin.impersonated_by_user_id, origin.impersonation_session_id
         )
         if origin
         else None,
+        hold=hold,
     )
     receipt.run_id = UUID(staged.run_id)
     db.add(receipt)
@@ -501,9 +578,48 @@ async def enqueue_message(
         pending.continuation_id = receipt.id
     await db.commit()
     await hand_off_staged_agent_run(staged)
-    return AgentRunEnqueueResponse(
+    response = dict(
         run_id=UUID(staged.run_id), receipt_id=receipt.id, run_as_user_id=run_as
     )
+    return AgentRunHoldResponse(status="held", **response) if hold else AgentRunEnqueueResponse(**response)
+
+
+async def start_held_message_run(
+    db: AsyncSession, principal: UserPrincipal, run_id: UUID
+) -> AgentRunStartResponse:
+    """Release one held message run for its connector owner or admitting workflow.
+
+    The admission record is immutable. Every start rechecks the authenticated
+    connector's current authority before materializing the first and only
+    dispatch, while the run lock makes concurrent retries idempotent.
+    """
+    caller = await _connector_caller(db, principal)
+    assert caller.ctx is not None
+    run = await db.get(AgentRun, run_id, with_for_update={"of": AgentRun})
+    if run is None:
+        raise SdkAgentRunError(404, "Held agent run not found")
+    receipt = await db.scalar(
+        select(AgentIntakeReceipt).where(AgentIntakeReceipt.run_id == run.id)
+    )
+    if receipt is None:
+        raise SdkAgentRunError(404, "Held agent run not found")
+    address = await db.get(AgentConversationAddress, receipt.address_key)
+    if address is None:
+        raise SdkAgentRunError(404, "Held agent run not found")
+
+    await _authorize_held_run_release(
+        db, caller, run, address, not_found="Held agent run not found"
+    )
+
+    staged = None
+    if run.status == "held":
+        # This is intentionally repeated at release as well as at worker
+        # pickup: a grant or target can change while a run is held.
+        staged = await release_held_agent_run(db, run)
+        await db.commit()
+    if staged is not None:
+        await hand_off_staged_agent_run(staged)
+    return AgentRunStartResponse(run_id=run.id, status=run.status)
 
 
 async def revalidate_addressed_run(

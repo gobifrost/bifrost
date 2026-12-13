@@ -71,6 +71,7 @@ class agents:
         message_id: str | None = None,
         respondent_user_id: str | None = None,
         reply_workflow_id: str | None = None,
+        hold: bool = False,
     ) -> AgentRunHandle:
         """Queue an agent and return as soon as the run is accepted.
 
@@ -82,6 +83,9 @@ class agents:
             run_as: User ID the run acts as. Requires Impersonate Users in
                 that user's organization. Tools run as that user; the run is
                 still yours.
+            hold: Keep a named, message-bound run non-runnable until
+                :meth:`start` releases it. Requires both ``agent_name`` and
+                ``message_id``.
 
         Raises:
             AgentPausedError: If the target agent is paused (is_active=False).
@@ -103,8 +107,12 @@ class agents:
             body["respondent_user_id"] = respondent_user_id
         if reply_workflow_id is not None:
             body["reply_workflow_id"] = reply_workflow_id
+        if hold:
+            body["hold"] = True
         response = await client.engine_request(
-            "POST", "/api/agent-runs/enqueue", json=body,
+            "POST",
+            "/api/agent-runs/hold" if hold else "/api/agent-runs/enqueue",
+            json=body,
         )
         raise_for_status_with_detail(response)
         data = response.json()
@@ -121,6 +129,19 @@ class agents:
             raise RuntimeError("This Bifrost server does not support Run As for agents")
 
         return AgentRunHandle.model_validate(data)
+
+    @staticmethod
+    async def start(run_id: str) -> AgentRunHandle:
+        """Release a held, message-bound run into normal dispatch.
+
+        Only the original connector owner or the workflow that admitted the
+        run may release it. Repeated calls are idempotent.
+        """
+        response = await get_client().engine_request(
+            "POST", f"/api/agent-runs/{run_id}/start",
+        )
+        raise_for_status_with_detail(response)
+        return AgentRunHandle.model_validate(response.json())
 
     @staticmethod
     async def get_run(run_id: str) -> AgentRun:
@@ -205,7 +226,7 @@ class agents:
         if workflow_deadline is not None and workflow_deadline.tzinfo is None:
             raise ValueError("workflow_deadline must include a timezone")
 
-        last_status: Literal["queued", "running", "cancelling"] | None = None
+        last_status: Literal["held", "queued", "running", "cancelling"] | None = None
         while True:
             remaining: float | None = None
             reason: Literal["wait_timeout", "workflow_deadline"] = "wait_timeout"
@@ -251,12 +272,14 @@ class agents:
                 return output  # type: ignore[return-value]
             if run.status in {"failed", "timeout", "cancelled"}:
                 raise RuntimeError(f"Agent run {run_id} {run.status}: {run.error or run.status}")
-            if run.status not in {"queued", "running", "cancelling"}:
+            if run.status not in {"held", "queued", "running", "cancelling"}:
                 raise RuntimeError(f"Agent run {run_id} has unexpected status: {run.status}")
             if run.status == "running":
                 last_status = "running"
             elif run.status == "cancelling":
                 last_status = "cancelling"
+            elif run.status == "held":
+                last_status = "held"
             else:
                 last_status = "queued"
 

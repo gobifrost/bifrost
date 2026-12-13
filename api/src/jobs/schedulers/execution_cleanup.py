@@ -59,6 +59,7 @@ async def cleanup_stuck_executions() -> dict[str, Any]:
         "total_cleaned": 0,
         "errors": [],
         "agent_run_queued_timeouts": 0,
+        "agent_run_held_timeouts": 0,
         "agent_run_running_timeouts": 0,
         "agent_run_cancelling_timeouts": 0,
         "agent_run_total_cleaned": 0,
@@ -281,6 +282,7 @@ async def cleanup_stuck_executions() -> dict[str, Any]:
                 "Agent run cleanup completed",
                 extra={
                     "agent_run_queued_timeouts": results["agent_run_queued_timeouts"],
+                    "agent_run_held_timeouts": results["agent_run_held_timeouts"],
                     "agent_run_running_timeouts": results["agent_run_running_timeouts"],
                     "agent_run_cancelling_timeouts": results["agent_run_cancelling_timeouts"],
                     "agent_run_total_cleaned": results["agent_run_total_cleaned"],
@@ -306,7 +308,7 @@ def _agent_run_sweep_policy(run: AgentRun, agent: Agent | None) -> tuple[datetim
     """
     if run.status == "cancelling":
         return run.cancel_requested_at, CANCELLING_TIMEOUT_MINUTES * 60
-    if run.status == "queued":
+    if run.status in ("held", "queued"):
         reference_time = run.created_at
     else:
         reference_time = run.started_at or run.created_at
@@ -314,7 +316,7 @@ def _agent_run_sweep_policy(run: AgentRun, agent: Agent | None) -> tuple[datetim
 
 
 async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
-    """Terminalize stale queued/running/cancelling AgentRun rows without replaying them."""
+    """Terminalize stale held/queued/running/cancelling AgentRun rows without replaying them."""
     from src.models.enums import ADDRESSED_TRIGGER
     from src.models.orm.work_dispatches import WorkDispatch
 
@@ -322,6 +324,7 @@ async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
     updates: list[dict[str, Any]] = []
     results: dict[str, Any] = {
         "agent_run_queued_timeouts": 0,
+        "agent_run_held_timeouts": 0,
         "agent_run_running_timeouts": 0,
         "agent_run_cancelling_timeouts": 0,
         "agent_run_total_cleaned": 0,
@@ -334,7 +337,7 @@ async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
                 select(AgentRun, Agent)
                 .outerjoin(Agent, AgentRun.agent_id == Agent.id)
                 .where(
-                    AgentRun.status.in_(("queued", "running", "cancelling")),
+                    AgentRun.status.in_(("held", "queued", "running", "cancelling")),
                     (AgentRun.trigger_type != ADDRESSED_TRIGGER)
                     | (AgentRun.status != "queued")
                     | ~select(WorkDispatch.id).where(WorkDispatch.subject_id == AgentRun.id).exists(),
@@ -377,13 +380,20 @@ async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
 
                 agent_name = agent.name if agent is not None else "Chat"
                 chat_kind: Literal["error", "cancelled"] = "error"
-                if run.status == "queued":
+                if run.status in ("held", "queued"):
                     final_status = "failed"
-                    timeout_reason = (
-                        f"Agent run timed out waiting in queue after "
-                        f"{threshold_seconds} seconds."
-                    )
-                    results["agent_run_queued_timeouts"] += 1
+                    if run.status == "held":
+                        timeout_reason = (
+                            f"Held agent run expired before release after "
+                            f"{threshold_seconds} seconds."
+                        )
+                        results["agent_run_held_timeouts"] += 1
+                    else:
+                        timeout_reason = (
+                            f"Agent run timed out waiting in queue after "
+                            f"{threshold_seconds} seconds."
+                        )
+                        results["agent_run_queued_timeouts"] += 1
                 elif run.status == "cancelling":
                     final_status = "cancelled"
                     chat_kind = "cancelled"
