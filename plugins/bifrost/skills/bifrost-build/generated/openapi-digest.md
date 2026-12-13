@@ -391,6 +391,8 @@
 | POST | `/api/maintenance/index-docs` |
 | POST | `/api/maintenance/preflight` |
 | POST | `/api/maintenance/reimport` |
+| POST | `/api/maintenance/run-retention/export` |
+| GET | `/api/maintenance/run-retention/export/{job_id}` |
 | GET | `/api/maintenance/run-retention/preview` |
 | POST | `/api/maintenance/run-retention/run` |
 | GET | `/api/maintenance/run-retention/settings` |
