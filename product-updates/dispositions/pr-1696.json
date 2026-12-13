@@ -1,0 +1,14 @@
+{
+  "key": "pr:1696",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Record provider messages independently of agent runs. Share a read-only conversation in Chat and track its status and assignee. If your development workflows use agents.receive or agents.record_sent, migrate them to threads.append before upgrading.",
+  "action_required": true,
+  "review": {
+    "status": "draft",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1696",
+      "Development connector migration is documented in docs/runbooks/addressed-agent-intake.md. Exact announcement text awaits approval."
+    ]
+  }
+}
