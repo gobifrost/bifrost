@@ -78,6 +78,14 @@ async def test_snapshot_keeps_table_and_file_scopes_separate(db_session):
                 s3_key="solution",
                 size_bytes=7,
             ),
+            FileMetadata(
+                organization_id=org_one,
+                solution_id=solution_id,
+                location="uploads",
+                path="second.txt",
+                s3_key="second",
+                size_bytes=4,
+            ),
         ]
     )
     await db_session.commit()
@@ -101,7 +109,7 @@ async def test_snapshot_keeps_table_and_file_scopes_separate(db_session):
     assert {(row.organization_id, row.logical_bytes) for row in files} == {
         (org_one, 3),
         (org_two, 5),
-        (org_one, 7),
+        (org_one, 11),
     }
     assert (
         next(row for row in files if row.solution_id == solution_id).organization_id

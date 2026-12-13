@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete
 
 from src.models.enums import ExecutionStatus
-from src.models.orm import AIUsage, Execution, KnowledgeStorageDaily
+from src.models.orm import AIUsage, Execution, KnowledgeStorageDaily, PayloadArchiveSegment
 from src.models.orm.usage_metering import ResourceActivityDaily, TableStorageDaily
 
 pytestmark = pytest.mark.e2e
@@ -52,7 +52,20 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
     signal = ResourceActivityDaily(day=day, organization_id=org, resource_id=namespace,
                                    scope_key=f"organization:{org}", resource_type="knowledge_namespace",
                                    query_count=5, matched_count=3, last_read_at=today)
-    db_session.add_all([*runs, *usage, *snapshots, knowledge, signal])
+    archive_ids = [uuid4() for _ in range(3)]
+    archives = [
+        PayloadArchiveSegment(
+            id=ident, organization_id=owner, day=day, archived_at=archived_at, object_key=f"private/{ident}",
+            schema_version=1, row_count=1, byte_size=size, sha256="a" * 64, first_completed_at=today,
+            last_completed_at=today, first_execution_id=uuid4(), last_execution_id=uuid4(),
+        )
+        for ident, owner, archived_at, size in (
+            (archive_ids[0], org, today, 42),
+            (archive_ids[1], UUID(org2["id"]), today, 999),
+            (archive_ids[2], org, today + timedelta(days=1), 500),
+        )
+    ]
+    db_session.add_all([*runs, *usage, *snapshots, knowledge, signal, *archives])
     await db_session.commit()
 
     def query(report, **params):
@@ -64,7 +77,13 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
     try:
         overview = query("overview")
         assert Decimal(overview["ai_cost"]) == Decimal("3.40")
-        assert overview["size_bytes"] == 180 and overview["cpu_seconds"] == 2
+        assert overview["size_bytes"] == 222 and overview["cpu_seconds"] == 2
+        storage = query("storage", kind="archives")
+        archive, = storage["rows"]
+        assert archive["resource_id"] == "workflow_payloads"
+        assert storage["size_bytes"] == archive["size_bytes"] == 42
+        assert archive["items"] == 1 and "private/" not in str(storage)
+        assert query("storage", kind="archives", resource_id="audit")["rows"] == []
         ai = query("ai", group_by="model", page_size=1)
         assert ai["total_rows"] == 3 and ai["rows"][0]["model"] == "large"
         assert Decimal(ai["ai_cost"]) == Decimal("3.40")
@@ -96,6 +115,7 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
     finally:
         await db_session.rollback()
         for model, predicate in (
+            (PayloadArchiveSegment, PayloadArchiveSegment.id.in_(archive_ids)),
             (AIUsage, AIUsage.execution_id.in_(run_ids)), (Execution, Execution.id.in_(run_ids)),
             (ResourceActivityDaily, ResourceActivityDaily.resource_id == namespace),
             (KnowledgeStorageDaily, KnowledgeStorageDaily.namespace == namespace),

@@ -3151,6 +3151,9 @@ _REVIEWED_WRITE_ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/agent-runs/{run_id}/cancel"): "Own agent run (or any, for a scope-bypass caller).",
     ("DELETE", "/api/me/mcp-connections/{connection_id}"): "Own MCP tool connection.",
     ("POST", "/api/platform-jobs/{job_id}/cancel"): "Own platform job (or any, for a platform admin).",
+    ("PATCH", "/api/threads/{thread_id}"): "Original thread owner updates operational state.",
+    ("POST", "/api/threads/{thread_id}/share"): "Original thread owner grants persistent access.",
+    ("DELETE", "/api/threads/{thread_id}/share/{grant_id}"): "Original thread owner revokes persistent access.",
 }
 
 

@@ -245,6 +245,7 @@ export function useCreateConversation() {
 				title: data.title ?? null,
 				updated_at: data.updated_at ?? new Date().toISOString(),
 				last_message_preview: null,
+				read_only: false,
 			};
 			addConversation(summary);
 			setActiveConversation(data.id);

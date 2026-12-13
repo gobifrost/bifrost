@@ -106,6 +106,29 @@ async def test_row_gets_the_claimed_lineage() -> None:
 
 
 @pytest.mark.asyncio
+async def test_thread_trigger_reaches_the_worker_context() -> None:
+    trigger = {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
+    with (
+        patch(f"{MODULE}.create_execution", new=AsyncMock()),
+        patch(f"{MODULE}.publish_execution_update", new=AsyncMock()),
+        patch(f"{MODULE}.publish_history_update", new=AsyncMock()),
+        patch("src.services.execution.queue_tracker.request_queue_position_refresh", new=Mock()),
+    ):
+        consumer = _consumer()
+        await consumer.process_message(MESSAGE, _claimed(thread_trigger=trigger))  # type: ignore[arg-type]
+
+    assert consumer._pool.route_execution.await_args.kwargs["context"]["thread_trigger"] == trigger
+
+
+@pytest.mark.asyncio
 async def test_historic_unattended_pending_run_uses_its_durable_identity_not_pending_flags() -> None:
     lineage = {
         "run_user_id": RUN_USER_ID,

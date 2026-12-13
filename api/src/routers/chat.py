@@ -96,6 +96,7 @@ from src.services.chat_work_preferences import (
     get_preference,
     save_preference,
 )
+from src.services.thread_access import accessible_threads, thread_messages
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +295,7 @@ async def create_conversation(
     return ConversationPublic(
         id=conversation.id,
         agent_id=conversation.agent_id,
-        user_id=conversation.user_id,
+        user_id=None if conversation.channel == ADDRESSED_CHANNEL else conversation.user_id,
         space_id=conversation.space_id,
         channel=conversation.channel,
         title=conversation.title,
@@ -318,7 +319,7 @@ async def list_conversations(
     offset: int = 0,
 ) -> list[ConversationSummary]:
     """List user's conversations."""
-    _, owner_id = await _chat_caller(db, user)
+    caller, owner_id = await _chat_caller(db, user)
     last_message_preview = (
         select(Message.content)
         .where(Message.conversation_id == Conversation.id)
@@ -342,9 +343,10 @@ async def list_conversations(
     if space_id is not None:
         stmt = stmt.where(Conversation.space_id == space_id)
 
+    visible_limit = limit + offset
     recent_rows = list(
         await db.execute(
-            stmt.order_by(Conversation.updated_at.desc()).limit(limit).offset(offset)
+            stmt.order_by(Conversation.updated_at.desc()).limit(visible_limit)
         )
     )
     requested_rows = []
@@ -373,7 +375,40 @@ async def list_conversations(
             last_message_preview=preview[:100] if preview else None,
         ))
 
-    return summaries
+    # Addressed conversations use the same durable transcript, but may be
+    # exposed through an explicit thread grant. They are intentionally outside
+    # spaces and native Chat can only read their safe correspondence projection.
+    thread_ids = set(include_ids)
+    thread_limit = visible_limit if space_id is None and agent_id is None else 0
+    for access in await accessible_threads(
+        db,
+        caller,
+        active_only=active_only,
+        limit=thread_limit,
+        include_ids=thread_ids,
+    ):
+        conversation = access.conversation
+        if conversation.id in included_ids:
+            continue
+        included_ids.add(conversation.id)
+        summaries.append(ConversationSummary(
+            id=conversation.id,
+            agent_id=conversation.agent_id,
+            space_id=None,
+            agent_name=None,
+            title=" · ".join(str(part) for part in (access.address.address.get("subject"), access.address.address.get("external_conversation_id")) if part),
+            updated_at=conversation.updated_at,
+            last_message_preview=access.preview[:100] if access.preview else None,
+            read_only=True,
+        ))
+
+    requested = [summary for summary in summaries if summary.id in thread_ids]
+    recent = sorted(
+        (summary for summary in summaries if summary.id not in thread_ids),
+        key=lambda summary: summary.updated_at,
+        reverse=True,
+    )
+    return [*recent[offset:offset + limit], *requested]
 
 
 @router.put("/conversations/{conversation_id}/space")
@@ -453,16 +488,20 @@ async def get_conversation(
     return ConversationPublic(
         id=conversation.id,
         agent_id=conversation.agent_id,
-        user_id=conversation.user_id,
+        user_id=None if conversation.channel == ADDRESSED_CHANNEL else conversation.user_id,
         space_id=conversation.space_id,
         channel=conversation.channel,
         title=conversation.title,
         is_active=conversation.is_active,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
-        message_count=message_count,
-        last_message_at=last_message_at,
+        message_count=(
+            len(await thread_messages(db, conversation.id))
+            if conversation.channel == ADDRESSED_CHANNEL else message_count
+        ),
+        last_message_at=(None if conversation.channel == ADDRESSED_CHANNEL else last_message_at),
         agent_name=conversation.agent.name if conversation.agent else None,
+        read_only=conversation.channel == ADDRESSED_CHANNEL,
     )
 
 
@@ -839,6 +878,11 @@ async def get_messages(
     """Get messages in a conversation."""
     caller, _ = await _chat_caller(db, user)
     conversation = await load_conversation_or_404(db, conversation_id, caller)
+
+    if conversation.channel == ADDRESSED_CHANNEL:
+        return await thread_messages(
+            db, conversation.id, before_sequence=before_sequence, limit=limit
+        )
 
     # Get messages
     stmt = (

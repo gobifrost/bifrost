@@ -7058,46 +7058,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/agent-runs/receive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Receive Agent Message
-         * @description Accept a connector message or an answer to a pending input request.
-         */
-        post: operations["receive_agent_message_api_agent_runs_receive_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agent-runs/record-sent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record Sent Agent Message
-         * @description Record a connector message sent to an addressed conversation.
-         */
-        post: operations["record_sent_agent_message_api_agent_runs_record_sent_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/agent-runs/receipts/{receipt_id}": {
         parameters: {
             query?: never;
@@ -7113,6 +7073,90 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/append": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Append Thread Message
+         * @description Append a provider message to an external thread without enqueuing it.
+         */
+        post: operations["append_thread_message_api_threads_append_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Thread
+         * @description Read one authorized external thread.
+         */
+        get: operations["get_thread_api_threads__thread_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Thread
+         * @description Update thread status or assignee.
+         */
+        patch: operations["update_thread_api_threads__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/threads/{thread_id}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Share Thread
+         * @description Persist user and role grants for an external thread.
+         */
+        post: operations["share_thread_api_threads__thread_id__share_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{thread_id}/share/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Thread Share
+         * @description Revoke one persisted thread grant.
+         */
+        delete: operations["revoke_thread_share_api_threads__thread_id__share__grant_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8604,6 +8648,46 @@ export interface paths {
         };
         /** Preview how many runs and events a retention window would delete */
         get: operations["preview_run_retention_api_maintenance_run_retention_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/run-retention/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Run Payloads
+         * @description Export archived runs completed within an inclusive UTC date range.
+         */
+        post: operations["export_run_payloads_api_maintenance_run_retention_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/run-retention/export/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Run Payloads
+         * @description Download the requesting administrator's completed archive export.
+         */
+        get: operations["download_run_payloads_api_maintenance_run_retention_export__job_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14046,53 +14130,6 @@ export interface components {
              */
             logo_version?: string | null;
         };
-        /** AgentReceiveReceipt */
-        AgentReceiveReceipt: {
-            /** Receipt Id */
-            receipt_id: string;
-            /** Conversation Id */
-            conversation_id: string;
-            /** Run Id */
-            run_id: string | null;
-            /**
-             * Duplicate
-             * @default false
-             */
-            duplicate: boolean;
-        };
-        /** AgentReceiveRequest */
-        AgentReceiveRequest: {
-            address: components["schemas"]["AgentConversationAddress"];
-            /** External Message Id */
-            external_message_id: string;
-            /**
-             * Author User Id
-             * Format: uuid
-             */
-            author_user_id: string;
-            /** Content */
-            content: string;
-            /** Agent Name */
-            agent_name?: string | null;
-            /** Input Request Id */
-            input_request_id?: string | null;
-            /** Reply Workflow Id */
-            reply_workflow_id?: string | null;
-            /** Organization Id */
-            organization_id?: string | null;
-            /** Respondent User Id */
-            respondent_user_id?: string | null;
-        };
-        /** AgentRecordSentRequest */
-        AgentRecordSentRequest: {
-            address: components["schemas"]["AgentConversationAddress"];
-            /** External Message Id */
-            external_message_id: string;
-            /** Content */
-            content: string;
-            /** Organization Id */
-            organization_id?: string | null;
-        };
         /**
          * AgentRunChildResponse
          * @description User-facing summary of a delegated child run.
@@ -14262,7 +14299,7 @@ export interface components {
         /** AgentRunEnqueueRequest */
         AgentRunEnqueueRequest: {
             /** Agent Name */
-            agent_name: string;
+            agent_name?: string | null;
             /** Input */
             input?: {
                 [key: string]: unknown;
@@ -14276,6 +14313,12 @@ export interface components {
              * @description Run the agent as this user. Requires Impersonate Users in that user's organization.
              */
             run_as?: string | null;
+            /** Message Id */
+            message_id?: string | null;
+            /** Respondent User Id */
+            respondent_user_id?: string | null;
+            /** Reply Workflow Id */
+            reply_workflow_id?: string | null;
         };
         /** AgentRunEnqueueResponse */
         AgentRunEnqueueResponse: {
@@ -14292,6 +14335,8 @@ export interface components {
             status: "queued";
             /** Run As User Id */
             run_as_user_id?: string | null;
+            /** Receipt Id */
+            receipt_id?: string | null;
         };
         /** AgentRunListResponse */
         AgentRunListResponse: {
@@ -14458,18 +14503,6 @@ export interface components {
             peak_context_tokens?: number | null;
             /** Cache Hit Rate */
             cache_hit_rate?: number | null;
-        };
-        /** AgentSentReceipt */
-        AgentSentReceipt: {
-            /** Receipt Id */
-            receipt_id: string;
-            /** Conversation Id */
-            conversation_id: string;
-            /**
-             * Duplicate
-             * @default false
-             */
-            duplicate: boolean;
         };
         /** AgentStatsResponse */
         AgentStatsResponse: {
@@ -17598,7 +17631,7 @@ export interface components {
             /** Agent Id */
             agent_id?: string | null;
             /** User Id */
-            user_id: string;
+            user_id?: string | null;
             /** Space Id */
             space_id?: string | null;
             /** Channel */
@@ -17617,6 +17650,11 @@ export interface components {
             last_message_at?: string | null;
             /** Agent Name */
             agent_name?: string | null;
+            /**
+             * Read Only
+             * @default false
+             */
+            read_only: boolean;
         };
         /** ConversationSpaceUpdate */
         ConversationSpaceUpdate: {
@@ -17642,6 +17680,11 @@ export interface components {
             updated_at: string;
             /** Last Message Preview */
             last_message_preview?: string | null;
+            /**
+             * Read Only
+             * @default false
+             */
+            read_only: boolean;
         };
         /**
          * ConversationUsage
@@ -25521,6 +25564,8 @@ export interface components {
             role: components["schemas"]["MessageRole"];
             /** Content */
             content?: string | null;
+            /** Author */
+            author?: string | null;
             /** Attachments */
             attachments?: components["schemas"]["AttachmentPublic"][];
             /** Tool Calls */
@@ -29262,6 +29307,19 @@ export interface components {
              */
             workflow_ids: string[];
         };
+        /** RunPayloadExportRequest */
+        RunPayloadExportRequest: {
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+        };
         /** RunRetentionInfo */
         RunRetentionInfo: {
             /** Days */
@@ -29285,6 +29343,21 @@ export interface components {
             agent_runs: number;
             /** Events */
             events: number;
+            /**
+             * Payloads To Archive
+             * @default 0
+             */
+            payloads_to_archive: number;
+            /**
+             * Payload Bytes
+             * @default 0
+             */
+            payload_bytes: number;
+            /**
+             * Archived Payloads To Expire
+             * @default 0
+             */
+            archived_payloads_to_expire: number;
         };
         /** RunRetentionPublic */
         RunRetentionPublic: {
@@ -29307,6 +29380,15 @@ export interface components {
              * @default 30
              */
             days: number | null;
+            /** Payload Days */
+            payload_days?: number | null;
+            /**
+             * Archive Follow Retention
+             * @default true
+             */
+            archive_follow_retention: boolean;
+            /** Archive Days */
+            archive_days?: number | null;
         };
         /** RunRetentionSettingsUpdate */
         RunRetentionSettingsUpdate: {
@@ -29315,6 +29397,15 @@ export interface components {
              * @description Days a finished run or event is kept; null keeps them forever.
              */
             days: number | null;
+            /** Payload Days */
+            payload_days?: number | null;
+            /**
+             * Archive Follow Retention
+             * @default true
+             */
+            archive_follow_retention: boolean;
+            /** Archive Days */
+            archive_days?: number | null;
         };
         /** RunRetentionStatus */
         RunRetentionStatus: {
@@ -32421,6 +32512,94 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** ThreadAppendRequest */
+        ThreadAppendRequest: {
+            address: components["schemas"]["AgentConversationAddress"];
+            /** External Message Id */
+            external_message_id: string;
+            /** Content */
+            content: string;
+            /** Author */
+            author?: string | null;
+            /**
+             * Sent
+             * @default false
+             */
+            sent: boolean;
+            /** Organization Id */
+            organization_id?: string | null;
+            /** Input Request Id */
+            input_request_id?: string | null;
+        };
+        /** ThreadAppendResponse */
+        ThreadAppendResponse: {
+            /** Thread Id */
+            thread_id: string;
+            /** Message Id */
+            message_id: string;
+            /**
+             * Duplicate
+             * @default false
+             */
+            duplicate: boolean;
+        };
+        /** ThreadGrantPublic */
+        ThreadGrantPublic: {
+            /** Id */
+            id: string | null;
+            /** User Id */
+            user_id?: string | null;
+            /** Role Id */
+            role_id?: string | null;
+            /** Granted By User Id */
+            granted_by_user_id: string | null;
+            /** Created At */
+            created_at: string;
+        };
+        /** ThreadPublic */
+        ThreadPublic: {
+            /** Id */
+            id: string | null;
+            /** Address */
+            address: {
+                [key: string]: unknown;
+            };
+            /** Owner Id */
+            owner_id: string | null;
+            /** Organization Id */
+            organization_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "waiting" | "done";
+            /** Assignee User Id */
+            assignee_user_id?: string | null;
+            /** Grants */
+            grants?: components["schemas"]["ThreadGrantPublic"][];
+            /** Read Only */
+            read_only: boolean;
+        };
+        /**
+         * ThreadShareRequest
+         * @description Persisted reader grants for one externally addressed thread.
+         */
+        ThreadShareRequest: {
+            /** User Ids */
+            user_ids?: string[];
+            /** Role Ids */
+            role_ids?: string[];
+        };
+        /**
+         * ThreadUpdateRequest
+         * @description Owner-managed operational state for an addressed thread.
+         */
+        ThreadUpdateRequest: {
+            /** Status */
+            status?: ("open" | "waiting" | "done") | null;
+            /** Assignee User Id */
+            assignee_user_id?: string | null;
+        };
         /**
          * Token
          * @description Token response model.
@@ -34019,6 +34198,11 @@ export interface components {
              * @default 0
              */
             value: number;
+            /**
+             * Payload Archived
+             * @default false
+             */
+            payload_archived: boolean;
             /** Input Data */
             input_data: {
                 [key: string]: unknown;
@@ -47696,72 +47880,6 @@ export interface operations {
             };
         };
     };
-    receive_agent_message_api_agent_runs_receive_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentReceiveRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentReceiveReceipt"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    record_sent_agent_message_api_agent_runs_record_sent_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentRecordSentRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentSentReceipt"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_agent_addressed_result_api_agent_runs_receipts__receipt_id__get: {
         parameters: {
             query?: never;
@@ -47781,6 +47899,170 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentAddressedResult"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    append_thread_message_api_threads_append_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadAppendRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadAppendResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thread_api_threads__thread_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_thread_api_threads__thread_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    share_thread_api_threads__thread_id__share_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_thread_share_api_threads__thread_id__share__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -50896,6 +51178,9 @@ export interface operations {
             query?: {
                 /** @description Retention window in days; omit to keep forever. */
                 days?: number | null;
+                payload_days?: number | null;
+                archive_days?: number | null;
+                archive_follow_retention?: boolean;
             };
             header?: never;
             path?: never;
@@ -50911,6 +51196,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RunRetentionPreview"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_run_payloads_api_maintenance_run_retention_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunPayloadExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformJobPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_run_payloads_api_maintenance_run_retention_export__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

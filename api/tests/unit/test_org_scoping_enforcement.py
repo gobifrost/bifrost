@@ -209,6 +209,10 @@ IDENTITY_MODELS: set[str] = {
     # telemetry like WorkflowROIDaily, read by date range, never name-resolved.
     "WorkflowRunDaily",
     "KnowledgeStorageDaily",
+    # Reporting facts belong to a measured scope and resource ID, never a name cascade.
+    "ResourceActivityDaily",
+    "TableStorageDaily",
+    "FileStorageDaily",
     "User",
     # A login credential is looked up by token digest or link ID. Issue and
     # revoke check the exact recipient organization without scope fallback.
@@ -223,6 +227,9 @@ IDENTITY_MODELS: set[str] = {
     # The catalog of archived audit segments: belongs with AuditLog, read by
     # date range and reach, never name-resolved through the cascade.
     "AuditArchiveSegment",
+    # Execution payloads resolve by segment ID with an exact organization
+    # check. Maintenance exports select by completion date, never by name.
+    "PayloadArchiveSegment",
     # A Solution install belongs to a scope (organization_id) but is never
     # resolved by name with cascade — it is identity, like Organization.
     "Solution",

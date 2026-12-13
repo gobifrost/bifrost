@@ -7,7 +7,8 @@ These models define the database schema and relationships.
 For API schemas (Create/Update/Public), see schemas.py
 """
 
-from src.models.orm.agent_intake import AgentConversationAddress, AgentIntakeReceipt, AgentSentReceipt
+from src.models.orm.agent_intake import AgentConversationAddress, AgentIntakeReceipt, ThreadMessageReceipt
+from src.models.orm.thread_grants import ThreadGrant
 from src.models.orm.agent_prompt_history import AgentPromptHistory
 from src.models.orm.oauth_clients import OAuthClientRegistration
 from src.models.orm.agent_run_flag_conversations import AgentRunFlagConversation
@@ -42,6 +43,7 @@ from src.models.orm.app_roles import AppRole
 from src.models.orm.applications import Application
 from src.models.orm.audit import AuditLog
 from src.models.orm.audit_archive import AuditArchiveSegment
+from src.models.orm.payload_archive import PayloadArchiveSegment
 from src.models.orm.authz import AuthzProtocolState, AuthzVersion
 from src.models.orm.base import Base
 from src.models.orm.branding import GlobalBranding
@@ -109,7 +111,8 @@ from src.models.orm.usage_metering import (
 __all__ = [
     "AgentConversationAddress",
     "AgentIntakeReceipt",
-    "AgentSentReceipt",
+    "ThreadMessageReceipt",
+    "ThreadGrant",
     "ChatSpace",
     "UserChatWorkPreference",
     "OAuthClientRegistration",
@@ -228,6 +231,7 @@ __all__ = [
     # Audit
     "AuditLog",
     "AuditArchiveSegment",
+    "PayloadArchiveSegment",
     # MFA
     "UserMFAMethod",
     "MFARecoveryCode",

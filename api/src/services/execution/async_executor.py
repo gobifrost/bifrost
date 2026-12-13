@@ -70,6 +70,7 @@ def _pending_run(
     is_agent: bool = False,
     execution_origin: str = "unknown",
     agent_id: str | None = None,
+    thread_trigger: dict[str, Any] | None = None,
     *,
     lineage: dict[str, str] | None,
     impersonation_provenance: dict[str, str] | None = None,
@@ -93,6 +94,7 @@ def _pending_run(
         is_agent=is_agent,
         execution_origin=execution_origin,
         agent_id=agent_id,
+        thread_trigger=thread_trigger,
         event=event,
         artifact_workspace_id=artifact_workspace_id,
         lineage=lineage,
@@ -197,6 +199,11 @@ async def enqueue_workflow_execution(
         file_path=file_path,
         dispatch_metadata=dispatch_metadata,
         trusted_app_context=trusted_app_context,
+        thread_trigger=(
+            context.thread_trigger.model_dump(mode="json")
+            if context.thread_trigger is not None
+            else None
+        ),
         lineage=lineage.bound(execution_id) if lineage else None,
         **_context_fields(context),
     )

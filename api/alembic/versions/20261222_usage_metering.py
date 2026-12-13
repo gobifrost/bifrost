@@ -1,7 +1,7 @@
 """Persist daily resource activity and logical storage facts for Reporting.
 
 Revision ID: 20261222_usage_metering
-Revises: 20261221_embed_signed_field
+Revises: 20261222_run_payload_archive
 """
 
 import sqlalchemy as sa
@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "20261222_usage_metering"
-down_revision = "20261221_embed_signed_field"
+down_revision = "20261222_run_payload_archive"
 branch_labels = None
 depends_on = None
 

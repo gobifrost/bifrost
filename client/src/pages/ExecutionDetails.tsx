@@ -42,6 +42,7 @@ import {
 	type LogEntry,
 } from "@/components/execution";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
 import type { components } from "@/lib/v1";
 import {
 	mergeLogsWithDedup,
@@ -329,6 +330,18 @@ export function ExecutionDetails({
 		executionStatus === "Running" ||
 		executionStatus === "Pending" ||
 		executionStatus === "Cancelling";
+	const payloadArchived =
+		"payload_archived" in (execution ?? {}) &&
+		(execution as { payload_archived?: unknown } | undefined)
+			?.payload_archived === true;
+	const archivedPayloadBadge = payloadArchived ? (
+		<Badge
+			variant="info"
+			title="Run inputs and output are stored in the archive."
+		>
+			Payload archived
+		</Badge>
+	) : null;
 
 	// Data now comes from single API call - create adapter variables for compatibility
 	const resultData = execution
@@ -813,11 +826,14 @@ export function ExecutionDetails({
 						<h3 className="font-display text-lg font-semibold [overflow-wrap:anywhere]">
 							{execution.workflow_name}
 						</h3>
-						<RunStatusBadge
-							status={executionStatus as string}
-							queuePosition={streamState?.queuePosition}
-							waitReason={streamState?.waitReason}
-						/>
+						<div className="flex flex-wrap items-center gap-2">
+							<RunStatusBadge
+								status={executionStatus as string}
+								queuePosition={streamState?.queuePosition}
+								waitReason={streamState?.waitReason}
+							/>
+							{archivedPayloadBadge}
+						</div>
 					</div>
 					<ExecutionActivityTrace
 						status={executionStatus}
@@ -925,13 +941,16 @@ export function ExecutionDetails({
 					backLabel={usageReturn ? "Usage" : "History"}
 					name={execution.workflow_name}
 					status={
-						<RunStatusBadge
-							status={executionStatus as string}
-							queuePosition={streamState?.queuePosition}
-							waitReason={streamState?.waitReason}
-							availableMemoryMb={streamState?.availableMemoryMb}
-							requiredMemoryMb={streamState?.requiredMemoryMb}
-						/>
+						<div className="flex flex-wrap items-center gap-2">
+							<RunStatusBadge
+								status={executionStatus as string}
+								queuePosition={streamState?.queuePosition}
+								waitReason={streamState?.waitReason}
+								availableMemoryMb={streamState?.availableMemoryMb}
+								requiredMemoryMb={streamState?.requiredMemoryMb}
+							/>
+							{archivedPayloadBadge}
+						</div>
 					}
 					onBack={handleBackToHistory}
 					onCopyId={() =>
@@ -971,10 +990,15 @@ export function ExecutionDetails({
 					<RunDetailHeading
 						title={execution.workflow_name}
 						metadata={
-							<div role="status" aria-live="polite">
+							<div
+								role="status"
+								aria-live="polite"
+								className="flex flex-wrap items-center gap-2"
+							>
 								<RunStatusBadge
 									status={executionStatus as string}
 								/>
+								{archivedPayloadBadge}
 							</div>
 						}
 						actionsLabel="Execution actions"

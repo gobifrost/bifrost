@@ -10,6 +10,9 @@ export type RunRetentionSettingsUpdate =
 export type RunRetentionPreview = components["schemas"]["RunRetentionPreview"];
 export type RunRetentionPublic = components["schemas"]["RunRetentionPublic"];
 export type PlatformJobAccepted = components["schemas"]["PlatformJobAccepted"];
+export type PlatformJobPublic = components["schemas"]["PlatformJobPublic"];
+export type RunPayloadExportRequest =
+	components["schemas"]["RunPayloadExportRequest"];
 
 /**
  * The fields of a dry run's result that the settings card shows. The job's
@@ -20,6 +23,9 @@ export interface RunRetentionPlan {
 	workflow_runs: number;
 	agent_runs: number;
 	events: number;
+	payloads_to_archive: number;
+	payload_bytes: number;
+	archived_payloads_to_expire: number;
 }
 
 /** The server's reason for a refused request, with its status code. */
@@ -60,11 +66,20 @@ export function updateRunRetention(
 	);
 }
 
-/** What a window would delete; null previews keeping runs forever. */
+/** What a complete run-and-payload policy would do at the next daily run. */
 export function previewRunRetention(
-	days: number | null,
+	settings: RunRetentionSettingsUpdate,
 ): Promise<RunRetentionPreview> {
-	const query = days === null ? "" : `?days=${days}`;
+	const params = new URLSearchParams();
+	if (settings.days !== null) params.set("days", String(settings.days));
+	if (settings.payload_days != null)
+		params.set("payload_days", String(settings.payload_days));
+	if (!settings.archive_follow_retention) {
+		params.set("archive_follow_retention", "false");
+		if (settings.archive_days != null)
+			params.set("archive_days", String(settings.archive_days));
+	}
+	const query = params.size > 0 ? `?${params}` : "";
 	return request(`/api/maintenance/run-retention/preview${query}`);
 }
 
@@ -75,6 +90,36 @@ export function startRunRetention(
 		"/api/maintenance/run-retention/run",
 		sendJson({ dry_run: dryRun }, "POST"),
 	);
+}
+
+export function createRunPayloadExport(
+	body: RunPayloadExportRequest,
+): Promise<PlatformJobPublic> {
+	return request(
+		"/api/maintenance/run-retention/export",
+		sendJson(body, "POST"),
+	);
+}
+
+export function runPayloadExportDownloadPath(jobId: string): string {
+	return `/api/maintenance/run-retention/export/${jobId}`;
+}
+
+export async function downloadRunPayloadExport(
+	jobId: string,
+	filename: string,
+): Promise<void> {
+	const response = await authFetch(runPayloadExportDownloadPath(jobId));
+	if (!response.ok) throw await requestError(response);
+	const blobUrl = URL.createObjectURL(await response.blob());
+	try {
+		const anchor = document.createElement("a");
+		anchor.href = blobUrl;
+		anchor.download = filename;
+		anchor.click();
+	} finally {
+		URL.revokeObjectURL(blobUrl);
+	}
 }
 
 export const RUN_RETENTION_DAYS_QUERY_KEY = ["run-retention"] as const;

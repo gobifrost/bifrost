@@ -102,8 +102,9 @@ import inspect  # noqa: E402
 
 from pydantic import BaseModel  # noqa: E402
 
+from src.models.contracts.agents import ThreadShareRequest, ThreadUpdateRequest, ThreadPublic
 from bifrost.models import (  # noqa: E402
-    AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest, AgentRecordSentRequest, AgentSentReceipt,
+    AgentAddressedResult, ThreadAppendRequest, ThreadAppendResponse,
 )
 
 from src.models.contracts import cli as _cli_contracts  # noqa: E402
@@ -130,11 +131,10 @@ _COMMAND_DTOS: list[type] = [
     AgentRunCreateRequest,
     AgentRunEnqueueRequest,
     AgentRunEnqueueResponse,
-    AgentReceiveRequest,
-    AgentReceiveReceipt,
+    ThreadAppendRequest,
+    ThreadAppendResponse,
+    ThreadShareRequest, ThreadUpdateRequest, ThreadPublic,
     AgentAddressedResult,
-    AgentRecordSentRequest,
-    AgentSentReceipt,
     ApplicationCreate,
     ApplicationUpdate,
     PlatformJobAccepted,
@@ -453,8 +453,10 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Addressed agent intake and the optional worker drain acknowledgement are additive.
     # Magic login and its optional presentation branding are additive.
     # Browser-only magic login settings models are also additive.
-    # Addressed workflows now omit connection_id and can record a confirmed send.
-    "afe03e14a0a59b5f190d7010854579c1944660b684ff4691fb4b2647d44f425a"
+    # Thread append replaces receive/record_sent. The 2.1.1 development floor
+    # already requires the matching build for this breaking SDK change.
+    # Optional archival settings preserve the days-only legacy update.
+    "11ce6213e547cfbfab9060bcb293ce69600ab906d5dfe364528ce60baf76c393"
 )
 
 

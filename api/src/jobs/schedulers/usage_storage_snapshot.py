@@ -110,10 +110,9 @@ async def refresh_usage_storage_daily() -> dict[str, int | str]:
                     )
                 )
                 .group_by(
-                    FileMetadata.organization_id,
+                    file_organization_id,
                     FileMetadata.solution_id,
                     FileMetadata.location,
-                    Solution.organization_id,
                 )
             )
         ).all()

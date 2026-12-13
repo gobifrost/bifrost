@@ -222,7 +222,7 @@ class TestRouteReuse:
     def test_build_app_mounts_real_sdk_routes_by_identity(self):
         from fastapi.routing import APIRoute
 
-        from src.routers.agent_run_sdk import detail_router, enqueue_router
+        from src.routers.agent_run_sdk import detail_router, enqueue_router, thread_router
         from src.routers.agent_runs import router as api_agent_runs_router
         from src.routers.cli import router as sdk_router
         from src.routers.events import router as events_router
@@ -313,7 +313,7 @@ class TestRouteReuse:
         }
         agent_run_originals = {
             (route.path, method): route
-            for agent_run_router in (detail_router, enqueue_router)
+            for agent_run_router in (detail_router, enqueue_router, thread_router)
             for route in agent_run_router.routes
             if (wanted := AGENT_RUN_ROUTE_METHODS.get(getattr(route, "path", None)))
             for method in (getattr(route, "methods", None) or set()) & wanted
@@ -722,8 +722,10 @@ class TestRouteReuse:
         """Mount only the supported agent-run SDK operations."""
         assert AGENT_RUN_ROUTE_METHODS == {
             "/api/agent-runs/enqueue": frozenset({"POST"}),
-            "/api/agent-runs/receive": frozenset({"POST"}),
-            "/api/agent-runs/record-sent": frozenset({"POST"}),
+            "/api/threads/append": frozenset({"POST"}),
+            "/api/threads/{thread_id}": frozenset({"GET", "PATCH"}),
+            "/api/threads/{thread_id}/share": frozenset({"POST"}),
+            "/api/threads/{thread_id}/share/{grant_id}": frozenset({"DELETE"}),
             "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
             "/api/agent-runs/{run_id}": frozenset({"GET"}),
         }

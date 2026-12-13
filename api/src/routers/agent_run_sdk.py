@@ -8,10 +8,8 @@ from fastapi import APIRouter, HTTPException, Response, status
 
 from bifrost.models import (
     AgentAddressedResult,
-    AgentReceiveReceipt,
-    AgentReceiveRequest,
-    AgentRecordSentRequest,
-    AgentSentReceipt,
+    ThreadAppendRequest,
+    ThreadAppendResponse,
 )
 from shared.sdk_agent_runs import (
     SdkAgentRunError,
@@ -20,17 +18,20 @@ from shared.sdk_agent_runs import (
 )
 from src.core.auth import CurrentActiveUser
 from src.core.db_deps import DbSession
+from src.services.authorization.enforce import PermissionDenied
 from src.models.contracts.agent_runs import (
     AgentRunDetailResponse,
     AgentRunEnqueueRequest,
     AgentRunEnqueueResponse,
     PausedResponse,
 )
+from src.models.contracts.agents import ThreadPublic, ThreadShareRequest, ThreadUpdateRequest
 from src.services.run_retention.settings import run_not_found_suffix
 
 
 detail_router = APIRouter(prefix="/api/agent-runs", tags=["Agent Runs"])
 enqueue_router = APIRouter(prefix="/api/agent-runs", tags=["Agent Runs"])
+thread_router = APIRouter(prefix="/api/threads", tags=["Threads"])
 
 
 @detail_router.get("/{run_id}")
@@ -62,51 +63,105 @@ async def enqueue_agent_run_request(
 ) -> AgentRunEnqueueResponse | PausedResponse:
     """Queue an agent run and return without waiting for execution."""
     try:
-        result = await enqueue_sdk_agent_run(
-            db,
-            user,
-            agent_name=request.agent_name,
-            input_data=request.input,
-            output_schema=request.output_schema,
-            run_as=request.run_as,
-        )
+        if request.message_id is not None:
+            from src.services.agent_intake import enqueue_message
+
+            result = await enqueue_message(db, user, request)
+        else:
+            assert request.agent_name is not None
+            result = await enqueue_sdk_agent_run(
+                db,
+                user,
+                agent_name=request.agent_name,
+                input_data=request.input,
+                output_schema=request.output_schema,
+                run_as=request.run_as,
+            )
     except SdkAgentRunError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+    except PermissionDenied as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     if isinstance(result, PausedResponse):
         response.status_code = status.HTTP_200_OK
     return result
 
 
-@enqueue_router.post("/receive", status_code=status.HTTP_202_ACCEPTED)
-async def receive_agent_message(
-    request: AgentReceiveRequest, db: DbSession, user: CurrentActiveUser,
-) -> AgentReceiveReceipt:
-    """Accept a connector message or an answer to a pending input request."""
-    from src.services.agent_intake import receive
-    from src.services.authorization.enforce import PermissionDenied
-
+@thread_router.post("/append", status_code=status.HTTP_201_CREATED)
+async def append_thread_message(
+    request: ThreadAppendRequest, db: DbSession, user: CurrentActiveUser,
+) -> ThreadAppendResponse:
+    """Append a provider message to an external thread without enqueuing it."""
+    from src.services.agent_intake import append
     try:
-        return await receive(db, user, request)
+        return await append(db, user, request)
     except SdkAgentRunError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
     except PermissionDenied as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
 
 
-@enqueue_router.post("/record-sent", status_code=status.HTTP_201_CREATED)
-async def record_sent_agent_message(
-    request: AgentRecordSentRequest, db: DbSession, user: CurrentActiveUser,
-) -> AgentSentReceipt:
-    """Record a connector message sent to an addressed conversation."""
-    from src.services.agent_intake import record_sent
-    from src.services.authorization.enforce import PermissionDenied
+def _thread_not_found(exc: Exception) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+
+
+@thread_router.get("/{thread_id}")
+async def get_thread(
+    thread_id: UUID, db: DbSession, user: CurrentActiveUser,
+) -> ThreadPublic:
+    """Read one authorized external thread."""
+    from src.services.thread_access import ThreadAccessUnavailable, get_thread as get_thread_service
 
     try:
-        return await record_sent(db, user, request)
-    except SdkAgentRunError as exc:
-        raise HTTPException(exc.status_code, exc.detail) from exc
-    except PermissionDenied as exc:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+        return await get_thread_service(db, user, thread_id)
+    except ThreadAccessUnavailable as exc:
+        raise _thread_not_found(exc) from exc
+
+
+@thread_router.post("/{thread_id}/share")
+async def share_thread(
+    thread_id: UUID, request: ThreadShareRequest, db: DbSession, user: CurrentActiveUser,
+) -> ThreadPublic:
+    """Persist user and role grants for an external thread."""
+    from src.services.thread_access import ThreadAccessConflict, ThreadAccessUnavailable, share
+
+    try:
+        return await share(db, user, thread_id, request)
+    except ThreadAccessUnavailable as exc:
+        raise _thread_not_found(exc) from exc
+    except ThreadAccessConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@thread_router.delete("/{thread_id}/share/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_thread_share(
+    thread_id: UUID, grant_id: UUID, db: DbSession, user: CurrentActiveUser,
+) -> None:
+    """Revoke one persisted thread grant."""
+    from src.services.thread_access import ThreadAccessUnavailable, revoke
+
+    try:
+        await revoke(db, user, thread_id, grant_id)
+    except ThreadAccessUnavailable as exc:
+        raise _thread_not_found(exc) from exc
+
+
+@thread_router.patch("/{thread_id}")
+async def update_thread(
+    thread_id: UUID, request: ThreadUpdateRequest, db: DbSession, user: CurrentActiveUser,
+) -> ThreadPublic:
+    """Update thread status or assignee."""
+    from src.services.thread_access import (
+        ThreadAccessConflict,
+        ThreadAccessUnavailable,
+        update_thread as update_thread_service,
+    )
+
+    try:
+        return await update_thread_service(db, user, thread_id, request)
+    except ThreadAccessUnavailable as exc:
+        raise _thread_not_found(exc) from exc
+    except ThreadAccessConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
 @enqueue_router.get("/receipts/{receipt_id}")

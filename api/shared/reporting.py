@@ -17,6 +17,7 @@ from src.models.orm.agent_runs import AgentRun
 from src.models.orm.agents import Agent
 from src.models.orm.applications import Application
 from src.models.orm.audit_archive import AuditArchiveSegment
+from src.models.orm.payload_archive import PayloadArchiveSegment
 from src.models.orm.tables import Table
 from src.models.orm.file_metadata import FileMetadata
 from src.models.orm.forms import Form
@@ -269,15 +270,21 @@ async def _storage_rows(db: AsyncSession, q: ReportQuery, reach: OrgReach, out: 
                                   size_bytes=entry.closing, items=entry.items, documents=entry.documents, as_of=latest, average_bytes=entry.average,
                                   growth_bytes=entry.closing-entry.opening if entry.opening is not None else None,
                                   observed_days=entry.observed, **activity))
-    if q.kind in (None, "archives") and not q.solution_id and not q.resource_type and q.resource_id in (None, "audit"):
-        archive = AuditArchiveSegment
-        stmt = select(archive.organization_id, func.sum(archive.byte_size), func.sum(archive.row_count)).where(
-            archive.archived_at <= _window(out)[1]).group_by(archive.organization_id)
-        for org_id, size_bytes, items in (await db.execute(_scope(stmt, reach, archive.organization_id))):
-            rows.append(ReportRow(organization_id=org_id, resource_type="archive", resource_id="audit",
-                                  name="Audit Archive", size_bytes=size_bytes, items=items, as_of=out.end_date))
+    if q.kind in (None, "archives") and not q.solution_id and not q.resource_type:
+        # Only catalog metadata contributes to capacity. Never retrieve payloads or object keys.
+        for archive, identifier, label in (
+            (AuditArchiveSegment, "audit", "Audit Archive"),
+            (PayloadArchiveSegment, "workflow_payloads", "Workflow Payload Archive"),
+        ):
+            if q.resource_id is not None and q.resource_id != identifier:
+                continue
+            stmt = select(archive.organization_id, func.sum(archive.byte_size), func.sum(archive.row_count)).where(
+                archive.archived_at <= _window(out)[1]).group_by(archive.organization_id)
+            for org_id, size_bytes, items in (await db.execute(_scope(stmt, reach, archive.organization_id))):
+                rows.append(ReportRow(organization_id=org_id, resource_type="archive", resource_id=identifier,
+                                      name=label, size_bytes=size_bytes, items=items, as_of=out.end_date))
         if any(r.resource_type == "archive" for r in rows):
-            out.coverage.append("Retained audit segments are included in closing bytes only.")
+            out.coverage.append("Only retained archive segments are included in closing bytes. Expired segments cannot be reconstructed.")
     if q.coverage:
         rows = [r for r in rows if (r.last_used is not None) == (q.coverage == "observed")]
     if out.report == "storage":

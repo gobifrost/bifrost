@@ -78,7 +78,12 @@ function status(
 	}),
 ): RunRetentionStatus {
 	return {
-		settings: { days },
+		settings: {
+			days,
+			payload_days: null,
+			archive_follow_retention: true,
+			archive_days: null,
+		},
 		info: {
 			days,
 			oldest_finished_run: "2026-08-07T09:30:00Z",
@@ -109,7 +114,7 @@ describe("RunRetentionSettings", () => {
 		updateRetention
 			.mockReset()
 			.mockImplementation((body: RunRetentionSettingsUpdate) =>
-				Promise.resolve(status(body.days)),
+				Promise.resolve({ ...status(body.days), settings: body }),
 			);
 		previewRetention.mockReset().mockResolvedValue({
 			days: 30,
@@ -178,11 +183,49 @@ describe("RunRetentionSettings", () => {
 		await user.click(screen.getByRole("switch", { name: "Keep forever" }));
 
 		await waitFor(() =>
-			expect(updateRetention).toHaveBeenCalledWith({ days: null }),
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: null,
+				payload_days: null,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
 		);
 		expect(days).toBeDisabled();
 		expect(previewRetention).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+	});
+
+	it("archives completed payloads after the suggested seven-day window", async () => {
+		const { user } = renderWithProviders(<RunRetentionSettings />);
+		await screen.findByLabelText("Keep finished runs and events (days)");
+
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Archive completed payloads",
+			}),
+		);
+
+		await waitFor(() =>
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: 60,
+				payload_days: 7,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
+		);
+		expect(
+			screen.getByLabelText("Archive completed payloads after (days)"),
+		).toHaveValue(7);
+	});
+
+	it("previews expiry before returning a longer archive to the run window", async () => {
+		const saved = status(60);
+		saved.settings = { days: 60, payload_days: 7, archive_days: 180, archive_follow_retention: false };
+		getRetention.mockResolvedValue(saved);
+		const { user } = renderWithProviders(<RunRetentionSettings />);
+		await user.click(await screen.findByRole("switch", { name: "Expire archives with run history" }));
+		expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+		expect(updateRetention).not.toHaveBeenCalled();
 	});
 
 	it("confirms the exact deletion before shortening, then saves", async () => {
@@ -196,7 +239,12 @@ describe("RunRetentionSettings", () => {
 		fireEvent.blur(days);
 
 		const dialog = await screen.findByRole("alertdialog");
-		expect(previewRetention).toHaveBeenCalledWith(30);
+		expect(previewRetention).toHaveBeenCalledWith({
+			days: 30,
+			payload_days: null,
+			archive_follow_retention: true,
+			archive_days: null,
+		});
 		expect(dialog).toHaveTextContent(
 			"Deletes 12,345 workflow runs, 210 agent runs and 4,000 events at the next daily run.",
 		);
@@ -206,7 +254,12 @@ describe("RunRetentionSettings", () => {
 			screen.getByRole("button", { name: "Delete and save" }),
 		);
 		await waitFor(() =>
-			expect(updateRetention).toHaveBeenCalledWith({ days: 30 }),
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: 30,
+				payload_days: null,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
 		);
 		await waitFor(() => expect(days).toHaveFocus());
 	});
@@ -239,7 +292,12 @@ describe("RunRetentionSettings", () => {
 		await user.click(forever);
 
 		await screen.findByRole("alertdialog");
-		expect(previewRetention).toHaveBeenCalledWith(30);
+		expect(previewRetention).toHaveBeenCalledWith({
+			days: 30,
+			payload_days: null,
+			archive_follow_retention: true,
+			archive_days: null,
+		});
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(forever).toBeChecked());
 		expect(updateRetention).not.toHaveBeenCalled();
@@ -275,7 +333,12 @@ describe("RunRetentionSettings", () => {
 		fireEvent.blur(days);
 
 		await waitFor(() =>
-			expect(updateRetention).toHaveBeenCalledWith({ days: 90 }),
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: 90,
+				payload_days: null,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
 		);
 		expect(previewRetention).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

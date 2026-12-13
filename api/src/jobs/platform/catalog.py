@@ -152,6 +152,12 @@ _METADATA = MappingProxyType(
                 PlatformJobPolicy(2 * 60 * 60, allow_running_cancellation=True),
             ),
             _metadata(
+                "run.payload_export",
+                "src.jobs.platform.run_payload_export",
+                "RUN_PAYLOAD_EXPORT",
+                PlatformJobPolicy(2 * 60 * 60, allow_running_cancellation=True),
+            ),
+            _metadata(
                 "run.retention",
                 "src.jobs.platform.run_retention",
                 "RUN_RETENTION_DEFINITION",

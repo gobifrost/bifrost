@@ -270,6 +270,13 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
             from bifrost._execution_context import EventContext
             event_ctx = EventContext(**event_dict)
 
+        thread_trigger = None
+        thread_trigger_data = context_data.get("thread_trigger")
+        if thread_trigger_data is not None:
+            from bifrost.models import ThreadTrigger
+
+            thread_trigger = ThreadTrigger.model_validate(thread_trigger_data)
+
         # Build execution request
         request = ExecutionRequest(
             execution_id=execution_id,
@@ -296,6 +303,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
             is_agent=context_data.get("is_agent", False),
             execution_origin=context_data.get("execution_origin", "unknown"),
             agent_id=context_data.get("agent_id"),
+            thread_trigger=thread_trigger,
             original_user_is_platform_admin=context_data.get(
                 "original_user_is_platform_admin", False
             ),

@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, HTTPException, Query, Response, status
-from pydantic import BaseModel
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,8 +54,9 @@ from src.models.contracts.notifications import (
     NotificationCreate,
     NotificationStatus,
 )
-from src.models.contracts.platform_jobs import PlatformJobAccepted
+from src.models.contracts.platform_jobs import PlatformJobAccepted, PlatformJobPublic
 from src.models.contracts.run_retention import (
+    RunPayloadExportRequest,
     RunRetentionInfo,
     RunRetentionPreview,
     RunRetentionRunRequest,
@@ -364,9 +366,14 @@ async def update_run_retention_settings(
 ) -> RunRetentionStatus:
     service = RunRetentionSettingsService(db)
     before = await service.get_settings()
-    after = await service.update_settings(
-        RunRetentionSettings(**body.model_dump()), updated_by=user.email
-    )
+    # A days-only update from an older CLI must not silently disable archival.
+    try:
+        proposed = RunRetentionSettings.model_validate(
+            {**before.model_dump(), **body.model_dump(exclude_unset=True)}
+        )
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors()[0]["msg"]) from exc
+    after = await service.update_settings(proposed, updated_by=user.email)
     await emit_audit(
         db,
         "settings.run_retention.update",
@@ -409,10 +416,23 @@ async def preview_run_retention(
     days: int | None = Query(
         None, ge=30, le=3650, description="Retention window in days; omit to keep forever."
     ),
+    payload_days: int | None = Query(None, ge=1, le=3650),
+    archive_days: int | None = Query(None, ge=30, le=3650),
+    archive_follow_retention: bool = True,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> RunRetentionPreview:
+    from src.services.run_retention.archive import plan_payload_archive
+
+    try:
+        policy = RunRetentionSettings(
+            days=days, payload_days=payload_days, archive_days=archive_days,
+            archive_follow_retention=archive_follow_retention,
+        )
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors()[0]["msg"]) from exc
+    archive = await plan_payload_archive(db, policy)
     if days is None:
-        return RunRetentionPreview(days=None, cutoff=None, workflow_runs=0, agent_runs=0, events=0)
+        return RunRetentionPreview(days=None, cutoff=None, workflow_runs=0, agent_runs=0, events=0, **archive)
     plan = await plan_run_retention(db, cutoff=datetime.now(timezone.utc) - timedelta(days=days))
     return RunRetentionPreview(
         days=days,
@@ -420,6 +440,34 @@ async def preview_run_retention(
         workflow_runs=plan["workflow_runs"],
         agent_runs=plan["agent_runs"],
         events=plan["events"],
+        **archive,
+    )
+
+
+@router.post("/run-retention/export", response_model=PlatformJobPublic, status_code=202)
+async def export_run_payloads(
+    body: RunPayloadExportRequest,
+    user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> PlatformJobPublic:
+    """Export archived runs completed within an inclusive UTC date range."""
+    from src.jobs.platform.run_payload_export import enqueue_export
+    return platform_job_to_public(await enqueue_export(db, user, body))
+
+
+@router.get("/run-retention/export/{job_id}", response_class=StreamingResponse)
+async def download_run_payloads(
+    job_id: UUID,
+    user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> StreamingResponse:
+    """Download the requesting administrator's completed archive export."""
+    from src.jobs.platform.run_payload_export import open_export
+    chunks = await open_export(db, user, job_id)
+    return StreamingResponse(
+        chunks, media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="run-payloads-{job_id}.jsonl.gz"',
+                 "Cache-Control": "private, no-store"},
     )
 
 

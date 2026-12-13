@@ -22,3 +22,21 @@ def test_rejects_out_of_range(days):
 def test_update_requires_days_key():
     with pytest.raises(ValidationError):
         RunRetentionSettingsUpdate.model_validate({})
+
+
+@pytest.mark.parametrize("policy", [
+    {"days": 30, "payload_days": 30},
+    {"days": 30, "payload_days": 0},
+    {"days": 90, "archive_follow_retention": False, "archive_days": 60},
+    {"days": None, "archive_follow_retention": False, "archive_days": 60},
+    {"days": 30, "archive_days": 60},
+])
+def test_run_payload_windows_reject_unsafe_or_ambiguous_combinations(policy):
+    with pytest.raises(ValidationError):
+        RunRetentionSettingsUpdate.model_validate(policy)
+
+
+def test_archive_is_opt_in_and_can_outlive_rows():
+    assert RunRetentionSettings().payload_days is None
+    policy = RunRetentionSettingsUpdate(days=30, payload_days=7, archive_follow_retention=False, archive_days=90)
+    assert policy.archive_days == 90
