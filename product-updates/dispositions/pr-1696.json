@@ -5,10 +5,10 @@
   "summary": "Record provider messages independently of agent runs. Share a read-only conversation in Chat and track its status and assignee. If your development workflows use agents.receive or agents.record_sent, migrate them to threads.append before upgrading.",
   "action_required": true,
   "review": {
-    "status": "draft",
+    "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1696",
-      "Development connector migration is documented in docs/runbooks/addressed-agent-intake.md. Exact announcement text awaits approval."
+      "Jack confirmed prior approval of this exact announcement wording in the SDK rollout conversation on 2026-12-13. Migration guidance is in docs/runbooks/addressed-agent-intake.md."
     ]
   }
 }
