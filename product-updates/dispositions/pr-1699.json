@@ -1,13 +1,12 @@
 {
   "key": "pr:1699",
-  "classification": "other",
+  "classification": "omit",
   "entry_ids": [],
-  "summary": "Workflows can hold an authorized agent run until an external operation succeeds, then start it without creating a duplicate run.",
-  "action_required": false,
   "review": {
-    "status": "draft",
+    "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1699"
     ]
-  }
+  },
+  "reason": "Fixes a race between agent dispatch and external ticket assignment."
 }
