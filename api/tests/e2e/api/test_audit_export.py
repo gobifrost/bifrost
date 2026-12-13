@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
 from src.models.orm import AuditArchiveSegment, AuditLog, Organization, PlatformJob
-from src.services.audit_retention.archiver import archive_segment, select_batch
+from src.services.audit_retention.archiver import archive_segment, snapshot_query, snapshot_row
 from src.services.audit_retention.export import cleanup_expired_exports, export_key
 from src.services.audit_retention.format import build_segments
 from src.services.audit_retention.store import AuditArchiveStore
@@ -79,7 +79,8 @@ async def store() -> AuditArchiveStore:
 
 async def _archive(db: AsyncSession, store: AuditArchiveStore, ids: set[UUID]) -> list[str]:
     """Archive exactly ``ids`` under a throwaway lease, as the audit.archive job would."""
-    rows = [r for r in await select_batch(db, cutoff=datetime(2002, 1, 1, tzinfo=UTC)) if r.id in ids]
+    records = await db.execute(snapshot_query().where(AuditLog.id.in_(ids)))
+    rows = [snapshot_row(*record) for record in records]
     await db.commit()
     assert {r.id for r in rows} == ids
     now = datetime.now(UTC)
