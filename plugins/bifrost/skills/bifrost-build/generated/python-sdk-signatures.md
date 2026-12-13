@@ -148,6 +148,9 @@ Event publishing operations (async).
 
 **`integrations.list_mappings(name: str, scope: str | None = None, instance: str | None = None) -> list[IntegrationMappingResponse] | None`**
 
+**`integrations.require_mapping(name: str, entity_id: str, instance: str | None = None) -> IntegrationMappingResponse`**
+  Resolve a verified provider entity to one authorized organization.
+
 **`integrations.upsert_mapping(name: str, scope: str, entity_id: str, entity_name: str | None = None, config: dict | None = None, instance: str | None = None) -> IntegrationMappingResponse`**
 
 ### knowledge
@@ -278,6 +281,9 @@ External conversation thread operations.
 **`users.get(user_id: str) -> UserPublic | None`**
 
 **`users.list(org_id: str | None = None, include_inactive: bool = False) -> list[UserPublic]`**
+
+**`users.require_active(emails: list[str], organization_id: str) -> UserPublic`**
+  Match authenticated directory addresses to one active local user.
 
 **`users.revoke_magic_link(link_id: str) -> None`**
   Revoke an unused sign-in link.

@@ -252,3 +252,28 @@ Migrate a connector in this order:
 Old address rows may retain a historical `connection_id` internally, but new
 SDK addresses do not set it. If multiple historical bindings match the same
 modern address, resolve that ambiguity before retrying.
+
+## Resolve the organization and directory identity once
+
+Use the authenticated provider tenant or company ID to select an exact
+integration mapping. Resolve sender addresses from a trusted directory entry
+after checking the provider subject and account status. Never use a display
+name, message text, or an unverified email header to select a user.
+
+```python
+from bifrost import integrations, users
+
+mapping = await integrations.require_mapping(
+    "Microsoft", verified_tenant_id, instance=connection_instance,
+)
+sender = await users.require_active(
+    verified_directory_emails, organization_id=mapping.organization_id,
+)
+```
+
+A missing, ambiguous or global mapping stops routing. This lookup does not
+change workflow scope. Use the returned organization for append and the
+sender ID for interactive execution. The directory lookup accepts only a
+single active home-organization match. Conflicting aliases stop the turn.
+A cross-organization technician needs a separately verified staff identity
+and authority in the destination organization. Neither helper grants access.
