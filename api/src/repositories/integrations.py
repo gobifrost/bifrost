@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import and_, delete, func, or_, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import defer, joinedload, selectinload
+from sqlalchemy.orm import defer, joinedload, raiseload, selectinload
 
 from src.core.log_safety import log_safe
 from src.core.security import SECRET_PLACEHOLDER, decrypt_secret
@@ -258,7 +258,9 @@ class IntegrationsRepository(BaseRepository[Integration]):
         )
         return result.unique().scalar_one_or_none()
 
-    async def get_integration_by_name(self, name: str) -> Integration | None:
+    async def get_integration_by_name(
+        self, name: str, *, load_mappings: bool = True
+    ) -> Integration | None:
         """Get a public definition name's default connection (the root row)."""
         result = await self.session.execute(
             select(Integration)
@@ -269,7 +271,7 @@ class IntegrationsRepository(BaseRepository[Integration]):
             )
             .options(
                 joinedload(Integration.oauth_provider),
-                selectinload(Integration.mappings),
+                selectinload(Integration.mappings) if load_mappings else raiseload(Integration.mappings),
                 selectinload(Integration.config_schema),
             )
         )
@@ -303,7 +305,7 @@ class IntegrationsRepository(BaseRepository[Integration]):
         return result.unique().scalar_one_or_none()
 
     async def get_instance_by_key(
-        self, definition: Integration, key: str
+        self, definition: Integration, key: str, *, load_mappings: bool = True
     ) -> Integration | None:
         """Resolve the default/root or a named instance by its stable key."""
         if key == "default":
@@ -315,7 +317,10 @@ class IntegrationsRepository(BaseRepository[Integration]):
                 Integration.instance_key == key,
                 Integration.is_deleted.is_(False),
             )
-            .options(joinedload(Integration.oauth_provider), selectinload(Integration.mappings))
+            .options(
+                joinedload(Integration.oauth_provider),
+                selectinload(Integration.mappings) if load_mappings else raiseload(Integration.mappings),
+            )
         )
         return result.unique().scalar_one_or_none()
 
