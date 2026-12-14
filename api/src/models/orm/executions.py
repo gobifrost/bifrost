@@ -146,6 +146,12 @@ class Execution(Base):
             func.coalesce(started_at, scheduled_at, completed_at, created_at).desc(),
             id.desc(),
         ),
+        Index(
+            "ix_executions_workflow_timeline",
+            workflow_id,
+            func.coalesce(started_at, scheduled_at, completed_at, created_at).desc(),
+            id.desc(),
+        ),
         Index("ix_executions_created", "created_at"),
         Index("ix_executions_completed_id", "completed_at", "id"),
         Index("ix_executions_started_at", "started_at"),

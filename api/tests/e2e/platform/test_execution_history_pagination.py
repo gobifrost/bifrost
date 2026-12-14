@@ -7,15 +7,31 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 
 from src.core.constants import PROVIDER_ORG_ID
 from src.core.principal import UserPrincipal
 from src.models.enums import ExecutionStatus
 from src.models.orm.executions import Execution
 from src.models.orm.users import User
+from src.models.orm.workflows import Workflow
 from shared.sdk_execution_reads import decode_history_cursor, list_sdk_executions
 
 pytestmark = pytest.mark.e2e
+
+
+@pytest.mark.asyncio
+async def test_workflow_history_index_matches_display_timeline(db_session):
+    definition = await db_session.scalar(text("""
+        SELECT pg_get_indexdef(indexrelid)
+        FROM pg_index
+        WHERE indexrelid = to_regclass('ix_executions_workflow_timeline')
+          AND indrelid = 'executions'::regclass AND indisvalid AND indisready
+    """))
+    assert definition is not None
+    assert definition.endswith(
+        "(workflow_id, COALESCE(started_at, scheduled_at, completed_at, created_at) DESC, id DESC)"
+    )
 
 
 def _execution(
@@ -43,7 +59,8 @@ def _execution(
 
 
 @pytest.mark.asyncio
-async def test_history_pages_use_the_display_timeline_without_gaps(db_session):
+@pytest.mark.parametrize("by_id", [False, True], ids=["workflow-name", "workflow-id"])
+async def test_history_pages_use_the_display_timeline_without_gaps(db_session, by_id):
     now = datetime(2026, 8, 27, 18, 0, tzinfo=timezone.utc)
     user_id = uuid4()
     workflow_name = f"history-pagination-{uuid4().hex}"
@@ -87,11 +104,16 @@ async def test_history_pages_use_the_display_timeline_without_gaps(db_session):
         scheduled_at=now - timedelta(days=77),
     )
     rows = [*recent, pending, future_scheduled, stale_cancelled]
+    workflow = Workflow(name=workflow_name, function_name="history", path=f"{workflow_name}.py")
+    db_session.add(workflow)
+    await db_session.flush()
+    for row in rows:
+        row.workflow_id = workflow.id
     db_session.add_all(rows)
     await db_session.flush()
 
     # Superuser: scope resolves to ALL (no org filter) and the owner
-    # filter is off. Filter by this test's unique workflow name so prior
+    # filter is off. Filter by this test's unique workflow so prior
     # E2E executions cannot enter the 33-row pagination universe. An org-user
     # principal would now resolve scope to its own org (the HTTP rule),
     # which would exclude these global rows; owner-only visibility is
@@ -105,7 +127,8 @@ async def test_history_pages_use_the_display_timeline_without_gaps(db_session):
     first_page, token = await list_sdk_executions(
         db_session,
         principal,
-        workflow_name=workflow_name,
+        workflow_name=None if by_id else workflow_name,
+        workflow_id=workflow.id if by_id else None,
         limit=25,
     )
     assert token is not None
@@ -116,7 +139,8 @@ async def test_history_pages_use_the_display_timeline_without_gaps(db_session):
     second_page, final_token = await list_sdk_executions(
         db_session,
         principal,
-        workflow_name=workflow_name,
+        workflow_name=None if by_id else workflow_name,
+        workflow_id=workflow.id if by_id else None,
         limit=25,
         cursor=decode_history_cursor(token),
     )
