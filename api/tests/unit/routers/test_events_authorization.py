@@ -1,17 +1,19 @@
 """Real-DB original-Caller authorization coverage for Event management."""
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import event
 
 from shared.builtin_roles import USER_ROLE_ID
 from src.core.principal import UserPrincipal
 from src.models.contracts.events import EventSourceUpdate, EventSubscriptionCreate
 from src.models.enums import EventSourceType
-from src.models.orm.events import EventSource
+from src.models.orm.events import Event, EventSource, EventSubscription
 from src.models.orm.organizations import Organization
 from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
 from src.models.orm.workflows import Workflow
@@ -84,6 +86,54 @@ async def test_event_source_list_filters_named_role_reach_before_paging_and_coun
 
     assert [source.id for source in result.items] == [visible.id]
     assert result.total == 1
+
+
+@pytest.mark.parametrize(
+    ("limit", "offset"), [(2, 0), (1, 0), (2, 3)], ids=["first-page", "single-source", "empty-page"]
+)
+async def test_source_page_batches_counts_and_preserves_empty_sources(db_session, limit, offset):
+    principal, home, foreign = await _scoped_person(db_session, "events.read")
+    await _source(db_session, foreign.id, "A foreign")
+    busy = await _source(db_session, home.id, "B busy")
+    empty = await _source(db_session, home.id, "C empty")
+    await _source(db_session, home.id, "D next page")
+    now = datetime.now(timezone.utc)
+    db_session.add_all([
+        Event(event_source_id=busy.id, received_at=now - timedelta(hours=hours), data={})
+        for hours in (1, 23, 25)
+    ])
+    db_session.add_all([
+        EventSubscription(event_source_id=busy.id, is_active=active, created_by="test")
+        for active in (True, False)
+    ])
+    await db_session.flush()
+
+    queries: list[str] = []
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        statement = " ".join(statement.split())
+        if "FROM events " in statement or "FROM event_subscriptions " in statement:
+            queries.append(statement)
+
+    connection = (await db_session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", count_reads)
+    try:
+        page = await list_sources(
+            SimpleNamespace(), principal, db_session, source_type=None,
+            organization_id=None, scope=None, limit=limit, offset=offset,
+        )
+    finally:
+        event.remove(connection, "before_cursor_execute", count_reads)
+
+    assert page.total == 3
+    if offset:
+        assert page.items == []
+        assert queries == []
+        return
+    expected = [(busy.id, 1, 2), (empty.id, 0, 0)]
+    assert [(s.id, s.subscription_count, s.event_count_24h) for s in page.items] == expected[:limit]
+    assert len(queries) == 2
+    assert all(("GROUP BY" in statement) == (limit > 1) for statement in queries)
 
 
 async def test_event_source_move_requires_destination_reach_before_mutation(db_session):
