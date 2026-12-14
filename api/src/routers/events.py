@@ -141,8 +141,6 @@ async def _build_event_source_response(
 ) -> EventSourceResponse:
     """Build EventSourceResponse from ORM model with computed fields."""
     from src.repositories.events import EventRepository, EventSubscriptionRepository
-    from src.services.webhooks.registry import get_adapter_registry
-    from src.services.webhooks.signing_secret import signing_secret_set
 
     # Get subscription count
     sub_repo = EventSubscriptionRepository(db)
@@ -154,6 +152,17 @@ async def _build_event_source_response(
         source.id,
         since=datetime.now(timezone.utc) - timedelta(hours=24),
     )
+
+    return await _format_event_source_response(
+        source, subscription_count=subscription_count, event_count_24h=event_count_24h
+    )
+
+
+async def _format_event_source_response(
+    source: EventSource, *, subscription_count: int, event_count_24h: int
+) -> EventSourceResponse:
+    from src.services.webhooks.registry import get_adapter_registry
+    from src.services.webhooks.signing_secret import signing_secret_set
 
     # Build webhook response if applicable
     webhook_response = None
@@ -664,6 +673,7 @@ async def list_sources(
     - scope=global: show only global (no org) sources
     - organization_id=<uuid>: show that org's sources + global
     """
+    from src.repositories.events import EventRepository, EventSubscriptionRepository
     from src.services.authorization.enforce import (
         load_caller,
         permitted_organizations,
@@ -705,7 +715,21 @@ async def list_sources(
     ).unique().scalars().all()
     total = await db.scalar(select(func.count(EventSource.id)).where(*conditions)) or 0
 
-    items = [await _build_event_source_response(s, db) for s in sources]
+    if not sources:
+        return EventSourceListResponse(items=[], total=total)
+
+    source_ids = [source.id for source in sources]
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    subscriptions = await EventSubscriptionRepository(db).count_active_by_sources(source_ids)
+    recent_events = await EventRepository(db).count_recent_by_sources(source_ids, since=since)
+    items = [
+        await _format_event_source_response(
+            source,
+            subscription_count=subscriptions.get(source.id, 0),
+            event_count_24h=recent_events.get(source.id, 0),
+        )
+        for source in sources
+    ]
 
     return EventSourceListResponse(items=items, total=total)
 

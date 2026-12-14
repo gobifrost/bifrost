@@ -317,6 +317,18 @@ class EventSubscriptionRepository(BaseRepository[EventSubscription]):
         result = await self.session.execute(stmt)
         return result.unique().scalars().all()
 
+    async def count_active_by_sources(self, source_ids: Sequence[UUID]) -> dict[UUID, int]:
+        """Count active subscriptions for the visible page of sources."""
+        stmt = (
+            select(EventSubscription.event_source_id, func.count())
+            .where(
+                EventSubscription.event_source_id.in_(source_ids),
+                EventSubscription.is_active.is_(True),
+            )
+            .group_by(EventSubscription.event_source_id)
+        )
+        return {source_id: count for source_id, count in (await self.session.execute(stmt)).tuples()}
+
     async def count_by_source(self, source_id: UUID, active_only: bool = True) -> int:
         """Count subscriptions for an event source."""
         stmt = select(func.count(EventSubscription.id)).where(
@@ -377,6 +389,17 @@ class EventRepository(BaseRepository[Event]):
 
         result = await self.session.execute(stmt)
         return result.scalars().all()
+
+    async def count_recent_by_sources(
+        self, source_ids: Sequence[UUID], *, since: datetime
+    ) -> dict[UUID, int]:
+        """Count events at or after a shared cutoff for the visible page of sources."""
+        stmt = (
+            select(Event.event_source_id, func.count())
+            .where(Event.event_source_id.in_(source_ids), Event.received_at >= since)
+            .group_by(Event.event_source_id)
+        )
+        return {source_id: count for source_id, count in (await self.session.execute(stmt)).tuples()}
 
     async def count_by_source(
         self,

@@ -236,7 +236,7 @@ class TestEventSourceCRUD:
             headers=platform_admin.headers,
         )
 
-    def test_list_event_sources(self, e2e_client, platform_admin, event_source):
+    def test_list_event_sources(self, e2e_client, platform_admin, event_source, subscription):
         """List event sources (platform admin sees all)."""
         response = e2e_client.get(
             "/api/events/sources",
@@ -248,9 +248,9 @@ class TestEventSourceCRUD:
         assert "items" in data
         assert "total" in data
 
-        # Should find our test source
-        source_ids = [s["id"] for s in data["items"]]
-        assert event_source["id"] in source_ids
+        source = next(s for s in data["items"] if s["id"] == event_source["id"])
+        assert source["subscription_count"] == 1
+        assert source["event_count_24h"] == 0
 
     def test_get_event_source(self, e2e_client, platform_admin, event_source):
         """Get event source by ID."""
