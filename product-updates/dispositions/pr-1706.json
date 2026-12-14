@@ -1,0 +1,12 @@
+{
+  "key": "pr:1706",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine database performance improvement for workflow execution history. Existing ordering, filters and pagination are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1706"
+    ]
+  }
+}
