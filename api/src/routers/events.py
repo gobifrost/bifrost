@@ -715,8 +715,10 @@ async def list_sources(
     ).unique().scalars().all()
     total = await db.scalar(select(func.count(EventSource.id)).where(*conditions)) or 0
 
-    if not sources:
-        return EventSourceListResponse(items=[], total=total)
+    # A single source needs the same two counts as a detail read, without grouping.
+    if len(sources) < 2:
+        items = [await _build_event_source_response(source, db) for source in sources]
+        return EventSourceListResponse(items=items, total=total)
 
     source_ids = [source.id for source in sources]
     since = datetime.now(timezone.utc) - timedelta(hours=24)

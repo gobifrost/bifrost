@@ -88,8 +88,10 @@ async def test_event_source_list_filters_named_role_reach_before_paging_and_coun
     assert result.total == 1
 
 
-@pytest.mark.parametrize("offset", [0, 3], ids=["first-page", "empty-page"])
-async def test_source_page_batches_counts_and_preserves_empty_sources(db_session, offset):
+@pytest.mark.parametrize(
+    ("limit", "offset"), [(2, 0), (1, 0), (2, 3)], ids=["first-page", "single-source", "empty-page"]
+)
+async def test_source_page_batches_counts_and_preserves_empty_sources(db_session, limit, offset):
     principal, home, foreign = await _scoped_person(db_session, "events.read")
     await _source(db_session, foreign.id, "A foreign")
     busy = await _source(db_session, home.id, "B busy")
@@ -118,7 +120,7 @@ async def test_source_page_batches_counts_and_preserves_empty_sources(db_session
     try:
         page = await list_sources(
             SimpleNamespace(), principal, db_session, source_type=None,
-            organization_id=None, scope=None, limit=2, offset=offset,
+            organization_id=None, scope=None, limit=limit, offset=offset,
         )
     finally:
         event.remove(connection, "before_cursor_execute", count_reads)
@@ -128,10 +130,10 @@ async def test_source_page_batches_counts_and_preserves_empty_sources(db_session
         assert page.items == []
         assert queries == []
         return
-    assert [(s.id, s.subscription_count, s.event_count_24h) for s in page.items] == [
-        (busy.id, 1, 2), (empty.id, 0, 0),
-    ]
+    expected = [(busy.id, 1, 2), (empty.id, 0, 0)]
+    assert [(s.id, s.subscription_count, s.event_count_24h) for s in page.items] == expected[:limit]
     assert len(queries) == 2
+    assert all(("GROUP BY" in statement) == (limit > 1) for statement in queries)
 
 
 async def test_event_source_move_requires_destination_reach_before_mutation(db_session):
