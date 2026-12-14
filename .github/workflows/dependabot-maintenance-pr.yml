@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/requirements"
           cp requirements-piptools.lock "$work/"
-          docker run --rm -v "$work":/work -w /work python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e sh -ec '
+          docker run --rm -v "$work":/work -w /work python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d sh -ec '
             pip install --quiet --require-hashes -r requirements-piptools.lock
             pip-compile --generate-hashes --allow-unsafe --no-reuse-hashes --output-file=requirements.lock pyproject.toml
             pip-compile --generate-hashes --allow-unsafe --no-reuse-hashes --extra dev --output-file=requirements-dev.lock pyproject.toml
