@@ -10,9 +10,5 @@
       "https://docs.python.org/3/whatsnew/changelog.html#python-3-15-3-final"
     ]
   },
-  "reason": "Python 3.15.3 maintenance refresh for the Bifrost server containers and dependency lock compiler. No Bifrost upgrade steps.",
-  "security_review": {
-    "status": "required",
-    "review_ref": "https://docs.python.org/3/whatsnew/changelog.html#python-3-15-3-final"
-  }
+  "reason": "Python 3.15.3 maintenance refresh for the Bifrost server containers and dependency lock compiler. No Bifrost upgrade steps."
 }
