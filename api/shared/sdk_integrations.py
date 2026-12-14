@@ -389,7 +389,8 @@ async def get_sdk_integration_dict(
     external = external_credential_restrictions(caller)
     repo = IntegrationsRepository(session)
 
-    definition = await repo.get_integration_by_name(name)
+    # The exact organization mapping is queried below, including for named instances.
+    definition = await repo.get_integration_by_name(name, load_mappings=False)
     if not definition:
         if solution_id and await connection_is_declared(session, solution_id, name):
             raise IntegrationServiceError(
@@ -397,7 +398,9 @@ async def get_sdk_integration_dict(
                 f"Required integration '{name}' is not set up. Set it up in the Integrations settings, or in the solution's Setup tab.",
             )
         return None
-    integration = await repo.get_instance_by_key(definition, instance or "default")
+    integration = await repo.get_instance_by_key(
+        definition, instance or "default", load_mappings=False
+    )
     if integration is None:
         if instance and on_missing == "default":
             integration = definition
