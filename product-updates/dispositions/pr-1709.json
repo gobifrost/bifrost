@@ -1,0 +1,13 @@
+{
+  "key": "pr:1709",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Updates the internal Playwright browser-test image to match the test runner already on main. Customers require no changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1709",
+      "https://github.com/gobifrost/bifrost/pull/1715"
+    ]
+  }
+}
