@@ -6,8 +6,15 @@
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1710",
-      "https://github.com/gobifrost/bifrost/blob/b90c95f26725e9991a362bf652943f5c0c5f5163/docs/product-updates-authoring.md"
+      "https://github.com/gobifrost/bifrost/blob/b90c95f26725e9991a362bf652943f5c0c5f5163/docs/product-updates-authoring.md",
+      "https://nodejs.org/en/blog/release/v26.15.0/",
+      "GitHub verified Dependabot as the author of the original pin change at b78936929bb0229603c5cb4ec80240cac0af691f. The production and development API images use the same Docker Official Image digest.",
+      "Reviewed compatibility for the API App compiler, bundler, SDK packager, and npm/Vite builds. The change keeps the Node major version and Debian base and changes no Bifrost interfaces or customer configuration. The Node.js project identifies this as a security release, including fixes affecting TLS, HTTP/2, and crypto."
     ]
   },
-  "reason": "Dependabot dependency maintenance; omitted under the repository's customer-facing selection policy. CI and dependency security review remain required."
+  "reason": "Updates the bundled Node.js toolchain used to build Bifrost Apps. There is no required customer migration or in-app announcement. The upstream security fixes remain subject to formal release review.",
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://nodejs.org/en/blog/release/v26.15.0/"
+  }
 }
