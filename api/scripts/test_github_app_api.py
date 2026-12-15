@@ -95,7 +95,11 @@ def _provider(request: httpx.Request) -> httpx.Response:
         token = INSTALLATION_TOKEN if repo_id == REPOSITORY_ID else f"{INSTALLATION_TOKEN}-{repo_id}-read"
         _issued_tokens[token] = repo_id
         return httpx.Response(201, json={"token": token, "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()})
-    if path == f"/repos/{REPOSITORY}/branches":
+    if path == "/repos/thin-git-app/solutions/tags":
+        return httpx.Response(200, json=[{"name": "v1.0.0"}])
+    if path == "/repos/thin-git-app/solutions/releases":
+        return httpx.Response(200, json=[{"name": "Stable", "tag_name": "v1.0.0", "draft": False, "prerelease": False}])
+    if path in {f"/repos/{REPOSITORY}/branches", "/repos/thin-git-app/solutions/branches"}:
         return httpx.Response(200, json=[{"name": "main", "protected": False, "commit": {"sha": "0" * 40}}])
     return httpx.Response(404, json={"message": "unknown fixture operation"})
 
@@ -105,7 +109,7 @@ class _GitTransport(httpx.AsyncBaseTransport):
         self.external = httpx.AsyncHTTPTransport()
 
     async def handle_async_request(self, request):
-        if request.headers.get("Authorization") == f"Bearer {INSTALLATION_TOKEN}":
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") in _issued_tokens:
             return _provider(request)
         return await self.external.handle_async_request(request)
 
@@ -155,7 +159,8 @@ async def solution_repository(request: Request):
         (Path(directory) / "bifrost.solution.yaml").write_text(f"slug: {slug}\nname: Private Browser Fixture\nversion: 1.0.0\n")
         work.index.add(["bifrost.solution.yaml"])
         work.index.commit("Browser fixture")
-        work.git.push(str(path), "main")
+        work.create_tag("v1.0.0")
+        work.git.push(str(path), "main", "refs/tags/v1.0.0")
         work.close()
     remote.close()
     app.state.solution_fixture_slug = slug

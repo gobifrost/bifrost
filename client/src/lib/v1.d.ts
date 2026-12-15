@@ -4384,6 +4384,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Connections
+         * @description List non-secret connection inventory; workspace entries are informational only.
+         */
+        get: operations["get_connections_api_github_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/connections/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename Connection */
+        patch: operations["rename_connection_api_github_connections__source_id__patch"];
+        trace?: never;
+    };
+    "/api/github/connections/{source_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Workspace Setup From Connection
+         * @description Bind an explicit write-enabled connection to the current Workspace setup flow.
+         */
+        post: operations["workspace_setup_from_connection_api_github_connections__source_id__workspace_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/app/solution-sources/{source_id}": {
         parameters: {
             query?: never;
@@ -10646,6 +10703,26 @@ export interface paths {
         };
         /** Available Git Sources */
         get: operations["available_git_sources_api_solutions_git_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/solutions/git-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Available Git References
+         * @description List public or explicitly allowlisted Solution checkout references.
+         */
+        get: operations["available_git_references_api_solutions_git_references_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21983,6 +22060,11 @@ export interface components {
              * Format: password
              */
             client_secret: string;
+            /**
+             * Allow Workspace Write
+             * @default false
+             */
+            allow_workspace_write: boolean;
         };
         /** GitAppInstallation */
         GitAppInstallation: {
@@ -22031,6 +22113,11 @@ export interface components {
              * @default false
              */
             workflows: boolean;
+            /**
+             * Allow Workspace Write
+             * @default false
+             */
+            allow_workspace_write: boolean;
         };
         /** GitAppManifestResponse */
         GitAppManifestResponse: {
@@ -22096,6 +22183,8 @@ export interface components {
             installation_id: number;
             /** Repository Id */
             repository_id: number;
+            /** Name */
+            name?: string | null;
         };
         /** GitAppReuseRequest */
         GitAppReuseRequest: {
@@ -22297,6 +22386,16 @@ export interface components {
             /** App Name */
             app_name?: string | null;
         };
+        /** GitHubConnectionUpdate */
+        GitHubConnectionUpdate: {
+            /** Name */
+            name: string;
+        };
+        /** GitHubConnections */
+        GitHubConnections: {
+            /** Connections */
+            connections: components["schemas"]["SolutionGitSource"][];
+        };
         /**
          * GitHubRepoInfo
          * @description GitHub repository information
@@ -22340,6 +22439,11 @@ export interface components {
             repositories: components["schemas"]["GitHubRepoInfo"][];
             /** @description Auto-detected existing repository */
             detected_repo?: components["schemas"]["DetectedRepoInfo"] | null;
+        };
+        /** GitHubWorkspaceConnectionRequest */
+        GitHubWorkspaceConnectionRequest: {
+            /** Repository */
+            repository: string;
         };
         /**
          * GitOpRequest
@@ -31881,6 +31985,32 @@ export interface components {
             /** Size */
             size?: number | null;
         };
+        /** SolutionGitReference */
+        SolutionGitReference: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+            /** Protected */
+            protected?: boolean | null;
+            /** Tag Name */
+            tag_name?: string | null;
+            /** Prerelease */
+            prerelease?: boolean | null;
+            /** Draft */
+            draft?: boolean | null;
+        };
+        /** SolutionGitReferences */
+        SolutionGitReferences: {
+            /** Repository */
+            repository: string;
+            /** Branches */
+            branches: components["schemas"]["SolutionGitReference"][];
+            /** Tags */
+            tags: components["schemas"]["SolutionGitReference"][];
+            /** Releases */
+            releases: components["schemas"]["SolutionGitReference"][];
+        };
         /** SolutionGitSource */
         SolutionGitSource: {
             /**
@@ -31898,6 +32028,18 @@ export interface components {
             enabled: boolean;
             /** Repositories */
             repositories: components["schemas"]["GitAppRepository"][];
+            /** Name */
+            name?: string | null;
+            /**
+             * Can Write
+             * @default false
+             */
+            can_write: boolean;
+            /**
+             * Workspace Bound
+             * @default false
+             */
+            workspace_bound: boolean;
         };
         /** SolutionGitSources */
         SolutionGitSources: {
@@ -43306,6 +43448,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SolutionGitSources"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_connections_api_github_connections_get: {
+        parameters: {
+            query?: {
+                organization_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubConnections"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_connection_api_github_connections__source_id__patch: {
+        parameters: {
+            query?: {
+                organization_id?: string | null;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubConnectionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SolutionGitSource"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_setup_from_connection_api_github_connections__source_id__workspace_post: {
+        parameters: {
+            query?: {
+                organization_id?: string | null;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubWorkspaceConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitAppSetupResponse"];
                 };
             };
             /** @description Validation Error */
@@ -55251,6 +55498,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SolutionGitSources"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    available_git_references_api_solutions_git_references_get: {
+        parameters: {
+            query: {
+                repository_url: string;
+                source_id?: string | null;
+                organization_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SolutionGitReferences"];
                 };
             };
             /** @description Validation Error */

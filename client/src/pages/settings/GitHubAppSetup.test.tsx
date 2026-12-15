@@ -11,6 +11,7 @@ vi.mock("@/services/githubGitApp", () => ({
 	completeGitAppCallback: vi.fn(),
 	createGitApp: vi.fn(),
 	configureExistingGitApp: vi.fn(),
+	reuseSolutionGitApp: vi.fn(),
 	submitGitAppManifest: vi.fn(),
 	authorizeGitApp: vi.fn(),
 	openGitAppAuthorization: vi.fn(),
@@ -30,6 +31,10 @@ const ready = {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+		value: vi.fn(),
+		configurable: true,
+	});
 	vi.mocked(service.getGitAppSetup).mockResolvedValue(null);
 	vi.mocked(service.takeGitAppCallback).mockReturnValue(null);
 });
@@ -75,7 +80,7 @@ it("creates an App with least permissions and explicit visibility", async () => 
 			connectedWithApp={false}
 		/>,
 	);
-	await user.type(screen.getByLabelText("GitHub Owner"), "our-org");
+	await user.type(await screen.findByLabelText("GitHub Owner"), "our-org");
 	await user.click(
 		screen.getByRole("button", { name: /^Create GitHub App$/ }),
 	);
@@ -86,6 +91,7 @@ it("creates an App with least permissions and explicit visibility", async () => 
 			name: "Bifrost Git Sync",
 			public: false,
 			workflows: false,
+			allow_workspace_write: true,
 			purpose: "workspace",
 		}),
 	);
@@ -117,11 +123,12 @@ it("only returns the verified selected repository to the existing Git UI", async
 			connectedWithApp={false}
 		/>,
 	);
-	await user.selectOptions(
-		await screen.findByLabelText("Installation"),
-		"10",
+	await user.click(
+		await screen.findByRole("combobox", { name: "Installation" }),
 	);
-	await user.selectOptions(screen.getByLabelText("App Repository"), "20");
+	await user.click(screen.getByRole("option", { name: "org" }));
+	await user.click(screen.getByRole("combobox", { name: "Repository" }));
+	await user.click(screen.getByRole("option", { name: /org\/repo/ }));
 	await user.click(
 		screen.getByRole("button", { name: "Use Selected Repository" }),
 	);
@@ -129,6 +136,7 @@ it("only returns the verified selected repository to the existing Git UI", async
 });
 
 it("keeps an uncertain registration in recovery instead of offering another create", async () => {
+	const user = userEvent.setup();
 	vi.mocked(service.getGitAppSetup).mockResolvedValue({
 		...ready,
 		app_name: null,
@@ -145,9 +153,13 @@ it("keeps an uncertain registration in recovery instead of offering another crea
 	expect(
 		screen.queryByRole("button", { name: /^Create GitHub App$/ }),
 	).not.toBeInTheDocument();
+	await user.click(screen.getByRole("combobox", { name: "Setup Method" }));
 	expect(
-		screen.getByRole("radio", { name: "Use Existing App" }),
+		screen.getByRole("option", { name: "Use Existing App" }),
 	).toBeVisible();
+	expect(
+		screen.queryByRole("option", { name: "Create a New App" }),
+	).not.toBeInTheDocument();
 });
 
 it("removes an expired setup instead of offering unusable actions", async () => {
@@ -162,7 +174,8 @@ it("removes an expired setup instead of offering unusable actions", async () => 
 	render(
 		<GitHubAppSetup
 			onReady={vi.fn()}
-			onMigrated={onMigrated}
+			onMigrated={vi.fn()}
+			onRepositoryReset={onMigrated}
 			connectedWithApp={false}
 		/>,
 	);
@@ -209,4 +222,33 @@ it("shows callback failures without changing a working connection", async () => 
 	);
 	expect(await screen.findByRole("alert")).toHaveTextContent("cancelled");
 	expect(onMigrated).not.toHaveBeenCalled();
+});
+
+it("requests write access only when Workspace Sync is explicitly enabled", async () => {
+	const user = userEvent.setup();
+	render(
+		<GitHubAppSetup
+			purpose="solution"
+			sourceOrganizationId="organization"
+			initialSetup={null}
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+			connectedWithApp={false}
+		/>,
+	);
+	const write = await screen.findByRole("switch", {
+		name: "Allow Workspace Sync",
+	});
+	expect(write).not.toBeChecked();
+	await user.click(write);
+	await user.type(screen.getByLabelText("GitHub Owner"), "acme");
+	await user.click(screen.getByRole("button", { name: "Create GitHub App" }));
+	expect(service.createGitApp).toHaveBeenCalledWith(
+		expect.objectContaining({
+			allow_workspace_write: true,
+			organization_id: "organization",
+			public: false,
+			workflows: false,
+		}),
+	);
 });

@@ -79,6 +79,30 @@ def authorize(client, admin, setup_id):
     return response.json(), state
 
 
+def create_solution_source(client, admin, *, allow_workspace_write=False):
+    response = client.post(
+        "/api/github/app/manifest", headers=admin.headers,
+        json={"owner": "thin-git-app", "name": "Reusable Fixture App", "purpose": "solution",
+              "allow_workspace_write": allow_workspace_write},
+    )
+    assert response.status_code == 200, response.text
+    setup = response.json()
+    state = parse_qs(urlsplit(setup["registration_url"]).query)["state"][0]
+    response = client.post(
+        "/api/github/app/manifest/complete", headers=admin.headers,
+        json={"code": "fixture-manifest-" + setup["setup_id"], "state": state},
+    )
+    assert response.status_code == 200, response.text
+    authorized, _ = authorize(client, admin, setup["setup_id"])
+    response = client.post(
+        "/api/github/app/select", headers=admin.headers,
+        json={"setup_id": authorized["setup_id"], "installation_id": 2718, "repository_id": 1618,
+              "name": "Reusable private Solutions"},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 @pytest.mark.asyncio
 async def test_manifest_callback_encrypts_credentials_and_replays_without_registration(e2e_client, platform_admin, db_session, preserve_git_configuration):
     started, state = start(e2e_client, platform_admin)
@@ -115,6 +139,48 @@ def test_authorization_callback_is_single_use_and_repository_binding_is_verified
         assert response.status_code == 403, response.text
     forged = e2e_client.post("/api/github/app/manifest/complete", headers=platform_admin.headers, json={"code": "fixture-manifest-code", "state": "manifest.forged"})
     assert forged.status_code == 403
+
+
+def test_saved_app_connection_can_create_a_generation_fenced_workspace_setup(
+    e2e_client, platform_admin, preserve_git_configuration, empty_app_remote, isolated_git_workspace,
+):
+    source = create_solution_source(e2e_client, platform_admin, allow_workspace_write=True)
+    try:
+        response = e2e_client.post(
+            f"/api/github/connections/{source['source_id']}/workspace",
+            headers=platform_admin.headers,
+            json={"repository": "thin-git-app/workspace"},
+        )
+
+        assert response.status_code == 200, response.text
+        setup = response.json()
+        assert setup["purpose"] == "workspace"
+        assert setup["stage"] == "ready"
+        preview = e2e_client.post(
+            "/api/github/connect/preview", headers=platform_admin.headers,
+            json={"repository_url": "thin-git-app/workspace", "branch": "main", "app_setup_id": setup["setup_id"]},
+        )
+        assert preview.status_code == 200, preview.text
+
+        renamed = e2e_client.patch(
+            f"/api/github/connections/{source['source_id']}", headers=platform_admin.headers,
+            json={"name": "Connection generation changed"},
+        )
+        assert renamed.status_code == 200, renamed.text
+        rejected = e2e_client.post(
+            "/api/github/connect/preview", headers=platform_admin.headers,
+            json={"repository_url": "thin-git-app/workspace", "branch": "main", "app_setup_id": setup["setup_id"]},
+        )
+        assert rejected.status_code == 409, rejected.text
+    finally:
+        disconnected = e2e_client.delete(
+            f"/api/github/app/solution-sources/{source['source_id']}", headers=platform_admin.headers,
+        )
+        assert disconnected.status_code == 204, disconnected.text
+        removed = e2e_client.delete(
+            f"/api/github/app/solution-sources/{source['source_id']}/credentials", headers=platform_admin.headers,
+        )
+        assert removed.status_code == 204, removed.text
 
 
 @pytest.mark.parametrize(("code", "expected_status", "detail"), [
@@ -365,3 +431,24 @@ async def test_setup_cleanup_scrubs_expired_secrets_and_deletes_old_rows(
     await db_session.refresh(ready_old)
     old_payload = json.loads(_get_fernet().decrypt(ready_old.value_bytes))
     assert "private_key" not in old_payload["app"]
+
+
+@pytest.mark.asyncio
+async def test_personal_token_setup_preserves_existing_workspace_connection(
+    e2e_client, platform_admin, db_session, preserve_git_configuration,
+):
+    repo_url = "https://github.com/thin-git-app/workspace"
+    await save_github_config(
+        db_session, preserve_git_configuration, "current-fixture-pat", repo_url,
+        "existing-branch", platform_admin.email,
+    )
+
+    response = e2e_client.post(
+        "/api/github/validate", headers=platform_admin.headers,
+        json={"token": "replacement-fixture-pat"},
+    )
+
+    assert response.status_code == 409, response.text
+    config = await get_github_config(db_session, preserve_git_configuration)
+    assert config is not None
+    assert (config.repo_url, config.branch, config.token) == (repo_url, "existing-branch", "current-fixture-pat")

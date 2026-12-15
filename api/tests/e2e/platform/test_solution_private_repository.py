@@ -132,6 +132,8 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
 
     try:
         publish('1.0.0')
+        work.create_tag('v1.0.0')
+        work.git.push(str(remote_path), 'refs/tags/v1.0.0')
         body = {'repo_url': 'https://github.com/thin-git-app/solutions', 'git_source_id': source['source_id'], 'organization_id': org1['id']}
         preview = e2e_client.post('/api/solutions/install/preview-repo', headers=platform_admin.headers, json=body)
         assert preview.status_code == 200, preview.text
@@ -143,6 +145,11 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         assert solution['git_source_id'] == source['source_id']
         assert solution['version'] == '1.0.0'
         publish('1.1.0')
+        # Preview the published release while the tracked branch has newer code.
+        release = e2e_client.post('/api/solutions/install/preview-repo',
+            headers=platform_admin.headers, json={**body, 'git_ref': 'v1.0.0'})
+        assert release.status_code == 200, release.text
+        assert release.json()['version'] == '1.0.0'
         # Evict the read token to prove the subprocess mints a fresh scoped token.
         from src.core.cache.redis_client import get_shared_redis
         redis = await get_shared_redis()
@@ -167,3 +174,26 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         work.close()
         remote.close()
         shutil.rmtree(remote_path)
+
+
+@pytest.mark.asyncio
+async def test_named_connection_preserves_grants_and_rejects_other_organizations(
+    e2e_client, platform_admin, org1, org2, source,
+):
+    connection_id = source['source_id']
+    path = f"/api/github/connections/{connection_id}"
+    params = {'organization_id': org1['id']}
+    renamed = e2e_client.patch(path, params=params, headers=platform_admin.headers, json={'name': 'Catalog'})
+    assert renamed.status_code == 200, renamed.text
+    wrong_scope = e2e_client.patch(path, params={'organization_id': org2['id']},
+        headers=platform_admin.headers, json={'name': 'Different organization'})
+    assert wrong_scope.status_code == 404, wrong_scope.text
+    listed = e2e_client.get('/api/github/connections', params=params, headers=platform_admin.headers)
+    assert listed.status_code == 200, listed.text
+    saved = next(c for c in listed.json()['connections'] if c['id'] == connection_id)
+    assert saved['name'] == 'Catalog'
+    assert not saved['can_write']
+    assert [r['id'] for r in saved['repositories']] == [1619]
+    refused = e2e_client.get('/api/solutions/git-references', headers=platform_admin.headers,
+        params={**params, 'source_id': connection_id, 'repository_url': 'https://github.com/acme/other'})
+    assert refused.status_code == 403, refused.text

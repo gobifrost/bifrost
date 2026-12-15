@@ -8,6 +8,7 @@ import sys
 import webbrowser
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID
 
 import click
@@ -16,9 +17,12 @@ import httpx
 from bifrost.client import BifrostClient
 from bifrost.commands.base import json_output_option, output_result, pass_resolver, run_async
 from bifrost.commands.solution import (
+    _resolve_install_org,
     connect_solution_git,
     disconnect_solution_git,
     list_solution_installs,
+    match_git_connection,
+    named_solution_source,
     resolve_solution_git_ref,
 )
 from bifrost.git_commands import run_git_connect
@@ -26,11 +30,12 @@ from bifrost.git_commands import run_git_connect
 
 @click.group("connections")
 def connections_group() -> None:
-    """List, create, or delete Git connections."""
+    """Set up GitHub access and manage Git connections."""
 
 
 SOURCE_TYPES = click.Choice(["workspace", "solution"])
 WORKSPACE_CONFIG = "/api/github/config"
+APP_SETUP = "/api/github/app/setup"
 
 
 def _check_response(response: httpx.Response, action: str) -> None:
@@ -60,6 +65,30 @@ def _render_connections(rows: list[dict[str, Any]]) -> None:
             click.echo(f"  App {row['app_name']}")
         if row["git_source_id"]:
             click.echo(f"  Git Source ID {row['git_source_id']}")
+
+
+@connections_group.command("saved")
+@json_output_option
+@click.pass_context
+@pass_resolver
+@run_async
+async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwargs: Any) -> None:
+    """List saved GitHub App connections available in the current workspace."""
+    response = await client.get("/api/github/connections")
+    _check_response(response, "Could not read GitHub connections")
+
+    def render(rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            click.echo("No saved GitHub Apps.")
+        for row in rows:
+            access = "Read and write" if row["can_write"] else "Read only"
+            if row.get("workspace_bound"):
+                access = "Workspace only"
+            if not row["enabled"]:
+                access = "Disconnected"
+            click.echo(f"{row['id']}  {row.get('name') or row['app_name']}  {access}")
+
+    output_result(response.json()["connections"], ctx=ctx, human=render)
 
 
 @connections_group.command("list")
@@ -125,23 +154,113 @@ async def delete_connection(
     click.echo("Disconnected Workspace Sync from Git and removed its saved credentials.")
 
 
-def _wait_for_browser_setup(client: BifrostClient, instructions: str) -> None:
-    url = f"{client.api_url}/settings/github"
-    message = f"{instructions} Sign in to Settings with the same Bifrost account as the CLI. Open {url}."
-    if not sys.stdin.isatty() or os.environ.get("BIFROST_NONINTERACTIVE") == "1":
-        raise click.ClickException(f"{message} Then run this command again.")
-    click.echo(message, err=True)
+def _setup_url(client: BifrostClient, purpose: str, scope: str | None = None) -> str:
+    query = {"setup": purpose}
+    if scope is not None:
+        query["scope"] = scope
+    return f"{client.api_url.rstrip('/')}/settings/github?{urlencode(query)}"
+
+
+def _can_open_browser() -> bool:
+    return sys.stdin.isatty() and os.environ.get("BIFROST_NONINTERACTIVE") != "1"
+
+
+def _open_setup_url(url: str) -> None:
     try:
         webbrowser.open(url)
     except webbrowser.Error:
         pass  # The URL is already printed for manual completion.
-    click.prompt("Press Enter after selecting the repository", default="", show_default=False, err=True)
+
+
+def _wait_for_browser_setup(url: str, instructions: str) -> None:
+    message = f"{instructions} Sign in with the same Bifrost account as the CLI. Open {url}."
+    if not _can_open_browser():
+        raise click.ClickException(f"{message} Then run this command again.")
+    click.echo(message, err=True)
+    _open_setup_url(url)
+    click.prompt("Press Enter when GitHub setup is complete", default="", show_default=False, err=True)
+
+
+async def _latest_app_setup(client: BifrostClient, source: str) -> dict[str, Any] | None:
+    response = (
+        await client.get(APP_SETUP)
+        if source == "workspace"
+        else await client.get(APP_SETUP, params={"purpose": source})
+    )
+    _check_response(response, "Could not read GitHub App setup")
+    return response.json()
+
+
+@connections_group.command("setup")
+@click.option("--source", type=SOURCE_TYPES, default="workspace", show_default=True)
+@click.option("--personal-token", is_flag=True, help="Open Personal Access Token setup for Workspace Sync.")
+@click.option("--reuse-workspace-app", is_flag=True, help="Start private Solution access using the workspace App.")
+@click.option("--org", help="Solution organization ID or name. Defaults to your organization.")
+@click.option("--global", "is_global", is_flag=True, help="Use the Global Solution scope.")
+@click.option("--no-browser", is_flag=True, help="Print the setup URL without opening a browser.")
+@click.pass_context
+@pass_resolver
+@run_async
+async def setup_connection(
+    ctx: click.Context, source: str, personal_token: bool, reuse_workspace_app: bool,
+    org: str | None, is_global: bool, no_browser: bool, *, client: BifrostClient, **_kwargs: Any,
+) -> None:
+    """Open GitHub setup in Bifrost. GitHub approvals happen in the browser."""
+    if source == "workspace" and (org is not None or is_global or reuse_workspace_app):
+        raise click.UsageError("--org, --global and --reuse-workspace-app apply only to Solution repositories.", ctx)
+    if source == "solution" and personal_token:
+        raise click.UsageError("--personal-token applies only to Workspace Sync.", ctx)
+    scope = None
+    if source == "solution" and (org is not None or is_global or reuse_workspace_app):
+        organization_id = await _resolve_install_org(client, org, is_global)
+        scope = organization_id or "global"
+        if reuse_workspace_app:
+            response = await client.post("/api/github/app/reuse", json={"organization_id": organization_id})
+            _check_response(response, "Could not reuse the workspace App")
+    url = _setup_url(client, "token" if personal_token else source, scope)
+    click.echo(url)
+    if not no_browser and _can_open_browser():
+        _open_setup_url(url)
+
+
+@connections_group.command("setup-status")
+@click.option("--source", type=SOURCE_TYPES, default="workspace", show_default=True)
+@json_output_option
+@click.pass_context
+@pass_resolver
+@run_async
+async def setup_status(
+    ctx: click.Context, source: str, *, client: BifrostClient, **_kwargs: Any,
+) -> None:
+    """Show the latest GitHub App setup for the signed-in Bifrost account."""
+    setup = await _latest_app_setup(client, source)
+    if setup is None:
+        output_result(None, ctx=ctx, human=lambda _: click.echo("No GitHub App setup found."))
+        return
+    active = setup["stage"] == "connected"
+    expired = not active and datetime.fromisoformat(setup["expires_at"]) <= datetime.now(timezone.utc)
+    result = {
+        "setup_id": setup["setup_id"],
+        "purpose": source,
+        "stage": setup["stage"],
+        "app_name": setup.get("app_name"),
+        "expires_at": setup["expires_at"],
+        "expired": expired,
+        "source_organization_id": setup.get("source_organization_id"),
+        "source_id": setup.get("source_id"),
+    }
+    output_result(
+        result, ctx=ctx,
+        human=lambda row: click.echo(
+            f"{row['app_name'] or 'GitHub App'}  "
+            f"{'Setup Expired' if row['expired'] else row['stage'].replace('_', ' ').title()}  "
+            f"{row['setup_id']}"
+        ),
+    )
 
 
 async def _ready_workspace_setup(client: BifrostClient) -> str | None:
-    response = await client.get("/api/github/app/setup")
-    _check_response(response, "Could not read Workspace Sync App setup")
-    setup = response.json()
+    setup = await _latest_app_setup(client, "workspace")
     if setup and setup["stage"] == "ready":
         expires_at = datetime.fromisoformat(setup["expires_at"])
         if expires_at > datetime.now(timezone.utc):
@@ -149,17 +268,40 @@ async def _ready_workspace_setup(client: BifrostClient) -> str | None:
     return None
 
 
-async def _workspace_setup_id(client: BifrostClient, repository: str) -> str:
+async def _workspace_setup_id(client: BifrostClient, repository: str, personal_token: bool, connection: str | None = None) -> str | None:
     config = await _workspace_config(client)
     if config["configured"]:
         raise click.ClickException(
             "Workspace Sync is already connected. Disconnect it before creating another connection."
         )
+    if connection is not None:
+        response = await client.get("/api/github/connections")
+        _check_response(response, "Could not read GitHub connections")
+        saved = match_git_connection(
+            [item for item in response.json()["connections"] if not item.get("workspace_bound")], connection,
+        )
+        if not saved["can_write"]:
+            raise click.ClickException("Workspace Sync requires a connection with write access.")
+        repo = repository.strip().rstrip("/").removesuffix(".git").removeprefix("https://github.com/")
+        prepared = await client.post(f"/api/github/connections/{saved['id']}/workspace", json={"repository": repo})
+        _check_response(prepared, "Could not verify workspace access")
+        return prepared.json()["setup_id"]
+    if personal_token:
+        if not config.get("token_saved") or config.get("auth_kind") == "app":
+            _wait_for_browser_setup(
+                _setup_url(client, "token"),
+                "Validate and save a personal token in Workspace Sync. Leave the connection review to the CLI",
+            )
+            config = await _workspace_config(client)
+        if config["configured"] or not config.get("token_saved") or config.get("auth_kind") == "app":
+            raise click.ClickException("Workspace Sync requires a saved personal token and an unconnected workspace.")
+        return None
+
     setup_id = await _ready_workspace_setup(client)
     if setup_id is None:
         _wait_for_browser_setup(
-            client,
-            f"In Workspace Sync, authorize a GitHub App and select {repository}. Leave the connection review to the CLI.",
+            _setup_url(client, "workspace"),
+            f"In Workspace Sync, authorize a GitHub App and select {repository}. Leave the connection review to the CLI",
         )
         setup_id = await _ready_workspace_setup(client)
     if setup_id is None:
@@ -199,8 +341,8 @@ async def _solution_source_id(
     if match is None:
         scope = solution.get("organization_id") or "Global"
         _wait_for_browser_setup(
-            client,
-            f"In Solution Repositories, select scope {scope}, authorize a GitHub App, and select {repository}.",
+            _setup_url(client, "solution", solution.get("organization_id") or "global"),
+            f"In GitHub Connections, authorize a GitHub App for {scope} and select {repository}",
         )
         match = await lookup()
     if match is None:
@@ -214,8 +356,10 @@ async def _solution_source_id(
 @click.option("--solution", "solution_ref", help="Solution install ID or slug.")
 @click.option("--ref", "--branch", "git_ref", default="main", show_default=True, help="Git ref for the connection.")
 @click.option("--subpath", help="Path to the Solution in the repository.")
+@click.option("--connection", help="Saved GitHub connection name or ID.")
 @click.option("--git-source-id", type=click.UUID, help="Authorized Solution Git source ID.")
 @click.option("--public", "public_repository", is_flag=True, help="Connect a public Solution repository without an App.")
+@click.option("--personal-token", is_flag=True, help="Use a saved Personal Access Token for Workspace Sync.")
 @click.option("--strategy", type=click.Choice(["publish-local", "start-from-remote", "reconcile"]), help="Workspace connection strategy.")
 @click.option("--decision", multiple=True, help="Resolve a Workspace conflict as PATH=local or PATH=remote.")
 @click.option("--confirm-destructive", is_flag=True, help="Allow the Workspace strategy to discard reviewed local content.")
@@ -223,12 +367,17 @@ async def _solution_source_id(
 @pass_resolver
 def create_connection(
     ctx: click.Context, repository: str, source: str, solution_ref: str | None, git_ref: str, subpath: str | None,
-    git_source_id: UUID | None, public_repository: bool, strategy: str | None, decision: tuple[str, ...],
+    git_source_id: UUID | None, connection: str | None, public_repository: bool, personal_token: bool,
+    strategy: str | None, decision: tuple[str, ...],
     confirm_destructive: bool, *, client: BifrostClient, **_kwargs: Any,
 ) -> None:
     """Connect an existing workspace or Solution to a repository."""
+    if connection is not None and (public_repository or personal_token or git_source_id is not None):
+        raise click.UsageError("--connection cannot be combined with --public, --personal-token or --git-source-id.", ctx)
     _require_correct_target(ctx, source, solution_ref)
     if solution_ref is not None:
+        if personal_token:
+            raise click.UsageError("--personal-token applies only to Workspace Sync.", ctx)
         if strategy or decision or confirm_destructive:
             raise click.UsageError("Workspace strategy options apply only to Workspace Sync.", ctx)
         if public_repository and git_source_id is not None:
@@ -236,9 +385,12 @@ def create_connection(
 
         async def connect() -> None:
             solution = await resolve_solution_git_ref(client, solution_ref)
-            source_id = None if public_repository else await _solution_source_id(
-                client, solution, repository, str(git_source_id) if git_source_id is not None else None,
-            )
+            if connection is not None:
+                source_id = await named_solution_source(client, connection, solution.get("organization_id"))
+            else:
+                source_id = None if public_repository else await _solution_source_id(
+                    client, solution, repository, str(git_source_id) if git_source_id is not None else None,
+                )
             await connect_solution_git(client, solution["id"], repository, subpath, git_ref, source_id)
 
         asyncio.run(connect())
@@ -252,7 +404,7 @@ def create_connection(
         if not separator or not path or choice not in {"local", "remote"}:
             raise click.UsageError("--decision must be PATH=local or PATH=remote.", ctx)
         decisions[path] = choice
-    setup_id = asyncio.run(_workspace_setup_id(client, repository))
+    setup_id = asyncio.run(_workspace_setup_id(client, repository, personal_token, connection))
     ctx.exit(run_git_connect(
         client, repository, branch=git_ref, strategy=strategy, decisions=decisions,
         confirm_destructive=confirm_destructive, app_setup_id=setup_id,

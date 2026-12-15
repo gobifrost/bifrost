@@ -242,7 +242,6 @@ export function SolutionGitReferencePicker({
 		(reference) => ({
 			label: `Branch: ${reference.name}`,
 			value: reference.value,
-			detail: "Branch",
 		}),
 	);
 	const branchValues = new Set(branchChoices.map((choice) => choice.value));
@@ -263,7 +262,6 @@ export function SolutionGitReferencePicker({
 			.map((reference) => ({
 				label: `Tag: ${reference.name}`,
 				value: reference.value,
-				detail: "Tag",
 			})),
 	];
 	const seenReferenceValues = new Set<string>();
@@ -336,8 +334,8 @@ export function SolutionGitReferencePicker({
 				</p>
 			)}
 			<p className="text-xs text-muted-foreground">
-				Choose a listed branch, tag, or release, or enter its named ref.
-				Commit SHAs are not supported.
+				A branch follows new commits on sync. A release stays on its
+				tag.
 			</p>
 		</div>
 	);

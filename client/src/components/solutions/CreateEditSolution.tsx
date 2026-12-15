@@ -1707,8 +1707,7 @@ function RepoBody({
 								: "Install from a repository"}
 				</DialogTitle>
 				<DialogDescription>
-					Point at a GitHub repository, resolve what it installs, and
-					install.
+					Choose a repository and version to preview the Solution.
 				</DialogDescription>
 			</DialogHeader>
 
@@ -1741,26 +1740,31 @@ function RepoBody({
 					}
 				/>
 				<div className="space-y-3">
-					<div className="space-y-1.5">
-						<Label htmlFor="repo-url">
-							Repository URL
-							<span className="ml-1 text-destructive" aria-hidden>
-								*
-							</span>
-						</Label>
-						<Input
-							disabled={previewMutation.isPending}
-							id="repo-url"
-							readOnly={gitSourceId !== null}
-							data-testid="repo-url"
-							value={repoUrl}
-							placeholder="https://github.com/org/repo"
-							onChange={(e) => {
-								setRepoUrl(e.target.value);
-								clearPreview();
-							}}
-						/>
-					</div>
+					{gitSourceId === null && (
+						<div className="space-y-1.5">
+							<Label htmlFor="repo-url">
+								Repository URL
+								<span
+									className="ml-1 text-destructive"
+									aria-hidden
+								>
+									*
+								</span>
+							</Label>
+							<Input
+								disabled={previewMutation.isPending}
+								id="repo-url"
+
+								data-testid="repo-url"
+								value={repoUrl}
+								placeholder="https://github.com/org/repo"
+								onChange={(e) => {
+									setRepoUrl(e.target.value);
+									clearPreview();
+								}}
+							/>
+						</div>
+					)}
 					<div className="space-y-3">
 						<div className="space-y-1.5">
 							<Label htmlFor="repo-subpath">Subfolder</Label>

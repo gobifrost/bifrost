@@ -367,6 +367,31 @@ async def resolve_solution_git_ref(client: BifrostClient, solution_ref: str) -> 
     return matches[0]
 
 
+def match_git_connection(sources: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """Resolve an ID or unambiguous name only within the requested scope."""
+    matches = [source for source in sources if source["id"] == name]
+    if not matches:
+        matches = [
+            source for source in sources
+            if (source.get("name") or source["app_name"]).casefold() == name.casefold()
+        ]
+    if len(matches) > 1:
+        raise click.ClickException("Multiple connections have this name. Specify the connection ID.")
+    if not matches or not matches[0]["enabled"]:
+        raise click.ClickException("No enabled GitHub connection matches in this organization.")
+    return matches[0]
+
+
+async def named_solution_source(
+    client: BifrostClient, name: str, organization_id: str | None, explicit: bool = True,
+) -> str:
+    params = {"organization_id": organization_id or ""} if explicit else {}
+    response = await client.get("/api/solutions/git-sources", params=params)
+    if response.status_code != 200:
+        raise click.ClickException(f"Could not list GitHub connections ({response.status_code}).")
+    return match_git_connection(response.json()["sources"], name)["id"]
+
+
 @solution_group.command(
     name="install-repo",
     help="Install a Solution from a repository and make Git its sole writer.",
@@ -374,21 +399,28 @@ async def resolve_solution_git_ref(client: BifrostClient, solution_ref: str) -> 
 @click.argument("repository_url")
 @click.option("--subpath", "repo_subpath", default=None, help="Solution workspace path inside the repository.")
 @click.option("--ref", "git_ref", default="main", show_default=True, help="Git ref to install.")
+@click.option("--connection", help="Saved GitHub connection name or ID in the install organization.")
 @click.option("--git-source-id", default=None, help="Authorized Solution GitHub App source UUID.")
 @org_option
-def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str, git_source_id: str | None, org: str | None, is_global: bool) -> None:
+def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str, git_source_id: str | None, connection: str | None, org: str | None, is_global: bool) -> None:
     """Install from Git; local ``solution deploy`` is refused afterwards."""
+
+    if connection is not None and git_source_id is not None:
+        raise click.UsageError("Specify either --connection or --git-source-id.")
 
     async def _run() -> int:
         client = BifrostClient.get_instance(require_auth=True)
         target = await resolve_org_target(org, is_global, RefResolver(client))
+        source_id = await named_solution_source(
+            client, connection, target.organization_id, target.is_set,
+        ) if connection is not None else git_source_id
         response = await client.post(
             "/api/solutions/install/from-repo",
             json={
                 "repo_url": repository_url,
                 "repo_subpath": repo_subpath,
                 "git_ref": git_ref,
-                **({"git_source_id": git_source_id} if git_source_id is not None else {}),
+                **({"git_source_id": source_id} if source_id is not None else {}),
                 **({"organization_id": target.organization_id} if target.is_set else {}),
             },
         )
@@ -419,7 +451,7 @@ def _render_solution_git_sources(result: dict[str, Any]) -> None:
         return
     for source in sources:
         status = "Connected" if source["enabled"] else "Disconnected"
-        click.echo(f"{source['id']}  {status}  {source['app_name']}")
+        click.echo(f"{source['id']}  {status}  {source.get('name') or source['app_name']}")
         for repository in source["repositories"]:
             click.echo(f"  {repository['full_name']}")
 
@@ -438,6 +470,42 @@ def solution_git_sources_cmd(ctx: click.Context, org: str | None, is_global: boo
             raise click.ClickException(f"Could not list Solution Git sources ({response.status_code}): {response.text[:200]}")
         output_result(response.json(), ctx=ctx, human=_render_solution_git_sources)
     asyncio.run(_run())
+
+
+@solution_git_group.command(name="refs")
+@click.argument("repository_url")
+@click.option("--connection", help="Saved GitHub connection name or ID. Omit for public repositories.")
+@org_option
+@json_output_option
+@click.pass_context
+def solution_git_refs_cmd(
+    ctx: click.Context, repository_url: str, connection: str | None, org: str | None, is_global: bool,
+) -> None:
+    """List branches, tags and GitHub releases. Pass the desired value to --ref."""
+    def render(data: dict[str, Any]) -> None:
+        for kind in ("releases", "tags", "branches"):
+            for ref in data[kind]:
+                if ref.get("draft"):
+                    continue
+                label = " (prerelease)" if ref.get("prerelease") else ""
+                click.echo(f"{kind}  {ref['value']}  {ref['name']}{label}")
+
+    async def run() -> None:
+        client = BifrostClient.get_instance(require_auth=True)
+        target = await resolve_org_target(org, is_global, RefResolver(client))
+        params = {"repository_url": repository_url}
+        if target.is_set:
+            params["organization_id"] = target.organization_id or ""
+        if connection is not None:
+            params["source_id"] = await named_solution_source(
+                client, connection, target.organization_id, target.is_set,
+            )
+        response = await client.get("/api/solutions/git-references", params=params)
+        if response.status_code != 200:
+            raise click.ClickException(f"Could not list GitHub references ({response.status_code}): {response.text[:200]}")
+        output_result(response.json(), ctx=ctx, human=render)
+
+    asyncio.run(run())
 
 
 @solution_git_group.command(name="delete-source")
@@ -464,17 +532,24 @@ def solution_git_delete_source_cmd(source_id: UUID, org: str | None, is_global: 
 @click.argument("repository_url")
 @click.option("--subpath", "repo_subpath", default=None, help="Solution workspace path inside the repository.")
 @click.option("--ref", "git_ref", default="main", show_default=True, help="Git ref to update from.")
+@click.option("--connection", help="Saved GitHub connection name or ID in the install organization.")
 @click.option("--git-source-id", default=None, help="Authorized Solution GitHub App source UUID. Omit for a public repository.")
 def solution_git_connect_cmd(
-    solution_ref: str, repository_url: str, repo_subpath: str | None, git_ref: str, git_source_id: str | None
+    solution_ref: str, repository_url: str, repo_subpath: str | None, git_ref: str, git_source_id: str | None,
+    connection: str | None,
 ) -> None:
     """Connect an existing install; repository updates become its sole writer."""
 
+    if connection is not None and git_source_id is not None:
+        raise click.UsageError("Specify either --connection or --git-source-id.")
     client = BifrostClient.get_instance(require_auth=True)
 
     async def _run() -> None:
         solution = await resolve_solution_git_ref(client, solution_ref)
-        await connect_solution_git(client, solution["id"], repository_url, repo_subpath, git_ref, git_source_id)
+        source_id = await named_solution_source(
+            client, connection, solution.get("organization_id"),
+        ) if connection is not None else git_source_id
+        await connect_solution_git(client, solution["id"], repository_url, repo_subpath, git_ref, source_id)
 
     asyncio.run(_run())
 

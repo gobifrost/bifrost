@@ -255,6 +255,10 @@ async def latest_setup(db: AsyncSession, user_id: str, scope: UUID | None, purpo
     current = None
     for row in rows:
         _, candidate = await _row(db, UUID(row.key), user_id, scope, expired_ok=True)
+        # Saved connections are selected from the inventory. Their temporary
+        # review drafts have no OAuth session or installation picker to resume.
+        if candidate.get("connection_source_id"):
+            continue
         if candidate.get("purpose", "workspace") == purpose:
             current = (row, candidate)
             break
@@ -306,8 +310,10 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
     origin = external_origin()
     setup_id = uuid4()
     config = await get_github_config(db, scope)
+    allow_workspace_write = request.purpose == "workspace" or request.allow_workspace_write
     payload = {"stage": "registration", "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(),
-               "purpose": request.purpose, "workflows": request.workflows if request.purpose == "workspace" else False,
+               "purpose": request.purpose, "workflows": request.workflows if allow_workspace_write else False,
+               "allow_workspace_write": allow_workspace_write,
                "prior_generation": config.generation if config else None}
     target_scope = request.organization_id if "organization_id" in request.model_fields_set else scope
     payload["source_scope"] = str(target_scope) if target_scope is not None else None
@@ -316,7 +322,7 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
     await _save(db, row, payload)
     state = await _state(setup_id, user_id, scope, "manifest")
     action = "https://github.com/settings/apps/new" if request.owner_type == "user" else f"https://github.com/organizations/{request.owner}/settings/apps/new"
-    permissions = {"contents": "read" if request.purpose == "solution" else "write"}
+    permissions = {"contents": "write" if allow_workspace_write else "read"}
     if payload["workflows"]:
         permissions["workflows"] = "write"
     return {**setup_response(setup_id, payload).model_dump(mode="json"),
@@ -362,14 +368,16 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         return setup_response(setup_id, payload)
 
 
-async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None) -> GitAppSetupResponse:
+async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False) -> GitAppSetupResponse:
     identity = await _request("GET", "/app", app_jwt(app))
     if int(identity["id"]) != int(app["id"]):
         raise fail("The private key does not belong to this App.", 403)
     setup_id = uuid4()
     config = await get_github_config(db, scope)
     app.update(slug=identity["slug"], name=identity["name"])
-    payload = {"app": app, "purpose": purpose, "stage": "authorization", "workflows": purpose == "workspace" and identity.get("permissions", {}).get("workflows") == "write",
+    workspace_write = purpose == "workspace" or allow_workspace_write
+    payload = {"app": app, "purpose": purpose, "stage": "authorization", "allow_workspace_write": workspace_write,
+               "workflows": workspace_write and identity.get("permissions", {}).get("workflows") == "write",
                "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(), "prior_generation": config.generation if config else None}
     payload["source_scope"] = str(source_scope) if source_scope is not None else None
     row = SystemConfig(category="github_setup", key=str(setup_id), organization_id=scope, created_by=str(user_id))
@@ -468,11 +476,13 @@ async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: 
         raise fail("This installation is not accessible to the authorizing user.", 403)
     installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
     contents = installation["permissions"].get("contents")
-    allowed = {"read", "write"} if payload.get("purpose") == "solution" else {"write"}
+    requires_write = payload.get("purpose", "workspace") == "workspace" or bool(payload.get("allow_workspace_write"))
+    allowed = {"write"} if requires_write else {"read", "write"}
     if installation.get("suspended_at") or contents not in allowed:
         raise fail("The installation does not grant the required Contents access.", 403)
     repos = await _pages(f"/user/installations/{installation_id}/repositories", await _user_token(setup_id), "repositories")
-    payload.update(installation_id=installation_id, repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])
+    payload.update(installation_id=installation_id, can_write=contents == "write",
+                   repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])
     await _save(db, row, payload)
     return setup_response(setup_id, payload)
 
@@ -519,7 +529,7 @@ def _check_connected_repository(current: GitHubConfig | None, repository_url: st
         raise fail("Select the connected repository to migrate authentication, or disconnect before changing repositories.", 409)
 
 
-async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: int, repository_id: int, user_id: str, scope: UUID | None, updated_by: str) -> GitAppSetupResponse:
+async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: int, repository_id: int, user_id: str, scope: UUID | None, updated_by: str, name: str | None = None) -> GitAppSetupResponse:
     _, previous = await _row(db, setup_id, user_id, scope)
     if previous.get("purpose") == "solution" and previous["stage"] == "connected":
         if previous["installation_id"] != installation_id or previous["repository"]["id"] != repository_id:
@@ -530,6 +540,8 @@ async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: i
     if payload.get("purpose") == "solution":
         from shared.solution_git_sources import save_verified_source
         target_scope = UUID(payload["source_scope"]) if payload.get("source_scope") else None
+        if name is not None:
+            payload["connection_name"] = name
         source = await save_verified_source(db, payload, target_scope, updated_by)
         payload.update(source_id=str(source.id), stage="connected")
         payload["app"] = {key: value for key, value in payload["app"].items() if key not in {"private_key", "client_secret"}}
@@ -553,6 +565,8 @@ async def activate(db: AsyncSession, config: GitHubConfig, branch: str, updated_
     assert config.setup_id is not None
     row, payload = await _row(db, config.setup_id, config.setup_user_id or "", config.scope, expired_ok=config.setup_executing)
     await lock_github_config(db, config.scope)
+    if payload.get("connection_source_id"):
+        await GitAppCredentials(db, config)._current()
     current = await get_github_config(db, config.scope)
     if (current.generation if current else None) != payload["prior_generation"]:
         raise fail("The GitHub connection changed during setup. Review it before connecting.", 409)
@@ -576,6 +590,13 @@ class GitAppCredentials:
             _, payload = await _row(self.db, self.config.setup_id, self.config.setup_user_id or "", self.config.scope, expired_ok=self.config.setup_executing)
             if payload["stage"] != "ready" or payload["repository"]["id"] != self.config.app["repository_id"]:
                 raise fail("The pending GitHub connection changed.", 409)
+            if payload.get("connection_source_id"):
+                from shared.solution_git_sources import load_source
+
+                source_scope = UUID(payload["connection_source_scope"]) if payload.get("connection_source_scope") else None
+                _, source = await load_source(self.db, UUID(payload["connection_source_id"]), source_scope)
+                if source.get("generation") != payload.get("connection_source_generation") or not source.get("can_write"):
+                    raise fail("The saved GitHub connection changed. Create a new Workspace setup.", 409)
             if payload.get("purpose", "workspace") == "workspace":
                 current = await get_github_config(self.db, self.config.scope)
                 if (current.generation if current else None) != payload["prior_generation"]:

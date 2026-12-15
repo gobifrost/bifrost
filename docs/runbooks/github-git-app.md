@@ -19,17 +19,32 @@ working until an administrator explicitly migrates them.
   organization policies can require an owner's approval.
 - Have an existing GitHub repository. Create it in GitHub before setup if needed.
 
+## Reuse a Saved Connection
+
+Choose a write-enabled connection under **Workspace Sync**, select the repository
+and branch, and review the proposed changes. To create one in advance, choose
+**Connections → Add Connection** and enable **Allow Workspace Sync**. Solutions
+use read-only access to approved repositories. Workspace-only personal tokens
+are never used to read Solution repositories.
+
+```bash
+bifrost git connections saved
+bifrost git connections create https://github.com/acme/workspace --source workspace --connection Engineering --branch production
+```
+
 ## Create and Connect
 
-1. Open **Settings > GitHub > Connect With a GitHub App**.
-2. Enter the GitHub owner and App name. Choose Organization or Personal Account.
-   A private App can be installed only on its owner's account. Choose **Allow
-   Installation on Other GitHub Accounts** only when that is required; it creates
-   a public App owned by the selected operator account.
-3. Select **Allow Updating GitHub Actions Workflow Files** only when this
-   connection needs to push `.github/workflows` changes. The normal permission
-   request is Contents read/write; Metadata read is implicit. No webhook events
-   or issue/PR/check administration permissions are requested.
+1. Open **Settings > GitHub > Workspace Sync**. Choose **Create a New App** or
+   **Use Existing App**. Turn on **Use a Personal Access Token** during setup to
+   use a token instead.
+2. Choose **Organization** or **Personal Account**, then enter the GitHub owner
+   and App name. A private App can be installed on its owner's account. In
+   **Advanced Permissions**, enable **Allow Installation on Other GitHub
+   Accounts** only if you need to install it on another GitHub account. GitHub
+   then allows other accounts to install the App.
+3. Enable **Allow Changes to GitHub Actions Workflow Files** only when workspace
+   sync needs to push changes under `.github/workflows`. The default App requests
+   Contents read and write access, with implicit Metadata read access.
 4. Choose **Create GitHub App** and approve the registration in GitHub. Bifrost
    exchanges the manifest code and stores the returned key/client secret
    encrypted on the server. Normal setup requires no copied PEM or secret.
@@ -48,9 +63,22 @@ Background jobs refresh credentials without retaining the connecting person's
 GitHub user token. Branch protections and the existing Git commit-author
 configuration still apply.
 
+## Start From the CLI
+
+```bash
+bifrost git connections setup
+bifrost git connections setup-status
+bifrost git connections create https://github.com/example/workspace --source workspace
+```
+
+The CLI opens the same settings page for GitHub approvals and repository
+selection. Use `--no-browser` to print the URL. To use a personal access token,
+add `--personal-token` to both `setup` and `create`. Validate the token in Bifrost
+before running `create`.
+
 ## Migrate an Existing PAT Connection
 
-Complete App setup and select the repository already connected to Bifrost.
+Select **Switch to a GitHub App** and choose the repository already connected to Bifrost.
 Successful verification replaces the credential while retaining the repository,
 branch, workspace and history. The replaced PAT is removed from Bifrost's saved
 configuration. App failures never fall back to it. Revoke a PAT in GitHub
@@ -63,12 +91,15 @@ bypass permissions.
 
 ## Resume or Recover
 
-- **Registration Needs Review:** inspect the chosen owner's GitHub App settings.
+- **Registration Needs Review:** look under Developer Settings → GitHub Apps for
+  the owner you chose during setup. GitHub lists installations separately under
+  Settings → Applications for personal accounts or Third-party Access for an
+  organization.
   GitHub may have created the App even if the return page or code conversion was
   interrupted. Do not create another registration until the outcome is known.
-  Use **Use Existing App** to resume with its App ID, client ID, private key and
-  client secret. If no App was created, explicitly choose the reviewed new
-  registration action.
+  Choose **Use Existing App** to resume with its App ID, client ID, private key
+  and client secret. If the owner has no registration, remove the draft and
+  start setup again.
 - **Authorization expired or cancelled:** authorize again. Saved App credentials
   can be reused without registering another App; the active Git connection is
   preserved during setup.

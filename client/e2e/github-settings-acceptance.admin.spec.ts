@@ -25,7 +25,8 @@ function unconfiguredConfig(): GitHubConfig {
 test.describe("GitHub settings acceptance (admin)", () => {
 	test("reviews a selected repository and queues an explicit reconciliation", async ({
 		page,
-	}) => {
+	}, testInfo) => {
+		await page.addInitScript(() => localStorage.setItem("theme", "light"));
 		const config = unconfiguredConfig();
 		await page.route("**/api/github/app/setup", (route) =>
 			route.fulfill({ json: null }),
@@ -121,9 +122,18 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		});
 
 		await page.goto("/settings/github");
-		await expect(
-			page.getByText("GitHub Integration", { exact: true }),
-		).toBeVisible();
+		await expect(page.getByLabel("GitHub Owner")).toBeVisible();
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+			await page.setViewportSize({ width: 1440, height: 1150 });
+			await page.getByLabel("GitHub Owner").fill("example");
+			await page.getByLabel("GitHub Owner").blur();
+			await page.screenshot({
+				path: testInfo.outputPath("workspace-sync-light.png"),
+			});
+		}
+		await page
+			.getByRole("switch", { name: "Use a Personal Access Token" })
+			.click();
 
 		await page
 			.getByLabel("GitHub Personal Access Token")
@@ -191,4 +201,100 @@ test.describe("GitHub settings acceptance (admin)", () => {
 				.filter({ hasText: "Connection queued" }),
 		).toBeVisible();
 	});
+});
+
+test("selects a saved write connection and repository for Workspace Sync", async ({
+	page,
+}, testInfo) => {
+	await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+	await page.route("**/api/github/config", (route) =>
+		route.fulfill({ json: unconfiguredConfig() }),
+	);
+	await page.route("**/api/github/app/setup", (route) =>
+		route.fulfill({ json: null }),
+	);
+	const repo = {
+		id: 1,
+		full_name: "example/workspace",
+		default_branch: "production",
+		private: true,
+	};
+	const connection = {
+		id: "primary",
+		name: "Engineering",
+		enabled: true,
+		can_write: true,
+		repositories: [repo],
+		workspace_bound: false,
+		app_name: "Engineering App",
+		installation_id: 23,
+		organization_id: null,
+	};
+	await page.route("**/api/github/connections?**", (route) =>
+		route.fulfill({
+			json: {
+				connections: [
+					connection,
+					{
+						...connection,
+						id: "secondary",
+						name: "Solution Catalog",
+						can_write: false,
+						repositories: [
+							{ ...repo, full_name: "example/solutions" },
+						],
+					},
+				],
+			},
+		}),
+	);
+	await page.route("**/api/github/connections/primary/workspace", (route) => {
+		expect(route.request().postDataJSON()).toEqual({
+			repository: repo.full_name,
+		});
+		return route.fulfill({
+			json: {
+				setup_id: "saved-setup",
+				stage: "ready",
+				repositories: [repo],
+			},
+		});
+	});
+	await page.route("**/api/github/branches**", (route) =>
+		route.fulfill({
+			json: { branches: [{ name: "production", protected: true }] },
+		}),
+	);
+	await page.goto("/settings/github");
+	const picker = page.getByRole("combobox", {
+		name: "Connection",
+		exact: true,
+	});
+	await picker.click();
+	await expect(
+		page.getByRole("option", { name: "Solution Catalog" }),
+	).toHaveCount(0);
+	await page.getByRole("option", { name: "Engineering" }).click();
+	await page
+		.getByRole("combobox", { name: "Repository", exact: true })
+		.click();
+	await page.getByRole("option", { name: "example/workspace" }).click();
+	await expect(
+		page.getByRole("combobox", { name: "Branch", exact: true }),
+	).toContainText("production");
+	if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+		await page.setViewportSize({ width: 1440, height: 1150 });
+		await page
+			.getByRole("heading", { name: "GitHub", exact: true })
+			.scrollIntoViewIfNeeded();
+		await page.screenshot({
+			path: testInfo.outputPath("solution-repositories-dark.png"),
+		});
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(picker).toBeVisible();
+		await page.screenshot({
+			path: testInfo.outputPath("solution-repositories-mobile.png"),
+		});
+		await page.setViewportSize({ width: 1440, height: 1150 });
+	}
 });

@@ -3,7 +3,7 @@ import { test, expect } from "./fixtures/api-fixture";
 test("installs a Solution from a read-only private source", async ({
 	page,
 	api,
-}) => {
+}, testInfo) => {
 	// One real install job proves the browser -> authenticated staging ->
 	// durable install boundary. Backend E2E owns the later fresh-token update.
 	const fixture = await api.post("/__fixture/solution-repository", {
@@ -70,6 +70,7 @@ test("installs a Solution from a read-only private source", async ({
 		});
 		expect(select.ok()).toBeTruthy();
 		sourceId = (await select.json()).source_id;
+		await page.setViewportSize({ width: 1440, height: 1050 });
 		await page.goto("/solutions");
 		await page
 			.getByRole("button", { name: "Install Solution", exact: true })
@@ -83,10 +84,27 @@ test("installs a Solution from a read-only private source", async ({
 			.click();
 		await page.getByRole("option", { name: /^Global\b/ }).click();
 		await page
-			.getByRole("combobox", { name: "Repository Access" })
-			.selectOption({
-				label: "Bifrost Fixture App · thin-git-app/solutions",
+			.getByRole("combobox", { name: "Connection", exact: true })
+			.click();
+		await page.getByRole("option", { name: /Bifrost Fixture App/ }).click();
+		await page
+			.getByRole("combobox", { name: "Repository", exact: true })
+			.click();
+		await page
+			.getByRole("option", { name: /thin-git-app\/solutions/ })
+			.click();
+		await page
+			.getByRole("combobox", { name: "Reference", exact: true })
+			.click();
+		const release = page.getByRole("option", { name: /Stable/ });
+		await expect(release).toBeVisible();
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+			await page.screenshot({
+				path: testInfo.outputPath("solution-release.png"),
+				animations: "disabled",
 			});
+		}
+		await release.click();
 		const resolved = page.waitForResponse(
 			(response) =>
 				new URL(response.url()).pathname ===
@@ -97,7 +115,9 @@ test("installs a Solution from a read-only private source", async ({
 			.getByRole("button", { name: "Resolve", exact: true })
 			.click();
 		const previewResponse = await resolved;
-		expect(previewResponse.status(), await previewResponse.text()).toBe(200);
+		expect(previewResponse.status(), await previewResponse.text()).toBe(
+			200,
+		);
 		await expect(
 			page.getByText(`(${slug})`, { exact: true }),
 		).toBeVisible();
@@ -126,6 +146,11 @@ test("installs a Solution from a read-only private source", async ({
 		).toBeVisible();
 		solutionId = page.url().split("/solutions/")[1]?.split(/[/?#]/)[0];
 		expect(solutionId).toBeTruthy();
+		const installed = await api.get(`/api/solutions/${solutionId}`);
+		expect(await installed.json()).toMatchObject({
+			git_ref: "v1.0.0",
+			git_source_id: sourceId,
+		});
 		await expect(
 			page.getByText("v1.0.0", { exact: false }).first(),
 		).toBeVisible();

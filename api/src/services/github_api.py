@@ -397,10 +397,11 @@ class GitHubAPIClient:
         self.installation_auth = installation_auth
         self.timeout = timeout or self.DEFAULT_TIMEOUT
         self._headers = {
-            "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": self.API_VERSION,
         }
+        if token:
+            self._headers["Authorization"] = f"Bearer {token}"
 
     async def _request(
         self,
@@ -962,6 +963,33 @@ class GitHubAPIClient:
 
         logger.debug(f"Found {len(branches)} branches in {log_safe(repo)}")
         return branches
+
+    async def list_tags(self, repo: str) -> list[dict]:
+        """List the first page of repository tags without exposing provider data."""
+        endpoint = f"/repos/{_validate_repo(repo)}/tags?per_page=100"
+        data = await self._request("GET", endpoint)
+        if not isinstance(data, list):
+            raise GitHubAPIError("GitHub returned an invalid tags response.")
+        return [{"name": item["name"]} for item in data if isinstance(item.get("name"), str)]
+
+    async def list_releases(self, repo: str) -> list[dict]:
+        """List published and draft releases, including their checkout tag."""
+        endpoint = f"/repos/{_validate_repo(repo)}/releases?per_page=100"
+        data = await self._request("GET", endpoint)
+        if not isinstance(data, list):
+            raise GitHubAPIError("GitHub returned an invalid releases response.")
+        releases = []
+        for item in data:
+            tag = item.get("tag_name")
+            if not isinstance(tag, str):
+                continue
+            name = item.get("name")
+            releases.append({
+                "name": name if isinstance(name, str) and name else tag,
+                "tag_name": tag, "prerelease": bool(item.get("prerelease")),
+                "draft": bool(item.get("draft")),
+            })
+        return releases
 
     async def create_repository(
         self,

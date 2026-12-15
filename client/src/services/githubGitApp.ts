@@ -1,5 +1,5 @@
 import { authFetch } from "@/lib/api-client";
-import type { components } from "@/lib/v1";
+import type { components, paths } from "@/lib/v1";
 
 export type GitAppSetup = components["schemas"]["GitAppSetupResponse"];
 export type GitAppRepository = components["schemas"]["GitAppRepository"];
@@ -106,11 +106,13 @@ export const selectGitAppRepository = (
 	setup_id: string,
 	installation_id: number,
 	repository_id: number,
+	name?: string,
 ) =>
 	request<GitAppSetup>("/api/github/app/select", {
 		setup_id,
 		installation_id,
 		repository_id,
+		...(name ? { name } : {}),
 	});
 
 export function takeGitAppCallback(): { code: string; state: string } | null {
@@ -179,4 +181,41 @@ export function openGitAppAuthorization(url: string) {
 	)
 		throw new Error("Invalid GitHub authorization destination.");
 	window.location.assign(target.href);
+}
+
+export const listGitHubConnections = (scope: string | null) =>
+	request<components["schemas"]["GitHubConnections"]>(
+		"/api/github/connections?organization_id=" +
+			encodeURIComponent(scope ?? "GLOBAL"),
+	);
+export const renameGitHubConnection = (
+	id: string,
+	scope: string | null,
+	name: string,
+) =>
+	request<void>(
+		"/api/github/connections/" +
+			encodeURIComponent(id) +
+			"?organization_id=" +
+			encodeURIComponent(scope ?? "GLOBAL"),
+		{ name },
+		"PATCH",
+	);
+export const prepareWorkspaceConnection = (id: string, repository: string) =>
+	request<GitAppSetup>(
+		"/api/github/connections/" + encodeURIComponent(id) + "/workspace",
+		{ repository },
+	);
+export function listGitHubRefs(
+	repoUrl: string,
+	organizationId?: string | null,
+	sourceId?: string | null,
+) {
+	const query = new URLSearchParams({ repository_url: repoUrl });
+	if (organizationId !== undefined)
+		query.set("organization_id", organizationId ?? "");
+	if (sourceId) query.set("source_id", sourceId);
+	return request<
+		paths["/api/solutions/git-references"]["get"]["responses"][200]["content"]["application/json"]
+	>("/api/solutions/git-references?" + query);
 }

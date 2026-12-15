@@ -3,12 +3,12 @@ import { waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
 import {
-	listSolutionGitSources,
+	listGitHubConnections,
+	renameGitHubConnection,
 	disconnectSolutionGitSource,
 	removeSolutionGitSource,
-	reuseSolutionGitApp,
 } from "@/services/githubGitApp";
-import { SolutionGitSources } from "./SolutionGitSources";
+import { GitHubConnections } from "./GitHubConnections";
 
 vi.mock("@/contexts/AuthContext", () => ({
 	useAuth: () => ({ user: { organizationId: "home" } }),
@@ -37,7 +37,8 @@ vi.mock("@/components/forms/OrganizationSelect", () => ({
 }));
 vi.mock("./GitHubAppSetup", () => ({ GitHubAppSetup: () => <p>Setup</p> }));
 vi.mock("@/services/githubGitApp", () => ({
-	listSolutionGitSources: vi.fn(),
+	listGitHubConnections: vi.fn(),
+	renameGitHubConnection: vi.fn(),
 	disconnectSolutionGitSource: vi.fn(),
 	removeSolutionGitSource: vi.fn(),
 	reuseSolutionGitApp: vi.fn(),
@@ -45,10 +46,13 @@ vi.mock("@/services/githubGitApp", () => ({
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	vi.mocked(listSolutionGitSources).mockResolvedValue({
-		sources: [
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [
 			{
 				id: "source",
+				name: "Team",
+				workspace_bound: false,
+				can_write: false,
 				enabled: true,
 				organization_id: "home",
 				app_name: "App",
@@ -67,20 +71,27 @@ beforeEach(() => {
 });
 
 it("disconnects a source without changing its installed Solution bindings", async () => {
-	renderWithProviders(<SolutionGitSources onPurposeDetected={vi.fn()} />);
-	await userEvent
-		.setup()
-		.click(
-			await screen.findByRole("button", { name: "Disconnect Source" }),
-		);
+	renderWithProviders(
+		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
+	);
+	const user = userEvent.setup();
+	await user.click(
+		await screen.findByRole("button", { name: "Actions for Team" }),
+	);
+	await user.click(
+		await screen.findByRole("menuitem", { name: "Disconnect" }),
+	);
 	expect(disconnectSolutionGitSource).toHaveBeenCalledWith("source", "home");
 });
 
 it("removes a disconnected source and its saved App credentials", async () => {
-	vi.mocked(listSolutionGitSources).mockResolvedValue({
-		sources: [
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [
 			{
 				id: "source",
+				name: "Team",
+				workspace_bound: false,
+				can_write: false,
 				enabled: false,
 				organization_id: "home",
 				app_name: "App",
@@ -90,7 +101,9 @@ it("removes a disconnected source and its saved App credentials", async () => {
 		],
 	});
 	vi.mocked(removeSolutionGitSource).mockResolvedValue(undefined);
-	renderWithProviders(<SolutionGitSources onPurposeDetected={vi.fn()} />);
+	renderWithProviders(
+		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
+	);
 	const user = userEvent.setup();
 	await user.click(
 		await screen.findByRole("button", { name: "Remove from Bifrost" }),
@@ -103,12 +116,21 @@ it("removes a disconnected source and its saved App credentials", async () => {
 	);
 });
 
-it("reuses registration only for the explicit selected scope", async () => {
-	renderWithProviders(<SolutionGitSources onPurposeDetected={vi.fn()} />);
-	const user = userEvent.setup();
-	await user.selectOptions(screen.getByRole("combobox"), "global");
-	await user.click(
-		screen.getByRole("button", { name: "Use Workspace App Registration" }),
+it("renames an existing connection without changing its repository grants", async () => {
+	const { user } = renderWithProviders(
+		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
 	);
-	expect(reuseSolutionGitApp).toHaveBeenCalledWith(null, undefined);
+	await user.click(
+		await screen.findByRole("button", { name: "Actions for Team" }),
+	);
+	await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+	const input = screen.getByLabelText("Connection Name");
+	await user.clear(input);
+	await user.type(input, "Production");
+	await user.click(screen.getByRole("button", { name: "Save Name" }));
+	expect(renameGitHubConnection).toHaveBeenCalledWith(
+		"source",
+		"home",
+		"Production",
+	);
 });

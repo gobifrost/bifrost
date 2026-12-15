@@ -39,13 +39,18 @@ from bifrost.solution_jobs import (
 from shared.app_build_errors import AppBuildMemoryError
 from shared.logo_processing import is_logo_thumbnail_version
 from shared.role_membership import effective_role_holders
-from shared.solution_git_sources import clone_solution_repository, list_sources, resolve_credentials
+from shared.solution_git_sources import (
+    clone_solution_repository,
+    list_repository_references,
+    list_sources,
+    resolve_credentials,
+)
 from src.core.auth import Context, CurrentActiveUser
 from src.core.principal import UserPrincipal
 from shared.models import (
     SolutionDevContextRequest, SolutionDevContextResponse,
     SolutionAppBuildLookup, SolutionAppBuildMatches,
-    SolutionGitSources,
+    SolutionGitReferences, SolutionGitSources,
 )
 from src.models.contracts.applications import (
     ApplicationSdkUpdateSkipped,
@@ -880,6 +885,20 @@ async def available_git_sources(ctx: Context, user: CurrentActiveUser, organizat
     scope = original_organization(caller) if organization_id is None else await _resolve_workspace_scope_org(ctx.db, organization_id)
     await authorize_scope(ctx.db, user, scope, "solutions.readwrite")
     return SolutionGitSources(sources=await list_sources(ctx.db, scope))
+
+
+@router.get("/git-references", response_model=SolutionGitReferences)
+async def available_git_references(
+    repository_url: str,
+    ctx: Context,
+    user: CurrentActiveUser,
+    source_id: UUID | None = None,
+    organization_id: str | None = None,
+) -> SolutionGitReferences:
+    """List public or explicitly allowlisted Solution checkout references."""
+    scope = original_organization(await load_caller(ctx.db, user)) if organization_id is None else await _resolve_workspace_scope_org(ctx.db, organization_id)
+    await authorize_scope(ctx.db, user, scope, "solutions.readwrite")
+    return await list_repository_references(ctx.db, source_id, scope, repository_url)
 
 
 @router.get("", response_model=SolutionsList, summary="List Solution installs (admin only)", **operation_route("solutions.list"))

@@ -1,10 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { useNotificationStore } from "@/stores/notificationStore";
 
 import { renderWithProviders } from "@/test-utils";
 import { GitHub } from "./GitHub";
 import { toast } from "sonner";
 
+vi.mock("@/contexts/AuthContext", () => ({
+	useAuth: () => ({ user: { organizationId: null } }),
+}));
+vi.mock("./GitHubConnections", () => ({
+	GitHubConnections: () => null,
+	useGitHubConnections: () => ({
+		data: { connections: [] },
+		refetch: vi.fn(),
+	}),
+}));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("./GitHubAppSetup", () => ({ GitHubAppSetup: () => null }));
 
@@ -51,6 +62,7 @@ vi.mock("@/hooks/useGitHub", () => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	useNotificationStore.getState().clearNotifications();
 	Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
 		value: vi.fn(),
 		configurable: true,
@@ -115,6 +127,9 @@ describe("GitHub settings", () => {
 			"GitHub token validation failed (HTTP 403): GitHub rate limit exceeded. Resets at: 1793126584";
 		mockValidateGitHubToken.mockRejectedValueOnce(new Error(detail));
 		const { user } = renderWithProviders(<GitHub />);
+		await user.click(
+			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
 			"synthetic-token",
@@ -135,9 +150,16 @@ describe("GitHub settings", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("previews a selected repository and queues an explicit reconcile decision", async () => {
+	it("refreshes Workspace Sync after an explicit reconciliation finishes", async () => {
+		const configQuery = mockUseGitHubConfig();
+		configQuery.refetch = vi
+			.fn()
+			.mockResolvedValue({ data: configQuery.data });
 		const { user } = renderWithProviders(<GitHub />);
 
+		await user.click(
+			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
 			"ghp_fixture_token",
@@ -201,11 +223,34 @@ describe("GitHub settings", () => {
 				confirm_destructive: false,
 			}),
 		);
+
+		await screen.findByText(/Connection queued/);
+		expect(review).not.toBeInTheDocument();
+		act(() => {
+			useNotificationStore.getState().setNotification({
+				id: "notification-1",
+				category: "github_setup",
+				title: "Connect",
+				description: null,
+				status: "completed",
+				percent: 100,
+				error: null,
+				result: null,
+				metadata: null,
+				createdAt: "2026-12-14T00:00:00Z",
+				updatedAt: "2026-12-14T00:00:01Z",
+				userId: "admin",
+			});
+		});
+		await waitFor(() => expect(configQuery.refetch).toHaveBeenCalledOnce());
 	});
 
 	it("creates a repository with the current dialog draft and selects the created repo", async () => {
 		const { user } = renderWithProviders(<GitHub />);
 
+		await user.click(
+			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
 			"ghp_token",
@@ -263,6 +308,11 @@ describe("GitHub settings", () => {
 		});
 		const { user } = renderWithProviders(<GitHub />);
 
+		expect(
+			screen.queryByRole("switch", {
+				name: "Use a Personal Access Token",
+			}),
+		).not.toBeInTheDocument();
 		const summary = screen.getByRole("region", {
 			name: "Connected GitHub repository",
 		});
@@ -273,7 +323,7 @@ describe("GitHub settings", () => {
 			within(summary).getByRole("button", { name: "Disconnect" }),
 		);
 		const dialog = screen.getByRole("dialog", {
-			name: "Disconnect GitHub Integration",
+			name: "Disconnect Workspace Sync",
 		});
 		await user.click(
 			within(dialog).getByRole("button", { name: "Disconnect" }),
@@ -283,7 +333,10 @@ describe("GitHub settings", () => {
 			expect(mockDisconnectMutateAsync).toHaveBeenCalledWith({}),
 		);
 		expect(
-			screen.getByLabelText("GitHub Personal Access Token"),
+			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
 		).toBeVisible();
+		expect(
+			screen.queryByLabelText("GitHub Personal Access Token"),
+		).not.toBeInTheDocument();
 	});
 });

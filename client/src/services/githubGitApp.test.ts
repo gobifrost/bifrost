@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	listGitHubConnections,
+	renameGitHubConnection,
+	prepareWorkspaceConnection,
+	listGitHubRefs,
 	deleteGitAppSetup,
 	listSolutionGitSources,
 	disconnectSolutionGitSource,
@@ -35,6 +39,7 @@ describe("GitHub App setup service", () => {
 		await getGitAppSetup();
 		await createGitApp({
 			purpose: "workspace",
+			allow_workspace_write: true,
 			owner: "org",
 			name: "App",
 			owner_type: "organization",
@@ -43,6 +48,7 @@ describe("GitHub App setup service", () => {
 		});
 		await configureExistingGitApp({
 			purpose: "workspace",
+			allow_workspace_write: true,
 			app_id: 1,
 			client_id: "client",
 			private_key: "key",
@@ -176,4 +182,20 @@ it("selects an explicit source scope and disconnects without exposing credential
 	expect(vi.mocked(authFetch).mock.calls[3][1]?.method).toBe("DELETE");
 	expect(vi.mocked(authFetch).mock.calls[4][1]?.method).toBe("DELETE");
 	expect(vi.mocked(authFetch).mock.calls[5][1]?.method).toBe("DELETE");
+});
+
+it("keeps named connections and reference queries in the selected organization", async () => {
+	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
+	await listGitHubConnections(null);
+	await renameGitHubConnection("id", "org", "Team");
+	await prepareWorkspaceConnection("id", "org/project");
+	await listGitHubRefs("https://github.com/org/project", null, "id");
+	await listGitHubRefs("https://github.com/org/public");
+	expect(vi.mocked(authFetch).mock.calls.map(([path]) => path)).toEqual([
+		"/api/github/connections?organization_id=GLOBAL",
+		"/api/github/connections/id?organization_id=org",
+		"/api/github/connections/id/workspace",
+		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fproject&organization_id=&source_id=id",
+		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fpublic",
+	]);
 });

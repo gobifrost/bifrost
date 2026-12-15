@@ -54,6 +54,7 @@ class GitAppManifestRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     public: bool = False
     workflows: bool = False
+    allow_workspace_write: bool = False
 
 
 class GitAppExistingRequest(BaseModel):
@@ -63,6 +64,7 @@ class GitAppExistingRequest(BaseModel):
     client_id: str = Field(min_length=1, max_length=100)
     private_key: SecretStr
     client_secret: SecretStr
+    allow_workspace_write: bool = False
 
 
 class GitAppSetupRequest(BaseModel):
@@ -80,6 +82,7 @@ class GitAppInstallationRequest(GitAppSetupRequest):
 
 class GitAppRepositoryRequest(GitAppInstallationRequest):
     repository_id: int = Field(gt=0)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class GitAppInstallation(BaseModel):
@@ -128,10 +131,43 @@ class SolutionGitSource(BaseModel):
     organization_id: UUID | None
     enabled: bool
     repositories: list[GitAppRepository]
+    # Defaults make encrypted source rows created before named connections
+    # readable without a data migration.
+    name: str | None = None
+    can_write: bool = False
+    workspace_bound: bool = False
 
 
 class SolutionGitSources(BaseModel):
     sources: list[SolutionGitSource]
+
+
+class GitHubConnections(BaseModel):
+    connections: list[SolutionGitSource]
+
+
+class GitHubConnectionUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class GitHubWorkspaceConnectionRequest(BaseModel):
+    repository: str = Field(min_length=1, max_length=200)
+
+
+class SolutionGitReference(BaseModel):
+    name: str
+    value: str
+    protected: bool | None = None
+    tag_name: str | None = None
+    prerelease: bool | None = None
+    draft: bool | None = None
+
+
+class SolutionGitReferences(BaseModel):
+    repository: str
+    branches: list[SolutionGitReference]
+    tags: list[SolutionGitReference]
+    releases: list[SolutionGitReference]
 
 
 class AppConnectionDetails(BaseModel):

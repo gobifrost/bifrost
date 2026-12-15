@@ -295,6 +295,9 @@
 | GET | `/api/github/config` |
 | POST | `/api/github/connect` |
 | POST | `/api/github/connect/preview` |
+| GET | `/api/github/connections` |
+| PATCH | `/api/github/connections/{source_id}` |
+| POST | `/api/github/connections/{source_id}/workspace` |
 | POST | `/api/github/create-repository` |
 | POST | `/api/github/diff` |
 | POST | `/api/github/discard` |
@@ -614,6 +617,7 @@
 | GET | `/api/solutions/export-jobs/{job_id}` |
 | GET | `/api/solutions/export-jobs/{job_id}/download` |
 | POST | `/api/solutions/export-jobs/{job_id}/download-link` |
+| GET | `/api/solutions/git-references` |
 | GET | `/api/solutions/git-sources` |
 | POST | `/api/solutions/import-workspace` |
 | POST | `/api/solutions/import-workspace/preview` |

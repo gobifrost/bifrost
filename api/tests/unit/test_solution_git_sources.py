@@ -168,8 +168,72 @@ async def test_selected_private_source_never_falls_back_to_public(monkeypatch, t
     public.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_reference_listing_uses_only_the_selected_connection_and_returns_checkout_values(monkeypatch, connection):
+    row, payload = connection
+    credentials = SimpleNamespace(verify=AsyncMock(return_value="installation-token"))
+    monkeypatch.setattr(sources, "resolve_credentials", AsyncMock(return_value=credentials))
+
+    class GitHubClient:
+        def __init__(self, token=None):
+            assert token == "installation-token"
+        async def list_branches(self, repository):
+            assert repository == "acme/private-solution"
+            return [{"name": "main", "protected": True, "commit_sha": "a" * 40}]
+        async def list_tags(self, repository):
+            return [{"name": "v1.2.3"}]
+        async def list_releases(self, repository):
+            return [{"name": "Release 1.2.3", "tag_name": "v1.2.3", "prerelease": False, "draft": False}]
+
+    monkeypatch.setattr("src.services.github_api.GitHubAPIClient", GitHubClient)
+
+    result = await sources.list_repository_references(
+        object(), row.id, row.organization_id, "https://github.com/acme/private-solution"
+    )
+
+    credentials.verify.assert_awaited_once()
+    assert result.model_dump() == {
+        "repository": "acme/private-solution",
+        "branches": [{"name": "main", "value": "main", "protected": True, "tag_name": None, "prerelease": None, "draft": None}],
+        "tags": [{"name": "v1.2.3", "value": "v1.2.3", "protected": None, "tag_name": None, "prerelease": None, "draft": None}],
+        "releases": [{"name": "Release 1.2.3", "value": "v1.2.3", "protected": None, "tag_name": "v1.2.3", "prerelease": False, "draft": False}],
+    }
+
+
 def test_encrypted_source_payload_is_not_an_api_shape(connection):
     row, payload = connection
     result = sources._public(row, payload).model_dump_json()
     assert "private-key" not in result and "client-secret" not in result
     assert "private_key" not in result and "client_secret" not in result
+
+
+def test_source_public_shape_has_a_safe_name_and_never_implies_workspace_write(connection):
+    """Older encrypted rows remain readable after connections become named."""
+    row, payload = connection
+
+    result = sources._public(row, payload)
+
+    assert result.name == "Solution App"
+    assert result.can_write is False
+
+
+@pytest.mark.asyncio
+async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled(monkeypatch, connection):
+    row, payload = connection
+    scope = row.organization_id
+    app = {"connection_source_id": str(row.id)}
+    db = AsyncMock()
+    db.execute.return_value = Mock()
+    db.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(id=uuid4())
+    monkeypatch.setattr(sources, "list_sources", AsyncMock(return_value=[sources._public(row, payload)]))
+    monkeypatch.setattr(sources, "_workspace_payload", lambda _: {"app": app})
+    inventory = await sources.list_connections(db, scope)
+    assert [(item.id, item.workspace_bound) for item in inventory] == [(row.id, True)]
+
+    monkeypatch.setattr(sources, "load_source", AsyncMock(return_value=connection))
+    monkeypatch.setattr(sources, "lock_github_config", AsyncMock())
+    monkeypatch.setattr(sources, "get_github_config", AsyncMock(return_value=SimpleNamespace(scope=scope, app=app)))
+    with pytest.raises(HTTPException, match="Disconnect Workspace Sync") as error:
+        await sources.disable_source(db, row.id, scope, "admin")
+    assert error.value.status_code == 409
+    db.commit.assert_not_awaited()
