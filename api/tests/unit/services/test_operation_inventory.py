@@ -25,8 +25,8 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 207,  # Includes three GitHub connection commands and Solution Git refs.
         "manifest": 16,
         "mcp": 108,  # Includes three role-inclusion tools.
-        "rest": 818,  # Includes six GitHub routes and Solution Git references.
-        "sdk": 21,
+        "rest": 819,  # Includes POST for filtered and grouped document counts.
+        "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }
     for surface, rows in inventory["uncataloged"].items():
         assert rows, f"expected {surface} inventory coverage"
