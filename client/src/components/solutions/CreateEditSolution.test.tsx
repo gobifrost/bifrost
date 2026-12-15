@@ -17,6 +17,7 @@ import {
 	previewWorkspaceBundleFromRepo,
 	importWorkspaceBundle,
 	getSolutionGitSources,
+	SolutionPermissionError,
 	type Solution,
 	type SolutionInstallPreview,
 } from "@/services/solutions";
@@ -45,7 +46,8 @@ vi.mock("@/hooks/useGitHub", () => ({
 }));
 
 const mockUpdateSolution = vi.fn();
-vi.mock("@/services/solutions", () => ({
+vi.mock("@/services/solutions", async (importOriginal) => ({
+	SolutionPermissionError: (await importOriginal<typeof import("@/services/solutions")>()).SolutionPermissionError,
 	getSolutionGitSources: vi.fn(async () => ({ sources: [] })),
 	installSolution: vi.fn(),
 	previewInstall: vi.fn(),
@@ -541,6 +543,45 @@ describe("CreateEditSolution — install collision prompt", () => {
 			replaceSecrets: true,
 		});
 		await waitFor(() => expect(onSaved).toHaveBeenCalled());
+	});
+
+	it("returns from secret replacement confirmation to the blocked permission screen", async () => {
+		vi.mocked(previewInstall).mockResolvedValue(makePreview());
+		vi.mocked(installSolution)
+			.mockRejectedValueOnce(collisionError(
+				"Import would overwrite existing config values: API_KEY. Re-run with replace to overwrite.",
+			))
+			.mockRejectedValueOnce(new SolutionPermissionError([{
+				id: "configs:global",
+				name: "Read and Write Configs",
+				scope: "Platform",
+				changes: [{ id: "replace", description: "Replace existing configuration values" }],
+			}]));
+
+		const { user } = renderWithProviders(
+			<CreateEditSolution
+				mode={{
+					kind: "create",
+					destination: "solution",
+					file: new File(["zip"], "solution.zip", { type: "application/zip" }),
+					organizationId: null,
+				}}
+				open
+				onClose={vi.fn()}
+				onSaved={vi.fn()}
+			/>,
+		);
+
+		const install = await screen.findByTestId("confirm-install");
+		await waitFor(() => expect(install).toBeEnabled());
+		await user.click(install);
+		await user.click(await screen.findByTestId("confirm-replace-secrets"));
+
+		const missing = await screen.findByRole("list", { name: "Missing Permissions" });
+		expect(within(missing).getByText("Read and Write Configs")).toBeVisible();
+		expect(screen.queryByTestId("replace-secrets-prompt")).toBeNull();
+		expect(screen.queryByTestId("confirm-install")).toBeNull();
+		expect(screen.getByRole("button", { name: "Check Again" })).toBeEnabled();
 	});
 
 	it("shows a wrong-password error on a 422 without prompting", async () => {

@@ -118,7 +118,8 @@ const mockGetSolutionSdkStatus = vi.fn();
 const mockUpdateSolutionAppSdks = vi.fn();
 const mockCreateWorkflowKey = vi.fn();
 const mockRevokeWorkflowKey = vi.fn();
-vi.mock("@/services/solutions", () => ({
+vi.mock("@/services/solutions", async (importOriginal) => ({
+	SolutionPermissionError: (await importOriginal<typeof import("@/services/solutions")>()).SolutionPermissionError,
 	getSolutionEntities: (...a: unknown[]) => mockGetSolutionEntities(...a),
 	getSolutionSetup: (...a: unknown[]) => mockGetSolutionSetup(...a),
 	getSolutionReadme: (...a: unknown[]) => mockGetSolutionReadme(...a),
