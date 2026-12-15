@@ -30,6 +30,7 @@ from src.models.orm.events import (
     EventSubscription,
     WebhookSource,
 )
+from src.models.orm.solutions import Solution
 from src.repositories.base import BaseRepository
 
 
@@ -203,6 +204,29 @@ class EventSourceRepository(BaseRepository[EventSource]):
         result = await self.session.execute(stmt)
         return result.unique().scalar_one_or_none()
 
+    async def get_solution_platform_topic_sources(
+        self, topic: str, *, organization_id: UUID | None
+    ) -> list[EventSource]:
+        """Find active, same-scope installs authorized to receive platform topics."""
+        stmt = (
+            select(EventSource)
+            .join(Solution, Solution.id == EventSource.solution_id)
+            .where(
+                EventSource.source_type == EventSourceType.TOPIC,
+                EventSource.event_type == topic,
+                EventSource.is_active.is_(True),
+                EventSource.organization_id.is_not_distinct_from(organization_id),
+                Solution.organization_id.is_not_distinct_from(organization_id),
+                Solution.status == "active",
+                EventSource.subscriptions.any(
+                    EventSubscription.platform_topic_authorized.is_(True)
+                    & EventSubscription.is_active.is_(True)
+                ),
+            )
+            .order_by(EventSource.id)
+        )
+        return list((await self.session.execute(stmt)).unique().scalars().all())
+
     async def get_distinct_topic_types(self) -> list[str]:
         """Return distinct event_type values for all active topic sources."""
         result = await self.session.execute(
@@ -295,7 +319,7 @@ class EventSubscriptionRepository(BaseRepository[EventSubscription]):
         """
         stmt = (
             select(EventSubscription)
-            .options(joinedload(EventSubscription.workflow))
+            .options(joinedload(EventSubscription.workflow), joinedload(EventSubscription.agent))
             .where(EventSubscription.event_source_id == source_id)
             .where(EventSubscription.is_active.is_(True))
         )

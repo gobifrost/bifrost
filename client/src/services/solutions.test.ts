@@ -34,6 +34,8 @@ import {
 	listSolutionExportJobs,
 	listSolutions,
 	previewInstall,
+	pollDeployJobToSolution,
+	SolutionPermissionError,
 	previewSolutionFromRepo,
 	previewWorkspaceBundle,
 	previewWorkspaceBundleFromRepo,
@@ -55,6 +57,20 @@ beforeEach(() => {
 });
 
 describe("solutions service", () => {
+	it("preserves missing permissions from the install request and the worker", async () => {
+		const missing = [{ id: "events:global", name: "Read and Write Events", scope: "Platform", changes: [] }];
+		mockAuthFetch.mockResolvedValue(Response.json({
+			detail: { code: "solution_permissions_missing", missing_permissions: missing },
+		}, { status: 403 }));
+		mockGet.mockResolvedValue({
+			data: { status: "failed", result: { missing_permissions: missing } },
+		});
+
+		const file = new File(["zip"], "bundle.zip");
+		await expect(installSolution({ file })).rejects.toMatchObject({ missing });
+		await expect(pollDeployJobToSolution("job")).rejects.toBeInstanceOf(SolutionPermissionError);
+	});
+
 	it("previews a workspace bundle as multipart content", async () => {
 		mockAuthFetch.mockResolvedValue({
 			ok: true,

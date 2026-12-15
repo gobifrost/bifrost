@@ -2,7 +2,7 @@
 Event processing services for the Bifrost event system.
 """
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from src.services.events.processor import (
     EventProcessor,
@@ -19,6 +19,7 @@ async def emit_event(
     organization_id: UUID | None = None,
     solution_id: UUID | None = None,
     triggered_by: str | None = None,
+    platform_broadcast: bool = False,
 ) -> tuple[UUID, int]:
     """Emit a topic event and return (event_id, subscribers_notified).
 
@@ -31,27 +32,37 @@ async def emit_event(
     session_factory = get_session_factory()
     async with session_factory() as db:
         processor = EventProcessor(db)
-        event_id, count = await processor.emit_topic(
-            topic=topic,
-            data=data,
-            organization_id=organization_id,
-            solution_id=solution_id,
-            triggered_by=triggered_by,
-        )
-        queued = QueuedDeliveries()
-        if count > 0:
-            # Each delivery's run commits with the event and the delivery's
-            # record of it. If queueing fails outright, the event is still
-            # recorded with pending deliveries before the error surfaces.
+        if platform_broadcast:
+            emissions = await processor.emit_platform_topic(
+                topic=topic, data=data, organization_id=organization_id, triggered_by=triggered_by
+            )
+        else:
+            emissions = [await processor.emit_topic(
+                topic=topic,
+                data=data,
+                organization_id=organization_id,
+                solution_id=solution_id,
+                triggered_by=triggered_by,
+            )]
+        queued: list[QueuedDeliveries] = []
+        if any(count for _, count in emissions):
             try:
                 async with db.begin_nested():
-                    queued = await processor.queue_event_deliveries(event_id)
+                    for event_id, count in emissions:
+                        if count:
+                            queued.append(await processor.queue_event_deliveries(event_id))
             except Exception:
+                # Preserve pending deliveries so the existing reconciler can recover.
                 await db.commit()
                 raise
         await db.commit()
-        await queued.hand_off()
-        return event_id, count
+        for batch in queued:
+            await batch.hand_off()
+        return (
+            emissions[0][0] if emissions else uuid4(),
+            sum(count for _, count in emissions),
+        )
+
 
 
 __all__ = [

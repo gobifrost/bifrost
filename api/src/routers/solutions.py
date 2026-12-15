@@ -169,7 +169,12 @@ from src.services.solutions.export_jobs import (
     public_job,
 )
 from src.services.operation_catalog import operation_route
-from src.services.authorization.enforce import load_caller, permitted_organizations, require_permission, user_reach
+from src.services.authorization.enforce import Caller, load_caller, permitted_organizations, require_permission, user_reach
+from src.services.solutions.deploy_authorization import (
+    SolutionPermissionPrecheckFailed,
+    require_solution_permissions,
+    solution_missing_permissions,
+)
 from src.services.solutions.authorization import (
     authorize_backup_archive, authorize_scope, authorize_solution, original_organization, original_user_id,
 )
@@ -2692,6 +2697,8 @@ async def _run_deploy_job(
             _execute(),
             timeout=DEPLOY_JOB_TIMEOUT_SECONDS,
         )
+    except SolutionPermissionPrecheckFailed as exc:
+        await _set_status("failed", str(exc), result={"missing_permissions": exc.missing})
     except TimeoutError:
         await _set_status("failed", DEPLOY_JOB_TIMEOUT_ERROR)
     except SolutionWriteLockHeld:
@@ -2825,6 +2832,8 @@ async def _run_install_job(
             _execute(),
             timeout=DEPLOY_JOB_TIMEOUT_SECONDS,
         )
+    except SolutionPermissionPrecheckFailed as exc:
+        await _set_status("failed", str(exc), result={"missing_permissions": exc.missing})
     except TimeoutError:
         await _set_status("failed", DEPLOY_JOB_TIMEOUT_ERROR)
     except InactiveInstallExists as exc:
@@ -2912,6 +2921,12 @@ async def deploy_solution(
     zip_path = await _spool_upload_to_temp(file, prefix="bifrost-solution-deploy-")
     try:
         preview = preview_zip_path(zip_path, enqueue=True)
+        await require_solution_permissions(
+            ctx.db, caller, preview, organization_id=solution.organization_id, existing=solution
+        )
+    except SolutionPermissionPrecheckFailed as exc:
+        _cleanup_file(zip_path)
+        raise exc.as_http_error() from exc
     except (ValueError, zipfile.BadZipFile) as exc:
         _cleanup_file(zip_path)
         raise HTTPException(
@@ -3185,7 +3200,7 @@ async def sync_solution(
 
 
 async def _preview_to_dto(
-    ctx: Context, result: "PreviewResult", org_id: UUID | None
+    ctx: Context, result: "PreviewResult", org_id: UUID | None, caller: Caller
 ) -> SolutionInstallPreview:
     """Assemble the install-plan DTO from a parsed workspace: detect an existing
     install for upgrade routing, then return the SolutionInstallPreview. Shared
@@ -3199,7 +3214,11 @@ async def _preview_to_dto(
         if result.slug
         else None
     )
-    if existing is not None:
+    missing_permissions = await solution_missing_permissions(
+        ctx.db, caller, result, organization_id=org_id, existing=existing,
+        restores_backup=result.requires_password,
+    )
+    if existing is not None and not missing_permissions:
         # Read-only lookups of the install's current solution-owned rows — the
         # preview never writes (no flush/commit anywhere on this path).
         installed: dict[str, list[tuple[UUID, str]]] = {}
@@ -3252,6 +3271,7 @@ async def _preview_to_dto(
         existing_install=existing_install,
         diff=diff,
         requires_password=result.requires_password,
+        missing_permissions=missing_permissions,
         readme=result.readme,
     )
 
@@ -3289,7 +3309,7 @@ async def install_preview(
                 detail=f"Invalid organization_id: {organization_id}",
             ) from exc
 
-    await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    caller = await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
     zip_path = await _spool_upload_to_temp(
         file, prefix="bifrost-solution-preview-", max_bytes=MAX_SOLUTION_BACKUP_ARCHIVE_BYTES,
     )
@@ -3303,7 +3323,7 @@ async def install_preview(
     finally:
         _cleanup_file(zip_path)
 
-    return await _preview_to_dto(ctx, result, org_id)
+    return await _preview_to_dto(ctx, result, org_id, caller)
 
 
 @router.post(
@@ -3318,7 +3338,7 @@ async def install_preview_repo(
     the install plan — the same plan the zip preview returns. No DB write."""
     caller = await load_caller(ctx.db, user)
     org_id = body.organization_id if "organization_id" in body.model_fields_set else original_organization(caller)
-    await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    caller = await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
     import tempfile
     from pathlib import Path
 
@@ -3354,7 +3374,7 @@ async def install_preview_repo(
                 f"{body.repo_subpath or '<repo root>'} in {body.repo_url}",
             )
         result = _parse_workspace(root)
-    return await _preview_to_dto(ctx, result, org_id)
+    return await _preview_to_dto(ctx, result, org_id, caller)
 
 
 @router.post(
@@ -3433,6 +3453,12 @@ async def install_from_repo(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Repo has no valid bifrost.solution.yaml (missing slug)",
             )
+        try:
+            await require_solution_permissions(
+                ctx.db, caller, parsed, organization_id=org_id, existing=None
+            )
+        except SolutionPermissionPrecheckFailed as exc:
+            raise exc.as_http_error() from exc
         memory_profile_key = build_solution_memory_profile_key(parsed)
 
         # Fast-path 409 with a clear message for the common sequential case; the
@@ -3577,6 +3603,16 @@ async def install_solution(
     try:
         authorize_backup_archive(caller, zip_path, org_id)
         preview = validate_install_zip(zip_path, password=password)
+        assert preview.slug is not None
+        await require_solution_permissions(
+            ctx.db, caller, preview, organization_id=org_id,
+            existing=await find_install(ctx.db, slug=preview.slug, organization_id=org_id),
+            writes_config=bool(values), restores_backup=preview.requires_password,
+            backup_changes=preview.backup_changes,
+        )
+    except SolutionPermissionPrecheckFailed as exc:
+        _cleanup_file(zip_path)
+        raise exc.as_http_error() from exc
     except HTTPException:
         _cleanup_file(zip_path)
         raise

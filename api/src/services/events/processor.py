@@ -13,10 +13,11 @@ Events are always processed asynchronously and return 202 immediately.
 """
 
 import base64
+import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -464,6 +465,101 @@ class EventProcessor:
             )
             return uuid.uuid4(), 0
 
+        subscriptions = (
+            await self._subscription_repo.get_active_for_event(source_id=source.id, event_type=topic)
+            if dispatch_to_subscribers else ()
+        )
+
+        if target_workflow_id is not None:
+            subscriptions = [
+                subscription for subscription in subscriptions
+                if subscription.target_type == "workflow" and subscription.workflow_id == target_workflow_id
+            ]
+
+        return await self._record_topic_event(
+            source, topic, data, organization_id, triggered_by, subscriptions
+        )
+
+    async def emit_platform_topic(
+        self,
+        *,
+        topic: str,
+        data: dict,
+        organization_id: UUID | None,
+        triggered_by: str | None,
+    ) -> list[tuple[UUID, int]]:
+        """Deliver a platform broadcast through the workspace and eligible installs."""
+        validate_topic(topic)
+        validate_jsonb_text(data, subject="Topic event payload")
+        workspace = await self._source_repo.get_by_topic(topic)
+        workspace_subscriptions = (
+            await self._subscription_repo.get_active_for_event(workspace.id, topic)
+            if workspace is not None else ()
+        )
+        results: list[tuple[UUID, int]] = []
+        if workspace is not None:
+            results.append(await self._record_topic_event(
+                workspace, topic, data, organization_id, triggered_by, workspace_subscriptions
+            ))
+
+        equivalent_scope_subscriptions = (
+            workspace_subscriptions
+            if workspace is not None and (
+                organization_id is not None or workspace.organization_id is None
+            )
+            else ()
+        )
+        for source in await self._source_repo.get_solution_platform_topic_sources(
+            topic, organization_id=organization_id
+        ):
+            subscriptions = await self._subscription_repo.get_active_for_event(source.id, topic)
+            eligible = [
+                sub for sub in subscriptions
+                if sub.platform_topic_authorized
+                and sub.solution_id == source.solution_id
+                and self._platform_topic_target_matches_scope(sub, organization_id)
+                and not any(
+                    self._equivalent_topic_subscriptions(sub, manual)
+                    for manual in equivalent_scope_subscriptions
+                )
+            ]
+            if eligible:
+                results.append(await self._record_topic_event(
+                    source, topic, data, organization_id, triggered_by, eligible
+                ))
+        return results
+
+    @staticmethod
+    def _platform_topic_target_matches_scope(
+        subscription: EventSubscription, organization_id: UUID | None
+    ) -> bool:
+        target = subscription.agent if subscription.target_type == "agent" else subscription.workflow
+        return target is not None and target.organization_id == organization_id
+
+    @staticmethod
+    def _equivalent_topic_subscriptions(
+        managed: EventSubscription, manual: EventSubscription
+    ) -> bool:
+        # Both subscriptions have already passed scope and event-type selection.
+        return (
+            manual.solution_id is None
+            and managed.target_type == manual.target_type
+            and managed.workflow_id == manual.workflow_id
+            and managed.agent_id == manual.agent_id
+            and managed.filter_expression == manual.filter_expression
+            and json.dumps(managed.input_mapping or {}, sort_keys=True)
+            == json.dumps(manual.input_mapping or {}, sort_keys=True)
+        )
+
+    async def _record_topic_event(
+        self,
+        source: EventSource,
+        topic: str,
+        data: dict,
+        organization_id: UUID | None,
+        triggered_by: str | None,
+        subscriptions: Sequence[EventSubscription],
+    ) -> tuple[UUID, int]:
         stamped_org = organization_id if organization_id is not None else source.organization_id
 
         event = Event(
@@ -488,17 +584,6 @@ class EventProcessor:
                 "triggered_by": triggered_by,
             },
         )
-
-        subscriptions = (
-            await self._subscription_repo.get_active_for_event(source_id=source.id, event_type=topic)
-            if dispatch_to_subscribers else ()
-        )
-
-        if target_workflow_id is not None:
-            subscriptions = [
-                subscription for subscription in subscriptions
-                if subscription.target_type == "workflow" and subscription.workflow_id == target_workflow_id
-            ]
 
         if not subscriptions:
             event.status = EventStatus.COMPLETED

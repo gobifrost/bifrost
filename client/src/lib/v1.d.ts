@@ -31965,8 +31965,28 @@ export interface components {
              * @default false
              */
             requires_password: boolean;
+            /** Missing Permissions */
+            missing_permissions?: components["schemas"]["SolutionMissingPermission"][];
             /** Readme */
             readme?: string | null;
+        };
+        /** SolutionMissingPermission */
+        SolutionMissingPermission: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: string;
+            /** Changes */
+            changes: components["schemas"]["SolutionPermissionChange"][];
+        };
+        /** SolutionPermissionChange */
+        SolutionPermissionChange: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
         };
         /**
          * SolutionReadme

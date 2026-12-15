@@ -266,6 +266,11 @@ class EventSubscription(Base):
         index=True,
     )
 
+    # Instance-local authority established only by an authorized Solution deploy.
+    platform_topic_authorized: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+
     # Optional filtering
     event_type: Mapped[str | None] = mapped_column(
         String(255), default=None

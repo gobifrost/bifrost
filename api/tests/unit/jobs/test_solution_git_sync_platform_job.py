@@ -45,7 +45,7 @@ async def test_solution_git_sync_runs_the_existing_single_writer_and_clears_upda
         update_available_version="2.0.0",
     )
     db = SimpleNamespace(get=AsyncMock(return_value=solution), commit=AsyncMock())
-    context = SimpleNamespace(report=AsyncMock(), log=AsyncMock())
+    context = SimpleNamespace(requested_by_user_id=str(uuid4()), report=AsyncMock(), log=AsyncMock())
     sync = AsyncMock()
 
     @asynccontextmanager
@@ -98,7 +98,7 @@ async def test_solution_git_sync_retries_when_the_single_writer_only_queued_a_pe
 
     with pytest.raises(PlatformJobFailure) as error:
         await run_solution_git_sync(
-            SimpleNamespace(report=AsyncMock(), log=AsyncMock()),
+            SimpleNamespace(requested_by_user_id=str(uuid4()), report=AsyncMock(), log=AsyncMock()),
             SolutionGitSyncPayload(solution_id=solution.id),
         )
 
@@ -135,7 +135,7 @@ async def test_solution_git_sync_reports_invalid_workspace_as_structured_failure
 
     with pytest.raises(PlatformJobFailure) as error:
         await run_solution_git_sync(
-            SimpleNamespace(report=AsyncMock(), log=AsyncMock()),
+            SimpleNamespace(requested_by_user_id=str(uuid4()), report=AsyncMock(), log=AsyncMock()),
             SolutionGitSyncPayload(solution_id=solution.id),
         )
 
@@ -156,7 +156,7 @@ async def test_solution_git_sync_keeps_update_badge_when_storage_finalization_fa
         update_available_version="2.0.0",
     )
     db = SimpleNamespace(get=AsyncMock(return_value=solution), commit=AsyncMock())
-    context = SimpleNamespace(report=AsyncMock(), log=AsyncMock())
+    context = SimpleNamespace(requested_by_user_id=str(uuid4()), report=AsyncMock(), log=AsyncMock())
 
     @asynccontextmanager
     async def fake_db_context():
@@ -211,7 +211,7 @@ async def test_solution_git_sync_preserves_build_memory_failure(
 
     with pytest.raises(PlatformJobFailure) as failure:
         await run_solution_git_sync(
-            SimpleNamespace(report=AsyncMock(), log=AsyncMock()),
+            SimpleNamespace(requested_by_user_id=str(uuid4()), report=AsyncMock(), log=AsyncMock()),
             SolutionGitSyncPayload(solution_id=solution.id),
         )
 
