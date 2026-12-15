@@ -10491,7 +10491,11 @@ export interface paths {
          */
         get: operations["count_documents_api_tables__table_id__documents_count_get"];
         put?: never;
-        post?: never;
+        /**
+         * Count Filtered Documents
+         * @description Count readable documents, optionally grouped by one scalar field.
+         */
+        post: operations["count_filtered_documents_api_tables__table_id__documents_count_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18738,6 +18742,31 @@ export interface components {
              */
             updated_by?: string | null;
         };
+        /** DocumentCountByResponse */
+        DocumentCountByResponse: {
+            /**
+             * Table Id
+             * Format: uuid
+             */
+            table_id: string;
+            /** Groups */
+            groups: components["schemas"]["DocumentGroupCount"][];
+        };
+        /**
+         * DocumentCountRequest
+         * @description Filter like a document query and optionally group by a top-level scalar key.
+         */
+        DocumentCountRequest: {
+            /**
+             * Group By
+             * @description Group by text value, excluding null, missing and compound values. At most 1000 groups.
+             */
+            group_by?: string | null;
+            /** Where */
+            where?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /**
          * DocumentCountResponse
          * @description Response for document count.
@@ -18779,6 +18808,23 @@ export interface components {
              * @description Override attribution for updated_by (used on the update branch of an upsert). Engine and platform-admin callers only; any other caller that sends this field receives 403. When omitted, defaults to the calling user.
              */
             updated_by?: string | null;
+        };
+        /** DocumentFilteredCountResponse */
+        DocumentFilteredCountResponse: {
+            /** Count */
+            count: number;
+            /**
+             * Table Id
+             * Format: uuid
+             */
+            table_id: string;
+        };
+        /** DocumentGroupCount */
+        DocumentGroupCount: {
+            /** Value */
+            value: string;
+            /** Count */
+            count: number;
         };
         /**
          * DocumentImage
@@ -55124,6 +55170,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentCountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_filtered_documents_api_tables__table_id__documents_count_post: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+            };
+            header?: never;
+            path: {
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCountRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentFilteredCountResponse"] | components["schemas"]["DocumentCountByResponse"];
                 };
             };
             /** @description Validation Error */

@@ -60,6 +60,8 @@ export type {
 	BrandPalette,
 	BrandPaletteTheme,
 	BrandingSettings,
+	DocumentCountByResponse,
+	DocumentCountRequest,
 	DocumentFilter,
 	FileListMetadataItem,
 	FileListOptions,
@@ -273,7 +275,9 @@ export const tables = {
 	update: (...args: Parameters<HostedSdk["tables"]["update"]>) => defaultSdk().then((sdk) => sdk.tables.update(...args)),
 	delete: (...args: Parameters<HostedSdk["tables"]["delete"]>) => defaultSdk().then((sdk) => sdk.tables.delete(...args)),
 	query: (...args: Parameters<HostedSdk["tables"]["query"]>) => defaultSdk().then((sdk) => sdk.tables.query(...args)),
-	count: (...args: Parameters<HostedSdk["tables"]["count"]>) => defaultSdk().then((sdk) => sdk.tables.count(...args)),
+	// Parameters<T> only retains the final overload. Forward every call unchanged.
+	count: ((...args: Parameters<HostedSdk["tables"]["count"]>) =>
+		defaultSdk().then((sdk) => sdk.tables.count(...args))) as HostedSdk["tables"]["count"],
 	subscribe: (...args: Parameters<HostedSdk["tables"]["subscribe"]>) => {
 		let cancelled = false;
 		let unsubscribe: (() => void) | undefined;

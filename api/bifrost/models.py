@@ -486,6 +486,20 @@ class DocumentList(BaseModel):
     offset: int
 
 
+class DocumentCountGroup(BaseModel):
+    """One value bucket from a grouped document count."""
+
+    value: str
+    count: int
+
+
+class DocumentCountResult(BaseModel):
+    """Grouped document-count result for a single table."""
+
+    table_id: UUID
+    groups: list[DocumentCountGroup]
+
+
 class BatchResult(BaseModel):
     """Batch insert/upsert result with documents and count."""
 

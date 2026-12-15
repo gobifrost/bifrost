@@ -34,8 +34,11 @@ from shared.claims.preresolve import preresolve_for_policies
 from shared.policies.probe import compile_read_filter, evaluate_action
 from shared.table_batch_writes import _row_from_doc
 from src.core.principal import UserPrincipal
+from src.models.contracts.policies import TablePolicies
 from src.models.contracts.tables import (
-    DocumentCountResponse,
+    DocumentCountByResponse,
+    DocumentFilteredCountResponse,
+    DocumentGroupCount,
     DocumentListResponse,
     DocumentPublic,
     DocumentQuery,
@@ -507,6 +510,34 @@ class DocumentRepository:
         result = await self.session.execute(count_query)
         return result.scalar() or 0
 
+    async def count_by(
+        self, group_by: str, where: dict[str, Any] | None, *, extra_where: ColumnElement,
+    ) -> list[DocumentGroupCount]:
+        """Group readable scalars using the text representation used by IN."""
+        field = Document.data[group_by]
+        key = field.astext
+        # Bound the response even for a field containing large free-text values.
+        # A NULL sentinel rejects the entire result instead of truncating keys.
+        stmt = (
+            select(case((func.octet_length(key) <= 1024, key)), func.count())
+            .select_from(Document)
+            .where(
+                Document.table_id == self.table.id,
+                extra_where,
+                func.jsonb_typeof(field).in_(["string", "number", "boolean"]),
+            )
+            .group_by(key)
+            .limit(1001)
+        )
+        if where:
+            stmt = _build_document_filters(stmt, where)
+        rows = (await self.session.execute(stmt)).all()
+        if len(rows) > 1000:
+            raise HTTPException(422, "More than 1000 groups. Narrow the filter.")
+        if any(value is None for value, _ in rows):
+            raise HTTPException(422, "Group values cannot exceed 1024 bytes.")
+        return [DocumentGroupCount(value=value, count=count) for value, count in rows]
+
 
 async def get_table_document(
     db: AsyncSession,
@@ -532,6 +563,22 @@ async def get_table_document(
     return DocumentPublic.model_validate(doc)
 
 
+async def _prepare_table_read(
+    db: AsyncSession, table: Table, user: UserPrincipal,
+) -> tuple[UserPrincipal, TablePolicies, ColumnElement | None]:
+    user = await policy_principal_at_target(db, user, table.organization_id)
+    policies = await load_resolved_table_policies(table, db)
+    await preresolve_for_policies(
+        user,
+        policies,
+        db,
+        table.organization_id,
+        table.solution_id,
+    )
+    read_filter = compile_read_filter(policies, user)
+    return user, policies, read_filter
+
+
 async def query_table_documents(
     db: AsyncSession,
     table: Table,
@@ -543,16 +590,7 @@ async def query_table_documents(
     Returns an empty result when no read policy grants access (avoids
     leaking the table's existence to unauthorized callers).
     """
-    user = await policy_principal_at_target(db, user, table.organization_id)
-    policies = await load_resolved_table_policies(table, db)
-    await preresolve_for_policies(
-        user,
-        policies,
-        db,
-        table.organization_id,
-        table.solution_id,
-    )
-    read_filter = compile_read_filter(policies, user)
+    user, policies, read_filter = await _prepare_table_read(db, table, user)
     if read_filter is None:
         # No rule grants read → empty result. Don't 403 to avoid leaking
         # the table's existence to unauthorized callers.
@@ -605,32 +643,33 @@ async def count_table_documents(
     table: Table,
     user: UserPrincipal,
     where: dict[str, Any] | None = None,
-) -> DocumentCountResponse:
-    """Count documents with policy-scoped read filtering.
+    *,
+    group_by: str | None = None,
+) -> DocumentFilteredCountResponse | DocumentCountByResponse:
+    """Apply the same read policy before either scalar or grouped aggregation."""
+    user, policies, read_filter = await _prepare_table_read(db, table, user)
+    allowed = read_filter is not None
+    result: DocumentFilteredCountResponse | DocumentCountByResponse
+    if group_by is None:
+        count = 0 if read_filter is None else await DocumentRepository(db, table).count(
+            where, extra_where=read_filter
+        )
+        result = DocumentFilteredCountResponse(table_id=table.id, count=count)
+        returned = count
+    else:
+        groups = [] if read_filter is None else await DocumentRepository(db, table).count_by(
+            group_by, where, extra_where=read_filter
+        )
+        result = DocumentCountByResponse(table_id=table.id, groups=groups)
+        returned = len(groups)
 
-    Returns zero when no read policy grants access. Same existence-leak
-    rationale as :func:`query_table_documents`.
-    """
-    user = await policy_principal_at_target(db, user, table.organization_id)
-    policies = await load_resolved_table_policies(table, db)
-    await preresolve_for_policies(
-        user,
-        policies,
-        db,
-        table.organization_id,
-        table.solution_id,
+    await record_table_policy(
+        db, table, policies, user, action="read", allowed=allowed, hidden=0, returned=returned,
     )
-    read_filter = compile_read_filter(policies, user)
-    if read_filter is None:
-        # No rule grants read → count zero. Same existence-leak rationale
-        # as `query_table_documents`.
-        return DocumentCountResponse(count=0)
+    if allowed:
+        from src.services.usage_metering import record_table_read
 
-    repo = DocumentRepository(db, table)
-    count = await repo.count(where, extra_where=read_filter)
-    from src.services.usage_metering import record_table_read
-
-    await record_table_read(
-        table.id, table.organization_id, table.solution_id, user.user_id, db=db
-    )
-    return DocumentCountResponse(count=count)
+        await record_table_read(
+            table.id, table.organization_id, table.solution_id, user.user_id, db=db
+        )
+    return result

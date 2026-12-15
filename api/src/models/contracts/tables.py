@@ -367,6 +367,48 @@ class QueryFilter(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class DocumentCountRequest(BaseModel):
+    """Filter like a document query and optionally group by a top-level scalar key."""
+
+    model_config = ConfigDict(extra="forbid")
+    group_by: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z0-9_-]+$", max_length=255,
+        description="Group by text value, excluding null, missing and compound values. At most 1000 groups.",
+    )
+    where: dict[str, Any] | None = None
+
+    @field_validator("where")
+    @classmethod
+    def validate_filters(cls, where: dict[str, Any] | None) -> dict[str, Any] | None:
+        # The shared query builder ignores unrecognized operators. Reject them
+        # here so an invalid filter cannot silently inflate a count.
+        for value in (where or {}).values():
+            if isinstance(value, list):
+                raise ValueError("Use the in operator for lists")
+            if not isinstance(value, dict):
+                continue
+            if not value or set(value) - set(QueryFilter.model_fields) - {"in"}:
+                raise ValueError("Unknown or empty filter")
+            QueryFilter.model_validate(value, strict=True)
+            for op, operand in value.items():
+                if op in ("in", "in_"):
+                    if not isinstance(operand, list) or any(isinstance(x, (list, dict)) for x in operand):
+                        raise ValueError("Expected a list of scalar values")
+                elif operand is None or isinstance(operand, (dict, list)):
+                    raise ValueError("Expected a scalar filter operand")
+        return where
+
+
+class DocumentGroupCount(BaseModel):
+    value: str
+    count: int
+
+
+class DocumentCountByResponse(BaseModel):
+    table_id: UUID
+    groups: list[DocumentGroupCount]
+
+
 class DocumentQuery(BaseModel):
     """Query parameters for document search."""
 
@@ -481,6 +523,10 @@ class DocumentCountResponse(BaseModel):
     """Response for document count."""
 
     count: int
+
+
+class DocumentFilteredCountResponse(DocumentCountResponse):
+    table_id: UUID
 
 
 # ==================== SDK REQUEST MODELS ====================

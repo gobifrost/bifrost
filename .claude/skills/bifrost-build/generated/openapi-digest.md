@@ -663,6 +663,7 @@
 | POST | `/api/tables/{table_id}/documents/batch` |
 | POST | `/api/tables/{table_id}/documents/batch-delete` |
 | GET | `/api/tables/{table_id}/documents/count` |
+| POST | `/api/tables/{table_id}/documents/count` |
 | POST | `/api/tables/{table_id}/documents/query` |
 | POST | `/api/tables/{table_id}/documents/upsert` |
 | DELETE | `/api/tables/{table_id}/documents/{doc_id}` |

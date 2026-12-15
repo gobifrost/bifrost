@@ -118,6 +118,7 @@ async def {name}():
     )
     total = await tables.count("{table}")
     active_total = await tables.count("{table}", where={{"status": "active"}})
+    grouped = await tables.count("{table}", group_by="status", where={{"n": {{"gte": 2}}}})
     missing_doc = await tables.get("{table}", "row-missing")
     missing_query = await tables.query("{missing}")
     missing_table_doc = await tables.get("{missing_get}", "row-a")
@@ -133,6 +134,8 @@ async def {name}():
         "filtered_total": filtered.total,
         "total": total,
         "active_total": active_total,
+        "groups": {{g.value: g.count for g in grouped.groups}},
+        "group_table_id": str(grouped.table_id),
         "missing_doc": missing_doc,
         "missing_docs": missing_query.documents,
         "missing_total": missing_query.total,
@@ -263,6 +266,8 @@ class TestSdkTablesLocalLiveE2E:
         assert out["filtered_total"] == 2
         assert out["total"] == 3
         assert out["active_total"] == 2
+        assert out["groups"] == {"active": 1, "archived": 1}
+        assert out["group_table_id"] == live_table["table_id"]
         assert out["missing_doc"] is None
         assert out["missing_docs"] == []
         assert out["missing_total"] == 0
