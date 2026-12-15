@@ -446,7 +446,6 @@ function GitRepoSection({
 			<Label htmlFor={repoUrlId}>Repository URL</Label>
 			<Input
 				id={repoUrlId}
-				className="min-h-11"
 				data-testid="git-repo-url"
 				value={repoUrl}
 				placeholder="https://github.com/org/repo"
@@ -459,7 +458,6 @@ function GitRepoSection({
 					</Label>
 					<Input
 						id="git-subpath"
-						className="min-h-11"
 						data-testid="git-repo-subpath"
 						value={subpath}
 						placeholder="solutions/my-solution"
@@ -909,7 +907,7 @@ function DestinationPicker({
 							onClick={() => onPick(destination)}
 							className="flex w-full flex-col gap-2 rounded-lg border p-4 text-left transition-colors hover:border-primary/60 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						>
-							<Icon className="h-6 w-6 shrink-0 text-muted-foreground" />
+							<Icon className="size-6 shrink-0 text-primary" />
 							<div className="min-w-0 flex-1">
 								<p className="text-sm font-semibold">{title}</p>
 								<p className="text-xs text-muted-foreground">
@@ -950,7 +948,7 @@ function SourcePicker({
 			description:
 				destination === "workspace"
 					? "Import a one-time snapshot from a Git repository — the repository is not kept connected."
-					: "Install from a Git repository — the marketplace path.",
+					: "Connect a repository to install and receive updates.",
 			testid: "source-repo",
 		},
 		{
@@ -960,7 +958,7 @@ function SourcePicker({
 			description:
 				destination === "workspace"
 					? "Import a one-time snapshot from an exported Solution .zip on your machine."
-					: "Install from an exported Solution .zip on your machine.",
+					: "Install a Solution from a ZIP file on your device.",
 			testid: "source-zip",
 		},
 	];
@@ -990,7 +988,7 @@ function SourcePicker({
 							onClick={() => onPick(source)}
 							className="flex w-full flex-col gap-2 rounded-lg border p-4 text-left transition-colors hover:border-primary/60 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						>
-							<Icon className="h-6 w-6 shrink-0 text-muted-foreground" />
+							<Icon className="size-6 shrink-0 text-primary" />
 							<div className="min-w-0 flex-1">
 								<p className="text-sm font-semibold">{title}</p>
 								<p className="text-xs text-muted-foreground">
@@ -1771,17 +1769,23 @@ function RepoBody({
 
 			<div className="space-y-5">
 				{!lockOrganization && (
-					<OrganizationSelect
-						aria-label="Install Organization"
-						placeholder="Your Organization"
-						value={orgId}
-						disabled={previewMutation.isPending}
-						onChange={(value) => {
-							setOrgId(value ?? null);
-							clearPreview();
-						}}
-						showGlobal
-					/>
+					<div className="space-y-1.5">
+						<Label htmlFor="install-organization">
+							Install For
+						</Label>
+						<OrganizationSelect
+							id="install-organization"
+							aria-label="Install Organization"
+							placeholder="Your Organization"
+							value={orgId}
+							disabled={previewMutation.isPending}
+							onChange={(value) => {
+								setOrgId(value ?? null);
+								clearPreview();
+							}}
+							showGlobal
+						/>
+					</div>
 				)}
 				<SolutionGitSourcePicker
 					organizationId={orgId}
@@ -1818,7 +1822,6 @@ function RepoBody({
 							<Input
 								disabled={previewMutation.isPending}
 								id="repo-url"
-
 								data-testid="repo-url"
 								value={repoUrl}
 								placeholder="https://github.com/org/repo"
@@ -2158,7 +2161,6 @@ function EditBody({
 								<Label htmlFor="edit-name">Name</Label>
 								<Input
 									id="edit-name"
-									className="min-h-11"
 									value={name}
 									onChange={(e) => setName(e.target.value)}
 								/>

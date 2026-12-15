@@ -32,8 +32,8 @@ confirm the repository and subfolder, then enable automatic deployments.
 Turning the switch off preserves the selected source for manual updates.
 
 New GitHub Apps request push and release events. For a previously registered
-App, use **Settings → GitHub → Connections** to configure a webhook on the
-saved connection. In the App registration on GitHub, activate the webhook,
+App, open **Settings → GitHub → Connections** and choose **Set Up Webhook**
+from the saved connection’s actions menu. In the App registration on GitHub, activate the webhook,
 use the displayed HTTPS callback URL and the same signing secret, then
 subscribe to Push and Release. GitHub must be able to reach the callback.
 Use a schedule if inbound requests are unavailable. No GitHub Actions

@@ -27,7 +27,14 @@ import { Switch } from "@/components/ui/switch";
 import { GitHubHelp } from "./GitHubHelp";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "sonner";
-import { Loader2, Plus } from "lucide-react";
+import {
+	ClipboardCheck,
+	FolderGit2,
+	GitBranch,
+	GitPullRequest,
+	Loader2,
+	Plus,
+} from "lucide-react";
 import { Github } from "@/components/icons/GithubIcon";
 import {
 	useGitHubConfig,
@@ -44,6 +51,12 @@ import {
 	type GitHubBranchInfo,
 	type GitHubConfigResponse,
 } from "@/hooks/useGitHub";
+
+const strategyChoice =
+	"flex min-h-11 cursor-pointer items-center gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3 transition-colors motion-reduce:transition-none hover:bg-muted/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5";
+
+const conflictChoice =
+	"flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--bf-radius-control)] border border-border/70 px-3 py-2 transition-colors motion-reduce:transition-none hover:bg-muted/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5";
 
 export function GitHub() {
 	const [searchParams] = useSearchParams();
@@ -376,10 +389,6 @@ export function GitHub() {
 			setConnectionStrategy("");
 			setConflictDecisions({});
 			setConfirmDestructive(false);
-			toast.success("Workspace connection reviewed", {
-				description:
-					"Choose how to reconcile the reviewed files before connecting.",
-			});
 		} catch (error) {
 			toast.error("Failed to review workspace connection", {
 				description:
@@ -568,7 +577,11 @@ export function GitHub() {
 			/>
 			<Card hidden={addingConnection}>
 				<CardHeader>
-					<div className="flex items-center gap-1">
+					<div className="flex items-center gap-2">
+						<GitPullRequest
+							className="size-4 text-primary"
+							aria-hidden="true"
+						/>
 						<h3
 							ref={headingRef}
 							tabIndex={-1}
@@ -604,6 +617,10 @@ export function GitHub() {
 						writable.length > 0 && (
 							<div className="space-y-2">
 								<Label htmlFor="workspace-connection">
+									<GitPullRequest
+										className="size-4 text-info"
+										aria-hidden="true"
+									/>
 									Connection
 								</Label>
 								<GitHubResourceSelect
@@ -634,7 +651,13 @@ export function GitHub() {
 						)}
 					{!config?.configured && !connectionJob && chosen && (
 						<div className="space-y-2">
-							<Label htmlFor="workspace-repo">Repository</Label>
+							<Label htmlFor="workspace-repo">
+								<FolderGit2
+									className="size-4 text-primary"
+									aria-hidden="true"
+								/>
+								Repository
+							</Label>
 							<GitHubResourceSelect
 								id="workspace-repo"
 								placeholder="Select a Repository"
@@ -765,107 +788,91 @@ export function GitHub() {
 								/>
 							)}
 
-							{/* Repository Selection - always show if token is valid or saved */}
-							{showRepositoryFields && (
+							{/* GitHub App setup owns its repository field. */}
+							{showRepositoryFields && !appSetupId && !chosen && (
 								<div className="space-y-2">
-									{!chosen && (
-										<>
-											<div className="flex items-center justify-between gap-3">
-												<Label htmlFor="repository">
-													Repository
-												</Label>
-												{!appSetupId &&
-													config?.auth_kind !==
-														"app" && (
-														<Button
-															variant="ghost"
-															size="sm"
-															className="min-h-11"
-															disabled={saving}
-															onClick={() => {
-																createRepoMutation.reset();
-																setShowCreateRepo(
-																	true,
-																);
-															}}
-														>
-															<Plus className="h-4 w-4 mr-1" />
-															Create New
-														</Button>
-													)}
-											</div>
-											{appSetupId ? (
-												<p
-													id="repository"
-													className="break-all rounded-md border bg-muted/25 px-3 py-2 text-sm"
+									<div className="flex items-center justify-between gap-3">
+										<Label htmlFor="repository">
+											<FolderGit2
+												className="size-4 text-primary"
+												aria-hidden="true"
+											/>
+											Repository
+										</Label>
+										{!appSetupId &&
+											config?.auth_kind !== "app" && (
+												<Button
+													variant="ghost"
+													size="sm"
+													className="min-h-11"
+													disabled={saving}
+													onClick={() => {
+														createRepoMutation.reset();
+														setShowCreateRepo(true);
+													}}
 												>
-													{selectedRepo}
-												</p>
-											) : (
-												<GitHubResourceSelect
-													id="repository"
-													value={selectedRepo}
-													onChange={(value) => {
-														void handleRepoSelection(
-															value,
-														);
-													}}
-													placeholder={
-														reposFetching &&
-														repositories.length ===
-															0
-															? "Loading repositories…"
-															: "Select a repository"
-													}
-													disabled={
-														saving ||
-														(repositories.length ===
-															0 &&
-															(reposFetching ||
-																reposError))
-													}
-													options={repositories.map(
-														(repo) => ({
-															value: repo.full_name,
-															detail: repo.private
-																? "Private"
-																: undefined,
-														}),
-													)}
-												/>
+													<Plus className="h-4 w-4 mr-1" />
+													Create New
+												</Button>
 											)}
-											{usingToken && reposError && (
-												<SettingsReadError
-													resource="GitHub repositories"
-													cached={
-														repositories.length > 0
-													}
-													pending={reposFetching}
-													onRetry={() => {
-														void refetchRepos();
-													}}
-												/>
-											)}
-											{usingToken &&
-												!reposError &&
-												!reposFetching &&
-												repositories.length === 0 && (
-													<p className="text-sm text-muted-foreground">
-														No repositories
-														available. Create one or
-														check the saved token’s
-														repository access.
-													</p>
-												)}
-										</>
+									</div>
+									<GitHubResourceSelect
+										id="repository"
+										value={selectedRepo}
+										onChange={(value) => {
+											void handleRepoSelection(value);
+										}}
+										placeholder={
+											reposFetching &&
+											repositories.length === 0
+												? "Loading repositories…"
+												: "Select a repository"
+										}
+										disabled={
+											saving ||
+											(repositories.length === 0 &&
+												(reposFetching || reposError))
+										}
+										options={repositories.map((repo) => ({
+											value: repo.full_name,
+											detail: repo.private
+												? "Private"
+												: undefined,
+										}))}
+									/>
+									{usingToken && reposError && (
+										<SettingsReadError
+											resource="GitHub repositories"
+											cached={repositories.length > 0}
+											pending={reposFetching}
+											onRetry={() => {
+												void refetchRepos();
+											}}
+										/>
 									)}
+									{usingToken &&
+										!reposError &&
+										!reposFetching &&
+										repositories.length === 0 && (
+											<p className="text-sm text-muted-foreground">
+												No repositories available.
+												Create one or check the saved
+												token’s repository access.
+											</p>
+										)}
 								</div>
 							)}
 
 							{/* Branch Selection - always show if repo selected */}
 							{showRepositoryFields && (
 								<div className="space-y-2">
-									<Label htmlFor="branch">Branch</Label>
+									<Label htmlFor="branch">
+										<GitBranch
+											className="size-4 text-primary"
+											aria-hidden="true"
+										/>
+										Branch
+									</Label>
 									<GitHubResourceSelect
 										id="branch"
 										value={selectedBranch}
@@ -914,7 +921,11 @@ export function GitHub() {
 									className="space-y-4 rounded-[var(--bf-radius-control)] border border-border/70 bg-muted/20 p-4"
 								>
 									<div className="space-y-1">
-										<h3 className="font-medium">
+										<h3 className="flex items-center gap-2 font-medium">
+											<ClipboardCheck
+												className="size-4 text-primary"
+												aria-hidden="true"
+											/>
 											Review workspace connection
 										</h3>
 										<p className="text-sm text-muted-foreground">
@@ -964,17 +975,17 @@ export function GitHub() {
 											)
 										}
 										aria-label="Connection strategy"
-										className="space-y-2"
 									>
-										<div className="flex gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3">
+										<label
+											htmlFor="publish-local"
+											className={strategyChoice}
+										>
 											<RadioGroupItem
+												className="shrink-0"
 												value="publish_local"
 												id="publish-local"
 											/>
-											<Label
-												htmlFor="publish-local"
-												className="space-y-1"
-											>
+											<span className="space-y-1">
 												<span>
 													Publish local workspace
 												</span>
@@ -984,42 +995,44 @@ export function GitHub() {
 													unavailable when the remote
 													branch already has content.
 												</span>
-											</Label>
-										</div>
-										<div className="flex gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3">
+											</span>
+										</label>
+										<label
+											htmlFor="start-from-remote"
+											className={strategyChoice}
+										>
 											<RadioGroupItem
+												className="shrink-0"
 												value="start_from_remote"
 												id="start-from-remote"
 											/>
-											<Label
-												htmlFor="start-from-remote"
-												className="space-y-1"
-											>
+											<span className="space-y-1">
 												<span>Start from remote</span>
 												<span className="block text-xs font-normal text-muted-foreground">
 													Replaces reviewed local-only
 													files with the remote
 													branch.
 												</span>
-											</Label>
-										</div>
-										<div className="flex gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3">
+											</span>
+										</label>
+										<label
+											htmlFor="reconcile"
+											className={strategyChoice}
+										>
 											<RadioGroupItem
+												className="shrink-0"
 												value="reconcile"
 												id="reconcile"
 											/>
-											<Label
-												htmlFor="reconcile"
-												className="space-y-1"
-											>
+											<span className="space-y-1">
 												<span>Reconcile both</span>
 												<span className="block text-xs font-normal text-muted-foreground">
 													Keeps both sides where
 													possible and asks you to
 													choose every conflict.
 												</span>
-											</Label>
-										</div>
+											</span>
+										</label>
 									</RadioGroup>
 
 									{connectionStrategy ===
@@ -1093,38 +1106,44 @@ export function GitHub() {
 																aria-label={`Decision for ${item.path}`}
 																className="grid grid-cols-1 gap-2 sm:grid-cols-2"
 															>
-																<div className="flex items-center gap-2">
+																<label
+																	htmlFor={`local-${item.path}`}
+																	className={
+																		conflictChoice
+																	}
+																>
 																	<RadioGroupItem
+																		className="shrink-0"
 																		value="local"
 																		id={`local-${item.path}`}
 																	/>
-																	<Label
-																		htmlFor={`local-${item.path}`}
-																		className="font-normal"
-																	>
+																	<span className="min-w-0 font-normal [overflow-wrap:anywhere]">
 																		Keep
 																		local:{" "}
 																		{
 																			item.path
 																		}
-																	</Label>
-																</div>
-																<div className="flex items-center gap-2">
+																	</span>
+																</label>
+																<label
+																	htmlFor={`remote-${item.path}`}
+																	className={
+																		conflictChoice
+																	}
+																>
 																	<RadioGroupItem
+																		className="shrink-0"
 																		value="remote"
 																		id={`remote-${item.path}`}
 																	/>
-																	<Label
-																		htmlFor={`remote-${item.path}`}
-																		className="font-normal"
-																	>
+																	<span className="min-w-0 font-normal [overflow-wrap:anywhere]">
 																		Keep
 																		remote:{" "}
 																		{
 																			item.path
 																		}
-																	</Label>
-																</div>
+																	</span>
+																</label>
 															</RadioGroup>
 														</div>
 													))}

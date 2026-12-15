@@ -6,7 +6,9 @@ import {
 	DropdownMenuContent,
 	DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { Ellipsis, Plus } from "lucide-react";
+import { Building2, Ellipsis, Globe, Plug, Plus, Webhook } from "lucide-react";
+import { useOrganizations } from "@/hooks/useOrganizations";
+import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { useAuth } from "@/contexts/AuthContext";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Button } from "@/components/ui/button";
@@ -34,10 +36,18 @@ import {
 	type SolutionGitSource,
 } from "@/services/githubGitApp";
 
-export function useGitHubConnections(scope: string | null) {
+export function useGitHubConnections(scope?: string | null) {
 	return useQuery({
-		queryKey: ["github-connections", scope],
-		queryFn: () => listGitHubConnections(scope),
+		queryKey: ["github-connections"],
+		queryFn: () => listGitHubConnections(),
+		select: (data) =>
+			scope === undefined
+				? data
+				: {
+						connections: data.connections.filter(
+							(c) => c.organization_id === scope,
+						),
+					},
 	});
 }
 
@@ -67,7 +77,9 @@ export function GitHubConnections({
 				? null
 				: requestedScope || home,
 	);
-	const sources = useGitHubConnections(scope);
+	const sources = useGitHubConnections();
+	const { data: organizations } = useOrganizations();
+	const orgName = useOrganizationName(organizations);
 	const cache = useQueryClient();
 
 	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
@@ -90,6 +102,10 @@ export function GitHubConnections({
 	const [error, setError] = useState<string | null>(null);
 	function close() {
 		setDraft(null);
+		setScope(home);
+		setSolutionToken("");
+		setTokenName("");
+		setTokenRepository("");
 		setOpen(false);
 		setError(null);
 		setWebhookSource(null);
@@ -99,7 +115,7 @@ export function GitHubConnections({
 	}
 	async function refresh() {
 		await cache.invalidateQueries({
-			queryKey: ["github-connections", scope],
+			queryKey: ["github-connections"],
 		});
 		await cache.invalidateQueries({ queryKey: ["solution-git-sources"] });
 	}
@@ -122,15 +138,31 @@ export function GitHubConnections({
 		<Card>
 			<CardHeader>
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h3 className="text-base font-semibold">Connections</h3>
+					<div className="flex items-center gap-2">
+						<Plug
+							className="size-5 text-primary"
+							aria-hidden="true"
+						/>
+						<h3 className="text-base font-semibold">Connections</h3>
+						<GitHubHelp label="About Connection Access">
+							A connection can only be used by Solutions in its
+							organization. Global connections are for global
+							installs only. Workspace Sync uses your current
+							organization.
+						</GitHubHelp>
+					</div>
 					<Button
-						variant="outline"
+						variant={open ? "outline" : "default"}
 						size="sm"
 						disabled={pending}
 						onClick={() => {
 							if (open) close();
 							else {
 								setDraft(undefined);
+								setWebhookSource(null);
+								setWebhookSecret("");
+								setWebhookUrl(null);
+								setConnectionMethod("app");
 								setOpen(true);
 							}
 						}}
@@ -151,43 +183,6 @@ export function GitHubConnections({
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-4">
-				<details>
-					<summary className="cursor-pointer text-sm font-medium">
-						Organization Access
-					</summary>
-					<div className="mt-2 max-w-sm space-y-2">
-						<div className="flex items-center gap-1">
-							<Label htmlFor="connection-org">
-								Manage Connections For
-							</Label>
-							<GitHubHelp label="About Organization Access">
-								Only Solutions installed in this organization
-								can use these connections. Global applies only
-								to global installs. Workspace Sync uses your
-								current organization.
-							</GitHubHelp>
-						</div>
-						<OrganizationSelect
-							id="connection-org"
-							showGlobal
-							value={scope}
-							disabled={pending || !!draft}
-							onChange={(value) => {
-								setScope(value ?? null);
-								setDraft(null);
-								setEditing(null);
-								setRemoving(null);
-								setError(null);
-							}}
-						/>
-					</div>
-				</details>
-				{scope !== home && (
-					<p className="text-sm text-muted-foreground">
-						Viewing connections outside your workspace. Expand
-						Organization Access to change the selection.
-					</p>
-				)}
 				{error && !removing && (
 					<p role="alert" className="text-sm text-destructive">
 						{error}
@@ -199,9 +194,10 @@ export function GitHubConnections({
 					</p>
 				)}
 				{sources.isLoading && <p role="status">Loading connections…</p>}
-				{scope === home && tokenRepo && (
+				{tokenRepo && (
 					<div className="flex flex-wrap items-center gap-2 text-sm">
 						<strong>Personal Access Token</strong>
+						<Badge variant="outline">{orgName(home)}</Badge>
 						<Badge variant="secondary">Workspace Only</Badge>
 						<span className="break-all">{tokenRepo}</span>
 					</div>
@@ -219,7 +215,13 @@ export function GitHubConnections({
 									</strong>
 									<Badge
 										variant={
-											c.enabled ? "secondary" : "outline"
+											!c.enabled
+												? "outline"
+												: c.workspace_bound
+													? "success"
+													: c.can_write
+														? "power"
+														: "info"
 										}
 									>
 										{!c.enabled
@@ -231,11 +233,30 @@ export function GitHubConnections({
 													: "Read Only"}
 									</Badge>
 								</div>
-								<p className="break-all text-sm text-muted-foreground">
-									{c.repositories
-										.map((r) => r.full_name)
-										.join(", ")}
-								</p>
+								<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+									<span
+										className="inline-flex items-center gap-1"
+										data-pii
+									>
+										{c.organization_id ? (
+											<Building2
+												className="size-3.5"
+												aria-hidden="true"
+											/>
+										) : (
+											<Globe
+												className="size-3.5"
+												aria-hidden="true"
+											/>
+										)}
+										{orgName(c.organization_id)}
+									</span>
+									<span className="break-all">
+										{c.repositories
+											.map((r) => r.full_name)
+											.join(", ")}
+									</span>
+								</div>
 							</div>
 							{editing === c.id ? (
 								<form
@@ -245,7 +266,7 @@ export function GitHubConnections({
 										void perform(async () => {
 											await renameGitHubConnection(
 												c.id,
-												scope,
+												c.organization_id,
 												name.trim(),
 											);
 											setEditing(null);
@@ -287,11 +308,16 @@ export function GitHubConnections({
 												void perform(async () => {
 													const setup =
 														await reuseSolutionGitApp(
-															scope,
+															c.organization_id,
 															c.workspace_bound
 																? undefined
 																: c.id,
 														);
+													setWebhookSource(null);
+													setWebhookSecret("");
+													setWebhookUrl(null);
+													setScope(c.organization_id);
+													setConnectionMethod("app");
 													setDraft(setup);
 													setOpen(true);
 												})
@@ -302,23 +328,6 @@ export function GitHubConnections({
 												: "Reconnect"}
 										</Button>
 									)}
-									{c.auth_kind !== "pat" &&
-										!c.workspace_bound && (
-											<Button
-												size="sm"
-												variant="outline"
-												disabled={pending || !c.enabled}
-												onClick={() => {
-													setWebhookSource(c);
-													setWebhookSecret("");
-													setWebhookUrl(null);
-												}}
-											>
-												{c.webhook_enabled
-													? "Update Webhook"
-													: "Set Up Webhook"}
-											</Button>
-										)}
 									{!c.workspace_bound && (
 										<>
 											<DropdownMenu>
@@ -344,6 +353,30 @@ export function GitHubConnections({
 													>
 														Rename
 													</DropdownMenuItem>
+													{c.auth_kind !== "pat" &&
+														c.enabled && (
+															<DropdownMenuItem
+																onSelect={() => {
+																	setWebhookSource(
+																		c,
+																	);
+																	setWebhookSecret(
+																		"",
+																	);
+																	setWebhookUrl(
+																		null,
+																	);
+																	setOpen(
+																		false,
+																	);
+																}}
+															>
+																<Webhook />
+																{c.webhook_enabled
+																	? "Update Webhook"
+																	: "Set Up Webhook"}
+															</DropdownMenuItem>
+														)}
 													{c.enabled && (
 														<DropdownMenuItem
 															variant="destructive"
@@ -352,7 +385,7 @@ export function GitHubConnections({
 																	async () => {
 																		await disconnectSolutionGitSource(
 																			c.id,
-																			scope,
+																			c.organization_id,
 																		);
 																		await refresh();
 																	},
@@ -384,7 +417,7 @@ export function GitHubConnections({
 															async () => {
 																await removeSolutionGitSource(
 																	c.id,
-																	scope,
+																	c.organization_id,
 																);
 																setRemoving(
 																	null,
@@ -410,7 +443,7 @@ export function GitHubConnections({
 							void perform(async () => {
 								const configured = await configureGitAppWebhook(
 									webhookSource.id,
-									scope,
+									webhookSource.organization_id,
 									webhookSecret,
 								);
 								setWebhookSource(configured.source);
@@ -420,10 +453,14 @@ export function GitHubConnections({
 							});
 						}}
 					>
-						<h4 className="font-medium">GitHub App Webhook</h4>
+						<h4 className="font-medium">
+							GitHub App Webhook ·{" "}
+							{webhookSource.name ?? webhookSource.app_name} (
+							{orgName(webhookSource.organization_id)})
+						</h4>
 						<p className="text-sm text-muted-foreground">
-							Store the secret in Bifrost, then enter the same
-							secret in the GitHub App webhook settings.
+							Use the same secret of at least 20 characters here
+							and in your GitHub App settings.
 						</p>
 						<div className="max-w-lg space-y-2">
 							<Label htmlFor="github-webhook-secret">
@@ -481,13 +518,17 @@ export function GitHubConnections({
 				{open && (
 					<div className="space-y-3 border-t pt-4">
 						<div className="flex flex-wrap items-center gap-2">
-							<h4 className="mr-2 font-medium">Add Connection</h4>
+							<h4 className="mr-2 font-medium">
+								{draft
+									? "Manage Repositories"
+									: "Add Connection"}
+							</h4>
 							<Button
 								type="button"
 								size="sm"
 								variant={
 									connectionMethod === "app"
-										? "secondary"
+										? "default"
 										: "outline"
 								}
 								aria-pressed={connectionMethod === "app"}
@@ -500,7 +541,7 @@ export function GitHubConnections({
 								size="sm"
 								variant={
 									connectionMethod === "token"
-										? "secondary"
+										? "default"
 										: "outline"
 								}
 								aria-pressed={connectionMethod === "token"}
@@ -508,6 +549,25 @@ export function GitHubConnections({
 							>
 								Personal Access Token
 							</Button>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="connection-org">Available To</Label>
+							<OrganizationSelect
+								id="connection-org"
+								showGlobal
+								value={scope}
+								disabled={pending || !!draft}
+								onChange={(value) => {
+									setScope(value ?? null);
+									setSolutionToken("");
+									setError(null);
+								}}
+							/>
+							<p className="text-xs text-muted-foreground">
+								{scope === null
+									? "Only global Solution installs can use this connection."
+									: "Only Solutions installed in this organization can use this connection."}
+							</p>
 						</div>
 						{connectionMethod === "app" ? (
 							<GitHubAppSetup

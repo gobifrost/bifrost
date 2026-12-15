@@ -43681,6 +43681,7 @@ export interface operations {
         parameters: {
             query?: {
                 organization_id?: string | null;
+                all_scopes?: boolean;
             };
             header?: never;
             path?: never;

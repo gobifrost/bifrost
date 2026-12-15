@@ -17,7 +17,30 @@ vi.mock("./GitHubConnections", () => ({
 	}),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("./GitHubAppSetup", () => ({ GitHubAppSetup: () => null }));
+vi.mock("./GitHubAppSetup", () => ({
+	GitHubAppSetup: ({
+		hidden,
+		onReady,
+	}: {
+		hidden?: boolean;
+		onReady: (
+			setupId: string,
+			repository: { full_name: string; default_branch: string },
+		) => void;
+	}) =>
+		hidden ? null : (
+			<button
+				onClick={() =>
+					onReady("app-setup", {
+						full_name: "fixture-owner/app",
+						default_branch: "main",
+					})
+				}
+			>
+				Use App Repository
+			</button>
+		),
+}));
 
 const {
 	mockUseGitHubConfig,
@@ -204,13 +227,21 @@ describe("GitHub settings", () => {
 		expect(
 			within(review).getByLabelText("Connection summary"),
 		).toHaveTextContent("1 conflict");
-		await user.click(
-			within(review).getByRole("radio", { name: /reconcile both/i }),
+		const reconcile = within(review).getByRole("radio", {
+			name: /reconcile both/i,
+		});
+		await user.click(reconcile);
+		expect(reconcile.closest("label")).toHaveClass(
+			"has-[[data-state=checked]]:border-primary",
+			"has-[[data-state=checked]]:bg-primary/5",
 		);
-		await user.click(
-			within(review).getByRole("radio", {
-				name: /keep local.*apps\/shared.tsx/i,
-			}),
+		const keepLocal = within(review).getByRole("radio", {
+			name: /keep local.*apps\/shared.tsx/i,
+		});
+		await user.click(keepLocal);
+		expect(keepLocal.closest("label")).toHaveClass(
+			"has-[[data-state=checked]]:border-primary",
+			"has-[[data-state=checked]]:bg-primary/5",
 		);
 		await user.click(
 			within(review).getByRole("button", { name: "Connect GitHub" }),
@@ -243,6 +274,25 @@ describe("GitHub settings", () => {
 			});
 		});
 		await waitFor(() => expect(configQuery.refetch).toHaveBeenCalledOnce());
+	});
+
+	it("keeps the App-selected repository in App setup instead of repeating it", async () => {
+		const { user } = renderWithProviders(<GitHub />);
+
+		await user.click(
+			screen.getByRole("button", { name: "Use App Repository" }),
+		);
+		await waitFor(() =>
+			expect(mockListGitHubBranches).toHaveBeenCalledWith(
+				"fixture-owner/app",
+				"app-setup",
+			),
+		);
+
+		expect(
+			screen.queryByRole("combobox", { name: "Repository" }),
+		).not.toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Branch" })).toBeVisible();
 	});
 
 	it("creates a repository with the current dialog draft and selects the created repo", async () => {

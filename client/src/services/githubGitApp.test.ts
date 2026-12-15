@@ -186,15 +186,15 @@ it("selects an explicit source scope and disconnects without exposing credential
 	expect(vi.mocked(authFetch).mock.calls[5][1]?.method).toBe("DELETE");
 });
 
-it("keeps named connections and reference queries in the selected organization", async () => {
+it("lists authorized connections together and scopes mutations and reference queries", async () => {
 	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
-	await listGitHubConnections(null);
+	await listGitHubConnections();
 	await renameGitHubConnection("id", "org", "Team");
 	await prepareWorkspaceConnection("id", "org/project");
 	await listGitHubRefs("https://github.com/org/project", null, "id");
 	await listGitHubRefs("https://github.com/org/public");
 	expect(vi.mocked(authFetch).mock.calls.map(([path]) => path)).toEqual([
-		"/api/github/connections?organization_id=GLOBAL",
+		"/api/github/connections?all_scopes=true",
 		"/api/github/connections/id?organization_id=org",
 		"/api/github/connections/id/workspace",
 		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fproject&organization_id=&source_id=id",

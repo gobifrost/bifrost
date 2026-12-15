@@ -6,11 +6,12 @@ import copy
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from cryptography.fernet import InvalidToken
 
@@ -23,6 +24,7 @@ from shared.models import (
     SolutionGitSource,
 )
 from src.models.orm.config import SystemConfig
+from src.services.authorization.reach import OrgReach
 from src.services.github_config import GitHubConfig, _get_fernet, get_github_config, lock_github_config
 
 CATEGORY = "github_solution_source"
@@ -120,20 +122,69 @@ async def list_sources(db: AsyncSession, scope: UUID | None) -> list[SolutionGit
 
 async def list_connections(db: AsyncSession, scope: UUID | None) -> list[SolutionGitSource]:
     """Admin inventory; includes the workspace App only as a non-shareable projection."""
-    sources = await list_sources(db, scope)
-    workspace = (await db.execute(select(SystemConfig).where(
-        SystemConfig.category == "github", SystemConfig.key == "integration",
+    rows = (await db.execute(select(SystemConfig).where(
+        or_(
+            SystemConfig.category == CATEGORY,
+            and_(SystemConfig.category == "github", SystemConfig.key == "integration"),
+        ),
         SystemConfig.organization_id == scope,
-    ).execution_options(populate_existing=True))).scalar_one_or_none()
-    if workspace and (payload := _workspace_payload(workspace)):
+    ).order_by(SystemConfig.created_at))).scalars().all()
+    return _connection_inventory(rows, scope)
+
+
+def _connection_inventory(
+    rows: Sequence[SystemConfig], workspace_scope: UUID | None,
+) -> list[SolutionGitSource]:
+    """Project queried source rows without exposing Workspace fallback elsewhere."""
+    sources: list[SolutionGitSource] = []
+    sources_by_id: dict[str, SolutionGitSource] = {}
+    workspace_rows: list[tuple[SystemConfig, dict]] = []
+    for row in rows:
+        if row.category == CATEGORY:
+            source = _public(row, _payload(row))
+            sources.append(source)
+            sources_by_id[str(source.id)] = source
+        elif row.organization_id == workspace_scope and (payload := _workspace_payload(row)):
+            workspace_rows.append((row, payload))
+
+    for row, payload in workspace_rows:
         bound_id = payload["app"].get("connection_source_id")
-        for source in sources:
-            if str(source.id) == bound_id:
-                source.workspace_bound = True
-                break
+        bound_source = sources_by_id.get(bound_id)
+        if bound_source is not None:
+            bound_source.workspace_bound = True
         else:
-            sources.append(_public(workspace, payload))
+            sources.append(_public(row, payload))
     return sources
+
+
+async def list_connections_in_authorized_scopes(
+    db: AsyncSession,
+    permission_reach: OrgReach,
+    user_scope_reach: OrgReach,
+    workspace_scope: UUID | None,
+) -> list[SolutionGitSource]:
+    """List named connections within the caller's current reach in one query.
+
+    Workspace App rows remain limited to the active context because their
+    fallback credentials are resolved from that scope.
+    """
+    filters = [or_(
+        SystemConfig.category == CATEGORY,
+        and_(
+            SystemConfig.category == "github",
+            SystemConfig.key == "integration",
+            SystemConfig.organization_id == workspace_scope,
+        ),
+    )]
+    for reach in (permission_reach, user_scope_reach):
+        predicate = reach.where(SystemConfig.organization_id)
+        if predicate is not None:
+            filters.append(predicate)
+    rows = (await db.execute(
+        select(SystemConfig).where(*filters).order_by(SystemConfig.created_at)
+    )).scalars().all()
+
+    return _connection_inventory(rows, workspace_scope)
 
 
 async def save_verified_source(db: AsyncSession, setup: dict, scope: UUID | None, updated_by: str) -> SolutionGitSource:

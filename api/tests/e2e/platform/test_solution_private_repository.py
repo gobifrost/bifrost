@@ -22,7 +22,7 @@ from src.models.orm.config import SystemConfig
 from src.models.orm.solutions import Solution
 from src.models.orm.platform_jobs import PlatformJob
 from src.models.orm.users import User
-from src.services.github_config import get_github_config
+from src.services.github_config import _get_fernet, get_github_config
 from tests.e2e.platform.conftest import wait_for_install
 from tests.e2e.platform.thin_live_helpers import wait_for_job
 
@@ -233,6 +233,52 @@ async def test_named_connection_preserves_grants_and_rejects_other_organizations
     refused = e2e_client.get('/api/solutions/git-references', headers=platform_admin.headers,
         params={**params, 'source_id': connection_id, 'repository_url': 'https://github.com/acme/other'})
     assert refused.status_code == 403, refused.text
+
+
+@pytest.mark.asyncio
+async def test_connection_inventory_all_scopes_keeps_named_sources_and_excludes_foreign_workspace_projection(
+    e2e_client, platform_admin, org1, org2, source, db_session,
+):
+    """All-scope inventory is scoped set-wise and never exposes another workspace fallback."""
+    secondary = setup_source(e2e_client, platform_admin, org2['id'], 1618)
+    foreign_workspace_id = uuid4()
+    foreign_workspace = SystemConfig(
+        id=foreign_workspace_id,
+        category='github',
+        key='integration',
+        organization_id=UUID(org2['id']),
+        value_json={
+            'auth_kind': 'app',
+            'repo_url': 'https://github.com/thin-git-app/workspace',
+            'encrypted_app': _get_fernet().encrypt(json.dumps({
+                'installation_id': 2718,
+                'repository_id': 1618,
+                'name': 'Foreign Workspace App',
+            }).encode()).decode(),
+        },
+    )
+    db_session.add(foreign_workspace)
+    await db_session.commit()
+
+    try:
+        response = e2e_client.get(
+            '/api/github/connections',
+            params={'all_scopes': 'true'},
+            headers=platform_admin.headers,
+        )
+        assert response.status_code == 200, response.text
+        connections = response.json()['connections']
+        by_id = {connection['id']: connection for connection in connections}
+
+        assert {source['source_id'], secondary['source_id']} <= by_id.keys()
+        assert str(foreign_workspace_id) not in by_id
+        assert by_id[source['source_id']]['organization_id'] == org1['id']
+        assert by_id[secondary['source_id']]['organization_id'] == org2['id']
+    finally:
+        await db_session.execute(delete(SystemConfig).where(SystemConfig.id.in_([
+            UUID(secondary['source_id']), foreign_workspace_id,
+        ])))
+        await db_session.commit()
 
 
 @pytest.mark.asyncio

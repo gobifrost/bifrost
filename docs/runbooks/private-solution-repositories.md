@@ -4,11 +4,12 @@ Install from a public GitHub repository directly from **Solutions**. For a
 private repository, give Solutions in the target Bifrost scope read access
 through a GitHub App or a dedicated, repository-scoped personal token.
 
-1. Open **Settings → GitHub → Connections**. Expand **Organization Access**
-   only to manage a different Bifrost organization. Global connections are for
-   global installs only. Managing access requires both GitHub settings and
+1. Open **Settings → GitHub → Connections**. The list shows each connection
+   with the organization that can use it. Global connections are for global
+   installs only. Managing connections requires both GitHub settings and
    Solution management permissions.
-2. Choose **Add Connection**, or **Manage Repositories** on an existing App.
+2. Choose **Add Connection** and set **Available To**, or choose **Manage
+   Repositories** on an existing App to keep its current scope.
    Authorize in GitHub, select the installation and repository, then save
    the connection with a recognizable name. Enable **Allow Workspace Sync**
    only when this connection also needs write access. Existing workspace

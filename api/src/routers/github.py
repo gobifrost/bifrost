@@ -23,7 +23,12 @@ from shared.models import (
 )
 
 from src.core.auth import Context, CurrentActiveUser
-from src.services.authorization.enforce import authorize_operation
+from src.services.authorization.enforce import (
+    authorize_operation,
+    load_caller,
+    permitted_organizations,
+    user_reach,
+)
 from src.services.authorization.evaluator import GLOBAL
 from src.core.database import get_db_context
 from src.core.db_deps import DbSession
@@ -211,9 +216,23 @@ async def get_solution_sources(user: CurrentActiveUser, ctx: Context, db: DbSess
 
 
 @router.get("/connections", response_model=GitHubConnections)
-async def get_connections(user: CurrentActiveUser, ctx: Context, db: DbSession, organization_id: str | None = None):
+async def get_connections(
+    user: CurrentActiveUser,
+    ctx: Context,
+    db: DbSession,
+    organization_id: str | None = None,
+    all_scopes: bool = False,
+):
     """List non-secret connection inventory; workspace entries are informational only."""
-    from shared.solution_git_sources import list_connections
+    from shared.solution_git_sources import list_connections, list_connections_in_authorized_scopes
+    if all_scopes:
+        caller = await load_caller(db, user)
+        return GitHubConnections(connections=await list_connections_in_authorized_scopes(
+            db,
+            permitted_organizations(caller, "solutions.readwrite"),
+            user_reach(caller),
+            ctx.org_id,
+        ))
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)
     return GitHubConnections(connections=await list_connections(db, scope))

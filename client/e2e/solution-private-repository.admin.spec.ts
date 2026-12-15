@@ -124,6 +124,20 @@ test("installs a Solution from a read-only private source", async ({
 			});
 		}
 		await page.getByRole("option", { name: "Hourly" }).click();
+		const inputHeight = await page
+			.getByLabel("Subfolder", { exact: true })
+			.evaluate((el) => el.getBoundingClientRect().height);
+		for (const name of [
+			"Connection",
+			"Repository",
+			"Deploy From",
+			"Update Frequency",
+		]) {
+			const field = page.getByRole("combobox", { name, exact: true });
+			expect(
+				await field.evaluate((el) => el.getBoundingClientRect().height),
+			).toEqual(inputHeight);
+		}
 		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
 			await page.screenshot({
 				path: testInfo.outputPath("solution-schedule.png"),

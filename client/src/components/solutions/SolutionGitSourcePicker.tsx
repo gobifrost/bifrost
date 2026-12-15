@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { GitBranch, Tag, Zap } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { getSolutionGitSources } from "@/services/solutions";
 import { listGitHubRefs } from "@/services/githubGitApp";
@@ -138,7 +139,7 @@ export function SolutionGitSourcePicker({
 			{!selectedSource && (
 				<p className="text-xs text-muted-foreground">
 					<a
-						className="underline hover:text-foreground"
+						className="font-medium text-primary hover:underline"
 						href={setupHref}
 					>
 						Set up a GitHub connection
@@ -322,9 +323,22 @@ export function SolutionGitReferencePicker({
 		gitRef === "" || manual || (gitRef !== "" && !hasPinnedChoice);
 
 	return (
-		<div className="space-y-3 rounded-md border p-3">
+		<div className="space-y-3 rounded-md border border-primary/25 bg-primary/5 p-3">
 			<div className="space-y-1.5">
-				<Label htmlFor={id}>Deploy From</Label>
+				<Label htmlFor={id}>
+					{gitTracking === "branch" ? (
+						<GitBranch
+							aria-hidden="true"
+							className="size-4 text-primary"
+						/>
+					) : (
+						<Tag
+							aria-hidden="true"
+							className="size-4 text-primary"
+						/>
+					)}
+					Deploy From
+				</Label>
 				<GitHubResourceSelect
 					id={id}
 					placeholder="Select Source"
@@ -468,10 +482,14 @@ export function SolutionGitReferencePicker({
 				</div>
 			)}
 			{gitTracking !== "ref" && (
-				<div className="space-y-3 rounded-md bg-muted/30 p-3">
+				<div className="space-y-3 border-t border-primary/20 pt-3">
 					<div className="flex items-center justify-between gap-3">
 						<div className="space-y-0.5">
 							<Label htmlFor={`${id}-auto-deploy`}>
+								<Zap
+									aria-hidden="true"
+									className="size-4 text-primary"
+								/>
 								Automatic Deployments
 							</Label>
 							<p className="text-xs text-muted-foreground">

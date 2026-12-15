@@ -183,10 +183,9 @@ export function openGitAppAuthorization(url: string) {
 	window.location.assign(target.href);
 }
 
-export const listGitHubConnections = (scope: string | null) =>
+export const listGitHubConnections = () =>
 	request<components["schemas"]["GitHubConnections"]>(
-		"/api/github/connections?organization_id=" +
-			encodeURIComponent(scope ?? "GLOBAL"),
+		"/api/github/connections?all_scopes=true",
 	);
 export const renameGitHubConnection = (
 	id: string,

@@ -8,12 +8,13 @@ import pytest
 from fastapi import HTTPException
 
 from shared import solution_git_sources as sources
+from src.services.authorization.reach import OrgReach
 
 
 @pytest.fixture
 def connection():
     scope = uuid4()
-    row = SimpleNamespace(id=uuid4(), organization_id=scope)
+    row = SimpleNamespace(id=uuid4(), organization_id=scope, category=sources.CATEGORY)
     repository = {"id": 7, "full_name": "acme/private-solution", "default_branch": "main", "private": True}
     payload = {"app": {"id": 42, "name": "Solution App", "private_key": "private-key", "client_secret": "client-secret"},
                "installation_id": 15, "repositories": [repository], "enabled": True, "generation": "generation-1"}
@@ -225,9 +226,13 @@ async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled
     scope = row.organization_id
     app = {"connection_source_id": str(row.id)}
     db = AsyncMock()
-    db.execute.return_value = Mock()
-    db.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(id=uuid4())
-    monkeypatch.setattr(sources, "list_sources", AsyncMock(return_value=[sources._public(row, payload)]))
+    result = Mock()
+    result.scalars.return_value.all.return_value = [
+        row,
+        SimpleNamespace(category="github", organization_id=scope),
+    ]
+    db.execute.return_value = result
+    monkeypatch.setattr(sources, "_payload", lambda _: payload)
     monkeypatch.setattr(sources, "_workspace_payload", lambda _: {"app": app})
     inventory = await sources.list_connections(db, scope)
     assert [(item.id, item.workspace_bound) for item in inventory] == [(row.id, True)]
@@ -239,6 +244,37 @@ async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled
         await sources.disable_source(db, row.id, scope, "admin")
     assert error.value.status_code == 409
     db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_all_scope_inventory_intersects_reaches_in_one_query_and_limits_workspace_to_home_scope(
+    connection,
+):
+    row, _ = connection
+    restricted_scope = uuid4()
+    other_scope = uuid4()
+    db = AsyncMock()
+    result = Mock()
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+
+    inventory = await sources.list_connections_in_authorized_scopes(
+        db,
+        OrgReach(organization_ids=frozenset({row.organization_id})),
+        OrgReach(organization_ids=frozenset({restricted_scope})),
+        other_scope,
+    )
+
+    assert inventory == []
+    db.execute.assert_awaited_once()
+    parameters = [
+        item
+        for value in db.execute.await_args.args[0].compile().params.values()
+        for item in (value if isinstance(value, list) else [value])
+    ]
+    assert row.organization_id in parameters
+    assert restricted_scope in parameters
+    assert other_scope in parameters
 
 
 @pytest.mark.asyncio

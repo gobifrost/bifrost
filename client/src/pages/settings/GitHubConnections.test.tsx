@@ -11,6 +11,18 @@ import {
 } from "@/services/githubGitApp";
 import { GitHubConnections } from "./GitHubConnections";
 
+vi.mock("@/hooks/useOrganizations", () => ({
+	useOrganizations: () => ({
+		data: [
+			{ id: "home", name: "Home" },
+			{ id: "second", name: "Customer" },
+		],
+	}),
+}));
+vi.mock("@/hooks/useOrganizationName", () => ({
+	useOrganizationName: () => (id: string | null) =>
+		id === null ? "Global" : id === "home" ? "Home" : "Customer",
+}));
 vi.mock("@/contexts/AuthContext", () => ({
 	useAuth: () => ({ user: { organizationId: "home" } }),
 }));
@@ -163,7 +175,10 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 	);
 	const user = userEvent.setup();
 	await user.click(
-		await screen.findByRole("button", { name: "Set Up Webhook" }),
+		await screen.findByRole("button", { name: "Actions for Team" }),
+	);
+	await user.click(
+		await screen.findByRole("menuitem", { name: "Set Up Webhook" }),
 	);
 	await user.type(
 		screen.getByLabelText("Webhook Secret"),
@@ -182,4 +197,46 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 	expect(
 		screen.getByDisplayValue("https://bifrost.example/api/github/webhook"),
 	).toBeVisible();
+});
+
+it("shows all authorized scopes together and acts on the selected connection's organization", async () => {
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [
+			source,
+			{
+				...source,
+				id: "other",
+				organization_id: "second",
+				name: "Other",
+			},
+			{ ...source, id: "global", name: "Catalog", organization_id: null },
+		],
+	});
+	const { user } = renderWithProviders(
+		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
+	);
+	expect(await screen.findByText("Customer")).toBeVisible();
+	expect(screen.getByText("Home")).toBeVisible();
+	expect(screen.getByText("Global")).toBeVisible();
+	expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "Actions for Other" }));
+	await user.click(screen.getByRole("menuitem", { name: "Disconnect" }));
+	expect(disconnectSolutionGitSource).toHaveBeenCalledWith("other", "second");
+});
+it("assigns the organization only during connection setup", async () => {
+	renderWithProviders(
+		<GitHubConnections
+			requestedScope="global"
+			open
+			setOpen={vi.fn()}
+			onClose={vi.fn()}
+		/>,
+	);
+	expect(
+		screen.getByRole("combobox", { name: "Source Organization" }),
+	).toHaveValue("global");
+	expect(await screen.findByText("Team")).toBeVisible();
 });

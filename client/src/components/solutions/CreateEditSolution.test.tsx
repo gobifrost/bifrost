@@ -172,10 +172,10 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user, onSaved } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/solution-my-solution-x1",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/solution-my-solution-x1");
 		await user.click(
 			within(dialog).getByRole("button", { name: /save changes/i }),
 		);
@@ -206,10 +206,10 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/solution-my-solution",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/solution-my-solution");
 		await user.type(
 			within(dialog).getByTestId("git-repo-subpath"),
 			"solutions/my-solution",
@@ -277,10 +277,10 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/other-solution",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/other-solution");
 		await user.click(
 			within(dialog).getByRole("button", { name: /save changes/i }),
 		);
@@ -323,10 +323,10 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/repo",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/repo");
 		await user.type(
 			within(dialog).getByTestId("git-repo-subpath"),
 			"solutions/mine",
