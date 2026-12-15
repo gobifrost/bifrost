@@ -1305,7 +1305,11 @@ function CreateBody({
 		},
 		onError: (err: unknown) => {
 			if (err instanceof SolutionPermissionError) {
-				setPreview((current) => current && { ...current, missing_permissions: err.missing });
+				setDowngradeConfirm(false);
+				setCollisionKeys(null);
+				setPreview((current) =>
+					current && { ...current, missing_permissions: err.missing }
+				);
 				return;
 			}
 			const status = (err as { status?: number }).status;
