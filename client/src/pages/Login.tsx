@@ -4,7 +4,7 @@
  * Handles email/password login with MFA flow, OAuth, and passkey options.
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -47,6 +47,7 @@ interface MFAState {
 export function Login() {
 	const navigate = useNavigate();
 	const location = useLocation();
+	const redirectStartedFrom = useRef<string | null>(null);
 	const accountMessage = (location.state as { message?: string } | null)
 		?.message;
 	const {
@@ -92,9 +93,14 @@ export function Login() {
 
 	// Redirect path from URL query params (for MCP OAuth) or location state
 	const searchParams = new URLSearchParams(location.search);
-	const returnTo =
-		searchParams.get("returnTo") || searchParams.get("return_to");
-	const from = returnTo || (location.state as { from?: string })?.from || "/";
+	const returnTo = searchParams.get("returnTo");
+	// The API client carries the app fragment as the login page's own fragment.
+	const from =
+		(returnTo &&
+			(returnTo.includes("#") ? returnTo : returnTo + location.hash)) ||
+		searchParams.get("return_to") ||
+		(location.state as { from?: string })?.from ||
+		"/";
 
 	// `from` can be an absolute URL (MCP OAuth's return_to). react-router's
 	// navigate() treats those as relative paths and produces nonsense like
@@ -103,8 +109,12 @@ export function Login() {
 	// Cross-origin targets fall back to "/" — never
 	// honor a foreign origin, it's an open-redirect vector.
 	const redirectToFrom = useCallback(() => {
+		// Sign-in completion and the auth-state effect can both reach here before
+		// the destination loader finishes. A second navigation aborts that load.
+		if (redirectStartedFrom.current === location.key) return;
+		redirectStartedFrom.current = location.key;
 		navigate(toSameOriginPath(from), { replace: true });
-	}, [from, navigate]);
+	}, [from, location.key, navigate]);
 
 	// Passkey login handler (defined early for use in auto-trigger effect)
 	const handlePasskeyLogin = useCallback(async () => {
