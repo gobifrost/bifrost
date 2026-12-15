@@ -212,6 +212,14 @@ describe("CreateEditSolution — edit mode", () => {
 			within(dialog).getByTestId("git-repo-subpath"),
 			"solutions/my-solution",
 		);
+		await user.click(
+			within(dialog).getByRole("combobox", { name: "Reference" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Enter a Reference Manually",
+			}),
+		);
 		await user.type(within(dialog).getByTestId("git-repo-ref"), "main");
 		await user.click(
 			within(dialog).getByRole("button", { name: /save changes/i }),
@@ -308,6 +316,14 @@ describe("CreateEditSolution — edit mode", () => {
 		await user.type(
 			within(dialog).getByTestId("git-repo-subpath"),
 			"solutions/mine",
+		);
+		await user.click(
+			within(dialog).getByRole("combobox", { name: "Reference" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Enter a Reference Manually",
+			}),
 		);
 		await user.type(within(dialog).getByTestId("git-repo-ref"), "release");
 		await user.click(
@@ -410,14 +426,12 @@ describe("CreateEditSolution — edit mode", () => {
 		);
 	});
 
-	it("points at GitHub settings when no token is configured", async () => {
+	it("still permits a public repository when no token is configured", async () => {
 		ghConfig.data = { configured: false, token_saved: false };
 		renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		expect(
-			within(dialog).getByText(/GitHub isn't configured/i),
-		).toBeInTheDocument();
+		expect(within(dialog).getByTestId("git-repo-url")).toBeInTheDocument();
 		expect(within(dialog).queryByTestId("create-repo")).toBeNull();
 		ghConfig.data = { configured: true, token_saved: true };
 	});
@@ -820,7 +834,9 @@ describe("CreateEditSolution — destination-first flow", () => {
 		await user.click(await screen.findByTestId("source-repo"));
 		expect(await screen.findByTestId("repo-url")).toBeInTheDocument();
 		expect(screen.getByTestId("repo-subpath")).toBeInTheDocument();
-		expect(screen.getByTestId("repo-ref")).toBeInTheDocument();
+		expect(
+			screen.getByRole("combobox", { name: "Reference" }),
+		).toBeInTheDocument();
 	});
 
 	it("workspace upload and review use the wider dialog", async () => {
@@ -1360,6 +1376,12 @@ describe("CreateEditSolution — repo install path", () => {
 			"https://github.com/acme/solutions",
 		);
 		await user.type(screen.getByTestId("repo-subpath"), "microsoft-csp");
+		await user.click(screen.getByRole("combobox", { name: "Reference" }));
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Enter a Reference Manually",
+			}),
+		);
 		await user.type(screen.getByTestId("repo-ref"), "main");
 		await user.click(screen.getByTestId("resolve-repo"));
 
@@ -1504,6 +1526,8 @@ it("installs from an explicitly selected private source in Global scope", async 
 				organization_id: null,
 				app_name: "App",
 				installation_id: 7,
+				can_write: false,
+				workspace_bound: false,
 				repositories: [
 					{
 						id: 9,
@@ -1532,10 +1556,11 @@ it("installs from an explicitly selected private source in Global scope", async 
 			onSaved={saved}
 		/>,
 	);
-	await screen.findByRole("option", { name: "App · acme/private" });
-	await user.selectOptions(
-		screen.getByRole("combobox", { name: "Repository Access" }),
-		"source:9",
+	await user.click(screen.getByRole("combobox", { name: "Connection" }));
+	await user.click(await screen.findByRole("option", { name: /^App/ }));
+	await user.click(screen.getByRole("combobox", { name: "Repository" }));
+	await user.click(
+		await screen.findByRole("option", { name: /^acme\/private/ }),
 	);
 	await user.click(screen.getByRole("button", { name: "Resolve" }));
 	await waitFor(() =>

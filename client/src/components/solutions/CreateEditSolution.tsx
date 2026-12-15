@@ -33,7 +33,6 @@ import {
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
 	AppWindow,
@@ -77,6 +76,7 @@ import {
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import {
 	SolutionGitSourcePicker,
+	SolutionGitReferencePicker,
 	PrivateSolutionRepositoryFields,
 } from "./SolutionGitSourcePicker";
 import { useGitHubConfig, useCreateGitHubRepository } from "@/hooks/useGitHub";
@@ -266,9 +266,7 @@ function DiffSection({
 		<div className="text-sm">
 			<span className="font-medium">{label}</span>
 			{added.length > 0 && (
-				<p className="text-success">
-					Added: {added.join(", ")}
-				</p>
+				<p className="text-success">Added: {added.join(", ")}</p>
 			)}
 			{removed.length > 0 && (
 				<p className="text-destructive">
@@ -381,6 +379,7 @@ function GitRepoSection({
 	repoUrl,
 	subpath,
 	gitRef,
+	organizationId,
 	onRepoUrlChange,
 	onSubpathChange,
 	onRefChange,
@@ -391,72 +390,16 @@ function GitRepoSection({
 	repoUrl: string;
 	subpath: string;
 	gitRef: string;
+	organizationId: string | null;
 	onRepoUrlChange: (url: string) => void;
 	onSubpathChange: (subpath: string) => void;
 	onRefChange: (gitRef: string) => void;
 	onDisconnect: () => void;
 }) {
 	const repoUrlId = useId();
-	const {
-		data: ghConfig,
-		isLoading,
-		isError,
-		isFetching,
-		refetch,
-	} = useGitHubConfig();
+	const { data: ghConfig, isLoading, isError } = useGitHubConfig();
 	const createRepo = useCreateGitHubRepository();
 	const tokenSaved = ghConfig?.token_saved === true;
-
-	if (isLoading)
-		return (
-			<p role="status" className="text-sm text-muted-foreground">
-				Loading repository connection…
-			</p>
-		);
-	if (isError)
-		return (
-			<div
-				role="alert"
-				className="space-y-3 rounded-[var(--bf-radius-surface)] border border-destructive/30 p-3 text-sm"
-			>
-				<p className="text-destructive">
-					Couldn't load the repository connection.
-				</p>
-				<Button
-					type="button"
-					variant="outline"
-					className="min-h-11"
-					disabled={isFetching}
-					onClick={() => void refetch()}
-				>
-					{isFetching ? "Loading…" : "Retry repository connection"}
-				</Button>
-			</div>
-		);
-
-	if (!tokenSaved) {
-		return (
-			<div
-				className="rounded-[var(--bf-radius-surface)] border p-3"
-				data-testid="git-section"
-			>
-				<div className="flex items-center gap-2 text-sm font-medium">
-					<GitBranch className="h-4 w-4 text-muted-foreground" />
-					Repository connection
-				</div>
-				<p className="mt-1 text-xs text-muted-foreground">
-					GitHub isn't configured.{" "}
-					<Link
-						to="/settings/github"
-						className="underline hover:text-foreground"
-					>
-						Connect GitHub in Settings
-					</Link>{" "}
-					to back installs with a repository.
-				</p>
-			</div>
-		);
-	}
 
 	const suggestedName = `solution-${slug || "install"}-${repoSuffix()}`;
 
@@ -494,7 +437,7 @@ function GitRepoSection({
 				placeholder="https://github.com/org/repo"
 				onChange={(e) => onRepoUrlChange(e.target.value)}
 			/>
-			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+			<div className="space-y-1">
 				<div className="space-y-1">
 					<Label htmlFor="git-subpath" className="text-xs">
 						Subfolder
@@ -508,71 +451,72 @@ function GitRepoSection({
 						onChange={(e) => onSubpathChange(e.target.value)}
 					/>
 				</div>
-				<div className="space-y-1">
-					<Label htmlFor="git-ref" className="text-xs">
-						Ref
-					</Label>
-					<Input
-						id="git-ref"
-						className="min-h-11"
-						data-testid="git-repo-ref"
-						value={gitRef}
-						placeholder="main"
-						onChange={(e) => onRefChange(e.target.value)}
-					/>
-				</div>
 			</div>
-			<p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-				New repository:{" "}
-				<span className="font-mono text-foreground">
-					{suggestedName}
-				</span>
-			</p>
+			<SolutionGitReferencePicker
+				repoUrl={repoUrl}
+				organizationId={organizationId}
+				sourceId={null}
+				gitRef={gitRef}
+				inputTestId="git-repo-ref"
+				onChange={onRefChange}
+			/>
 			<div className="flex flex-wrap items-center gap-2">
-				<Button
-					type="button"
-					variant="outline"
-					className="min-h-11 h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]"
-					data-testid="create-repo"
-					disabled={createRepo.isPending}
-					onClick={() =>
-						createRepo.mutate(
-							{
-								body: {
-									name: suggestedName,
-									description:
-										`Bifrost Solution ${slug ?? ""}`.trim(),
-									private: true,
-								},
-							},
-							{
-								onSuccess: (repo) => {
-									onRepoUrlChange(repo.url);
-									toast.success(`Created ${repo.full_name}`);
-								},
-								onError: (err: unknown) => {
-									toast.error(
-										err instanceof Error
-											? err.message
-											: "Failed to create repository",
-									);
-								},
-							},
-						)
-					}
-				>
-					{createRepo.isPending ? (
-						<Loader2
-							aria-hidden="true"
-							className="mr-1.5 h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
-						/>
-					) : (
-						<Plus className="mr-1.5 h-3.5 w-3.5" />
-					)}
-					{createRepo.isPending
-						? "Creating repository…"
-						: "Create repository"}
-				</Button>
+				{tokenSaved && !isLoading && !isError && (
+					<>
+						<p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+							New repository:{" "}
+							<span className="font-mono text-foreground">
+								{suggestedName}
+							</span>
+						</p>
+						<Button
+							type="button"
+							variant="outline"
+							className="min-h-11 h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]"
+							data-testid="create-repo"
+							disabled={createRepo.isPending}
+							onClick={() =>
+								createRepo.mutate(
+									{
+										body: {
+											name: suggestedName,
+											description:
+												`Bifrost Solution ${slug ?? ""}`.trim(),
+											private: true,
+										},
+									},
+									{
+										onSuccess: (repo) => {
+											onRepoUrlChange(repo.url);
+											toast.success(
+												`Created ${repo.full_name}`,
+											);
+										},
+										onError: (err: unknown) => {
+											toast.error(
+												err instanceof Error
+													? err.message
+													: "Failed to create repository",
+											);
+										},
+									},
+								)
+							}
+						>
+							{createRepo.isPending ? (
+								<Loader2
+									aria-hidden="true"
+									className="mr-1.5 h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+								/>
+							) : (
+								<Plus className="mr-1.5 h-3.5 w-3.5" />
+							)}
+							{createRepo.isPending
+								? "Creating repository…"
+								: "Create repository"}
+						</Button>
+					</>
+				)}
 				{connected && (
 					<Button
 						type="button"
@@ -614,6 +558,8 @@ function SolutionGitSection(
 					repoUrl={props.repoUrl}
 					subpath={props.subpath}
 					gitRef={props.gitRef}
+					organizationId={props.organizationId}
+					sourceId={props.sourceId}
 					onSubpathChange={props.onSubpathChange}
 					onRefChange={props.onRefChange}
 					onDisconnect={props.onDisconnect}
@@ -1815,7 +1761,7 @@ function RepoBody({
 							}}
 						/>
 					</div>
-					<div className="grid grid-cols-2 gap-3">
+					<div className="space-y-3">
 						<div className="space-y-1.5">
 							<Label htmlFor="repo-subpath">Subfolder</Label>
 							<Input
@@ -1830,21 +1776,19 @@ function RepoBody({
 								}}
 							/>
 						</div>
-						<div className="space-y-1.5">
-							<Label htmlFor="repo-ref">Ref / branch / tag</Label>
-							<Input
-								disabled={previewMutation.isPending}
-								id="repo-ref"
-								data-testid="repo-ref"
-								value={gitRef ?? ""}
-								placeholder="main"
-								onChange={(e) => {
-									setGitRef(e.target.value);
-									clearPreview();
-								}}
-							/>
-						</div>
 					</div>
+					<SolutionGitReferencePicker
+						repoUrl={repoUrl}
+						organizationId={orgId}
+						sourceId={gitSourceId}
+						gitRef={gitRef}
+						inputTestId="repo-ref"
+						disabled={previewMutation.isPending}
+						onChange={(value) => {
+							setGitRef(value);
+							clearPreview();
+						}}
+					/>
 					{!preview && (
 						<Button
 							type="button"
