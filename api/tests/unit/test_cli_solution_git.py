@@ -70,6 +70,8 @@ def test_install_repo_posts_existing_endpoint(monkeypatch) -> None:
             "repo_url": "https://example.test/repo.git",
             "repo_subpath": None,
             "git_ref": "main",
+            "git_tracking": "ref",
+            "git_auto_deploy": "off",
         }),
     ]
 
@@ -90,6 +92,8 @@ def test_solution_git_connect_patches_one_writer_fields(monkeypatch) -> None:
             "git_repo_url": "https://example.test/repo.git",
             "repo_subpath": None,
             "git_ref": "main",
+            "git_tracking": "ref",
+            "git_auto_deploy": "off",
         },
     )
 
@@ -172,3 +176,73 @@ def test_delete_private_source_reports_enabled_source_conflict(monkeypatch):
 
     assert result.exit_code == 1
     assert "Disconnect the source before removing it." in result.output
+
+
+def test_install_from_named_connection_and_release_tag(monkeypatch):
+    calls = []
+    client = _client(calls)
+    client.get = mock.AsyncMock(return_value=_Response({"sources": [
+        {"id": "catalog-id", "name": "Catalog", "enabled": True},
+    ]}))
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: client)
+    monkeypatch.setattr("bifrost.commands.solution._poll_deploy_job", mock.AsyncMock(return_value=0))
+    result = CliRunner().invoke(solution_group, [
+        "install-repo", "https://github.com/acme/private", "--global", "--connection", "Catalog", "--ref", "v1.3.0",
+    ])
+    assert result.exit_code == 0, result.output
+    client.get.assert_awaited_once_with("/api/solutions/git-sources", params={"organization_id": ""})
+    assert calls[0][2]["git_source_id"] == "catalog-id"
+    assert calls[0][2]["git_ref"] == "v1.3.0"
+
+
+def test_ambiguous_connection_name_never_selects_first_match(monkeypatch):
+    calls = []
+    client = _client(calls)
+    client.get = mock.AsyncMock(return_value=_Response({"sources": [
+        {"id": "one", "name": "Catalog", "enabled": True},
+        {"id": "two", "name": "CATALOG", "enabled": True},
+    ]}))
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: client)
+    result = CliRunner().invoke(solution_group, [
+        "install-repo", "https://github.com/acme/private", "--connection", "catalog",
+    ])
+    assert result.exit_code == 1
+    assert "Specify the connection ID" in result.output
+    assert calls == []
+
+
+def test_refs_prints_release_tag_for_install(monkeypatch):
+    client = mock.AsyncMock()
+    client.get.return_value = _Response({
+        "branches": [], "tags": [],
+        "releases": [{"name": "December", "value": "v1.4.0"}],
+    })
+    monkeypatch.setattr("bifrost.client.BifrostClient.get_instance", lambda **_: client)
+    result = CliRunner().invoke(solution_group, ["git", "refs", "https://github.com/acme/public"])
+    assert result.exit_code == 0, result.output
+    assert "v1.4.0  December" in result.output
+    client.get.assert_awaited_once_with(
+        "/api/solutions/git-references", params={"repository_url": "https://github.com/acme/public"},
+    )
+
+
+def test_latest_stable_install_and_scheduled_branch_reconnect(monkeypatch):
+    calls = []
+    url = "https://github.com/example/catalog"
+    result = _invoke(monkeypatch, ["install-repo", url, "--latest-release", "--auto-deploy", "hourly"], calls)
+    assert result.exit_code == 0, result.output
+    assert calls[-1][2] == {"git_ref": None, "git_tracking": "latest_release", "git_auto_deploy": "hourly",
+                           "repo_url": url, "repo_subpath": None}
+    result = _invoke(monkeypatch, ["git", "connect", "support", url, "--branch", "prod", "--auto-deploy", "webhook"], calls)
+    assert result.exit_code == 0, result.output
+    assert calls[-1][2]["git_tracking"] == "branch"
+    assert calls[-1][2]["git_ref"] == "prod"
+    assert calls[-1][2]["git_auto_deploy"] == "webhook"
+
+
+def test_cannot_auto_deploy_a_pin_or_combine_branch_and_release(monkeypatch):
+    calls = []
+    for options in (["--ref", "v1", "--auto-deploy", "daily"], ["--latest-release", "--branch", "main"]):
+        result = _invoke(monkeypatch, ["install-repo", "https://github.com/example/catalog", *options], calls)
+        assert result.exit_code == 2
+    assert not calls

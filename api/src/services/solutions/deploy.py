@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.contracts.workflow_permissions import RequestedWorkflowPermissions
@@ -52,7 +52,7 @@ from src.models.orm.custom_claims import CustomClaim
 from src.models.orm.forms import Form, FormRole
 from src.models.orm.solution_config_schema import SolutionConfigSchema
 from src.models.orm.solutions import Solution
-from src.models.orm.tables import Table
+from src.models.orm.tables import Document, Table
 from src.models.orm.workflow_roles import WorkflowRole
 from src.models.orm.workflows import Workflow
 from src.services.solution_deploy_preflight import preflight_workflows
@@ -177,6 +177,10 @@ def _remap_ref(value: Any, id_map: dict[UUID, UUID]) -> Any:
 
 class SolutionDeployConflict(Exception):
     """A bundle references an entity id owned by _repo/ or another install."""
+
+
+class SolutionTableDataConflict(SolutionDeployConflict):
+    """A Solution table definition change would discard live runtime data."""
 
 
 class SolutionDowngradeBlocked(Exception):
@@ -533,6 +537,13 @@ class SolutionDeployer:
         name_errors = preflight_workflows(rb.workflows)
         if name_errors:
             raise SolutionWorkflowNameMismatch("\n".join(name_errors))
+
+        # ── Runtime table-data protection (before ANY writes) ───────────────
+        # Tables are deploy-owned declarations but their Documents are runtime
+        # state. A full-replace manifest must never turn a declaration change
+        # into an implicit cascade-delete or leave document keys orphaned by a
+        # removed column declaration.
+        await self._assert_non_destructive_table_changes(solution, rb.tables)
 
         # ── DB-only phase (validates + reconciles; rolls back cleanly) ───────
         await self._upsert_workflows(solution, rb.workflows, rb.python_files)
@@ -1264,6 +1275,112 @@ class SolutionDeployer:
             # without it subscribers keep the old authorization until reconnect).
             if existed and prev_access != access:
                 self._policy_changed_tables.add(str(tbl_id))
+
+    @staticmethod
+    def _table_schema_column_names(schema: object) -> set[str]:
+        """Return declared column names from the supported schema-hint shape.
+
+        Table schema is intentionally permissive metadata. Only its conventional
+        ``columns`` list has a column-removal meaning, so unrelated schema hints
+        remain deployable without a data-preservation false positive.
+        """
+        if not isinstance(schema, Mapping):
+            return set()
+        columns = schema.get("columns")
+        if not isinstance(columns, list):
+            return set()
+        return {
+            name
+            for column in columns
+            for name in (
+                column.get("name") if isinstance(column, Mapping) else column,
+            )
+            if isinstance(name, str) and name
+        }
+
+    async def _assert_non_destructive_table_changes(
+        self, solution: Solution, tables: list[dict[str, Any]]
+    ) -> None:
+        """Reject definition changes that would discard populated table state.
+
+        A stale table is normally deleted by the full-replace reconciliation;
+        its FK then cascades to Documents. Likewise, a removed declared column
+        does not physically alter JSONB documents, but can silently hide live
+        data from a Solution's declared schema. Detect both conditions before
+        the deploy writes any entity so every caller (including Git sync) has
+        the same non-destructive behavior.
+        """
+        desired = {
+            UUID(str(table["id"])): table
+            for table in tables
+        }
+        current_tables = (
+            await self.db.execute(
+                select(Table.id, Table.name, Table.schema)
+                .where(Table.solution_id == solution.id)
+                # Keep this lock through reconciliation. An insert into a table
+                # needs a conflicting FK key-share lock, so no runtime row can
+                # arrive after the empty-table check and before a stale-table
+                # delete cascades it.
+                .with_for_update()
+            )
+        ).all()
+
+        for table_id, table_name, current_schema in current_tables:
+            incoming = desired.get(table_id)
+            if incoming is None:
+                has_document = (
+                    await self.db.execute(
+                        select(Document.id)
+                        .where(Document.table_id == table_id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if has_document is not None:
+                    raise SolutionTableDataConflict(
+                        f"cannot remove table {table_name!r}: it contains runtime documents"
+                    )
+                continue
+
+            removed_columns = self._table_schema_column_names(current_schema) - (
+                self._table_schema_column_names(incoming.get("schema"))
+            )
+            if not removed_columns:
+                continue
+
+            # Lock every current document before checking removed keys. This
+            # serializes a concurrent document update that could otherwise add
+            # one of those keys between the check and the schema update. New
+            # document inserts are already excluded by the parent Table lock.
+            locked_documents = (
+                select(1)
+                .select_from(Document)
+                .where(Document.table_id == table_id)
+                .with_for_update()
+                .subquery()
+            )
+            await self.db.scalar(select(func.count()).select_from(locked_documents))
+
+            # JSONB's ``?|`` operator lets PostgreSQL prove whether any runtime
+            # row actually uses a removed key without loading every document.
+            from sqlalchemy.dialects.postgresql import array
+
+            has_removed_column_data = (
+                await self.db.execute(
+                    select(Document.id)
+                    .where(
+                        Document.table_id == table_id,
+                        Document.data.op("?|")(array(sorted(removed_columns))),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if has_removed_column_data is not None:
+                columns = ", ".join(sorted(removed_columns))
+                raise SolutionTableDataConflict(
+                    f"cannot remove declared column(s) from table {table_name!r}: "
+                    f"{columns}; runtime documents still contain those columns"
+                )
 
     async def _upsert_claims(
         self, solution: Solution, claims: list[dict[str, Any]]

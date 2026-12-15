@@ -1,0 +1,12 @@
+{
+  "key": "pr:1720",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "The maintainer declined a Product Update for GitHub setup and optional Solution deployments. Existing connections and manual updates require no action.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1720"
+    ]
+  }
+}

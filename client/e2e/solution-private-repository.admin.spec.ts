@@ -3,7 +3,7 @@ import { test, expect } from "./fixtures/api-fixture";
 test("installs a Solution from a read-only private source", async ({
 	page,
 	api,
-}) => {
+}, testInfo) => {
 	// One real install job proves the browser -> authenticated staging ->
 	// durable install boundary. Backend E2E owns the later fresh-token update.
 	const fixture = await api.post("/__fixture/solution-repository", {
@@ -70,6 +70,7 @@ test("installs a Solution from a read-only private source", async ({
 		});
 		expect(select.ok()).toBeTruthy();
 		sourceId = (await select.json()).source_id;
+		await page.setViewportSize({ width: 1440, height: 1050 });
 		await page.goto("/solutions");
 		await page
 			.getByRole("button", { name: "Install Solution", exact: true })
@@ -83,10 +84,90 @@ test("installs a Solution from a read-only private source", async ({
 			.click();
 		await page.getByRole("option", { name: /^Global\b/ }).click();
 		await page
-			.getByRole("combobox", { name: "Repository Access" })
-			.selectOption({
-				label: "Bifrost Fixture App · thin-git-app/solutions",
+			.getByRole("combobox", { name: "Connection", exact: true })
+			.click();
+		await page.getByRole("option", { name: /Bifrost Fixture App/ }).click();
+		await page
+			.getByRole("combobox", { name: "Repository", exact: true })
+			.click();
+		await page
+			.getByRole("option", { name: /thin-git-app\/solutions/ })
+			.click();
+		await page
+			.getByRole("combobox", { name: "Deploy From", exact: true })
+			.click();
+		const latestRelease = page.getByRole("option", {
+			name: "Latest Stable Release (v1.0.0)",
+		});
+		await expect(latestRelease).toBeVisible();
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+			await page.screenshot({
+				path: testInfo.outputPath("solution-release-tracking.png"),
+				animations: "disabled",
 			});
+		}
+		await latestRelease.click();
+		await page
+			.getByRole("switch", { name: "Automatic Deployments" })
+			.click();
+		await expect(
+			page.getByRole("combobox", { name: "Update Frequency" }),
+		).toBeVisible();
+		await page.getByRole("combobox", { name: "Update Frequency" }).click();
+		await expect(
+			page.getByRole("option", { name: "Immediately (Webhook)" }),
+		).toBeVisible();
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+			await page.screenshot({
+				path: testInfo.outputPath("solution-frequency.png"),
+				animations: "disabled",
+			});
+		}
+		await page.getByRole("option", { name: "Hourly" }).click();
+		const inputHeight = await page
+			.getByLabel("Subfolder", { exact: true })
+			.evaluate((el) => el.getBoundingClientRect().height);
+		for (const name of [
+			"Connection",
+			"Repository",
+			"Deploy From",
+			"Update Frequency",
+		]) {
+			const field = page.getByRole("combobox", { name, exact: true });
+			expect(
+				await field.evaluate((el) => el.getBoundingClientRect().height),
+			).toEqual(inputHeight);
+		}
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+			await page.screenshot({
+				path: testInfo.outputPath("solution-schedule.png"),
+				animations: "disabled",
+			});
+		}
+		await page
+			.getByRole("switch", { name: "Automatic Deployments" })
+			.click();
+		await page
+			.getByRole("combobox", { name: "Deploy From", exact: true })
+			.click();
+		await page.getByRole("option", { name: "Branch" }).click();
+		await expect(
+			page.getByRole("combobox", { name: "Branch", exact: true }),
+		).toBeVisible();
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
+			await page.screenshot({
+				path: testInfo.outputPath("solution-branch.png"),
+				animations: "disabled",
+			});
+		}
+		await page
+			.getByRole("combobox", { name: "Deploy From", exact: true })
+			.click();
+		await page
+			.getByRole("option", {
+				name: "Latest Stable Release (v1.0.0)",
+			})
+			.click();
 		const resolved = page.waitForResponse(
 			(response) =>
 				new URL(response.url()).pathname ===
@@ -94,10 +175,12 @@ test("installs a Solution from a read-only private source", async ({
 				response.request().method() === "POST",
 		);
 		await page
-			.getByRole("button", { name: "Resolve", exact: true })
+			.getByRole("button", { name: "Preview Solution", exact: true })
 			.click();
 		const previewResponse = await resolved;
-		expect(previewResponse.status(), await previewResponse.text()).toBe(200);
+		expect(previewResponse.status(), await previewResponse.text()).toBe(
+			200,
+		);
 		await expect(
 			page.getByText(`(${slug})`, { exact: true }),
 		).toBeVisible();
@@ -126,8 +209,14 @@ test("installs a Solution from a read-only private source", async ({
 		).toBeVisible();
 		solutionId = page.url().split("/solutions/")[1]?.split(/[/?#]/)[0];
 		expect(solutionId).toBeTruthy();
+		const installed = await api.get(`/api/solutions/${solutionId}`);
+		expect(await installed.json()).toMatchObject({
+			git_tracking: "latest_release",
+			git_ref: null,
+			git_source_id: sourceId,
+		});
 		await expect(
-			page.getByText("v1.0.0", { exact: false }).first(),
+			page.getByText("Latest Stable Release", { exact: false }).first(),
 		).toBeVisible();
 		expect(await page.locator("body").innerText()).not.toContain(
 			"fixture-secret",

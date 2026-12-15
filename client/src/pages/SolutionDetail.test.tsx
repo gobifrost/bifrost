@@ -884,6 +884,30 @@ describe("SolutionDetail", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("previews the stable release when a Solution follows releases", async () => {
+		const entities = makeEntities();
+		Object.assign(entities.solution, {
+			git_connected: true,
+			git_tracking: "latest_release",
+			git_auto_deploy: "hourly",
+			git_repo_url: "https://github.com/acme/sol",
+			git_ref: null,
+		});
+		mockGetSolutionEntities.mockResolvedValue(entities);
+		const { user } = await renderPage();
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Update from Latest Stable Release",
+			}),
+		);
+		await waitFor(() =>
+			expect(mockPreviewSolutionFromRepo).toHaveBeenCalledWith(
+				expect.objectContaining({ git_tracking: "latest_release" }),
+			),
+		);
+		expect(screen.getByText(/Auto-Deploy Hourly/)).toBeInTheDocument();
+	});
+
 	it("offers Update from the configured ref and Disconnect Git for a connected install", async () => {
 		const entities = makeEntities();
 		entities.solution = {

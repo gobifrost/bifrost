@@ -39,13 +39,21 @@ from bifrost.solution_jobs import (
 from shared.app_build_errors import AppBuildMemoryError
 from shared.logo_processing import is_logo_thumbnail_version
 from shared.role_membership import effective_role_holders
-from shared.solution_git_sources import clone_solution_repository, list_sources, resolve_credentials
+from shared.solution_git_sources import (
+    clone_solution_repository,
+    list_repository_references,
+    resolve_tracking_ref,
+    validate_delivery,
+    verify_checkout,
+    list_sources,
+    resolve_credentials,
+)
 from src.core.auth import Context, CurrentActiveUser
 from src.core.principal import UserPrincipal
 from shared.models import (
     SolutionDevContextRequest, SolutionDevContextResponse,
     SolutionAppBuildLookup, SolutionAppBuildMatches,
-    SolutionGitSources,
+    SolutionGitReferences, SolutionGitSources,
 )
 from src.models.contracts.applications import (
     ApplicationSdkUpdateSkipped,
@@ -728,7 +736,15 @@ async def create_solution(body: SolutionCreate, ctx: Context, user: CurrentActiv
                 "pass organization_id, or null for a global install)",
             )
 
-    await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    caller = await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    await validate_delivery(ctx.db, body.git_source_id, org_id, body.git_repo_url, body.git_tracking,
+                            body.git_ref, body.git_auto_deploy, body.git_connected)
+    if body.git_source_id:
+        if not body.git_repo_url:
+            raise HTTPException(422, "Select a repository for this connection.")
+        await resolve_credentials(ctx.db, body.git_source_id, org_id, body.git_repo_url)
+    if body.git_auto_deploy != "off":
+        await authorize_scope(ctx.db, user, org_id, "solutions.deploy")
     row = SolutionORM(
         slug=body.slug,
         name=body.name,
@@ -737,6 +753,10 @@ async def create_solution(body: SolutionCreate, ctx: Context, user: CurrentActiv
         allow_inbound_access=body.allow_inbound_access,
         git_connected=body.git_connected,
         git_repo_url=body.git_repo_url,
+        git_source_id=body.git_source_id,
+        git_tracking=body.git_tracking,
+        git_auto_deploy=body.git_auto_deploy,
+        git_auto_deploy_user_id=original_user_id(caller) if body.git_auto_deploy != "off" else None,
         repo_subpath=body.repo_subpath,
         git_ref=body.git_ref,
     )
@@ -885,6 +905,20 @@ async def available_git_sources(ctx: Context, user: CurrentActiveUser, organizat
     scope = original_organization(caller) if organization_id is None else await _resolve_workspace_scope_org(ctx.db, organization_id)
     await authorize_scope(ctx.db, user, scope, "solutions.readwrite")
     return SolutionGitSources(sources=await list_sources(ctx.db, scope))
+
+
+@router.get("/git-references", response_model=SolutionGitReferences)
+async def available_git_references(
+    repository_url: str,
+    ctx: Context,
+    user: CurrentActiveUser,
+    source_id: UUID | None = None,
+    organization_id: str | None = None,
+) -> SolutionGitReferences:
+    """List public or explicitly allowlisted Solution checkout references."""
+    scope = original_organization(await load_caller(ctx.db, user)) if organization_id is None else await _resolve_workspace_scope_org(ctx.db, organization_id)
+    await authorize_scope(ctx.db, user, scope, "solutions.readwrite")
+    return await list_repository_references(ctx.db, source_id, scope, repository_url)
 
 
 @router.get("", response_model=SolutionsList, summary="List Solution installs (admin only)", **operation_route("solutions.list"))
@@ -2153,6 +2187,31 @@ async def update_solution(
                 detail="git_ref must be a branch or tag when provided.",
             )
 
+    coordinates = {"git_source_id", "git_repo_url", "repo_subpath", "git_ref", "git_tracking", "organization_id"}
+    changed = any(key in fields and fields[key] != getattr(sol, key) for key in coordinates)
+    delivery_changed = changed or "git_auto_deploy" in fields or "git_connected" in fields
+    connected = fields.get("git_connected", sol.git_connected)
+    if not connected and delivery_changed:
+        fields.update(git_auto_deploy="off", git_tracking="ref")
+    elif sol.git_tracking == "latest_release" and fields.get("git_ref") and "git_tracking" not in fields:
+        # Older clients can select a fixed ref but cannot consent to automatic delivery.
+        fields.update(git_tracking="ref", git_auto_deploy="off")
+    if fields.get("git_tracking") == "latest_release" and "git_ref" not in fields:
+        fields["git_ref"] = None
+    tracking = fields.get("git_tracking", sol.git_tracking)
+    frequency = fields.get("git_auto_deploy", sol.git_auto_deploy)
+    if delivery_changed:
+        await validate_delivery(ctx.db, source_id, source_scope, source_url, tracking,
+                                fields.get("git_ref", sol.git_ref), frequency, connected)
+        if frequency != "off":
+            caller = await authorize_scope(ctx.db, user, source_scope, "solutions.deploy")
+            fields["git_auto_deploy_user_id"] = original_user_id(caller)
+        else:
+            fields["git_auto_deploy_user_id"] = None
+        fields["git_last_checked_at"] = None
+        if changed or not connected:
+            fields["git_deployed_sha"] = None
+
     try:
         async with solution_write_lock(solution_id):
             if enabling_git_connection:
@@ -2184,12 +2243,18 @@ async def update_solution(
                             "Solution; wait for it to finish before connecting Git."
                         ),
                     )
+            # Switching automation off must work even if GitHub is unavailable.
+            if enabling_git_connection or (connected and delivery_changed and
+                                            ((changed and tracking != "ref") or frequency != "off")):
+                resolved = await resolve_tracking_ref(ctx.db, source_id, source_scope, source_url,
+                                                      tracking, fields.get("git_ref", sol.git_ref))
                 await _validate_solution_git_connection_source(
                     sol,
                     db=ctx.db, source_id=source_id, organization_id=source_scope,
-                    repo_url=repo_url.strip(),
-                    repo_subpath=fields["repo_subpath"],
-                    git_ref=git_ref,
+                    repo_url=source_url.strip(),
+                    repo_subpath=fields.get("repo_subpath", sol.repo_subpath),
+                    git_ref=resolved,
+                    tracking=tracking,
                 )
             scope_changing = (
                 "organization_id" in fields
@@ -2274,6 +2339,7 @@ async def _validate_solution_git_connection_source(
     repo_url: str,
     repo_subpath: str | None,
     git_ref: str | None,
+    tracking: str = "ref",
 ) -> None:
     """Clone and verify the Git source before making an install managed by it."""
     from src.services.solutions.git_sync import (
@@ -2286,6 +2352,7 @@ async def _validate_solution_git_connection_source(
         checkout = Path(tmp)
         try:
             await clone_solution_repository(db, source_id, organization_id, repo_url, checkout, git_ref)
+            verify_checkout(checkout, tracking, git_ref)
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001 - GitPython has varied errors
@@ -3351,7 +3418,12 @@ async def install_preview_repo(
     with tempfile.TemporaryDirectory(prefix="bifrost-repo-preview-") as tmp:
         work = Path(tmp)
         try:
-            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, body.git_ref)
+            await validate_delivery(ctx.db, body.git_source_id, org_id, body.repo_url, body.git_tracking,
+                                    body.git_ref, body.git_auto_deploy, True)
+            resolved = await resolve_tracking_ref(ctx.db, body.git_source_id, org_id, body.repo_url,
+                                                  body.git_tracking, body.git_ref)
+            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, resolved)
+            verify_checkout(work, body.git_tracking, resolved)
         except HTTPException:
             raise
         except Exception as exc:  # GitPython GitCommandError etc.
@@ -3420,7 +3492,12 @@ async def install_from_repo(
     try:
         work = Path(tmp)
         try:
-            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, body.git_ref)
+            await validate_delivery(ctx.db, body.git_source_id, org_id, body.repo_url, body.git_tracking,
+                                    body.git_ref, body.git_auto_deploy, True)
+            resolved = await resolve_tracking_ref(ctx.db, body.git_source_id, org_id, body.repo_url,
+                                                  body.git_tracking, body.git_ref)
+            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, resolved)
+            deployed_sha = verify_checkout(work, body.git_tracking, resolved)
         except HTTPException:
             raise
         except Exception as exc:
@@ -3478,6 +3555,10 @@ async def install_from_repo(
             git_connected=True,
             git_repo_url=body.repo_url,
             git_source_id=body.git_source_id,
+            git_tracking=body.git_tracking,
+            git_auto_deploy=body.git_auto_deploy,
+            git_auto_deploy_user_id=original_user_id(caller) if body.git_auto_deploy != "off" else None,
+            git_deployed_sha=deployed_sha,
             repo_subpath=body.repo_subpath,
             git_ref=body.git_ref,
         )

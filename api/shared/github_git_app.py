@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import re
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -21,7 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.models import GitAppManifestRequest, GitAppSetupResponse
+from shared.models import GitAppManifestRequest, GitAppSetupResponse, SolutionGitSource
 from src.config import get_settings
 from src.core.cache.redis_client import get_shared_redis
 from src.models.orm.config import SystemConfig
@@ -35,8 +37,18 @@ SETUP_TTL = timedelta(minutes=30)
 SETUP_READY_SECRET_GRACE = timedelta(hours=24)
 SETUP_DELETE_GRACE = timedelta(days=7)
 STATE_AUDIENCE = "bifrost-git-app"
+GITHUB_WEBHOOK_PATH = "/api/github/webhook"
 _NAME = re.compile(r"[A-Za-z0-9_.-]+\Z")
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class GitHubWebhookDelivery:
+    app_id: int
+    installation_id: int | None
+    repository_id: int | None
+    allowed_source_ids: set[UUID]
+    payload: dict[str, Any]
 
 
 class _ManifestCodeLogFilter(logging.Filter):
@@ -88,6 +100,10 @@ def external_origin() -> str:
     if not parsed.hostname or (parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"})) or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path:
         raise fail("Configure BIFROST_PUBLIC_URL as the external HTTPS origin before setting up GitHub.")
     return origin
+
+
+def github_webhook_url() -> str:
+    return external_origin() + GITHUB_WEBHOOK_PATH
 
 
 async def _request(method: str, path: str, token: str, *, data: dict | None = None, params: dict | None = None) -> dict:
@@ -143,14 +159,136 @@ async def _save(db: AsyncSession, row: SystemConfig, payload: dict) -> None:
 
 
 def _strip_app_secrets(payload: dict) -> bool:
+    stripped = payload.pop("webhook_secret", None) is not None
     app = payload.get("app")
-    if not isinstance(app, dict) or not ({"private_key", "client_secret"} & app.keys()):
-        return False
-    payload["app"] = {
-        key: value for key, value in app.items()
-        if key not in {"private_key", "client_secret"}
-    }
+    secret_keys = {"private_key", "client_secret", "webhook_secret"}
+    if not isinstance(app, dict) or not (secret_keys & app.keys()):
+        return stripped
+    payload["app"] = {key: value for key, value in app.items() if key not in secret_keys}
     return True
+
+
+def _positive_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def matching_github_webhook_sources(
+    sources: list[tuple[UUID, dict]], *, installation_id: int | None, repository_id: int | None
+) -> list[tuple[UUID, int, str]]:
+    """Return active, installation-bound App credentials for one delivery."""
+    matching: list[tuple[UUID, int, str]] = []
+    for source_id, source in sources:
+        if source.get("auth_kind", "app") != "app" or not source.get("enabled"):
+            continue
+        app = source.get("app")
+        repositories = source.get("repositories")
+        if not isinstance(app, dict) or not isinstance(repositories, list):
+            continue
+        secret = app.get("webhook_secret")
+        app_id = _positive_int(app.get("id"))
+        if (
+            app_id is None
+            or (installation_id is not None and _positive_int(source.get("installation_id")) != installation_id)
+            or not isinstance(secret, str)
+            or not secret
+            or (repository_id is not None and not any(
+                isinstance(repository, dict)
+                and _positive_int(repository.get("id")) == repository_id
+                for repository in repositories
+            ))
+        ):
+            continue
+        matching.append((source_id, app_id, secret))
+    return matching
+
+
+def verify_github_webhook_signature(
+    raw_body: bytes, signature: str | None, secrets: list[str]
+) -> bool:
+    if not isinstance(signature, str) or not signature.startswith("sha256="):
+        return False
+    supplied = signature.removeprefix("sha256=")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", supplied):
+        return False
+    return any(
+        hmac.compare_digest(
+            hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest(), supplied
+        )
+        for secret in secrets
+    )
+
+
+def _github_webhook_payload(raw_body: bytes) -> tuple[dict[str, Any], int | None, int | None]:
+    try:
+        payload = json.loads(raw_body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise fail("Invalid GitHub webhook payload.", 400) from exc
+    if not isinstance(payload, dict):
+        raise fail("Invalid GitHub webhook payload.", 400)
+    installation = payload.get("installation")
+    repository = payload.get("repository")
+    installation_id = _positive_int(installation.get("id")) if isinstance(installation, dict) else None
+    repository_id = _positive_int(repository.get("id")) if isinstance(repository, dict) else None
+    return payload, installation_id, repository_id
+
+
+async def verify_github_webhook(
+    db: AsyncSession, raw_body: bytes, signature: str | None, *, require_repository: bool
+) -> GitHubWebhookDelivery:
+    """Authenticate a GitHub delivery against all matching stored App bindings."""
+    payload, installation_id, repository_id = _github_webhook_payload(raw_body)
+    if require_repository and (installation_id is None or repository_id is None):
+        raise fail("Invalid GitHub webhook payload.", 400)
+    source_query = select(SystemConfig).where(
+        SystemConfig.category == "github_solution_source",
+        SystemConfig.key.like(f"%:{installation_id}")
+        if installation_id is not None else SystemConfig.key.not_like("pat:%"),
+    )
+    rows = (await db.execute(source_query)).scalars().all()
+    sources: list[tuple[UUID, dict]] = []
+    for row in rows:
+        try:
+            encrypted = row.value_bytes or b""
+            source_payload = json.loads(_get_fernet().decrypt(encrypted))
+        except (InvalidToken, UnicodeDecodeError, json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(source_payload, dict):
+            sources.append((row.id, source_payload))
+    candidates = matching_github_webhook_sources(
+        sources,
+        installation_id=installation_id,
+        repository_id=repository_id,
+    )
+    signed = [
+        candidate for candidate in candidates
+        if verify_github_webhook_signature(raw_body, signature, [candidate[2]])
+    ]
+    app_ids = {candidate[1] for candidate in signed}
+    if len(app_ids) != 1:
+        raise fail("Invalid GitHub webhook signature.", 401)
+    return GitHubWebhookDelivery(
+        app_id=app_ids.pop(),
+        installation_id=installation_id,
+        repository_id=repository_id,
+        allowed_source_ids={candidate[0] for candidate in signed},
+        payload=payload,
+    )
+
+
+async def configure_source_webhook(
+    db: AsyncSession, source_id: UUID, scope: UUID | None, webhook_secret: str
+) -> tuple[SolutionGitSource, str]:
+    """Store an explicitly supplied App webhook secret without changing GitHub."""
+    from shared.solution_git_sources import _public, load_source
+
+    callback_url = github_webhook_url()
+    row, payload = await load_source(db, source_id, scope)
+    if payload.get("auth_kind", "app") != "app" or not isinstance(payload.get("app"), dict):
+        raise fail("Webhooks require a GitHub App connection.", 409)
+    payload["app"]["webhook_secret"] = webhook_secret
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    await db.commit()
+    return _public(row, payload), callback_url
 
 
 def _expires_at(payload: dict) -> datetime | None:
@@ -255,6 +393,10 @@ async def latest_setup(db: AsyncSession, user_id: str, scope: UUID | None, purpo
     current = None
     for row in rows:
         _, candidate = await _row(db, UUID(row.key), user_id, scope, expired_ok=True)
+        # Saved connections are selected from the inventory. Their temporary
+        # review drafts have no OAuth session or installation picker to resume.
+        if candidate.get("connection_source_id"):
+            continue
         if candidate.get("purpose", "workspace") == purpose:
             current = (row, candidate)
             break
@@ -306,8 +448,10 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
     origin = external_origin()
     setup_id = uuid4()
     config = await get_github_config(db, scope)
+    allow_workspace_write = request.purpose == "workspace" or request.allow_workspace_write
     payload = {"stage": "registration", "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(),
-               "purpose": request.purpose, "workflows": request.workflows if request.purpose == "workspace" else False,
+               "purpose": request.purpose, "workflows": request.workflows if allow_workspace_write else False,
+               "allow_workspace_write": allow_workspace_write,
                "prior_generation": config.generation if config else None}
     target_scope = request.organization_id if "organization_id" in request.model_fields_set else scope
     payload["source_scope"] = str(target_scope) if target_scope is not None else None
@@ -316,7 +460,7 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
     await _save(db, row, payload)
     state = await _state(setup_id, user_id, scope, "manifest")
     action = "https://github.com/settings/apps/new" if request.owner_type == "user" else f"https://github.com/organizations/{request.owner}/settings/apps/new"
-    permissions = {"contents": "read" if request.purpose == "solution" else "write"}
+    permissions = {"contents": "write" if allow_workspace_write else "read"}
     if payload["workflows"]:
         permissions["workflows"] = "write"
     return {**setup_response(setup_id, payload).model_dump(mode="json"),
@@ -324,7 +468,8 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
             "manifest": {"name": request.name, "url": origin, "public": request.public,
                          "redirect_url": origin + "/settings/github", "callback_urls": [origin + "/settings/github"],
                          "setup_url": origin + "/settings/github", "request_oauth_on_install": False,
-                         "hook_attributes": {"active": False, "url": origin}, "default_events": [], "default_permissions": permissions}}
+                         "hook_attributes": {"active": True, "url": github_webhook_url()},
+                         "default_events": ["push", "release"], "default_permissions": permissions}}
 
 
 async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
@@ -354,6 +499,8 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         try:
             app = {"id": result["id"], "client_id": result["client_id"], "client_secret": result["client_secret"],
                    "private_key": result["pem"], "slug": result["slug"], "name": result["name"]}
+            if isinstance(result.get("webhook_secret"), str) and result["webhook_secret"]:
+                app["webhook_secret"] = result["webhook_secret"]
         except KeyError as exc:
             raise fail(unconfirmed, 502) from exc
         app_jwt(app)
@@ -362,14 +509,16 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         return setup_response(setup_id, payload)
 
 
-async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None) -> GitAppSetupResponse:
+async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False) -> GitAppSetupResponse:
     identity = await _request("GET", "/app", app_jwt(app))
     if int(identity["id"]) != int(app["id"]):
         raise fail("The private key does not belong to this App.", 403)
     setup_id = uuid4()
     config = await get_github_config(db, scope)
     app.update(slug=identity["slug"], name=identity["name"])
-    payload = {"app": app, "purpose": purpose, "stage": "authorization", "workflows": purpose == "workspace" and identity.get("permissions", {}).get("workflows") == "write",
+    workspace_write = purpose == "workspace" or allow_workspace_write
+    payload = {"app": app, "purpose": purpose, "stage": "authorization", "allow_workspace_write": workspace_write,
+               "workflows": workspace_write and identity.get("permissions", {}).get("workflows") == "write",
                "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(), "prior_generation": config.generation if config else None}
     payload["source_scope"] = str(source_scope) if source_scope is not None else None
     row = SystemConfig(category="github_setup", key=str(setup_id), organization_id=scope, created_by=str(user_id))
@@ -468,11 +617,13 @@ async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: 
         raise fail("This installation is not accessible to the authorizing user.", 403)
     installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
     contents = installation["permissions"].get("contents")
-    allowed = {"read", "write"} if payload.get("purpose") == "solution" else {"write"}
+    requires_write = payload.get("purpose", "workspace") == "workspace" or bool(payload.get("allow_workspace_write"))
+    allowed = {"write"} if requires_write else {"read", "write"}
     if installation.get("suspended_at") or contents not in allowed:
         raise fail("The installation does not grant the required Contents access.", 403)
     repos = await _pages(f"/user/installations/{installation_id}/repositories", await _user_token(setup_id), "repositories")
-    payload.update(installation_id=installation_id, repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])
+    payload.update(installation_id=installation_id, can_write=contents == "write",
+                   repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])
     await _save(db, row, payload)
     return setup_response(setup_id, payload)
 
@@ -519,7 +670,7 @@ def _check_connected_repository(current: GitHubConfig | None, repository_url: st
         raise fail("Select the connected repository to migrate authentication, or disconnect before changing repositories.", 409)
 
 
-async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: int, repository_id: int, user_id: str, scope: UUID | None, updated_by: str) -> GitAppSetupResponse:
+async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: int, repository_id: int, user_id: str, scope: UUID | None, updated_by: str, name: str | None = None) -> GitAppSetupResponse:
     _, previous = await _row(db, setup_id, user_id, scope)
     if previous.get("purpose") == "solution" and previous["stage"] == "connected":
         if previous["installation_id"] != installation_id or previous["repository"]["id"] != repository_id:
@@ -530,6 +681,8 @@ async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: i
     if payload.get("purpose") == "solution":
         from shared.solution_git_sources import save_verified_source
         target_scope = UUID(payload["source_scope"]) if payload.get("source_scope") else None
+        if name is not None:
+            payload["connection_name"] = name
         source = await save_verified_source(db, payload, target_scope, updated_by)
         payload.update(source_id=str(source.id), stage="connected")
         payload["app"] = {key: value for key, value in payload["app"].items() if key not in {"private_key", "client_secret"}}
@@ -553,6 +706,8 @@ async def activate(db: AsyncSession, config: GitHubConfig, branch: str, updated_
     assert config.setup_id is not None
     row, payload = await _row(db, config.setup_id, config.setup_user_id or "", config.scope, expired_ok=config.setup_executing)
     await lock_github_config(db, config.scope)
+    if payload.get("connection_source_id"):
+        await GitAppCredentials(db, config)._current()
     current = await get_github_config(db, config.scope)
     if (current.generation if current else None) != payload["prior_generation"]:
         raise fail("The GitHub connection changed during setup. Review it before connecting.", 409)
@@ -576,6 +731,13 @@ class GitAppCredentials:
             _, payload = await _row(self.db, self.config.setup_id, self.config.setup_user_id or "", self.config.scope, expired_ok=self.config.setup_executing)
             if payload["stage"] != "ready" or payload["repository"]["id"] != self.config.app["repository_id"]:
                 raise fail("The pending GitHub connection changed.", 409)
+            if payload.get("connection_source_id"):
+                from shared.solution_git_sources import load_source
+
+                source_scope = UUID(payload["connection_source_scope"]) if payload.get("connection_source_scope") else None
+                _, source = await load_source(self.db, UUID(payload["connection_source_id"]), source_scope)
+                if source.get("generation") != payload.get("connection_source_generation") or not source.get("can_write"):
+                    raise fail("The saved GitHub connection changed. Create a new Workspace setup.", 409)
             if payload.get("purpose", "workspace") == "workspace":
                 current = await get_github_config(self.db, self.config.scope)
                 if (current.generation if current else None) != payload["prior_generation"]:

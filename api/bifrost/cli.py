@@ -1909,7 +1909,7 @@ Subcommands:
   commit -m "message"            Regenerate manifest, stage, preflight, commit
   sync [--confirm-deletes]       Fetch, reconcile, publish, and import workspace changes
   connect URL [options]          Preview and connect a workspace repository safely
-  connections <list|create|delete>  Manage Workspace Sync and Solution Git connections
+  connections                    Set up GitHub access and manage Git connections
   abort-merge                    Restore the working tree before the current merge
   push                           Deprecated alias for sync
   resolve path=strategy [...]    Resolve merge conflicts (keep_local or keep_remote)

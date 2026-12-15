@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from src.models.contracts.github import ValidateTokenRequest
 from src.routers import github
+from src.services import github_config
 from src.services.github_api import GitHubAuthError, GitHubRateLimitError
 
 
@@ -17,13 +18,14 @@ from src.services.github_api import GitHubAuthError, GitHubRateLimitError
     GitHubAuthError("Access forbidden. Check token permissions.", status_code=403),
 ])
 async def test_validate_preserves_github_failure_without_saving_token(monkeypatch, upstream_error):
+    monkeypatch.setattr(github_config, "get_github_config", AsyncMock(return_value=None))
     monkeypatch.setattr(github.GitHubAPIClient, "list_repositories", AsyncMock(side_effect=upstream_error))
     save = AsyncMock()
     monkeypatch.setattr(github, "save_github_config", save)
     token = "synthetic-token-never-saved"
     with pytest.raises(HTTPException) as error:
         await github.validate_github_token(
-            request=ValidateTokenRequest(token=token), ctx=SimpleNamespace(),
+            request=ValidateTokenRequest(token=token), ctx=SimpleNamespace(org_id=None),
             user=SimpleNamespace(), db=SimpleNamespace(),
         )
     # GitHub auth errors must not masquerade as an expired Bifrost login.

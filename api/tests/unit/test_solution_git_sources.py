@@ -8,12 +8,13 @@ import pytest
 from fastapi import HTTPException
 
 from shared import solution_git_sources as sources
+from src.services.authorization.reach import OrgReach
 
 
 @pytest.fixture
 def connection():
     scope = uuid4()
-    row = SimpleNamespace(id=uuid4(), organization_id=scope)
+    row = SimpleNamespace(id=uuid4(), organization_id=scope, category=sources.CATEGORY)
     repository = {"id": 7, "full_name": "acme/private-solution", "default_branch": "main", "private": True}
     payload = {"app": {"id": 42, "name": "Solution App", "private_key": "private-key", "client_secret": "client-secret"},
                "installation_id": 15, "repositories": [repository], "enabled": True, "generation": "generation-1"}
@@ -168,8 +169,153 @@ async def test_selected_private_source_never_falls_back_to_public(monkeypatch, t
     public.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_reference_listing_uses_only_the_selected_connection_and_returns_checkout_values(monkeypatch, connection):
+    row, payload = connection
+    credentials = SimpleNamespace(verify=AsyncMock(return_value="installation-token"))
+    monkeypatch.setattr(sources, "resolve_credentials", AsyncMock(return_value=credentials))
+
+    class GitHubClient:
+        def __init__(self, token=None):
+            assert token == "installation-token"
+        async def list_branches(self, repository):
+            assert repository == "acme/private-solution"
+            return [{"name": "main", "protected": True, "commit_sha": "a" * 40}]
+        async def list_tags(self, repository):
+            return [{"name": "v1.2.3"}]
+        async def latest_stable_release(self, repository):
+            return "v1.2.3"
+        async def list_releases(self, repository):
+            return [{"name": "Release 1.2.3", "tag_name": "v1.2.3", "prerelease": False, "draft": False}]
+
+    monkeypatch.setattr("src.services.github_api.GitHubAPIClient", GitHubClient)
+
+    result = await sources.list_repository_references(
+        object(), row.id, row.organization_id, "https://github.com/acme/private-solution"
+    )
+
+    credentials.verify.assert_awaited_once()
+    assert result.model_dump() == {
+        "repository": "acme/private-solution", "latest_release": "v1.2.3",
+        "branches": [{"name": "main", "value": "main", "protected": True, "tag_name": None, "prerelease": None, "draft": None}],
+        "tags": [{"name": "v1.2.3", "value": "v1.2.3", "protected": None, "tag_name": None, "prerelease": None, "draft": None}],
+        "releases": [{"name": "Release 1.2.3", "value": "v1.2.3", "protected": None, "tag_name": "v1.2.3", "prerelease": False, "draft": False}],
+    }
+
+
 def test_encrypted_source_payload_is_not_an_api_shape(connection):
     row, payload = connection
     result = sources._public(row, payload).model_dump_json()
     assert "private-key" not in result and "client-secret" not in result
     assert "private_key" not in result and "client_secret" not in result
+
+
+def test_source_public_shape_has_a_safe_name_and_never_implies_workspace_write(connection):
+    """Older encrypted rows remain readable after connections become named."""
+    row, payload = connection
+
+    result = sources._public(row, payload)
+
+    assert result.name == "Solution App"
+    assert result.can_write is False
+
+
+@pytest.mark.asyncio
+async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled(monkeypatch, connection):
+    row, payload = connection
+    scope = row.organization_id
+    app = {"connection_source_id": str(row.id)}
+    db = AsyncMock()
+    result = Mock()
+    result.scalars.return_value.all.return_value = [
+        row,
+        SimpleNamespace(category="github", organization_id=scope),
+    ]
+    db.execute.return_value = result
+    monkeypatch.setattr(sources, "_payload", lambda _: payload)
+    monkeypatch.setattr(sources, "_workspace_payload", lambda _: {"app": app})
+    inventory = await sources.list_connections(db, scope)
+    assert [(item.id, item.workspace_bound) for item in inventory] == [(row.id, True)]
+
+    monkeypatch.setattr(sources, "load_source", AsyncMock(return_value=connection))
+    monkeypatch.setattr(sources, "lock_github_config", AsyncMock())
+    monkeypatch.setattr(sources, "get_github_config", AsyncMock(return_value=SimpleNamespace(scope=scope, app=app)))
+    with pytest.raises(HTTPException, match="Disconnect Workspace Sync") as error:
+        await sources.disable_source(db, row.id, scope, "admin")
+    assert error.value.status_code == 409
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_all_scope_inventory_intersects_reaches_in_one_query_and_limits_workspace_to_home_scope(
+    connection,
+):
+    row, _ = connection
+    restricted_scope = uuid4()
+    other_scope = uuid4()
+    db = AsyncMock()
+    result = Mock()
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+
+    inventory = await sources.list_connections_in_authorized_scopes(
+        db,
+        OrgReach(organization_ids=frozenset({row.organization_id})),
+        OrgReach(organization_ids=frozenset({restricted_scope})),
+        other_scope,
+    )
+
+    assert inventory == []
+    db.execute.assert_awaited_once()
+    parameters = [
+        item
+        for value in db.execute.await_args.args[0].compile().params.values()
+        for item in (value if isinstance(value, list) else [value])
+    ]
+    assert row.organization_id in parameters
+    assert restricted_scope in parameters
+    assert other_scope in parameters
+
+
+@pytest.mark.asyncio
+async def test_latest_tracking_has_no_branch_fallback(monkeypatch):
+    client = Mock(latest_stable_release=AsyncMock(return_value=None))
+    monkeypatch.setattr(sources, "github_client_for_repository", AsyncMock(return_value=client))
+    with pytest.raises(HTTPException, match="No stable release"):
+        await sources.resolve_tracking_ref(AsyncMock(), None, None, "https://github.com/acme/repo", "latest_release", None)
+    client.latest_stable_release.return_value = "v1.2"
+    assert await sources.resolve_tracking_ref(AsyncMock(), None, None, "https://github.com/acme/repo", "latest_release", None) == "v1.2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "ref", "frequency"), [
+    ("ref", "v1.0", "hourly"), ("latest_release", "main", "off"), ("branch", "main", "webhook"),
+])
+async def test_invalid_auto_deploy_choices_are_refused(mode, ref, frequency):
+    with pytest.raises(HTTPException) as err:
+        await sources.validate_delivery(AsyncMock(), None, None, "https://github.com/acme/repo", mode, ref, frequency, True)
+    assert err.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_separate_solution_token_cannot_be_reused_for_other_repositories_or_immediate_updates(monkeypatch, connection):
+    row, payload = connection
+    payload.update(auth_kind="pat", token="synthetic-fixture", installation_id=0)
+    del payload["app"]
+    monkeypatch.setattr(sources, "load_source", AsyncMock(return_value=connection))
+    repo = payload["repositories"][0]
+    verify = AsyncMock(return_value=repo)
+    monkeypatch.setattr(sources, "_token_repository", verify)
+    args = (AsyncMock(), row.id, row.organization_id)
+    url = "https://github.com/acme/private-solution"
+    creds = await sources.resolve_credentials(*args, url)
+    assert await creds.verify() == "synthetic-fixture"
+    assert "synthetic-fixture" not in sources._public(row, payload).model_dump_json()
+    await sources.validate_delivery(*args, url, "branch", "main", "daily", True)
+    with pytest.raises(HTTPException, match="webhooks"):
+        await sources.validate_delivery(*args, url, "branch", "main", "webhook", True)
+    with pytest.raises(HTTPException, match="not authorized"):
+        await sources.resolve_credentials(*args, "https://github.com/acme/other")
+    verify.return_value = {**repo, "id": 99}
+    with pytest.raises(HTTPException, match="replaced"):
+        await creds.verify()

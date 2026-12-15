@@ -37,7 +37,8 @@ in the package. If the deploy is blocked, ask someone who already has the
 listed permissions to install or update the Solution.
 
 Redeploy an existing Solution to enable a previously declared built-in
-subscription. If an equivalent workspace subscription already handles the
+subscription. For a Git-connected Solution, deploy a new commit. If an
+equivalent workspace subscription already handles the
 same built-in event, Bifrost uses that subscription for delivery. Both
 subscriptions remain available to inspect. Review subscriptions that target
 the same workflow or agent with different filters or input mappings, since

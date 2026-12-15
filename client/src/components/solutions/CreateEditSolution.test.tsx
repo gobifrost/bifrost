@@ -174,10 +174,10 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user, onSaved } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/solution-my-solution-x1",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/solution-my-solution-x1");
 		await user.click(
 			within(dialog).getByRole("button", { name: /save changes/i }),
 		);
@@ -190,6 +190,8 @@ describe("CreateEditSolution — edit mode", () => {
 				git_connected: true,
 				repo_subpath: null,
 				git_ref: null,
+				git_tracking: "branch",
+				git_auto_deploy: "off",
 			}),
 		);
 		expect(onSaved).toHaveBeenCalled();
@@ -206,13 +208,29 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/solution-my-solution",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/solution-my-solution");
 		await user.type(
 			within(dialog).getByTestId("git-repo-subpath"),
 			"solutions/my-solution",
+		);
+		await user.click(
+			within(dialog).getByRole("combobox", { name: "Deploy From" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Specific Release or Tag",
+			}),
+		);
+		await user.click(
+			within(dialog).getByRole("combobox", { name: "Release or Tag" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Enter a Reference Manually",
+			}),
 		);
 		await user.type(within(dialog).getByTestId("git-repo-ref"), "main");
 		await user.click(
@@ -228,6 +246,8 @@ describe("CreateEditSolution — edit mode", () => {
 				repo_url: "https://github.com/acme/solution-my-solution",
 				repo_subpath: "solutions/my-solution",
 				git_ref: "main",
+				git_tracking: "ref",
+				git_auto_deploy: "off",
 				organization_id: null,
 				git_source_id: null,
 			}),
@@ -246,6 +266,8 @@ describe("CreateEditSolution — edit mode", () => {
 				git_repo_url: "https://github.com/acme/solution-my-solution",
 				repo_subpath: "solutions/my-solution",
 				git_ref: "main",
+				git_tracking: "ref",
+				git_auto_deploy: "off",
 			}),
 		);
 	});
@@ -257,10 +279,10 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/other-solution",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/other-solution");
 		await user.click(
 			within(dialog).getByRole("button", { name: /save changes/i }),
 		);
@@ -303,13 +325,29 @@ describe("CreateEditSolution — edit mode", () => {
 		const { user } = renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		await user.type(
-			within(dialog).getByTestId("git-repo-url"),
-			"https://github.com/acme/repo",
+		await user.click(
+			within(dialog).getByRole("textbox", { name: "Repository URL" }),
 		);
+		await user.paste("https://github.com/acme/repo");
 		await user.type(
 			within(dialog).getByTestId("git-repo-subpath"),
 			"solutions/mine",
+		);
+		await user.click(
+			within(dialog).getByRole("combobox", { name: "Deploy From" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Specific Release or Tag",
+			}),
+		);
+		await user.click(
+			within(dialog).getByRole("combobox", { name: "Release or Tag" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Enter a Reference Manually",
+			}),
 		);
 		await user.type(within(dialog).getByTestId("git-repo-ref"), "release");
 		await user.click(
@@ -324,6 +362,8 @@ describe("CreateEditSolution — edit mode", () => {
 				git_connected: true,
 				repo_subpath: "solutions/mine",
 				git_ref: "release",
+				git_tracking: "ref",
+				git_auto_deploy: "off",
 			}),
 		);
 	});
@@ -412,14 +452,12 @@ describe("CreateEditSolution — edit mode", () => {
 		);
 	});
 
-	it("points at GitHub settings when no token is configured", async () => {
+	it("still permits a public repository when no token is configured", async () => {
 		ghConfig.data = { configured: false, token_saved: false };
 		renderEdit(makeSolution());
 
 		const dialog = await screen.findByTestId("solution-dialog");
-		expect(
-			within(dialog).getByText(/GitHub isn't configured/i),
-		).toBeInTheDocument();
+		expect(within(dialog).getByTestId("git-repo-url")).toBeInTheDocument();
 		expect(within(dialog).queryByTestId("create-repo")).toBeNull();
 		ghConfig.data = { configured: true, token_saved: true };
 	});
@@ -861,7 +899,9 @@ describe("CreateEditSolution — destination-first flow", () => {
 		await user.click(await screen.findByTestId("source-repo"));
 		expect(await screen.findByTestId("repo-url")).toBeInTheDocument();
 		expect(screen.getByTestId("repo-subpath")).toBeInTheDocument();
-		expect(screen.getByTestId("repo-ref")).toBeInTheDocument();
+		expect(
+			screen.getByRole("combobox", { name: "Deploy From" }),
+		).toBeInTheDocument();
 	});
 
 	it("workspace upload and review use the wider dialog", async () => {
@@ -1354,6 +1394,38 @@ describe("CreateEditSolution — destination-first flow", () => {
 });
 
 describe("CreateEditSolution — repo install path", () => {
+	it("rechecks a blocked repository preview before allowing the install", async () => {
+		vi.mocked(previewSolutionFromRepo)
+			.mockResolvedValueOnce(makePreview({
+				missing_permissions: [{
+					id: "events",
+					name: "Read and Write Events",
+					scope: "Platform",
+					changes: [{ id: "subscribe", description: "Apply the event subscription" }],
+				}],
+			}))
+			.mockResolvedValueOnce(makePreview());
+
+		const { user } = renderWithProviders(
+			<CreateEditSolution
+				mode={{ kind: "create", destination: "solution", source: "repo" }}
+				open
+				onClose={vi.fn()}
+				onSaved={vi.fn()}
+			/>,
+		);
+
+		await user.type(await screen.findByTestId("repo-url"), "https://github.com/acme/solutions");
+		await user.click(screen.getByRole("button", { name: "Preview Solution" }));
+		expect(await screen.findByText("Read and Write Events")).toBeVisible();
+		expect(screen.queryByRole("button", { name: /^Install$/ })).toBeNull();
+		expect(installSolutionFromRepo).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("button", { name: "Check Again" }));
+		expect(await screen.findByRole("button", { name: /^Install$/ })).toBeEnabled();
+		expect(screen.queryByText("Read and Write Events")).toBeNull();
+	});
+
 	it("resolves a repo URL, renders the confirmation, then installs from repo", async () => {
 		vi.mocked(previewSolutionFromRepo).mockResolvedValue(
 			makePreview({
@@ -1401,6 +1473,20 @@ describe("CreateEditSolution — repo install path", () => {
 			"https://github.com/acme/solutions",
 		);
 		await user.type(screen.getByTestId("repo-subpath"), "microsoft-csp");
+		await user.click(screen.getByRole("combobox", { name: "Deploy From" }));
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Specific Release or Tag",
+			}),
+		);
+		await user.click(
+			screen.getByRole("combobox", { name: "Release or Tag" }),
+		);
+		await user.click(
+			await screen.findByRole("option", {
+				name: "Enter a Reference Manually",
+			}),
+		);
 		await user.type(screen.getByTestId("repo-ref"), "main");
 		await user.click(screen.getByTestId("resolve-repo"));
 
@@ -1409,6 +1495,8 @@ describe("CreateEditSolution — repo install path", () => {
 				repo_url: "https://github.com/acme/solutions",
 				repo_subpath: "microsoft-csp",
 				git_ref: "main",
+				git_tracking: "ref",
+				git_auto_deploy: "off",
 			}),
 		);
 
@@ -1435,6 +1523,8 @@ describe("CreateEditSolution — repo install path", () => {
 				repo_url: "https://github.com/acme/solutions",
 				repo_subpath: "microsoft-csp",
 				git_ref: "main",
+				git_tracking: "ref",
+				git_auto_deploy: "off",
 			}),
 		);
 		await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -1490,6 +1580,9 @@ describe("CreateEditSolution — repo install path", () => {
 		await waitFor(() =>
 			expect(previewSolutionFromRepo).toHaveBeenCalledWith({
 				repo_url: "https://github.com/acme/solutions",
+				git_tracking: "branch",
+				git_ref: null,
+				git_auto_deploy: "off",
 			}),
 		);
 	});
@@ -1545,6 +1638,10 @@ it("installs from an explicitly selected private source in Global scope", async 
 				organization_id: null,
 				app_name: "App",
 				installation_id: 7,
+				can_write: false,
+				workspace_bound: false,
+				auth_kind: "app" as const,
+				webhook_enabled: false,
 				repositories: [
 					{
 						id: 9,
@@ -1573,17 +1670,20 @@ it("installs from an explicitly selected private source in Global scope", async 
 			onSaved={saved}
 		/>,
 	);
-	await screen.findByRole("option", { name: "App · acme/private" });
-	await user.selectOptions(
-		screen.getByRole("combobox", { name: "Repository Access" }),
-		"source:9",
+	await user.click(screen.getByRole("combobox", { name: "Connection" }));
+	await user.click(await screen.findByRole("option", { name: /^App/ }));
+	await user.click(screen.getByRole("combobox", { name: "Repository" }));
+	await user.click(
+		await screen.findByRole("option", { name: /^acme\/private/ }),
 	);
-	await user.click(screen.getByRole("button", { name: "Resolve" }));
+	await user.click(screen.getByRole("button", { name: "Preview Solution" }));
 	await waitFor(() =>
 		expect(previewSolutionFromRepo).toHaveBeenCalledWith({
 			repo_url: "https://github.com/acme/private",
 			git_source_id: "source",
 			git_ref: "main",
+			git_tracking: "branch",
+			git_auto_deploy: "off",
 			organization_id: null,
 		}),
 	);
@@ -1593,6 +1693,8 @@ it("installs from an explicitly selected private source in Global scope", async 
 			repo_url: "https://github.com/acme/private",
 			git_source_id: "source",
 			git_ref: "main",
+			git_tracking: "branch",
+			git_auto_deploy: "off",
 			organization_id: null,
 		}),
 	);

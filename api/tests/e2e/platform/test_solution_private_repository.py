@@ -5,6 +5,9 @@ update resolves credentials again in the isolated runner. All refusal cases
 stay at the request/database boundary and enqueue no jobs.
 """
 import asyncio
+import hashlib
+import hmac
+import json
 import shutil
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -13,12 +16,13 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from git import Repo
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from src.models.orm.config import SystemConfig
 from src.models.orm.solutions import Solution
+from src.models.orm.platform_jobs import PlatformJob
 from src.models.orm.users import User
-from src.services.github_config import get_github_config
+from src.services.github_config import _get_fernet, get_github_config
 from tests.e2e.platform.conftest import wait_for_install
 from tests.e2e.platform.thin_live_helpers import wait_for_job
 
@@ -132,6 +136,8 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
 
     try:
         publish('1.0.0')
+        work.create_tag('v1.0.0')
+        work.git.push(str(remote_path), 'refs/tags/v1.0.0')
         body = {'repo_url': 'https://github.com/thin-git-app/solutions', 'git_source_id': source['source_id'], 'organization_id': org1['id']}
         preview = e2e_client.post('/api/solutions/install/preview-repo', headers=platform_admin.headers, json=body)
         assert preview.status_code == 200, preview.text
@@ -142,18 +148,55 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         solution = installed.json()
         assert solution['git_source_id'] == source['source_id']
         assert solution['version'] == '1.0.0'
+        assert solution['git_tracking'] == 'ref' and solution['git_auto_deploy'] == 'off'
+        path = f"/api/solutions/{solution['id']}"
+        scheduled = e2e_client.patch(path, headers=platform_admin.headers,
+            json={'git_tracking': 'branch', 'git_ref': 'main', 'git_auto_deploy': 'hourly'})
+        assert scheduled.status_code == 200, scheduled.text
+        assert scheduled.json()['git_auto_deploy'] == 'hourly'
+        stopped = e2e_client.patch(path, headers=platform_admin.headers, json={'git_auto_deploy': 'off'})
+        assert stopped.status_code == 200, stopped.text
+        assert stopped.json()['git_auto_deploy'] == 'off'
+        webhook_key = "fixture-signature-for-github-delivery"
+        configured = e2e_client.post("/api/github/app/webhook", headers=platform_admin.headers,
+            json={"source_id": source["source_id"], "organization_id": org1["id"], "webhook_secret": webhook_key})
+        assert configured.status_code == 200, configured.text
+        assert webhook_key not in configured.text
+        active = e2e_client.patch(path, headers=platform_admin.headers, json={"git_auto_deploy": "webhook"})
+        assert active.status_code == 200, active.text
         publish('1.1.0')
+        # Preview the published release while the tracked branch has newer code.
+        release = e2e_client.post('/api/solutions/install/preview-repo',
+            headers=platform_admin.headers, json={**body, 'git_tracking': 'latest_release'})
+        assert release.status_code == 200, release.text
+        assert release.json()['version'] == '1.0.0'
         # Evict the read token to prove the subprocess mints a fresh scoped token.
         from src.core.cache.redis_client import get_shared_redis
         redis = await get_shared_redis()
         async for key in redis.scan_iter('github:git-token:*'):
             await redis.delete(key)
-        queued = e2e_client.post(f"/api/solutions/{solution['id']}/sync", headers=platform_admin.headers)
+        sha = work.head.commit.hexsha
+        delivery = json.dumps({"installation": {"id": 2718}, "repository": {"id": 1619,
+            "full_name": "thin-git-app/solutions", "default_branch": "main"}, "ref": "refs/heads/main",
+            "after": sha, "deleted": False}).encode()
+        headers = {"Content-Type": "application/json", "X-GitHub-Event": "push",
+                   "X-GitHub-Hook-Installation-Target-ID": "314159", "X-GitHub-Delivery": str(uuid4())}
+        invalid = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
+        assert invalid.status_code == 401
+        headers["X-Hub-Signature-256"] = "sha256=" + hmac.new(webhook_key.encode(), delivery, hashlib.sha256).hexdigest()
+        queued = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
         assert queued.status_code == 202, queued.text
-        job = await asyncio.to_thread(wait_for_job, e2e_client, platform_admin.headers, queued.json()['job_id'], 'solution.git_sync')
+        job_query = select(PlatformJob.id).where(PlatformJob.job_type == "solution.git_sync",
+            PlatformJob.resource_id == solution["id"])
+        job_id = (await db_session.execute(job_query)).scalar_one()
+        job = await asyncio.to_thread(wait_for_job, e2e_client, platform_admin.headers, job_id, 'solution.git_sync')
         assert job['attempt'] == 1
         updated = e2e_client.get(f"/api/solutions/{solution['id']}", headers=platform_admin.headers)
         assert updated.json()['version'] == '1.1.0'
+        assert updated.json()['git_deployed_sha'] == sha
+        replay = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
+        assert replay.status_code == 202
+        assert (await db_session.execute(job_query)).scalar_one() == job_id
         assert 'fixture-git-app-installation' not in str(job)
         disconnected = e2e_client.delete(f"/api/github/app/solution-sources/{source['source_id']}", headers=platform_admin.headers, params={'organization_id': org1['id']})
         assert disconnected.status_code == 204, disconnected.text
@@ -167,3 +210,97 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         work.close()
         remote.close()
         shutil.rmtree(remote_path)
+
+
+@pytest.mark.asyncio
+async def test_named_connection_preserves_grants_and_rejects_other_organizations(
+    e2e_client, platform_admin, org1, org2, source,
+):
+    connection_id = source['source_id']
+    path = f"/api/github/connections/{connection_id}"
+    params = {'organization_id': org1['id']}
+    renamed = e2e_client.patch(path, params=params, headers=platform_admin.headers, json={'name': 'Catalog'})
+    assert renamed.status_code == 200, renamed.text
+    wrong_scope = e2e_client.patch(path, params={'organization_id': org2['id']},
+        headers=platform_admin.headers, json={'name': 'Different organization'})
+    assert wrong_scope.status_code == 404, wrong_scope.text
+    listed = e2e_client.get('/api/github/connections', params=params, headers=platform_admin.headers)
+    assert listed.status_code == 200, listed.text
+    saved = next(c for c in listed.json()['connections'] if c['id'] == connection_id)
+    assert saved['name'] == 'Catalog'
+    assert not saved['can_write']
+    assert [r['id'] for r in saved['repositories']] == [1619]
+    refused = e2e_client.get('/api/solutions/git-references', headers=platform_admin.headers,
+        params={**params, 'source_id': connection_id, 'repository_url': 'https://github.com/acme/other'})
+    assert refused.status_code == 403, refused.text
+
+
+@pytest.mark.asyncio
+async def test_connection_inventory_all_scopes_keeps_named_sources_and_excludes_foreign_workspace_projection(
+    e2e_client, platform_admin, org1, org2, source, db_session,
+):
+    """All-scope inventory is scoped set-wise and never exposes another workspace fallback."""
+    secondary = setup_source(e2e_client, platform_admin, org2['id'], 1618)
+    foreign_workspace_id = uuid4()
+    foreign_workspace = SystemConfig(
+        id=foreign_workspace_id,
+        category='github',
+        key='integration',
+        organization_id=UUID(org2['id']),
+        value_json={
+            'auth_kind': 'app',
+            'repo_url': 'https://github.com/thin-git-app/workspace',
+            'encrypted_app': _get_fernet().encrypt(json.dumps({
+                'installation_id': 2718,
+                'repository_id': 1618,
+                'name': 'Foreign Workspace App',
+            }).encode()).decode(),
+        },
+    )
+    db_session.add(foreign_workspace)
+    await db_session.commit()
+
+    try:
+        response = e2e_client.get(
+            '/api/github/connections',
+            params={'all_scopes': 'true'},
+            headers=platform_admin.headers,
+        )
+        assert response.status_code == 200, response.text
+        connections = response.json()['connections']
+        by_id = {connection['id']: connection for connection in connections}
+
+        assert {source['source_id'], secondary['source_id']} <= by_id.keys()
+        assert str(foreign_workspace_id) not in by_id
+        assert by_id[source['source_id']]['organization_id'] == org1['id']
+        assert by_id[secondary['source_id']]['organization_id'] == org2['id']
+    finally:
+        await db_session.execute(delete(SystemConfig).where(SystemConfig.id.in_([
+            UUID(secondary['source_id']), foreign_workspace_id,
+        ])))
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_solution_pat_is_encrypted_scoped_and_schedule_only(e2e_client, platform_admin, org1, db_session):
+    token = "fixture-solution-personal-token"
+    saved = e2e_client.post("/api/github/connections/token", headers=platform_admin.headers,
+        json={"name": "Catalog", "token": token, "organization_id": org1["id"], "repository": "thin-git-app/solutions"})
+    assert saved.status_code == 200, saved.text
+    assert token not in saved.text
+    source_id = UUID(saved.json()["id"])
+    try:
+        row = await db_session.get(SystemConfig, source_id)
+        assert row.value_json is None and token.encode() not in row.value_bytes
+        assert saved.json()["auth_kind"] == "pat" and not saved.json()["webhook_enabled"]
+        body = {"git_source_id": str(source_id), "organization_id": org1["id"],
+                "repo_url": "https://github.com/thin-git-app/solutions", "git_tracking": "branch", "git_auto_deploy": "webhook"}
+        denied = e2e_client.post("/api/solutions/install/preview-repo", headers=platform_admin.headers, json=body)
+        assert denied.status_code == 422 and "webhooks" in denied.text
+        refs = e2e_client.get("/api/solutions/git-references", headers=platform_admin.headers, params={
+            "source_id": str(source_id), "organization_id": org1["id"], "repository_url": body["repo_url"]})
+        assert refs.status_code == 200, refs.text
+        assert refs.json()["latest_release"] == "v1.0.0"
+    finally:
+        await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
+        await db_session.commit()

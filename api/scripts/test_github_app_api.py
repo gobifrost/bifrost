@@ -51,7 +51,7 @@ def _provider(request: httpx.Request) -> httpx.Response:
             return httpx.Response(409, json={"message": "fixture code already consumed"})
         _converted_codes.add(path)
         return httpx.Response(201, json={"id": APP_ID, "client_id": "fixture-client", "client_secret": "fixture-secret",
-            "pem": _pem, "slug": "fixture-git-app", "name": "Bifrost Fixture App", "webhook_secret": "unused"})
+            "pem": _pem, "slug": "fixture-git-app", "name": "Bifrost Fixture App", "webhook_secret": "fixture-signature-for-github-delivery"})
     if path.startswith("/app-manifests/"):
         return httpx.Response(422, json={"message": "unknown fixture registration code"})
     if path == "/login/oauth/access_token":
@@ -68,7 +68,7 @@ def _provider(request: httpx.Request) -> httpx.Response:
         claims = jwt.decode(token, _key.public_key(), algorithms=["RS256"])
         assert claims["iss"] == str(APP_ID)
     else:
-        assert token in {USER_TOKEN, INSTALLATION_TOKEN, INCOMPLETE_INSTALLATION_TOKEN} or token in _issued_tokens
+        assert token in {"fixture-solution-personal-token", USER_TOKEN, INSTALLATION_TOKEN, INCOMPLETE_INSTALLATION_TOKEN} or token in _issued_tokens
     if path == "/app":
         return httpx.Response(200, json={"id": APP_ID, "slug": "fixture-git-app", "name": "Bifrost Fixture App", "permissions": {"contents": "write"}})
     if path == "/user/installations":
@@ -95,7 +95,19 @@ def _provider(request: httpx.Request) -> httpx.Response:
         token = INSTALLATION_TOKEN if repo_id == REPOSITORY_ID else f"{INSTALLATION_TOKEN}-{repo_id}-read"
         _issued_tokens[token] = repo_id
         return httpx.Response(201, json={"token": token, "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()})
-    if path == f"/repos/{REPOSITORY}/branches":
+    if path == "/repos/thin-git-app/solutions":
+        return httpx.Response(200, json=repositories[1])
+    if path in {"/repos/thin-git-app/solutions/git/ref/heads/main", "/repos/thin-git-app/solutions/commits/heads/main"}:
+        with Repo("/tmp/bifrost/solution-repo-fixtures/thin-github/thin-git-app/solutions.git") as remote:
+            sha = remote.head.commit.hexsha
+        return httpx.Response(200, json={"sha": sha, "object": {"type": "commit", "sha": sha}})
+    if path == "/repos/thin-git-app/solutions/tags":
+        return httpx.Response(200, json=[{"name": "v1.0.0"}])
+    if path == "/repos/thin-git-app/solutions/releases/latest":
+        return httpx.Response(200, json={"name": "Stable", "tag_name": "v1.0.0", "draft": False, "prerelease": False})
+    if path == "/repos/thin-git-app/solutions/releases":
+        return httpx.Response(200, json=[{"name": "Beta", "tag_name": "v2.0.0-beta", "draft": False, "prerelease": True}, {"name": "Stable", "tag_name": "v1.0.0", "draft": False, "prerelease": False}])
+    if path in {f"/repos/{REPOSITORY}/branches", "/repos/thin-git-app/solutions/branches"}:
         return httpx.Response(200, json=[{"name": "main", "protected": False, "commit": {"sha": "0" * 40}}])
     return httpx.Response(404, json={"message": "unknown fixture operation"})
 
@@ -105,7 +117,8 @@ class _GitTransport(httpx.AsyncBaseTransport):
         self.external = httpx.AsyncHTTPTransport()
 
     async def handle_async_request(self, request):
-        if request.headers.get("Authorization") == f"Bearer {INSTALLATION_TOKEN}":
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if token in _issued_tokens or token == "fixture-solution-personal-token":
             return _provider(request)
         return await self.external.handle_async_request(request)
 
@@ -155,7 +168,8 @@ async def solution_repository(request: Request):
         (Path(directory) / "bifrost.solution.yaml").write_text(f"slug: {slug}\nname: Private Browser Fixture\nversion: 1.0.0\n")
         work.index.add(["bifrost.solution.yaml"])
         work.index.commit("Browser fixture")
-        work.git.push(str(path), "main")
+        work.create_tag("v1.0.0")
+        work.git.push(str(path), "main", "refs/tags/v1.0.0")
         work.close()
     remote.close()
     app.state.solution_fixture_slug = slug

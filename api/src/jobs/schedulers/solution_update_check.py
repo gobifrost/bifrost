@@ -20,6 +20,7 @@ from src.services.solutions.update_check import (
     compute_update_available,
     fetch_remote_version,
 )
+from shared.solution_git_sources import resolve_tracking_ref
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +41,17 @@ async def check_solution_updates() -> dict[str, Any]:
         for s in rows:
             checked += 1
             try:
+                tracking = s.git_tracking or "ref"
+                resolved_ref = await resolve_tracking_ref(
+                    db,
+                    s.git_source_id,
+                    s.organization_id,
+                    s.git_repo_url,
+                    tracking,
+                    s.git_ref,
+                )
                 remote = await fetch_remote_version(
-                    repo_url=s.git_repo_url, repo_subpath=s.repo_subpath, ref=s.git_ref,
+                    repo_url=s.git_repo_url, repo_subpath=s.repo_subpath, ref=resolved_ref,
                     db=db, git_source_id=s.git_source_id, organization_id=s.organization_id,
                 )
                 available = compute_update_available(installed=s.version, remote=remote)

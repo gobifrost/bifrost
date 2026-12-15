@@ -15,7 +15,7 @@ export function GitHubDisconnectDialog({ open, pending, failed, completed, retur
  const focus = useDialogReturnFocus(returnFocusRef, completed);
  return <Dialog open={open} onOpenChange={(next) => { if (!next && !pending) onClose(); }}>
   <DialogContent {...focus} onEscapeKeyDown={(e) => { if (pending) e.preventDefault(); }} onPointerDownOutside={(e) => { if (pending) e.preventDefault(); }}>
-   <DialogHeader><DialogTitle>Disconnect GitHub Integration</DialogTitle><DialogDescription>This removes the stored GitHub credentials. You will need to configure the integration again to reconnect.</DialogDescription></DialogHeader>
+   <DialogHeader><DialogTitle>Disconnect Workspace Sync</DialogTitle><DialogDescription>This removes the workspace repository and its sync credentials from Bifrost. Saved connections and installed Solutions stay in place.</DialogDescription></DialogHeader>
    {failed && <p role="alert" className="text-sm text-destructive">Could not disconnect GitHub. Try again.</p>}
    <DialogFooter>
     <Button variant="outline" className="min-h-11" disabled={pending} onClick={onClose}>Cancel</Button>

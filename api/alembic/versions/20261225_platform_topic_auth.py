@@ -3,7 +3,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "20261225_platform_topic_auth"
-down_revision = "20261224_workflow_timeline"
+down_revision = "20261225_solution_delivery"
 branch_labels = None
 depends_on = None
 

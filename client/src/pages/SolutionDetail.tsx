@@ -17,7 +17,12 @@ import {
 	PageWorkspace,
 } from "@/components/layout/PageWorkspace";
 import { GeneratedEndpointKeyDialog } from "@/components/solutions/GeneratedEndpointKeyDialog";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+	Link,
+	useNavigate,
+	useParams,
+	useSearchParams,
+} from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -2607,6 +2612,9 @@ export function SolutionDetail() {
 			"solution-update-diff",
 			solutionId,
 			sol?.git_ref,
+			sol?.git_tracking,
+			sol?.git_source_id,
+			sol?.git_repo_url,
 			sol?.repo_subpath,
 		],
 		enabled: syncConfirmOpen && !!sol?.git_connected && !!sol?.git_repo_url,
@@ -2614,6 +2622,7 @@ export function SolutionDetail() {
 			previewSolutionFromRepo({
 				repo_url: sol!.git_repo_url!,
 				git_source_id: sol!.git_source_id ?? null,
+				git_tracking: sol!.git_tracking,
 				organization_id: sol!.organization_id,
 				...(sol!.repo_subpath
 					? { repo_subpath: sol!.repo_subpath }
@@ -2815,7 +2824,18 @@ export function SolutionDetail() {
 										{sol.repo_subpath
 											? ` /${sol.repo_subpath}`
 											: ""}
-										{sol.git_ref ? ` @ ${sol.git_ref}` : ""}
+										{sol.git_tracking === "latest_release"
+											? " @ Latest Stable Release"
+											: sol.git_ref
+												? ` @ ${sol.git_ref}`
+												: ""}
+										{sol.git_deployed_sha &&
+											` · ${sol.git_deployed_sha.slice(0, 7)}`}
+									</span>
+									<span>
+										{sol.git_auto_deploy &&
+											sol.git_auto_deploy !== "off" &&
+											` · Auto-Deploy ${{ webhook: "on Change", "15m": "Every 15 Minutes", hourly: "Hourly", "6h": "Every 6 Hours", daily: "Daily" }[sol.git_auto_deploy]}`}
 									</span>
 								</p>
 							)}
@@ -2858,7 +2878,10 @@ export function SolutionDetail() {
 									) : (
 										<ArrowUp className="mr-1.5 h-4 w-4" />
 									)}
-									Update from {sol.git_ref ?? "main"}
+									Update from{" "}
+									{sol.git_tracking === "latest_release"
+										? "Latest Stable Release"
+										: (sol.git_ref ?? "Default Branch")}
 								</Button>
 							) : (
 								<>
