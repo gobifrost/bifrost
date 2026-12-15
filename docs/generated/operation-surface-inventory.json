@@ -11966,10 +11966,10 @@
     }
   ],
   "counts": {
-    "cli": 203,
+    "cli": 207,
     "manifest": 16,
     "mcp": 108,
-    "rest": 811,
+    "rest": 818,
     "sdk": 21
   },
   "schema_version": 1,
@@ -12224,6 +12224,36 @@
           "git",
           "connections",
           "list"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "git",
+          "connections",
+          "saved"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "git",
+          "connections",
+          "setup"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "git",
+          "connections",
+          "setup-status"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -12736,6 +12766,16 @@
           "solution",
           "git",
           "disconnect"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "solution",
+          "git",
+          "refs"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -14668,6 +14708,13 @@
         "status": "missing_surface"
       },
       {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/github/app/webhook",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
         "method": "GET",
         "operation_id": "",
         "path": "/api/github/branches",
@@ -14713,6 +14760,34 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/github/connect/preview",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/github/connections",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/github/connections/token",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "PATCH",
+        "operation_id": "",
+        "path": "/api/github/connections/{source_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/github/connections/{source_id}/workspace",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -14790,6 +14865,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/github/validate",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/github/webhook",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -16491,6 +16573,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/solutions/export-jobs/{job_id}/download-link",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/solutions/git-references",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
