@@ -992,7 +992,8 @@ class tables:
         scope: str | None = None,
         *,
         group_by: None = None,
-    ) -> int: ...
+    ) -> int:
+        """Return the exact number of matching documents the caller can read."""
 
     @staticmethod
     @overload
@@ -1002,7 +1003,8 @@ class tables:
         scope: str | None = None,
         *,
         group_by: str,
-    ) -> DocumentCountResult: ...
+    ) -> DocumentCountResult:
+        """Return matching counts grouped by the requested field."""
 
     @staticmethod
     async def count(
