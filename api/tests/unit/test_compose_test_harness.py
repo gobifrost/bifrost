@@ -177,11 +177,22 @@ def test_hardened_test_runner_writes_coverage_to_results_mount():
     assert "test-coverage" not in compose.get("volumes", {})
 
 
-def test_dev_image_installs_pyright_from_hash_pinned_lock():
-    """Local Docker type-checks should not depend on host pyright installs."""
-    dockerfile = _find_repo_file("api/Dockerfile.dev").read_text()
-    assert "requirements-pyright.lock" in dockerfile
-    assert "pip install --no-cache-dir --require-hashes -r requirements-pyright.lock" in dockerfile
+def test_api_images_install_their_hash_pinned_locks_in_the_builder():
+    """Keep the installer and development tools out of the production image."""
+    for recipe, locks in (
+        ("api/Dockerfile", ["requirements.lock"]),
+        ("api/Dockerfile.dev", ["requirements-dev.lock", "requirements-pyright.lock"]),
+    ):
+        dockerfile = _find_repo_file(recipe).read_text().replace("\\\n", " ")
+        builder, runtime = dockerfile.rsplit("\nFROM ", 1)
+        installs = [line.split() for line in builder.splitlines() if "pip install" in line and line.startswith("RUN ")]
+        bootstrap, dependencies = installs
+        assert "--require-hashes" in bootstrap
+        assert bootstrap[bootstrap.index("-r") + 1] == "requirements-uv.lock"
+        assert bootstrap[bootstrap.index("--target") + 1] == "/opt/uv"
+        assert {"/opt/uv/bin/uv", "--system", "--require-hashes", "--compile-bytecode"} <= set(dependencies)
+        assert [dependencies[i + 1] for i, arg in enumerate(dependencies) if arg == "-r"] == locks
+        assert "/opt/uv" not in runtime
 
 
 def test_test_sh_advertises_dockerized_api_quality_lane():
