@@ -371,6 +371,7 @@ async def _emit_user_invited_event(
         },
         organization_id=target.organization_id,
         triggered_by=str(actor.user_id),
+        platform_broadcast=True,
     )
     return event_id
 

@@ -65,7 +65,8 @@ const mockPreviewSolutionFromRepo = vi.fn();
 const mockInstallSolutionFromRepo = vi.fn();
 const mockPreviewWorkspaceBundle = vi.fn();
 const mockGetSolutionGitSources = vi.fn();
-vi.mock("@/services/solutions", () => ({
+vi.mock("@/services/solutions", async (importOriginal) => ({
+	SolutionPermissionError: (await importOriginal<typeof import("@/services/solutions")>()).SolutionPermissionError,
 	getSolutionGitSources: (...a: unknown[]) => mockGetSolutionGitSources(...a),
 	listSolutions: (...a: unknown[]) => mockListSolutions(...a),
 	updateSelectedSolutionAppSdks: (...a: unknown[]) =>

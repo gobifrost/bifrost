@@ -34,6 +34,25 @@ export type SolutionConfigStatus =
 	components["schemas"]["SolutionConfigStatus"];
 export type SolutionInstallPreview =
 	components["schemas"]["SolutionInstallPreview"];
+export class SolutionPermissionError extends Error {
+	constructor(
+		readonly missing: components["schemas"]["SolutionMissingPermission"][],
+		message = "The Solution requires additional permissions.",
+	) {
+		super(message);
+	}
+}
+
+function solutionPermissionError(value: unknown): SolutionPermissionError | undefined {
+	if (!value || typeof value !== "object" || !("missing_permissions" in value)) return;
+	const missing = value.missing_permissions;
+	if (!Array.isArray(missing) || missing.length === 0) return;
+	return new SolutionPermissionError(
+		missing as components["schemas"]["SolutionMissingPermission"][],
+		"message" in value && typeof value.message === "string" ? value.message : undefined,
+	);
+}
+
 export type SolutionExistingInstall =
 	components["schemas"]["SolutionExistingInstall"];
 export type SolutionUpgradeDiff = components["schemas"]["SolutionUpgradeDiff"];
@@ -343,6 +362,9 @@ export async function installSolutionFromRepo(
 		{ body, signal },
 	);
 	if (error) {
+		const detail = typeof error === "object" && "detail" in error ? error.detail : undefined;
+		const permissionError = solutionPermissionError(detail);
+		if (permissionError) throw permissionError;
 		throw new Error(
 			getErrorMessage(error, "Failed to install from repository"),
 		);
@@ -794,6 +816,9 @@ export async function pollDeployJobToSolution(
 			return getSolution(solutionId, { signal });
 		}
 		if (job.status === "failed") {
+			const permissionError = solutionPermissionError(job.result);
+			if (permissionError) throw permissionError;
+
 			const message = job.error || "Install failed";
 			const err = new Error(message) as Error & { status?: number };
 			// Build-gate refusals now surface as a failed job; re-attach a 409 so the
@@ -872,6 +897,12 @@ export async function installSolution(
 		signal: options.signal,
 	});
 	if (!response.ok) {
+		if (response.status === 403) {
+			const body: unknown = await response.clone().json().catch(() => undefined);
+			const detail = body && typeof body === "object" && "detail" in body ? body.detail : undefined;
+			const permissionError = solutionPermissionError(detail);
+			if (permissionError) throw permissionError;
+		}
 		const err = new Error(
 			await parseUploadError(
 				response,

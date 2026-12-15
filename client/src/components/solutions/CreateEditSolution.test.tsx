@@ -17,6 +17,7 @@ import {
 	previewWorkspaceBundleFromRepo,
 	importWorkspaceBundle,
 	getSolutionGitSources,
+	SolutionPermissionError,
 	type Solution,
 	type SolutionInstallPreview,
 } from "@/services/solutions";
@@ -45,7 +46,8 @@ vi.mock("@/hooks/useGitHub", () => ({
 }));
 
 const mockUpdateSolution = vi.fn();
-vi.mock("@/services/solutions", () => ({
+vi.mock("@/services/solutions", async (importOriginal) => ({
+	SolutionPermissionError: (await importOriginal<typeof import("@/services/solutions")>()).SolutionPermissionError,
 	getSolutionGitSources: vi.fn(async () => ({ sources: [] })),
 	installSolution: vi.fn(),
 	previewInstall: vi.fn(),
@@ -579,6 +581,45 @@ describe("CreateEditSolution — install collision prompt", () => {
 			replaceSecrets: true,
 		});
 		await waitFor(() => expect(onSaved).toHaveBeenCalled());
+	});
+
+	it("returns from secret replacement confirmation to the blocked permission screen", async () => {
+		vi.mocked(previewInstall).mockResolvedValue(makePreview());
+		vi.mocked(installSolution)
+			.mockRejectedValueOnce(collisionError(
+				"Import would overwrite existing config values: API_KEY. Re-run with replace to overwrite.",
+			))
+			.mockRejectedValueOnce(new SolutionPermissionError([{
+				id: "configs:global",
+				name: "Read and Write Configs",
+				scope: "Platform",
+				changes: [{ id: "replace", description: "Replace existing configuration values" }],
+			}]));
+
+		const { user } = renderWithProviders(
+			<CreateEditSolution
+				mode={{
+					kind: "create",
+					destination: "solution",
+					file: new File(["zip"], "solution.zip", { type: "application/zip" }),
+					organizationId: null,
+				}}
+				open
+				onClose={vi.fn()}
+				onSaved={vi.fn()}
+			/>,
+		);
+
+		const install = await screen.findByTestId("confirm-install");
+		await waitFor(() => expect(install).toBeEnabled());
+		await user.click(install);
+		await user.click(await screen.findByTestId("confirm-replace-secrets"));
+
+		const missing = await screen.findByRole("list", { name: "Missing Permissions" });
+		expect(within(missing).getByText("Read and Write Configs")).toBeVisible();
+		expect(screen.queryByTestId("replace-secrets-prompt")).toBeNull();
+		expect(screen.queryByTestId("confirm-install")).toBeNull();
+		expect(screen.getByRole("button", { name: "Check Again" })).toBeEnabled();
 	});
 
 	it("shows a wrong-password error on a 422 without prompting", async () => {
@@ -1353,6 +1394,38 @@ describe("CreateEditSolution — destination-first flow", () => {
 });
 
 describe("CreateEditSolution — repo install path", () => {
+	it("rechecks a blocked repository preview before allowing the install", async () => {
+		vi.mocked(previewSolutionFromRepo)
+			.mockResolvedValueOnce(makePreview({
+				missing_permissions: [{
+					id: "events",
+					name: "Read and Write Events",
+					scope: "Platform",
+					changes: [{ id: "subscribe", description: "Apply the event subscription" }],
+				}],
+			}))
+			.mockResolvedValueOnce(makePreview());
+
+		const { user } = renderWithProviders(
+			<CreateEditSolution
+				mode={{ kind: "create", destination: "solution", source: "repo" }}
+				open
+				onClose={vi.fn()}
+				onSaved={vi.fn()}
+			/>,
+		);
+
+		await user.type(await screen.findByTestId("repo-url"), "https://github.com/acme/solutions");
+		await user.click(screen.getByRole("button", { name: "Preview Solution" }));
+		expect(await screen.findByText("Read and Write Events")).toBeVisible();
+		expect(screen.queryByRole("button", { name: /^Install$/ })).toBeNull();
+		expect(installSolutionFromRepo).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("button", { name: "Check Again" }));
+		expect(await screen.findByRole("button", { name: /^Install$/ })).toBeEnabled();
+		expect(screen.queryByText("Read and Write Events")).toBeNull();
+	});
+
 	it("resolves a repo URL, renders the confirmation, then installs from repo", async () => {
 		vi.mocked(previewSolutionFromRepo).mockResolvedValue(
 			makePreview({

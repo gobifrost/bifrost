@@ -518,6 +518,18 @@ class SolutionDeployer:
         # redeploy is stable).
         rb = await self._remapped_bundle(bundle)
 
+        from src.services.solutions.deploy_authorization import (
+            deploy_job_caller,
+            require_solution_permissions,
+        )
+
+        caller = await deploy_job_caller(self.db)
+        if caller is not None:
+            await require_solution_permissions(
+                self.db, caller, rb,
+                organization_id=solution.organization_id, existing=solution,
+            )
+
         # ── Workflow-name preflight (before ANY writes) ─────────────────────
         # A bundle whose manifest entry name diverges from its decorated
         # @workflow(name=...) would deploy a Workflow.name the execution engine
@@ -540,7 +552,9 @@ class SolutionDeployer:
         builds = await self._upsert_apps(solution, rb.apps)
         await self._upsert_forms(solution, rb.forms)
         await self._upsert_agents(solution, rb.agents)
-        await self._upsert_events(solution, rb.events)
+        await self._upsert_events(
+            solution, rb.events, platform_topics_authorized=caller is not None
+        )
         await self._upsert_config_schemas(solution, rb.config_schemas)
         # Pre-create an empty integration shell for each declared connection that
         # doesn't yet exist globally (never clobbering a configured one). Uses the
@@ -2316,7 +2330,11 @@ class SolutionDeployer:
             )
 
     async def _upsert_events(
-        self, solution: Solution, events: list[dict[str, Any]]
+        self,
+        solution: Solution,
+        events: list[dict[str, Any]],
+        *,
+        platform_topics_authorized: bool = False,
     ) -> None:
         """Deploy event/schedule triggers (full-replace per EventSource).
 
@@ -2340,6 +2358,7 @@ class SolutionDeployer:
 
         from bifrost.manifest import ManifestEventSource
         from bifrost.manifest_codec import Destination
+        from src.services.events.registry import RESERVED_TOPICS
 
         sid = solution.id
         for mevent in events:
@@ -2451,6 +2470,11 @@ class SolutionDeployer:
                         input_mapping=msub.get("input_mapping"),
                         is_active=msub.get("is_active", True),
                         solution_id=sid,
+                        platform_topic_authorized=(
+                            platform_topics_authorized
+                            and manifest_event.source_type == "topic"
+                            and manifest_event.event_type in RESERVED_TOPICS
+                        ),
                         created_by="solution-deploy",
                     )
                 )

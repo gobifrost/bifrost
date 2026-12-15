@@ -18,6 +18,7 @@ from src.jobs.platform.base import (
     define_platform_job,
 )
 from src.models.orm.solution_deploy_jobs import SolutionDeployJob
+from src.services.solutions.deploy_authorization import solution_deploy_requester
 from src.services.solutions.deploy_job_storage import SolutionDeployJobStorage
 
 logger = logging.getLogger(__name__)
@@ -77,44 +78,45 @@ async def run_solution_deploy(
                 expected_sha256=payload.input_sha256,
             )
             await reporter.progress("Preparing Solution deployment", 8)
-            if payload.kind in {"deploy", "install_from_repo"}:
-                if payload.install_id is None:
-                    raise PlatformJobFailure(
-                        "solution_not_found", "Solution install is missing."
+            with solution_deploy_requester(context.requested_by_user_id):
+                if payload.kind in {"deploy", "install_from_repo"}:
+                    if payload.install_id is None:
+                        raise PlatformJobFailure(
+                            "solution_not_found", "Solution install is missing."
+                        )
+                    await _run_deploy_job(
+                        payload.deploy_job_id,
+                        payload.install_id,
+                        zip_path,
+                        force=bool(payload.options.get("force", False)),
+                        # A from-repo install is created git-connected by the same
+                        # request that enqueues this first deploy; without the
+                        # exemption the one-writer refusal would deadlock creation.
+                        # Manual deploys (kind="deploy") stay refused.
+                        allow_connected_install=payload.kind == "install_from_repo",
+                        # Same first-deploy-only exemption: if it fails, the
+                        # brand-new install is deleted atomically with the job's
+                        # failed status (see _run_deploy_job docstring).
+                        delete_install_on_failure=payload.kind == "install_from_repo",
+                        progress_callback=reporter.progress,
+                        timing_callback=reporter.timing,
                     )
-                await _run_deploy_job(
-                    payload.deploy_job_id,
-                    payload.install_id,
-                    zip_path,
-                    force=bool(payload.options.get("force", False)),
-                    # A from-repo install is created git-connected by the same
-                    # request that enqueues this first deploy; without the
-                    # exemption the one-writer refusal would deadlock creation.
-                    # Manual deploys (kind="deploy") stay refused.
-                    allow_connected_install=payload.kind == "install_from_repo",
-                    # Same first-deploy-only exemption: if it fails, the
-                    # brand-new install is deleted atomically with the job's
-                    # failed status (see _run_deploy_job docstring).
-                    delete_install_on_failure=payload.kind == "install_from_repo",
-                    progress_callback=reporter.progress,
-                    timing_callback=reporter.timing,
-                )
-            else:
-                raw_org_id = payload.options.get("organization_id")
-                await _run_install_job(
-                    payload.deploy_job_id,
-                    zip_path,
-                    organization_id=UUID(raw_org_id) if raw_org_id else None,
-                    config_values=payload.options.get("config_values", {}),
-                    deployer_email=str(payload.options["deployer_email"]),
-                    force=bool(payload.options.get("force", False)),
-                    password=payload.options.get("password"),
-                    replace_secrets=bool(payload.options.get("replace_secrets", False)),
-                    replace_data=bool(payload.options.get("replace_data", False)),
-                    reactivate=bool(payload.options.get("reactivate", False)),
-                    progress_callback=reporter.progress,
-                    timing_callback=reporter.timing,
-                )
+                else:
+                    raw_org_id = payload.options.get("organization_id")
+                    await _run_install_job(
+                        payload.deploy_job_id,
+                        zip_path,
+                        organization_id=UUID(raw_org_id) if raw_org_id else None,
+                        config_values=payload.options.get("config_values", {}),
+                        deployer_email=str(payload.options["deployer_email"]),
+                        force=bool(payload.options.get("force", False)),
+                        password=payload.options.get("password"),
+                        replace_secrets=bool(payload.options.get("replace_secrets", False)),
+                        replace_data=bool(payload.options.get("replace_data", False)),
+                        reactivate=bool(payload.options.get("reactivate", False)),
+                        progress_callback=reporter.progress,
+                        timing_callback=reporter.timing,
+                    )
         failure: PlatformJobFailure | None = None
         result: dict[str, Any] = {}
         async with get_db_context() as db:
@@ -128,6 +130,7 @@ async def run_solution_deploy(
                 failure = PlatformJobFailure(
                     "solution_deploy_failed",
                     projection.error or "Solution deploy failed.",
+                    result=projection.result,
                 )
             else:
                 result = projection.result or {}

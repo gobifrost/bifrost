@@ -10,6 +10,10 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useDialogReturnFocus } from "@/hooks/useDialogReturnFocus";
+import {
+	SolutionPermissionFailure,
+	type SolutionMissingPermission,
+} from "./SolutionPermissionPrecheck";
 import { InstallFailure } from "./InstallSession";
 import { UpgradeDiffView } from "./CreateEditSolution";
 interface Props {
@@ -21,6 +25,7 @@ interface Props {
 	diff?: ComponentProps<typeof UpgradeDiffView>["diff"];
 	loading: boolean;
 	previewError: boolean;
+	missingPermissions?: SolutionMissingPermission[];
 	retrying: boolean;
 	onRetryPreview: () => void;
 }
@@ -35,6 +40,7 @@ function UpdateSession({
 	diff,
 	loading,
 	previewError,
+	missingPermissions = [],
 	retrying,
 	onRetryPreview,
 }: Props) {
@@ -105,21 +111,21 @@ function UpdateSession({
 								role="alert"
 								className="text-sm text-muted-foreground"
 							>
-								Could not preview changes. Updating will still
-								apply the repository’s current version.
+								Bifrost could not check the repository. Retry the preview before updating.
 							</p>
 							<Button
 								variant="outline"
 								disabled={pending || retrying}
 								onClick={onRetryPreview}
 							>
-								Retry preview
+								Retry Preview
 							</Button>
 						</div>
 					) : diff ? (
 						<UpgradeDiffView diff={diff} />
 					) : null}
 				</div>
+				{missingPermissions.length > 0 && <SolutionPermissionFailure missing={missingPermissions} />}
 				{error && <InstallFailure message={error} />}
 				<DialogFooter>
 					<Button
@@ -130,26 +136,30 @@ function UpdateSession({
 					>
 						Cancel
 					</Button>
-					<Button
-						data-testid="confirm-update-now"
-						className="min-h-11"
-						disabled={pending}
-						onClick={() => void confirm()}
-					>
-						{pending ? (
-							<Loader2
-								aria-hidden="true"
-								className="size-4 animate-spin motion-reduce:animate-none"
-							/>
-						) : (
-							<RefreshCw aria-hidden="true" className="size-4" />
-						)}
-						{pending
-							? "Updating…"
-							: error
-								? "Retry update"
-								: "Update now"}
-					</Button>
+					{missingPermissions.length > 0 ? (
+						<Button disabled={retrying || pending} onClick={onRetryPreview}>Check Again</Button>
+					) : (
+						<Button
+							data-testid="confirm-update-now"
+							className="min-h-11"
+							disabled={pending || loading || retrying || previewError}
+							onClick={() => void confirm()}
+						>
+							{pending ? (
+								<Loader2
+									aria-hidden="true"
+									className="size-4 animate-spin motion-reduce:animate-none"
+								/>
+							) : (
+								<RefreshCw aria-hidden="true" className="size-4" />
+							)}
+							{pending
+								? "Updating…"
+								: error
+									? "Retry update"
+									: "Update now"}
+						</Button>
+					)}
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

@@ -3283,6 +3283,7 @@ export function SolutionDetail() {
 						diff={updateDiffQuery.data?.diff ?? undefined}
 						loading={updateDiffQuery.isLoading}
 						previewError={updateDiffQuery.isError}
+						missingPermissions={updateDiffQuery.data?.missing_permissions}
 						retrying={updateDiffQuery.isFetching}
 						onRetryPreview={() => void updateDiffQuery.refetch()}
 					/>

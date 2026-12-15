@@ -15,6 +15,9 @@ from src.jobs.platform.base import (
     define_platform_job,
 )
 from src.models.orm.solutions import Solution
+from src.services.solutions.deploy_authorization import (
+    SolutionPermissionPrecheckFailed, solution_deploy_requester,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +89,7 @@ async def run_solution_git_sync(
                 or solution.repo_subpath != payload.repo_subpath
                 or solution.organization_id != payload.organization_id
                 or solution.git_auto_deploy_user_id != payload.git_auto_deploy_user_id
+                or str(solution.git_auto_deploy_user_id) != context.requested_by_user_id
                 or solution.git_auto_deploy != payload.git_auto_deploy
                 or source_generation != payload.git_source_generation
                 or await automatic_delivery_caller(db, solution) is None
@@ -97,7 +101,13 @@ async def run_solution_git_sync(
 
         await context.report("Pulling Solution repository", percent=15)
         try:
-            synced = await sync(db, solution, expected_sha=payload.target_sha)
+            with solution_deploy_requester(context.requested_by_user_id):
+                synced = await sync(db, solution, expected_sha=payload.target_sha)
+        except SolutionPermissionPrecheckFailed as exc:
+            raise PlatformJobFailure(
+                "solution_permissions_missing", str(exc),
+                result={"missing_permissions": exc.missing},
+            ) from exc
         except NotASolutionWorkspace as exc:
             raise PlatformJobFailure("invalid_solution_workspace", str(exc)) from exc
         except StaleAutomaticDelivery as exc:

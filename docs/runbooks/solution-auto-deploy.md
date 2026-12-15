@@ -20,8 +20,9 @@ release. You can check every 15 minutes, hourly, every six hours, or daily.
 A GitHub App with webhooks also supports immediate updates on a push or
 stable release, with a six-hour check for missed events. Scheduled checks
 can use a public repository, a scoped personal token, or a GitHub App.
-Bifrost checks the deployment permission of the person who enabled updates.
-Review the deployment result in notifications.
+Bifrost checks the current permissions of the person who enabled updates.
+If that person lacks permission for a change in the package, the deployment
+is blocked. Review the deployment result in notifications.
 
 ## Upgrade Existing Installs
 

@@ -27,6 +27,7 @@ def _make_zip(
     *,
     extra_workflow: bool = False,
     api_key_type: str = "secret",
+    platform_topic: str | None = None,
 ) -> bytes:
     """A minimal Solution workspace zip: descriptor + a workflow (manifest +
     source) + a required secret config declaration.
@@ -73,6 +74,14 @@ def _make_zip(
             "    path: workflows/extra.py\n"
         )
         files["workflows/extra.py"] = "def run(sdk):\n    return 'extra'\n"
+    if platform_topic is not None:
+        source_id = uuid.uuid5(uuid.NAMESPACE_URL, f"{slug}/events/{platform_topic}")
+        subscription_id = uuid.uuid5(uuid.NAMESPACE_URL, f"{slug}/subscriptions/{platform_topic}")
+        files[".bifrost/events.yaml"] = (
+            f"events:\n  {source_id}:\n    id: {source_id}\n"
+            f"    name: Built-in listener\n    source_type: topic\n    event_type: {platform_topic}\n"
+            f"    subscriptions:\n      - id: {subscription_id}\n        workflow_id: {wf_id}\n"
+        )
     files[".bifrost/workflows.yaml"] = workflows_yaml
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -150,7 +159,7 @@ def installed_zip(e2e_client, platform_admin):
         k: v for k, v in headers.items() if k.lower() != "content-type"
     }
     slug = f"zip-shared-{uuid.uuid4().hex[:8]}"
-    data = _make_zip(slug, "1.0.0")
+    data = _make_zip(slug, "1.0.0", platform_topic="workflow.retry_exhausted")
     inst = wait_for_install(
         e2e_client,
         e2e_client.post(
@@ -164,6 +173,29 @@ def installed_zip(e2e_client, platform_admin):
     assert inst.status_code in (200, 201), inst.text
     assert inst.json()["setup_complete"] is True
     return {"slug": slug, "id": inst.json()["id"]}
+
+
+async def test_zip_install_activates_declared_platform_topic(installed_zip, db_session):
+    from sqlalchemy import select
+
+    from src.models.orm.events import Event, EventDelivery, EventSource
+    from src.services.events.processor import EventProcessor
+
+    solution_id = uuid.UUID(installed_zip["id"])
+    source_id = await db_session.scalar(
+        select(EventSource.id).where(EventSource.solution_id == solution_id)
+    )
+    assert source_id is not None
+    processor = EventProcessor(db_session)
+    await processor.emit_platform_topic(
+        topic="workflow.retry_exhausted", data={"kind": "test"},
+        organization_id=None, triggered_by=None,
+    )
+    delivery = await db_session.scalar(
+        select(EventDelivery).join(Event).where(Event.event_source_id == source_id)
+    )
+    assert delivery is not None
+    assert delivery.workflow_id is not None
 
 
 async def test_zip_install_refused_into_git_connected_install(e2e_client, platform_admin):

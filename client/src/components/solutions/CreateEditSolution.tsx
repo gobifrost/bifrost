@@ -1,3 +1,4 @@
+import { SolutionPermissionFailure } from "./SolutionPermissionPrecheck";
 import {
 	InstallSession,
 	InstallFailure,
@@ -85,6 +86,7 @@ import {
 	installSolutionFromRepo,
 	previewInstall,
 	previewSolutionFromRepo,
+	SolutionPermissionError,
 	updateSolution,
 	type Solution,
 	type SolutionInstallPreview,
@@ -1288,6 +1290,14 @@ function CreateBody({
 			onSaved(result);
 		},
 		onError: (err: unknown) => {
+			if (err instanceof SolutionPermissionError) {
+				setDowngradeConfirm(false);
+				setCollisionKeys(null);
+				setPreview((current) =>
+					current && { ...current, missing_permissions: err.missing }
+				);
+				return;
+			}
 			const status = (err as { status?: number }).status;
 			const message =
 				err instanceof Error ? err.message : "Failed to install";
@@ -1321,6 +1331,9 @@ function CreateBody({
 			setInstallError(message);
 		},
 	});
+
+	const missingPermissions = preview?.missing_permissions ?? [];
+	const permissionsBlocked = missingPermissions.length > 0;
 
 	const existingInstall = preview?.existing_install ?? null;
 	const isUpgrade = existingInstall !== null;
@@ -1529,6 +1542,7 @@ function CreateBody({
 			{installError && !collisionKeys && (
 				<InstallFailure message={installError} />
 			)}
+			{permissionsBlocked && <SolutionPermissionFailure missing={missingPermissions} />}
 			<DialogFooter>
 				{downgradeConfirm ? (
 					<>
@@ -1564,28 +1578,35 @@ function CreateBody({
 						>
 							Cancel
 						</Button>
-						<Button
-							onClick={() =>
-								session.run(() =>
-									installMutation.mutate({ force: false }),
-								)
-							}
-							disabled={
-								!preview ||
-								previewLoading ||
-								installMutation.isPending
-							}
-							data-testid="confirm-install"
-						>
-							{installMutation.isPending && (
-								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
-							)}
-							{isUpgrade
-								? "Upgrade"
-								: intent === "reactivate"
-									? "Reactivate"
-									: "Install"}
-						</Button>
+						{permissionsBlocked ? (
+							<Button disabled={previewLoading} onClick={() => file && void runPreview(file, orgId)}>
+								Check Again
+							</Button>
+						) : (
+							<Button
+								onClick={() =>
+									session.run(() =>
+										installMutation.mutate({ force: false }),
+									)
+								}
+								disabled={
+									!preview ||
+									previewLoading ||
+									installMutation.isPending
+								}
+								data-testid="confirm-install"
+							>
+								{installMutation.isPending && (
+									<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
+								)}
+								{isUpgrade
+									? "Upgrade"
+									: intent === "reactivate"
+										? "Reactivate"
+										: "Install"}
+							</Button>
+						)}
+
 					</>
 				)}
 			</DialogFooter>
@@ -1737,6 +1758,10 @@ function RepoBody({
 			onSaved(created);
 		},
 		onError: (err: unknown) => {
+			if (err instanceof SolutionPermissionError) {
+				setPreview((current) => current && { ...current, missing_permissions: err.missing });
+				return;
+			}
 			setInstallError(
 				err instanceof Error
 					? err.message
@@ -1745,6 +1770,8 @@ function RepoBody({
 		},
 	});
 
+	const missingPermissions = preview?.missing_permissions ?? [];
+	const permissionsBlocked = missingPermissions.length > 0;
 	const isUpgrade = (preview?.existing_install ?? null) !== null;
 	const canResolve =
 		repoUrl.trim() !== "" &&
@@ -1895,6 +1922,7 @@ function RepoBody({
 				) : null}
 			</div>
 
+			{permissionsBlocked && <SolutionPermissionFailure missing={missingPermissions} />}
 			<DialogFooter>
 				<Button
 					variant="outline"
@@ -1903,10 +1931,9 @@ function RepoBody({
 				>
 					Cancel
 				</Button>
-				{!preview ? (
+				{!preview || permissionsBlocked ? (
 					<Button
 						type="button"
-
 						data-testid="resolve-repo"
 						disabled={!canResolve || previewMutation.isPending}
 						onClick={() => previewMutation.mutate()}
@@ -1914,15 +1941,13 @@ function RepoBody({
 						{previewMutation.isPending && (
 							<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
 						)}
-						Preview Solution
+						{permissionsBlocked ? "Check Again" : "Preview Solution"}
 					</Button>
 				) : (
 					<Button
 						data-testid="confirm-install-repo"
-						onClick={() =>
-							session.run(() => installMutation.mutate())
-						}
-						disabled={installMutation.isPending}
+						onClick={() => session.run(() => installMutation.mutate())}
+						disabled={previewMutation.isPending || installMutation.isPending}
 					>
 						{installMutation.isPending && (
 							<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />

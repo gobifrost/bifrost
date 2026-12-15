@@ -568,6 +568,18 @@ class SolutionExistingInstall(BaseModel):
     version: str | None = None
 
 
+class SolutionPermissionChange(BaseModel):
+    id: str
+    description: str
+
+
+class SolutionMissingPermission(BaseModel):
+    id: str
+    name: str
+    scope: str
+    changes: list[SolutionPermissionChange]
+
+
 class SolutionInstallPreview(BaseModel):
     """Parse-only preview of a Solution install zip — what it would create + its
     declared configs. Nothing is persisted by the preview endpoint.
@@ -598,6 +610,7 @@ class SolutionInstallPreview(BaseModel):
     diff: SolutionUpgradeDiff | None = None
     requires_password: bool = False
     # Long-form README markdown read from the zip's repo-root README.md (Task 6).
+    missing_permissions: list[SolutionMissingPermission] = Field(default_factory=list)
     readme: str | None = None
 
 

@@ -48,6 +48,7 @@ from src.models.contracts.solutions import (
 from src.models.enums import ConfigType
 from src.models.orm.solution_config_schema import SolutionConfigSchema
 from src.models.orm.solutions import Solution
+from src.services.solutions.deploy_authorization import BackupChanges
 from src.services.solutions.deploy import (
     DeployResult,
     SolutionBundle,
@@ -159,6 +160,7 @@ class PreviewResult:
     # The install endpoint requires a password to decrypt it; the preview surface
     # this so the UI can prompt for the password BEFORE the install POST.
     requires_password: bool = False
+    backup_changes: BackupChanges | None = None
 
 
 MAX_SOLUTION_ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -710,7 +712,11 @@ def validate_install_zip(zip_path: Path, *, password: str | None) -> PreviewResu
             from src.services.solutions.secrets_blob import decode_secrets_blob
 
             try:
-                decode_secrets_blob(secrets_path.read_text(), password=password)
+                content = decode_secrets_blob(secrets_path.read_text(), password=password)
+                preview.backup_changes = BackupChanges(
+                    config=bool(content.config_values), tables=bool(content.table_data),
+                    files=bool(content.solution_files),
+                )
             except InvalidToken as exc:
                 raise BadExportPassword("wrong password for this bundle") from exc
         return preview
@@ -737,6 +743,21 @@ async def _install_workspace(
     if not preview.slug or not preview.name:
         raise ValueError(
             "zip is not a Solution workspace (missing bifrost.solution.yaml slug/name)"
+        )
+
+    from src.services.solutions.deploy_authorization import (
+        deploy_job_caller,
+        require_solution_permissions,
+    )
+
+    caller = await deploy_job_caller(db)
+    if caller is not None:
+        await require_solution_permissions(
+            db, caller, preview,
+            organization_id=organization_id,
+            existing=await find_install(db, slug=preview.slug, organization_id=organization_id),
+            writes_config=bool(config_values),
+            restores_backup=preview.requires_password,
         )
 
     # Validate once before an install can create or reactivate a Solution row.
@@ -802,6 +823,16 @@ async def _install_workspace(
                 raise BadExportPassword(
                     "wrong password for this bundle"
                 ) from exc
+
+            if caller is not None:
+                await require_solution_permissions(
+                    db, caller, bundle, organization_id=organization_id, existing=solution,
+                    restores_backup=True,
+                    backup_changes=BackupChanges(
+                        config=bool(content.config_values), tables=bool(content.table_data),
+                        files=bool(content.solution_files),
+                    ),
+                )
 
             # Reject malformed new-format row IDs before deploy can mutate the
             # target install. _apply_content repeats this for direct callers.
