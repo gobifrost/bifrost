@@ -362,7 +362,7 @@ export async function installSolutionFromRepo(
 		{ body, signal },
 	);
 	if (error) {
-		const detail = error && typeof error === "object" && "detail" in error ? error.detail : undefined;
+		const detail = typeof error === "object" && "detail" in error ? error.detail : undefined;
 		const permissionError = solutionPermissionError(detail);
 		if (permissionError) throw permissionError;
 		throw new Error(
