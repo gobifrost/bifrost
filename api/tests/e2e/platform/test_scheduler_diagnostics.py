@@ -53,6 +53,7 @@ class TestSchedulerDiagnostics:
             "file_index_reconciliation",
             "webhook_renewal",
             "solution_update_check",
+            "solution_auto_deploy",
             "app_sdk_upgrades",
             "model_catalog_refresh",
             "solution_export_job_cleanup",
@@ -76,6 +77,7 @@ class TestSchedulerDiagnostics:
         }
         assert set(tasks) == expected
         assert tasks["usage_reporting"]["execution_mode"] == "leader"
+        assert tasks["solution_auto_deploy"]["execution_mode"] == "leader"
         for task_id in (
             "oauth_token_refresh",
             "webhook_renewal",
