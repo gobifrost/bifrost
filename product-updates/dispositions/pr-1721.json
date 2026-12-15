@@ -1,0 +1,12 @@
+{
+  "key": "pr:1721",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected built-in event delivery to Solution subscriptions and applies existing permissions to Solution deployment. The maintainer chose to omit the change from Product Updates.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1721"
+    ]
+  }
+}
