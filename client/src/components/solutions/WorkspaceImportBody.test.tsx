@@ -43,6 +43,8 @@ vi.mock("@/services/solutions", () => ({
 				app_name: "App",
 				installation_id: 7,
 				organization_id: null,
+				can_write: false,
+				workspace_bound: false,
 				repositories: [
 					{
 						id: 9,
@@ -76,10 +78,11 @@ it("retains a private binding across scope changes instead of choosing anonymous
 			</DialogContent>
 		</Dialog>,
 	);
-	await screen.findByRole("option", { name: "App · acme/private" });
-	await user.selectOptions(
-		screen.getByRole("combobox", { name: "Repository Access" }),
-		"source:9",
+	await user.click(screen.getByRole("combobox", { name: "Connection" }));
+	await user.click(await screen.findByRole("option", { name: /^App/ }));
+	await user.click(screen.getByRole("combobox", { name: "Repository" }));
+	await user.click(
+		await screen.findByRole("option", { name: /^acme\/private/ }),
 	);
 	await user.selectOptions(
 		screen.getByRole("combobox", { name: "Target Scope" }),

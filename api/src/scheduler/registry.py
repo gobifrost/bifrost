@@ -111,6 +111,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger_args={"hours": 6}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
+        "solution_auto_deploy", "Reconcile Automatic Solution Deployments", "Every 15 minutes",
+        callback="src.services.solutions.automation:reconcile_automatic_solution_deployments",
+        trigger_args={"minutes": 15}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
         "model_catalog_refresh", "Refresh Model Catalog", "Every 4 hours", "durable_job",
         callback=f"{_MAINTENANCE}:enqueue_automatic_model_catalog_refresh",
         trigger_args={"hours": 4}, run_at_startup=True,

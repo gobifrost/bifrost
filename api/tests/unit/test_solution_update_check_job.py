@@ -139,3 +139,28 @@ async def test_up_to_date_clears_and_no_emit(
     await db_session.refresh(sol)
     assert sol.update_available_version is None
     assert calls == []
+
+
+async def test_latest_release_resolves_its_stable_tag_before_checking_descriptor(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sol = await _make_install(db_session, version="1.0.0", update_available_version=None)
+    sol.git_tracking = "latest_release"
+    sol.git_ref = None
+    await db_session.commit()
+    seen: dict[str, str | None] = {}
+
+    async def resolve(*_args, **_kwargs) -> str:
+        return "v1.1.0"
+
+    async def fetch(*, ref, **_kwargs) -> str:
+        seen["ref"] = ref
+        return "1.1.0"
+
+    monkeypatch.setattr(mod, "resolve_tracking_ref", resolve)
+    monkeypatch.setattr(mod, "fetch_remote_version", fetch)
+    _patch_emit(monkeypatch)
+
+    await mod.check_solution_updates()
+
+    assert seen["ref"] == "v1.1.0"

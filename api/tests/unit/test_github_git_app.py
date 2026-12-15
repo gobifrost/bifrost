@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -17,6 +19,90 @@ from fastapi import HTTPException
 
 from shared import github_git_app as app
 from src.services.github_config import GitHubConfig, _get_fernet
+
+
+def test_webhook_signature_uses_the_raw_body_and_all_matching_secrets():
+    raw_body = b'{"repository":{"id":91}}'
+    second_secret = "second-secret-that-is-long-enough"
+    signature = "sha256=" + hmac.new(
+        second_secret.encode(), raw_body, hashlib.sha256
+    ).hexdigest()
+
+    assert app.verify_github_webhook_signature(
+        raw_body,
+        signature,
+        ["first-secret-that-is-long-enough", second_secret],
+    )
+    assert not app.verify_github_webhook_signature(
+        raw_body + b" ",
+        signature,
+        [second_secret],
+    )
+    assert not app.verify_github_webhook_signature(
+        raw_body,
+        "sha1=" + signature.removeprefix("sha256="),
+        [second_secret],
+    )
+
+
+def test_webhook_candidates_are_bound_to_installation_and_repository_before_signature_verification():
+    source_id = uuid4()
+    sources = [
+        (source_id, {
+            "enabled": True,
+            "installation_id": 7,
+            "repositories": [{"id": 91}],
+            "app": {"id": 42, "webhook_secret": "matching-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 7,
+            "repositories": [{"id": 91}],
+            "app": {"id": 43, "webhook_secret": "wrong-app-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 8,
+            "repositories": [{"id": 91}],
+            "app": {"id": 42, "webhook_secret": "wrong-installation-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 7,
+            "repositories": [{"id": 92}],
+            "app": {"id": 42, "webhook_secret": "wrong-repository-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 0,
+            "repositories": [{"id": 91}],
+            "auth_kind": "pat",
+        }),
+    ]
+
+    assert app.matching_github_webhook_sources(
+        sources, installation_id=7, repository_id=91
+    ) == [(source_id, 42, "matching-secret"), (sources[1][0], 43, "wrong-app-secret")]
+
+
+def test_webhook_payload_derives_app_identity_from_the_verified_source_mapping():
+    payload, installation_id, repository_id = app._github_webhook_payload(
+        b'{"installation":{"id":7},"repository":{"id":91}}'
+    )
+
+    assert payload["installation"] == {"id": 7}
+    assert installation_id == 7
+    assert repository_id == 91
+
+
+def test_ping_payload_without_an_installation_is_a_valid_noop_shape():
+    payload, installation_id, repository_id = app._github_webhook_payload(
+        b'{"zen":"Keep it logically awesome."}'
+    )
+
+    assert payload["zen"] == "Keep it logically awesome."
+    assert installation_id is None
+    assert repository_id is None
 
 
 @pytest.mark.parametrize("mismatch", ["user", "scope", "step", "expired"])

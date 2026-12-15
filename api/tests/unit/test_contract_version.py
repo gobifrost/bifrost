@@ -456,7 +456,9 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Thread append replaces receive/record_sent. The 2.1.1 development floor
     # already requires the matching build for this breaking SDK change.
     # Optional archival settings preserve the days-only legacy update.
-    "11ce6213e547cfbfab9060bcb293ce69600ab906d5dfe364528ce60baf76c393"
+    # Additive named GitHub connections and Solution reference discovery.
+    # Optional Solution release tracking and automatic deployment settings.
+    "5892a28d5b58d46d40a4ed29ed43c238bd1a9f55d8343fb34eadd7f8a4ba3b42"
 )
 
 

@@ -1,0 +1,31 @@
+# Copy to .github/workflows/deploy-solution.yml in the Solution repository.
+# Configure the Bifrost install to track the same protected branch.
+name: Deploy Bifrost Solution
+on:
+  push:
+    branches: [production]
+concurrency:
+  group: bifrost-production
+  cancel-in-progress: false
+permissions:
+  id-token: write
+jobs:
+  deploy:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    env:
+      BIFROST_API_URL: ${{ vars.BIFROST_API_URL }}
+      SOLUTION_ID: ${{ vars.BIFROST_SOLUTION_ID }}
+    steps:
+      - name: Install the matching CLI and sync the connected Solution
+        run: |
+          set -eu
+          : "${SOLUTION_ID:?Set BIFROST_SOLUTION_ID to the install UUID}"
+          : "${BIFROST_API_URL:?Set BIFROST_API_URL}"
+          python3 -m venv "$RUNNER_TEMP/bifrost"
+          . "$RUNNER_TEMP/bifrost/bin/activate"
+          python -m pip install "$BIFROST_API_URL/api/cli/download/bifrost-cli.tar.gz"
+          bifrost login --oidc --url "$BIFROST_API_URL"
+          bifrost solution sync "$SOLUTION_ID"

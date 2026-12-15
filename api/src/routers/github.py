@@ -16,11 +16,19 @@ from shared.models import (
     GitAppAuthorizeResponse, GitAppCallbackRequest, GitAppExistingRequest, GitAppInstallationRequest,
     GitAppManifestRequest, GitAppManifestResponse, GitAppRepositoryRequest,
     GitAppSetupRequest, GitAppSetupResponse,
-    GitAppReuseRequest, SolutionGitSources,
+    GitAppReuseRequest, GitAppWebhookSetupRequest, GitAppWebhookSetupResponse,
+    GitHubConnectionUpdate, GitHubConnections, GitHubWorkspaceConnectionRequest,
+    SolutionTokenRequest,
+    SolutionGitSource, SolutionGitSources,
 )
 
 from src.core.auth import Context, CurrentActiveUser
-from src.services.authorization.enforce import authorize_operation
+from src.services.authorization.enforce import (
+    authorize_operation,
+    load_caller,
+    permitted_organizations,
+    user_reach,
+)
 from src.services.authorization.evaluator import GLOBAL
 from src.core.database import get_db_context
 from src.core.db_deps import DbSession
@@ -61,7 +69,9 @@ from src.models.orm.platform_jobs import PlatformJob
 from src.services.git_repo_manager import GitRepoManager
 from src.services.github_api import GitHubAPIClient, GitHubAPIError
 from src.services.github_config import (
+    GitHubConnectionAlreadyConfigured,
     delete_github_config,
+    ensure_github_token_setup_available,
     get_github_config,
     save_github_config,
 )
@@ -88,6 +98,7 @@ async def _authorize_global_route(
     )
 
 router = APIRouter(prefix="/api/github", tags=["GitHub"], dependencies=[Depends(_authorize_global_route)])
+webhook_router = APIRouter(prefix="/api/github", tags=["GitHub"])
 
 
 def _credential_provider(db, config):
@@ -122,7 +133,8 @@ async def configure_existing_app(body: GitAppExistingRequest, user: CurrentActiv
     if body.purpose == "solution":
         await authorize_source_scope(db, user, target_scope)
     return await github_git_app.existing_app(db, {"id": body.app_id, "client_id": body.client_id,
-        "private_key": body.private_key.get_secret_value(), "client_secret": body.client_secret.get_secret_value()}, str(user.user_id), ctx.org_id, body.purpose, source_scope=target_scope)
+        "private_key": body.private_key.get_secret_value(), "client_secret": body.client_secret.get_secret_value()}, str(user.user_id), ctx.org_id, body.purpose, source_scope=target_scope,
+        allow_workspace_write=body.allow_workspace_write)
 
 
 @router.post("/app/manifest/complete", response_model=GitAppSetupResponse)
@@ -155,7 +167,7 @@ async def select_app_repository(body: GitAppRepositoryRequest, user: CurrentActi
     _, setup = await github_git_app._row(db, body.setup_id, str(user.user_id), ctx.org_id)
     if setup.get("purpose") == "solution":
         await authorize_source_scope(db, user, uuid.UUID(setup["source_scope"]) if setup.get("source_scope") else None)
-    return await github_git_app.select_repository(db, body.setup_id, body.installation_id, body.repository_id, str(user.user_id), ctx.org_id, user.email)
+    return await github_git_app.select_repository(db, body.setup_id, body.installation_id, body.repository_id, str(user.user_id), ctx.org_id, user.email, body.name)
 
 
 @router.post("/app/reuse", response_model=GitAppSetupResponse)
@@ -166,12 +178,91 @@ async def reuse_solution_app(body: GitAppReuseRequest, user: CurrentActiveUser, 
     return await reuse_app(db, body.source_id, str(user.user_id), ctx.org_id, target_scope)
 
 
+@router.post("/app/webhook", response_model=GitAppWebhookSetupResponse)
+async def configure_app_webhook(
+    body: GitAppWebhookSetupRequest,
+    user: CurrentActiveUser,
+    ctx: Context,
+    db: DbSession,
+) -> GitAppWebhookSetupResponse:
+    scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
+    await authorize_source_scope(db, user, scope)
+    source, webhook_url = await github_git_app.configure_source_webhook(
+        db, body.source_id, scope, body.webhook_secret.get_secret_value()
+    )
+    return GitAppWebhookSetupResponse(source=source, webhook_url=webhook_url)
+
+
+@router.post("/connections/token", response_model=SolutionGitSource)
+async def connect_solution_token(
+    body: SolutionTokenRequest,
+    user: CurrentActiveUser,
+    ctx: Context,
+    db: DbSession,
+) -> SolutionGitSource:
+    from shared.solution_git_sources import save_token_source
+
+    scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
+    await authorize_source_scope(db, user, scope)
+    return await save_token_source(db, body, scope, user.email)
+
+
 @router.get("/app/solution-sources", response_model=SolutionGitSources)
 async def get_solution_sources(user: CurrentActiveUser, ctx: Context, db: DbSession, organization_id: str | None = None):
     from shared.solution_git_sources import list_sources
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)
     return SolutionGitSources(sources=await list_sources(db, scope))
+
+
+@router.get("/connections", response_model=GitHubConnections)
+async def get_connections(
+    user: CurrentActiveUser,
+    ctx: Context,
+    db: DbSession,
+    organization_id: str | None = None,
+    all_scopes: bool = False,
+):
+    """List non-secret connection inventory; workspace entries are informational only."""
+    from shared.solution_git_sources import list_connections, list_connections_in_authorized_scopes
+    if all_scopes:
+        caller = await load_caller(db, user)
+        return GitHubConnections(connections=await list_connections_in_authorized_scopes(
+            db,
+            permitted_organizations(caller, "solutions.readwrite"),
+            user_reach(caller),
+            ctx.org_id,
+        ))
+    scope = query_scope(organization_id, ctx.org_id)
+    await authorize_source_scope(db, user, scope)
+    return GitHubConnections(connections=await list_connections(db, scope))
+
+
+@router.patch("/connections/{source_id}", response_model=SolutionGitSource)
+async def rename_connection(source_id: uuid.UUID, body: GitHubConnectionUpdate, user: CurrentActiveUser, ctx: Context, db: DbSession, organization_id: str | None = None):
+    from shared.solution_git_sources import rename_source
+    scope = query_scope(organization_id, ctx.org_id)
+    await authorize_source_scope(db, user, scope)
+    return await rename_source(db, source_id, scope, body.name, user.email)
+
+
+@router.post("/connections/{source_id}/workspace", response_model=GitAppSetupResponse)
+async def workspace_setup_from_connection(
+    source_id: uuid.UUID,
+    body: GitHubWorkspaceConnectionRequest,
+    user: CurrentActiveUser,
+    ctx: Context,
+    db: DbSession,
+    organization_id: str | None = None,
+):
+    """Bind an explicit write-enabled connection to the current Workspace setup flow."""
+    from shared.solution_git_sources import workspace_setup_from_source
+
+    scope = query_scope(organization_id, ctx.org_id)
+    if scope != ctx.org_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Choose a connection in the current Workspace scope.")
+    await authorize_source_scope(db, user, scope)
+    return await workspace_setup_from_source(db, source_id, scope, body.repository, str(user.user_id))
 
 
 @router.delete("/app/solution-sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -188,6 +279,34 @@ async def remove_solution_source_credentials(source_id: uuid.UUID, user: Current
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)
     await remove_source(db, source_id, scope)
+
+
+@webhook_router.post("/webhook", status_code=status.HTTP_202_ACCEPTED)
+async def receive_github_webhook(request: Request, db: DbSession) -> Response:
+    """Authenticate supported GitHub App deliveries before Solution automation."""
+    raw_body = await request.body()
+    event = request.headers.get("X-GitHub-Event")
+    delivery = await github_git_app.verify_github_webhook(
+        db,
+        raw_body,
+        request.headers.get("X-Hub-Signature-256"),
+        require_repository=event in {"push", "release"},
+    )
+    if event in {"push", "release"}:
+        from src.services.solutions.automation import handle_github_event
+
+        assert delivery.installation_id is not None
+        assert delivery.repository_id is not None
+        await handle_github_event(
+            db,
+            app_id=delivery.app_id,
+            installation_id=delivery.installation_id,
+            repository_id=delivery.repository_id,
+            event=event,
+            payload=delivery.payload,
+            allowed_source_ids=delivery.allowed_source_ids,
+        )
+    return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 # =============================================================================
@@ -451,6 +570,7 @@ async def validate_github_token(
                 detail="GitHub token required",
             )
 
+        await ensure_github_token_setup_available(db, ctx.org_id)
         logger.info("Validating GitHub token")
 
         # Test the token by listing repositories
@@ -486,6 +606,8 @@ async def validate_github_token(
             detected_repo=None,
         )
 
+    except GitHubConnectionAlreadyConfigured as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     except GitHubAPIError as e:
         logger.exception(f"GitHub API error validating token: {e}")
         raise HTTPException(

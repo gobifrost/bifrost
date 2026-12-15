@@ -1104,3 +1104,28 @@ class TestPathSegmentValidators:
                 f"{name} final return must call quote() — see #217 for why "
                 f"raw value passthrough re-opens py/partial-ssrf. Got: {callee}"
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("release", "expected"), [
+    ({"tag_name": "v1.0", "draft": False, "prerelease": False}, "v1.0"),
+    ({"tag_name": "v2", "draft": True, "prerelease": False}, None),
+    ({"tag_name": "v2-rc", "draft": False, "prerelease": True}, None),
+    ({"tag_name": "no-status"}, None),
+])
+async def test_latest_stable_requires_explicit_published_non_prerelease(release, expected):
+    client = GitHubAPIClient()
+    client._request = AsyncMock(return_value=release)
+    assert await client.latest_stable_release("org/catalog") == expected
+    client._request.assert_awaited_once_with("GET", "/repos/org/catalog/releases/latest")
+
+
+@pytest.mark.asyncio
+async def test_checkout_sha_uses_commit_for_annotated_tag_and_repository_default_branch():
+    client = GitHubAPIClient()
+    client._request = AsyncMock(side_effect=[{"sha": "c"*40}, {"default_branch": "prod"}, {"sha": "d"*40}])
+    assert await client.get_checkout_sha("org/repo", "latest_release", "v1.0+build") == "c"*40
+    assert await client.get_checkout_sha("org/repo", "branch", None) == "d"*40
+    assert [call.args[1] for call in client._request.await_args_list] == [
+        "/repos/org/repo/commits/tags/v1.0%2Bbuild", "/repos/org/repo", "/repos/org/repo/commits/heads/prod",
+    ]

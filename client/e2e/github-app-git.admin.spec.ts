@@ -22,7 +22,13 @@ test("registers and authorizes an App for connection review", async ({
 				) ?? "{}",
 			);
 			expect(manifest.default_permissions).toEqual({ contents: "write" });
-			expect(manifest.hook_attributes.active).toBe(false);
+			expect(manifest.public).toBe(false);
+			expect(manifest.hook_attributes.active).toBe(true);
+			expect(manifest.hook_attributes.url).toMatch(
+				/\/api\/github\/webhook$/,
+			);
+			expect(manifest.default_events).toEqual(["push", "release"]);
+			expect(manifest.hook_attributes).not.toHaveProperty("secret");
 			await route.fulfill({
 				status: 302,
 				headers: {
@@ -61,9 +67,17 @@ test("registers and authorizes an App for connection review", async ({
 			.getByRole("button", { name: "Authorize With GitHub" })
 			.click();
 		await setup
-			.getByLabel("Installation", { exact: true })
-			.selectOption("2718");
-		await setup.getByLabel("App Repository").selectOption("1618");
+			.getByRole("combobox", { name: "Installation", exact: true })
+			.click();
+		await page
+			.getByRole("option", { name: "thin-git-app", exact: true })
+			.click();
+		await setup
+			.getByRole("combobox", { name: "Repository", exact: true })
+			.click();
+		await page
+			.getByRole("option", { name: /thin-git-app\/workspace/ })
+			.click();
 		await setup
 			.getByRole("button", { name: "Use Selected Repository" })
 			.click();

@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	saveSolutionToken,
+	configureGitAppWebhook,
+	listGitHubConnections,
+	renameGitHubConnection,
+	prepareWorkspaceConnection,
+	listGitHubRefs,
 	deleteGitAppSetup,
 	listSolutionGitSources,
 	disconnectSolutionGitSource,
@@ -35,6 +41,7 @@ describe("GitHub App setup service", () => {
 		await getGitAppSetup();
 		await createGitApp({
 			purpose: "workspace",
+			allow_workspace_write: true,
 			owner: "org",
 			name: "App",
 			owner_type: "organization",
@@ -43,6 +50,7 @@ describe("GitHub App setup service", () => {
 		});
 		await configureExistingGitApp({
 			purpose: "workspace",
+			allow_workspace_write: true,
 			app_id: 1,
 			client_id: "client",
 			private_key: "key",
@@ -176,4 +184,51 @@ it("selects an explicit source scope and disconnects without exposing credential
 	expect(vi.mocked(authFetch).mock.calls[3][1]?.method).toBe("DELETE");
 	expect(vi.mocked(authFetch).mock.calls[4][1]?.method).toBe("DELETE");
 	expect(vi.mocked(authFetch).mock.calls[5][1]?.method).toBe("DELETE");
+});
+
+it("lists authorized connections together and scopes mutations and reference queries", async () => {
+	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
+	await listGitHubConnections();
+	await renameGitHubConnection("id", "org", "Team");
+	await prepareWorkspaceConnection("id", "org/project");
+	await listGitHubRefs("https://github.com/org/project", null, "id");
+	await listGitHubRefs("https://github.com/org/public");
+	expect(vi.mocked(authFetch).mock.calls.map(([path]) => path)).toEqual([
+		"/api/github/connections?all_scopes=true",
+		"/api/github/connections/id?organization_id=org",
+		"/api/github/connections/id/workspace",
+		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fproject&organization_id=&source_id=id",
+		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fpublic",
+	]);
+});
+
+it("keeps Solution credentials in scoped request bodies", async () => {
+	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
+	await saveSolutionToken(null, "Catalog", "team/repo", "fixture-only");
+	await configureGitAppWebhook("source", "org", "fixture-only");
+	const requests = vi
+		.mocked(authFetch)
+		.mock.calls.map(([path, options]) => [
+			path,
+			JSON.parse(options?.body as string),
+		]);
+	expect(requests).toEqual([
+		[
+			"/api/github/connections/token",
+			{
+				organization_id: null,
+				name: "Catalog",
+				repository: "team/repo",
+				token: "fixture-only",
+			},
+		],
+		[
+			"/api/github/app/webhook",
+			{
+				source_id: "source",
+				organization_id: "org",
+				webhook_secret: "fixture-only",
+			},
+		],
+	]);
 });
