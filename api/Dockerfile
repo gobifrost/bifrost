@@ -19,22 +19,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy dependency manifests and install.
-# We install from requirements.lock with --require-hashes so every transitive
-# dep is pinned by sha256, satisfying Scorecard's Pinned-Dependencies check.
-# pyproject.toml is the human-edited source; regen instructions are in
-# the header of requirements.lock.
-#
-# requirements.lock is the runtime-only closure: test/debug packages live
-# in requirements-dev.lock (installed by dev/CI images) and never ship in this
-# production image. See [project.optional-dependencies] in pyproject.toml
-# (issue #1379).
-#
-# We deliberately do NOT run `pip install --upgrade pip` first — Scorecard
-# flags unpinned `pip install <pkg>` invocations. The bundled pip already
-# supports --require-hashes (>= 8.0).
-COPY pyproject.toml requirements.lock ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock
+# Keep the installer outside /usr/local, which is copied to the runtime.
+COPY requirements-uv.lock ./
+RUN python -m pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: \
+    --target /opt/uv -r requirements-uv.lock
+
+# Install the hashed runtime dependencies with bytecode ready for startup.
+COPY requirements.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_LINK_MODE=copy /opt/uv/bin/uv pip install --system --require-hashes --compile-bytecode \
+    -r requirements.lock
 
 # =============================================================================
 # Stage 2: Runtime
