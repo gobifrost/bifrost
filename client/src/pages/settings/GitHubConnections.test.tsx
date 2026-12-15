@@ -7,6 +7,7 @@ import {
 	renameGitHubConnection,
 	disconnectSolutionGitSource,
 	removeSolutionGitSource,
+	configureGitAppWebhook,
 } from "@/services/githubGitApp";
 import { GitHubConnections } from "./GitHubConnections";
 
@@ -42,6 +43,7 @@ vi.mock("@/services/githubGitApp", () => ({
 	disconnectSolutionGitSource: vi.fn(),
 	removeSolutionGitSource: vi.fn(),
 	reuseSolutionGitApp: vi.fn(),
+	configureGitAppWebhook: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -54,6 +56,8 @@ beforeEach(() => {
 				workspace_bound: false,
 				can_write: false,
 				enabled: true,
+				webhook_enabled: false,
+				auth_kind: "app",
 				organization_id: "home",
 				app_name: "App",
 				installation_id: 1,
@@ -93,6 +97,8 @@ it("removes a disconnected source and its saved App credentials", async () => {
 				workspace_bound: false,
 				can_write: false,
 				enabled: false,
+				webhook_enabled: false,
+				auth_kind: "app",
 				organization_id: "home",
 				app_name: "App",
 				installation_id: 1,
@@ -133,4 +139,47 @@ it("renames an existing connection without changing its repository grants", asyn
 		"home",
 		"Production",
 	);
+});
+
+it("stores an App webhook secret and shows the public callback URL", async () => {
+	vi.mocked(configureGitAppWebhook).mockResolvedValue({
+		source: {
+			id: "source",
+			name: "Team",
+			workspace_bound: false,
+			can_write: false,
+			enabled: true,
+			webhook_enabled: true,
+			auth_kind: "app",
+			organization_id: "home",
+			app_name: "App",
+			installation_id: 1,
+			repositories: [],
+		},
+		webhook_url: "https://bifrost.example/api/github/webhook",
+	});
+	renderWithProviders(
+		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
+	);
+	const user = userEvent.setup();
+	await user.click(
+		await screen.findByRole("button", { name: "Set Up Webhook" }),
+	);
+	await user.type(
+		screen.getByLabelText("Webhook Secret"),
+		"a-secure-webhook-secret",
+	);
+	await user.click(
+		screen.getByRole("button", { name: "Save Webhook Secret" }),
+	);
+	await waitFor(() =>
+		expect(configureGitAppWebhook).toHaveBeenCalledWith(
+			"source",
+			"home",
+			"a-secure-webhook-secret",
+		),
+	);
+	expect(
+		screen.getByDisplayValue("https://bifrost.example/api/github/webhook"),
+	).toBeVisible();
 });

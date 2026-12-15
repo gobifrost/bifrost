@@ -70,6 +70,8 @@ def test_install_repo_posts_existing_endpoint(monkeypatch) -> None:
             "repo_url": "https://example.test/repo.git",
             "repo_subpath": None,
             "git_ref": "main",
+            "git_tracking": "ref",
+            "git_auto_deploy": "off",
         }),
     ]
 
@@ -90,6 +92,8 @@ def test_solution_git_connect_patches_one_writer_fields(monkeypatch) -> None:
             "git_repo_url": "https://example.test/repo.git",
             "repo_subpath": None,
             "git_ref": "main",
+            "git_tracking": "ref",
+            "git_auto_deploy": "off",
         },
     )
 
@@ -220,3 +224,25 @@ def test_refs_prints_release_tag_for_install(monkeypatch):
     client.get.assert_awaited_once_with(
         "/api/solutions/git-references", params={"repository_url": "https://github.com/acme/public"},
     )
+
+
+def test_latest_stable_install_and_scheduled_branch_reconnect(monkeypatch):
+    calls = []
+    url = "https://github.com/example/catalog"
+    result = _invoke(monkeypatch, ["install-repo", url, "--latest-release", "--auto-deploy", "hourly"], calls)
+    assert result.exit_code == 0, result.output
+    assert calls[-1][2] == {"git_ref": None, "git_tracking": "latest_release", "git_auto_deploy": "hourly",
+                           "repo_url": url, "repo_subpath": None}
+    result = _invoke(monkeypatch, ["git", "connect", "support", url, "--branch", "prod", "--auto-deploy", "webhook"], calls)
+    assert result.exit_code == 0, result.output
+    assert calls[-1][2]["git_tracking"] == "branch"
+    assert calls[-1][2]["git_ref"] == "prod"
+    assert calls[-1][2]["git_auto_deploy"] == "webhook"
+
+
+def test_cannot_auto_deploy_a_pin_or_combine_branch_and_release(monkeypatch):
+    calls = []
+    for options in (["--ref", "v1", "--auto-deploy", "daily"], ["--latest-release", "--branch", "main"]):
+        result = _invoke(monkeypatch, ["install-repo", "https://github.com/example/catalog", *options], calls)
+        assert result.exit_code == 2
+    assert not calls

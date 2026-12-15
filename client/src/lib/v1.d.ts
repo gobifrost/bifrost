@@ -4367,6 +4367,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/app/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Configure App Webhook */
+        post: operations["configure_app_webhook_api_github_app_webhook_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/connections/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Connect Solution Token */
+        post: operations["connect_solution_token_api_github_connections_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/app/solution-sources": {
         parameters: {
             query?: never;
@@ -4849,6 +4883,26 @@ export interface paths {
          * @description Discard uncommitted changes for specific files (git checkout -- <path>).
          */
         post: operations["git_discard_api_github_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/github/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Github Webhook
+         * @description Authenticate supported GitHub App deliveries before Solution automation.
+         */
+        post: operations["receive_github_webhook_api_github_webhook_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22237,6 +22291,27 @@ export interface components {
             /** Repositories */
             repositories: components["schemas"]["GitAppRepository"][];
         };
+        /** GitAppWebhookSetupRequest */
+        GitAppWebhookSetupRequest: {
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * Webhook Secret
+             * Format: password
+             */
+            webhook_secret: string;
+            /** Organization Id */
+            organization_id?: string | null;
+        };
+        /** GitAppWebhookSetupResponse */
+        GitAppWebhookSetupResponse: {
+            source: components["schemas"]["SolutionGitSource"];
+            /** Webhook Url */
+            webhook_url: string;
+        };
         /**
          * GitConnectItem
          * @description One path compared during a first workspace Git connection preview.
@@ -31180,6 +31255,22 @@ export interface components {
             repo_subpath?: string | null;
             /** Git Ref */
             git_ref?: string | null;
+            /**
+             * Git Tracking
+             * @default ref
+             * @enum {string}
+             */
+            git_tracking: "ref" | "branch" | "latest_release";
+            /**
+             * Git Auto Deploy
+             * @default off
+             * @enum {string}
+             */
+            git_auto_deploy: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
+            /** Git Deployed Sha */
+            git_deployed_sha?: string | null;
+            /** Git Last Checked At */
+            git_last_checked_at?: string | null;
             /** Version */
             version?: string | null;
             /** Upgraded From Version */
@@ -31472,6 +31563,18 @@ export interface components {
             repo_subpath?: string | null;
             /** Git Ref */
             git_ref?: string | null;
+            /**
+             * Git Tracking
+             * @enum {string}
+             */
+            git_tracking?: "ref" | "branch" | "latest_release";
+            /**
+             * Git Auto Deploy
+             * @enum {string}
+             */
+            git_auto_deploy?: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
+            /** Git Source Id */
+            git_source_id?: string | null;
             /** Organization Id */
             organization_id?: string | null;
         };
@@ -32002,6 +32105,8 @@ export interface components {
         };
         /** SolutionGitReferences */
         SolutionGitReferences: {
+            /** Latest Release */
+            latest_release?: string | null;
             /** Repository */
             repository: string;
             /** Branches */
@@ -32040,6 +32145,17 @@ export interface components {
              * @default false
              */
             workspace_bound: boolean;
+            /**
+             * Webhook Enabled
+             * @default false
+             */
+            webhook_enabled: boolean;
+            /**
+             * Auth Kind
+             * @default app
+             * @enum {string}
+             */
+            auth_kind: "app" | "pat";
         };
         /** SolutionGitSources */
         SolutionGitSources: {
@@ -32144,6 +32260,16 @@ export interface components {
             repo_subpath?: string | null;
             /** Git Ref */
             git_ref?: string | null;
+            /**
+             * Git Tracking
+             * @enum {string}
+             */
+            git_tracking?: "ref" | "branch" | "latest_release";
+            /**
+             * Git Auto Deploy
+             * @enum {string}
+             */
+            git_auto_deploy?: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
             /**
              * Organization Id
              * @description Target org for the install (absent => caller's org, null => global).
@@ -32284,6 +32410,20 @@ export interface components {
             /** Items */
             items: components["schemas"]["SolutionSetupItem"][];
         };
+        /** SolutionTokenRequest */
+        SolutionTokenRequest: {
+            /** Name */
+            name: string;
+            /** Repository */
+            repository: string;
+            /**
+             * Token
+             * Format: password
+             */
+            token: string;
+            /** Organization Id */
+            organization_id?: string | null;
+        };
         /**
          * SolutionUpdate
          * @description Partial-update (PATCH) of an install's INSTALL-LOCAL fields only.
@@ -32316,6 +32456,16 @@ export interface components {
             repo_subpath?: string | null;
             /** Git Ref */
             git_ref?: string | null;
+            /**
+             * Git Tracking
+             * @enum {string}
+             */
+            git_tracking?: "ref" | "branch" | "latest_release";
+            /**
+             * Git Auto Deploy
+             * @enum {string}
+             */
+            git_auto_deploy?: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
         };
         /**
          * SolutionUpgradeDiff
@@ -43430,6 +43580,72 @@ export interface operations {
             };
         };
     };
+    configure_app_webhook_api_github_app_webhook_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitAppWebhookSetupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitAppWebhookSetupResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_solution_token_api_github_connections_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SolutionTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SolutionGitSource"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_solution_sources_api_github_app_solution_sources_get: {
         parameters: {
             query?: {
@@ -44189,6 +44405,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_github_webhook_api_github_webhook_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

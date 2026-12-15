@@ -15,6 +15,9 @@ from src.models.contracts.applications import (
     ApplicationSdkUpdateSkipped,
 )
 
+GitTracking = Literal["ref", "branch", "latest_release"]
+GitAutoDeploy = Literal["off", "webhook", "15m", "hourly", "6h", "daily"]
+
 SolutionScope = Literal["org", "global"]
 
 
@@ -39,6 +42,9 @@ class SolutionBase(BaseModel):
     git_repo_url: str | None = None
     repo_subpath: str | None = None
     git_ref: str | None = None
+    git_tracking: GitTracking = Field(default_factory=lambda: "ref")
+    git_auto_deploy: GitAutoDeploy = Field(default_factory=lambda: "off")
+    git_source_id: UUID | None = None
 
     @computed_field(alias="global_repo_access", description="Deprecated: use allow_outbound_access.")
     @property
@@ -93,6 +99,8 @@ class SolutionUpdate(BaseModel):
     git_source_id: UUID | None = None
     repo_subpath: str | None = None
     git_ref: str | None = None
+    git_tracking: GitTracking = Field(default_factory=lambda: "ref")
+    git_auto_deploy: GitAutoDeploy = Field(default_factory=lambda: "off")
 
 
 class SolutionReadmeUpdate(BaseModel):
@@ -275,6 +283,10 @@ class Solution(BaseModel):
     # the git ref (branch/tag) it tracks. Both None => repo root / default branch.
     repo_subpath: str | None = None
     git_ref: str | None = None
+    git_tracking: GitTracking = "ref"
+    git_auto_deploy: GitAutoDeploy = "off"
+    git_deployed_sha: str | None = None
+    git_last_checked_at: datetime | None = None
     # Version bookkeeping (Task 20): the deployed bundle's declared version and
     # what the last version-changing deploy replaced. Deploy-recorded, not
     # caller-settable — version rides in the BUNDLE (descriptor), not a request.
@@ -489,6 +501,8 @@ class SolutionRepoPreviewRequest(BaseModel):
     git_source_id: UUID | None = None
     repo_subpath: str | None = None
     git_ref: str | None = None
+    git_tracking: GitTracking = Field(default_factory=lambda: "ref")
+    git_auto_deploy: GitAutoDeploy = Field(default_factory=lambda: "off")
     # Install kind for install-from-repo, per the unified --org standard:
     # absent => the caller's own org (HOME); explicit null => global; a UUID =>
     # that org. The descriptor no longer carries scope.

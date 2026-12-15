@@ -219,3 +219,32 @@ export function listGitHubRefs(
 		paths["/api/solutions/git-references"]["get"]["responses"][200]["content"]["application/json"]
 	>("/api/solutions/git-references?" + query);
 }
+
+export function saveSolutionToken(
+	scope: string | null,
+	name: string,
+	repository: string,
+	token: string,
+) {
+	return request<SolutionGitSource>("/api/github/connections/token", {
+		organization_id: scope,
+		name,
+		repository,
+		token,
+	} satisfies components["schemas"]["SolutionTokenRequest"]);
+}
+
+export function configureGitAppWebhook(
+	sourceId: string,
+	scope: string | null,
+	webhookSecret: string,
+) {
+	return request<components["schemas"]["GitAppWebhookSetupResponse"]>(
+		"/api/github/app/webhook",
+		{
+			source_id: sourceId,
+			organization_id: scope,
+			webhook_secret: webhookSecret,
+		} satisfies components["schemas"]["GitAppWebhookSetupRequest"],
+	);
+}

@@ -548,6 +548,12 @@ export function GitHub() {
 						: undefined
 				}
 				requestedScope={searchParams.get("scope")}
+				initialAuth={
+					searchParams.get("setup") === "solution" &&
+					searchParams.get("auth") === "token"
+						? "token"
+						: "app"
+				}
 				open={addingConnection}
 				setOpen={setAddingConnection}
 				tokenRepo={

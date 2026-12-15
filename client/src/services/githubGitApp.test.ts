@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	saveSolutionToken,
+	configureGitAppWebhook,
 	listGitHubConnections,
 	renameGitHubConnection,
 	prepareWorkspaceConnection,
@@ -197,5 +199,36 @@ it("keeps named connections and reference queries in the selected organization",
 		"/api/github/connections/id/workspace",
 		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fproject&organization_id=&source_id=id",
 		"/api/solutions/git-references?repository_url=https%3A%2F%2Fgithub.com%2Forg%2Fpublic",
+	]);
+});
+
+it("keeps Solution credentials in scoped request bodies", async () => {
+	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
+	await saveSolutionToken(null, "Catalog", "team/repo", "fixture-only");
+	await configureGitAppWebhook("source", "org", "fixture-only");
+	const requests = vi
+		.mocked(authFetch)
+		.mock.calls.map(([path, options]) => [
+			path,
+			JSON.parse(options?.body as string),
+		]);
+	expect(requests).toEqual([
+		[
+			"/api/github/connections/token",
+			{
+				organization_id: null,
+				name: "Catalog",
+				repository: "team/repo",
+				token: "fixture-only",
+			},
+		],
+		[
+			"/api/github/app/webhook",
+			{
+				source_id: "source",
+				organization_id: "org",
+				webhook_secret: "fixture-only",
+			},
+		],
 	]);
 });

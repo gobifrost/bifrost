@@ -1,10 +1,66 @@
-# Deploy a Solution from a protected branch
+# Automatic Solution Deployments
 
-Use a branch such as `production` for a rolling release. Keep unfinished work on
-`main`. Promote reviewed changes by merging them into `production`. Choose a
-published release or tag instead when the install must stay on one version.
-A release selects its Git tag. Tags can move, so protect release tags on GitHub.
-A pinned install does not follow later releases.
+In **Solutions**, install from a repository or edit the Git settings of an
+existing Solution. Select the connection, repository and subfolder, then
+choose **Deploy From**.
+
+| Source | What a deployment checks out |
+| --- | --- |
+| Branch | The selected branch, or the repository default when left unspecified. A new commit can deploy without a version bump. |
+| Latest Stable Release | The tag of the release GitHub designates as latest. Bifrost rejects drafts and prereleases. If no stable release exists, the install or update stops. |
+| Specific Release or Tag | A named ref for manual updates. Protect release tags on GitHub to prevent them moving. |
+
+GitHub releases apply to the whole repository. A subfolder selects which
+Solution to install from the checkout. Use separate repositories for independent
+release streams. The version shown on the Solution comes from
+`bifrost.solution.yaml` and can differ from the GitHub tag.
+
+Turn on **Automatic Deployments** to follow a branch or the latest stable
+release. You can check every 15 minutes, hourly, every six hours, or daily.
+A GitHub App with webhooks also supports immediate updates on a push or
+stable release, with a six-hour check for missed events. Scheduled checks
+can use a public repository, a scoped personal token, or a GitHub App.
+Bifrost checks the deployment permission of the person who enabled updates.
+Review the deployment result in notifications.
+
+## Upgrade Existing Installs
+
+Upgrade the API, workers and scheduler together before enabling automation.
+Existing installs keep their saved reference and manual deployment behavior.
+To opt in, explicitly choose Branch or Latest Stable Release in the editor,
+confirm the repository and subfolder, then enable automatic deployments.
+Turning the switch off preserves the selected source for manual updates.
+
+New GitHub Apps request push and release events. For a previously registered
+App, use **Settings → GitHub → Connections** to configure a webhook on the
+saved connection. In the App registration on GitHub, activate the webhook,
+use the displayed HTTPS callback URL and the same signing secret, then
+subscribe to Push and Release. GitHub must be able to reach the callback.
+Use a schedule if inbound requests are unavailable. No GitHub Actions
+workflow or public App registration is required.
+
+For a private repository with a token, use **Add Connection** and the personal
+token toggle. Grant read-only Contents access to the selected repository.
+Workspace credentials remain separate. A public repository needs no connection
+but still shares GitHub's unauthenticated API limits.
+
+## CLI
+
+```bash
+bifrost git connections setup --source solution --personal-token --org Acme
+bifrost solution install-repo https://github.com/acme/catalog --org Acme \
+  --connection Catalog --latest-release --auto-deploy hourly
+bifrost solution git connect <install-id> https://github.com/acme/catalog \
+  --connection Engineering --branch main --auto-deploy webhook
+```
+
+Use `--ref v1.2.0` for a specific release tag. Select `--auto-deploy off`
+with the same branch or release settings to resume manual updates.
+
+## Optional GitHub Actions Workflow
+
+Use this alternative when GitHub environment approvals should control deployment.
+Keep native automatic deployments off for that install.
 
 1. In Solutions, connect the target install to the repository, its subfolder if
    needed, and the `production` branch. Verify one manual update first.

@@ -182,6 +182,8 @@ async def test_reference_listing_uses_only_the_selected_connection_and_returns_c
             return [{"name": "main", "protected": True, "commit_sha": "a" * 40}]
         async def list_tags(self, repository):
             return [{"name": "v1.2.3"}]
+        async def latest_stable_release(self, repository):
+            return "v1.2.3"
         async def list_releases(self, repository):
             return [{"name": "Release 1.2.3", "tag_name": "v1.2.3", "prerelease": False, "draft": False}]
 
@@ -193,7 +195,7 @@ async def test_reference_listing_uses_only_the_selected_connection_and_returns_c
 
     credentials.verify.assert_awaited_once()
     assert result.model_dump() == {
-        "repository": "acme/private-solution",
+        "repository": "acme/private-solution", "latest_release": "v1.2.3",
         "branches": [{"name": "main", "value": "main", "protected": True, "tag_name": None, "prerelease": None, "draft": None}],
         "tags": [{"name": "v1.2.3", "value": "v1.2.3", "protected": None, "tag_name": None, "prerelease": None, "draft": None}],
         "releases": [{"name": "Release 1.2.3", "value": "v1.2.3", "protected": None, "tag_name": "v1.2.3", "prerelease": False, "draft": False}],
@@ -237,3 +239,47 @@ async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled
         await sources.disable_source(db, row.id, scope, "admin")
     assert error.value.status_code == 409
     db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_latest_tracking_has_no_branch_fallback(monkeypatch):
+    client = Mock(latest_stable_release=AsyncMock(return_value=None))
+    monkeypatch.setattr(sources, "github_client_for_repository", AsyncMock(return_value=client))
+    with pytest.raises(HTTPException, match="No stable release"):
+        await sources.resolve_tracking_ref(AsyncMock(), None, None, "https://github.com/acme/repo", "latest_release", None)
+    client.latest_stable_release.return_value = "v1.2"
+    assert await sources.resolve_tracking_ref(AsyncMock(), None, None, "https://github.com/acme/repo", "latest_release", None) == "v1.2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "ref", "frequency"), [
+    ("ref", "v1.0", "hourly"), ("latest_release", "main", "off"), ("branch", "main", "webhook"),
+])
+async def test_invalid_auto_deploy_choices_are_refused(mode, ref, frequency):
+    with pytest.raises(HTTPException) as err:
+        await sources.validate_delivery(AsyncMock(), None, None, "https://github.com/acme/repo", mode, ref, frequency, True)
+    assert err.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_separate_solution_token_cannot_be_reused_for_other_repositories_or_immediate_updates(monkeypatch, connection):
+    row, payload = connection
+    payload.update(auth_kind="pat", token="synthetic-fixture", installation_id=0)
+    del payload["app"]
+    monkeypatch.setattr(sources, "load_source", AsyncMock(return_value=connection))
+    repo = payload["repositories"][0]
+    verify = AsyncMock(return_value=repo)
+    monkeypatch.setattr(sources, "_token_repository", verify)
+    args = (AsyncMock(), row.id, row.organization_id)
+    url = "https://github.com/acme/private-solution"
+    creds = await sources.resolve_credentials(*args, url)
+    assert await creds.verify() == "synthetic-fixture"
+    assert "synthetic-fixture" not in sources._public(row, payload).model_dump_json()
+    await sources.validate_delivery(*args, url, "branch", "main", "daily", True)
+    with pytest.raises(HTTPException, match="webhooks"):
+        await sources.validate_delivery(*args, url, "branch", "main", "webhook", True)
+    with pytest.raises(HTTPException, match="not authorized"):
+        await sources.resolve_credentials(*args, "https://github.com/acme/other")
+    verify.return_value = {**repo, "id": 99}
+    with pytest.raises(HTTPException, match="replaced"):
+        await creds.verify()

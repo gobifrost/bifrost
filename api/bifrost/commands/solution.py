@@ -392,19 +392,41 @@ async def named_solution_source(
     return match_git_connection(response.json()["sources"], name)["id"]
 
 
+_DEPLOY_FREQUENCIES = click.Choice(["off", "webhook", "15m", "hourly", "6h", "daily"])
+
+
+def _deployment_options(git_ref: str | None, branch: str | None, latest_release: bool,
+                        auto_deploy: str | None) -> tuple[str | None, dict[str, str]]:
+    if sum((git_ref is not None, branch is not None, latest_release)) > 1:
+        raise click.UsageError("Choose one of --branch, --latest-release or --ref.")
+    if auto_deploy not in (None, "off") and not (branch or latest_release):
+        raise click.UsageError("Automatic deployment requires --branch or --latest-release.")
+    options = {}
+    if latest_release or branch:
+        options["git_tracking"] = "latest_release" if latest_release else "branch"
+        options["git_auto_deploy"] = auto_deploy or "off"
+    else:
+        options.update(git_tracking="ref", git_auto_deploy="off")
+    return (None if latest_release else branch or git_ref or "main"), options
+
+
 @solution_group.command(
     name="install-repo",
     help="Install a Solution from a repository and make Git its sole writer.",
 )
 @click.argument("repository_url")
 @click.option("--subpath", "repo_subpath", default=None, help="Solution workspace path inside the repository.")
-@click.option("--ref", "git_ref", default="main", show_default=True, help="Git ref to install.")
+@click.option("--ref", "git_ref", help="Keep a fixed tag or legacy Git ref (default main).")
+@click.option("--branch", help="Follow commits on this branch.")
+@click.option("--latest-release", is_flag=True, help="Follow GitHub's latest stable release, excluding drafts and prereleases.")
+@click.option("--auto-deploy", type=_DEPLOY_FREQUENCIES, help="Opt into automatic updates for a branch or latest stable release.")
 @click.option("--connection", help="Saved GitHub connection name or ID in the install organization.")
 @click.option("--git-source-id", default=None, help="Authorized Solution GitHub App source UUID.")
 @org_option
-def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str, git_source_id: str | None, connection: str | None, org: str | None, is_global: bool) -> None:
+def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str | None, branch: str | None, latest_release: bool, auto_deploy: str | None, git_source_id: str | None, connection: str | None, org: str | None, is_global: bool) -> None:
     """Install from Git; local ``solution deploy`` is refused afterwards."""
 
+    git_ref, deployment = _deployment_options(git_ref, branch, latest_release, auto_deploy)
     if connection is not None and git_source_id is not None:
         raise click.UsageError("Specify either --connection or --git-source-id.")
 
@@ -420,6 +442,7 @@ def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str
                 "repo_url": repository_url,
                 "repo_subpath": repo_subpath,
                 "git_ref": git_ref,
+                **deployment,
                 **({"git_source_id": source_id} if source_id is not None else {}),
                 **({"organization_id": target.organization_id} if target.is_set else {}),
             },
@@ -531,15 +554,19 @@ def solution_git_delete_source_cmd(source_id: UUID, org: str | None, is_global: 
 @click.argument("solution_ref")
 @click.argument("repository_url")
 @click.option("--subpath", "repo_subpath", default=None, help="Solution workspace path inside the repository.")
-@click.option("--ref", "git_ref", default="main", show_default=True, help="Git ref to update from.")
+@click.option("--ref", "git_ref", help="Keep a fixed tag or legacy Git ref (default main).")
+@click.option("--branch", help="Follow commits on this branch.")
+@click.option("--latest-release", is_flag=True, help="Follow GitHub's latest stable release, excluding drafts and prereleases.")
+@click.option("--auto-deploy", type=_DEPLOY_FREQUENCIES, help="Opt into automatic updates for a branch or latest stable release.")
 @click.option("--connection", help="Saved GitHub connection name or ID in the install organization.")
 @click.option("--git-source-id", default=None, help="Authorized Solution GitHub App source UUID. Omit for a public repository.")
 def solution_git_connect_cmd(
-    solution_ref: str, repository_url: str, repo_subpath: str | None, git_ref: str, git_source_id: str | None,
+    solution_ref: str, repository_url: str, repo_subpath: str | None, git_ref: str | None, branch: str | None, latest_release: bool, auto_deploy: str | None, git_source_id: str | None,
     connection: str | None,
 ) -> None:
     """Connect an existing install; repository updates become its sole writer."""
 
+    git_ref, deployment = _deployment_options(git_ref, branch, latest_release, auto_deploy)
     if connection is not None and git_source_id is not None:
         raise click.UsageError("Specify either --connection or --git-source-id.")
     client = BifrostClient.get_instance(require_auth=True)
@@ -549,7 +576,7 @@ def solution_git_connect_cmd(
         source_id = await named_solution_source(
             client, connection, solution.get("organization_id"),
         ) if connection is not None else git_source_id
-        await connect_solution_git(client, solution["id"], repository_url, repo_subpath, git_ref, source_id)
+        await connect_solution_git(client, solution["id"], repository_url, repo_subpath, git_ref, source_id, deployment)
 
     asyncio.run(_run())
 
@@ -559,8 +586,9 @@ async def connect_solution_git(
     solution_id: str,
     repository_url: str,
     repo_subpath: str | None,
-    git_ref: str,
+    git_ref: str | None,
     git_source_id: str | None,
+    deployment: dict[str, str] | None = None,
 ) -> None:
     response = await client.patch(
         f"/api/solutions/{solution_id}",
@@ -570,6 +598,7 @@ async def connect_solution_git(
             "git_repo_url": repository_url,
             "repo_subpath": repo_subpath,
             "git_ref": git_ref,
+            **(deployment or {}),
         },
     )
     if response.status_code != 200:

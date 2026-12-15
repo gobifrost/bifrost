@@ -237,3 +237,8 @@ def test_saved_lists_workspace_connections_by_name_and_permission(client, capsys
     ]})
     assert cli.handle_git(["connections", "saved"]) == 0
     assert "Engineering  Read and write" in capsys.readouterr().out
+
+
+def test_open_solution_token_setup_uses_separate_scoped_form(client, capsys):
+    assert cli.handle_git(["connections", "setup", "--source", "solution", "--personal-token", "--global", "--no-browser"]) == 0
+    assert capsys.readouterr().out.strip().endswith("/settings/github?setup=solution&scope=global&auth=token")

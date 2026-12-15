@@ -53,6 +53,7 @@ from src.routers.files import router as files_router
 from src.routers.form_embed_secrets import router as form_embed_secrets_router
 from src.routers.forms import router as forms_router
 from src.routers.github import router as github_router
+from src.routers.github import webhook_router as github_webhook_router
 from src.routers.health import close_health_check_clients
 from src.routers.health import router as health_router
 from src.routers.hooks import router as hooks_router
@@ -492,6 +493,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(packages_router)
     app.include_router(github_router)
+    app.include_router(github_webhook_router)
     app.include_router(jobs_router)
     app.include_router(platform_jobs_router)
     app.include_router(scheduler_diagnostics_router)

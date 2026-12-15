@@ -124,6 +124,19 @@ class GitAppReuseRequest(BaseModel):
     organization_id: UUID | None = None
 
 
+class GitAppWebhookSetupRequest(BaseModel):
+    source_id: UUID
+    webhook_secret: SecretStr = Field(min_length=20, max_length=256)
+    organization_id: UUID | None = None
+
+
+class SolutionTokenRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    repository: str = Field(min_length=3, max_length=256)
+    token: SecretStr = Field(min_length=1)
+    organization_id: UUID | None = None
+
+
 class SolutionGitSource(BaseModel):
     id: UUID
     app_name: str
@@ -136,6 +149,13 @@ class SolutionGitSource(BaseModel):
     name: str | None = None
     can_write: bool = False
     workspace_bound: bool = False
+    webhook_enabled: bool = False
+    auth_kind: Literal["app", "pat"] = "app"
+
+
+class GitAppWebhookSetupResponse(BaseModel):
+    source: SolutionGitSource
+    webhook_url: str
 
 
 class SolutionGitSources(BaseModel):
@@ -164,6 +184,7 @@ class SolutionGitReference(BaseModel):
 
 
 class SolutionGitReferences(BaseModel):
+    latest_release: str | None = None
     repository: str
     branches: list[SolutionGitReference]
     tags: list[SolutionGitReference]

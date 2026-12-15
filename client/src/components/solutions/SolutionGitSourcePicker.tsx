@@ -1,10 +1,11 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSolutionGitSources } from "@/services/solutions";
 import { listGitHubRefs } from "@/services/githubGitApp";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { GitHubResourceSelect } from "@/pages/settings/GitHubResourceSelect";
 
 export function SolutionGitSourcePicker({
@@ -12,6 +13,7 @@ export function SolutionGitSourcePicker({
 	sourceId,
 	repoUrl,
 	onChange,
+	onWebhookEnabledChange,
 	disabled = false,
 }: {
 	organizationId: string | null | undefined;
@@ -21,7 +23,9 @@ export function SolutionGitSourcePicker({
 		sourceId: string | null,
 		repoUrl?: string,
 		defaultBranch?: string,
+		webhookEnabled?: boolean,
 	) => void;
+	onWebhookEnabledChange?: (enabled: boolean) => void;
 	disabled?: boolean;
 }) {
 	const id = useId();
@@ -38,6 +42,9 @@ export function SolutionGitSourcePicker({
 		(source) => source.enabled,
 	);
 	const selectedSource = connections.find((source) => source.id === sourceId);
+	useEffect(() => {
+		onWebhookEnabledChange?.(selectedSource?.webhook_enabled ?? false);
+	}, [onWebhookEnabledChange, selectedSource?.webhook_enabled]);
 	const selectedRepository = selectedSource?.repositories.find(
 		(repo) =>
 			`https://github.com/${repo.full_name}`.toLowerCase() ===
@@ -75,7 +82,9 @@ export function SolutionGitSourcePicker({
 					]}
 					onChange={(value) => {
 						if (value === "public") onChange(null, "");
-						else onChange(value, "");
+						else {
+							onChange(value, "");
+						}
 					}}
 				/>
 			</div>
@@ -145,19 +154,33 @@ export function PrivateSolutionRepositoryFields({
 	repoUrl,
 	subpath,
 	gitRef,
+	gitTracking,
+	gitAutoDeploy,
+	webhookEnabled,
+	legacyRef = false,
 	organizationId = null,
 	sourceId = null,
 	onSubpathChange,
 	onRefChange,
+	onTrackingChange,
+	onAutoDeployChange,
 	onDisconnect,
 }: {
 	repoUrl: string;
 	subpath: string;
 	gitRef: string;
+	gitTracking: "ref" | "branch" | "latest_release";
+	gitAutoDeploy: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
+	webhookEnabled: boolean;
+	legacyRef?: boolean;
 	organizationId?: string | null;
 	sourceId?: string | null;
 	onSubpathChange: (value: string) => void;
 	onRefChange: (value: string) => void;
+	onTrackingChange: (value: "ref" | "branch" | "latest_release") => void;
+	onAutoDeployChange: (
+		value: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily",
+	) => void;
 	onDisconnect: () => void;
 }) {
 	const id = useId();
@@ -174,8 +197,14 @@ export function PrivateSolutionRepositoryFields({
 				organizationId={organizationId}
 				sourceId={sourceId}
 				gitRef={gitRef}
+				gitTracking={gitTracking}
+				gitAutoDeploy={gitAutoDeploy}
+				webhookEnabled={webhookEnabled}
+				legacyRef={legacyRef}
 				inputTestId="git-repo-ref"
 				onChange={onRefChange}
+				onTrackingChange={onTrackingChange}
+				onAutoDeployChange={onAutoDeployChange}
 			/>
 			<Button type="button" variant="outline" onClick={onDisconnect}>
 				Disconnect Git
@@ -195,7 +224,13 @@ export function SolutionGitReferencePicker({
 	organizationId,
 	sourceId,
 	gitRef,
+	gitTracking,
+	gitAutoDeploy,
+	webhookEnabled = false,
+	legacyRef = false,
 	onChange,
+	onTrackingChange,
+	onAutoDeployChange,
 	inputTestId,
 	disabled = false,
 }: {
@@ -203,7 +238,15 @@ export function SolutionGitReferencePicker({
 	organizationId: string | null | undefined;
 	sourceId: string | null;
 	gitRef: string;
+	gitTracking: "ref" | "branch" | "latest_release";
+	gitAutoDeploy: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
+	webhookEnabled?: boolean;
+	legacyRef?: boolean;
 	onChange: (ref: string) => void;
+	onTrackingChange: (value: "ref" | "branch" | "latest_release") => void;
+	onAutoDeployChange: (
+		value: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily",
+	) => void;
 	inputTestId?: string;
 	disabled?: boolean;
 }) {
@@ -236,7 +279,7 @@ export function SolutionGitReferencePicker({
 				organizationId,
 				sourceId ?? undefined,
 			),
-		enabled: false,
+		enabled: gitTracking === "latest_release" && canLoadReferences,
 	});
 	const branchChoices = (references.data?.branches ?? []).map(
 		(reference) => ({
@@ -247,96 +290,258 @@ export function SolutionGitReferencePicker({
 	const branchValues = new Set(branchChoices.map((choice) => choice.value));
 	const releaseChoices = (references.data?.releases ?? [])
 		.filter((reference) => !reference.draft)
+		.filter((reference) => !reference.prerelease)
 		.filter((reference) => !branchValues.has(reference.value))
 		.map((reference) => ({
-			label: `Release${reference.prerelease ? " (pre-release)" : ""}: ${reference.name || reference.tag_name}`,
+			label: `Release: ${reference.name || reference.tag_name}`,
 			value: reference.value,
-			detail: `Tag: ${reference.tag_name ?? reference.value}${reference.prerelease ? " (pre-release)" : ""}`,
+			detail: `Tag: ${reference.tag_name ?? reference.value}`,
 		}));
-	const releaseValues = new Set(releaseChoices.map((choice) => choice.value));
-	const candidateChoices = [
-		...branchChoices,
+	const releaseValues = new Set(
+		(references.data?.releases ?? []).map((reference) => reference.value),
+	);
+	const latestTag = references.data?.latest_release;
+
+	const pinnedChoices = [
 		...releaseChoices,
 		...(references.data?.tags ?? [])
-			.filter((reference) => !releaseValues.has(reference.value))
+			.filter(
+				(reference) =>
+					!branchValues.has(reference.value) &&
+					!releaseValues.has(reference.value),
+			)
 			.map((reference) => ({
 				label: `Tag: ${reference.name}`,
 				value: reference.value,
 			})),
 	];
-	const seenReferenceValues = new Set<string>();
-	const choices = candidateChoices.filter((choice) => {
-		if (seenReferenceValues.has(choice.value)) return false;
-		seenReferenceValues.add(choice.value);
-		return true;
-	});
-	const hasSelectedChoice = choices.some((choice) => choice.value === gitRef);
-	const showManual = manual || (gitRef !== "" && !hasSelectedChoice);
-	const selectedValue = showManual
-		? "__bifrost_manual_ref__"
-		: gitRef || "__bifrost_default_ref__";
+	const hasPinnedChoice = pinnedChoices.some(
+		(choice) => choice.value === gitRef,
+	);
+	const showPinnedManual =
+		gitRef === "" || manual || (gitRef !== "" && !hasPinnedChoice);
 
 	return (
-		<div className="space-y-1.5">
-			<Label htmlFor={id}>Reference</Label>
-			<GitHubResourceSelect
-				id={id}
-				value={selectedValue}
-				placeholder="Use the default branch"
-				disabled={disabled}
-				options={[
-					{
-						value: "__bifrost_default_ref__",
-						label: "Default Branch",
-					},
-					{
-						value: "__bifrost_manual_ref__",
-						label: "Enter a Reference Manually",
-					},
-					...choices,
-				]}
-				onOpenChange={(open) => {
-					if (
-						open &&
-						canLoadReferences &&
-						!references.data &&
-						!references.isFetching
-					)
-						void references.refetch();
-				}}
-				onChange={(value) => {
-					if (value === "__bifrost_manual_ref__") {
-						setManual(true);
-						return;
-					}
-					setManual(false);
-					onChange(value === "__bifrost_default_ref__" ? "" : value);
-				}}
-			/>
-			{showManual && (
-				<>
-					<Label htmlFor={refId} className="text-xs">
-						Reference (branch, tag, or release)
-					</Label>
-					<Input
-						id={refId}
-						data-testid={inputTestId}
-						value={gitRef}
-						placeholder="main"
+		<div className="space-y-3 rounded-md border p-3">
+			<div className="space-y-1.5">
+				<Label htmlFor={id}>Deploy From</Label>
+				<GitHubResourceSelect
+					id={id}
+					placeholder="Select Source"
+					value={gitTracking}
+					disabled={disabled}
+					options={[
+						{ value: "branch", label: "Branch" },
+						{
+							value: "latest_release",
+							label: `Latest Stable Release${latestTag ? ` (${latestTag})` : ""}`,
+						},
+						{
+							value: "ref",
+							label:
+								legacyRef && gitTracking === "ref"
+									? "Saved Reference"
+									: "Specific Release or Tag",
+						},
+					]}
+					onOpenChange={(open) => {
+						if (
+							open &&
+							canLoadReferences &&
+							!references.data &&
+							!references.isFetching
+						)
+							void references.refetch();
+					}}
+					onChange={(value) => {
+						const tracking = value as
+							"ref" | "branch" | "latest_release";
+						onTrackingChange(tracking);
+						setManual(false);
+						onChange("");
+						if (tracking === "ref") onAutoDeployChange("off");
+					}}
+				/>
+			</div>
+			{gitTracking === "latest_release" &&
+				references.data &&
+				!latestTag && (
+					<p role="alert" className="text-sm text-destructive">
+						No stable release is available. Choose a branch or
+						publish a stable release on GitHub.
+					</p>
+				)}
+			{gitTracking === "branch" && (
+				<div className="space-y-1.5">
+					<Label htmlFor={`${id}-branch`}>Branch</Label>
+					<GitHubResourceSelect
+						id={`${id}-branch`}
+						value={gitRef || "__bifrost_default_branch__"}
+						placeholder="Repository Default Branch"
 						disabled={disabled}
-						onChange={(event) => onChange(event.target.value)}
+						options={[
+							{
+								value: "__bifrost_default_branch__",
+								label: "Repository Default Branch",
+							},
+							...branchChoices,
+							...(gitRef && !branchValues.has(gitRef)
+								? [
+										{
+											value: gitRef,
+											label: "Branch: " + gitRef,
+										},
+									]
+								: []),
+						]}
+						onOpenChange={(open) => {
+							if (
+								open &&
+								canLoadReferences &&
+								!references.data &&
+								!references.isFetching
+							)
+								void references.refetch();
+						}}
+						onChange={(value) =>
+							onChange(
+								value === "__bifrost_default_branch__"
+									? ""
+									: value,
+							)
+						}
 					/>
-				</>
+				</div>
+			)}
+			{gitTracking === "ref" && (
+				<div className="space-y-1.5">
+					<Label htmlFor={refId}>
+						{legacyRef
+							? "Existing Reference (Can Be a Branch)"
+							: "Release or Tag"}
+					</Label>
+					<GitHubResourceSelect
+						id={refId}
+						value={
+							showPinnedManual
+								? "__bifrost_manual_ref__"
+								: gitRef || "__bifrost_manual_ref__"
+						}
+						placeholder="Choose a release or tag"
+						disabled={disabled}
+						options={[
+							{
+								value: "__bifrost_manual_ref__",
+								label: "Enter a Reference Manually",
+							},
+							...pinnedChoices,
+						]}
+						onOpenChange={(open) => {
+							if (
+								open &&
+								canLoadReferences &&
+								!references.data &&
+								!references.isFetching
+							)
+								void references.refetch();
+						}}
+						onChange={(value) => {
+							if (value === "__bifrost_manual_ref__") {
+								setManual(true);
+								return;
+							}
+							setManual(false);
+							onChange(value);
+						}}
+					/>
+					{showPinnedManual && (
+						<Input
+							aria-label="Git Reference"
+							id={`${refId}-manual`}
+							data-testid={inputTestId}
+							value={gitRef}
+							placeholder="v1.2.3"
+							disabled={disabled}
+							onChange={(event) => onChange(event.target.value)}
+						/>
+					)}
+				</div>
+			)}
+			{gitTracking !== "ref" && (
+				<div className="space-y-3 rounded-md bg-muted/30 p-3">
+					<div className="flex items-center justify-between gap-3">
+						<div className="space-y-0.5">
+							<Label htmlFor={`${id}-auto-deploy`}>
+								Automatic Deployments
+							</Label>
+							<p className="text-xs text-muted-foreground">
+								{gitTracking === "latest_release"
+									? "Deploy new stable releases. Drafts and prereleases are skipped."
+									: "Deploy new commits pushed to this branch."}
+							</p>
+						</div>
+						<Switch
+							id={`${id}-auto-deploy`}
+							checked={gitAutoDeploy !== "off"}
+							disabled={disabled}
+							onCheckedChange={(enabled) =>
+								onAutoDeployChange(
+									enabled
+										? webhookEnabled
+											? "webhook"
+											: "15m"
+										: "off",
+								)
+							}
+						/>
+					</div>
+					{gitAutoDeploy !== "off" && (
+						<div className="space-y-1.5">
+							<Label htmlFor={`${id}-frequency`}>
+								Update Frequency
+							</Label>
+							<GitHubResourceSelect
+								id={`${id}-frequency`}
+								placeholder="Select Frequency"
+								value={gitAutoDeploy}
+								disabled={disabled}
+								options={[
+									...(webhookEnabled
+										? [
+												{
+													value: "webhook",
+													label: "Immediately (Webhook)",
+												},
+											]
+										: []),
+									{
+										value: "15m",
+										label: "Every 15 Minutes",
+									},
+									{ value: "hourly", label: "Hourly" },
+									{ value: "6h", label: "Every 6 Hours" },
+									{ value: "daily", label: "Daily" },
+								]}
+								onChange={(value) =>
+									onAutoDeployChange(
+										value as
+											| "webhook"
+											| "15m"
+											| "hourly"
+											| "6h"
+											| "daily",
+									)
+								}
+							/>
+						</div>
+					)}
+				</div>
 			)}
 			{references.isError && (
 				<p role="alert" className="text-sm text-destructive">
 					{references.error.message}
 				</p>
 			)}
-			<p className="text-xs text-muted-foreground">
-				A branch follows new commits on sync. A release stays on its
-				tag.
-			</p>
 		</div>
 	);
 }

@@ -1742,7 +1742,7 @@ Commands:
   create        Connect an existing workspace or Solution to a repository.
   delete        Disconnect Git from Workspace Sync or a Solution install.
   list          List Workspace Sync and visible Solution Git connections.
-  saved         List saved GitHub App connections available in the...
+  saved         List saved GitHub connections available in the current...
   setup         Open GitHub setup in Bifrost.
   setup-status  Show the latest GitHub App setup for the signed-in...
 ```
@@ -1805,7 +1805,7 @@ Options:
 ```
 Usage: git connections saved [OPTIONS]
 
-  List saved GitHub App connections available in the current workspace.
+  List saved GitHub connections available in the current workspace.
 
 Options:
   --json  Emit JSON instead of human-readable output.
@@ -1821,8 +1821,8 @@ Usage: git connections setup [OPTIONS]
 
 Options:
   --source [workspace|solution]  [default: workspace]
-  --personal-token               Open Personal Access Token setup for
-                                 Workspace Sync.
+  --personal-token               Open personal token setup for the selected
+                                 source.
   --reuse-workspace-app          Start private Solution access using the
                                  workspace App.
   --org TEXT                     Solution organization ID or name. Defaults to
@@ -3210,13 +3210,21 @@ Usage: solution git connect [OPTIONS] SOLUTION_REF REPOSITORY_URL
   Connect an existing install; repository updates become its sole writer.
 
 Options:
-  --subpath TEXT        Solution workspace path inside the repository.
-  --ref TEXT            Git ref to update from.  [default: main]
-  --connection TEXT     Saved GitHub connection name or ID in the install
-                        organization.
-  --git-source-id TEXT  Authorized Solution GitHub App source UUID. Omit for a
-                        public repository.
-  --help                Show this message and exit.
+  --subpath TEXT                  Solution workspace path inside the
+                                  repository.
+  --ref TEXT                      Keep a fixed tag or legacy Git ref (default
+                                  main).
+  --branch TEXT                   Follow commits on this branch.
+  --latest-release                Follow GitHub's latest stable release,
+                                  excluding drafts and prereleases.
+  --auto-deploy [off|webhook|15m|hourly|6h|daily]
+                                  Opt into automatic updates for a branch or
+                                  latest stable release.
+  --connection TEXT               Saved GitHub connection name or ID in the
+                                  install organization.
+  --git-source-id TEXT            Authorized Solution GitHub App source UUID.
+                                  Omit for a public repository.
+  --help                          Show this message and exit.
 ```
 
 #### `solution git delete-source`
@@ -3380,7 +3388,14 @@ Usage: solution install-repo [OPTIONS] REPOSITORY_URL
 Options:
   --subpath TEXT                  Solution workspace path inside the
                                   repository.
-  --ref TEXT                      Git ref to install.  [default: main]
+  --ref TEXT                      Keep a fixed tag or legacy Git ref (default
+                                  main).
+  --branch TEXT                   Follow commits on this branch.
+  --latest-release                Follow GitHub's latest stable release,
+                                  excluding drafts and prereleases.
+  --auto-deploy [off|webhook|15m|hourly|6h|daily]
+                                  Opt into automatic updates for a branch or
+                                  latest stable release.
   --connection TEXT               Saved GitHub connection name or ID in the
                                   install organization.
   --git-source-id TEXT            Authorized Solution GitHub App source UUID.

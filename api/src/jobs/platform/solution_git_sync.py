@@ -21,6 +21,20 @@ logger = logging.getLogger(__name__)
 
 class SolutionGitSyncPayload(BaseModel):
     solution_id: UUID
+    # Automatic delivery records the commit observed by its trigger. The sync
+    # still checks out the configured tracking ref at execution time: a queued
+    # job must never deploy an older commit after a newer push/release arrives.
+    target_sha: str | None = None
+    automatic: bool = False
+    git_source_id: UUID | None = None
+    git_source_generation: str | None = None
+    git_repo_url: str | None = None
+    git_tracking: str | None = None
+    git_ref: str | None = None
+    repo_subpath: str | None = None
+    organization_id: UUID | None = None
+    git_auto_deploy_user_id: UUID | None = None
+    git_auto_deploy: str | None = None
 
 
 async def run_solution_git_sync(
@@ -29,7 +43,11 @@ async def run_solution_git_sync(
 ) -> dict:
     """Pull one connected Solution through its existing single-writer sync."""
     from src.services.solutions.deploy import SolutionFinalizeIncomplete, SolutionTableDataConflict
-    from src.services.solutions.git_sync import NotASolutionWorkspace, sync
+    from src.services.solutions.git_sync import (
+        NotASolutionWorkspace,
+        StaleAutomaticDelivery,
+        sync,
+    )
 
     await context.report("Loading connected Solution", percent=5)
     async with get_db_context() as db:
@@ -46,12 +64,44 @@ async def run_solution_git_sync(
                 "solution_git_remote_missing",
                 "This git-connected install has no git_repo_url to pull from.",
             )
+        if payload.automatic:
+            from src.services.solutions.automation import (
+                automatic_delivery_caller,
+                delivery_source_generation,
+            )
+
+            try:
+                source_generation = await delivery_source_generation(db, solution)
+            except Exception:  # noqa: BLE001 - changed/disabled credentials fence this job
+                source_generation = None
+
+            if (
+                solution.status != "active"
+                or solution.git_auto_deploy == "off"
+                or solution.git_tracking not in {"branch", "latest_release"}
+                or solution.git_source_id != payload.git_source_id
+                or solution.git_repo_url != payload.git_repo_url
+                or solution.git_tracking != payload.git_tracking
+                or solution.git_ref != payload.git_ref
+                or solution.repo_subpath != payload.repo_subpath
+                or solution.organization_id != payload.organization_id
+                or solution.git_auto_deploy_user_id != payload.git_auto_deploy_user_id
+                or solution.git_auto_deploy != payload.git_auto_deploy
+                or source_generation != payload.git_source_generation
+                or await automatic_delivery_caller(db, solution) is None
+            ):
+                raise PlatformJobFailure(
+                    "automatic_delivery_stale",
+                    "Automatic delivery was changed, disabled, or no longer authorized before this job started.",
+                )
 
         await context.report("Pulling Solution repository", percent=15)
         try:
-            synced = await sync(db, solution)
+            synced = await sync(db, solution, expected_sha=payload.target_sha)
         except NotASolutionWorkspace as exc:
             raise PlatformJobFailure("invalid_solution_workspace", str(exc)) from exc
+        except StaleAutomaticDelivery as exc:
+            raise PlatformJobFailure("automatic_delivery_stale", str(exc)) from exc
         except SolutionTableDataConflict as exc:
             raise PlatformJobFailure("solution_table_data_conflict", str(exc)) from exc
         except SolutionFinalizeIncomplete as exc:
@@ -96,5 +146,5 @@ async def run_solution_git_sync(
 
 SOLUTION_GIT_SYNC_DEFINITION = define_platform_job(
     "solution.git_sync", SolutionGitSyncPayload, run_solution_git_sync,
-    historical_payload_models={1: SolutionGitSyncPayload},
+    historical_payload_models={1: SolutionGitSyncPayload, 2: SolutionGitSyncPayload},
 )

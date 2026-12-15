@@ -41,6 +41,10 @@ class NotASolutionWorkspace(Exception):
     """The checkout has no bifrost.solution.yaml — refuse the full-replace sync."""
 
 
+class StaleAutomaticDelivery(Exception):
+    """A queued automatic delivery no longer points at the observed commit."""
+
+
 def resolve_repo_subpath(checkout_root: Path, repo_subpath: str | None) -> Path:
     """Resolve ``repo_subpath`` under ``checkout_root``, guarding against
     traversal (``..``/absolute) escapes. Returns the checkout root when
@@ -170,7 +174,12 @@ async def deploy_from_workspace(
     return await deploy_zip_to_solution(db, solution, data, force=True)
 
 
-async def sync(db: AsyncSession, solution: Solution) -> bool:
+async def sync(
+    db: AsyncSession,
+    solution: Solution,
+    *,
+    expected_sha: str | None = None,
+) -> bool:
     """Clone the connected install's repo at its configured ref and deploy.
 
     Called by the auto-pull trigger (webhook/poll) on a new commit. The clone
@@ -211,7 +220,10 @@ async def sync(db: AsyncSession, solution: Solution) -> bool:
                 # We hold the lock now: clear any pending marker — we're about to
                 # clone the CURRENT main, which subsumes earlier skipped triggers.
                 await redis.delete(pending_key)
-                await _run_sync_once(db, solution)
+                if expected_sha is None:
+                    await _run_sync_once(db, solution)
+                else:
+                    await _run_sync_once(db, solution, expected_sha=expected_sha)
         except SolutionWriteLockHeld:
             # Another writer holds it; record that a rerun is owed so the holder
             # picks up this (newer) commit after it finishes.
@@ -244,7 +256,12 @@ async def clone_repo_to_dir(repo_url: str, dest: Path, ref: str | None = None) -
         await asyncio.to_thread(GitRepo.clone_from, repo_url, str(dest), depth=1)
 
 
-async def _run_sync_once(db: AsyncSession, solution: Solution) -> None:
+async def _run_sync_once(
+    db: AsyncSession,
+    solution: Solution,
+    *,
+    expected_sha: str | None = None,
+) -> None:
     """One clone + deploy + commit + finalize, under the caller's held lock."""
     repo_url = solution.git_repo_url
     assert repo_url is not None  # sync() validated git_connected + git_repo_url
@@ -254,8 +271,34 @@ async def _run_sync_once(db: AsyncSession, solution: Solution) -> None:
         # write-lock's renewal watchdog (and everything else) keeps running during
         # a slow clone — otherwise a long clone would block the loop, starve the
         # watchdog, and let the lock TTL expire mid-deploy.
-        from shared.solution_git_sources import clone_solution_repository
-        await clone_solution_repository(db, solution.git_source_id, solution.organization_id, repo_url, work_dir, solution.git_ref)
+        from shared.solution_git_sources import (
+            clone_solution_repository,
+            resolve_tracking_ref,
+            verify_checkout,
+        )
+
+        tracking = solution.git_tracking or "ref"
+        resolved_ref = await resolve_tracking_ref(
+            db,
+            solution.git_source_id,
+            solution.organization_id,
+            repo_url,
+            tracking,
+            solution.git_ref,
+        )
+        await clone_solution_repository(
+            db,
+            solution.git_source_id,
+            solution.organization_id,
+            repo_url,
+            work_dir,
+            resolved_ref,
+        )
+        deployed_sha = verify_checkout(work_dir, tracking, resolved_ref)
+        if expected_sha is not None and deployed_sha != expected_sha:
+            raise StaleAutomaticDelivery(
+                "The configured tracking ref changed after this automatic delivery was queued."
+            )
         logger.info("Cloned connected solution %s from %s", solution.id, solution.git_repo_url)
         deploy_root = resolve_repo_subpath(work_dir, solution.repo_subpath)
         if not (deploy_root / _DESCRIPTOR_FILENAME).is_file():
@@ -263,6 +306,20 @@ async def _run_sync_once(db: AsyncSession, solution: Solution) -> None:
                 f"No {_DESCRIPTOR_FILENAME} at "
                 f"{solution.repo_subpath or '<repo root>'} in {repo_url}"
             )
+        from bifrost.solution_definition import read_solution_definition
+
+        definition = read_solution_definition(deploy_root)
+        if definition.descriptor is None or definition.descriptor.slug != solution.slug:
+            raise NotASolutionWorkspace(
+                f"The descriptor at {solution.repo_subpath or '<repo root>'} does not match "
+                f"Solution {solution.slug!r}."
+            )
+        # A branch/release may contain code changes without a descriptor
+        # version bump. Compare the verified checkout commit, not `version`, so
+        # automatic schedules are harmless when unchanged and deploy every real
+        # source change exactly through the established single writer.
+        if deployed_sha is not None and deployed_sha == solution.git_deployed_sha:
+            return
         result = await deploy_from_workspace(db, solution, deploy_root)
     # Commit the DB phase, THEN run S3 — a failed commit changes no running code
     # (Codex P1-c). Both happen while the per-install lock is held so a racing sync
@@ -271,4 +328,6 @@ async def _run_sync_once(db: AsyncSession, solution: Solution) -> None:
     await db.commit()
     await result.notify_policy_changes()
     await result.finalize_s3()
+    if deployed_sha is not None:
+        solution.git_deployed_sha = deployed_sha
     await db.commit()  # source search index rows written by finalize

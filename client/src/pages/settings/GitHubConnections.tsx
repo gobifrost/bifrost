@@ -23,12 +23,15 @@ import { GitHubHelp } from "./GitHubHelp";
 import { GitHubCredentialRemoval } from "./GitHubCredentialRemoval";
 import { GitHubAppSetup } from "./GitHubAppSetup";
 import {
+	configureGitAppWebhook,
 	disconnectSolutionGitSource,
 	listGitHubConnections,
 	renameGitHubConnection,
 	removeSolutionGitSource,
 	reuseSolutionGitApp,
+	saveSolutionToken,
 	type GitAppSetup,
+	type SolutionGitSource,
 } from "@/services/githubGitApp";
 
 export function useGitHubConnections(scope: string | null) {
@@ -44,6 +47,7 @@ export function GitHubConnections({
 	open,
 	setOpen,
 	tokenRepo,
+	initialAuth,
 	onClose,
 }: {
 	callbackSetup?: GitAppSetup;
@@ -51,6 +55,7 @@ export function GitHubConnections({
 	open: boolean;
 	setOpen: (open: boolean) => void;
 	tokenRepo?: string | null;
+	initialAuth?: "app" | "token";
 	onClose: () => void;
 }) {
 	const { user } = useAuth();
@@ -68,15 +73,28 @@ export function GitHubConnections({
 	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
 		callbackSetup,
 	);
+	const [connectionMethod, setConnectionMethod] = useState<"app" | "token">(
+		initialAuth === "token" ? "token" : "app",
+	);
+	const [tokenName, setTokenName] = useState("");
+	const [tokenRepository, setTokenRepository] = useState("");
+	const [solutionToken, setSolutionToken] = useState("");
 	const [editing, setEditing] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [removing, setRemoving] = useState<string | null>(null);
+	const [webhookSource, setWebhookSource] =
+		useState<SolutionGitSource | null>(null);
+	const [webhookSecret, setWebhookSecret] = useState("");
+	const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	function close() {
 		setDraft(null);
 		setOpen(false);
 		setError(null);
+		setWebhookSource(null);
+		setWebhookSecret("");
+		setWebhookUrl(null);
 		onClose();
 	}
 	async function refresh() {
@@ -260,28 +278,47 @@ export function GitHubConnections({
 								</form>
 							) : (
 								<div className="flex flex-wrap gap-1">
-									<Button
-										size="sm"
-										variant="outline"
-										disabled={pending}
-										onClick={() =>
-											void perform(async () => {
-												const setup =
-													await reuseSolutionGitApp(
-														scope,
-														c.workspace_bound
-															? undefined
-															: c.id,
-													);
-												setDraft(setup);
-												setOpen(true);
-											})
-										}
-									>
-										{c.enabled
-											? "Manage Repositories"
-											: "Reconnect"}
-									</Button>
+									{c.auth_kind !== "pat" && (
+										<Button
+											size="sm"
+											variant="outline"
+											disabled={pending}
+											onClick={() =>
+												void perform(async () => {
+													const setup =
+														await reuseSolutionGitApp(
+															scope,
+															c.workspace_bound
+																? undefined
+																: c.id,
+														);
+													setDraft(setup);
+													setOpen(true);
+												})
+											}
+										>
+											{c.enabled
+												? "Manage Repositories"
+												: "Reconnect"}
+										</Button>
+									)}
+									{c.auth_kind !== "pat" &&
+										!c.workspace_bound && (
+											<Button
+												size="sm"
+												variant="outline"
+												disabled={pending || !c.enabled}
+												onClick={() => {
+													setWebhookSource(c);
+													setWebhookSecret("");
+													setWebhookUrl(null);
+												}}
+											>
+												{c.webhook_enabled
+													? "Update Webhook"
+													: "Set Up Webhook"}
+											</Button>
+										)}
 									{!c.workspace_bound && (
 										<>
 											<DropdownMenu>
@@ -365,22 +402,204 @@ export function GitHubConnections({
 						</div>
 					))}
 				</div>
+				{webhookSource && (
+					<form
+						className="space-y-3 rounded-md border bg-muted/20 p-4"
+						onSubmit={(event) => {
+							event.preventDefault();
+							void perform(async () => {
+								const configured = await configureGitAppWebhook(
+									webhookSource.id,
+									scope,
+									webhookSecret,
+								);
+								setWebhookSource(configured.source);
+								setWebhookSecret("");
+								setWebhookUrl(configured.webhook_url);
+								await refresh();
+							});
+						}}
+					>
+						<h4 className="font-medium">GitHub App Webhook</h4>
+						<p className="text-sm text-muted-foreground">
+							Store the secret in Bifrost, then enter the same
+							secret in the GitHub App webhook settings.
+						</p>
+						<div className="max-w-lg space-y-2">
+							<Label htmlFor="github-webhook-secret">
+								Webhook Secret
+							</Label>
+							<Input
+								id="github-webhook-secret"
+								type="password"
+								value={webhookSecret}
+								autoComplete="new-password"
+								disabled={pending}
+								onChange={(event) =>
+									setWebhookSecret(event.target.value)
+								}
+							/>
+						</div>
+						<div className="flex flex-wrap gap-2">
+							<Button
+								disabled={pending || webhookSecret.length < 20}
+							>
+								Save Webhook Secret
+							</Button>
+							<Button
+								type="button"
+								variant="ghost"
+								disabled={pending}
+								onClick={() => {
+									setWebhookSource(null);
+									setWebhookSecret("");
+									setWebhookUrl(null);
+								}}
+							>
+								Cancel
+							</Button>
+						</div>
+						{webhookUrl && (
+							<div className="space-y-2">
+								<Label htmlFor="github-webhook-url">
+									Webhook URL
+								</Label>
+								<Input
+									id="github-webhook-url"
+									value={webhookUrl}
+									readOnly
+								/>
+								<p className="text-sm text-muted-foreground">
+									In GitHub App settings, enable webhooks, use
+									this URL, and select Push and Release
+									events.
+								</p>
+							</div>
+						)}
+					</form>
+				)}
 				{open && (
 					<div className="space-y-3 border-t pt-4">
-						<h4 className="font-medium">GitHub App Connection</h4>
-						<GitHubAppSetup
-							key={String(scope) + draft?.setup_id}
-							purpose="solution"
-							sourceOrganizationId={scope}
-							initialSetup={draft}
-							resumeSourceScope={scope}
-							connectedWithApp={false}
-							onReady={() => undefined}
-							onMigrated={() => {
-								close();
-								void refresh();
-							}}
-						/>
+						<div className="flex flex-wrap items-center gap-2">
+							<h4 className="mr-2 font-medium">Add Connection</h4>
+							<Button
+								type="button"
+								size="sm"
+								variant={
+									connectionMethod === "app"
+										? "secondary"
+										: "outline"
+								}
+								aria-pressed={connectionMethod === "app"}
+								onClick={() => setConnectionMethod("app")}
+							>
+								GitHub App
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant={
+									connectionMethod === "token"
+										? "secondary"
+										: "outline"
+								}
+								aria-pressed={connectionMethod === "token"}
+								onClick={() => setConnectionMethod("token")}
+							>
+								Personal Access Token
+							</Button>
+						</div>
+						{connectionMethod === "app" ? (
+							<GitHubAppSetup
+								key={String(scope) + draft?.setup_id}
+								purpose="solution"
+								sourceOrganizationId={scope}
+								initialSetup={draft}
+								resumeSourceScope={scope}
+								connectedWithApp={false}
+								onReady={() => undefined}
+								onMigrated={() => {
+									close();
+									void refresh();
+								}}
+							/>
+						) : (
+							<form
+								className="max-w-lg space-y-3"
+								onSubmit={(event) => {
+									event.preventDefault();
+									void perform(async () => {
+										await saveSolutionToken(
+											scope,
+											tokenName,
+											tokenRepository,
+											solutionToken,
+										);
+										setTokenName("");
+										setTokenRepository("");
+										setSolutionToken("");
+										close();
+										await refresh();
+									});
+								}}
+							>
+								<p className="text-sm text-muted-foreground">
+									Use a fine-grained personal access token
+									limited to this private Solution repository.
+								</p>
+								<div className="space-y-2">
+									<Label htmlFor="solution-token-name">
+										Connection Name
+									</Label>
+									<Input
+										id="solution-token-name"
+										value={tokenName}
+										onChange={(event) =>
+											setTokenName(event.target.value)
+										}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="solution-token-repository">
+										Repository
+									</Label>
+									<Input
+										id="solution-token-repository"
+										value={tokenRepository}
+										placeholder="owner/repository"
+										onChange={(event) =>
+											setTokenRepository(
+												event.target.value,
+											)
+										}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="solution-token-secret">
+										Personal Access Token
+									</Label>
+									<Input
+										id="solution-token-secret"
+										type="password"
+										value={solutionToken}
+										autoComplete="new-password"
+										onChange={(event) =>
+											setSolutionToken(event.target.value)
+										}
+									/>
+								</div>
+								<Button
+									disabled={
+										pending ||
+										!tokenName.trim() ||
+										!tokenRepository.trim() ||
+										!solutionToken
+									}
+								>
+									Save Connection
+								</Button>
+							</form>
+						)}
 					</div>
 				)}
 			</CardContent>

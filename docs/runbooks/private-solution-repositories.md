@@ -2,7 +2,7 @@
 
 Install from a public GitHub repository directly from **Solutions**. For a
 private repository, give Solutions in the target Bifrost scope read access
-through a GitHub App.
+through a GitHub App or a dedicated, repository-scoped personal token.
 
 1. Open **Settings → GitHub → Connections**. Expand **Organization Access**
    only to manage a different Bifrost organization. Global connections are for
@@ -14,8 +14,8 @@ through a GitHub App.
    only when this connection also needs write access. Existing workspace
    credentials stay private until you explicitly grant a Solution access.
 3. In **Solutions**, install from a repository. Choose the destination,
-   connection, repository and optional subfolder. Pick a branch to follow its
-   head on each sync, or select a release or tag to stay on that tag. Review
+   connection, repository and optional subfolder. Follow a branch or the latest
+   stable release, or select a specific tag. Review
    the preview before installing. GitHub releases resolve to their tag names.
    See [automatic deployment](solution-auto-deploy.md) for an opt-in example.
 
@@ -28,7 +28,7 @@ bifrost solution git refs https://github.com/acme/solutions --connection Catalog
 bifrost solution install-repo https://github.com/acme/solutions \
   --connection Catalog --org Acme --subpath packages/example --ref v1.2.0
 bifrost solution git connect <install-id> https://github.com/acme/solutions \
-  --connection Catalog --subpath packages/example --ref production
+  --connection Catalog --subpath packages/example --branch production
 bifrost solution sync <install-id>
 bifrost solution import-workspace --repo https://github.com/acme/solutions \
   --git-source-id <source-uuid> --org Acme --path packages/example --preview
@@ -48,7 +48,7 @@ fetch; they never select public or personal-token authentication. Changing scope
 retains the selected binding until an operator chooses a valid source or Public
 Repository explicitly.
 
-App keys and client secrets are encrypted in instance configuration. They are
+Solution tokens, App keys and client secrets are encrypted in instance configuration. They are
 absent from normal responses, Git remotes, job payloads and portable Solution
 packages. A package moved to another instance requires an explicitly configured
 source there. Public repositories and ZIP packages retain their existing paths.

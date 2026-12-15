@@ -79,6 +79,7 @@ LEGACY_SCHEDULES = {
     "file_index_reconciliation": ("cron", {"hour": 1, "minute": 0}, True),
     "webhook_renewal": ("interval", {"hours": 6}, True),
     "solution_update_check": ("interval", {"hours": 6}, True),
+    "solution_auto_deploy": ("interval", {"minutes": 15}, True),
     "model_catalog_refresh": ("interval", {"hours": 4}, True),
     "solution_export_job_cleanup": ("interval", {"hours": 1}, False),
     "artifact_retention_cleanup": ("cron", {"hour": 3, "minute": 30}, False),

@@ -25,6 +25,8 @@ it("keeps Home and Global source inventories in separate cache entries", async (
 				enabled: true,
 				can_write: false,
 				workspace_bound: false,
+				auth_kind: "app" as const,
+				webhook_enabled: false,
 				repositories: [
 					{
 						id: 9,
@@ -71,6 +73,8 @@ it("lists only enabled sources for the exact target and selects a pinned reposit
 				enabled: true,
 				can_write: false,
 				workspace_bound: false,
+				auth_kind: "app" as const,
+				webhook_enabled: false,
 				repositories: [
 					{
 						id: 9,
@@ -128,6 +132,8 @@ it("requires a named connection before presenting its authorized repositories", 
 				enabled: true,
 				can_write: false,
 				workspace_bound: false,
+				auth_kind: "app" as const,
+				webhook_enabled: false,
 				repositories: [
 					{
 						id: 9,
@@ -214,6 +220,8 @@ it("does not mark a newly selected connection unavailable before its repository 
 				enabled: true,
 				can_write: false,
 				workspace_bound: false,
+				auth_kind: "app" as const,
+				webhook_enabled: false,
 				repositories: [],
 			},
 		],
@@ -243,6 +251,11 @@ it("keeps private coordinates in the connection picker and disconnects explicitl
 			repoUrl="https://github.com/acme/private"
 			subpath="pkg"
 			gitRef="main"
+			gitTracking="branch"
+			gitAutoDeploy="off"
+			webhookEnabled={false}
+			onTrackingChange={vi.fn()}
+			onAutoDeployChange={vi.fn()}
 			onSubpathChange={vi.fn()}
 			onRefChange={vi.fn()}
 			onDisconnect={disconnect}
@@ -255,9 +268,10 @@ it("keeps private coordinates in the connection picker and disconnects explicitl
 	expect(disconnect).toHaveBeenCalledOnce();
 });
 
-it("offers branches, tags, and releases while retaining an explicit ref field", async () => {
+it("offers tags and releases alongside manual entry", async () => {
 	vi.mocked(listGitHubRefs).mockResolvedValue({
 		repository: "acme/private",
+		latest_release: "v1.0.0",
 		branches: [{ name: "main", value: "main", protected: false }],
 		tags: [{ name: "v1.2.2", value: "v1.2.2" }],
 		releases: [
@@ -277,17 +291,21 @@ it("offers branches, tags, and releases while retaining an explicit ref field", 
 			organizationId="org"
 			sourceId="source"
 			gitRef=""
+			gitTracking="ref"
+			gitAutoDeploy="off"
+			onTrackingChange={vi.fn()}
+			onAutoDeployChange={vi.fn()}
 			onChange={change}
 		/>,
 	);
 
 	const user = userEvent.setup();
-	await user.click(screen.getByRole("combobox", { name: "Reference" }));
+	await user.click(screen.getByRole("combobox", { name: "Release or Tag" }));
 	await waitFor(() => expect(listGitHubRefs).toHaveBeenCalled());
 	await act(async () => {
 		await vi.mocked(listGitHubRefs).mock.results[0]?.value;
 	});
-	await screen.findByRole("option", { name: /^Branch: main/ });
+	await screen.findByRole("option", { name: /^Tag: v1.2.2/ });
 	expect(
 		screen.getByRole("option", { name: /^Tag: v1.2.2/ }),
 	).toBeInTheDocument();
@@ -304,13 +322,119 @@ it("offers branches, tags, and releases while retaining an explicit ref field", 
 		"org",
 		"source",
 	);
-	await user.click(screen.getByRole("combobox", { name: "Reference" }));
+	await user.click(screen.getByRole("combobox", { name: "Release or Tag" }));
 	await user.click(
 		screen.getByRole("option", { name: "Enter a Reference Manually" }),
 	);
+	expect(screen.getByLabelText("Git Reference")).toBeInTheDocument();
+});
+
+it("offers latest stable release tracking and opt-in automatic deployments", async () => {
+	vi.mocked(listGitHubRefs).mockResolvedValue({
+		repository: "acme/private",
+		latest_release: "v1.0.0",
+		branches: [
+			{ name: "main", value: "main", protected: false },
+			{ name: "production", value: "production", protected: false },
+		],
+		tags: [
+			{ name: "v1.0.0", value: "v1.0.0" },
+			{ name: "v2.0.0-beta", value: "v2.0.0-beta" },
+		],
+		releases: [
+			{
+				name: "Beta v2.0.0",
+				tag_name: "v2.0.0-beta",
+				value: "v2.0.0-beta",
+				prerelease: true,
+				draft: false,
+			},
+			{
+				name: "Stable v1.0.0",
+				tag_name: "v1.0.0",
+				value: "v1.0.0",
+				prerelease: false,
+				draft: false,
+			},
+		],
+	});
+	const onTrackingChange = vi.fn();
+	const onAutoDeployChange = vi.fn();
+	const view = renderWithProviders(
+		<SolutionGitReferencePicker
+			repoUrl="https://github.com/acme/private"
+			organizationId="org"
+			sourceId="source"
+			gitRef="main"
+			onChange={vi.fn()}
+			{...{
+				gitTracking: "branch",
+				gitAutoDeploy: "off",
+				webhookEnabled: true,
+				onTrackingChange,
+				onAutoDeployChange,
+			}}
+		/>,
+	);
+
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("combobox", { name: "Deploy From" }));
+	await waitFor(() => expect(listGitHubRefs).toHaveBeenCalled());
+	await screen.findByRole("option", {
+		name: /Latest Stable Release.*v1\.0\.0/i,
+	});
+	await user.click(
+		screen.getByRole("option", { name: /Latest Stable Release/i }),
+	);
+	expect(onTrackingChange).toHaveBeenCalledWith("latest_release");
 	expect(
-		screen.getByLabelText("Reference (branch, tag, or release)"),
+		screen.getByRole("switch", { name: "Automatic Deployments" }),
+	).not.toBeChecked();
+	await user.click(
+		screen.getByRole("switch", { name: "Automatic Deployments" }),
+	);
+	expect(onAutoDeployChange).toHaveBeenCalledWith("webhook");
+
+	view.rerender(
+		<SolutionGitReferencePicker
+			repoUrl="https://github.com/acme/private"
+			organizationId="org"
+			sourceId="source"
+			gitRef=""
+			gitTracking="branch"
+			gitAutoDeploy="off"
+			webhookEnabled={true}
+			onChange={vi.fn()}
+			onTrackingChange={onTrackingChange}
+			onAutoDeployChange={onAutoDeployChange}
+		/>,
+	);
+	await user.click(screen.getByRole("combobox", { name: "Branch" }));
+	expect(
+		screen.getByRole("option", { name: "Branch: production" }),
 	).toBeInTheDocument();
+
+	view.rerender(
+		<SolutionGitReferencePicker
+			repoUrl="https://github.com/acme/private"
+			organizationId="org"
+			sourceId="source"
+			gitRef=""
+			gitTracking="ref"
+			gitAutoDeploy="off"
+			webhookEnabled={true}
+			onChange={vi.fn()}
+			onTrackingChange={onTrackingChange}
+			onAutoDeployChange={onAutoDeployChange}
+		/>,
+	);
+	await user.click(screen.getByRole("combobox", { name: "Release or Tag" }));
+	expect(
+		screen.queryByRole("option", { name: /Beta v2\.0\.0/i }),
+	).not.toBeInTheDocument();
+	expect(
+		screen.queryByRole("option", { name: /v2\.0\.0-beta/i }),
+	).not.toBeInTheDocument();
 });
 
 it("shows a selected default ref before the reference list is loaded", () => {
@@ -320,6 +444,10 @@ it("shows a selected default ref before the reference list is loaded", () => {
 			organizationId={null}
 			sourceId="source"
 			gitRef=""
+			gitTracking="branch"
+			gitAutoDeploy="off"
+			onTrackingChange={vi.fn()}
+			onAutoDeployChange={vi.fn()}
 			onChange={vi.fn()}
 		/>,
 	);
@@ -329,10 +457,14 @@ it("shows a selected default ref before the reference list is loaded", () => {
 			organizationId={null}
 			sourceId="source"
 			gitRef="main"
+			gitTracking="branch"
+			gitAutoDeploy="off"
+			onTrackingChange={vi.fn()}
+			onAutoDeployChange={vi.fn()}
 			onChange={vi.fn()}
 		/>,
 	);
-	expect(
-		screen.getByLabelText("Reference (branch, tag, or release)"),
-	).toHaveValue("main");
+	expect(screen.getByRole("combobox", { name: "Branch" })).toHaveTextContent(
+		"Branch: main",
+	);
 });

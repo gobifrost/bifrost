@@ -23,7 +23,12 @@ test("registers and authorizes an App for connection review", async ({
 			);
 			expect(manifest.default_permissions).toEqual({ contents: "write" });
 			expect(manifest.public).toBe(false);
-			expect(manifest.hook_attributes.active).toBe(false);
+			expect(manifest.hook_attributes.active).toBe(true);
+			expect(manifest.hook_attributes.url).toMatch(
+				/\/api\/github\/webhook$/,
+			);
+			expect(manifest.default_events).toEqual(["push", "release"]);
+			expect(manifest.hook_attributes).not.toHaveProperty("secret");
 			await route.fulfill({
 				status: 302,
 				headers: {

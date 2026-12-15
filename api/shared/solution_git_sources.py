@@ -17,6 +17,7 @@ from cryptography.fernet import InvalidToken
 from shared.github_git_app import GitAppCredentials, SETUP_TTL, _pages, _request, app_jwt, existing_app, fail
 from shared.models import (
     GitAppSetupResponse,
+    SolutionTokenRequest,
     SolutionGitReference,
     SolutionGitReferences,
     SolutionGitSource,
@@ -63,10 +64,13 @@ def _payload(row: SystemConfig) -> dict:
 
 
 def _public(row: SystemConfig, payload: dict) -> SolutionGitSource:
-    return SolutionGitSource(id=row.id, app_name=payload["app"]["name"],
+    app = payload.get("app", {})
+    label = app.get("name") or "Personal Access Token"
+    return SolutionGitSource(id=row.id, app_name=label,
+        auth_kind=payload.get("auth_kind", "app"), webhook_enabled=bool(app.get("webhook_secret")),
         installation_id=payload["installation_id"], organization_id=row.organization_id,
         enabled=payload["enabled"], repositories=payload["repositories"],
-        name=payload.get("name") or payload["app"]["name"],
+        name=payload.get("name") or label,
         can_write=bool(payload.get("can_write")),
         workspace_bound=bool(payload.get("workspace_bound")))
 
@@ -153,7 +157,11 @@ async def save_verified_source(db: AsyncSession, setup: dict, scope: UUID | None
         repositories = existing_payload["repositories"]
     repositories = [repo for repo in repositories if repo["id"] != setup["repository"]["id"]]
     repositories.append(setup["repository"])
-    payload = {"app": setup["app"], "installation_id": setup["installation_id"],
+    app = dict(setup["app"])
+    # Adding another repository can reuse an older registration snapshot.
+    if secret := existing_payload.get("app", {}).get("webhook_secret"):
+        app["webhook_secret"] = secret
+    payload = {"app": app, "installation_id": setup["installation_id"],
                "repositories": repositories, "generation": str(uuid4()), "enabled": True,
                "name": setup.get("connection_name") or existing_payload.get("name") or setup["app"]["name"],
                "can_write": bool(existing_payload.get("can_write")) or bool(setup.get("allow_workspace_write")),
@@ -254,6 +262,8 @@ async def workspace_setup_from_source(
 async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None) -> GitAppSetupResponse:
     if source_id:
         _, payload = await load_source(db, source_id, target_scope, allow_disabled=True)
+        if payload.get("auth_kind") == "pat":
+            raise fail("Select a GitHub App connection to manage repositories.", 409)
         app = payload["app"]
         allow_workspace_write = bool(payload.get("can_write"))
     else:
@@ -265,7 +275,7 @@ async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scop
     # Reuse registration credentials, then require fresh GitHub user consent
     # and repository selection. Never reuse the workspace repository binding.
     return await existing_app(db, {key: value for key, value in copy.deepcopy(app).items()
-                                  if key in {"id", "client_id", "private_key", "client_secret"}}, user_id, scope,
+                                  if key in {"id", "client_id", "private_key", "client_secret", "webhook_secret"}}, user_id, scope,
                               purpose="solution", source_scope=target_scope,
                               allow_workspace_write=allow_workspace_write)
 
@@ -299,12 +309,62 @@ class SolutionGitCredentials(GitAppCredentials):
         return token
 
 
-async def resolve_credentials(db: AsyncSession, source_id: UUID, scope: UUID | None, repo_url: str) -> SolutionGitCredentials:
+class SolutionTokenCredentials:
+    """A dedicated Solution PAT, bound to one verified repository in one scope."""
+
+    def __init__(self, db: AsyncSession, row: SystemConfig, payload: dict, repository: dict):
+        self.db, self.row, self.repository = db, row, repository
+        self.generation = payload["generation"]
+        self.repo_url = "https://github.com/" + repository_name("https://github.com/" + repository["full_name"])
+
+    async def _current(self) -> dict:
+        _, payload = await load_source(self.db, self.row.id, self.row.organization_id)
+        if payload["generation"] != self.generation:
+            raise fail("The connection changed. Preview the repository again.", 409)
+        return payload
+
+    async def verify(self) -> str:
+        token = (await self._current())["token"]
+        repo = await _token_repository(token, self.repository["full_name"])
+        if repo["id"] != self.repository["id"]:
+            raise fail("The selected repository was replaced. Reconnect it before fetching.", 403)
+        return token
+
+
+async def _token_repository(token: str, name: str) -> dict:
+    from src.services.github_api import GitHubAPIClient, GitHubAPIError
+    try:
+        repo = await GitHubAPIClient(token).repository_metadata(name)
+    except GitHubAPIError:
+        raise fail("Check the repository name and the token's repository access.", 403) from None
+    if repo["full_name"].casefold() != name.casefold():
+        raise fail("Select the repository using its current owner and name.", 403)
+    return {key: repo[key] for key in ("id", "full_name", "private", "default_branch")}
+
+
+async def save_token_source(db: AsyncSession, body: SolutionTokenRequest, scope: UUID | None, updated_by: str) -> SolutionGitSource:
+    name = repository_name("https://github.com/" + body.repository.strip().removeprefix("https://github.com/"))
+    token = body.token.get_secret_value().strip()
+    if not token or not body.name.strip():
+        raise fail("Enter a connection name and personal access token.", 422)
+    repo = await _token_repository(token, name)
+    row = SystemConfig(id=uuid4(), category=CATEGORY, key=f"pat:{uuid4()}", organization_id=scope, created_by=updated_by)
+    payload = {"auth_kind": "pat", "token": token, "installation_id": 0, "name": body.name.strip(),
+               "repositories": [repo], "enabled": True, "generation": str(uuid4())}
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    db.add(row)
+    await db.commit()
+    return _public(row, payload)
+
+
+async def resolve_credentials(db: AsyncSession, source_id: UUID, scope: UUID | None, repo_url: str) -> SolutionGitCredentials | SolutionTokenCredentials:
     name = repository_name(repo_url)
     row, payload = await load_source(db, source_id, scope)
     repository = next((repo for repo in payload["repositories"] if repo["full_name"].casefold() == name.casefold()), None)
     if repository is None:
         raise fail("This repository is not authorized by the selected Solution source.", 403)
+    if payload.get("auth_kind") == "pat":
+        return SolutionTokenCredentials(db, row, payload, repository)
     return SolutionGitCredentials(db, row, payload, repository)
 
 
@@ -315,24 +375,19 @@ async def list_repository_references(
     repo_url: str,
 ) -> SolutionGitReferences:
     """List checkoutable Solution refs through exactly the selected access path."""
-    from src.services.github_api import GitHubAPIClient, GitHubAPIError
+    from src.services.github_api import GitHubAPIError
 
     repository = repository_name(repo_url)
     try:
-        if source_id is None:
-            client = GitHubAPIClient()
-        else:
-            if db is None:
-                raise fail("An authenticated database scope is required for the selected GitHub source.", 409)
-            credentials = await resolve_credentials(db, source_id, scope, repo_url)
-            client = GitHubAPIClient(await credentials.verify())
-        branches, tags, releases = await asyncio.gather(
+        client = await github_client_for_repository(db, source_id, scope, repo_url)
+        branches, tags, releases, latest = await asyncio.gather(
             client.list_branches(repository), client.list_tags(repository), client.list_releases(repository),
+            client.latest_stable_release(repository),
         )
     except GitHubAPIError as exc:
         raise fail("GitHub could not list Solution references for this repository.", 502) from exc
     return SolutionGitReferences(
-        repository=repository,
+        repository=repository, latest_release=latest,
         branches=[SolutionGitReference(name=item["name"], value=item["name"], protected=item["protected"]) for item in branches],
         tags=[SolutionGitReference(name=item["name"], value=item["name"]) for item in tags],
         releases=[SolutionGitReference(name=item["name"], value=item["tag_name"], tag_name=item["tag_name"],
@@ -370,3 +425,64 @@ async def clone_solution_repository(db: AsyncSession | None, source_id: UUID | N
     else:
         from src.services.solutions.git_sync import clone_repo_to_dir
         await clone_repo_to_dir(repo_url, dest, ref=ref)
+
+
+async def github_client_for_repository(db: AsyncSession | None, source_id: UUID | None, scope: UUID | None, repo_url: str):
+    from src.services.github_api import GitHubAPIClient
+
+    repository_name(repo_url)
+    if source_id is None:
+        return GitHubAPIClient()
+    if db is None:
+        raise fail("An authenticated database scope is required for this connection.", 409)
+    credentials = await resolve_credentials(db, source_id, scope, repo_url)
+    return GitHubAPIClient(await credentials.verify())
+
+
+async def resolve_tracking_ref(db: AsyncSession, source_id: UUID | None, scope: UUID | None, repo_url: str,
+                               tracking: str, ref: str | None) -> str | None:
+    if tracking != "latest_release":
+        return ref
+    from src.services.github_api import GitHubAPIError
+
+    client = await github_client_for_repository(db, source_id, scope, repo_url)
+    try:
+        tag = await client.latest_stable_release(repository_name(repo_url))
+    except GitHubAPIError:
+        raise fail("Could not check the latest stable GitHub release.", 502) from None
+    if not tag:
+        raise fail("No stable release is available. Publish a stable release or choose a branch.", 422)
+    return tag
+
+
+def verify_checkout(work: Path, tracking: str, ref: str | None) -> str | None:
+    """Git clone --branch prefers a branch over a same-named tag. Fail closed."""
+    if tracking == "ref":
+        return None
+    from git import Repo
+    with Repo(work) as repo:
+        if tracking == "latest_release":
+            if not ref or not repo.head.is_detached or repo.commit("refs/tags/" + ref) != repo.head.commit:
+                raise fail("The release tag did not resolve to a unique checkout. Check for a matching branch name.", 409)
+        elif repo.head.is_detached or (ref and repo.active_branch.name != ref):
+            raise fail("Select an existing branch to track commits.", 422)
+        return repo.head.commit.hexsha
+
+
+async def validate_delivery(db: AsyncSession, source_id: UUID | None, scope: UUID | None, url: str | None,
+                            tracking: str, ref: str | None, frequency: str, connected: bool) -> None:
+    if tracking == "latest_release" and ref:
+        raise fail("Latest Stable Release cannot be combined with a branch or tag.", 422)
+    if frequency == "off" and tracking == "ref":
+        return
+    if not connected or not url:
+        raise fail("Connect a GitHub repository before enabling updates.", 422)
+    repository_name(url)
+    if frequency != "off" and tracking == "ref":
+        raise fail("Choose a branch or Latest Stable Release for automatic deployments.", 422)
+    if frequency == "webhook":
+        if source_id is not None:
+            _, payload = await load_source(db, source_id, scope)
+            if payload.get("app", {}).get("webhook_secret"):
+                return
+        raise fail("Immediate deployments require a GitHub App with webhooks enabled.", 422)

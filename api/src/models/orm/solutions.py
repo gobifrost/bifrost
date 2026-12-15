@@ -126,6 +126,8 @@ class Solution(Base):
 
     def __init__(self, **kw):
         kw.setdefault("status", "active")
+        kw.setdefault("git_tracking", "ref")
+        kw.setdefault("git_auto_deploy", "off")
         super().__init__(**kw)
 
     # Source mode (§3.9). Disconnected (default): deploy is the only writer.
@@ -147,6 +149,11 @@ class Solution(Base):
     # Git ref (branch or tag) the connected install tracks. None => the repo's
     # default branch. Lets a consumer pin to a tag while detection still reads
     # the descriptor version: at that ref's HEAD.
+    git_tracking: Mapped[str] = mapped_column(String(24), default="ref", server_default="ref")
+    git_auto_deploy: Mapped[str] = mapped_column(String(16), default="off", server_default="off")
+    git_auto_deploy_user_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    git_last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    git_deployed_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     git_ref: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
 
     # Newest descriptor version available at the connected repo's ref HEAD, when

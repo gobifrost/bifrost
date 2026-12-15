@@ -228,7 +228,7 @@ _METADATA = MappingProxyType(
                     execution_class="build",
                 ),
                 display_name="Solution Git Syncs",
-                payload_version=2,
+                payload_version=3,
                 description="Pulls and compiles connected Solution apps in an isolated pod.",
             ),
             _metadata(

@@ -73,13 +73,13 @@ def _render_connections(rows: list[dict[str, Any]]) -> None:
 @pass_resolver
 @run_async
 async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwargs: Any) -> None:
-    """List saved GitHub App connections available in the current workspace."""
+    """List saved GitHub connections available in the current workspace."""
     response = await client.get("/api/github/connections")
     _check_response(response, "Could not read GitHub connections")
 
     def render(rows: list[dict[str, Any]]) -> None:
         if not rows:
-            click.echo("No saved GitHub Apps.")
+            click.echo("No saved GitHub connections.")
         for row in rows:
             access = "Read and write" if row["can_write"] else "Read only"
             if row.get("workspace_bound"):
@@ -193,7 +193,7 @@ async def _latest_app_setup(client: BifrostClient, source: str) -> dict[str, Any
 
 @connections_group.command("setup")
 @click.option("--source", type=SOURCE_TYPES, default="workspace", show_default=True)
-@click.option("--personal-token", is_flag=True, help="Open Personal Access Token setup for Workspace Sync.")
+@click.option("--personal-token", is_flag=True, help="Open personal token setup for the selected source.")
 @click.option("--reuse-workspace-app", is_flag=True, help="Start private Solution access using the workspace App.")
 @click.option("--org", help="Solution organization ID or name. Defaults to your organization.")
 @click.option("--global", "is_global", is_flag=True, help="Use the Global Solution scope.")
@@ -208,8 +208,8 @@ async def setup_connection(
     """Open GitHub setup in Bifrost. GitHub approvals happen in the browser."""
     if source == "workspace" and (org is not None or is_global or reuse_workspace_app):
         raise click.UsageError("--org, --global and --reuse-workspace-app apply only to Solution repositories.", ctx)
-    if source == "solution" and personal_token:
-        raise click.UsageError("--personal-token applies only to Workspace Sync.", ctx)
+    if personal_token and reuse_workspace_app:
+        raise click.UsageError("Choose a personal token or a workspace App.", ctx)
     scope = None
     if source == "solution" and (org is not None or is_global or reuse_workspace_app):
         organization_id = await _resolve_install_org(client, org, is_global)
@@ -217,7 +217,9 @@ async def setup_connection(
         if reuse_workspace_app:
             response = await client.post("/api/github/app/reuse", json={"organization_id": organization_id})
             _check_response(response, "Could not reuse the workspace App")
-    url = _setup_url(client, "token" if personal_token else source, scope)
+    url = _setup_url(client, "token" if personal_token and source == "workspace" else source, scope)
+    if personal_token and source == "solution":
+        url += "&auth=token"
     click.echo(url)
     if not no_browser and _can_open_browser():
         _open_setup_url(url)

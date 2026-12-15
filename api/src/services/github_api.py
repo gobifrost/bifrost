@@ -964,6 +964,35 @@ class GitHubAPIClient:
         logger.debug(f"Found {len(branches)} branches in {log_safe(repo)}")
         return branches
 
+    async def repository_metadata(self, repo: str) -> dict:
+        return await self._request("GET", f"/repos/{_validate_repo(repo)}")
+
+    async def get_checkout_sha(self, repo: str, tracking: str, ref: str | None) -> str:
+        """Resolve a branch or release to its commit, including annotated tags."""
+        if tracking == "branch" and not ref:
+            ref = (await self.repository_metadata(repo)).get("default_branch")
+        if tracking not in {"branch", "latest_release"} or not ref or ".." in ref or ref.startswith(("-", "/")):
+            raise GitHubAPIError("Invalid Solution deployment reference.")
+        kind = "heads" if tracking == "branch" else "tags"
+        commit = await self._request("GET", f"/repos/{_validate_repo(repo)}/commits/{kind}/{quote(ref, safe='/')}")
+        sha = commit.get("sha")
+        if not isinstance(sha, str) or not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", sha):
+            raise GitHubAPIError("GitHub did not return a valid deployment commit.")
+        return sha
+
+    async def latest_stable_release(self, repo: str) -> str | None:
+        """GitHub's Latest designation is repository-wide and can override publication order."""
+        try:
+            release = await self._request("GET", f"/repos/{_validate_repo(repo)}/releases/latest")
+        except GitHubNotFoundError:
+            return None
+        if release.get("draft") is not False or release.get("prerelease") is not False:
+            return None
+        tag = release.get("tag_name")
+        if not isinstance(tag, str) or not tag.strip() or tag.startswith("-"):
+            return None
+        return tag
+
     async def list_tags(self, repo: str) -> list[dict]:
         """List the first page of repository tags without exposing provider data."""
         endpoint = f"/repos/{_validate_repo(repo)}/tags?per_page=100"

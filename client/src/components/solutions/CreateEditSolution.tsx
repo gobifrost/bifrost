@@ -114,6 +114,9 @@ export type InstallDestination = "workspace" | "solution";
 /** Where the package comes from — the second decision, after destination. */
 export type InstallSource = "repo" | "zip";
 
+type GitTracking = "ref" | "branch" | "latest_release";
+type GitAutoDeploy = "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
+
 export type CreateEditSolutionMode =
 	| {
 			kind: "create";
@@ -379,10 +382,16 @@ function GitRepoSection({
 	repoUrl,
 	subpath,
 	gitRef,
+	gitTracking,
+	gitAutoDeploy,
+	webhookEnabled,
+	legacyRef,
 	organizationId,
 	onRepoUrlChange,
 	onSubpathChange,
 	onRefChange,
+	onTrackingChange,
+	onAutoDeployChange,
 	onDisconnect,
 }: {
 	slug: string | null;
@@ -390,10 +399,16 @@ function GitRepoSection({
 	repoUrl: string;
 	subpath: string;
 	gitRef: string;
+	gitTracking: GitTracking;
+	gitAutoDeploy: GitAutoDeploy;
+	webhookEnabled: boolean;
+	legacyRef: boolean;
 	organizationId: string | null;
 	onRepoUrlChange: (url: string) => void;
 	onSubpathChange: (subpath: string) => void;
 	onRefChange: (gitRef: string) => void;
+	onTrackingChange: (tracking: GitTracking) => void;
+	onAutoDeployChange: (autoDeploy: GitAutoDeploy) => void;
 	onDisconnect: () => void;
 }) {
 	const repoUrlId = useId();
@@ -457,8 +472,14 @@ function GitRepoSection({
 				organizationId={organizationId}
 				sourceId={null}
 				gitRef={gitRef}
+				gitTracking={gitTracking}
+				gitAutoDeploy={gitAutoDeploy}
+				webhookEnabled={webhookEnabled}
+				legacyRef={legacyRef}
 				inputTestId="git-repo-ref"
 				onChange={onRefChange}
+				onTrackingChange={onTrackingChange}
+				onAutoDeployChange={onAutoDeployChange}
 			/>
 			<div className="flex flex-wrap items-center gap-2">
 				{tokenSaved && !isLoading && !isError && (
@@ -539,6 +560,7 @@ function SolutionGitSection(
 		organizationId: string | null;
 		sourceId: string | null;
 		onSourceIdChange: (id: string | null) => void;
+		onWebhookEnabledChange: (enabled: boolean) => void;
 	},
 ) {
 	return (
@@ -547,21 +569,33 @@ function SolutionGitSection(
 				organizationId={props.organizationId}
 				sourceId={props.sourceId}
 				repoUrl={props.repoUrl}
-				onChange={(sourceId, url, branch) => {
+				onChange={(sourceId, url, branch, webhookEnabled) => {
 					props.onSourceIdChange(sourceId);
 					if (url !== undefined) props.onRepoUrlChange(url);
-					if (branch !== undefined) props.onRefChange(branch);
+					props.onAutoDeployChange("off");
+					props.onRefChange(
+						props.gitTracking === "branch" ? (branch ?? "") : "",
+					);
+					if (webhookEnabled !== undefined)
+						props.onWebhookEnabledChange(webhookEnabled);
 				}}
+				onWebhookEnabledChange={props.onWebhookEnabledChange}
 			/>
 			{props.sourceId !== null ? (
 				<PrivateSolutionRepositoryFields
 					repoUrl={props.repoUrl}
 					subpath={props.subpath}
 					gitRef={props.gitRef}
+					gitTracking={props.gitTracking}
+					gitAutoDeploy={props.gitAutoDeploy}
+					webhookEnabled={props.webhookEnabled}
+					legacyRef={props.legacyRef}
 					organizationId={props.organizationId}
 					sourceId={props.sourceId}
 					onSubpathChange={props.onSubpathChange}
 					onRefChange={props.onRefChange}
+					onTrackingChange={props.onTrackingChange}
+					onAutoDeployChange={props.onAutoDeployChange}
 					onDisconnect={props.onDisconnect}
 				/>
 			) : (
@@ -1144,6 +1178,9 @@ function CreateBody({
 	const [gitSourceId, setGitSourceId] = useState<string | null>(null);
 	const [gitSubpath, setGitSubpath] = useState("");
 	const [gitRef, setGitRef] = useState("");
+	const [gitTracking, setGitTracking] = useState<GitTracking>("branch");
+	const [gitAutoDeploy, setGitAutoDeploy] = useState<GitAutoDeploy>("off");
+	const [webhookEnabled, setWebhookEnabled] = useState(false);
 	const [dragging, setDragging] = useState(false);
 
 	// Monotonic guard so a stale preview response (scope changed while one was
@@ -1229,7 +1266,12 @@ function CreateBody({
 						git_source_id: gitSourceId,
 						git_connected: true,
 						repo_subpath: gitSubpath.trim() || null,
-						git_ref: gitRef.trim() || null,
+						git_ref:
+							gitTracking === "latest_release"
+								? null
+								: gitRef.trim() || null,
+						git_tracking: gitTracking,
+						git_auto_deploy: gitAutoDeploy,
 					} as SolutionUpdate);
 				} catch (err: unknown) {
 					toast.error(
@@ -1464,6 +1506,13 @@ function CreateBody({
 								repoUrl={gitRepoUrl}
 								subpath={gitSubpath}
 								gitRef={gitRef}
+								gitTracking={gitTracking}
+								gitAutoDeploy={gitAutoDeploy}
+								webhookEnabled={webhookEnabled}
+								legacyRef={false}
+								onTrackingChange={setGitTracking}
+								onAutoDeployChange={setGitAutoDeploy}
+								onWebhookEnabledChange={setWebhookEnabled}
 								onRepoUrlChange={setGitRepoUrl}
 								onSubpathChange={setGitSubpath}
 								onRefChange={setGitRef}
@@ -1628,6 +1677,11 @@ function RepoBody({
 	const [gitSourceId, setGitSourceId] = useState<string | null>(null);
 	const [subpath, setSubpath] = useState(initialRepo?.subpath ?? "");
 	const [gitRef, setGitRef] = useState(initialRepo?.ref ?? "");
+	const [gitTracking, setGitTracking] = useState<GitTracking>(
+		initialRepo?.ref ? "ref" : "branch",
+	);
+	const [gitAutoDeploy, setGitAutoDeploy] = useState<GitAutoDeploy>("off");
+	const [webhookEnabled, setWebhookEnabled] = useState(false);
 	const [preview, setPreview] = useState<SolutionInstallPreview | null>(null);
 	const [previewError, setPreviewError] = useState<string | null>(null);
 	const [installError, setInstallError] = useState<string | null>(null);
@@ -1649,7 +1703,9 @@ function RepoBody({
 		const sub = subpath.trim();
 		const ref = gitRef.trim();
 		if (sub) body.repo_subpath = sub;
-		if (ref) body.git_ref = ref;
+		body.git_tracking = gitTracking;
+		body.git_ref = gitTracking === "latest_release" ? null : ref || null;
+		body.git_auto_deploy = gitTracking === "ref" ? "off" : gitAutoDeploy;
 		return body;
 	}
 
@@ -1692,7 +1748,9 @@ function RepoBody({
 	});
 
 	const isUpgrade = (preview?.existing_install ?? null) !== null;
-	const canResolve = repoUrl.trim() !== "";
+	const canResolve =
+		repoUrl.trim() !== "" &&
+		(gitTracking !== "ref" || gitRef.trim() !== "");
 
 	return (
 		<>
@@ -1701,10 +1759,10 @@ function RepoBody({
 					{isUpgrade && preview?.existing_install
 						? `Upgrade ${preview.existing_install.name} v${preview.existing_install.version ?? "?"} → v${preview?.version ?? "?"}`
 						: intent === "reactivate"
-							? "Reactivate from repository"
+							? "Reactivate From Repository"
 							: intent === "update"
-								? "Update from repository"
-								: "Install from a repository"}
+								? "Update From Repository"
+								: "Install From a Repository"}
 				</DialogTitle>
 				<DialogDescription>
 					Choose a repository and version to preview the Solution.
@@ -1729,15 +1787,21 @@ function RepoBody({
 					organizationId={orgId}
 					sourceId={gitSourceId}
 					repoUrl={repoUrl}
-					onChange={(id, url, branch) => {
+					onChange={(id, url, branch, sourceWebhookEnabled) => {
 						setGitSourceId(id);
 						if (url !== undefined) setRepoUrl(url);
-						if (branch !== undefined) setGitRef(branch);
+						setGitAutoDeploy("off");
+						setGitRef(
+							gitTracking === "branch" ? (branch ?? "") : "",
+						);
+						if (sourceWebhookEnabled !== undefined)
+							setWebhookEnabled(sourceWebhookEnabled);
 						clearPreview();
 					}}
 					disabled={
 						previewMutation.isPending || installMutation.isPending
 					}
+					onWebhookEnabledChange={setWebhookEnabled}
 				/>
 				<div className="space-y-3">
 					{gitSourceId === null && (
@@ -1786,33 +1850,30 @@ function RepoBody({
 						organizationId={orgId}
 						sourceId={gitSourceId}
 						gitRef={gitRef}
+						gitTracking={gitTracking}
+						gitAutoDeploy={gitAutoDeploy}
+						webhookEnabled={webhookEnabled}
 						inputTestId="repo-ref"
 						disabled={previewMutation.isPending}
 						onChange={(value) => {
 							setGitRef(value);
 							clearPreview();
 						}}
+						onTrackingChange={(value) => {
+							setGitTracking(value);
+							clearPreview();
+						}}
+						onAutoDeployChange={(value) => {
+							setGitAutoDeploy(value);
+							clearPreview();
+						}}
 					/>
-					{!preview && (
-						<Button
-							type="button"
-							variant="outline"
-							data-testid="resolve-repo"
-							disabled={!canResolve || previewMutation.isPending}
-							onClick={() => previewMutation.mutate()}
-						>
-							{previewMutation.isPending && (
-								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
-							)}
-							Resolve
-						</Button>
-					)}
 				</div>
 
 				{previewMutation.isPending ? (
 					<div className="flex items-center gap-2 py-4 text-muted-foreground">
 						<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-						Resolving repository…
+						Loading preview…
 					</div>
 				) : previewError ? (
 					<div data-testid="repo-preview-error">
@@ -1839,16 +1900,33 @@ function RepoBody({
 				>
 					Cancel
 				</Button>
-				<Button
-					data-testid="confirm-install-repo"
-					onClick={() => session.run(() => installMutation.mutate())}
-					disabled={!preview || installMutation.isPending}
-				>
-					{installMutation.isPending && (
-						<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
-					)}
-					{isUpgrade ? "Upgrade" : "Install"}
-				</Button>
+				{!preview ? (
+					<Button
+						type="button"
+
+						data-testid="resolve-repo"
+						disabled={!canResolve || previewMutation.isPending}
+						onClick={() => previewMutation.mutate()}
+					>
+						{previewMutation.isPending && (
+							<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
+						)}
+						Preview Solution
+					</Button>
+				) : (
+					<Button
+						data-testid="confirm-install-repo"
+						onClick={() =>
+							session.run(() => installMutation.mutate())
+						}
+						disabled={installMutation.isPending}
+					>
+						{installMutation.isPending && (
+							<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
+						)}
+						{isUpgrade ? "Upgrade" : "Install"}
+					</Button>
+				)}
 			</DialogFooter>
 		</>
 	);
@@ -1881,6 +1959,16 @@ function EditBody({
 	);
 	const [gitSubpath, setGitSubpath] = useState(solution.repo_subpath ?? "");
 	const [gitRef, setGitRef] = useState(solution.git_ref ?? "");
+	const initialGitTracking: GitTracking = solution.git_connected
+		? (solution.git_tracking ?? (solution.git_ref ? "ref" : "branch"))
+		: "branch";
+	const [gitTracking, setGitTracking] =
+		useState<GitTracking>(initialGitTracking);
+	const initialGitAutoDeploy: GitAutoDeploy =
+		solution.git_auto_deploy ?? "off";
+	const [gitAutoDeploy, setGitAutoDeploy] =
+		useState<GitAutoDeploy>(initialGitAutoDeploy);
+	const [webhookEnabled, setWebhookEnabled] = useState(false);
 	// Explicit connection intent. Seeded from the install's current state; the
 	// Disconnect action flips it off (and clears the URL/subpath/ref), and
 	// typing a URL back in flips it on. A connected install with an edited URL
@@ -1903,11 +1991,15 @@ function EditBody({
 					? null
 					: gitSubpath.trim()
 				: null,
-			nextRef: nextConnected
-				? gitRef.trim() === ""
-					? null
-					: gitRef.trim()
-				: null,
+			nextRef:
+				nextConnected && gitTracking !== "latest_release"
+					? gitRef.trim() === ""
+						? null
+						: gitRef.trim()
+					: null,
+			nextTracking: gitTracking,
+			nextAutoDeploy:
+				nextConnected && gitTracking !== "ref" ? gitAutoDeploy : "off",
 		};
 	}
 
@@ -1924,8 +2016,14 @@ function EditBody({
 
 			// Connect when there's a URL and the user hasn't disconnected;
 			// disconnect otherwise. A disconnected install clears its repo coords.
-			const { nextConnected, nextUrl, nextSubpath, nextRef } =
-				gitConnectionDraft();
+			const {
+				nextConnected,
+				nextUrl,
+				nextSubpath,
+				nextRef,
+				nextTracking,
+				nextAutoDeploy,
+			} = gitConnectionDraft();
 			const enablingGitConnection =
 				nextConnected && !solution.git_connected;
 
@@ -1942,6 +2040,13 @@ function EditBody({
 				update.repo_subpath = nextSubpath;
 			if (enablingGitConnection || nextRef !== (solution.git_ref ?? null))
 				update.git_ref = nextRef;
+			if (enablingGitConnection || nextTracking !== initialGitTracking)
+				update.git_tracking = nextTracking;
+			if (
+				enablingGitConnection ||
+				nextAutoDeploy !== initialGitAutoDeploy
+			)
+				update.git_auto_deploy = nextAutoDeploy;
 
 			return updateSolution(solution.id, update);
 		},
@@ -1964,14 +2069,24 @@ function EditBody({
 			gitRepoUrl,
 			gitSubpath,
 			gitRef,
+			gitTracking,
+			gitAutoDeploy,
 		],
 		enabled: gitConnectConfirmOpen,
 		queryFn: () => {
-			const { nextUrl, nextSubpath, nextRef } = gitConnectionDraft();
+			const {
+				nextUrl,
+				nextSubpath,
+				nextRef,
+				nextTracking,
+				nextAutoDeploy,
+			} = gitConnectionDraft();
 			return previewSolutionFromRepo({
 				repo_url: nextUrl ?? "",
 				repo_subpath: nextSubpath,
 				git_ref: nextRef,
+				git_tracking: nextTracking,
+				git_auto_deploy: nextAutoDeploy,
 				organization_id: orgId,
 				git_source_id: gitSourceId,
 			});
@@ -2097,6 +2212,12 @@ function EditBody({
 								repoUrl={gitRepoUrl}
 								subpath={gitSubpath}
 								gitRef={gitRef}
+								gitTracking={gitTracking}
+								gitAutoDeploy={gitAutoDeploy}
+								webhookEnabled={webhookEnabled}
+								legacyRef={solution.git_tracking === "ref"}
+								onTrackingChange={setGitTracking}
+								onAutoDeployChange={setGitAutoDeploy}
 								onRepoUrlChange={(url) => {
 									setGitRepoUrl(url);
 									// Typing a URL on a disconnected install re-arms the connection.
@@ -2104,12 +2225,14 @@ function EditBody({
 								}}
 								onSubpathChange={setGitSubpath}
 								onRefChange={setGitRef}
+								onWebhookEnabledChange={setWebhookEnabled}
 								onDisconnect={() => {
 									setGitSourceId(null);
 									setConnected(false);
 									setGitRepoUrl("");
 									setGitSubpath("");
 									setGitRef("");
+									setGitAutoDeploy("off");
 								}}
 							/>
 							{saveMut.isError && (
