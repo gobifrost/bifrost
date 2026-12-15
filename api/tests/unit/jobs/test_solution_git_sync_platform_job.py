@@ -15,7 +15,7 @@ from src.jobs.platform.solution_git_sync import (
     run_solution_git_sync,
 )
 from src.models.orm.solutions import Solution
-from src.services.solutions.deploy import SolutionFinalizeIncomplete
+from src.services.solutions.deploy import SolutionFinalizeIncomplete, SolutionTableDataConflict
 from src.services.solutions.git_sync import NotASolutionWorkspace
 
 
@@ -109,8 +109,12 @@ async def test_solution_git_sync_retries_when_the_single_writer_only_queued_a_pe
 
 
 @pytest.mark.asyncio
-async def test_solution_git_sync_reports_invalid_workspace_as_structured_failure(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("failure", "code"), [
+    (NotASolutionWorkspace("descriptor missing"), "invalid_solution_workspace"),
+    (SolutionTableDataConflict("cannot remove populated table"), "solution_table_data_conflict"),
+])
+async def test_solution_git_sync_reports_non_retryable_deploy_failure(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str,
 ) -> None:
     solution = Solution(
         id=uuid4(),
@@ -130,7 +134,7 @@ async def test_solution_git_sync_reports_invalid_workspace_as_structured_failure
     )
     monkeypatch.setattr(
         "src.services.solutions.git_sync.sync",
-        AsyncMock(side_effect=NotASolutionWorkspace("descriptor missing")),
+        AsyncMock(side_effect=failure),
     )
 
     with pytest.raises(PlatformJobFailure) as error:
@@ -139,8 +143,9 @@ async def test_solution_git_sync_reports_invalid_workspace_as_structured_failure
             SolutionGitSyncPayload(solution_id=solution.id),
         )
 
-    assert error.value.code == "invalid_solution_workspace"
-    assert error.value.message == "descriptor missing"
+    assert error.value.code == code
+    assert error.value.message == str(failure)
+    assert error.value.retryable is False
 
 
 @pytest.mark.asyncio

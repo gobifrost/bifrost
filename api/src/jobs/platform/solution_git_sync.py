@@ -28,7 +28,7 @@ async def run_solution_git_sync(
     payload: SolutionGitSyncPayload,
 ) -> dict:
     """Pull one connected Solution through its existing single-writer sync."""
-    from src.services.solutions.deploy import SolutionFinalizeIncomplete
+    from src.services.solutions.deploy import SolutionFinalizeIncomplete, SolutionTableDataConflict
     from src.services.solutions.git_sync import NotASolutionWorkspace, sync
 
     await context.report("Loading connected Solution", percent=5)
@@ -52,6 +52,8 @@ async def run_solution_git_sync(
             synced = await sync(db, solution)
         except NotASolutionWorkspace as exc:
             raise PlatformJobFailure("invalid_solution_workspace", str(exc)) from exc
+        except SolutionTableDataConflict as exc:
+            raise PlatformJobFailure("solution_table_data_conflict", str(exc)) from exc
         except SolutionFinalizeIncomplete as exc:
             raise PlatformJobFailure(
                 "solution_git_finalize_incomplete",
