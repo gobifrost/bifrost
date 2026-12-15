@@ -328,6 +328,20 @@ test("selects a saved write connection and repository for Workspace Sync", async
 			path: testInfo.outputPath("add-connection.png"),
 			animations: "disabled",
 		});
+		const tokenSwitch = page.getByRole("switch", {
+			name: "Use a Personal Access Token",
+		});
+		await expect(tokenSwitch).not.toBeChecked();
+		await tokenSwitch.click();
+		const save = page.getByRole("button", { name: "Save Connection" });
+		await expect(save).toBeVisible();
+		await save.scrollIntoViewIfNeeded();
+		await page.screenshot({
+			path: testInfo.outputPath("add-token.png"),
+			animations: "disabled",
+		});
+		await tokenSwitch.click();
+		await expect(save).toBeHidden();
 		await page.getByRole("button", { name: "Close Setup" }).click();
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect(picker).toBeVisible();

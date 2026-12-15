@@ -21,6 +21,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { GitHubTokenSwitch } from "./GitHubTokenSwitch";
 import { GitHubHelp } from "./GitHubHelp";
 import { GitHubCredentialRemoval } from "./GitHubCredentialRemoval";
 import { GitHubAppSetup } from "./GitHubAppSetup";
@@ -85,8 +86,8 @@ export function GitHubConnections({
 	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
 		callbackSetup,
 	);
-	const [connectionMethod, setConnectionMethod] = useState<"app" | "token">(
-		initialAuth === "token" ? "token" : "app",
+	const [usingToken, setUsingToken] = useState(
+		!callbackSetup && initialAuth === "token",
 	);
 	const [tokenName, setTokenName] = useState("");
 	const [tokenRepository, setTokenRepository] = useState("");
@@ -162,7 +163,7 @@ export function GitHubConnections({
 								setWebhookSource(null);
 								setWebhookSecret("");
 								setWebhookUrl(null);
-								setConnectionMethod("app");
+								setUsingToken(false);
 								setOpen(true);
 							}
 						}}
@@ -317,7 +318,7 @@ export function GitHubConnections({
 													setWebhookSecret("");
 													setWebhookUrl(null);
 													setScope(c.organization_id);
-													setConnectionMethod("app");
+													setUsingToken(false);
 													setDraft(setup);
 													setOpen(true);
 												})
@@ -517,39 +518,9 @@ export function GitHubConnections({
 				)}
 				{open && (
 					<div className="space-y-3 border-t pt-4">
-						<div className="flex flex-wrap items-center gap-2">
-							<h4 className="mr-2 font-medium">
-								{draft
-									? "Manage Repositories"
-									: "Add Connection"}
-							</h4>
-							<Button
-								type="button"
-								size="sm"
-								variant={
-									connectionMethod === "app"
-										? "default"
-										: "outline"
-								}
-								aria-pressed={connectionMethod === "app"}
-								onClick={() => setConnectionMethod("app")}
-							>
-								GitHub App
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant={
-									connectionMethod === "token"
-										? "default"
-										: "outline"
-								}
-								aria-pressed={connectionMethod === "token"}
-								onClick={() => setConnectionMethod("token")}
-							>
-								Personal Access Token
-							</Button>
-						</div>
+						<h4 className="font-medium">
+							{draft ? "Manage Repositories" : "Add Connection"}
+						</h4>
 						<div className="space-y-2">
 							<Label htmlFor="connection-org">Available To</Label>
 							<OrganizationSelect
@@ -569,7 +540,22 @@ export function GitHubConnections({
 									: "Only Solutions installed in this organization can use this connection."}
 							</p>
 						</div>
-						{connectionMethod === "app" ? (
+						{!draft && (
+							<GitHubTokenSwitch
+								checked={usingToken}
+								disabled={pending}
+								onCheckedChange={(checked) => {
+									setUsingToken(checked);
+									setSolutionToken("");
+									setError(null);
+								}}
+							>
+								A GitHub App supports multiple repositories and
+								Workspace Sync. A personal token gives Solutions
+								read access to one repository.
+							</GitHubTokenSwitch>
+						)}
+						{!usingToken ? (
 							<GitHubAppSetup
 								key={String(scope) + draft?.setup_id}
 								purpose="solution"

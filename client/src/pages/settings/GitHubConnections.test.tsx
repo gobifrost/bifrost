@@ -240,3 +240,37 @@ it("assigns the organization only during connection setup", async () => {
 	).toHaveValue("global");
 	expect(await screen.findByText("Team")).toBeVisible();
 });
+
+it("defaults to App setup and clears the token when switching back", async () => {
+	const user = userEvent.setup();
+	renderWithProviders(
+		<GitHubConnections onClose={vi.fn()} open setOpen={vi.fn()} />,
+	);
+	const toggle = screen.getByRole("switch", {
+		name: "Use a Personal Access Token",
+	});
+	expect(toggle).not.toBeChecked();
+	expect(screen.getByText("Setup")).toBeVisible();
+	await user.click(toggle);
+	expect(screen.queryByText("Setup")).not.toBeInTheDocument();
+	await user.type(screen.getByLabelText("Personal Access Token"), "fixture");
+	await user.click(toggle);
+	expect(screen.getByText("Setup")).toBeVisible();
+	await user.click(toggle);
+	expect(screen.getByLabelText("Personal Access Token")).toHaveValue("");
+});
+
+it("opens the token form directly from a Solution setup link", () => {
+	renderWithProviders(
+		<GitHubConnections
+			onClose={vi.fn()}
+			open
+			setOpen={vi.fn()}
+			initialAuth="token"
+		/>,
+	);
+	expect(
+		screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+	).toBeChecked();
+	expect(screen.getByLabelText("Personal Access Token")).toBeVisible();
+});

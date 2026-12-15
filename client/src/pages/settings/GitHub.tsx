@@ -22,7 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { GitHubTokenSwitch } from "./GitHubTokenSwitch";
 
 import { GitHubHelp } from "./GitHubHelp";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -705,27 +705,19 @@ export function GitHub() {
 						!config?.configured &&
 						!appSetupId &&
 						!connectionJob && (
-							<div className="flex items-center gap-3 border-b pb-3">
-								<Switch
-									id="workspace-personal-token"
-									checked={usingToken}
-									disabled={saving || testingToken}
-									onCheckedChange={(checked) => {
-										setUsePersonalToken(checked);
-										void handleRepoSelection("");
-									}}
-								/>
-								<Label htmlFor="workspace-personal-token">
-									Use a Personal Access Token
-								</Label>
-								<GitHubHelp label="About Personal Access Tokens">
-									A GitHub App is the default for Workspace
-									Sync. Use a personal token if your team
-									already manages one for the workspace
-									repository. Validating a token saves it in
-									Bifrost.
-								</GitHubHelp>
-							</div>
+							<GitHubTokenSwitch
+								checked={usingToken}
+								disabled={saving || testingToken}
+								onCheckedChange={(checked) => {
+									setUsePersonalToken(checked);
+									void handleRepoSelection("");
+								}}
+							>
+								A GitHub App is the default for Workspace Sync.
+								Use a personal token if your team already manages
+								one for the workspace repository. Validating a
+								token saves it in Bifrost.
+							</GitHubTokenSwitch>
 						)}
 					<GitHubAppSetup
 						onPurposeDetected={resumeAppSetup}
