@@ -41,12 +41,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-	Tabs,
-	TabsContent,
-	TabsToolbar,
-	TabsTrigger,
-} from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { TabsToolbar } from "@/components/ui/tabs-toolbar";
 import { $api } from "@/lib/api-client";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { toast } from "sonner";
