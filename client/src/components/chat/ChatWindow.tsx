@@ -538,7 +538,7 @@ export function ChatWindow({
 				behavior: isStreaming ? "auto" : "smooth",
 			});
 		}
-	}, [hash, messages, systemEvents, isAtBottom, isStreaming]);
+	}, [hash, messages, systemEvents, readOnly, isAtBottom, isStreaming]);
 
 	// Handle send message
 	const handleSendMessage = async (

@@ -394,22 +394,16 @@ describe("ChatWindow — loading state", () => {
 });
 
 describe("ChatWindow — messages render & send", () => {
-	it("keeps a linked receipt focused when history restores its parent turn", () => {
-		const receipt = {
-			id: "linked",
-			role: "assistant",
-			content: "Linked receipt",
-			created_at: "2026-04-20T00:00:01Z",
-		};
-		messagesRef.data = [receipt];
-		const { rerender } = renderWithProviders(<ChatWindow conversationId="c-1" />, {
+	it("focuses the linked receipt when access resolves after the messages", () => {
+		messagesRef.data = [
+			{ id: "q", role: "user", content: "Question", created_at: "2026-04-20T00:00:00Z" },
+			{ id: "linked", role: "assistant", content: "Linked receipt", created_at: "2026-04-20T00:00:01Z" },
+		];
+		// The same messages move into a grouped turn once Chat confirms access.
+		const { rerender } = renderWithProviders(<ChatWindow conversationId="c-1" readOnly />, {
 			initialEntries: ["/chat/c-1#chat-message-linked"],
 		});
 		expect(screen.getByText("Linked receipt")).toHaveFocus();
-		messagesRef.data = [
-			{ id: "q", role: "user", content: "Question", created_at: "2026-04-20T00:00:00Z" },
-			receipt,
-		];
 		rerender(<ChatWindow conversationId="c-1" />);
 		expect(screen.getByText("Linked receipt")).toHaveFocus();
 		screen.getByText("Question").focus();
