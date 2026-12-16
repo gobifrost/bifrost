@@ -34,7 +34,7 @@ export type {
 } from "./use-workflow-hooks";
 
 export { useWorkflow } from "./use-workflow";
-export { ConnectionRequiredError } from "./use-workflow";
+export { isConnectionRequiredError, type ConnectionRequiredError } from "./connection-error";
 export type { UseWorkflowState } from "./use-workflow";
 
 export { useTable } from "./use-table";

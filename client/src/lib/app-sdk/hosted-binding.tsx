@@ -49,7 +49,9 @@ export {
 	TableAccessDeniedError,
 	TableNotFoundError,
 } from "./errors";
+export { isConnectionRequiredError, type ConnectionRequiredError } from "./connection-error";
 export type {
+	ConnectionPromptRequest,
 	BifrostContextValue,
 	BifrostHeaderNav,
 	BifrostHeaderProps,

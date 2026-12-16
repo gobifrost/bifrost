@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+import { isConnectionRequiredError } from "./hosted-binding";
 import { BifrostProvider } from "./provider";
 import { useWorkflow } from "./use-workflow";
 
@@ -98,6 +99,7 @@ describe("useWorkflow", () => {
 			kind: "integration",
 		}));
 		expect(rejections).toHaveLength(1);
+		expect(isConnectionRequiredError(rejections[0])).toBe(true);
 		expect(rejections[0].message).toBe("Connect your GitHub account to continue.");
 		expect(calls).toEqual(["https://dev.example/api/workflows/execute"]);
 	});
@@ -140,6 +142,7 @@ describe("useWorkflow", () => {
 			kind: "mcp_server",
 		}));
 		expect(rejections).toHaveLength(1);
+		expect(isConnectionRequiredError(rejections[0])).toBe(true);
 		expect(rejections[0]).toBeInstanceOf(Error);
 	});
 
@@ -282,6 +285,7 @@ describe("useWorkflow", () => {
     await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("error"));
     expect(onResult).not.toHaveBeenCalled();
     expect(rejections).toHaveLength(1);
+    expect(isConnectionRequiredError(rejections[0])).toBe(false);
     expect(rejections[0].message).toMatch(/failed/);
     // data must NOT be set to the failed run's null result
     expect(screen.getByTestId("data").textContent).toBe("null");

@@ -41,6 +41,7 @@ import {
   type ExecutionStreamEvent,
 } from "./execution-stream";
 import { useBifrostContext } from "./provider";
+import type { ConnectionRequiredError } from "./connection-error";
 
 export interface WorkflowLogEntry {
   level: string;
@@ -94,53 +95,35 @@ class ExecutionFetchError extends Error {
   }
 }
 
-type ConnectionKind = "integration" | "mcp_server";
-
 interface ConnectionErrorMetadata {
-	kind?: unknown;
-	connection_id?: unknown;
+  kind?: unknown;
+  connection_id?: unknown;
 }
 
 interface ConnectionErrorDetail {
-	message?: unknown;
-	error_type?: unknown;
-	metadata?: ConnectionErrorMetadata;
-}
-
-export class ConnectionRequiredError extends Error {
-	readonly connectionId: string;
-	readonly kind: ConnectionKind;
-
-	constructor(message: string, connectionId: string, kind: ConnectionKind) {
-		super(message);
-		this.name = "ConnectionRequiredError";
-		this.connectionId = connectionId;
-		this.kind = kind;
-	}
+  message?: unknown;
+  error_type?: unknown;
+  metadata?: ConnectionErrorMetadata;
 }
 
 function connectionRequiredError(
-	detail: unknown,
-	fallbackMessage = "A personal connection is required to continue.",
-	errorType?: unknown,
+  detail: unknown,
+  fallbackMessage = "A personal connection is required to continue.",
+  errorType?: unknown,
 ): ConnectionRequiredError | null {
-	if (!detail || typeof detail !== "object") return null;
-	const value = detail as ConnectionErrorDetail;
-	const metadata =
-		errorType === "needs_reauth"
-			? (detail as ConnectionErrorMetadata)
-			: value.error_type === "needs_reauth"
-				? value.metadata
-				: undefined;
-	if (!metadata) return null;
-	const {kind,connection_id:connectionId} = metadata;
-    if (typeof connectionId !== "string" || !connectionId) return null;
-	if (kind !== "integration" && kind !== "mcp_server") return null;
-	return new ConnectionRequiredError(
-		typeof value.message === "string" ? value.message : fallbackMessage,
-		connectionId,
-		kind,
-	);
+  if (!detail || typeof detail !== "object") return null;
+  const value = detail as ConnectionErrorDetail;
+  const metadata = errorType === "needs_reauth"
+    ? (detail as ConnectionErrorMetadata)
+    : value.error_type === "needs_reauth" ? value.metadata : undefined;
+  if (!metadata) return null;
+  const { kind, connection_id: connectionId } = metadata;
+  if (typeof connectionId !== "string" || !connectionId) return null;
+  if (kind !== "integration" && kind !== "mcp_server") return null;
+  const message = typeof value.message === "string" ? value.message : fallbackMessage;
+  return Object.assign(new Error(message), {
+    name: "ConnectionRequiredError", connectionId, kind,
+  } as const);
 }
 
 /**
@@ -176,29 +159,26 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
       setStatus("Pending");
       setExecutionId(null);
 
+      const promptIfRequired = (error: ConnectionRequiredError | null) => {
+        if (!error) return;
+        try {
+          onConnectionRequired?.({ connectionId: error.connectionId, kind: error.kind });
+        } catch {
+          // A host prompt failure must not hide the original workflow error.
+        }
+        throw error;
+      };
+
       const settleFromExecution = (exec: {
         status?: string;
         result?: unknown;
         error_message?: string | null;
-		details?: unknown;
-		error_type?: unknown;
+        details?: unknown;
+        error_type?: unknown;
       }): T => {
-		const connectionError = connectionRequiredError(
-			exec.details,
-			exec.error_message ?? undefined,
-			exec.error_type,
-		);
-		if (connectionError) {
-			try {
-				onConnectionRequired?.({
-					connectionId: connectionError.connectionId,
-					kind: connectionError.kind,
-				});
-			} catch {
-				// Host prompt failures must not hide the failed workflow operation.
-			}
-			throw connectionError;
-		}
+        promptIfRequired(connectionRequiredError(
+          exec.details, exec.error_message ?? undefined, exec.error_type,
+        ));
         if (exec.status === "Success" || exec.status === "CompletedWithErrors") {
           return exec.result as T;
         }
@@ -236,19 +216,8 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
 					}),
         });
         if (!resp.ok) {
-			const payload = await resp.json().catch(() => null) as { detail?: unknown } | null;
-			const connectionError = connectionRequiredError(payload?.detail);
-			if (connectionError) {
-				try {
-					onConnectionRequired?.({
-						connectionId: connectionError.connectionId,
-						kind: connectionError.kind,
-					});
-				} catch {
-					// Host prompt failures must not hide the failed workflow operation.
-				}
-				throw connectionError;
-			}
+          const payload = await resp.json().catch(() => null) as { detail?: unknown } | null;
+          promptIfRequired(connectionRequiredError(payload?.detail));
           throw new Error(`workflow execution failed: ${resp.status} ${resp.statusText}`);
         }
         const body = (await resp.json()) as ExecuteResponse & { is_transient?: boolean };
