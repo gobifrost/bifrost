@@ -137,7 +137,12 @@ test("[CHAT-CONNECTION-01 desktop] reconnects the current user without replaying
 	});
 
 	try {
-		await page.goto(`/chat/${conversationId}`);
+		const state = `**/api/chat/conversations/${conversationId}/state`;
+		const [loaded] = await Promise.all([
+			page.waitForResponse(state),
+			page.goto(`/chat/${conversationId}`),
+		]);
+		expect(loaded.ok()).toBe(true);
 		await expect(
 			page.getByText("Create the calendar appointment."),
 		).toBeVisible();
@@ -156,10 +161,12 @@ test("[CHAT-CONNECTION-01 desktop] reconnects the current user without replaying
 		await expect(
 			page.getByRole("button", { name: "Reconnect", exact: true }),
 		).toBeVisible();
-		await page.screenshot({
-			path: testInfo.outputPath("chat-reconnect.png"),
-			animations: "disabled",
-		});
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
+			await page.screenshot({
+				path: testInfo.outputPath("chat-reconnect.png"),
+				animations: "disabled",
+			});
+		}
 		const assistant = page.getByRole("article", {
 			name: "Assistant message",
 		});
@@ -184,10 +191,12 @@ test("[CHAT-CONNECTION-01 desktop] reconnects the current user without replaying
 			(await response.boundingBox())!.x,
 			0,
 		);
-		await page.screenshot({
-			path: testInfo.outputPath("chat-mobile.png"),
-			animations: "disabled",
-		});
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
+			await page.screenshot({
+				path: testInfo.outputPath("chat-mobile.png"),
+				animations: "disabled",
+			});
+		}
 		await page.setViewportSize(desktop);
 		const popupPromise = page.waitForEvent("popup");
 		await page
@@ -202,7 +211,11 @@ test("[CHAT-CONNECTION-01 desktop] reconnects the current user without replaying
 		await expect.poll(() => popup.isClosed()).toBe(true);
 		expect(chatRunPosts).toBe(0);
 
-		await page.reload();
+		const [restored] = await Promise.all([
+			page.waitForResponse(state),
+			page.reload(),
+		]);
+		expect(restored.ok()).toBe(true);
 		await expect(
 			page.getByText("Create the calendar appointment."),
 		).toBeVisible();
@@ -217,8 +230,12 @@ test("[CHAT-CONNECTION-01 desktop] reconnects the current user without replaying
 				.getByTestId("needs-reauth-card")
 				.getByText("Connected", { exact: true }),
 		).toBeVisible();
-		await page.getByRole("button", { name: /Worked for .*1 tool call/ }).click();
-		await expect(page.getByText("calendar_create", { exact: true })).toBeVisible();
+		await page
+			.getByRole("button", { name: /Worked for .*1 tool call/ })
+			.click();
+		await expect(
+			page.getByText("calendar_create", { exact: true }),
+		).toBeVisible();
 		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
 			await page.screenshot({
 				path: testInfo.outputPath("tool-activity.png"),
