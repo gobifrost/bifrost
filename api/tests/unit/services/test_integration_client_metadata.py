@@ -26,7 +26,7 @@ DOCUMENT = {
 async def test_public_client_requires_matching_issuer_and_public_endpoints():
     with (
         patch("src.services.oauth_discovery.fetch_well_known", new=AsyncMock(return_value=DOCUMENT)) as fetch,
-        patch("src.services.oauth_discovery._validate_discovery_url") as validate,
+        patch("src.services.oauth_discovery.validate_public_https_url") as validate,
     ):
         assert await discover_public_client(ISSUER) == (ISSUER + "/authorize", ISSUER + "/token")
     assert fetch.await_args.args[1] == ISSUER + "/.well-known/openid-configuration"

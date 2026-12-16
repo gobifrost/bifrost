@@ -1,14 +1,11 @@
 """Public OAuth metadata discovery shared by Integrations and MCP."""
 import asyncio
-import logging
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
 
 from shared.url_safety import validate_public_https_url
-
-logger = logging.getLogger(__name__)
 
 
 def _oidc_discovery_url(issuer: str) -> str:
@@ -45,46 +42,43 @@ def _oauth_authorization_server_metadata_url(issuer: str) -> str:
     )
 
 
-def _validate_discovery_url(url: str) -> None:
-    """Use the shared public-HTTPS guard before every untrusted fetch."""
-    validate_public_https_url(url)
+def discovery_client(*, timeout: float) -> httpx.AsyncClient:
+    # An IP can host distinct issuers. Each request needs its own TLS session
+    # and must use the same destination we validated, even with a proxy configured.
+    return httpx.AsyncClient(
+        timeout=timeout, follow_redirects=False, trust_env=False,
+        limits=httpx.Limits(max_keepalive_connections=0),
+    )
+
+
+async def discovery_request(url: str, *, accept: str) -> httpx.Request:
+    """Connect to the checked address while verifying TLS for the original authority."""
+    target = httpx.URL(url)
+    if target.userinfo or target.fragment or target.scheme != "https" or not target.host:
+        raise ValueError("Expected an HTTPS metadata URL without credentials or fragment")
+    address = await asyncio.to_thread(validate_public_https_url, str(target))
+    # Build a fresh request without cookies or authorization from previous responses.
+    return httpx.Request(
+        "GET",
+        httpx.URL(scheme="https", host=address, port=target.port, raw_path=target.raw_path),
+        headers={"Host": target.netloc.decode("ascii"), "Accept": accept},
+        extensions={"sni_hostname": target.raw_host.decode("ascii")},
+    )
 
 
 async def fetch_well_known(
     client: httpx.AsyncClient, url: str
 ) -> dict[str, Any] | None:
-    """Fetch a single ``/.well-known`` endpoint, returning its JSON body or None."""
+    """Fetch a single metadata document. No response may redirect discovery."""
     try:
-        await asyncio.to_thread(_validate_discovery_url, url)
-        response = await client.get(url)
-    except (httpx.TimeoutException, httpx.ConnectError, httpx.RequestError, ValueError) as exc:
-        logger.debug(
-            "OAuth discovery: %s unreachable (%s)", url, exc.__class__.__name__
-        )
-        return None
-
-    if response.status_code == 404:
-        logger.debug("OAuth discovery: %s returned 404", url)
-        return None
-    if response.status_code != 200:
-        logger.warning(
-            "OAuth discovery: %s returned %s", url, response.status_code
-        )
-        return None
-
-    try:
+        request = await discovery_request(url, accept="application/json")
+        response = await client.send(request)
+        if response.status_code != 200:
+            return None
         body = response.json()
-    except ValueError:
-        logger.warning("OAuth discovery: %s returned non-JSON body", url)
+    except (httpx.RequestError, httpx.InvalidURL, ValueError):
         return None
-
-    if not isinstance(body, dict):
-        logger.warning(
-            "OAuth discovery: %s returned non-object JSON (%s)", url, type(body).__name__
-        )
-        return None
-
-    return body
+    return body if isinstance(body, dict) else None
 
 
 async def discover_issuer(client: httpx.AsyncClient, issuer: str) -> dict[str, Any] | None:
@@ -120,7 +114,7 @@ def validate_public_client(document: dict[str, Any]) -> None:
 
 async def discover_public_client(issuer: str) -> tuple[str, str]:
     """Discover a public client flow with a URL client ID and S256 PKCE."""
-    async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+    async with discovery_client(timeout=5) as client:
         document = await discover_issuer(client, issuer)
     if not document:
         raise ValueError("The issuer did not return OAuth metadata.")
@@ -130,6 +124,6 @@ async def discover_public_client(issuer: str) -> tuple[str, str]:
         url = document.get(key)
         if not isinstance(url, str) or urlparse(url).username is not None or urlparse(url).fragment:
             raise ValueError("The issuer returned invalid OAuth endpoints.")
-        await asyncio.to_thread(_validate_discovery_url, url)
+        await asyncio.to_thread(validate_public_https_url, url)
         endpoints.append(url)
     return endpoints[0], endpoints[1]

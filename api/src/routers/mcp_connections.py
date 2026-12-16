@@ -987,7 +987,7 @@ async def refresh_tools(
             connection, ctx.db, personal_user_id=user.user_id if personal else None,
         )
     except Exception as exc:
-        logger.warning("Catalog refresh failed for %s (%s)", connection_id, type(exc).__name__)
+        logger.warning("MCP catalog refresh failed (%s)", log_safe(type(exc).__name__))
         raise HTTPException(400, "Catalog sync failed. Check the connection and try again.") from exc
 
     enabled = sum(1 for t in tools if t.enabled)

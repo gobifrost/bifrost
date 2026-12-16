@@ -21,7 +21,7 @@ manual config").
 
 from __future__ import annotations
 
-import asyncio
+from contextlib import aclosing
 import logging
 from typing import Any
 from urllib.parse import urlparse, urlunparse
@@ -29,7 +29,7 @@ from urllib.request import parse_http_list
 
 import httpx
 
-from src.services.oauth_discovery import _validate_discovery_url, discover_issuer, fetch_well_known
+from src.services.oauth_discovery import discovery_client, discovery_request, discover_issuer, fetch_well_known
 
 logger = logging.getLogger(__name__)
 
@@ -95,13 +95,12 @@ async def _challenge_metadata(client: httpx.AsyncClient, server_url: str) -> dic
     Do not send an initialize request, credentials or cookies from earlier discovery.
     """
     try:
-        await asyncio.to_thread(_validate_discovery_url, server_url)
-        client.cookies.clear()
-        async with client.stream("GET", server_url, headers={"Accept": "text/event-stream"}) as response:
+        request = await discovery_request(server_url, accept="text/event-stream")
+        async with aclosing(await client.send(request, stream=True)) as response:
             if response.status_code != 401:
                 return None
             challenges = response.headers.get_list("www-authenticate")
-    except (httpx.RequestError, ValueError):
+    except (httpx.RequestError, httpx.InvalidURL, ValueError):
         return None
     for challenge in challenges:
         scheme, _, parameters = challenge.partition(" ")
@@ -112,7 +111,6 @@ async def _challenge_metadata(client: httpx.AsyncClient, server_url: str) -> dic
             if name.strip().lower() != "resource_metadata":
                 continue
             url = value.strip().strip('"')
-            client.cookies.clear()
             document = await fetch_well_known(client, url)
             if document and document.get("resource") == server_url:
                 return document
@@ -140,12 +138,11 @@ async def discover_oauth_metadata(server_url: str) -> dict[str, Any] | None:
     """
     try:
         base = _well_known_base(server_url)
-    except ValueError as exc:
-        logger.warning("MCP discovery: %s", exc)
+    except ValueError:
+        logger.warning("Invalid MCP discovery URL")
         return None
 
-    timeout = httpx.Timeout(_DISCOVERY_TIMEOUT_SECONDS)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+    async with discovery_client(timeout=_DISCOVERY_TIMEOUT_SECONDS) as client:
         authz_doc = await fetch_well_known(client, base + _AUTHZ_SERVER_PATH)
         # MCP authorization spec: try the path-inserted RFC 9728 URL first,
         # then fall back to the host root.
