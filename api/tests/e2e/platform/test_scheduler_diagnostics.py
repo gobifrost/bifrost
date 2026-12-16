@@ -4,6 +4,8 @@ import time
 
 import pytest
 
+from src.scheduler.registry import SCHEDULED_TASKS
+
 
 @pytest.mark.e2e
 class TestSchedulerDiagnostics:
@@ -42,40 +44,11 @@ class TestSchedulerDiagnostics:
         assert body["leader"]["healthy"]
         assert body["capacity"]["replicas_online"] >= 1
         tasks = {task["task_id"]: task for task in body["tasks"]}
-        expected = {
-            "schedule_processor",
-            "deferred_execution_promoter",
-            "execution_cleanup",
-            "oauth_token_refresh",
-            "metrics_refresh",
-            "knowledge_storage_refresh",
-            "usage_storage_snapshot",
-            "file_index_reconciliation",
-            "webhook_renewal",
-            "solution_update_check",
-            "solution_auto_deploy",
-            "app_sdk_upgrades",
-            "model_catalog_refresh",
-            "solution_export_job_cleanup",
-            "github_setup_cleanup",
-            "run_retention",
-            "stuck_event_cleanup",
-            "worker_metrics_sampling",
-            "worker_metrics_cleanup",
-            "scheduler_diagnostics_cleanup",
-            "summary_backfill_reconciliation",
-            "artifact_retention_cleanup",
-            "audit_archive",
-            "workspace_bundle_preview_cleanup",
-            "workflow_operation_usage_flush",
-            "usage_metering_flush",
-            "usage_reporting",
-            "logo_thumbnail_backfill",
-            "execution_worker_cleanup",
-            "identity_provider_token_expiry",
-            "identity_provider_access_pass",
-        }
-        assert set(tasks) == expected
+        # The catalog unit test pins membership and timing. Verify the live
+        # diagnostics endpoint exposes every registered schedule exactly once.
+        assert len(body["tasks"]) == len(SCHEDULED_TASKS)
+        assert set(tasks) == {task.task_id for task in SCHEDULED_TASKS}
+        assert tasks["personal_routines"]["execution_mode"] == "leader"
         assert tasks["usage_reporting"]["execution_mode"] == "leader"
         assert tasks["solution_auto_deploy"]["execution_mode"] == "leader"
         for task_id in (
