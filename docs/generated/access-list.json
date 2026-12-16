@@ -9707,6 +9707,22 @@
     "mcp_tool": null,
     "method": "POST",
     "operation_id": null,
+    "path": "/api/tables/{table_id}/documents/count",
+    "permission": null,
+    "reason": "Table row data governed by table policies."
+  },
+  {
+    "access_class": "table_policy",
+    "boundary": null,
+    "current_gate": "authenticated",
+    "inline_checks": [
+      "is_superuser"
+    ],
+    "inline_effect": "widens_for_superuser",
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": null,
     "path": "/api/tables/{table_id}/documents/query",
     "permission": null,
     "reason": "Table row data governed by table policies."

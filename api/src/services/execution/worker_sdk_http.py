@@ -100,7 +100,7 @@ TABLE_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/tables/{table_id}/documents": frozenset({"POST"}),
     "/api/tables/{table_id}/documents/upsert": frozenset({"POST"}),
     # Document reads.
-    "/api/tables/{table_id}/documents/count": frozenset({"GET"}),
+    "/api/tables/{table_id}/documents/count": frozenset({"GET", "POST"}),
     "/api/tables/{table_id}/documents/{doc_id}": frozenset({"GET", "PATCH", "DELETE"}),
     "/api/tables/{table_id}/documents/query": frozenset({"POST"}),
     # Batch writes.

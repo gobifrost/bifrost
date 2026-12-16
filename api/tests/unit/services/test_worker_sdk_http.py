@@ -694,7 +694,7 @@ class TestRouteReuse:
             "/api/tables/{table_id}": frozenset({"DELETE"}),
             "/api/tables/{table_id}/documents": frozenset({"POST"}),
             "/api/tables/{table_id}/documents/upsert": frozenset({"POST"}),
-            "/api/tables/{table_id}/documents/count": frozenset({"GET"}),
+            "/api/tables/{table_id}/documents/count": frozenset({"GET", "POST"}),
             "/api/tables/{table_id}/documents/{doc_id}": frozenset(
                 {"GET", "PATCH", "DELETE"}
             ),

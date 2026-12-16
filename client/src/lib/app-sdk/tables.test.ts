@@ -113,6 +113,57 @@ describe("tables web SDK", () => {
     expect(await tables.count("t1")).toBe(42);
   });
 
+  it("count POSTs filters and unwraps the filtered count", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ table_id: "table-1", count: 7 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      tables.count("t1", { where: { status: { eq: "active" } } }, "org-a"),
+    ).resolves.toBe(7);
+
+    expect(fetchMock.mock.calls[0][0]).toMatch(
+      /\/api\/tables\/t1\/documents\/count\?scope=org-a$/,
+    );
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      where: { status: { eq: "active" } },
+    });
+  });
+
+  it("count POSTs grouping and returns grouped counts", async () => {
+    const response = {
+      table_id: "table-1",
+      groups: [
+        { value: "active", count: 5 },
+        { value: "inactive", count: 2 },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(tables.count("t1", { group_by: "status" })).resolves.toEqual(
+      response,
+    );
+
+    expect(fetchMock.mock.calls[0][0]).toMatch(
+      /\/api\/tables\/t1\/documents\/count$/,
+    );
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      group_by: "status",
+    });
+  });
+
   it("upsert POSTs with id", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: "row-1", data: {} }), {

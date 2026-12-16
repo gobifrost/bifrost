@@ -43,7 +43,11 @@ export type {
 export { useInfiniteTable } from "./use-infinite-table";
 
 export { tables, TableAccessDeniedError, TableNotFoundError } from "./tables";
-export type { TableChangeEvent } from "./tables";
+export type {
+  DocumentCountByResponse,
+  DocumentCountRequest,
+  TableChangeEvent,
+} from "./tables";
 
 export {
 	files,

@@ -11969,8 +11969,8 @@
     "cli": 207,
     "manifest": 16,
     "mcp": 108,
-    "rest": 818,
-    "sdk": 21
+    "rest": 819,
+    "sdk": 22
   },
   "schema_version": 1,
   "uncataloged": {
@@ -16782,6 +16782,13 @@
       {
         "method": "POST",
         "operation_id": "",
+        "path": "/api/tables/{table_id}/documents/count",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
         "path": "/api/tables/{table_id}/documents/query",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -17531,6 +17538,12 @@
       },
       {
         "method": "GET",
+        "path": "/api/tables/{table}/documents/count",
+        "reason": "Application runtime SDK binding; not an administration operation.",
+        "status": "transport_only"
+      },
+      {
+        "method": "POST",
         "path": "/api/tables/{table}/documents/count",
         "reason": "Application runtime SDK binding; not an administration operation.",
         "status": "transport_only"

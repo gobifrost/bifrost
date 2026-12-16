@@ -22,7 +22,7 @@ All methods are async and must be awaited.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, overload
 from urllib.parse import urlencode
 
 from .client import BifrostAPIError, get_client, raise_for_status_with_detail
@@ -30,6 +30,7 @@ from .models import (
     TableInfo,
     DocumentData,
     DocumentList,
+    DocumentCountResult,
     BatchResult,
     BatchDeleteResult,
     BulkUpsertResult,
@@ -984,30 +985,58 @@ class tables:
         return DocumentList.model_validate(response.json())
 
     @staticmethod
+    @overload
     async def count(
         table: str,
         where: dict[str, Any] | None = None,
         scope: str | None = None,
+        *,
+        group_by: None = None,
     ) -> int:
+        """Return the exact number of matching documents the caller can read."""
+
+    @staticmethod
+    @overload
+    async def count(
+        table: str,
+        where: dict[str, Any] | None = None,
+        scope: str | None = None,
+        *,
+        group_by: str,
+    ) -> DocumentCountResult:
+        """Return matching counts grouped by the requested field."""
+
+    @staticmethod
+    async def count(
+        table: str,
+        where: dict[str, Any] | None = None,
+        scope: str | None = None,
+        *,
+        group_by: str | None = None,
+    ) -> int | DocumentCountResult:
         """
-        Count documents in a table, optionally with filtering.
+        Count documents in a table, optionally with filtering or grouping.
 
         Args:
             table: Table name or UUID.
             where: Filter conditions (same operators as ``query``).
             scope: Organization scope.
+            group_by: Field name to group matching documents by. When given,
+                returns a ``DocumentCountResult`` instead of an integer.
 
         Returns:
             int: Number of matching documents. Returns 0 if the table
-            doesn't exist.
+                doesn't exist, unless ``group_by`` is set.
+            DocumentCountResult: Per-value counts when ``group_by`` is set.
 
         Example:
             >>> total = await tables.count("customers")
             >>> active = await tables.count("customers", where={"status": "active"})
+            >>> statuses = await tables.count("customers", group_by="status")
         """
         effective_scope = resolve_scope(scope)
-        if where is None:
-            # Unfiltered count: hit GET /count which avoids row scanning.
+        if where is None and group_by is None:
+            # Unfiltered count: GET /count returns only the total.
             # The shared BifrostClient carries this over the worker's
             # private Unix socket when the engine injected one, and over
             # the network otherwise. A local attempt never falls back to
@@ -1023,11 +1052,21 @@ class tables:
             raise_for_status_with_detail(response)
             return response.json()["count"]
 
-        # Filtered count: REST /count doesn't accept where, so fall back to
-        # query with limit=1 (the response carries the matched total). The
-        # query itself rides the shared client transport, exactly like the
-        # HTTP path.
-        result = await tables.query(
-            table=table, where=where, limit=1, scope=scope,
+        body: dict[str, Any] = {}
+        if where is not None:
+            body["where"] = where
+        if group_by is not None:
+            body["group_by"] = group_by
+        client = get_client()
+        response = await client.engine_request(
+            "POST",
+            f"/api/tables/{table}/documents/count{_scope_query(effective_scope)}",
+            json=body,
         )
-        return result.total
+        if response.status_code == 404 and group_by is None:
+            _raise_unresolved_dev_table(response, client)
+            return 0
+        raise_for_status_with_detail(response)
+        if group_by is None:
+            return response.json()["count"]
+        return DocumentCountResult.model_validate(response.json())
