@@ -202,17 +202,25 @@ def build_workspace_zip(bundle: "SolutionBundle", *, password: str | None = None
                     {str(e["id"]): dict(e) for e in bundle.file_policies},
                 ),
             )
-        # Connection declarations (integrations.get("X") refs) — keyed by the
-        # integration NAME (the natural key; no per-install id). Each entry is a
-        # secret-scrubbed {integration_name, template, position} dict, the same
-        # shape _upsert_integration_shells / setup_status consume on install.
+        # Connection declarations — keyed by kind + natural name, because an
+        # Integration and MCP Server are allowed to share a display name. Each
+        # body retains the real natural name for the strict definition reader.
         if bundle.connection_schemas:
+            from src.services.solutions.integration_template import (
+                scrub_connection_template,
+            )
+
             put(
                 ".bifrost/connections.yaml",
                 _manifest_yaml(
                     "connections",
                     {
-                        str(e["integration_name"]): dict(e)
+                        f"{e.get('kind', 'integration')}:{e['integration_name']}": {
+                            **dict(e),
+                            "template": scrub_connection_template(
+                                e.get("template"), kind=e.get("kind", "integration"),
+                            ),
+                        }
                         for e in bundle.connection_schemas
                     },
                 ),

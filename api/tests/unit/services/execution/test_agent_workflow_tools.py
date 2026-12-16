@@ -111,6 +111,7 @@ async def test_bound_tool_uses_original_user_for_authority_and_actor_for_effects
         parameters={"ticket_id": 7},
         caller=caller,
         execution_id="execution-1",
+        interactive=True,
         artifact_workspace_id="workspace-1",
         sync=False,
         result_wait_seconds=30,
@@ -127,6 +128,7 @@ async def test_bound_tool_uses_original_user_for_authority_and_actor_for_effects
     assert execute_tool.await_args.kwargs["org_id"] == str(organization_id)
     assert execute_tool.await_args.kwargs["agent_id"] == str(agent_id)
     assert execute_tool.await_args.kwargs["execution_origin"] == "agent"
+    assert execute_tool.await_args.kwargs["interactive_tool"] is False
     assert execute_tool.await_args.kwargs["result_wait_seconds"] == 30
     lineage = execute_tool.await_args.kwargs["lineage"]
     assert lineage.run_user_id == original_user_id

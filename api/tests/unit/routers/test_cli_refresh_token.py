@@ -157,7 +157,7 @@ class TestRefreshTokenClientCredentials:
         mock_provider.audience = None
 
         # Existing token
-        mock_existing_token = MagicMock(mcp_workload_owner_id=None)
+        mock_existing_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
 
         provider_result = _make_result(mock_provider)
         token_result = _make_result(mock_existing_token)
@@ -228,7 +228,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.audience = None
 
         # Mock stored token with refresh_token
-        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
         mock_stored_token.id = uuid4()
         mock_stored_token.encrypted_refresh_token = b"encrypted-refresh-token"
 
@@ -312,7 +312,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.status_message = "Waiting for user to complete authorization"
         mock_provider.last_token_refresh = None
 
-        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
         mock_stored_token.id = uuid4()
         mock_stored_token.encrypted_refresh_token = b"encrypted-refresh-token"
 
@@ -383,7 +383,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.audience = None
 
         # Token with no refresh_token
-        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
         mock_stored_token.encrypted_refresh_token = None
 
         provider_result = _make_result(mock_provider)

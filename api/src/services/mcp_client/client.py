@@ -40,6 +40,7 @@ def _resolve_server_url(connection: MCPConnection) -> str:
 async def open_session(
     connection: MCPConnection,
     access_token: str,
+    *, server_url: str | None = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an initialized Streamable HTTP MCP session for a connection.
 
@@ -62,13 +63,11 @@ async def open_session(
     from mcp.client.streamable_http import streamable_http_client
     from mcp.shared._httpx_utils import create_mcp_http_client
 
-    server_url = _resolve_server_url(connection)
+    server_url = server_url or _resolve_server_url(connection)
     headers = {"Authorization": f"Bearer {access_token}"}
 
     logger.debug(
-        "Opening MCP session: connection=%s url=%s",
-        connection.id,
-        server_url,
+        "Opening MCP session: connection=%s", connection.id,
     )
 
     # v1 did not cap SSE event sizes; preserve existing large tool results.

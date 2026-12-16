@@ -197,6 +197,8 @@ class MCPGatewayExecutionResponse(BaseModel):
     completed_at: datetime | None = None
     duration_ms: int | None = None
     error: str | None = None
+    error_type: str | None = None
+    details: dict[str, Any] | None = None
     result_available: bool
     result: Any = None
     result_page: dict[str, Any] | None = None

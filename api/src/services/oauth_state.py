@@ -5,10 +5,12 @@ State binds the provider, optional mapping, redirect URI and authenticated calle
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
 from src.core.principal import UserPrincipal
+from src.core.security import decrypt_secret, encrypt_secret
 
 from src.services.oauth_state_core import (
     StateDecodeError,
@@ -33,6 +35,7 @@ def encode_state(
     mapping_id: UUID | None = None,
     user: UserPrincipal,
     redirect_uri: str,
+    personal: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Encode an integration OAuth ``state`` token and return ``(token, nonce)``.
 
@@ -45,6 +48,8 @@ def encode_state(
         "caller": caller_binding(user),
         "redirect_uri": redirect_uri,
     }
+    if personal is not None:
+        claims["sealed_personal"] = encrypt_secret(json.dumps(personal))
     return encode_state_jwt(audience=_STATE_AUDIENCE, claims=claims)
 
 
@@ -73,6 +78,11 @@ def decode_state(token: str) -> dict[str, Any]:
         if required not in payload:
             raise OAuthStateError(f"state missing required field: {required}")
 
+    if "sealed_personal" in payload:
+        try:
+            payload["personal"] = json.loads(decrypt_secret(payload.pop("sealed_personal")))
+        except (TypeError, ValueError) as exc:
+            raise OAuthStateError("Invalid personal OAuth state") from exc
     return payload
 
 

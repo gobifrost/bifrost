@@ -25,6 +25,11 @@ async def upsert_integration_shells(
 
     created = 0
     for decl in connection_schemas:
+        # External MCP servers have a different, organization-scoped setup
+        # lifecycle. Never manufacture an Integration shell for their shared
+        # natural name just because a Solution declaration uses the same field.
+        if decl.get("kind", "integration") != "integration":
+            continue
         name = decl["integration_name"]
         template = decl.get("template") or {}
         exists = (
@@ -40,8 +45,12 @@ async def upsert_integration_shells(
         integ = Integration(
             name=name,
             workflow_links=[link.model_dump(mode="json") for link in (IntegrationUpdate(workflow_links=template.get("workflow_links") or []).workflow_links or [])],
+            connection_fields=list(template.get("connection_fields") or []),
+            # A portable declaration may describe personal-ready fields, but
+            # enabling per-user credentials is an operator decision on the
+            # destination shell.
+            allow_personal_connections=False,
             entity_id_name=template.get("entity_id_name"),
-            default_entity_id=template.get("default_entity_id"),
         )
         db.add(integ)
         await db.flush()  # need integ.id for the child rows
@@ -73,10 +82,8 @@ async def upsert_integration_shells(
                     authorization_url=oauth.get("authorization_url"),
                     token_url=oauth.get("token_url"),
                     audience=oauth.get("audience"),
-                    token_url_defaults=oauth.get("token_url_defaults") or {},
                     entity_id_source=oauth.get("entity_id_source"),
                     scopes=oauth.get("scopes") or [],
-                    redirect_uri=oauth.get("redirect_uri"),
                     status="not_connected",
                 )
             )

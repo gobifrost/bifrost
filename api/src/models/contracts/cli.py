@@ -3,10 +3,53 @@ CLI contract models for Bifrost (file operations, config, oauth).
 """
 
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from shared.connection_fields import FieldValues
 from shared.models import KnowledgeImageInputs
+
+
+class SDKConnectionFieldSource(BaseModel):
+    """Non-sensitive provenance for an effective connection field."""
+
+    key: str
+    label: str
+    managed: bool
+    source: Literal["override", "mapping", "missing"]
+
+
+class SDKConnectionFieldInspection(BaseModel):
+    """Only non-secret overrides and provenance available to SDK callers."""
+
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
+    connection_field_sources: list[SDKConnectionFieldSource] = Field(default_factory=list)
+
+
+class SDKMCPConnectionFieldsRequest(BaseModel):
+    """Select one MCP connection by validated UUID."""
+
+    connection_id: UUID
+
+
+class SDKMCPConnectionFieldsUpdateRequest(SDKMCPConnectionFieldsRequest):
+    """Replace an MCP connection's field overrides; an empty object clears them."""
+
+    connection_field_overrides: FieldValues
+
+
+class SDKIntegrationMappingFieldsRequest(BaseModel):
+    """Select one integration mapping by validated UUIDs."""
+
+    integration_id: UUID
+    mapping_id: UUID
+
+
+class SDKIntegrationMappingFieldsUpdateRequest(SDKIntegrationMappingFieldsRequest):
+    """Replace a mapping's field overrides; an empty object clears them."""
+
+    connection_field_overrides: FieldValues
 
 
 # ==================== CLI FILE OPERATIONS ====================
@@ -174,6 +217,13 @@ class SDKIntegrationsGetRequest(BaseModel):
         "named integration is missing but DECLARED by this solution, the server "
         "raises 424 instead of returning null.",
     )
+    personal: bool = Field(
+        default=False,
+        description=(
+            "Require the signed-in user's personal OAuth credential. This never "
+            "falls back to an organization or service credential."
+        ),
+    )
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -196,6 +246,10 @@ class SDKIntegrationsOAuthData(BaseModel):
     )
     refresh_token: str | None = Field(None, description="Refresh token (decrypted)")
     expires_at: str | None = Field(None, description="Token expiration (ISO format)")
+    personal: bool = Field(
+        default=False,
+        description="Whether this credential is isolated to the signed-in user.",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -358,6 +412,10 @@ class SDKIntegrationsRefreshTokenRequest(BaseModel):
     scope: str | None = Field(
         default=None,
         description="Organization scope: None=context default, UUID=specific org, 'global'=global scope",
+    )
+    personal: bool = Field(
+        default=False,
+        description="Refresh only the signed-in user's personal OAuth credential.",
     )
 
     model_config = ConfigDict(from_attributes=True)

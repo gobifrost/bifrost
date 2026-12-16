@@ -27,6 +27,7 @@ import {
 	asConfigSchemas,
 	nonBlankConfigValues,
 } from "./SolutionConfigFields";
+import { SolutionConnectionRequirements } from "./SolutionConnectionRequirements";
 import type { InstallSource, RepoPrefill } from "./CreateEditSolution";
 
 export function WorkspaceImportBody({
@@ -380,20 +381,25 @@ export function WorkspaceImportBody({
 					decisions={decisions}
 					onDecisionsChange={setDecisions}
 					configuration={
-						preview.config_schemas?.length ? (
+						preview.config_schemas?.length || preview.connection_requirements?.length ? (
 							<div
 								className="shrink-0 px-5 pt-4"
 								data-testid="workspace-import-config-section"
 							>
-								<p className="text-sm font-medium">
-									Configuration
-								</p>
-								<p className="mb-3 text-xs text-muted-foreground">
-									Entered values are saved during import. Kept
-									conflicts retain their current values.
-								</p>
-								<div className="grid max-h-[22dvh] gap-3 overflow-auto pr-1 sm:grid-cols-2">
-									<ConfigValueFields
+								<SolutionConnectionRequirements
+									requirements={preview.connection_requirements ?? []}
+								/>
+								{preview.config_schemas?.length ? (
+									<>
+										<p className="mt-4 text-sm font-medium">
+											Configuration
+										</p>
+										<p className="mb-3 text-xs text-muted-foreground">
+											Entered values are saved during import. Kept
+											conflicts retain their current values.
+										</p>
+										<div className="grid max-h-[22dvh] gap-3 overflow-auto pr-1 sm:grid-cols-2">
+											<ConfigValueFields
 										configs={asConfigSchemas(
 											preview.config_schemas,
 										).map((cfg) => ({
@@ -424,8 +430,10 @@ export function WorkspaceImportBody({
 													.map((item) => item.name),
 											)
 										}
-									/>
-								</div>
+											/>
+										</div>
+									</>
+								) : null}
 							</div>
 						) : null
 					}

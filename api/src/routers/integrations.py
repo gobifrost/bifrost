@@ -8,7 +8,7 @@ Integrations combine OAuth providers, data providers, and configuration schemas.
 import asyncio
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
@@ -19,6 +19,12 @@ from typing import Any
 from sqlalchemy import func, select
 
 from src.core.auth import Context, CurrentActiveUser
+from src.core.db_deps import DbSession
+from src.services.oauth_client_metadata import (
+    client_document, integration_client_id, personal_callback_uri, public_origin,
+)
+from src.services.oauth_discovery import discover_public_client
+from src.services.oauth_state_core import generate_pkce_verifier, pkce_challenge_for
 from src.core.log_safety import log_safe, log_safe_exception
 
 from src.models import (
@@ -45,6 +51,8 @@ from src.models import (
     IntegrationUpdate,
     MappingAuthorizeRequest,
     MappingAuthorizeResponse,
+    OAuthCallbackRequest,
+    OAuthCallbackResponse,
     OAuthConfigSummary,
 )
 from src.models.orm import Config as ConfigModel
@@ -69,9 +77,19 @@ from src.services.authorization.enforce import (
     load_caller,
     operation_reach,
     org_target,
+    require_permission,
     require_operation,
 )
 from src.services.authorization.evaluator import GLOBAL
+from shared.connection_fields import ConnectionFieldSource, FieldValues
+from shared.sdk_integrations import (
+    IntegrationServiceError,
+    require_personal_connection_caller,
+    resolve_personal_credential_scope,
+    resolve_personal_oauth_destination,
+)
+from shared.scope_resolver import UNSET, resolve_effective_scope
+from src.services.connection_fields import ConnectionFieldsRequired, inspect_fields
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +224,556 @@ class OAuthAuthorizeResponse(BaseModel):
     authorization_url: str = Field(..., description="URL to redirect user for authorization")
     state: str = Field(..., description="State parameter for CSRF protection")
     message: str = Field(default="Redirect user to authorization_url to complete OAuth flow")
+
+
+class PersonalOAuthAuthorizeRequest(BaseModel):
+    """Unmanaged field values supplied by the person connecting their account."""
+
+    redirect_uri: str = Field(min_length=1, max_length=500)
+    fields: FieldValues = Field(default_factory=dict)
+
+
+class PersonalConnectionFieldResponse(BaseModel):
+    key: str
+    label: str
+    managed: bool
+    source: str
+    has_value: bool
+
+
+class PersonalConnectionResponse(BaseModel):
+    requested_scopes: list[str] = Field(default_factory=list)
+    integration_id: UUID
+    definition_id: UUID
+    instance_key: str
+    connection_name: str
+    logo_url: str | None = None
+    status: str
+    reauth_url: str
+    fields: list[PersonalConnectionFieldResponse] = Field(default_factory=list)
+    missing_field_keys: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+
+
+class PersonalOAuthAuthorizeResponse(BaseModel):
+    authorization_url: str
+    state: str
+
+
+def _personal_http_error(error: IntegrationServiceError) -> HTTPException:
+    return HTTPException(status_code=error.status_code, detail=error.http_detail())
+
+
+async def _personal_caller_and_org(
+    ctx: Context, user: CurrentActiveUser
+) -> tuple[Caller, UUID | None]:
+    """Admit only a direct human user and retain their selected org if any."""
+    caller = await load_caller(ctx.db, user)
+    try:
+        await require_personal_connection_caller(caller, ctx.db)
+    except IntegrationServiceError as exc:
+        raise _personal_http_error(exc) from None
+    org_id = resolve_effective_scope(caller=caller, requested_scope=UNSET)
+    # This surface exposes only approved templates and the caller's own grants.
+    # Reading Integration configuration or using the SDK has separate permissions.
+    return caller, org_id
+
+
+async def _personal_integration_context(
+    ctx: Context,
+    integration_id: UUID,
+    org_id: UUID | None,
+):
+    """Load one approved personal OAuth template and any selected-org mapping."""
+    repo = IntegrationsRepository(ctx.db)
+    integration = await repo.get_integration_by_id(integration_id)
+    if integration is None:
+        raise HTTPException(status_code=404, detail="Integration not found")
+    definition = await repo.get_definition_by_id(integration_id)
+    if definition is None or not definition.allow_personal_connections:
+        raise HTTPException(status_code=404, detail="Personal connection not found")
+    provider = integration.oauth_provider
+    if (
+        provider is None
+        or provider.oauth_flow_type != "authorization_code"
+        or not provider.authorization_url
+        or not provider.token_url
+    ):
+        raise HTTPException(
+            status_code=424,
+            detail="Personal OAuth is not configured for this integration.",
+        )
+    mapping = await repo.get_mapping_by_org(integration.id, org_id) if org_id else None
+    return definition, integration, provider, mapping
+
+
+def _validate_personal_fields(
+    fields: dict[str, str], definitions: list[dict]) -> None:
+    """Only declared unmanaged fields may originate from the connecting user."""
+    by_key = {item["key"]: item for item in definitions}
+    invalid = [
+        key for key in fields
+        if key not in by_key or bool(by_key[key].get("managed", True))
+    ]
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail="Personal values may only set declared unmanaged connection fields.",
+        )
+
+
+async def _personal_connection_response(
+    ctx: Context,
+    *,
+    definition,
+    integration,
+    provider,
+    mapping,
+    org_id: UUID | None,
+    user_id: UUID,
+) -> PersonalConnectionResponse:
+    """Return status without exposing the person's saved field values or token."""
+    from src.repositories.oauth import OAuthTokenRepository
+
+    credential_org_id = await resolve_personal_credential_scope(
+        ctx.db,
+        definition=definition,
+        integration=integration,
+        mapping=mapping,
+        organization_id=org_id,
+        provider_id=provider.id,
+        user_id=user_id,
+    )
+    token = await OAuthTokenRepository(
+        ctx.db, org_id=credential_org_id, is_superuser=False
+    ).get_exact_personal_for_provider(provider.id, user_id)
+    personal_values = token.personal_field_values if token is not None else {}
+    fields = await inspect_fields(
+        ctx.db,
+        definition.connection_fields or [],
+        credential_org_id,
+        (mapping.connection_field_overrides if mapping is not None else {}) or {},
+        personal_values,
+    )
+    missing = [field.key for field in fields if field.value is None]
+    missing_managed = [field.key for field in fields if field.managed and field.value is None]
+    status_value = "not_connected"
+    if missing_managed:
+        status_value = "needs_setup"
+    elif token is not None:
+        status_value = (
+            "connected"
+            if token.status in {"connected", "completed"}
+            and (token.expires_at is None or token.expires_at > datetime.now(timezone.utc))
+            else "needs_reconnect"
+        )
+        if status_value == "connected" and not missing:
+            try:
+                _, fingerprint = await resolve_personal_oauth_destination(
+                    ctx.db,
+                    definition=definition,
+                    integration=integration,
+                    mapping=mapping,
+                    organization_id=credential_org_id,
+                    personal_values=personal_values,
+                )
+                if token.personal_destination != fingerprint:
+                    status_value = "needs_reconnect"
+            except (ConnectionFieldsRequired, ValueError):
+                status_value = "needs_reconnect"
+        elif status_value == "connected":
+            status_value = "needs_reconnect"
+    return PersonalConnectionResponse(
+        requested_scopes=provider.scopes or [],
+        integration_id=integration.id,
+        definition_id=definition.id,
+        instance_key=integration.instance_key,
+        connection_name=definition.name,
+        logo_url=_integration_logo_url(definition),
+        status=status_value,
+        reauth_url=f"/me/connections/integration/{integration.id}/connect",
+        fields=[
+            PersonalConnectionFieldResponse(
+                key=field.key,
+                label=field.label,
+                managed=field.managed,
+                source=field.source,
+                has_value=field.value is not None,
+            )
+            for field in fields
+        ],
+        missing_field_keys=missing,
+        expires_at=token.expires_at if token is not None else None,
+    )
+
+
+@router.get(
+    "/personal-connections",
+    response_model=list[PersonalConnectionResponse],
+    summary="List My Personal Connections",
+)
+async def list_personal_connections(
+    ctx: Context,
+    user: CurrentActiveUser,
+) -> list[PersonalConnectionResponse]:
+    """List the direct user's approved personal OAuth choices."""
+    caller, org_id = await _personal_caller_and_org(ctx, user)
+    repo = IntegrationsRepository(ctx.db)
+    rows: list[PersonalConnectionResponse] = []
+    for definition in await repo.list_integrations():
+        if not definition.allow_personal_connections:
+            continue
+        for integration in await repo.list_instances(definition.id):
+            provider = integration.oauth_provider
+            if (
+                provider is None
+                or provider.oauth_flow_type != "authorization_code"
+                or not provider.authorization_url
+                or not provider.token_url
+            ):
+                continue
+            mapping = await repo.get_mapping_by_org(integration.id, org_id) if org_id else None
+            rows.append(
+                await _personal_connection_response(
+                    ctx,
+                    definition=definition,
+                    integration=integration,
+                    provider=provider,
+                    mapping=mapping,
+                    org_id=org_id,
+                    user_id=caller.principal.user_id,
+                )
+            )
+    return rows
+
+
+class PersonalIssuerRequest(BaseModel):
+    issuer: str = Field(min_length=1, max_length=1024, pattern=r"^https://")
+
+
+class PersonalIssuerResponse(BaseModel):
+    client_id: str
+    authorization_url: str
+    token_url: str
+    redirect_uri: str
+
+
+@router.post("/{integration_id}/personal/oauth/discover")
+async def discover_personal_issuer(
+    integration_id: UUID, request: PersonalIssuerRequest, ctx: Context, user: CurrentActiveUser
+) -> PersonalIssuerResponse:
+    """Look up the public client support of an administrator-selected OAuth issuer."""
+    caller = await load_caller(ctx.db, user)
+    require_permission(caller, "integrations.readwrite", None)
+    definition = await IntegrationsRepository(ctx.db).get_definition_by_id(integration_id)
+    if definition is None or not definition.allow_personal_connections:
+        raise HTTPException(404, "Personal connection not found")
+    if not public_origin().startswith("https://"):
+        raise HTTPException(422, "Bifrost needs a public HTTPS address to use a client metadata document.")
+    try:
+        authorization_url, token_url = await discover_public_client(request.issuer)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return PersonalIssuerResponse(
+        client_id=integration_client_id(integration_id),
+        authorization_url=authorization_url,
+        token_url=token_url,
+        redirect_uri=personal_callback_uri(integration_id),
+    )
+
+
+@router.get("/{integration_id}/personal/oauth/client-metadata.json")
+async def personal_client_metadata(integration_id: UUID, db: DbSession) -> dict[str, object]:
+    """Publish only the Bifrost identity and its single registered callback."""
+    repo = IntegrationsRepository(db)
+    definition = await repo.get_definition_by_id(integration_id)
+    instance = await repo.get_integration_by_id(integration_id)
+    client_id = integration_client_id(integration_id)
+    if (
+        definition is None or not definition.allow_personal_connections
+        or instance is None or instance.oauth_provider is None
+        or instance.oauth_provider.oauth_flow_type != "authorization_code"
+        or instance.oauth_provider.client_id != client_id
+    ):
+        raise HTTPException(404, "Client not found")
+    return client_document(client_id, personal_callback_uri(integration_id))
+
+
+@router.post(
+    "/{integration_id}/personal/oauth/authorize",
+    response_model=PersonalOAuthAuthorizeResponse,
+    summary="Begin Personal OAuth Authorization",
+)
+async def authorize_personal_oauth(
+    integration_id: UUID,
+    request: PersonalOAuthAuthorizeRequest,
+    ctx: Context,
+    user: CurrentActiveUser,
+) -> PersonalOAuthAuthorizeResponse:
+    """Begin a user-bound OAuth authorization without changing service state."""
+    caller, org_id = await _personal_caller_and_org(ctx, user)
+    expected_redirect_uri = personal_callback_uri(integration_id)
+    if request.redirect_uri != expected_redirect_uri:
+        raise HTTPException(status_code=422, detail="Personal OAuth callback URL is invalid.")
+    definition, integration, provider, mapping = await _personal_integration_context(
+        ctx, integration_id, org_id
+    )
+    _validate_personal_fields(request.fields, definition.connection_fields or [])
+    credential_org_id = await resolve_personal_credential_scope(
+        ctx.db,
+        definition=definition,
+        integration=integration,
+        mapping=mapping,
+        organization_id=org_id,
+        provider_id=provider.id,
+        user_id=caller.principal.user_id,
+    )
+    try:
+        destination, fingerprint = await resolve_personal_oauth_destination(
+            ctx.db,
+            definition=definition,
+            integration=integration,
+            mapping=mapping,
+            organization_id=credential_org_id,
+            personal_values=request.fields,
+        )
+    except ConnectionFieldsRequired as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    public_client = provider.client_id == integration_client_id(integration_id)
+    verifier = generate_pkce_verifier()
+    state, nonce = encode_state(
+        provider_id=provider.id,
+        user=user,
+        redirect_uri=expected_redirect_uri,
+        personal={
+            "integration_id": str(integration.id),
+            "credential_organization_id": (
+                str(credential_org_id) if credential_org_id is not None else None
+            ),
+            "destination": fingerprint,
+            "field_values": dict(request.fields),
+            "verifier": verifier,
+        },
+    )
+    await remember_nonce(nonce)
+    params = {
+        "client_id": provider.client_id,
+        "response_type": "code",
+        "state": state,
+        "scope": " ".join(destination["scopes"]),
+        "redirect_uri": expected_redirect_uri,
+    }
+    params.update(code_challenge=pkce_challenge_for(verifier), code_challenge_method="S256")
+    if destination["audience"]:
+        params["resource" if public_client else "audience"] = destination["audience"]
+    authorization_url = append_query_params(destination["authorization_url"], params)
+    return PersonalOAuthAuthorizeResponse(authorization_url=authorization_url, state=state)
+
+
+@router.post(
+    "/{integration_id}/personal/oauth/callback",
+    response_model=OAuthCallbackResponse,
+    summary="Complete Personal OAuth Authorization",
+)
+async def callback_personal_oauth(
+    integration_id: UUID,
+    request: OAuthCallbackRequest,
+    ctx: Context,
+    user: CurrentActiveUser,
+) -> OAuthCallbackResponse:
+    """Exchange a code for the signed-in user at the authorized destination."""
+    from src.core.security import decrypt_secret, encrypt_secret
+    from src.repositories.oauth import OAuthTokenRepository
+    from src.services.oauth_provider import OAuthProviderClient
+    from src.services.oauth_state import OAuthStateError, caller_binding, consume_nonce, decode_state
+
+    try:
+        if not request.state:
+            raise OAuthStateError("missing state")
+        payload = decode_state(request.state)
+        personal = payload.get("personal")
+        if not isinstance(personal, dict):
+            raise OAuthStateError("not a personal OAuth state")
+        state_integration_id = UUID(str(personal["integration_id"]))
+        state_credential_org = personal["credential_organization_id"]
+        state_credential_org_id = (
+            UUID(str(state_credential_org))
+            if state_credential_org is not None
+            else None
+        )
+        field_values = personal["field_values"]
+        destination = personal["destination"]
+        if (
+            state_integration_id != integration_id
+            or not isinstance(field_values, dict)
+            or not all(isinstance(key, str) and isinstance(value, str) for key, value in field_values.items())
+            or not isinstance(destination, str)
+            or payload["caller"] != caller_binding(user)
+            or payload["redirect_uri"] != personal_callback_uri(integration_id)
+            or request.redirect_uri != personal_callback_uri(integration_id)
+        ):
+            raise OAuthStateError("state binding mismatch")
+        nonce = payload["nonce"]
+        if not isinstance(nonce, str) or not nonce:
+            raise OAuthStateError("invalid nonce")
+    except (OAuthStateError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid OAuth state") from exc
+
+    caller, org_id = await _personal_caller_and_org(ctx, user)
+    definition, integration, provider, mapping = await _personal_integration_context(
+        ctx, integration_id, org_id
+    )
+    if payload["provider_id"] != str(provider.id):
+        raise HTTPException(status_code=400, detail="Invalid OAuth state")
+    _validate_personal_fields(field_values, definition.connection_fields or [])
+    credential_org_id = await resolve_personal_credential_scope(
+        ctx.db,
+        definition=definition,
+        integration=integration,
+        mapping=mapping,
+        organization_id=org_id,
+        provider_id=provider.id,
+        user_id=caller.principal.user_id,
+    )
+    if credential_org_id != state_credential_org_id:
+        raise HTTPException(
+            status_code=409,
+            detail="The connection settings changed. Sign in again.",
+        )
+    try:
+        resolved, current_destination = await resolve_personal_oauth_destination(
+            ctx.db,
+            definition=definition,
+            integration=integration,
+            mapping=mapping,
+            organization_id=credential_org_id,
+            personal_values=field_values,
+        )
+    except (ConnectionFieldsRequired, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Personal connection setup changed; reconnect.") from exc
+    public_client = provider.client_id == integration_client_id(integration_id)
+    verifier = personal.get("verifier")
+    if not isinstance(verifier, str) or not verifier or (public_client and provider.encrypted_client_secret):
+        raise HTTPException(400, "Invalid public client configuration or OAuth state")
+    if current_destination != destination:
+        raise HTTPException(status_code=409, detail="Personal connection destination changed; reconnect.")
+    if not await consume_nonce(nonce):
+        raise HTTPException(status_code=400, detail="Invalid or already used OAuth state")
+
+    client_secret = None
+    if provider.encrypted_client_secret:
+        client_secret = decrypt_secret(provider.encrypted_client_secret.decode())
+    client = OAuthProviderClient(
+        client_secret_basic=(provider.provider_metadata or {}).get("token_endpoint_auth_method") == "client_secret_basic",
+    )
+    success, result = await client.exchange_code_for_token(
+        token_url=resolved["token_url"],
+        code=request.code,
+        client_id=provider.client_id,
+        client_secret=client_secret,
+        redirect_uri=personal_callback_uri(integration_id),
+        scopes=" ".join(resolved["scopes"]),
+        audience=None if public_client else resolved["audience"],
+        resource=resolved["audience"] if public_client else None,
+        code_verifier=verifier,
+    )
+    if not success or not result.get("access_token"):
+        error_message = result.get("error_description", result.get("error", "Token exchange failed"))
+        return OAuthCallbackResponse(
+            success=False,
+            message="Token exchange failed",
+            status="failed",
+            connection_name=definition.name,
+            error_message=error_message,
+            warning_message=None,
+        )
+    expires_at = result.get("expires_at") or datetime.now(timezone.utc) + timedelta(hours=1)
+    await ctx.db.refresh(provider, with_for_update=True)
+    token_repo = OAuthTokenRepository(
+        ctx.db, org_id=credential_org_id, is_superuser=False
+    )
+    token = await token_repo.get_exact_personal_for_provider(
+        provider.id, caller.principal.user_id, for_update=True
+    )
+    if token is None:
+        token = OAuthToken(
+            organization_id=credential_org_id,
+            user_id=caller.principal.user_id,
+            provider_id=provider.id,
+            encrypted_access_token=encrypt_secret(result["access_token"]).encode(),
+            encrypted_refresh_token=(
+                encrypt_secret(result["refresh_token"]).encode()
+                if result.get("refresh_token")
+                else None
+            ),
+            expires_at=expires_at,
+            scopes=(result.get("scope") or "").split() or resolved["scopes"],
+            status="completed",
+            status_message=None,
+            last_refresh_at=datetime.now(timezone.utc),
+            personal_destination=current_destination,
+            personal_field_values=field_values,
+        )
+        ctx.db.add(token)
+    else:
+        token.encrypted_access_token = encrypt_secret(result["access_token"]).encode()
+        token.encrypted_refresh_token = (
+            encrypt_secret(result["refresh_token"]).encode()
+            if result.get("refresh_token")
+            else None
+        )
+        token.expires_at = expires_at
+        token.scopes = (result.get("scope") or "").split() or resolved["scopes"]
+        token.status = "completed"
+        token.status_message = None
+        token.last_refresh_at = datetime.now(timezone.utc)
+        token.personal_destination = current_destination
+        token.personal_field_values = field_values
+    await ctx.db.flush()
+    return OAuthCallbackResponse(
+        success=True,
+        message="Personal connection completed successfully",
+        status="completed",
+        connection_name=definition.name,
+        warning_message=None,
+        error_message=None,
+    )
+
+
+@router.delete(
+    "/{integration_id}/personal/oauth",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Disconnect Personal OAuth",
+)
+async def disconnect_personal_oauth(
+    integration_id: UUID,
+    ctx: Context,
+    user: CurrentActiveUser,
+) -> None:
+    """Remove only the current user's exact credential; service OAuth remains."""
+    caller, org_id = await _personal_caller_and_org(ctx, user)
+    definition, integration, provider, mapping = await _personal_integration_context(
+        ctx, integration_id, org_id
+    )
+    from src.repositories.oauth import OAuthTokenRepository
+
+    credential_org_id = await resolve_personal_credential_scope(
+        ctx.db,
+        definition=definition,
+        integration=integration,
+        mapping=mapping,
+        organization_id=org_id,
+        provider_id=provider.id,
+        user_id=caller.principal.user_id,
+    )
+    token = await OAuthTokenRepository(
+        ctx.db, org_id=credential_org_id, is_superuser=False
+    ).get_exact_personal_for_provider(provider.id, caller.principal.user_id, for_update=True)
+    if token is not None:
+        await ctx.db.delete(token)
+        await ctx.db.flush()
 
 
 # =============================================================================
@@ -457,6 +1025,8 @@ async def get_integration(
     )
 
     return IntegrationDetailResponse(
+        connection_fields=definition.connection_fields,
+        allow_personal_connections=definition.allow_personal_connections,
         id=integration.id,
         definition_id=definition.id,
         instance_key=integration.instance_key,
@@ -905,7 +1475,25 @@ async def _mapping_to_response(
             message = token.status_message
             last_refresh = token.last_refresh_at
             expires_at = token.expires_at
+    integration = await db.get(Integration, m.integration_id)
+    assert integration is not None
+    sources = await inspect_fields(
+        db,
+        integration.connection_fields or [],
+        m.organization_id,
+        m.connection_field_overrides or {},
+    )
     return IntegrationMappingResponse(
+        connection_field_overrides=m.connection_field_overrides,
+        connection_field_sources=[
+            ConnectionFieldSource(
+                key=field.key,
+                label=field.label,
+                managed=field.managed,
+                source=field.source,
+            )
+            for field in sources
+        ],
         id=m.id,
         integration_id=m.integration_id,
         organization_id=m.organization_id,
@@ -1236,6 +1824,8 @@ async def authorize_mapping(
             detail="Integration or its OAuth provider not found",
         )
     provider = integration.oauth_provider
+    if provider.client_id == integration_client_id(integration_id):
+        raise HTTPException(422, "Connect this personal account in My Connections.")
     if provider.oauth_flow_type == "workload_identity":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1541,6 +2131,8 @@ async def get_oauth_authorization_url(
             detail="No OAuth configuration found for this integration",
         )
 
+    if oauth_provider.client_id == integration_client_id(integration_id):
+        raise HTTPException(422, "Connect this personal account in My Connections.")
     if oauth_provider.oauth_flow_type == "workload_identity":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

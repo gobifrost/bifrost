@@ -80,6 +80,7 @@ const formatDateTime = (dateStr?: string | null) => {
 
 interface OAuthConfig {
 	status: string;
+	client_id?: string;
 	expires_at?: string | null;
 	oauth_flow_type?: string;
 	has_refresh_token?: boolean;
@@ -118,6 +119,8 @@ export interface IntegrationOverviewProps {
 	isAuthorizePending: boolean;
 	isRefreshPending: boolean;
 	canManageDefinitions: boolean;
+	/** This provider is reserved for users' personal OAuth connections. */
+	isBifrostClientIdentity?: boolean;
 }
 
 type OAuthTone = "success" | "warning" | "destructive" | "outline";
@@ -130,6 +133,7 @@ function oauthStatus({
 	isOAuthExpired,
 	isOAuthExpiringSoon,
 	canUseAuthCodeFlow,
+	isBifrostClientIdentity,
 }: Pick<
 	IntegrationOverviewProps,
 	| "integration"
@@ -138,9 +142,13 @@ function oauthStatus({
 	| "isOAuthExpired"
 	| "isOAuthExpiringSoon"
 	| "canUseAuthCodeFlow"
+	| "isBifrostClientIdentity"
 >): { label: string; tone: OAuthTone; detail?: string } {
 	if (!integration.has_oauth_config) {
 		return { label: "Not Set Up", tone: "outline" };
+	}
+	if (isBifrostClientIdentity) {
+		return { label: "Personal Only", tone: "outline" };
 	}
 	if (oauthConfig?.oauth_flow_type === "workload_identity") {
 		return { label: "SDK Managed", tone: "outline" };
@@ -220,8 +228,10 @@ function OAuthPrimaryAction({
 	onOAuthRefresh,
 	isAuthorizePending,
 	isRefreshPending,
+	isBifrostClientIdentity = false,
 }: IntegrationOverviewProps) {
 	if (!integration.has_oauth_config || !oauthConfig) return null;
+	if (isBifrostClientIdentity) return null;
 	if (oauthConfig.oauth_flow_type === "workload_identity") return null;
 	if (canUseAuthCodeFlow) {
 		return (
@@ -376,7 +386,7 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 						variant="outline"
 						size="sm"
 						className="min-h-11 sm:min-h-8"
-						aria-label={`Default OAuth: ${status.label}`}
+						aria-label={`${props.isBifrostClientIdentity ? "OAuth" : "Default OAuth"}: ${status.label}`}
 					>
 						<StatusIcon
 							className={`size-4 ${TONE_TEXT[status.tone]}`}
@@ -394,11 +404,12 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 					<div className="flex items-start justify-between gap-2">
 						<div>
 							<h2 className="text-sm font-medium">
-								Default OAuth
+								{props.isBifrostClientIdentity ? "Personal OAuth" : "Default OAuth"}
 							</h2>
 							<p className="text-xs text-muted-foreground">
-								Fallback for organizations without their own
-								connection.
+								{props.isBifrostClientIdentity
+									? "Each person signs in under User Settings → Connections."
+									: "Fallback for organizations without their own connection."}
 							</p>
 						</div>
 						<Badge variant={status.tone}>{status.label}</Badge>
@@ -448,6 +459,7 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 									<OAuthPrimaryAction {...props} />
 									{oauthConfig?.oauth_flow_type !== "workload_identity" &&
 										isOAuthConnected &&
+										!props.isBifrostClientIdentity &&
 										oauthConfig?.expires_at && (
 											<Button
 												variant="outline"

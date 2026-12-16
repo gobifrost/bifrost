@@ -183,6 +183,7 @@ async def test_execute_mcp_tool_translates_needs_reauth(mock_session_factory):
     assert result.error_type == "needs_reauth"
     assert result.error is not None
     assert result.metadata == {
+        "kind": "mcp_server",
         "reauth_url": reauth_url,
         "connection_id": str(connection_id),
         "tool_name": "graph_search",

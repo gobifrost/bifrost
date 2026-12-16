@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.contracts.workflow_permissions import RequestedWorkflowPermissions
@@ -2266,7 +2266,8 @@ class SolutionDeployer:
         self, solution: Solution, connection_schemas: list[dict[str, Any]]
     ) -> None:
         """Persist the install's connection DECLARATIONS as SolutionConnectionSchema
-        rows (upsert by ``(solution_id, integration_name)``), reconciling removals.
+        rows (upsert by ``(solution_id, kind, integration_name)``), reconciling
+        removals.
 
         Mirrors the capture writer (capture.py::_connection_entries), but keyed to
         the INSTALL's id so a plain deploy / zip-install / CLI-deploy surfaces the
@@ -2282,50 +2283,57 @@ class SolutionDeployer:
         # later mutation can't land them in session.dirty and trip the always-on
         # read-only guard. Every write below is a Core statement (insert/update/
         # delete) that bypasses the ORM unit-of-work, matching the rest of deploy.
-        existing_names: set[str] = set(
-            (
-                await self.db.execute(
-                    select(SolutionConnectionSchema.integration_name).where(
-                        SolutionConnectionSchema.solution_id == solution.id
-                    )
-                )
+        existing_keys = {
+            (kind, name)
+            for kind, name in await self.db.execute(
+                select(
+                    SolutionConnectionSchema.kind,
+                    SolutionConnectionSchema.integration_name,
+                ).where(SolutionConnectionSchema.solution_id == solution.id)
             )
-            .scalars()
-            .all()
-        )
+        }
 
-        declared_names: set[str] = set()
+        declared_keys: set[tuple[str, str]] = set()
         for decl in connection_schemas:
             name = decl["integration_name"]
-            declared_names.add(name)
+            kind = str(decl.get("kind") or "integration")
+            key = (kind, name)
+            declared_keys.add(key)
             template = decl.get("template") or {}
+            app_ids = list(decl.get("app_ids") or [])
             position = int(decl.get("position", 0))
-            if name in existing_names:
+            if key in existing_keys:
                 await self.db.execute(
                     update(SolutionConnectionSchema)
                     .where(
                         SolutionConnectionSchema.solution_id == solution.id,
+                        SolutionConnectionSchema.kind == kind,
                         SolutionConnectionSchema.integration_name == name,
                     )
-                    .values(template=template, position=position)
+                    .values(template=template, app_ids=app_ids, position=position)
                 )
             else:
                 await self.db.execute(
                     insert(SolutionConnectionSchema).values(
                         solution_id=solution.id,
                         integration_name=name,
+                        kind=kind,
                         template=template,
+                        app_ids=app_ids,
                         position=position,
                     )
                 )
 
         # Reconcile removals: drop declarations no longer in the bundle.
-        stale_names = existing_names - declared_names
-        if stale_names:
+        stale_keys = existing_keys - declared_keys
+        if stale_keys:
             await self.db.execute(
                 delete(SolutionConnectionSchema).where(
                     SolutionConnectionSchema.solution_id == solution.id,
-                    SolutionConnectionSchema.integration_name.in_(stale_names),
+                    tuple_(
+                        SolutionConnectionSchema.kind,
+                        SolutionConnectionSchema.integration_name,
+                    ).in_(stale_keys),
                 )
             )
 

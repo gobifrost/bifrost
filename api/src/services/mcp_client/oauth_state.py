@@ -11,14 +11,16 @@ verifies the nonce hasn't been seen before.
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import secrets
+import hmac
+import json
 from typing import Any, Literal
 from uuid import UUID
 
+from src.core.security import decrypt_secret, encrypt_secret
 from src.services.oauth_state_core import (
     StateDecodeError,
+    generate_pkce_verifier,
+    pkce_challenge_for,
     consume_nonce as _consume_nonce,
     decode_state_jwt,
     encode_state_jwt,
@@ -33,19 +35,9 @@ _STATE_AUDIENCE = "bifrost-mcp-oauth-state"
 FlowType = Literal["service", "user"]
 
 
-def generate_pkce_verifier() -> str:
-    """RFC 7636: 43–128 chars of unreserved-set entropy.
-
-    We use ``secrets.token_urlsafe(64)`` truncated to 128 chars; the
-    base64url alphabet is a subset of the unreserved set.
-    """
-    return secrets.token_urlsafe(64)[:128]
-
-
-def pkce_challenge_for(verifier: str) -> str:
-    """RFC 7636 §4.2 S256 challenge: base64url(sha256(verifier)) without padding."""
-    digest = hashlib.sha256(verifier.encode()).digest()
-    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+def browser_proof(verifier: str, nonce: str) -> str:
+    """Bind the single-use callback to the browser that requested authorization."""
+    return hmac.digest(verifier.encode(), f"browser:{nonce}".encode(), "sha256").hex()
 
 
 def encode_state(
@@ -55,6 +47,8 @@ def encode_state(
     pkce_verifier: str,
     user_id: UUID | None = None,
     redirect_uri: str | None = None,
+    destination: str | None = None,
+    field_values: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Encode an MCP OAuth ``state`` token and return ``(token, nonce)``.
 
@@ -81,7 +75,7 @@ def encode_state(
     claims: dict[str, Any] = {
         "connection_id": str(connection_id),
         "flow_type": flow_type,
-        "pkce_verifier": pkce_verifier,
+        "sealed": encrypt_secret(json.dumps({"pkce_verifier": pkce_verifier, "field_values": field_values or {}})),
         "code_challenge": pkce_challenge_for(pkce_verifier),
     }
     if user_id is not None:
@@ -89,6 +83,8 @@ def encode_state(
     if redirect_uri is not None:
         claims["redirect_uri"] = redirect_uri
 
+    if destination:
+        claims["destination"] = destination
     return encode_state_jwt(audience=_STATE_AUDIENCE, claims=claims)
 
 
@@ -101,6 +97,11 @@ def decode_state(token: str) -> dict[str, Any]:
     """
     payload = decode_state_jwt(token, audience=_STATE_AUDIENCE)
 
+    if "sealed" in payload:
+        try:
+            payload.update(json.loads(decrypt_secret(payload.pop("sealed"))))
+        except (TypeError, ValueError) as exc:
+            raise StateDecodeError("Invalid OAuth state") from exc
     for required in ("connection_id", "flow_type", "pkce_verifier"):
         if required not in payload:
             raise StateDecodeError(f"state missing required field: {required}")

@@ -13,6 +13,8 @@ const requiredUnset: SolutionSetupItem = {
 	kind: "config",
 	has_oauth: false,
 	connected: false,
+	connection_kind: "integration",
+	needs_admin_setup: false,
 };
 
 const optionalSet: SolutionSetupItem = {
@@ -23,6 +25,8 @@ const optionalSet: SolutionSetupItem = {
 	kind: "config",
 	has_oauth: false,
 	connected: false,
+	connection_kind: "integration",
+	needs_admin_setup: false,
 };
 
 const endpointKeyItem: SolutionSetupItem = {
@@ -33,6 +37,8 @@ const endpointKeyItem: SolutionSetupItem = {
 	kind: "workflow_endpoint_key",
 	has_oauth: false,
 	connected: false,
+	connection_kind: "integration",
+	needs_admin_setup: false,
 	workflow_id: "11111111-1111-1111-1111-111111111111",
 	workflow_name: "Inbound Sync",
 	allowed_methods: ["GET", "POST"],
@@ -107,12 +113,36 @@ describe("SolutionSetupChecklist", () => {
 	it("shows the default value as placeholder hint when not set", () => {
 		render(
 			<SolutionSetupChecklist
-				items={[{ key: "region", type: "string", required: false, is_set: false, default: "us-east-1", kind: "config", has_oauth: false, connected: false }]}
+				items={[{ key: "region", type: "string", required: false, is_set: false, default: "us-east-1", kind: "config", has_oauth: false, connected: false, connection_kind: "integration", needs_admin_setup: false }]}
 				setupComplete={false}
 				onSet={() => {}}
 			/>,
 		);
 		expect(screen.getByPlaceholderText(/us-east-1/)).toBeInTheDocument();
+	});
+
+	it("shows managed field sources and defers unresolved personal fields", () => {
+		render(
+			<SolutionSetupChecklist
+				items={[{
+					...optionalSet,
+					key: "Calendar",
+					kind: "connection",
+					type: "integration",
+					connection_fields: [
+						{ key: "tenant_id", label: "Tenant ID", managed: true, source: "mapping" },
+						{ key: "workspace_id", label: "Workspace ID", managed: false, source: "missing" },
+					],
+				}]}
+				setupComplete={true}
+				onSet={() => {}}
+			/>,
+		);
+
+		expect(screen.getByText("Organization mapping")).toBeInTheDocument();
+		expect(
+			screen.getByText("Each person supplies this when they connect"),
+		).toBeInTheDocument();
 	});
 
 	it("renders workflow endpoint key requirements and calls generate", async () => {

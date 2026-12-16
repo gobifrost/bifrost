@@ -116,6 +116,8 @@ class WorkflowExecution(ExecutionSummary):
     payload_archived: bool = False
     input_data: dict[str, Any]
     result: dict[str, Any] | list[Any] | str | None = Field(default=None)  # Can be dict/list (JSON) or str (HTML/text)
+    error_type: str | None = None
+    details: dict[str, Any] | None = None
     logs: list[dict[str, Any]] | None = None  # Structured logger output (replaces old ExecutionLog format)
     variables: dict[str, Any] | None = None  # Runtime variables captured from execution scope
     # AI usage tracking

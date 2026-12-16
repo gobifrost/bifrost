@@ -1585,7 +1585,7 @@ export function AgentSettingsTab({
 
 					{/* Model + Budgets */}
 				</fieldset>
-				{watchedOrgId && canManageConfiguration ? (
+				{canManageConfiguration ? (
 					<div className="border-b px-5 py-5">
 						<FormField
 							control={form.control}

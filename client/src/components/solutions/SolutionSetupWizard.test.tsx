@@ -15,6 +15,8 @@ const configItem: SolutionSetupItem = {
 	default: null,
 	has_oauth: false,
 	connected: false,
+	connection_kind: "integration",
+	needs_admin_setup: false,
 };
 
 const oauthConnection: SolutionSetupItem = {
@@ -27,6 +29,8 @@ const oauthConnection: SolutionSetupItem = {
 	default: null,
 	has_oauth: true,
 	connected: false,
+	connection_kind: "integration",
+	needs_admin_setup: false,
 };
 
 const endpointKey: SolutionSetupItem = {
@@ -39,6 +43,8 @@ const endpointKey: SolutionSetupItem = {
 	default: null,
 	has_oauth: false,
 	connected: false,
+	connection_kind: "integration",
+	needs_admin_setup: false,
 	workflow_id: "22222222-2222-2222-2222-222222222222",
 	workflow_name: "Ticket Webhook",
 	allowed_methods: ["POST"],

@@ -17,8 +17,21 @@ import { useOrgScope } from "@/hooks/useOrgScope";
 import { authFetch } from "@/lib/api-client";
 import { clearAuthTokens, getActiveToken, isAppFrame, isEmbedSession, isImpersonating } from "@/lib/auth-token";
 import { ImpersonationBanner } from "@/components/layout/ImpersonationBanner";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { ConnectionPrompt } from "@/components/connections/PersonalConnections";
 import { webSocketService } from "@/services/websocket";
 import { preloadHostedSdkFactory } from "@/lib/app-sdk/hosted-loader";
+
+interface ConnectionRequest {
+	connectionId: string;
+	kind: "integration" | "mcp_server";
+}
 
 export interface BifrostAppBootstrap {
 	/** Router basename so app URLs live below /apps/{slug}. */
@@ -35,6 +48,8 @@ export interface BifrostAppBootstrap {
 	solutionId?: string | null;
 	/** Ask the platform to log out. */
 	onLogout: () => void;
+	/** Ask the host to recover a required personal connection. */
+	onConnectionRequired?: (request: ConnectionRequest) => void;
 	// Shortcut: same-DOM apps inherit data-presentation-mode from the root.
 	// Defer an SDK context value until the SDK can expose live updates.
 	/** Platform theme at mount time. */
@@ -276,6 +291,8 @@ export function StandaloneV2App({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [isRecovering, setIsRecovering] = useState(false);
+	const [requests, setRequests] = useState<ConnectionRequest[]>([]);
+	const connectionPrompt = requests[0];
 	const sourceAssets = useMemo<StandaloneAssets>(
 		() => ({ entry, css, baseUrl, runtimeContract, sdkBindingApiMajor }),
 		[entry, css, baseUrl, runtimeContract, sdkBindingApiMajor],
@@ -325,6 +342,7 @@ export function StandaloneV2App({
 
 		setIsBootstrapping(true);
 		setLoadError(null);
+		setRequests([]);
 		const basename = isPreview
 			? `/apps/${appSlug}/preview`
 			: `${frame ? "/embedded" : ""}/apps/${appSlug}`;
@@ -378,6 +396,14 @@ export function StandaloneV2App({
 				}
 				clearAuthTokens();
 				window.location.assign("/login");
+			},
+			onConnectionRequired: (request) => {
+				if (cancelled) return;
+				setRequests((pending) =>
+					pending.some((item) => item.kind === request.kind && item.connectionId === request.connectionId)
+						? pending
+						: [...pending, request],
+				);
 			},
 			theme: document.documentElement.classList.contains("dark") ? "dark" : "light",
 		};
@@ -572,6 +598,29 @@ export function StandaloneV2App({
 					</div>
 				) : null}
 			</div>
+			<Dialog
+				open={Boolean(connectionPrompt)}
+				onOpenChange={(open) => {
+					if (!open) setRequests([]);
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Connect Your Account</DialogTitle>
+						<DialogDescription>
+							Sign in again before retrying the action in this app.
+						</DialogDescription>
+					</DialogHeader>
+					{connectionPrompt ? (
+						<ConnectionPrompt
+							key={connectionPrompt.kind + connectionPrompt.connectionId}
+							connectionId={connectionPrompt.connectionId}
+							kind={connectionPrompt.kind}
+							onConnected={() => setRequests((pending) => pending.filter((item) => item !== connectionPrompt))}
+						/>
+					) : null}
+				</DialogContent>
+			</Dialog>
 		</StandaloneV2Frame>
 	);
 }

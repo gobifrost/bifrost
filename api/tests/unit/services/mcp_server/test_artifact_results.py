@@ -90,7 +90,7 @@ async def test_native_workflow_tool_uses_current_parent_agent_boundary(monkeypat
     assert result == {"count": 1}
     execute.assert_awaited_once_with(
         agent_id=agent_id, workflow_id=workflow_id,
-        parameters={"count": 1}, caller=caller, sync=True,
+        parameters={"count": 1}, caller=caller, sync=True, interactive=True,
     )
 
 

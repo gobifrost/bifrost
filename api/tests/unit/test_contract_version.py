@@ -458,7 +458,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Optional archival settings preserve the days-only legacy update.
     # Additive named GitHub connections and Solution reference discovery.
     # Optional Solution release tracking and automatic deployment settings.
-    "5892a28d5b58d46d40a4ed29ed43c238bd1a9f55d8343fb34eadd7f8a4ba3b42"
+    # Personal connections add optional fields and new commands.
+    "a9d5dd9ef25355e8e6aee0d593f22af00b198f1ffaad428e5979a8fb4e12426a"
 )
 
 

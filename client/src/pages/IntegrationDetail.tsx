@@ -315,6 +315,9 @@ export function IntegrationDetail() {
 		!!oauthConfig &&
 		oauthConfig.oauth_flow_type !== "client_credentials" &&
 		!isWorkloadIdentity;
+	const isBifrostClientIdentity =
+		oauthConfig?.client_id ===
+		`${window.location.origin}/api/integrations/${integrationId}/personal/oauth/client-metadata.json`;
 
 	// Combine organizations with their mappings using useMemo
 	const orgsWithMappings = useMemo((): OrgWithMapping[] => {
@@ -703,7 +706,10 @@ export function IntegrationDetail() {
 		}
 	};
 
-	const handleSaveOrgConfig = async (config: Record<string, unknown>) => {
+	const handleSaveOrgConfig = async (
+		config: Record<string, unknown>,
+		connectionFieldOverrides: Record<string, string>,
+	) => {
 		if (
 			!selectedOrgForConfig ||
 			!integrationId ||
@@ -711,7 +717,11 @@ export function IntegrationDetail() {
 		)
 			return;
 
-		const plan = planOrgConfigSave(selectedOrgForConfig, config);
+		const plan = planOrgConfigSave(
+			selectedOrgForConfig,
+			config,
+			connectionFieldOverrides,
+		);
 		if (plan.kind === "noop") return;
 		if (plan.kind === "create") {
 			// No mapping row yet — create one carrying the overrides so
@@ -1006,6 +1016,7 @@ export function IntegrationDetail() {
 		isAuthorizePending: authorizeMutation.isPending,
 		isRefreshPending: refreshMutation.isPending,
 		canManageDefinitions,
+		isBifrostClientIdentity,
 	};
 	const instanceContext = `${integration.name} · ${integration.is_default_instance ? "Default" : integration.instance_name}`;
 
@@ -1156,7 +1167,9 @@ export function IntegrationDetail() {
 										!!integration.list_entities_data_provider_id
 									}
 									hasOAuth={
-										!!integration.has_oauth_config && !isWorkloadIdentity
+										!!integration.has_oauth_config &&
+										!isWorkloadIdentity &&
+										!isBifrostClientIdentity
 									}
 									configSchema={
 										integration?.config_schema || []
@@ -1227,6 +1240,7 @@ export function IntegrationDetail() {
 					integrationId={integrationId}
 					notes={integration.notes}
 					instanceContext={instanceContext}
+					personalOAuthEnabled={integration.allow_personal_connections}
 				/>
 			)}
 
@@ -1239,6 +1253,7 @@ export function IntegrationDetail() {
 					editConnectionName={integrationId}
 					notes={integration.notes}
 					instanceContext={instanceContext}
+					personalOAuthEnabled={integration.allow_personal_connections}
 				/>
 			)}
 
@@ -1283,6 +1298,10 @@ export function IntegrationDetail() {
 						orgName={selectedOrgForConfig.name}
 						configSchema={integration?.config_schema || []}
 						currentConfig={selectedOrgForConfig.formData.config}
+						connectionFields={integration?.connection_fields || []}
+						currentConnectionFieldOverrides={
+							selectedOrgForConfig.mapping?.connection_field_overrides || {}
+						}
 						onSave={handleSaveOrgConfig}
 						notes={integration?.notes}
 					/>

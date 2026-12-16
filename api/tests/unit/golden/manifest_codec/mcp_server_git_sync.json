@@ -1,12 +1,16 @@
 {
+  "allow_personal_connections": false,
+  "connection_fields": [],
   "connections": {
     "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee": {
       "available_in_chat": true,
       "available_to_autonomous": false,
       "client_id": "test-client-id",
+      "connection_field_overrides": {},
       "organization_id": "<volatile>",
       "server_url_override": null,
       "service_oauth_token_id": null,
+      "token_endpoint_auth_method": "client_secret_post",
       "tools": [
         {
           "disabled_reason": null,
@@ -21,7 +25,8 @@
             "type": "object"
           }
         }
-      ]
+      ],
+      "use_personal_connections": true
     }
   },
   "discovery_metadata": {

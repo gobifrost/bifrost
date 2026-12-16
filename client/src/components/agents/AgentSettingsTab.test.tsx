@@ -878,4 +878,18 @@ describe("AgentSettingsTab — admin-only field gating", () => {
 		expect(screen.getByText("Delegated agents")).toBeInTheDocument();
 		expect(screen.getByText("Knowledge sources")).toBeInTheDocument();
 	});
+
+	it("renders MCP grants for global agents", async () => {
+		mockAuth.mockReturnValue({
+			isPlatformAdmin: true,
+			user: { organizationId: "org-1" },
+		});
+		await renderTab({
+			mode: "edit",
+			agent: { ...existingAgent, organization_id: null },
+		});
+		expect(
+			screen.getByTestId("agent-mcp-connections-panel-empty"),
+		).toBeInTheDocument();
+	});
 });

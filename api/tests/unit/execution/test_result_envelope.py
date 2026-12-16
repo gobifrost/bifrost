@@ -14,7 +14,8 @@ def test_engine_status_and_result_fields_keep_existing_parent_contract(status, s
               "error_type": "ValueError", "duration_ms": 12, "logs": [{"message": "proof"}],
               "variables": {"a": 1}, "integration_calls": [{"name": "http"}],
               "roi": {"time_saved": 2}, "cached": True, "cache_expires_at": "expiry",
-              "execution_context": {"scope": "fixture"}, "service": {"attempt_id": "attempt"}}
+              "execution_context": {"scope": "fixture"}, "service": {"attempt_id": "attempt"},
+              "details": {"reauth_url": "/me/connections/integration/abc/connect"}}
     metrics = {"cpu_total_seconds": None}
     envelope = execution_result_envelope("execution", "worker", result, duration_ms=99, metrics=metrics)
     assert envelope == {"execution_id": "execution", "worker_id": "worker", "success": success,
@@ -23,7 +24,8 @@ def test_engine_status_and_result_fields_keep_existing_parent_contract(status, s
                         "variables": {"a": 1}, "integration_calls": [{"name": "http"}],
                         "roi": {"time_saved": 2}, "cached": True, "cache_expires_at": "expiry",
                         "execution_context": {"scope": "fixture"}, "metrics": metrics,
-                        "service": {"attempt_id": "attempt"}}
+                        "service": {"attempt_id": "attempt"},
+                        "details": {"reauth_url": "/me/connections/integration/abc/connect"}}
 
 
 def test_missing_values_keep_defaults_and_unknown_metrics():

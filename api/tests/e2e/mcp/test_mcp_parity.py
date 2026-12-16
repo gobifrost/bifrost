@@ -782,6 +782,8 @@ class TestMcpParityIntegrations:
             admin_context,
             name=name,
             workflow_links=links,
+            connection_fields=[{"key": "tenant_id", "label": "Tenant"}],
+            allow_personal_connections=True,
             entity_id_name="Tenant",
             notes="## Before You Begin\nUse the tenant ID.",
         )
@@ -789,6 +791,8 @@ class TestMcpParityIntegrations:
         assert "error" not in created, created
         assert created["notes"] == "## Before You Begin\nUse the tenant ID."
         assert created["workflow_links"] == links
+        assert created["allow_personal_connections"] is True
+        assert created["connection_fields"][0]["label"] == "Tenant"
         integration_id = str(created["id"])
 
         # update integration (rename)
@@ -798,6 +802,8 @@ class TestMcpParityIntegrations:
             integration_ref=integration_id,
             name=renamed,
             workflow_links=[],
+            connection_fields=[{"key": "tenant_id", "label": "Tenant ID"}],
+            allow_personal_connections=False,
             notes="Use the revised tenant setup.",
         )
         updated = update_result.structured_content or {}
@@ -805,6 +811,8 @@ class TestMcpParityIntegrations:
         assert updated["notes"] == "Use the revised tenant setup."
 
         assert updated["workflow_links"] == []
+        assert updated["allow_personal_connections"] is False
+        assert updated["connection_fields"][0]["label"] == "Tenant ID"
 
         # add mapping (by org name ref)
         add_result = await bifrost_integration_mapping_create(
@@ -813,9 +821,11 @@ class TestMcpParityIntegrations:
             organization=org1["name"],
             entity_id=f"tenant-{uuid4().hex[:8]}",
             entity_name="E2E Tenant",
+            connection_field_overrides={"tenant_id": "north"},
         )
         mapping = add_result.structured_content or {}
         assert "error" not in mapping, mapping
+        assert mapping["connection_field_overrides"] == {"tenant_id": "north"}
         mapping_id = str(mapping["id"])
 
         # update mapping
@@ -824,9 +834,11 @@ class TestMcpParityIntegrations:
             integration_ref=renamed,
             mapping_id=mapping_id,
             entity_name="E2E Tenant (renamed)",
+            connection_field_overrides={},
         )
         assert update_m_result.structured_content is not None
         assert "error" not in update_m_result.structured_content
+        assert update_m_result.structured_content["connection_field_overrides"] == {}
 
         # Cleanup via REST.
         e2e_client.delete(

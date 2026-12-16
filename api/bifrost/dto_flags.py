@@ -36,6 +36,7 @@ from uuid import UUID
 
 import click
 import yaml
+from pydantic import BaseModel
 
 from bifrost.refs import RefKind, RefResolver
 
@@ -208,6 +209,27 @@ def _is_list_str(tp: Any) -> bool:
     return get_origin(inner) is list
 
 
+def _object_list_model(annotation: Any) -> type[BaseModel] | None:
+    args = get_args(_unwrap_optional(annotation))
+    if args and isinstance(args[0], type) and issubclass(args[0], BaseModel):
+        return args[0]
+    return None
+
+
+def _load_object_list(model: type[BaseModel], items: list[Any], name: str) -> list[dict[str, Any]]:
+    """Read repeated objects, arrays, or @files. An explicit [] clears the field."""
+    result: list[dict[str, Any]] = []
+    try:
+        for value in items:
+            if isinstance(value, str):
+                value = yaml.safe_load(Path(value[1:]).read_text()) if value.startswith("@") else json.loads(value)
+            for item in value if isinstance(value, list) else [value]:
+                result.append(model.model_validate(item).model_dump(mode="json"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise click.BadParameter(str(exc), param_hint=f"--{_kebab(name)}") from exc
+    return result
+
+
 def _is_dict(tp: Any) -> bool:
     inner = _unwrap_optional(tp)
     origin = get_origin(inner)
@@ -370,6 +392,8 @@ def build_cli_flags(
                     multiple=multiple,
                     required=required,
                     help=(
+                        "JSON object, array, or @path to YAML/JSON. Repeat to add items. Use [] to clear."
+                        if _object_list_model(annotation) is not None else
                         f"{name} (repeat for multiple"
                         f"{'; comma-split also accepted' if comma_split else ''})."
                     ),
@@ -518,6 +542,10 @@ async def assemble_body(
         if _is_list_str(annotation):
             collected: list[Any] = []
             iterable = list(value) if isinstance(value, (list, tuple)) else [value]
+            object_model = _object_list_model(annotation)
+            if object_model is not None:
+                body[name] = _load_object_list(object_model, iterable, name)
+                continue
             for item in iterable:
                 if isinstance(item, str) and name.endswith("_ids") and "," in item:
                     collected.extend(p.strip() for p in item.split(",") if p.strip())

@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -851,7 +852,6 @@ async def test_workflow_dispatch_returns_only_the_workflow_result():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_execution", [None, False])
 async def test_slow_workflow_returns_the_accepted_execution_without_redispatch(async_execution):
-    from types import SimpleNamespace
 
     service = MCPAgentGatewayService(_context())
     tool = _resolved_tool()
@@ -859,7 +859,7 @@ async def test_slow_workflow_returns_the_accepted_execution_without_redispatch(a
     execution_id = str(uuid4())
     response = SimpleNamespace(
         execution_id=execution_id, status=ExecutionStatus.PENDING,
-        duration_ms=None, result=None, error=None, error_type=None,
+        duration_ms=None, result=None, error=None, error_type=None, details=None,
     )
     with patch(
         "src.services.mcp_server.gateway.execute_agent_workflow_tool",
@@ -1089,9 +1089,12 @@ async def test_workflow_dispatch_keeps_execution_details_on_failure():
     response.duration_ms = 125
     response.result = None
     response.error = "HaloPSA rejected the query"
-    response.error_type = "UserError"
+    response.error_type = "needs_reauth"
+    response.details = {"reauth_url": "/me/connections/integration/abc/connect"}
 
-    with patch(
+    with patch("src.services.mcp_server.gateway.get_settings", return_value=SimpleNamespace(
+        public_url="https://bifrost.example/"
+    )), patch(
         "src.services.mcp_server.gateway.execute_agent_workflow_tool",
         new=AsyncMock(return_value=response),
     ):
@@ -1099,14 +1102,17 @@ async def test_workflow_dispatch_keeps_execution_details_on_failure():
             await service._dispatch_workflow(_agent(), tool, {"ticket_id": 42})
 
     error = exc_info.value
+    assert error.code == "NEEDS_REAUTH"
     assert error.message == "HaloPSA rejected the query"
+    assert error.details["reauth_url"] == "https://bifrost.example/me/connections/integration/abc/connect"
     assert error.details["underlying_result"] == {
         "execution_id": execution_id,
         "status": "Failed",
         "duration_ms": 125,
         "result": None,
         "error": "HaloPSA rejected the query",
-        "error_type": "UserError",
+        "error_type": "needs_reauth",
+        "details": {"reauth_url": "https://bifrost.example/me/connections/integration/abc/connect"},
     }
 
 
@@ -1173,4 +1179,5 @@ async def test_gateway_workflow_tool_passes_current_caller_instead_of_supplied_l
         await service._dispatch(_agent(), tool, {"ticket_id": 1}, lineage=lineage)
 
     assert "lineage" not in execute.await_args.kwargs
+    assert execute.await_args.kwargs["interactive"] is True
     assert execute.await_args.kwargs["caller"].ctx.user_id == service.context.user_id

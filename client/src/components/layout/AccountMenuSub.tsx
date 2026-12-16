@@ -19,7 +19,6 @@ export function AccountMenuSub({
 	return (
 		<DropdownMenuSub>
 			<DropdownMenuSubTrigger
-				className="min-h-11"
 				onPointerLeave={(event) => {
 					// A direct pointer move into a left-opening submenu must not refocus
 					// the parent before Radix has updated its pointer direction.

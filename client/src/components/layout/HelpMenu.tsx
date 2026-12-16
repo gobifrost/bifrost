@@ -13,7 +13,7 @@ import { Github } from "@/components/icons/GithubIcon";
 export function HelpMenu() {
 	return (
 		<AccountMenuSub label="Help" icon={<CircleHelp className="size-4" />}>
-			<DropdownMenuItem asChild className="min-h-11">
+			<DropdownMenuItem asChild>
 				<a
 					href="https://gobifrost.com/docs/"
 					target="_blank"
@@ -27,14 +27,14 @@ export function HelpMenu() {
 					/>
 				</a>
 			</DropdownMenuItem>
-			<DropdownMenuItem asChild className="min-h-11">
+			<DropdownMenuItem asChild>
 				<Link to="/whats-new">
 					<Megaphone aria-hidden="true" className="size-4" />
 					Release Notes
 				</Link>
 			</DropdownMenuItem>
 			<DropdownMenuSeparator />
-			<DropdownMenuItem asChild className="min-h-11">
+			<DropdownMenuItem asChild>
 				<a
 					href="https://gobifrost.com"
 					target="_blank"
@@ -48,7 +48,7 @@ export function HelpMenu() {
 					/>
 				</a>
 			</DropdownMenuItem>
-			<DropdownMenuItem asChild className="min-h-11">
+			<DropdownMenuItem asChild>
 				<a
 					href="https://discord.gg/x84pft2YDa"
 					target="_blank"
@@ -62,7 +62,7 @@ export function HelpMenu() {
 					/>
 				</a>
 			</DropdownMenuItem>
-			<DropdownMenuItem asChild className="min-h-11">
+			<DropdownMenuItem asChild>
 				<a
 					href="https://www.youtube.com/@gobifrost"
 					target="_blank"
@@ -76,7 +76,7 @@ export function HelpMenu() {
 					/>
 				</a>
 			</DropdownMenuItem>
-			<DropdownMenuItem asChild className="min-h-11">
+			<DropdownMenuItem asChild>
 				<a
 					href="https://github.com/gobifrost/bifrost"
 					target="_blank"

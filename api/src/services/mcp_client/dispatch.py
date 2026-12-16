@@ -14,11 +14,8 @@ keep the structured content first-class because LLMs prefer JSON output
 over text when both are available, and we keep the text content as a
 fallback for tools that haven't migrated to structured output.
 
-401/403 retry: if the vendor returns an auth error AFTER token resolution
-(meaning the token was fresh-by-our-clock but the vendor disagrees), we
-attempt a single forced refresh and retry. If still 401/403, we raise
-``NeedsReauthError`` for the chat case and ``ToolDispatchError`` for the
-autonomous case (an autonomous run can't prompt a user to reconnect).
+A rejected personal credential requires a new sign-in. A permission denial
+is a separate error. Neither result replays a potentially mutating tool.
 """
 
 from __future__ import annotations
@@ -33,12 +30,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
 
-from src.models.orm.external_mcp import MCPConnection, MCPConnectionTool
+from src.models.orm.external_mcp import MCPConnection, MCPConnectionTool, UserMCPCredential
+from src.models.orm.oauth import OAuthToken
 from src.services.mcp_client import client as mcp_client_session
 from src.services.mcp_client.auth_resolution import (
     ResolutionPath,
+    _decode_access_token,
     resolve_token,
 )
+from src.services.mcp_client.personal import personal_client_for_user
 from src.services.mcp_client.errors import (
     NeedsReauthError,
     ToolDispatchError,
@@ -47,27 +47,43 @@ from src.services.mcp_client.errors import (
 logger = logging.getLogger(__name__)
 
 
-# Substrings that indicate the vendor rejected the token. Different
-# servers report 401/403 in different shapes — we match conservatively
-# rather than parse a specific error format.
-_AUTH_ERROR_MARKERS = ("401", "403", "unauthorized", "forbidden", "invalid_token")
+def _http_status(exc: BaseException) -> int | None:
+    """Read the transport status, including errors wrapped by the MCP session."""
+    pending = [exc]
+    seen = set()
+    while pending:
+        error = pending.pop()
+        if id(error) in seen:
+            continue
+        seen.add(id(error))
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return status
+        if isinstance(error, BaseExceptionGroup):
+            pending.extend(error.exceptions)
+        if cause := error.__cause__ or error.__context__:
+            pending.append(cause)
+    return None
 
 
-def _looks_like_auth_error(exc: BaseException) -> bool:
-    """Heuristic: did the remote MCP server reject our token?
-
-    The MCP SDK doesn't expose HTTP status codes directly — they bubble up
-    inside protocol-level exceptions. We match on substring across the
-    exception chain so transport, protocol, and tool-level rejections all
-    funnel through the same retry path.
-    """
-    msg_chain: list[str] = []
-    cur: BaseException | None = exc
-    while cur is not None:
-        msg_chain.append(str(cur).lower())
-        cur = cur.__cause__ or cur.__context__
-    blob = " ".join(msg_chain)
-    return any(marker in blob for marker in _AUTH_ERROR_MARKERS)
+async def _mark_rejected(
+    db: AsyncSession, connection: MCPConnection, caller: UUID, rejected: str,
+) -> UUID:
+    """Return the sign-in client without invalidating a replacement grant."""
+    connection = await personal_client_for_user(db, connection, caller)
+    token = await db.scalar(
+        select(OAuthToken)
+        .join(UserMCPCredential, UserMCPCredential.oauth_token_id == OAuthToken.id)
+        .where(
+            UserMCPCredential.user_id == caller, UserMCPCredential.connection_id == connection.id,
+            OAuthToken.user_id == caller, OAuthToken.organization_id == connection.organization_id,
+            OAuthToken.provider_id == connection.server.oauth_provider_id,
+        ).with_for_update(of=OAuthToken).execution_options(populate_existing=True)
+    )
+    if token and _decode_access_token(token) == rejected:
+        token.status = "failed"
+        await db.commit()
+    return connection.id
 
 
 def _normalize_call_tool_result(result: CallToolResult) -> dict[str, Any]:
@@ -112,11 +128,12 @@ async def _load_tool(
 async def _call_remote(
     connection: MCPConnection,
     access_token: str,
+    endpoint: str,
     tool_name: str,
     arguments: dict[str, Any],
 ) -> CallToolResult:
     """Open a session, call the tool, return the raw result."""
-    async with mcp_client_session.open_session(connection, access_token) as session:
+    async with mcp_client_session.open_session(connection, access_token, server_url=endpoint) as session:
         return await session.call_tool(tool_name, arguments)
 
 
@@ -147,7 +164,7 @@ async def invoke(
 
     Raises:
         ToolDispatchError: Tool unknown/disabled, or remote server
-            errored beyond the single retry budget.
+            rejected the request.
         NeedsReauthError: Per-user token rejected by vendor and no
             fallback available (chat path), or auth_resolution determined
             the same up front.
@@ -169,53 +186,27 @@ async def invoke(
             tool_name=tool_name,
         )
 
-    access_token, resolution_path = await resolve_token(
+    access_token, resolution_path, endpoint = await resolve_token(
         connection, caller_user_id, db
     )
 
     try:
-        result = await _call_remote(connection, access_token, tool_name, arguments)
+        result = await _call_remote(connection, access_token, endpoint, tool_name, arguments)
     except Exception as exc:
-        if not _looks_like_auth_error(exc):
-            raise ToolDispatchError(
-                f"MCP call_tool {tool_name!r} on connection {connection.id} failed: {exc}",
-                connection_id=connection.id,
+        status = _http_status(exc)
+        if status == 401 and resolution_path == ResolutionPath.USER_TOKEN and caller_user_id is not None:
+            sign_in_id = await _mark_rejected(db, connection, caller_user_id, access_token)
+            raise NeedsReauthError(
+                reauth_url=f"/me/connections/{sign_in_id}/connect",
+                connection_id=sign_in_id,
                 tool_name=tool_name,
             ) from exc
-
-        # 401/403 retry: invalidate cached state and resolve again.
-        # ``resolve_token`` will refresh the underlying token row if it's
-        # expired and otherwise return the same one — but on the second
-        # pass, we treat USER_TOKEN that still 401s as needs-reauth.
-        logger.info(
-            "MCP auth rejection on connection %s tool %s; refreshing and retrying once",
-            connection.id,
-            tool_name,
-        )
-        await db.refresh(connection)
-        access_token, resolution_path = await resolve_token(
-            connection, caller_user_id, db
-        )
-        try:
-            result = await _call_remote(
-                connection, access_token, tool_name, arguments
-            )
-        except Exception as retry_exc:
-            if (
-                _looks_like_auth_error(retry_exc)
-                and resolution_path == ResolutionPath.USER_TOKEN
-                and caller_user_id is not None
-            ):
-                raise NeedsReauthError(
-                    reauth_url=f"/me/connections/{connection.id}/connect",
-                    connection_id=connection.id,
-                    tool_name=tool_name,
-                ) from retry_exc
-            raise ToolDispatchError(
-                f"MCP call_tool {tool_name!r} on connection {connection.id} failed after retry: {retry_exc}",
-                connection_id=connection.id,
-                tool_name=tool_name,
-            ) from retry_exc
+        reason = "Access denied by the provider" if status == 403 else "The provider request failed"
+        raise ToolDispatchError(
+            f"{reason} for MCP tool {tool_name!r}.",
+            connection_id=connection.id,
+            tool_name=tool_name,
+        ) from exc
 
     envelope = _normalize_call_tool_result(result)
     envelope["_resolution_path"] = resolution_path.value

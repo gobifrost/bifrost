@@ -702,6 +702,12 @@ class TestFailedExecutionCompletionOrder:
             update_delivery = AsyncMock()
             stage_logs = AsyncMock(return_value=MagicMock(count=0))
             recover_logs = AsyncMock()
+            persisted = AsyncMock()
+            published = AsyncMock(
+                side_effect=lambda *_args, **_kwargs: call_order.append(
+                    "publish_execution"
+                )
+            )
 
             with (
                 patch(
@@ -710,7 +716,7 @@ class TestFailedExecutionCompletionOrder:
                 ),
                 patch(
                     "src.jobs.consumers.workflow_execution.update_execution",
-                    new_callable=AsyncMock,
+                    new=persisted,
                 ),
                 patch(
                     "src.services.events.processor.update_delivery_from_execution",
@@ -731,11 +737,7 @@ class TestFailedExecutionCompletionOrder:
                 ),
                 patch(
                     "src.jobs.consumers.workflow_execution.publish_execution_update",
-                    new=AsyncMock(
-                        side_effect=lambda *_args, **_kwargs: call_order.append(
-                            "publish_execution"
-                        )
-                    ),
+                    new=published,
                 ),
                 patch(
                     "src.jobs.consumers.workflow_execution.publish_history_update",
@@ -764,7 +766,8 @@ class TestFailedExecutionCompletionOrder:
                         "success": False,
                         "status": "Failed",
                         "error": "boom",
-                        "error_type": "RuntimeError",
+                        "error_type": "needs_reauth",
+                        "details": {"reauth_url": "/me/connections/integration/abc/connect"},
                         "duration_ms": 123,
                         "sync": True,
                     },
@@ -780,6 +783,15 @@ class TestFailedExecutionCompletionOrder:
         stage_logs.assert_awaited_once_with(
             "00000000-0000-0000-0000-000000000004", durable_session
         )
+        assert persisted.await_args.kwargs["error_details"] == {
+            "reauth_url": "/me/connections/integration/abc/connect"
+        }
+        assert consumer._redis_client.push_result.await_args.kwargs["details"] == {
+            "reauth_url": "/me/connections/integration/abc/connect"
+        }
+        assert published.await_args.args[2]["details"] == {
+            "reauth_url": "/me/connections/integration/abc/connect"
+        }
 
     @pytest.mark.asyncio
     async def test_event_failure_updates_its_delivery(self):

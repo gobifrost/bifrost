@@ -336,6 +336,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
             "roi": exec_result.roi,
             "error_message": exec_result.error_message,
             "error_type": exec_result.error_type,
+            "details": exec_result.details,
             "cached": exec_result.cached,
             "cache_expires_at": exec_result.cache_expires_at,
             "execution_context": exec_result.execution_context,

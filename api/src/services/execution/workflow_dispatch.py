@@ -214,7 +214,11 @@ async def stage_workflow_run(
                 executed_by_name=pending["user_name"],
                 form_id=UUID(pending["form_id"]) if pending["form_id"] else None,
                 api_key_id=UUID(pending["api_key_id"]) if pending["api_key_id"] else None,
-                execution_context={"is_platform_admin": pending["is_platform_admin"]},
+                execution_context={
+                    "is_platform_admin": pending["is_platform_admin"],
+                    **({"interactive_tool_user_id": pending["user_id"]}
+                       if provenance.origin == "agent" and message.get("interactive_tool") is True else {}),
+                },
                 execution_origin=provenance.origin,
                 execution_lane=execution_lane,
                 agent_id=provenance.agent_id,

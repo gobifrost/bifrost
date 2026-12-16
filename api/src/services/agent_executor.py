@@ -178,6 +178,22 @@ def _serialize_tool_result_for_runtime(tool_result: ToolResult) -> str:
     return _serialize_for_json(tool_result.result)
 
 
+def _viewer_tool_result(tool_result: ToolResult) -> Any:
+    """Build the durable viewer receipt for a completed Chat tool call."""
+    if not tool_result.error:
+        return tool_result.result
+
+    receipt: dict[str, Any] = {
+        "error": tool_result.error,
+        "result": tool_result.result,
+    }
+    if tool_result.error_type:
+        receipt["error_type"] = tool_result.error_type
+    if tool_result.metadata:
+        receipt["metadata"] = tool_result.metadata
+    return receipt
+
+
 def _tool_result_from_framework_part(
     tool_call: ToolCall, part: ToolReturnPart[Any]
 ) -> ToolResult:
@@ -638,10 +654,7 @@ class AgentExecutor:
 
             async def persist_tool_result(key: ToolKey, result: ToolResult) -> None:
                 message_id = tool_message_ids[key]
-                persisted = (
-                    result.result if not result.error
-                    else {"error": result.error, "result": result.result, **(result.metadata or {})}
-                )
+                persisted = _viewer_tool_result(result)
                 nested_tool_call_ids = nested_tool_call_ids_by_outer.get(key)
                 if nested_tool_call_ids:
                     # Keep the relation on the outer audit row, separately
@@ -663,6 +676,7 @@ class AgentExecutor:
                         "outcome": "error" if result.error else "success",
                         "result": result.result,
                         **({"error": result.error} if result.error else {}),
+                        **({"error_type": result.error_type} if result.error_type else {}),
                         **({"metadata": result.metadata} if result.metadata else {}),
                     },
                     duration_ms=result.duration_ms,
@@ -1705,6 +1719,7 @@ class AgentExecutor:
 
             execution_response = await execute_agent_workflow_tool(
                 agent_id=agent.id,
+                interactive=True,
                 workflow_id=workflow_id,
                 parameters=tool_call.arguments or {},
                 caller=caller,
@@ -1729,6 +1744,7 @@ class AgentExecutor:
                     tool_name=tool_call.name,
                     result=execution_response.result,
                     error=receipt["error"],
+                    error_type=receipt["error_type"],
                     duration_ms=duration_ms,
                     metadata=receipt,
                 )
@@ -1818,6 +1834,7 @@ class AgentExecutor:
                 duration_ms=int((time.time() - start_time) * 1000),
                 error_type="needs_reauth",
                 metadata={
+                    "kind": "mcp_server",
                     "reauth_url": exc.reauth_url,
                     "connection_id": str(exc.connection_id),
                     "tool_name": remote_tool_name,

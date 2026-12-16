@@ -1,6 +1,12 @@
 {
   "access_level": "authenticated",
   "app_model": "standalone_v2",
+  "connection_requirements": [
+    {
+      "kind": "mcp_server",
+      "name": "Tasks"
+    }
+  ],
   "dependencies": {
     "react": "^18.0.0"
   },

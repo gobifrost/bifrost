@@ -188,6 +188,31 @@ class WorkspaceBundleItem(BaseModel):
     diff: list[WorkspaceBundleDiffLine] = Field(default_factory=list)
 
 
+class SolutionConnectionFieldPreview(BaseModel):
+    """One non-secret resolved field shown during Solution setup."""
+
+    key: str
+    label: str
+    managed: bool
+    source: Literal["override", "mapping", "personal", "missing"]
+
+
+class SolutionConnectionRequirementPreview(BaseModel):
+    """Read-only readiness comparison for one portable connection declaration."""
+
+    name: str
+    kind: Literal["integration", "mcp_server"]
+    app_ids: list[str] = Field(default_factory=list)
+    exists: bool
+    template_matches: bool
+    fields: list[SolutionConnectionFieldPreview] = Field(default_factory=list)
+    # Requested by the portable definition; no granted/user-specific scopes
+    # are exposed here. The list is shown for Integrations and MCP servers.
+    requested_scopes: list[str] = Field(default_factory=list)
+    template_issues: list[str] = Field(default_factory=list)
+    needs_admin_setup: bool
+
+
 class WorkspaceBundlePreview(BaseModel):
     """A deterministic, staged workspace-bundle import preview."""
 
@@ -197,6 +222,9 @@ class WorkspaceBundlePreview(BaseModel):
     items: list[WorkspaceBundleItem]
     # Declared keys and whether input is needed; values and defaults stay private.
     config_schemas: list[dict[str, Any]] = Field(default_factory=list)
+    connection_requirements: list[SolutionConnectionRequirementPreview] = Field(
+        default_factory=list
+    )
     source_kind: Literal["zip", "repo"] = "zip"
     repo_url: str | None = None
     git_ref: str | None = None
@@ -606,6 +634,9 @@ class SolutionInstallPreview(BaseModel):
     # Each: {integration_name, template, position}. Secret-scrubbed skeletons
     # (no client_id/secret). Declared from integrations.get("X") refs.
     connection_schemas: list[dict[str, Any]] = Field(default_factory=list)
+    connection_requirements: list[SolutionConnectionRequirementPreview] = Field(
+        default_factory=list
+    )
     existing_install: SolutionExistingInstall | None = None
     diff: SolutionUpgradeDiff | None = None
     requires_password: bool = False
@@ -823,6 +854,10 @@ class SolutionSetupItem(BaseModel):
     # Connection-only meta (defaults for config items):
     has_oauth: bool = False  # template carried OAuth shape — WARN-ONLY, never gates
     connected: bool = False  # informational: a token/mapping resolves
+    connection_kind: Literal["integration", "mcp_server"] = "integration"
+    connection_fields: list[SolutionConnectionFieldPreview] = Field(default_factory=list)
+    template_issues: list[str] = Field(default_factory=list)
+    needs_admin_setup: bool = False
     # Workflow endpoint key-only meta:
     workflow_id: str | None = None
     workflow_name: str | None = None

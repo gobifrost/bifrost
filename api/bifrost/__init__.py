@@ -81,6 +81,7 @@ Example:
 # (~1,078 modules) which are only needed if a workflow calls ai.complete().
 from .api import api
 from .config import config
+from .connections import connections
 from .events import events
 from .executions import executions
 from .files import files
@@ -116,6 +117,8 @@ from .models import (
     IntegrationData,
     OAuthCredentials,
     IntegrationMappingResponse,
+    ConnectionFieldInspection,
+    ConnectionFieldSource,
     ConfigData,
     AIResponse,
     AIStreamChunk,
@@ -158,7 +161,14 @@ else:
 from ._context import context
 
 # SDK Errors - shared with the platform, which re-exports them from src.sdk.errors
-from ._errors import UserError, WorkflowError, ValidationError, IntegrationError, ConfigurationError
+from ._errors import (
+    ConfigurationError,
+    IntegrationError,
+    NeedsReauthError,
+    UserError,
+    ValidationError,
+    WorkflowError,
+)
 
 # Enums - try platform module first, fall back to local definitions
 # NOTE: We load src/models/enums.py directly via spec_from_file_location instead of
@@ -247,6 +257,7 @@ __all__ = [
     'api',
     'ai',
     'config',
+    'connections',
     'events',
     'executions',
     'files',
@@ -278,6 +289,8 @@ __all__ = [
     'IntegrationData',
     'OAuthCredentials',
     'IntegrationMappingResponse',
+    'ConnectionFieldInspection',
+    'ConnectionFieldSource',
     'ConfigData',
     'AIResponse',
     'AIStreamChunk',
@@ -310,6 +323,7 @@ __all__ = [
     'WorkflowError',
     'ValidationError',
     'IntegrationError',
+    'NeedsReauthError',
     'ConfigurationError',
 ]
 

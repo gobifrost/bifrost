@@ -89,6 +89,11 @@ from src.models.contracts.cli import (
     SDKIntegrationsMappingItem,
     SDKIntegrationsRefreshTokenRequest,
     SDKIntegrationsRefreshTokenResponse,
+    SDKConnectionFieldInspection,
+    SDKIntegrationMappingFieldsRequest,
+    SDKIntegrationMappingFieldsUpdateRequest,
+    SDKMCPConnectionFieldsRequest,
+    SDKMCPConnectionFieldsUpdateRequest,
     SDKTableCreateRequest,
     SDKTableListRequest,
     SDKTableInfo,
@@ -433,12 +438,13 @@ async def sdk_integrations_get(
             on_missing=request.on_missing,
             oauth_scope=request.oauth_scope,
             solution_id=request.solution,
+            personal=request.personal,
             caller=caller,
         )
     except IntegrationServiceError as e:
         raise HTTPException(
             status_code=e.status_code,
-            detail=e.detail,
+            detail=e.http_detail(),
         ) from None
     except HTTPException:
         # Auth/scope failures must surface.
@@ -536,6 +542,106 @@ async def sdk_integrations_get_mapping(
     if result is None:
         return None
     return SDKIntegrationsMappingItem(**result)
+
+
+# =============================================================================
+# Connection field inspection and override management
+# =============================================================================
+
+
+@router.post(
+    "/connection-fields/mcp/get",
+    response_model=SDKConnectionFieldInspection,
+    summary="Inspect MCP connection field sources",
+)
+async def sdk_mcp_connection_fields_get(
+    request: SDKMCPConnectionFieldsRequest,
+    current_user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> SDKConnectionFieldInspection:
+    """Return non-secret override values and source labels for one MCP connection."""
+    from shared.sdk_connection_fields import inspect_sdk_mcp_connection_fields
+
+    result = await inspect_sdk_mcp_connection_fields(
+        db, await load_caller(db, current_user), request.connection_id
+    )
+    return SDKConnectionFieldInspection(**result)
+
+
+@router.post(
+    "/connection-fields/mcp/update",
+    response_model=SDKConnectionFieldInspection,
+    summary="Update MCP connection field overrides",
+)
+async def sdk_mcp_connection_fields_update(
+    request: SDKMCPConnectionFieldsUpdateRequest,
+    current_user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> SDKConnectionFieldInspection:
+    """Replace only non-secret MCP field overrides for one authorized connection."""
+    from shared.sdk_connection_fields import update_sdk_mcp_connection_fields
+
+    result = await update_sdk_mcp_connection_fields(
+        db,
+        await load_caller(db, current_user),
+        request.connection_id,
+        request.connection_field_overrides,
+    )
+    return SDKConnectionFieldInspection(**result)
+
+
+@router.post(
+    "/connection-fields/mapping/get",
+    response_model=SDKConnectionFieldInspection,
+    summary="Inspect integration mapping field sources",
+)
+async def sdk_integration_mapping_fields_get(
+    request: SDKIntegrationMappingFieldsRequest,
+    current_user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> SDKConnectionFieldInspection:
+    """Return non-secret override values and source labels for one mapping."""
+    from shared.sdk_connection_fields import inspect_sdk_integration_mapping_fields
+
+    result = await inspect_sdk_integration_mapping_fields(
+        db,
+        await load_caller(db, current_user),
+        request.integration_id,
+        request.mapping_id,
+    )
+    return SDKConnectionFieldInspection(**result)
+
+
+@router.post(
+    "/connection-fields/mapping/update",
+    response_model=SDKConnectionFieldInspection,
+    summary="Update integration mapping field overrides",
+)
+async def sdk_integration_mapping_fields_update(
+    request: SDKIntegrationMappingFieldsUpdateRequest,
+    current_user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> SDKConnectionFieldInspection:
+    """Replace only non-secret mapping field overrides for one authorized mapping."""
+    from shared.sdk_connection_fields import update_sdk_integration_mapping_fields
+    from src.services.audit import emit_audit
+
+    result, mapping_id = await update_sdk_integration_mapping_fields(
+        db,
+        await load_caller(db, current_user),
+        request.integration_id,
+        request.mapping_id,
+        request.connection_field_overrides,
+        updated_by=current_user.email,
+    )
+    await emit_audit(
+        db,
+        "integration_mapping.update",
+        resource_type="integration_mapping",
+        resource_id=mapping_id,
+        details={"integration_id": str(request.integration_id)},
+    )
+    return SDKConnectionFieldInspection(**result)
 
 
 @router.post(
@@ -711,12 +817,13 @@ async def sdk_integrations_refresh_token(
             db,
             connection_name=request.connection_name,
             scope=request.scope,
+            personal=request.personal,
             caller=caller,
         )
     except ScopeResolutionError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None
     except IntegrationServiceError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+        raise HTTPException(status_code=e.status_code, detail=e.http_detail()) from None
     except HTTPException:
         raise
     except Exception as e:

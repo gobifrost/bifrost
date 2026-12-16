@@ -1,7 +1,7 @@
 """External MCP Server templates router.
 
 Server templates are platform-shareable rows on ``mcp_servers`` (NO secrets,
-manifest-friendly). Per-org connections that carry the OAuth client secret
+manifest-friendly). OAuth clients for personal sign-in and organization overrides
 live on ``mcp_connections`` and are managed by ``mcp_connections.py``.
 
 Authorization model:
@@ -13,15 +13,18 @@ Authorization model:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from shared.connection_fields import render_url, render_scope
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
+from shared.logo_processing import LOGO_MAX_SOURCE_BYTES, LogoProcessingError, process_logo
+from src.services.mcp_client.icons import set_logo
 from shared.scope_resolver import UNSET, RequestedScope, shared_read_organization
 from src.core.auth import Context, CurrentActiveUser
 from src.core.log_safety import log_safe
@@ -30,6 +33,7 @@ from src.models.contracts.external_mcp import (
     MCPConnectionPublic,
     MCPConnectionToolPublic,
     MCPServerCreate,
+    MCPServerDiscoveredMetadata,
     MCPServerPublic,
     MCPServerSummary,
     MCPServerUpdate,
@@ -37,8 +41,9 @@ from src.models.contracts.external_mcp import (
 from src.models.orm.external_mcp import MCPConnection, MCPServer
 from src.models.orm.oauth import OAuthProvider
 from src.models.orm.organizations import Organization
-from src.repositories.external_mcp import MCPServerRepository
+from src.repositories.external_mcp import MCPServerRepository, delete_personal_tokens
 from src.services.mcp_client.discovery import discover_oauth_metadata
+from src.services.mcp_client.destination import public_client_id
 from src.services.authorization.enforce import (
     decide_for,
     load_caller,
@@ -74,7 +79,7 @@ class MCPServerDiscoverResponse(BaseModel):
     return usable JSON; the frontend falls back to manual entry.
     """
 
-    metadata: dict[str, Any] | None = Field(default=None)
+    metadata: MCPServerDiscoveredMetadata | None = Field(default=None)
 
 
 # =============================================================================
@@ -115,6 +120,8 @@ def _server_to_public(
     public_server = MCPServerPublic.model_validate(server)
     public_server.connections = public_connections
     public_server.oauth_flow_type = oauth_flow_type
+    if oauth_flow_type == "authorization_code":
+        public_server.public_client_id = public_client_id(server.discovery_metadata)
     return public_server
 
 
@@ -214,7 +221,7 @@ async def list_mcp_servers(
     response_model=MCPServerPublic,
     summary="Get MCP server template",
     description=(
-        "Get a server template with its nested per-org connections and "
+        "Get a server template with its personal and organization connections and "
         "per-connection tool catalog."
     ),
 )
@@ -246,6 +253,44 @@ async def get_mcp_server(
 # =============================================================================
 
 
+async def _configure_private_catalog(ctx: Context, server: MCPServer) -> None:
+    """Share tool approvals, never an account. No organization setup for a URL client."""
+    if not server.allow_personal_connections or server.organization_id is not None or not server.oauth_provider_id:
+        return
+    client_id = public_client_id(server.discovery_metadata)
+    if not client_id:
+        return
+    provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id)
+    if not provider or provider.oauth_flow_type != "authorization_code":
+        return
+    repo = MCPServerRepository(session=ctx.db, org_id=None)
+    if await repo.has_private_catalog(server.id):
+        return
+    ctx.db.add(MCPConnection(
+        server_id=server.id, organization_id=None, client_id=client_id,
+        encrypted_client_secret="", token_endpoint_auth_method="none",
+        use_personal_connections=True, available_in_chat=False, available_to_autonomous=False,
+    ))
+    await ctx.db.flush()
+
+
+def _validate_template(server_url: str, keys: set[str], provider: object | None) -> None:
+    """Reject unresolved placeholders before a person encounters the sign-in prompt."""
+    samples = {key: "example" for key in keys | {"entity_id"}}
+    try:
+        render_url(server_url, samples)
+        if provider:
+            for name in ("authorization_url", "token_url"):
+                if url := getattr(provider, name, None):
+                    render_url(url, samples)
+            for scope in getattr(provider, "scopes", None) or []:
+                render_scope(scope, samples)
+            if audience := getattr(provider, "audience", None):
+                render_scope(audience, samples)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post(
     "",
     response_model=MCPServerPublic,
@@ -262,12 +307,12 @@ async def create_mcp_server(
     If ``oauth_provider`` is set on the request, this also creates an
     ``OAuthProvider`` row and links it on the new server. The provider
     holds the schema (token_url, flow_type, scopes, audience). The actual
-    per-org client_id+secret pairs live on ``mcp_connections`` rows since
-    each org registers its own OAuth app with the vendor — the provider's
-    ``encrypted_client_secret`` is a non-authoritative placeholder.
+    OAuth client belongs to the template or an organization override.
+    The provider's ``encrypted_client_secret`` is a placeholder.
     """
     caller = await load_caller(ctx.db, user)
     require_operation(caller, "POST /api/mcp-servers", org_target(request.organization_id))
+    _validate_template(request.server_url, {f.key for f in request.connection_fields}, request.oauth_provider)
     oauth_provider_id: UUID | None = None
 
     if request.oauth_provider is not None:
@@ -282,7 +327,7 @@ async def create_mcp_server(
             )
 
         # Provider-level credentials are placeholders — the authoritative
-        # per-org client_id+secret pair lives on mcp_connections. We still
+        # client configuration lives on mcp_connections. We still
         # set a non-empty value because the column is NOT NULL; it MUST
         # NOT be used for token requests.
         provider = OAuthProvider(
@@ -311,6 +356,8 @@ async def create_mcp_server(
         )
 
     server = MCPServer(
+        connection_fields=[field.model_dump() for field in request.connection_fields],
+        allow_personal_connections=request.allow_personal_connections,
         name=request.name,
         server_url=request.server_url,
         oauth_provider_id=oauth_provider_id,
@@ -321,6 +368,7 @@ async def create_mcp_server(
     )
     ctx.db.add(server)
     await ctx.db.flush()
+    await _configure_private_catalog(ctx, server)
     await ctx.db.refresh(server, ["connections"])
 
     logger.info(
@@ -358,6 +406,8 @@ async def update_mcp_server(
     update_fields = request.model_dump(exclude_unset=True)
     if "organization_id" in update_fields and request.organization_id != server.organization_id:
         target_org = request.organization_id
+        if target_org is not None and await repo.has_private_catalog(server.id):
+            raise HTTPException(422, "A private template catalog cannot be reassigned to an organization.")
         require_operation(caller, "PATCH /api/mcp-servers/{server_id}", org_target(target_org))
         if target_org is not None:
             exists = await ctx.db.scalar(select(Organization.id).where(Organization.id == target_org))
@@ -367,13 +417,19 @@ async def update_mcp_server(
                     detail="Target organization does not exist",
                 )
 
+    if "connection_fields" in update_fields or "server_url" in update_fields:
+        current_provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id) if server.oauth_provider_id else None
+        keys = {item["key"] for item in update_fields.get("connection_fields", server.connection_fields)}
+        _validate_template(update_fields.get("server_url") or server.server_url, keys, current_provider)
     for key, value in update_fields.items():
         setattr(server, key, value)
     server.updated_at = datetime.now(timezone.utc)
 
     await ctx.db.flush()
+    if request.allow_personal_connections or "discovery_metadata" in update_fields:
+        await _configure_private_catalog(ctx, server)
     connection_reach = operation_reach(caller, "GET /api/mcp-servers/{server_id}")
-    visible_server = await repo.get_server(server.id, connection_reach=connection_reach)
+    visible_server = await repo.get_server(server.id, connection_reach=connection_reach, for_update=True)
     assert visible_server is not None
 
     logger.info(
@@ -415,6 +471,7 @@ async def delete_mcp_server(
     require_operation(caller, "DELETE /api/mcp-servers/{server_id}", org_target(server.organization_id))
 
     if hard:
+        await delete_personal_tokens(ctx.db, server_id=server_id)
         await ctx.db.execute(delete(MCPServer).where(MCPServer.id == server_id))
         await ctx.db.flush()
         logger.info(
@@ -460,3 +517,47 @@ async def discover_mcp_server(
     require_operation(caller, "POST /api/mcp-servers/discover", org_target(ctx.org_id))
     metadata = await discover_oauth_metadata(request.server_url)
     return MCPServerDiscoverResponse(metadata=metadata)
+
+
+async def _edit_logo(ctx: Context, user: CurrentActiveUser, server_id: UUID, operation: str) -> MCPServer:
+    repo = MCPServerRepository(session=ctx.db, org_id=None)
+    server = await repo.get_server(server_id, connection_reach=NOWHERE, for_update=True)
+    if server is None:
+        raise HTTPException(404, "MCP server not found")
+    caller = await load_caller(ctx.db, user)
+    require_operation(caller, operation, org_target(server.organization_id))
+    return server
+
+
+@router.post("/{server_id}/logo")
+async def upload_mcp_logo(
+    server_id: UUID, ctx: Context, user: CurrentActiveUser, file: UploadFile = File(...)
+) -> dict[str, bool]:
+    server = await _edit_logo(ctx, user, server_id, operation="POST /api/mcp-servers/{server_id}/logo")
+    try:
+        data = await file.read(LOGO_MAX_SOURCE_BYTES + 1)
+        logo = await asyncio.to_thread(process_logo, data, file.content_type or "")
+    except LogoProcessingError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    set_logo(server, logo, uploaded=True)
+    await ctx.db.commit()
+    return {"ok": True}
+
+
+@router.get("/{server_id}/logo")
+async def get_mcp_logo(server_id: UUID, ctx: Context, user: CurrentActiveUser) -> Response:
+    server = await _readable_server(ctx, user, server_id)
+    caller = await load_caller(ctx.db, user)
+    require_operation(caller, "GET /api/mcp-servers/{server_id}/logo",
+                      org_target(shared_read_organization(caller, server.organization_id)))
+    if not server.logo_thumbnail_data:
+        raise HTTPException(404, "No logo set")
+    return Response(server.logo_thumbnail_data, media_type=server.logo_thumbnail_content_type,
+                    headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+
+@router.delete("/{server_id}/logo", status_code=204)
+async def delete_mcp_logo(server_id: UUID, ctx: Context, user: CurrentActiveUser) -> None:
+    server = await _edit_logo(ctx, user, server_id, operation="DELETE /api/mcp-servers/{server_id}/logo")
+    set_logo(server, None, uploaded=False)
+    await ctx.db.commit()

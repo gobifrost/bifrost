@@ -10,7 +10,11 @@
  * type-only `@/lib/v1` imports that esbuild drops.
  */
 export { BifrostProvider, useBifrostContext } from "./provider";
-export type { BifrostContextValue, BifrostProviderProps } from "./provider";
+export type {
+	BifrostContextValue,
+	BifrostProviderProps,
+	ConnectionPromptRequest,
+} from "./provider";
 
 export { BifrostHeader } from "./bifrost-header";
 export type {
@@ -30,6 +34,7 @@ export type {
 } from "./use-workflow-hooks";
 
 export { useWorkflow } from "./use-workflow";
+export { isConnectionRequiredError, type ConnectionRequiredError } from "./connection-error";
 export type { UseWorkflowState } from "./use-workflow";
 
 export { useTable } from "./use-table";

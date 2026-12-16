@@ -26,6 +26,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool as SDKTool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
+from mcp.shared.exceptions import UrlElicitationRequiredError
 from mcp.types import CallToolResult, Icon, InputRequiredResult
 
 
@@ -301,9 +302,17 @@ class BifrostSDKServer(MCPServer):
         self, name: str, arguments: dict[str, Any], context: Context | None = None
     ) -> CallToolResult | InputRequiredResult:
         from src.services.mcp_server.middleware import ToolFilterMiddleware
+        from src.services.mcp_server.request_context import (
+            reset_request_context,
+            set_request_context,
+        )
 
         await ToolFilterMiddleware().authorize_tool_call(name)
-        return await super().call_tool(name, arguments, context)
+        request_context = set_request_context(context)
+        try:
+            return await super().call_tool(name, arguments, context)
+        finally:
+            reset_request_context(request_context)
 
 
 class BifrostMCPServer:
@@ -678,6 +687,8 @@ class WorkflowTool:
                 display = str(result)
                 return success_result(display, {"result": result})
 
+            except UrlElicitationRequiredError:
+                raise
             except Exception as e:
                 logger.exception(f"Error executing workflow tool {self.workflow_name}: {e}")
                 return error_result(str(e))
@@ -745,6 +756,7 @@ async def _execute_workflow_tool_impl(
             caller = await load_mcp_caller(db, context)
         response = await execute_agent_workflow_tool(
             agent_id=agent_id, workflow_id=workflow_id, parameters=inputs,
+            interactive=True,
             caller=caller, sync=True,
         )
     except HTTPException as exc:
@@ -753,6 +765,14 @@ async def _execute_workflow_tool_impl(
         return {"error": str(exc)}
     if response.status.value == "Success":
         return response.result
+    if response.error_type == "needs_reauth":
+        from src.services.mcp_server.tools.gateway import tool_execution_error
+
+        return tool_execution_error(409, {"detail": {
+            **(response.details or {}),
+            "code": "NEEDS_REAUTH",
+            "message": response.error or "A personal connection needs reauthorization.",
+        }})
     return {"error": response.error or f"Workflow '{workflow_name}' failed"}
 
 

@@ -94,7 +94,7 @@ describe("planOrgConfigSave", () => {
 
 	it("plans a mapping create carrying the overrides for an unmapped org", () => {
 		expect(
-			planOrgConfigSave(unmappedOrg, { api_key: "secret" }),
+			planOrgConfigSave(unmappedOrg, { api_key: "secret" }, {}),
 		).toEqual({
 			kind: "create",
 			body: {
@@ -102,6 +102,7 @@ describe("planOrgConfigSave", () => {
 				entity_id: "",
 				entity_name: undefined,
 				oauth_token_id: undefined,
+				connection_field_overrides: {},
 				config: { api_key: "secret" },
 			},
 		});
@@ -113,10 +114,11 @@ describe("planOrgConfigSave", () => {
 			formData: {
 				entity_id: "ent-a",
 				entity_name: "Entity A",
+				connection_field_overrides: {},
 				config: {},
 			},
 		};
-		const plan = planOrgConfigSave(org, { api_key: "secret" });
+		const plan = planOrgConfigSave(org, { api_key: "secret" }, {});
 		expect(plan).toEqual({
 			kind: "create",
 			body: {
@@ -124,36 +126,46 @@ describe("planOrgConfigSave", () => {
 				entity_id: "ent-a",
 				entity_name: "Entity A",
 				oauth_token_id: undefined,
+				connection_field_overrides: {},
 				config: { api_key: "secret" },
 			},
 		});
 	});
 
+	it("creates a mapping for a connection override alone", () => {
+		expect(planOrgConfigSave(unmappedOrg, {}, { tenant: "acme" })).toMatchObject({
+			kind: "create",
+			body: { connection_field_overrides: { tenant: "acme" } },
+		});
+	});
+
 	it("plans noop when an unmapped org has nothing to save", () => {
-		expect(planOrgConfigSave(unmappedOrg, {})).toEqual({ kind: "noop" });
+		expect(planOrgConfigSave(unmappedOrg, {}, {})).toEqual({ kind: "noop" });
 	});
 
 	it("plans a mapping update for a mapped org", () => {
-		expect(planOrgConfigSave(mappedOrg, { api_key: "secret" })).toEqual({
+		expect(planOrgConfigSave(mappedOrg, { api_key: "secret" }, {})).toEqual({
 			kind: "update",
 			mapping_id: "map-1",
 			body: {
 				entity_id: "ent-a",
 				entity_name: "Entity A",
 				oauth_token_id: "tok-1",
+				connection_field_overrides: {},
 				config: { api_key: "secret" },
 			},
 		});
 	});
 
 	it("omits config on update when there is nothing to save", () => {
-		expect(planOrgConfigSave(mappedOrg, {})).toEqual({
+		expect(planOrgConfigSave(mappedOrg, {}, {})).toEqual({
 			kind: "update",
 			mapping_id: "map-1",
 			body: {
 				entity_id: "ent-a",
 				entity_name: "Entity A",
 				oauth_token_id: "tok-1",
+				connection_field_overrides: {},
 				config: undefined,
 			},
 		});

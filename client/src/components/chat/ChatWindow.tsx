@@ -18,7 +18,7 @@ import { ToolExecutionGroup } from "./ToolExecutionGroup";
 import { ChatSystemEvent, type SystemEvent } from "./ChatSystemEvent";
 import { ChatSpecialistActivity } from "./ChatSpecialistActivity";
 import { ChatRunActivity, getActiveRunLabel } from "./ChatRunActivity";
-import { NeedsReauthCard, extractNeedsReauth } from "./NeedsReauthCard";
+import { NeedsReauthCard, extractNeedsReauth, type NeedsReauthMetadata } from "./NeedsReauthCard";
 import { TodoList } from "./TodoList";
 import { useChatStore, useTodos } from "@/stores/chatStore";
 import {
@@ -116,47 +116,22 @@ function MessageWithToolCards({
 		<div className="space-y-1">
 			{/* SDK Tools - compact badges with vertical connecting line */}
 			{allSDKTools ? (
-				<>
-					<ToolExecutionGroup>
-						{toolsInfo.map(({ tc, savedExecution, resultMsg }) => (
-							<ToolExecutionBadge
-								key={tc.id}
-								toolCall={tc}
-								status={
-									savedExecution?.status ??
-									(resultMsg ? "success" : "pending")
-								}
-								result={savedExecution?.result}
-								error={savedExecution?.error}
-								durationMs={savedExecution?.durationMs}
-								logs={savedExecution?.logs}
-							/>
-						))}
-					</ToolExecutionGroup>
-					{/*
-					 * needs_reauth (mockup §9). Tool dispatcher returns a
-					 * ``ToolResult`` envelope with ``error_type=needs_reauth``
-					 * and ``metadata.connection_id`` when the caller has no
-					 * personal credential and there is no service fallback.
-					 * Render an inline reconnect prompt for each affected tool
-					 * — the message-level retry is the user's existing chat
-					 * input.
-					 */}
-					{toolsInfo.map(({ tc, savedExecution, resultMsg }) => {
-						const sourceResult =
-							savedExecution?.result ??
-							(resultMsg as { tool_result?: unknown } | undefined)
-								?.tool_result;
-						const reauth = extractNeedsReauth(sourceResult);
-						if (!reauth) return null;
-						return (
-							<NeedsReauthCard
-								key={`reauth-${tc.id}`}
-								metadata={reauth}
-							/>
-						);
-					})}
-				</>
+				<ToolExecutionGroup>
+					{toolsInfo.map(({ tc, savedExecution, resultMsg }) => (
+						<ToolExecutionBadge
+							key={tc.id}
+							toolCall={tc}
+							status={
+								savedExecution?.status ??
+								(resultMsg ? "success" : "pending")
+							}
+							result={savedExecution?.result}
+							error={savedExecution?.error}
+							durationMs={savedExecution?.durationMs}
+							logs={savedExecution?.logs}
+						/>
+					))}
+				</ToolExecutionGroup>
 			) : (
 				/* Workflow Tools - full cards with vertical connecting line */
 				<ToolExecutionGroup>
@@ -275,6 +250,7 @@ export function ChatWindow({
 	);
 	const setActiveAgent = useChatStore((state) => state.setActiveAgent);
 	const setMessages = useChatStore((state) => state.setMessages);
+	const getToolExecution = useChatStore((state) => state.getToolExecution);
 	const createConversation = useCreateConversation();
 	const { data: modelProfileData } = useChatModelProfiles();
 	const [selectedModelProfileId, setSelectedModelProfileId] =
@@ -726,6 +702,34 @@ export function ChatWindow({
 		);
 	}
 
+	// A sign-in is an action for the user, even when tool activity is collapsed.
+	// Streaming and persisted messages can refer to the same failed call.
+	const connectionCards = (items: TimelineItem[]) => {
+		const requests = new Map<string, NeedsReauthMetadata>();
+		function collect(result: unknown) {
+			const metadata = extractNeedsReauth(result);
+			if (metadata?.connection_id) {
+				requests.set(`${metadata.kind ?? "mcp_server"}:${metadata.connection_id}`, metadata);
+			}
+		}
+		for (const item of items) {
+			if (item.type === "tool_group") {
+				for (const tool of item.data) collect(tool.tool_result);
+			} else if (item.type === "message") {
+				for (const tool of item.data.tool_calls ?? []) {
+					collect(
+						getToolExecution(conversationId, tool.id)?.result ??
+						toolCallMessages.get(tool.id)?.tool_result ??
+						toolResultMessages.get(tool.id)?.tool_result,
+					);
+				}
+			}
+		}
+		return Array.from(requests, ([key, metadata]) => (
+			<NeedsReauthCard key={key} metadata={metadata} />
+		));
+	};
+
 	const renderTimelineItem = (
 		item: TimelineItem,
 		options: { includeArtifacts?: boolean } = {},
@@ -791,16 +795,6 @@ export function ChatWindow({
 								/>
 							) : null,
 						)}
-					{item.data.map((tc) => {
-						const reauth = extractNeedsReauth(tc.tool_result);
-						if (!reauth) return null;
-						return (
-							<NeedsReauthCard
-								key={`reauth-${tc.id}`}
-								metadata={reauth}
-							/>
-						);
-					})}
 				</div>
 			);
 		}
@@ -833,6 +827,7 @@ export function ChatWindow({
 				<div className="max-w-4xl mx-auto pt-2 sm:pt-4">
 					{/* Unified user turns and their progressive activity */}
 					{preludeItems.map((item) => renderTimelineItem(item))}
+					{!readOnly && connectionCards(preludeItems)}
 					{turns.map((turn, turnIndex) => {
 						const assistantIndexes = turn.activity
 							.map((item, index) =>
@@ -958,6 +953,7 @@ export function ChatWindow({
 								{errors.map((item) => renderTimelineItem(item))}
 								{finalAssistant &&
 									renderTimelineItem(finalAssistant)}
+								{connectionCards(turn.activity)}
 							</div>
 						);
 					})}

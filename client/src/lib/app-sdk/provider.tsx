@@ -56,6 +56,8 @@ export interface BifrostContextValue {
   authedFetch: typeof fetch;
   /** Log the user out. No-op if the app did not supply `onLogout`. */
   logout: () => void;
+	/** Ask the platform host to recover a required personal connection. */
+	onConnectionRequired?: (request: ConnectionPromptRequest) => void;
   /**
    * Current theme. Mirrors the platform contract: persisted in
    * localStorage["theme"] and reflected as the `dark` class on the document
@@ -77,6 +79,12 @@ export interface BifrostContextValue {
 
 export type Theme = "light" | "dark";
 
+/** A connection recovery request emitted by SDK operations, never by App UI. */
+export interface ConnectionPromptRequest {
+	connectionId: string;
+	kind: "integration" | "mcp_server";
+}
+
 const BifrostContext = createContext<BifrostContextValue | null>(null);
 
 const THEME_KEY = "theme";
@@ -93,6 +101,12 @@ export interface BifrostProviderProps {
   fetchImpl?: typeof fetch;
   /** Called when the app requests logout (e.g. a platform "log out" action). */
   onLogout?: () => void;
+	/**
+	 * Host-owned recovery hook for a personal connection that has expired or is
+	 * not yet connected. The SDK never renders a prompt or retries the failed
+	 * operation; the host decides how and when to recover.
+	 */
+	onConnectionRequired?: (request: ConnectionPromptRequest) => void;
   /**
    * Declares that this app responds to theme changes (its tokens key off the
    * `dark` class / provided theme). When true, BifrostHeader shows the
@@ -146,6 +160,7 @@ export function BifrostProvider({
 	solutionId = null,
   fetchImpl,
   onLogout,
+  onConnectionRequired,
   supportsTheme = false,
   theme: themeProp,
   onThemeChange,
@@ -261,6 +276,7 @@ export function BifrostProvider({
 			solutionId,
 			authedFetch,
 			logout,
+			onConnectionRequired,
 			theme,
 			setTheme,
 			toggleTheme,
@@ -274,6 +290,7 @@ export function BifrostProvider({
 		solutionId,
 		authedFetch,
 		onLogout,
+		onConnectionRequired,
 		theme,
 		setTheme,
 		toggleTheme,

@@ -272,6 +272,7 @@ export type OrgConfigSavePlan =
 				entity_name?: string;
 				oauth_token_id?: string;
 				config: Record<string, unknown>;
+				connection_field_overrides: Record<string, string>;
 			};
 	  }
 	| {
@@ -282,6 +283,7 @@ export type OrgConfigSavePlan =
 				entity_name?: string;
 				oauth_token_id?: string;
 				config?: Record<string, unknown>;
+				connection_field_overrides?: Record<string, string>;
 			};
 	  };
 
@@ -296,10 +298,13 @@ export function planOrgConfigSave(
 		};
 	},
 	config: Record<string, unknown>,
+	connectionFieldOverrides: Record<string, string>,
 ): OrgConfigSavePlan {
 	const hasValues = Object.keys(config).length > 0;
+	const hasConnectionFieldOverrides =
+		Object.keys(connectionFieldOverrides).length > 0;
 	if (!org.mapping) {
-		if (!hasValues) return { kind: "noop" };
+		if (!hasValues && !hasConnectionFieldOverrides) return { kind: "noop" };
 		return {
 			kind: "create",
 			body: {
@@ -308,6 +313,7 @@ export function planOrgConfigSave(
 				entity_name: org.formData.entity_name || undefined,
 				oauth_token_id: org.formData.oauth_token_id || undefined,
 				config,
+				connection_field_overrides: connectionFieldOverrides,
 			},
 		};
 	}
@@ -319,6 +325,7 @@ export function planOrgConfigSave(
 			entity_name: org.formData.entity_name || undefined,
 			oauth_token_id: org.formData.oauth_token_id || undefined,
 			config: hasValues ? config : undefined,
+			connection_field_overrides: connectionFieldOverrides,
 		},
 	};
 }

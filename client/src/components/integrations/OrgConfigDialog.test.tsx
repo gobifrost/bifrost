@@ -39,6 +39,16 @@ function renderDialog(
 }
 
 describe("OrgConfigDialog — save payloads", () => {
+	it("saves a connection override independently of workflow config", async () => {
+		const { user, onSave } = renderDialog({
+			configSchema: [],
+			connectionFields: [{ key: "tenant", label: "Tenant", managed: true }],
+		});
+		await user.type(screen.getByLabelText("Tenant override"), "north");
+		await user.click(screen.getByRole("button", { name: /^save$/i }));
+		expect(onSave).toHaveBeenCalledWith({}, { tenant: "north" });
+	});
+
 	it("saves only the keys the user set", async () => {
 		const { user, onSave, onOpenChange } = renderDialog();
 
@@ -50,7 +60,7 @@ describe("OrgConfigDialog — save payloads", () => {
 		await user.click(screen.getByRole("button", { name: /^save$/i }));
 
 		await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-		expect(onSave).toHaveBeenCalledWith({ tenant_id: "acme" });
+		expect(onSave).toHaveBeenCalledWith({ tenant_id: "acme" }, {});
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
@@ -65,7 +75,7 @@ describe("OrgConfigDialog — save payloads", () => {
 		await user.click(screen.getByRole("button", { name: /^save$/i }));
 
 		await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-		expect(onSave).toHaveBeenCalledWith({ tenant_id: null });
+		expect(onSave).toHaveBeenCalledWith({ tenant_id: null }, {});
 	});
 
 	it("Reset button removes a key from the save payload", async () => {
@@ -80,7 +90,7 @@ describe("OrgConfigDialog — save payloads", () => {
 		await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
 		// Reset clears the form value; since the key was in currentConfig it
 		// gets sent as null so the backend deletes it.
-		expect(onSave).toHaveBeenCalledWith({ tenant_id: null });
+		expect(onSave).toHaveBeenCalledWith({ tenant_id: null }, {});
 	});
 });
 

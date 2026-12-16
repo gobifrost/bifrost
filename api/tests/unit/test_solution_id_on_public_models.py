@@ -91,6 +91,7 @@ class _FakeAppRow:
         self.access_level = "authenticated"
         self.app_model = "inline_v1"
         self.repo_path = "apps/my-app"
+        self.connection_requirements = [{"name": "Tasks", "kind": "mcp_server"}]
         self.logo_data = None
         self.logo_content_type = None
         self.logo_thumbnail_data = None
@@ -149,6 +150,7 @@ def test_application_to_public_includes_repo_path_when_requested() -> None:
     )
 
     assert app.repo_path == "apps/my-app"
+    assert [r.model_dump() for r in app.connection_requirements] == [{"name": "Tasks", "kind": "mcp_server"}]
 
 
 def test_application_to_public_populates_sdk_fields(monkeypatch) -> None:
