@@ -1,7 +1,9 @@
+import { ChatSource } from "./ChatSource";
 import { useEffect, useRef } from "react";
 import {
 	ArrowDown,
 	ArrowUp,
+	Bot,
 	Clock,
 	Copy,
 	FolderInput,
@@ -93,7 +95,9 @@ export function ConversationRecord({
 	const work = conv.read_only ? undefined : controls;
 	const title = conv.title || conv.agent_name || "Untitled";
 	const snoozed = work?.snoozed;
-	const context = conv.read_only ? "Shared · Read Only" : space?.name || conv.agent_name || "General Chat";
+	const context = conv.read_only
+		? conv.source_label || "External Chat"
+		: space?.name || conv.agent_name || "General Chat";
 	const returnsAt =
 		snoozed && work?.deferUntil ? new Date(work.deferUntil) : null;
 	const rowRef = useRef<HTMLDivElement>(null);
@@ -179,7 +183,7 @@ export function ConversationRecord({
 					<>
 						<Separator />
 						<Sub>
-							<SubTrigger className="gap-2">
+							<SubTrigger>
 								<FolderInput /> <span>Move to Space</span>
 							</SubTrigger>
 							<SubContent collisionPadding={8} className="max-w-[min(18rem,calc(100vw-1rem))]">
@@ -232,7 +236,7 @@ export function ConversationRecord({
 					}}
 					className={cn(
 						"group relative flex items-start rounded-[var(--bf-radius-control)] transition-colors motion-reduce:transition-none hover:bg-accent",
-						active && "bg-accent",
+						active && "bg-primary/10 hover:bg-primary/10 before:pointer-events-none before:absolute before:inset-y-1 before:left-0 before:w-px before:bg-primary",
 					)}
 				>
 					<button
@@ -241,6 +245,7 @@ export function ConversationRecord({
 						aria-label={`Open ${title}`}
 						aria-description={[
 							context,
+							conv.read_only && "Read Only",
 							work?.label,
 							returnsAt &&
 								`Returns ${returnsAt.toLocaleString()}`,
@@ -256,28 +261,21 @@ export function ConversationRecord({
 									{title}
 								</span>
 							</div>
-							<div
-								className={cn(
-									"flex min-w-0 items-center gap-1.5 text-xs leading-5 text-muted-foreground",
-									drag
-										? "[@media(hover:hover)_and_(pointer:fine)]:group-hover:pr-20 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:pr-20"
-										: "[@media(hover:hover)_and_(pointer:fine)]:group-hover:pr-14 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:pr-14",
-								)}
-							>
-								{space ? (
-									<ChatSpaceMark
-										appearance={space.appearance}
-										className="size-3"
-									/>
+							<div className="flex min-w-0 items-center gap-1.5 text-xs leading-5 text-muted-foreground">
+								{conv.read_only ? (
+									<ChatSource source={conv} />
 								) : (
-									<MessageSquare
-										aria-hidden="true"
-										className="size-3 shrink-0"
-									/>
+									<>
+										{space ? (
+											<ChatSpaceMark appearance={space.appearance} className="size-3" />
+										) : conv.agent_name ? (
+											<Bot aria-hidden="true" className="size-3.5 shrink-0 text-power" />
+										) : (
+											<MessageSquare aria-hidden="true" className="size-3 shrink-0" />
+										)}
+										<span className="min-w-0 truncate">{context}</span>
+									</>
 								)}
-								<span className="min-w-0 truncate">
-									{context}
-								</span>
 								{work?.label && (
 									<>
 										<span aria-hidden="true">·</span>
@@ -289,7 +287,12 @@ export function ConversationRecord({
 										</span>
 									</>
 								)}
-								<span className="ml-auto shrink-0 tabular-nums [@media(hover:hover)_and_(pointer:fine)]:group-hover:hidden [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:hidden">
+								<span
+									className={cn(
+										"ml-auto shrink-0 text-right tabular-nums text-muted-foreground/85 transition-opacity motion-reduce:transition-none fine-hover:group-hover:opacity-0 fine-hover:group-focus-within:opacity-0",
+										drag ? "fine-hover:min-w-20" : "fine-hover:min-w-12",
+									)}
+								>
 									{returnsAt ? (
 										<time
 											dateTime={returnsAt.toISOString()}
@@ -319,7 +322,7 @@ export function ConversationRecord({
 							<Button
 								variant="ghost"
 								size="icon-sm"
-								className="size-7 shrink-0 [@media(pointer:coarse)]:size-11 [@media(hover:hover)_and_(pointer:fine)]:absolute [@media(hover:hover)_and_(pointer:fine)]:right-0 [@media(hover:hover)_and_(pointer:fine)]:bottom-0 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+								className="size-7 shrink-0 [@media(pointer:coarse)]:size-11 fine-hover:absolute fine-hover:right-0 fine-hover:bottom-0 fine-hover:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
 								aria-label={`Chat actions for ${title}`}
 							>
 								<MoreVertical className="h-4 w-4" />
@@ -346,7 +349,7 @@ export function ConversationRecord({
 								snoozed ? work.onClearSnooze : work.onOpenSnooze
 							}
 							className={cn(
-								"absolute bottom-0 hidden size-7 [@media(hover:hover)_and_(pointer:fine)]:inline-flex [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+								"absolute bottom-0 hidden size-7 fine-hover:inline-flex fine-hover:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
 								drag ? "right-14" : "right-7",
 							)}
 						>
@@ -377,7 +380,7 @@ export function ConversationRecord({
 									work.onMoveLater();
 								}
 							}}
-							className="absolute right-7 bottom-0 hidden size-7 cursor-grab active:cursor-grabbing [@media(hover:hover)_and_(pointer:fine)]:inline-flex [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+							className="absolute right-7 bottom-0 hidden size-7 cursor-grab active:cursor-grabbing fine-hover:inline-flex fine-hover:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
 						>
 							<GripVertical className="size-3.5" />
 						</Button>

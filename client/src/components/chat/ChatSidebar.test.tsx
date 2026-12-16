@@ -163,7 +163,7 @@ describe("ChatSidebar — conversation list", () => {
 		expect(screen.queryByText("Filed conversation")).toBeNull();
 	});
 
-	it("lists conversations and applies the active highlight", () => {
+	it("distinguishes the active conversation with a primary fill and leading accent", () => {
 		conversationsRef.data = [
 			conv({ id: "c-1", title: "First" }),
 			conv({ id: "c-2", title: "Second" }),
@@ -173,10 +173,41 @@ describe("ChatSidebar — conversation list", () => {
 		renderWithProviders(<ChatSidebar />);
 		expect(screen.getByText("First")).toBeInTheDocument();
 		const secondRow = screen.getByText("Second").closest("div.group");
-		expect(secondRow?.className).toMatch(/bg-accent/);
+		expect(secondRow).toHaveClass("bg-primary/10", "before:bg-primary");
 		expect(
 			screen.getByRole("button", { name: /open second/i }),
 		).toBeInTheDocument();
+	});
+
+	it("uses the same understated treatment for chat list section headings", () => {
+		conversationsRef.data = [conv({ id: "pinned", title: "Pinned" })];
+		workPreferencesRef.preferences = { pinned: { next_up: true } };
+		workPreferencesRef.order = ["pinned"];
+
+		renderWithProviders(<ChatSidebar />);
+
+		for (const heading of [
+			screen.getByRole("button", { name: /^next up$/i }),
+			screen.getByRole("button", { name: /^recents$/i }),
+		]) {
+			expect(heading).toHaveClass(
+				"text-xs",
+				"font-semibold",
+				"text-muted-foreground",
+			);
+		}
+	});
+
+	it("finds shared conversations by source and identifies them in results", async () => {
+		conversationsRef.data = [
+			conv({ id: "a", title: "Look at this", agent_name: null, read_only: true, source_label: "Discord DM" }),
+			conv({ id: "b", title: "Other chat" }),
+		];
+		const { user } = renderWithProviders(<ChatSidebar />);
+		await user.click(screen.getByRole("button", { name: "Search Chats" }));
+		await user.type(screen.getByPlaceholderText("Search chats…"), "discord");
+		expect(screen.getByRole("option", { name: /look at this.*discord dm.*read only/i })).toBeVisible();
+		expect(screen.queryByRole("option", { name: /other chat/i })).toBeNull();
 	});
 
 	it("opens Search Chats and filters conversations without changing the recents list", async () => {

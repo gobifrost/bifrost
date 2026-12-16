@@ -7,7 +7,7 @@ export type PlatformJobListResponse =
 export type PlatformJobCancelResponse =
 	components["schemas"]["PlatformJobCancelResponse"];
 
-const TERMINAL_PLATFORM_JOB_STATUSES = new Set<PlatformJob["status"]>([
+export const TERMINAL_PLATFORM_JOB_STATUSES: ReadonlySet<PlatformJob["status"]> = new Set<PlatformJob["status"]>([
 	"succeeded",
 	"failed",
 	"cancelled",

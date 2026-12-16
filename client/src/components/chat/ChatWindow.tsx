@@ -221,7 +221,8 @@ export function ChatWindow({
 	const { canAnywhere } = useAuthorization();
 	const canOpenAgentRuns = canAnywhere("agents.readbasic");
 	const { hash } = useLocation();
-	const focusedAnchor = useRef<string | null>(null);
+	// Restoring a turn can remount the linked message under the same hash.
+	const focusedAnchor = useRef<HTMLElement | null>(null);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -491,6 +492,17 @@ export function ChatWindow({
 		const groupedTurns: ConversationTurn[] = [];
 		let currentTurn: ConversationTurn | null = null;
 
+		// Reader grants expose individual messages, never the intermediate
+		// steps of a run. Keep adjacent replies in the ordinary message list.
+		if (readOnly) {
+			const correspondence = timeline.filter((item) =>
+				item.type === "message" &&
+				(item.data.role === "user" || item.data.role === "assistant") &&
+				!item.data.tool_calls?.length,
+			);
+			return { preludeItems: correspondence, turns: [] };
+		}
+
 		for (const item of timeline) {
 			if (item.type === "message" && item.data.role === "user") {
 				currentTurn = { user: item, activity: [] };
@@ -503,16 +515,16 @@ export function ChatWindow({
 		}
 
 		return { preludeItems: prelude, turns: groupedTurns };
-	}, [timeline]);
+	}, [timeline, readOnly]);
 
 	// Auto-scroll to bottom on new messages or events (only if user is at bottom)
 	useEffect(() => {
 		if (hash.startsWith("#chat-message-")) {
 			const anchor = document.getElementById(hash.slice(1));
-			if (anchor && focusedAnchor.current !== hash) {
+			if (anchor && focusedAnchor.current !== anchor) {
 				anchor.focus({ preventScroll: true });
 				anchor.scrollIntoView({ block: "center" });
-				focusedAnchor.current = hash;
+				focusedAnchor.current = anchor;
 				return;
 			}
 		} else {
@@ -605,6 +617,26 @@ export function ChatWindow({
 		}
 	};
 
+	const historyUnavailable = Boolean(
+		(messagesError || restoreError) && !messages.length && !isStreaming && !systemEvents.length,
+	);
+	const loadingHistory = (isLoadingMessages || isRestoring) && !messages.length && !isStreaming;
+	const composer = !readOnly && (
+		<ChatInput
+			key="composer"
+			onSend={handleSendMessage}
+			disabled={conversationId ? historyUnavailable || loadingHistory : createConversation.isPending}
+			isLoading={isStreaming}
+			onStop={stopStreaming}
+			placeholder={agentName ? `Message ${agentName}...` : "Send a message..."}
+			modelProfiles={modelProfiles}
+			modelProfileId={effectiveModelProfileId}
+			onModelProfileChange={setSelectedModelProfileId}
+			contextUsage={contextUsage}
+			textOnly={textOnly}
+		/>
+	);
+
 	// Empty state
 	if (!conversationId) {
 		return (
@@ -617,17 +649,7 @@ export function ChatWindow({
 						</h2>
 					</div>
 					<div className="order-3 sm:order-2 [&>[data-thread-composer]]:max-h-none">
-						<ChatInput
-							key="composer"
-							onSend={handleSendMessage}
-						disabled={readOnly || createConversation.isPending}
-							placeholder="Send a message..."
-							modelProfiles={modelProfiles}
-							modelProfileId={effectiveModelProfileId}
-							onModelProfileChange={setSelectedModelProfileId}
-							contextUsage={contextUsage}
-							textOnly={textOnly}
-						/>
+						{composer}
 					</div>
 					{startContent && <div className="order-2 sm:order-3">{startContent}</div>}
 				</div>
@@ -646,36 +668,19 @@ export function ChatWindow({
 				}}
 			/>
 		) : null;
-	if (
-		(messagesError || restoreError) &&
-		localMessages.length === 0 &&
-		!isStreaming &&
-		systemEvents.length === 0
-	) {
+
+	if (historyUnavailable) {
 		return (
 			<div className="flex min-h-0 flex-1 flex-col">
 				<div className="flex-1 overflow-y-auto">{historyError}</div>
-				<ChatInput
-					key="composer"
-					onSend={handleSendMessage}
-					disabled
-					modelProfiles={modelProfiles}
-					modelProfileId={effectiveModelProfileId}
-					onModelProfileChange={setSelectedModelProfileId}
-					contextUsage={contextUsage}
-					textOnly={textOnly}
-				/>
+				{composer}
 			</div>
 		);
 	}
 
 	// Loading state. If the durable runtime already has optimistic or streamed
 	// state, render it immediately instead of flashing skeletons over the turn.
-	if (
-		(isLoadingMessages || isRestoring) &&
-		localMessages.length === 0 &&
-		!isStreaming
-	) {
+	if (loadingHistory) {
 		return (
 			<div className="flex-1 min-h-0 flex flex-col">
 				<div
@@ -693,16 +698,7 @@ export function ChatWindow({
 						</div>
 					))}
 				</div>
-				<ChatInput
-					key="composer"
-					onSend={handleSendMessage}
-					disabled
-					modelProfiles={modelProfiles}
-					modelProfileId={effectiveModelProfileId}
-					onModelProfileChange={setSelectedModelProfileId}
-					contextUsage={contextUsage}
-					textOnly={textOnly}
-				/>
+				{composer}
 			</div>
 		);
 	}
@@ -715,27 +711,17 @@ export function ChatWindow({
 				<div className="flex-1 min-h-0 flex flex-col items-center justify-center text-muted-foreground p-8">
 					<Bot className="h-12 w-12 mb-4 opacity-20" />
 					<h3 className="text-lg font-medium mb-2">
-						{agentName
-							? `Chat with ${agentName}`
-							: "Start a conversation"}
+						{readOnly ? "No Messages Yet" : agentName ? `Chat with ${agentName}` : "Start a conversation"}
 					</h3>
-					<p className="text-sm text-center max-w-sm mb-6">
-						Send a message to start the conversation. The AI
-						assistant will respond to your questions and help with
-						tasks.
-					</p>
+					{!readOnly && (
+						<p className="text-sm text-center max-w-sm mb-6">
+							Send a message to start the conversation. The AI
+							assistant will respond to your questions and help with
+							tasks.
+						</p>
+					)}
 				</div>
-				<ChatInput
-					key="composer"
-					onSend={handleSendMessage}
-					disabled={readOnly}
-					placeholder={readOnly ? "Shared external thread" : "Send a message..."}
-					modelProfiles={modelProfiles}
-					modelProfileId={effectiveModelProfileId}
-					onModelProfileChange={setSelectedModelProfileId}
-					contextUsage={contextUsage}
-					textOnly={textOnly}
-				/>
+				{composer}
 			</div>
 		);
 	}
@@ -893,27 +879,11 @@ export function ChatWindow({
 									(finalAssistant.data as ChatRuntimeMessage)
 										.is_final,
 								));
-						const durationMs =
-							runSummaryAssistant?.type === "message"
-								? runSummaryAssistant.data.duration_ms
-								: turn.activity
-										.flatMap((item) =>
-											item.type === "tool_group"
-												? item.data
-												: [],
-										)
-										.reduce(
-											(total, tool) =>
-												total + (tool.duration_ms ?? 0),
-											0,
-										);
-						const runningTool = turn.activity
-							.flatMap((item) =>
-								item.type === "tool_group" ? item.data : [],
-							)
-							.slice()
-							.reverse()
-							.find((tool) => tool.tool_state === "running");
+						const durationMs = runSummaryAssistant?.data.duration_ms;
+						const tools = turn.activity.flatMap((item) =>
+							item.type === "tool_group" ? item.data : [],
+						);
+						const runningTool = tools.reverse().find((tool) => tool.tool_state === "running");
 						const detailItems = turn.activity.filter(
 							(item, index) =>
 								index !== finalAssistantIndex &&
@@ -931,7 +901,13 @@ export function ChatWindow({
 								),
 						);
 						const specialists = turn.activity.filter((item) => item.type === "subagent");
-						const showRunSummary = hasCompletedRun && (detailItems.length > 0 || specialists.length === 0);
+						const callIds = new Set(tools.map((tool) => tool.tool_call_id || tool.id));
+						for (const item of detailItems) {
+							if (item.type !== "message") continue;
+							for (const call of item.data.tool_calls ?? []) callIds.add(call.id);
+						}
+						const showRunSummary = hasCompletedRun &&
+							(detailItems.length > 0 || (durationMs != null && specialists.length === 0));
 						const errors = turn.activity.filter(
 							(item) =>
 								item.type === "event" &&
@@ -952,6 +928,7 @@ export function ChatWindow({
 									<ChatRunActivity
 										isActive={isActiveTurn}
 										durationMs={durationMs}
+										toolCount={callIds.size}
 										activeLabel={
 											isFinalResponseStreaming
 												? "Responding…"
@@ -986,7 +963,7 @@ export function ChatWindow({
 					})}
 
 					{/* Todo List - persistent checklist from SDK */}
-					{todos.length > 0 && (
+					{!readOnly && todos.length > 0 && (
 						<TodoList todos={todos} className="my-4" />
 					)}
 
@@ -995,19 +972,7 @@ export function ChatWindow({
 			</div>
 
 			{/* Input Area */}
-			<ChatInput
-				key="composer"
-				onSend={handleSendMessage}
-				isLoading={isStreaming}
-				onStop={stopStreaming}
-				disabled={readOnly}
-				placeholder={readOnly ? "Shared external thread" : agentName ? `Message ${agentName}...` : "Send a message..."}
-				modelProfiles={modelProfiles}
-				modelProfileId={effectiveModelProfileId}
-				onModelProfileChange={setSelectedModelProfileId}
-				contextUsage={contextUsage}
-				textOnly={textOnly}
-			/>
+			{composer}
 		</div>
 	);
 }

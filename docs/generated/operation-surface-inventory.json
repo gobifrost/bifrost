@@ -11969,7 +11969,7 @@
     "cli": 207,
     "manifest": 16,
     "mcp": 108,
-    "rest": 819,
+    "rest": 820,
     "sdk": 22
   },
   "schema_version": 1,
@@ -14088,6 +14088,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/chat/conversations/{conversation_id}/messages",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/chat/conversations/{conversation_id}/presentation",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

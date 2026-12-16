@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Wrench } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-export function formatRunDuration(durationMs?: number | null): string {
-	if (!durationMs || durationMs < 1000) return "less than a second";
+export function formatRunDuration(durationMs: number): string {
+	if (durationMs < 1000) return "less than a second";
 	const totalSeconds = Math.round(durationMs / 1000);
 	const minutes = Math.floor(totalSeconds / 60);
 	const seconds = totalSeconds % 60;
@@ -52,11 +52,13 @@ export function getActiveRunLabel(
 export function ChatRunActivity({
 	isActive,
 	durationMs,
+	toolCount = 0,
 	activeLabel = "Thinking…",
 	children,
 }: {
 	isActive: boolean;
 	durationMs?: number | null;
+	toolCount?: number;
 	activeLabel?: string;
 	children?: React.ReactNode;
 }) {
@@ -65,7 +67,9 @@ export function ChatRunActivity({
 	const hasDetails = Boolean(children);
 	const label = isActive
 		? activeLabel
-		: `Worked for ${formatRunDuration(durationMs)}`;
+		: durationMs != null
+			? `Worked for ${formatRunDuration(durationMs)}`
+			: toolCount ? null : "Activity";
 
 	return (
 		<div className="mx-4 py-0.5 text-xs text-muted-foreground" aria-live={isActive ? "polite" : undefined}>
@@ -78,7 +82,15 @@ export function ChatRunActivity({
 					className="flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 				>
 					<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0", isExpanded && "rotate-90")} />
-					<span className={cn("break-words tabular-nums", isActive && "chat-activity-shimmer")}>{label}</span>
+					{label && (
+						<span className={cn("break-words tabular-nums", isActive && "chat-activity-shimmer")}>{label}</span>
+					)}
+					{!isActive && toolCount > 0 && (
+						<span className="inline-flex shrink-0 items-center gap-1 font-medium text-info">
+							<Wrench className="size-3" aria-hidden="true" />
+							{toolCount} {toolCount === 1 ? "tool call" : "tool calls"}
+						</span>
+					)}
 				</button>
 			) : (
 				<span className={cn("inline-block py-1 tabular-nums", isActive && "chat-activity-shimmer")}>{label}</span>

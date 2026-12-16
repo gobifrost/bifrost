@@ -123,8 +123,10 @@ vi.mock("react-router-dom", async () => {
 
 // Child components we don't need to exercise — stub to simple markers.
 vi.mock("./ChatMessage", () => ({
-	ChatMessage: ({ message }: { message: { content?: string | null } }) => (
-		<div data-marker="chat-message">{message.content}</div>
+	ChatMessage: ({ message }: { message: { id: string; content?: string | null } }) => (
+		<div id={`chat-message-${message.id}`} tabIndex={-1} data-marker="chat-message">
+			{message.content}
+		</div>
 	),
 }));
 
@@ -392,6 +394,30 @@ describe("ChatWindow — loading state", () => {
 });
 
 describe("ChatWindow — messages render & send", () => {
+	it("keeps a linked receipt focused when history restores its parent turn", () => {
+		const receipt = {
+			id: "linked",
+			role: "assistant",
+			content: "Linked receipt",
+			created_at: "2026-04-20T00:00:01Z",
+		};
+		messagesRef.data = [receipt];
+		const { rerender } = renderWithProviders(<ChatWindow conversationId="c-1" />, {
+			initialEntries: ["/chat/c-1#chat-message-linked"],
+		});
+		expect(screen.getByText("Linked receipt")).toHaveFocus();
+		messagesRef.data = [
+			{ id: "q", role: "user", content: "Question", created_at: "2026-04-20T00:00:00Z" },
+			receipt,
+		];
+		rerender(<ChatWindow conversationId="c-1" />);
+		expect(screen.getByText("Linked receipt")).toHaveFocus();
+		screen.getByText("Question").focus();
+		messagesRef.data = [...messagesRef.data];
+		rerender(<ChatWindow conversationId="c-1" />);
+		expect(screen.getByText("Question")).toHaveFocus();
+	});
+
 	it("loads an older message window before focusing a linked receipt", async () => {
 		messagesRef.data = [
 			{
@@ -774,4 +800,43 @@ describe("ChatWindow — messages render & send", () => {
 			state: { preserveChatDraft: true },
 		});
 	});
+});
+
+it("shows consecutive shared replies in order without inferring a run", () => {
+	messagesRef.data = [
+		{ id: "a", role: "user", content: "Can you check?" },
+		{ id: "b", role: "assistant", content: "Checking." },
+		{ id: "c", role: "tool", content: "Private result" },
+		{ id: "d", role: "assistant", content: "Done." },
+	];
+	const { container } = renderWithProviders(<ChatWindow conversationId="c-1" readOnly />);
+	expect(Array.from(container.querySelectorAll("[data-marker=chat-message]"), (m) => m.textContent))
+		.toEqual(["Can you check?", "Checking.", "Done."]);
+	expect(screen.queryByText(/Worked for/)).toBeNull();
+	expect(screen.queryByLabelText("chat input")).toBeNull();
+});
+
+it("counts visible calls without manufacturing a duration from individual tool times", () => {
+	messagesRef.data = [
+		{ id: "a", role: "user", content: "Check the status." },
+		{ id: "b", role: "tool_call", tool_name: "check", tool_call_id: "one", duration_ms: 250 },
+		{ id: "c", role: "tool_call", tool_name: "check", tool_call_id: "two", duration_ms: 500 },
+		{ id: "d", role: "assistant", content: "Done.", is_final: true },
+	];
+	renderWithProviders(<ChatWindow conversationId="c-1" />);
+	expect(screen.getByRole("button", {name: "2 tool calls"})).toBeVisible();
+	expect(screen.queryByText(/Worked for/)).toBeNull();
+});
+
+it("keeps the input hidden through loading and an empty shared history", () => {
+	messagesRef.isLoading = true;
+	const { rerender } = renderWithProviders(<ChatWindow conversationId="c-1" readOnly />);
+	expect(screen.getByRole("status", { name: "Loading messages" })).toBeVisible();
+	expect(screen.queryByLabelText("chat input")).toBeNull();
+
+	messagesRef.isLoading = false;
+	rerender(<ChatWindow conversationId="c-1" readOnly />);
+	expect(screen.getByText("No Messages Yet")).toBeVisible();
+	expect(screen.queryByLabelText("chat input")).toBeNull();
+	expect(screen.queryByText(/Send a message to start/)).toBeNull();
 });

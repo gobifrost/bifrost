@@ -148,6 +148,7 @@
 | GET | `/api/chat/conversations/{conversation_id}/attachments/{attachment_id}/content` |
 | GET | `/api/chat/conversations/{conversation_id}/messages` |
 | POST | `/api/chat/conversations/{conversation_id}/messages` |
+| POST | `/api/chat/conversations/{conversation_id}/presentation` |
 | PUT | `/api/chat/conversations/{conversation_id}/space` |
 | GET | `/api/chat/conversations/{conversation_id}/state` |
 | GET | `/api/chat/model-profiles` |

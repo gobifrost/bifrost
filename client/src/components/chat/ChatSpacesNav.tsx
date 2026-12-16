@@ -93,19 +93,19 @@ export function ChatSpacesNav({ onNewChat }: { onNewChat: () => void }) {
 	}
 
 	return (
-		<nav aria-label="Chat spaces" className="border-b py-1">
-			<div className="flex items-center justify-between gap-2 pl-2 pr-1">
+		<nav aria-label="Chat spaces" className="pt-1">
+			<div className="flex items-center justify-between gap-2">
 				<h2 className="min-w-0">
 					<button
 						type="button"
 						aria-expanded={expanded}
 						aria-controls={spacesId}
 						onClick={() => setExpanded((current) => !current)}
-						className="flex min-h-8 items-center gap-1 rounded px-1 text-xs font-semibold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+						className="flex min-h-8 items-center gap-1.5 rounded px-2 text-xs font-semibold text-muted-foreground pointer-coarse:min-h-11 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
 					>
 						<ChevronDown
 							className={cn(
-								"size-3.5 transition-transform motion-reduce:transition-none",
+								"size-4 transition-transform motion-reduce:transition-none",
 								!expanded && "-rotate-90",
 							)}
 							aria-hidden="true"
@@ -313,8 +313,8 @@ function SpaceButton({
 			aria-pressed={selected}
 			onClick={onClick}
 			className={cn(
-				"flex min-h-7 w-full min-w-0 flex-1 items-center gap-2 pl-3 pr-2 text-left text-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11",
-				selected && "bg-accent",
+				"flex min-h-8 w-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11",
+				selected && "bg-muted/60 text-muted-foreground",
 			)}
 		>
 			{appearance ? (

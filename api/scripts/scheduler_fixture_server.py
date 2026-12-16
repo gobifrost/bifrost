@@ -119,6 +119,13 @@ THREAD_TRIGGER_TOOL_REQUEST = "Please confirm this Teams channel message is atta
 
 
 def _chat_content(request: dict[str, object]) -> str:
+    messages = request.get("messages")
+    if isinstance(messages, list) and messages:
+        instructions = str(messages[0].get("content"))
+        if "Choose Chat source metadata" in instructions:
+            return json.dumps({"label": "Discord DM", "icon": "discord", "color": "purple"})
+        if "Generate a very short" in instructions and "missing field type" in str(messages[-1]):
+            return "Document Relationship Fields"
     if request.get("model") == "fixture-knowledge-vision":
         messages = request.get("messages")
         if isinstance(messages, list):

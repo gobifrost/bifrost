@@ -85,8 +85,17 @@ test("finds a chat by its personal label after reload", async ({ page, api }) =>
 	const chat = await created.json();
 	try {
 		await page.goto("/chat");
+		const actions = page.getByRole("button", { name: `Chat actions for ${title}` });
+		await actions.click();
+		const menu = page.getByRole("menu");
+		const labelAction = page.getByRole("menuitem", { name: "Set Label" });
+		await expect(labelAction).toBeVisible();
+		const choices = await menu.getByRole("menuitem").allTextContents();
+		await page.keyboard.press("Escape");
+		await expect(menu).toBeHidden();
 		await page.getByRole("button", { name: `Open ${title}` }).click({ button: "right" });
-		await page.getByRole("menuitem", { name: "Set Label" }).click();
+		await expect(menu.getByRole("menuitem")).toHaveText(choices);
+		await labelAction.click();
 		const picker = page.getByRole("dialog", { name: "Set Chat Label" });
 		await picker.getByRole("combobox").fill(label);
 		await picker.getByRole("option", { name: `Create “${label}”` }).click();

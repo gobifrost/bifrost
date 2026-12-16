@@ -5,6 +5,7 @@
  * Provides a responsive layout with sidebar and chat window.
  */
 
+import { ChatSource } from "./ChatSource";
 import { useState, useEffect, useRef } from "react";
 import { PanelLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ import {
 } from "./ChatSidebarResizeHandle";
 import { useChatSpaceSelection } from "./useChatSpaces";
 import { useChatStore } from "@/stores/chatStore";
+import { useChatPresentation } from "@/hooks/useChatPresentation";
 import { useConversation } from "@/hooks/useChat";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -63,10 +65,15 @@ export function ChatLayout({
 	}, [initialConversationId, activeConversationId, setActiveConversation]);
 
 	// Get conversation details for header
-	const { data: conversation } = useConversation(
+	const { data: conversation, isLoading: loadingConversation } = useConversation(
 		activeConversationId ?? undefined,
 	);
+	useChatPresentation(view === "chat" && conversation?.needs_presentation ? conversation.id : undefined);
 	const readOnly = Boolean(conversation?.read_only);
+	const awaitingAccess = Boolean(
+		(initialConversationId && initialConversationId !== activeConversationId) ||
+		loadingConversation,
+	);
 	const showChatNavigationTrigger = !isSidebarOpen || !isDesktop;
 	const chatTitle =
 		view === "artifacts"
@@ -93,7 +100,10 @@ export function ChatLayout({
 				>
 					{chatTitle}
 				</h1>
-				{view === "chat" &&
+				{view === "chat" && conversation?.read_only && (
+					<ChatSource source={conversation} />
+				)}
+				{view === "chat" && !readOnly &&
 					conversation?.agent_name &&
 					conversation?.title && (
 						<p
@@ -104,7 +114,7 @@ export function ChatLayout({
 						</p>
 					)}
 			</div>
-			{view === "chat" && activeConversationId && !readOnly && (
+			{view === "chat" && activeConversationId && !awaitingAccess && !readOnly && (
 				<ChatConversationSpaceMenu
 					conversationId={activeConversationId}
 					spaceId={conversation?.space_id}
@@ -190,7 +200,7 @@ export function ChatLayout({
 						conversationId={activeConversationId ?? undefined}
 						agentName={conversation?.agent_name}
 						textOnly={conversation?.channel === "specialist"}
-						readOnly={readOnly}
+						readOnly={awaitingAccess || readOnly}
 						newConversationSpaceId={
 							activeConversationId ? undefined : selectedSpaceId ?? undefined
 						}

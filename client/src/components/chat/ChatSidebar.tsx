@@ -11,6 +11,7 @@ import {
 	Search,
 } from "lucide-react";
 
+import { ChatSource } from "./ChatSource";
 import { Button } from "@/components/ui/button";
 import {
 	Command,
@@ -57,6 +58,9 @@ interface ChatSidebarProps {
 	spaces?: (onNewChat: () => void) => ReactNode;
 }
 
+const sidebarSectionHeadingClasses =
+	"flex min-h-8 w-full items-center gap-1.5 rounded px-2 text-left text-xs font-semibold text-muted-foreground outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11";
+
 function conversationMatches(
 	conversation: ConversationSummary,
 	searchTerm: string,
@@ -68,6 +72,7 @@ function conversationMatches(
 	return [
 		conversation.title,
 		conversation.agent_name,
+		conversation.source_label,
 		conversation.last_message_preview,
 		personalLabel,
 		spaceName,
@@ -433,7 +438,7 @@ export function ChatSidebar({
 							aria-expanded={pinnedOpen}
 							aria-controls={`${pinnedHeadingId}-content`}
 							onClick={() => setPinnedOpen((open) => !open)}
-							className="flex min-h-8 w-full items-center gap-1.5 rounded px-2 text-left text-sm font-semibold text-primary outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
+							className={sidebarSectionHeadingClasses}
 						>
 							<ChevronRight
 								aria-hidden="true"
@@ -476,7 +481,7 @@ export function ChatSidebar({
 							aria-expanded={snoozedOpen}
 							aria-controls={`${snoozedHeadingId}-content`}
 							onClick={() => setSnoozedOpen((open) => !open)}
-							className="flex min-h-8 w-full items-center gap-1.5 rounded px-2 text-left text-sm font-semibold outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
+							className={sidebarSectionHeadingClasses}
 						>
 							<ChevronRight
 								aria-hidden="true"
@@ -514,7 +519,7 @@ export function ChatSidebar({
 						aria-expanded={recentsOpen}
 						aria-controls={`${recentsHeadingId}-content`}
 						onClick={toggleRecents}
-						className="flex min-h-8 w-full items-center gap-1.5 rounded px-2 text-left text-sm font-semibold outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
+						className={sidebarSectionHeadingClasses}
 					>
 						<ChevronRight
 							aria-hidden="true"
@@ -606,7 +611,7 @@ export function ChatSidebar({
 				<DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
 					<DialogTitle className="sr-only">Search Chats</DialogTitle>
 					<DialogDescription className="sr-only">
-						Find a conversation by title, space, label, agent, or message preview.
+						Find a conversation by title, space, label, agent, source, or message preview.
 					</DialogDescription>
 					<Command shouldFilter={false} label="Search Chats">
 						<CommandInput
@@ -637,6 +642,9 @@ export function ChatSidebar({
 										<span className="max-w-28 truncate text-xs text-muted-foreground">
 											{preferences[conversation.id].label}
 										</span>
+									)}
+									{conversation.source_label && (
+										<ChatSource source={conversation} />
 									)}
 									{conversation.agent_name &&
 										conversation.title && (

@@ -127,20 +127,36 @@ function MessageActions({ message }: { message: MessagePublic }) {
 		return () => { active.current = false; if (timer.current) clearTimeout(timer.current); };
 	}, []);
 	const createdAt = message.created_at ? new Date(message.created_at) : null;
-	const timestamp =
-		createdAt && !Number.isNaN(createdAt.valueOf())
-			? createdAt.toLocaleString([], {
-					dateStyle: "medium",
-					timeStyle: "short",
-				})
-			: null;
+	const validTime = createdAt && !Number.isNaN(createdAt.valueOf()) ? createdAt : null;
+	const timestamp = validTime?.toLocaleString([], {
+		dateStyle: "medium",
+		timeStyle: "short",
+	});
 	return (
-		<div className="flex min-h-11 flex-wrap items-center gap-2 text-sm leading-6 text-muted-foreground opacity-100 transition-opacity motion-reduce:transition-none sm:min-h-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-			{timestamp && <time dateTime={message.created_at ?? undefined}>{timestamp}</time>}
+		<div
+			className={cn(
+				"flex flex-wrap items-center gap-2 text-xs leading-5 text-muted-foreground transition-opacity motion-reduce:transition-none",
+				"sm:fine-hover:absolute sm:fine-hover:-bottom-2 sm:fine-hover:z-10 sm:fine-hover:rounded-md sm:fine-hover:bg-background sm:fine-hover:pointer-events-none sm:fine-hover:opacity-0",
+				"group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto",
+				message.role === "user" ? "sm:fine-hover:right-4" : "sm:fine-hover:left-4",
+			)}
+		>
+			{validTime && (
+				<time
+					dateTime={message.created_at ?? undefined}
+					aria-label={timestamp}
+					title={timestamp}
+				>
+					<span className="sm:fine-hover:hidden">
+						{validTime.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+					</span>
+					<span className="hidden sm:fine-hover:inline">{timestamp}</span>
+				</time>
+			)}
 			{message.content && (
 				<button
 					type="button"
-					className="flex size-11 items-center justify-center rounded-[var(--bf-radius-control)] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:size-6"
+					className="flex size-11 items-center justify-center rounded-[var(--bf-radius-control)] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:fine-hover:size-6"
 					onClick={async () => {
 						if (copyingRef.current) return;
 						copyingRef.current = true;
@@ -160,6 +176,9 @@ function MessageActions({ message }: { message: MessagePublic }) {
 				>
 					{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
 				</button>
+			)}
+			{message.role === "assistant" && message.duration_ms != null && message.duration_ms > 0 && (
+				<span>{message.duration_ms}ms</span>
 			)}
 			{copyError && <span role="alert" className="text-xs text-[var(--bf-danger)]">Couldn’t copy. Select the message text or try again.</span>}
 		</div>
@@ -181,7 +200,7 @@ function ChatMessageView({
 	// User message - right-aligned bubble with markdown rendering
 	if (isUser) {
 		return (
-			<div id={`chat-message-${message.id}`} tabIndex={-1} className="group flex flex-col items-end justify-end py-2 px-4">
+			<div id={`chat-message-${message.id}`} tabIndex={-1} className="group relative flex flex-col items-end justify-end py-2 px-4 sm:fine-hover:pb-4">
 				<div
 					data-pii-surface
 					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] border border-primary/15 bg-primary/5 px-4 py-3 text-foreground sm:max-w-[80%]"
@@ -264,7 +283,7 @@ function ChatMessageView({
 						</ReactMarkdown>
 					</div>
 				</div>
-				<div className="mt-1 mr-1"><MessageActions message={message} /></div>
+				<MessageActions message={message} />
 			</div>
 		);
 	}
@@ -274,12 +293,17 @@ function ChatMessageView({
 		<div
 			id={`chat-message-${message.id}`}
 			tabIndex={-1}
-			className="group px-4 py-3"
+			className="group relative px-4 py-3 sm:fine-hover:pb-4"
 			role="article"
 			aria-label="Assistant message"
 			aria-busy={isStreaming || undefined}
 		>
 			<div className="max-w-4xl">
+				{author && (
+					<p data-pii-surface className="mb-1 text-xs font-medium text-muted-foreground">
+						{author}
+					</p>
+				)}
 				{/* Markdown Content */}
 				<div
 					data-pii-surface
@@ -345,7 +369,7 @@ function ChatMessageView({
 													)
 													.join("")
 											: "";
-								const isProgress = isProgressUpdate(text);
+								const isProgress = !author && isProgressUpdate(text);
 								return (
 									<p
 										className={cn(
@@ -412,14 +436,7 @@ function ChatMessageView({
 					</ReactMarkdown>
 				</div>
 
-				<div className="mt-2 flex items-center gap-3">
-					<MessageActions message={message} />
-					{message.duration_ms != null && message.duration_ms > 0 && (
-						<div className="flex flex-wrap gap-3 text-sm leading-6 text-muted-foreground opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
-							<span>{message.duration_ms}ms</span>
-						</div>
-					)}
-				</div>
+				<MessageActions message={message} />
 			</div>
 		</div>
 	);

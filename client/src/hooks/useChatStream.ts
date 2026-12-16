@@ -288,6 +288,11 @@ export function useChatStream({
 
 			if (chunk.type === "title_update") {
 				invalidateConversation(targetConversationId);
+				void queryClient.invalidateQueries({
+					queryKey: ["get", "/api/chat/conversations/{conversation_id}", {
+						params: { path: { conversation_id: targetConversationId } },
+					}],
+				});
 			}
 			if (chunk.type === "artifact_ready") {
 				invalidateConversation(targetConversationId);

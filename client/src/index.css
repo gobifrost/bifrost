@@ -8,6 +8,12 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@custom-variant fine-hover {
+	@media (hover: hover) and (pointer: fine) {
+		@slot;
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* Inlined from shadcn/tailwind.css v4.11.0 (the shared stylesheet the */
 /* Luma/Rhea-era registry components depend on). Inlined instead of    */
