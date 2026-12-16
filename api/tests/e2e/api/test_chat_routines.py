@@ -32,12 +32,8 @@ async def test_personal_routine_stages_one_owned_turn(
     key = UUID(item["id"])
     chat = UUID(item["conversation_id"])
     try:
-        assert (
-            e2e_client.post(
-                f"{PATH}/{key}/pause", headers=org2_user.headers
-            ).status_code
-            == 404
-        )
+        denied = e2e_client.post(f"{PATH}/{key}/pause", headers=org2_user.headers)
+        assert denied.status_code == 404
         assert not e2e_client.get(PATH, headers=org2_user.headers).json()["routines"]
         row = await db_session.get(ChatRoutine, key)
         now = datetime.now(timezone.utc)
@@ -46,7 +42,8 @@ async def test_personal_routine_stages_one_owned_turn(
         staged = await stage_due_turn(db_session, key, now)
         assert staged is not None
         await db_session.flush()
-        assert await stage_due_turn(db_session, key, now) is None
+        duplicate = await stage_due_turn(db_session, key, now)
+        assert duplicate is None
         run = await db_session.get(AgentRun, UUID(staged.run_id))
         assert run.run_user_id == run.acting_user_id == org1_user.user_id
         assert run.conversation_id == chat
@@ -96,7 +93,8 @@ def test_org_control_pauses_recurring_work_without_disabling_chat(
             e2e_client.get("/api/chat/conversations", headers=headers).status_code
             == 200
         )
-        assert e2e_client.post(PATH, headers=headers, json=DATA).status_code == 403
+        denied = e2e_client.post(PATH, headers=headers, json=DATA)
+        assert denied.status_code == 403
         listing = e2e_client.get(PATH, headers=headers).json()
         assert not listing["can_schedule"]
         assert listing["routines"][0]["next_run_at"] is None
@@ -138,9 +136,11 @@ def test_private_schedule_edits_and_deletion_keep_the_chat(
         )
         assert changed.status_code == 200, changed.text
         assert changed.json()["next_run_at"] is None
-        assert e2e_client.delete(url, headers=headers).status_code == 204
+        deleted = e2e_client.delete(url, headers=headers)
+        assert deleted.status_code == 204
         assert e2e_client.get(chat, headers=headers).json()["title"] == "New name"
-        assert e2e_client.post(f"{url}/resume", headers=headers).status_code == 404
+        resumed = e2e_client.post(f"{url}/resume", headers=headers)
+        assert resumed.status_code == 404
     finally:
         e2e_client.delete(chat, headers=headers)
 
@@ -156,20 +156,16 @@ async def test_once_consumes_one_slot_only_until_dispatched_or_missed(
         "run_date": (now.date() + timedelta(days=1)).isoformat(),
     }
     headers = org1_user.headers
-    assert (
-        e2e_client.post(
-            PATH, headers=headers, json={**data, "run_date": "2000-01-01"}
-        ).status_code
-        == 422
+    past = e2e_client.post(
+        PATH, headers=headers, json={**data, "run_date": "2000-01-01"}
     )
-    assert (
-        e2e_client.post(
-            PATH,
-            headers=headers,
-            json={**data, "agent_id": "00000000-0000-0000-0000-000000000000"},
-        ).status_code
-        == 403
+    assert past.status_code == 422
+    denied = e2e_client.post(
+        PATH,
+        headers=headers,
+        json={**data, "agent_id": "00000000-0000-0000-0000-000000000000"},
     )
+    assert denied.status_code == 403
     response = e2e_client.post(PATH, headers=headers, json=data)
     assert response.status_code == 201, response.text
     item = response.json()
@@ -181,7 +177,8 @@ async def test_once_consumes_one_slot_only_until_dispatched_or_missed(
         staged = await stage_due_turn(db_session, key, now)
         await db_session.flush()
         assert row.next_run_at is None and row.ended_at == now
-        assert await stage_due_turn(db_session, key, now) is None
+        duplicate = await stage_due_turn(db_session, key, now)
+        assert duplicate is None
         if missed:
             assert staged is None and row.last_run_id is None
         else:
@@ -253,7 +250,8 @@ async def test_inline_schedule_is_atomic_with_its_message_and_cannot_recurse(
 
     first = await schedule()
     await db_session.flush()
-    assert await schedule() == first
+    repeated = await schedule()
+    assert repeated == first
     assert first["timezone"] == zone
     assert message.thread_input == {"created_routine_id": first["routine_id"]}
     saved = await db_session.get(ChatRoutine, UUID(first["routine_id"]))
