@@ -4,12 +4,20 @@ Tests token exchange, refresh, and client credentials flows.
 Mocks HTTP requests to OAuth providers.
 """
 
-import pytest
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from src.services.oauth_provider import OAuthProviderClient, append_query_params
+import aiohttp
+import pytest
+
+from src.services.oauth_provider import (
+    OAuthProviderClient,
+    append_query_params,
+    refresh_oauth_token_http,
+    resolve_url_template,
+)
 
 
 @pytest.fixture
@@ -699,8 +707,6 @@ class TestAppendQueryParams:
 
 @pytest.mark.asyncio
 async def test_basic_auth_is_identical_for_exchange_and_refresh_without_form_secret():
-    import aiohttp
-
     client = OAuthProviderClient(client_secret_basic=True)
     with patch("aiohttp.ClientSession") as session:
         session.return_value.__aenter__.return_value = MagicMock()
@@ -717,3 +723,64 @@ async def test_basic_auth_is_identical_for_exchange_and_refresh_without_form_sec
             assert "client_secret" not in call.kwargs["data"]
             assert "client_id" not in call.kwargs["data"]
             assert call.kwargs["allow_redirects"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", ["authorization_code", "pkce", "refresh_token", "client_credentials"])
+async def test_token_logs_omit_resolved_destinations_and_provider_data(grant, oauth_client, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.services.oauth_provider")
+    endpoint = resolve_url_template(
+        "https://provider.invalid/{entity_id}/{region}/token",
+        entity_id="private-tenant", defaults={"region": "private-region"},
+    )
+    with patch("aiohttp.ClientSession") as session:
+        session.return_value.__aenter__.return_value = MagicMock()
+        post = session.return_value.__aenter__.return_value.post
+        response = post.return_value.__aenter__.return_value
+        response.status = 200
+        response.json = AsyncMock(return_value={"access_token": "issued", "private-key": "private-value"})
+        if grant == "client_credentials":
+            success, _ = await oauth_client.get_client_credentials_token(endpoint, "app", "example")
+        elif grant == "refresh_token":
+            success, _ = await oauth_client.refresh_access_token(endpoint, "refresh", "app", "example")
+        else:
+            success, _ = await oauth_client.exchange_code_for_token(
+                endpoint, "code", "app", None if grant == "pkce" else "example",
+                "https://app.invalid/callback", code_verifier="verifier",
+            )
+    assert success
+    assert post.call_args.args[0] == "https://provider.invalid/private-tenant/private-region/token"
+    assert "Token request successful" in caplog.text
+    assert "provider.invalid" not in caplog.text
+    assert "private-" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [aiohttp.ClientError, ValueError])
+async def test_token_request_failure_does_not_echo_exception_url(error, caplog):
+    endpoint = "https://provider.invalid/private-tenant/token"
+    client = OAuthProviderClient(max_retries=1)
+    with patch("aiohttp.ClientSession") as session:
+        session.return_value.__aenter__.return_value = MagicMock()
+        session.return_value.__aenter__.return_value.post.side_effect = error(endpoint)
+        success, result = await client.refresh_access_token(endpoint, "refresh", "app", None)
+    assert not success
+    assert endpoint not in caplog.text
+    assert endpoint not in result["error_description"]
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_never_publishes_raw_exception_text(caplog):
+    endpoint = "https://provider.invalid/private-tenant/token"
+    context = {
+        "provider_id": "provider",
+        "encrypted_client_secret": None,
+        "token_url": endpoint,
+        "token_url_defaults": {},
+    }
+    with patch("src.services.oauth_provider.resolve_url_template", side_effect=ValueError(endpoint)):
+        result = await refresh_oauth_token_http(context)
+    assert not result["success"]
+    assert "ValueError" in caplog.text
+    assert endpoint not in caplog.text
+    assert endpoint not in result["error"]
