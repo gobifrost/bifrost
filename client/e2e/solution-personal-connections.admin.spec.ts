@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { test, expect, type AuthedApi } from "./fixtures/api-fixture";
+import {
+	test,
+	expect,
+	type AuthedApi,
+	type BrowserContext,
+} from "./fixtures/api-fixture";
 import {
 	createFreshBrowserContext,
 	createChallengeAwareApi,
@@ -111,7 +116,9 @@ test.describe("Personal connections in a Solution", () => {
 	let firstOrg: string;
 	let integration: string;
 
-	test.beforeAll(async ({ api }) => {
+	const sessions: BrowserContext[] = [];
+
+	test.beforeAll(async ({ api, browser }) => {
 		const { org1, org2 } = JSON.parse(
 			readFileSync("e2e/.auth/credentials.json", "utf8"),
 		);
@@ -201,7 +208,15 @@ test.describe("Personal connections in a Solution", () => {
 					}),
 				]),
 			);
-			await installBundle(api, multipart);
+			// Sign in each user while their installation is running. Neither
+			// browser opens the App until both deployments have succeeded.
+			await Promise.all([
+				installBundle(api, multipart),
+				createFreshBrowserContext(
+					browser,
+					org === org1 ? "org1_user" : "org2_user",
+				).then((session) => sessions.push(session)),
+			]);
 			const upgrade = await preview();
 			cleanups.push(
 				"/api/solutions/" +
@@ -216,6 +231,7 @@ test.describe("Personal connections in a Solution", () => {
 	});
 
 	test.afterAll(async ({ api }) => {
+		await Promise.all(sessions.map((session) => session.close()));
 		for (const path of cleanups.reverse())
 			expect.soft((await api.delete(path)).ok(), path).toBe(true);
 	});
@@ -246,98 +262,85 @@ test.describe("Personal connections in a Solution", () => {
 
 	test("the same Solution gates only its dependent App and isolates personal grants by organization", async ({
 		api,
-		browser,
 	}, testInfo) => {
-		const [north, south] = await Promise.all([
-			createFreshBrowserContext(browser, "org1_user"),
-			createFreshBrowserContext(browser, "org2_user"),
-		]);
-		try {
-			// Only the synthetic issuer's consent page is substituted. Bifrost exchanges the code with the fixture.
-			await north.route(issuer + "/authorize?*", async (route) => {
-				const query = new URL(route.request().url()).searchParams;
-				const result = new URL(query.get("redirect_uri")!);
-				result.searchParams.set("code", query.get("code_challenge")!);
-				result.searchParams.set("state", query.get("state")!);
-				await route.fulfill({
-					status: 302,
-					headers: { location: result.href },
-				});
+		const [north, south] = sessions;
+		// Only the synthetic issuer's consent page is substituted. Bifrost exchanges the code with the fixture.
+		await north.route(issuer + "/authorize?*", async (route) => {
+			const query = new URL(route.request().url()).searchParams;
+			const result = new URL(query.get("redirect_uri")!);
+			result.searchParams.set("code", query.get("code_challenge")!);
+			result.searchParams.set("state", query.get("state")!);
+			await route.fulfill({
+				status: 302,
+				headers: { location: result.href },
 			});
-			const page = await north.newPage();
-			const path = "/apps/" + slug;
-			const guidePage = await north.newPage();
-			await Promise.all([
-				guidePage.goto(path + "-guide"),
-				page.goto(path),
-			]);
-			await expect(guidePage.getByText("Guide ready")).toBeVisible();
-			await guidePage.close();
-			const directory = page.getByRole("group", { name: profile });
-			const schedule = page.getByRole("group", { name: calendar });
-			await expect(schedule).toBeVisible();
-			await expect(directory).toBeVisible();
-			if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
-				await page.screenshot({
-					animations: "disabled",
-					path: testInfo.outputPath("launch.png"),
-				});
-			}
-			await directory
-				.getByRole("button", { name: "Connect", exact: true })
-				.click();
-			await expect(directory).toHaveCount(0);
-			await schedule
-				.getByRole("button", { name: "Connect", exact: true })
-				.click();
-			const setup = page.getByRole("dialog", {
-				name: "Connect " + calendar,
+		});
+		const page = await north.newPage();
+		const path = "/apps/" + slug;
+		const guidePage = await north.newPage();
+		await Promise.all([guidePage.goto(path + "-guide"), page.goto(path)]);
+		await expect(guidePage.getByText("Guide ready")).toBeVisible();
+		await guidePage.close();
+		const directory = page.getByRole("group", { name: profile });
+		const schedule = page.getByRole("group", { name: calendar });
+		await expect(schedule).toBeVisible();
+		await expect(directory).toBeVisible();
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
+			await page.screenshot({
+				animations: "disabled",
+				path: testInfo.outputPath("launch.png"),
 			});
-			await setup.getByLabel("Workspace").fill("support");
-			await expect(setup.getByLabel("Tenant ID")).toHaveCount(0);
-			if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
-				await page.screenshot({
-					animations: "disabled",
-					path: testInfo.outputPath("workspace.png"),
-				});
-			}
-			await setup
-				.getByRole("button", { name: "Continue to Sign In" })
-				.click();
-			await expect(page.getByText("Planner 1.0.0 ready")).toBeVisible();
-			// The second installation must still prompt while the first upgrades.
-			const other = await south.newPage();
-			await Promise.all([
-				installBundle(api, {
-					organization_id: firstOrg,
-					file: { ...file, buffer: bundle("1.1.0") },
-				}),
-				other.goto(path),
-			]);
-			await expect(
-				other.getByRole("group", { name: profile }),
-			).toBeVisible();
-			await expect(
-				other.getByRole("group", { name: calendar }),
-			).toBeVisible();
-			await page.reload();
-			await expect(page.getByText("Planner 1.1.0 ready")).toBeVisible();
-			// The standalone Integration journey covers the Disconnect button.
-			// Revoke as this user, then verify launch asks for just the missing grant.
-			const owner = createChallengeAwareApi(north.request, north);
-			const revoked = await owner.delete(
-				`/api/integrations/${integration}/personal/oauth`,
-			);
-			expect(revoked.status()).toBe(204);
-			await page.reload();
-			await expect(directory).toBeVisible();
-			await expect(schedule).toHaveCount(0);
-			await directory
-				.getByRole("button", { name: "Connect", exact: true })
-				.click();
-			await expect(page.getByText("Planner 1.1.0 ready")).toBeVisible();
-		} finally {
-			await Promise.all([north.close(), south.close()]);
 		}
+		await directory
+			.getByRole("button", { name: "Connect", exact: true })
+			.click();
+		await expect(directory).toHaveCount(0);
+		await schedule
+			.getByRole("button", { name: "Connect", exact: true })
+			.click();
+		const setup = page.getByRole("dialog", {
+			name: "Connect " + calendar,
+		});
+		await setup.getByLabel("Workspace").fill("support");
+		await expect(setup.getByLabel("Tenant ID")).toHaveCount(0);
+		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) {
+			await page.screenshot({
+				animations: "disabled",
+				path: testInfo.outputPath("workspace.png"),
+			});
+		}
+		await setup
+			.getByRole("button", { name: "Continue to Sign In" })
+			.click();
+		await expect(page.getByText("Planner 1.0.0 ready")).toBeVisible();
+		// The second installation must still prompt while the first upgrades.
+		const other = await south.newPage();
+		await Promise.all([
+			installBundle(api, {
+				organization_id: firstOrg,
+				file: { ...file, buffer: bundle("1.1.0") },
+			}),
+			other.goto(path),
+		]);
+		await expect(other.getByRole("group", { name: profile })).toBeVisible();
+		await expect(
+			other.getByRole("group", { name: calendar }),
+		).toBeVisible();
+		await page.reload();
+		await expect(page.getByText("Planner 1.1.0 ready")).toBeVisible();
+		// The standalone Integration journey covers the Disconnect button.
+		// Revoke as this user, then verify launch asks for just the missing grant.
+		const owner = createChallengeAwareApi(north.request, north);
+		const revoked = await owner.delete(
+			`/api/integrations/${integration}/personal/oauth`,
+		);
+		expect(revoked.status()).toBe(204);
+		await page.reload();
+		await expect(directory).toBeVisible();
+		await expect(schedule).toHaveCount(0);
+		await directory
+			.getByRole("button", { name: "Connect", exact: true })
+			.click();
+		await expect(page.getByText("Planner 1.1.0 ready")).toBeVisible();
 	});
 });
