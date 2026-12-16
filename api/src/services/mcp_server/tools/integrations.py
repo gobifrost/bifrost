@@ -149,6 +149,8 @@ async def bifrost_integration_create(
     default_entity_id: str | None = None,
     authentication_method: str = "config",
     workflow_links: list[dict[str, Any]] | None = None,
+    connection_fields: list[dict[str, Any]] | None = None,
+    allow_personal_connections: bool | None = None,
 ) -> ToolResult:
     """Create an integration — ``POST /api/integrations``.
 
@@ -159,6 +161,8 @@ async def bifrost_integration_create(
         return error_result("name is required")
 
     fields: dict[str, Any] = {
+        "connection_fields": connection_fields,
+        "allow_personal_connections": allow_personal_connections,
         "workflow_links": workflow_links,
         "name": name,
         "description": description,
@@ -203,6 +207,8 @@ async def bifrost_integration_update(
     authentication_method: str | None = None,
     force_remove_keys: bool = False,
     workflow_links: list[dict[str, Any]] | None = None,
+    connection_fields: list[dict[str, Any]] | None = None,
+    allow_personal_connections: bool | None = None,
 ) -> ToolResult:
     """Update an integration — ``PUT /api/integrations/{uuid}``.
 
@@ -231,6 +237,8 @@ async def bifrost_integration_update(
             )
 
     fields: dict[str, Any] = {
+        "connection_fields": connection_fields,
+        "allow_personal_connections": allow_personal_connections,
         "workflow_links": workflow_links,
         "name": name,
         "description": description,
@@ -441,6 +449,7 @@ async def bifrost_integration_mapping_create(
     entity_id: str,
     entity_name: str | None = None,
     config: dict[str, Any] | None = None,
+    connection_field_overrides: dict[str, str] | None = None,
 ) -> ToolResult:
     """Create an integration mapping — ``POST /api/integrations/{uuid}/mappings``.
 
@@ -468,6 +477,7 @@ async def bifrost_integration_mapping_create(
             )
 
     fields: dict[str, Any] = {
+        "connection_field_overrides": connection_field_overrides,
         "organization_id": organization,
         "entity_id": entity_id,
         "entity_name": entity_name,
