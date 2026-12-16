@@ -274,6 +274,22 @@ jobs:
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
         run: scripts/ci-check.sh api-candidate "ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}" "$EXPECTED_VERSION"
 
+      - name: Record API candidate digest
+        env:
+          IMAGE_DIGEST: ${{ steps.api.outputs.digest }}
+        run: |
+          set -euo pipefail
+          case "$IMAGE_DIGEST" in sha256:*) ;; *) echo "Invalid API candidate digest: $IMAGE_DIGEST" >&2; exit 1;; esac
+          printf '%s' "$IMAGE_DIGEST" > "$RUNNER_TEMP/api-candidate-digest.txt"
+
+      - name: Upload API candidate digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-candidate-digest-${{ github.sha }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/api-candidate-digest.txt
+          retention-days: 1
+          overwrite: true
+
   publish-dev-api-candidate:
     if: github.event_name == 'merge_group'
     needs: [build-dev-api-candidate]
@@ -298,22 +314,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Download amd64 API candidate digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-candidate-digest-${{ github.sha }}-amd64
+          path: ${{ runner.temp }}/api-candidate-amd64
+
+      - name: Download arm64 API candidate digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-candidate-digest-${{ github.sha }}-arm64
+          path: ${{ runner.temp }}/api-candidate-arm64
+
       - name: Merge per-architecture API candidate digests
         id: index
         run: |
           set -euo pipefail
-          INDEX="ghcr.io/${{ env.API_IMAGE }}:candidate-${GITHUB_SHA}"
+          IMAGE="ghcr.io/${{ env.API_IMAGE }}"
+          AMD64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/api-candidate-amd64/api-candidate-digest.txt")"
+          ARM64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/api-candidate-arm64/api-candidate-digest.txt")"
+          for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            case "$digest" in sha256:*) ;; *) echo "Invalid API candidate digest artifact: $digest" >&2; exit 1;; esac
+          done
+          INDEX="${IMAGE}:candidate-${GITHUB_SHA}"
           docker buildx imagetools create \
             --tag "$INDEX" \
-            "ghcr.io/${{ env.API_IMAGE }}:candidate-${GITHUB_SHA}-amd64" \
-            "ghcr.io/${{ env.API_IMAGE }}:candidate-${GITHUB_SHA}-arm64"
-          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
-          for platform in linux/amd64 linux/arm64; do
-            case " $PLATFORMS " in
-              *" $platform "*) ;;
-              *) echo "Missing $platform in API candidate: $PLATFORMS" >&2; exit 1;;
-            esac
-          done
+            "${IMAGE}@${AMD64_DIGEST}" \
+            "${IMAGE}@${ARM64_DIGEST}"
+          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
+          case " ${MANIFESTS} " in
+            *" linux/amd64=${AMD64_DIGEST} "*) ;;
+            *) echo "API candidate index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
+          case " ${MANIFESTS} " in
+            *" linux/arm64=${ARM64_DIGEST} "*) ;;
+            *) echo "API candidate index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid API candidate digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -385,6 +421,22 @@ jobs:
           cache-from: type=registry,ref=ghcr.io/${{ env.CLIENT_IMAGE }}:buildcache-${{ matrix.arch }}
           cache-to: type=registry,ref=ghcr.io/${{ env.CLIENT_IMAGE }}:buildcache-${{ matrix.arch }},mode=max
 
+      - name: Record client candidate digest
+        env:
+          IMAGE_DIGEST: ${{ steps.client.outputs.digest }}
+        run: |
+          set -euo pipefail
+          case "$IMAGE_DIGEST" in sha256:*) ;; *) echo "Invalid client candidate digest: $IMAGE_DIGEST" >&2; exit 1;; esac
+          printf '%s' "$IMAGE_DIGEST" > "$RUNNER_TEMP/client-candidate-digest.txt"
+
+      - name: Upload client candidate digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-candidate-digest-${{ github.sha }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/client-candidate-digest.txt
+          retention-days: 1
+          overwrite: true
+
   publish-dev-client-candidate:
     if: github.event_name == 'merge_group'
     needs: [build-dev-client-candidate]
@@ -409,22 +461,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Download amd64 client candidate digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-candidate-digest-${{ github.sha }}-amd64
+          path: ${{ runner.temp }}/client-candidate-amd64
+
+      - name: Download arm64 client candidate digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-candidate-digest-${{ github.sha }}-arm64
+          path: ${{ runner.temp }}/client-candidate-arm64
+
       - name: Merge per-architecture client candidate digests
         id: index
         run: |
           set -euo pipefail
-          INDEX="ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${GITHUB_SHA}"
+          IMAGE="ghcr.io/${{ env.CLIENT_IMAGE }}"
+          AMD64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/client-candidate-amd64/client-candidate-digest.txt")"
+          ARM64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/client-candidate-arm64/client-candidate-digest.txt")"
+          for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            case "$digest" in sha256:*) ;; *) echo "Invalid client candidate digest artifact: $digest" >&2; exit 1;; esac
+          done
+          INDEX="${IMAGE}:candidate-${GITHUB_SHA}"
           docker buildx imagetools create \
             --tag "$INDEX" \
-            "ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${GITHUB_SHA}-amd64" \
-            "ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${GITHUB_SHA}-arm64"
-          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
-          for platform in linux/amd64 linux/arm64; do
-            case " $PLATFORMS " in
-              *" $platform "*) ;;
-              *) echo "Missing $platform in client candidate: $PLATFORMS" >&2; exit 1;;
-            esac
-          done
+            "${IMAGE}@${AMD64_DIGEST}" \
+            "${IMAGE}@${ARM64_DIGEST}"
+          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
+          case " ${MANIFESTS} " in
+            *" linux/amd64=${AMD64_DIGEST} "*) ;;
+            *) echo "Client candidate index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
+          case " ${MANIFESTS} " in
+            *" linux/arm64=${ARM64_DIGEST} "*) ;;
+            *) echo "Client candidate index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid client candidate digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -857,8 +929,8 @@ jobs:
               esac
             done
           }
-          verify_platforms "API candidate" "$API_CANDIDATE"
-          verify_platforms "client candidate" "$CLIENT_CANDIDATE"
+          verify_platforms "API candidate" "ghcr.io/${{ env.API_IMAGE }}@${API_DIGEST}"
+          verify_platforms "client candidate" "ghcr.io/${{ env.CLIENT_IMAGE }}@${CLIENT_DIGEST}"
           echo "api_digest=$API_DIGEST" >> "$GITHUB_OUTPUT"
           echo "client_digest=$CLIENT_DIGEST" >> "$GITHUB_OUTPUT"
 
@@ -983,6 +1055,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Tags feed metadata labels; publish-api creates the release tags from the merged index.
       - name: Extract metadata (labels)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -1012,6 +1085,22 @@ jobs:
           cache-from: type=gha,scope=api-release-${{ matrix.arch }}
           cache-to: type=gha,scope=api-release-${{ matrix.arch }},mode=max
 
+      - name: Record API release digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build-api.outputs.digest }}
+        run: |
+          set -euo pipefail
+          case "$IMAGE_DIGEST" in sha256:*) ;; *) echo "Invalid API release digest: $IMAGE_DIGEST" >&2; exit 1;; esac
+          printf '%s' "$IMAGE_DIGEST" > "$RUNNER_TEMP/api-release-digest.txt"
+
+      - name: Upload API release digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-release-digest-${{ github.sha }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/api-release-digest.txt
+          retention-days: 1
+          overwrite: true
+
   publish-api:
     if: >-
       always() &&
@@ -1029,8 +1118,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -1057,30 +1144,50 @@ jobs:
             # Latest tag only on stable releases (not pre-releases like v1.0.0-beta)
             type=raw,value=latest,enable=${{ !contains(github.ref, '-') }}
 
+      - name: Download amd64 API release digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-release-digest-${{ github.sha }}-amd64
+          path: ${{ runner.temp }}/api-release-amd64
+
+      - name: Download arm64 API release digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-release-digest-${{ github.sha }}-arm64
+          path: ${{ runner.temp }}/api-release-arm64
+
       - name: Create multi-platform API image index
         id: index
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
+          IMAGE="ghcr.io/${{ env.API_IMAGE }}"
+          AMD64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/api-release-amd64/api-release-digest.txt")"
+          ARM64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/api-release-arm64/api-release-digest.txt")"
+          for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            case "$digest" in sha256:*) ;; *) echo "Invalid API release digest artifact: $digest" >&2; exit 1;; esac
+          done
           mapfile -t tags <<< "$TAGS"
           tag_args=()
           for tag in "${tags[@]}"; do
             [ -n "$tag" ] && tag_args+=(--tag "$tag")
           done
-          INDEX="ghcr.io/${{ env.API_IMAGE }}:release-${GITHUB_SHA}"
+          INDEX="${IMAGE}:release-${GITHUB_SHA}"
           docker buildx imagetools create \
             "${tag_args[@]}" \
             --tag "$INDEX" \
-            "ghcr.io/${{ env.API_IMAGE }}:release-${GITHUB_SHA}-amd64" \
-            "ghcr.io/${{ env.API_IMAGE }}:release-${GITHUB_SHA}-arm64"
-          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
-          for platform in linux/amd64 linux/arm64; do
-            case " $PLATFORMS " in
-              *" $platform "*) ;;
-              *) echo "Missing $platform in API image index: $PLATFORMS" >&2; exit 1;;
-            esac
-          done
+            "${IMAGE}@${AMD64_DIGEST}" \
+            "${IMAGE}@${ARM64_DIGEST}"
+          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
+          case " ${MANIFESTS} " in
+            *" linux/amd64=${AMD64_DIGEST} "*) ;;
+            *) echo "API image index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
+          case " ${MANIFESTS} " in
+            *" linux/arm64=${ARM64_DIGEST} "*) ;;
+            *) echo "API image index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid API image digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -1150,6 +1257,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Tags feed metadata labels; publish-client creates the release tags from the merged index.
       - name: Extract metadata (labels)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -1180,6 +1288,22 @@ jobs:
           cache-from: type=gha,scope=client-release-${{ matrix.arch }}
           cache-to: type=gha,scope=client-release-${{ matrix.arch }},mode=max
 
+      - name: Record client release digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build-client.outputs.digest }}
+        run: |
+          set -euo pipefail
+          case "$IMAGE_DIGEST" in sha256:*) ;; *) echo "Invalid client release digest: $IMAGE_DIGEST" >&2; exit 1;; esac
+          printf '%s' "$IMAGE_DIGEST" > "$RUNNER_TEMP/client-release-digest.txt"
+
+      - name: Upload client release digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-release-digest-${{ github.sha }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/client-release-digest.txt
+          retention-days: 1
+          overwrite: true
+
   publish-client:
     if: >-
       always() &&
@@ -1197,8 +1321,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -1225,30 +1347,50 @@ jobs:
             # Latest tag only on stable releases (not pre-releases like v1.0.0-beta)
             type=raw,value=latest,enable=${{ !contains(github.ref, '-') }}
 
+      - name: Download amd64 client release digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-release-digest-${{ github.sha }}-amd64
+          path: ${{ runner.temp }}/client-release-amd64
+
+      - name: Download arm64 client release digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-release-digest-${{ github.sha }}-arm64
+          path: ${{ runner.temp }}/client-release-arm64
+
       - name: Create multi-platform client image index
         id: index
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
+          IMAGE="ghcr.io/${{ env.CLIENT_IMAGE }}"
+          AMD64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/client-release-amd64/client-release-digest.txt")"
+          ARM64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/client-release-arm64/client-release-digest.txt")"
+          for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            case "$digest" in sha256:*) ;; *) echo "Invalid client release digest artifact: $digest" >&2; exit 1;; esac
+          done
           mapfile -t tags <<< "$TAGS"
           tag_args=()
           for tag in "${tags[@]}"; do
             [ -n "$tag" ] && tag_args+=(--tag "$tag")
           done
-          INDEX="ghcr.io/${{ env.CLIENT_IMAGE }}:release-${GITHUB_SHA}"
+          INDEX="${IMAGE}:release-${GITHUB_SHA}"
           docker buildx imagetools create \
             "${tag_args[@]}" \
             --tag "$INDEX" \
-            "ghcr.io/${{ env.CLIENT_IMAGE }}:release-${GITHUB_SHA}-amd64" \
-            "ghcr.io/${{ env.CLIENT_IMAGE }}:release-${GITHUB_SHA}-arm64"
-          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
-          for platform in linux/amd64 linux/arm64; do
-            case " $PLATFORMS " in
-              *" $platform "*) ;;
-              *) echo "Missing $platform in client image index: $PLATFORMS" >&2; exit 1;;
-            esac
-          done
+            "${IMAGE}@${AMD64_DIGEST}" \
+            "${IMAGE}@${ARM64_DIGEST}"
+          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
+          case " ${MANIFESTS} " in
+            *" linux/amd64=${AMD64_DIGEST} "*) ;;
+            *) echo "Client image index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
+          case " ${MANIFESTS} " in
+            *" linux/arm64=${ARM64_DIGEST} "*) ;;
+            *) echo "Client image index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
+          esac
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid client image digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
