@@ -61,7 +61,6 @@ def resolve_url_template(
 
     # Check if URL contains any placeholders
     if "{" not in url:
-        logger.debug(f"URL has no placeholders: {url}")
         return url
 
     result = url
@@ -76,14 +75,8 @@ def resolve_url_template(
 
         if placeholder == "entity_id" and entity_id:
             replacement = entity_id
-            logger.debug(
-                f"Resolving {{entity_id}} in URL with provided entity_id: {entity_id}"
-            )
         elif placeholder in defaults:
             replacement = defaults[placeholder]
-            logger.debug(
-                f"Resolving {{{placeholder}}} in URL with default value: {replacement}"
-            )
         else:
             logger.warning(
                 f"URL placeholder {{{placeholder}}} has no value or default, leaving unresolved"
@@ -202,9 +195,6 @@ class OAuthProviderClient:
         # Only include client_secret if provided (PKCE flow omits this)
         if client_secret:
             payload["client_secret"] = client_secret
-            logger.info(f"Exchanging authorization code for token at {token_url} (with client_secret)")
-        else:
-            logger.info(f"Exchanging authorization code for token at {token_url} (PKCE flow - no client_secret)")
 
         if audience:
             payload["audience"] = audience
@@ -245,9 +235,6 @@ class OAuthProviderClient:
         # Only include client_secret if provided (PKCE flow omits this)
         if client_secret:
             payload["client_secret"] = client_secret
-            logger.info(f"Refreshing access token at {token_url} (with client_secret)")
-        else:
-            logger.info(f"Refreshing access token at {token_url} (PKCE flow - no client_secret)")
 
         if resource:
             payload["resource"] = resource
@@ -293,8 +280,6 @@ class OAuthProviderClient:
         if audience:
             payload["audience"] = audience
 
-        logger.info(f"Requesting client credentials token at {token_url}")
-
         return await self._make_token_request(token_url, payload)
 
     async def _make_token_request(
@@ -321,6 +306,8 @@ class OAuthProviderClient:
             headers["Authorization"] = aiohttp.BasicAuth(
                 quote_plus(payload.pop("client_id")), quote_plus(payload.pop("client_secret")),
             ).encode()
+        # Resolved endpoints and HTTP exceptions can include private connection values.
+        # Keep diagnostics to status, attempt counts and exception categories.
         last_error = None
 
         for attempt in range(self.max_retries):
@@ -338,7 +325,6 @@ class OAuthProviderClient:
                         # Success (2xx status codes)
                         if 200 <= response.status < 300:
                             logger.info(f"Token request successful (status={response.status})")
-                            logger.debug(f"Raw OAuth response keys: {list(response_data.keys())}")
 
                             # Parse token response
                             result = self._parse_token_response(response_data)
@@ -374,8 +360,11 @@ class OAuthProviderClient:
                 })
 
             except aiohttp.ClientError as e:
-                logger.warning(f"Network error during token request: {str(e)} (attempt {attempt + 1}/{self.max_retries})")
-                last_error = str(e)
+                logger.warning(
+                    "OAuth token request failed (%s, attempt %d/%d)",
+                    type(e).__name__, attempt + 1, self.max_retries,
+                )
+                last_error = "Network error contacting the OAuth provider"
 
                 if attempt < self.max_retries - 1:
                     wait_time = 2 ** attempt
@@ -392,14 +381,14 @@ class OAuthProviderClient:
                     continue
 
             except Exception as e:
-                logger.exception(f"Unexpected error during token request: {str(e)}", exc_info=True)
+                logger.error("Unexpected OAuth token request error (%s)", type(e).__name__)
                 return (False, {
                     "error": "unexpected_error",
-                    "error_description": str(e)
+                    "error_description": "Unexpected error contacting the OAuth provider"
                 })
 
         # All retries exhausted
-        logger.error(f"Token request failed after {self.max_retries} attempts: {last_error}")
+        logger.error("OAuth token request failed after %d attempts", self.max_retries)
         return (False, {
             "error": "max_retries_exceeded",
             "error_description": f"Failed after {self.max_retries} attempts: {last_error}"
@@ -940,8 +929,8 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
         if td.get("assertion_source_id"):
             outcome["error"] = "Could not renew the Workload JWT connection."
             return outcome
-        logger.exception(f"Error refreshing OAuth token: {e}", exc_info=True)
-        outcome["error"] = f"Token refresh failed: {str(e)[:200]}"
+        logger.error("OAuth token refresh failed (%s)", type(e).__name__)
+        outcome["error"] = "Token refresh failed unexpectedly."
         return outcome
 
 
