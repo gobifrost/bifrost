@@ -212,7 +212,15 @@ async def test_worker_scope_scrubs_thread_secrets_before_and_during_execution(mo
     from threading import Thread
 
     from bifrost._context import collect_worker_secrets, register_secret
+    from src.services.execution.virtual_import import get_virtual_finder, remove_virtual_import_hook
+
+    # Importing the child entry point installs a process-wide workspace finder.
+    # This test replaces run_execution and must leave the parent import path intact.
+    prior_finder = get_virtual_finder()
     from src.services.execution import simple_worker, worker
+
+    if prior_finder is None:
+        remove_virtual_import_hook()
 
     startup_secret = "startup-fixture-value"
     execution_secret = "execution-fixture-value"
