@@ -13,6 +13,7 @@ from src.models.orm.agent_prompt_history import AgentPromptHistory
 from src.models.orm.oauth_clients import OAuthClientRegistration
 from src.models.orm.agent_run_flag_conversations import AgentRunFlagConversation
 from src.models.orm.agent_run_verdict_history import AgentRunVerdictHistory
+from src.models.orm.chat_routines import ChatRoutine
 from src.models.orm.chat_spaces import ChatSpace
 from src.models.orm.chat_work_preferences import UserChatWorkPreference
 from src.models.orm.agent_runs import AgentRun, AgentRunStep
@@ -113,6 +114,7 @@ __all__ = [
     "AgentIntakeReceipt",
     "ThreadMessageReceipt",
     "ThreadGrant",
+    "ChatRoutine",
     "ChatSpace",
     "UserChatWorkPreference",
     "OAuthClientRegistration",

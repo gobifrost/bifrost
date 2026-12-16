@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 209,  # Includes connection field inspection and updates.
         "manifest": 16,
         "mcp": 110,  # Includes connection field tools.
-        "rest": 837,  # Includes Integration and MCP personal connections.
+        "rest": 843,  # Includes six Chat routine operations.
         "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }
     for surface, rows in inventory["uncataloged"].items():

@@ -507,6 +507,7 @@ class TestWorkflowToolIdResolution:
         mock_exec.assert_awaited_once_with(
             agent_id=mock_agent.id,
             interactive=True,
+            scheduled=False,
             workflow_id=workflow_id,
             parameters={"query": "SELECT 1"},
             caller=contoso_caller,

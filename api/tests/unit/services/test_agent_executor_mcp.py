@@ -296,8 +296,9 @@ async def test_execute_mcp_tool_handles_missing_connection():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["interactive", "routine", "revoked"])
 async def test_execute_tool_routes_mcp_prefix_to_mcp_dispatch(
-    mock_session_factory,
+    mock_session_factory, mode,
 ):
     """The tool-name dispatcher in _execute_tool routes the
     ``mcp__<uuid>__<tool>`` pattern to _execute_mcp_tool BEFORE falling
@@ -330,12 +331,13 @@ async def test_execute_tool_routes_mcp_prefix_to_mcp_dispatch(
 
     with (
         patch("src.services.agent_executor.authorize_agent_execution", new=AsyncMock(side_effect=authorize)),
+        patch("src.services.chat_routines.authorize_scheduled_tool", new_callable=AsyncMock) as gate,
         patch(
             "src.services.agent_executor.mcp_dispatch.invoke",
             new=AsyncMock(return_value=fake_envelope),
         ) as mock_invoke,
     ):
-        await executor._execute_tool(
+        pending = executor._execute_tool(
             ToolCallRequest(
                 id="tc-7",
                 name=f"{MCP_TOOL_PREFIX}{connection_id}__graph_search",
@@ -345,7 +347,20 @@ async def test_execute_tool_routes_mcp_prefix_to_mcp_dispatch(
             conversation=None,
             execution_id=None,
             caller=caller,
+            scheduled=mode != "interactive",
         )
+        if mode == "revoked":
+            gate.side_effect = ValueError("Schedule revoked")
+            with pytest.raises(ValueError, match="Schedule revoked"):
+                await pending
+            mock_invoke.assert_not_awaited()
+            return
+        await pending
+        if mode == "routine":
+            gate.assert_awaited_once()
+            assert gate.await_args.args[1:] == (caller, agent.id)
+        else:
+            gate.assert_not_awaited()
 
     assert mock_invoke.await_count == 1
     assert mock_invoke.await_args is not None

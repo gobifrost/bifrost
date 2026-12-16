@@ -95,7 +95,7 @@ class integrations:
                 triggers a fresh token fetch for client_credentials flows.
                 Useful for accessing different resources with the same credentials.
                 Example: "https://outlook.office365.com/.default" for Exchange API.
-            personal: Require the current interactive user's personal OAuth
+            personal: Require the authorized user's personal OAuth
                 credential. This never falls back to a shared service account.
 
         Returns:

@@ -364,6 +364,9 @@ async def create_chat_run(
             ),
         )
 
+    from src.services.chat_routines import routine_timezone_for_chat
+
+    routine_timezone = await routine_timezone_for_chat(db, caller, conversation, request.timezone)
     try:
         run_id = await enqueue_agent_run(
             agent_id=str(conversation.agent_id) if conversation.agent_id else None,
@@ -374,6 +377,7 @@ async def create_chat_run(
                 "client_run_id": str(client_run_id),
                 "user_message_id": str(user_message.id),
                 "content": request.content,
+                **({"routine_timezone": routine_timezone} if routine_timezone else {}),
                 "attachment_ids": [
                     str(attachment_id) for attachment_id in request.attachment_ids
                 ],
@@ -802,7 +806,7 @@ def _public_message(
     fields = {
         name: getattr(message, name)
         for name in MessagePublic.model_fields
-        if name not in {"subagent", "author"}
+        if name not in {"subagent", "author", "scheduled_at"}
     }
     fields.update(
         tool_input=message.viewer_tool_input,
@@ -811,6 +815,7 @@ def _public_message(
         duration_ms=message.viewer_duration_ms,
         subagent=None if redact_tool_evidence else (message.viewer_tool or {}).get("subagent"),
         author=(message.thread_input or {}).get("author"),
+        scheduled_at=(message.thread_input or {}).get("scheduled_at"),
     )
     if redact_tool_evidence:
         fields["tool_calls"] = None

@@ -267,6 +267,7 @@ describe("useChatStream", () => {
 			}),
 		);
 		expect(createChatRun).toHaveBeenCalledWith({
+			timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			conversation_id: "conversation-1",
 			content: "hello",
 			client_run_id: "run-1",

@@ -3,6 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+	CalendarClock,
 	Check,
 	ChevronRight,
 	Files,
@@ -386,26 +387,24 @@ export function ChatSidebar({
 					>
 						<Search className="size-4" /> Search Chats
 					</Button>
-					<Button
-						variant={
-							location.pathname === "/chat/artifacts"
-								? "secondary"
-								: "ghost"
-						}
-						aria-current={
-							location.pathname === "/chat/artifacts"
-								? "page"
-								: undefined
-						}
-						size="sm"
-						className="justify-start [@media(pointer:coarse)]:h-11"
-						onClick={() => {
-							navigate("/chat/artifacts");
-							onConversationSelected?.();
-						}}
-					>
-						<Files className="size-4" /> Artifacts
-					</Button>
+					{[
+						{ path: "/chat/artifacts", label: "Artifacts", Icon: Files },
+						{ path: "/chat/routines", label: "Routines", Icon: CalendarClock },
+					].map(({ path, label, Icon }) => (
+						<Button
+							key={path}
+							variant={location.pathname === path ? "secondary" : "ghost"}
+							aria-current={location.pathname === path ? "page" : undefined}
+							size="sm"
+							className="justify-start [@media(pointer:coarse)]:h-11"
+							onClick={() => {
+								navigate(path);
+								onConversationSelected?.();
+							}}
+						>
+							<Icon className="size-4" /> {label}
+						</Button>
+					))}
 				</nav>
 				{spaceNavigation?.(handleNewChat)}
 			</div>

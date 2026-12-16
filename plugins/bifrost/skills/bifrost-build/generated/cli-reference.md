@@ -2215,12 +2215,15 @@ Usage: orgs update [OPTIONS] REF
   :class:`RefResolver`; ambiguous names fail loudly with the candidate list.
 
 Options:
-  --name TEXT                   name
-  --is-active / --no-is-active  is_active (tri-state; omit to leave
-                                unchanged).
-  --tags TEXT                   tags (repeat for multiple).
-  --json                        Emit JSON instead of human-readable output.
-  --help                        Show this message and exit.
+  --name TEXT                     name
+  --personal-routines-enabled / --no-personal-routines-enabled
+                                  personal_routines_enabled (tri-state; omit
+                                  to leave unchanged).
+  --is-active / --no-is-active    is_active (tri-state; omit to leave
+                                  unchanged).
+  --tags TEXT                     tags (repeat for multiple).
+  --json                          Emit JSON instead of human-readable output.
+  --help                          Show this message and exit.
 ```
 
 ## `permissions`

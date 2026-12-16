@@ -177,6 +177,7 @@ async def update_organization(
             is_active=request.is_active,
             settings=request.settings,
             tags=request.tags,
+            personal_routines_enabled=request.personal_routines_enabled,
         )
     except OrganizationServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None

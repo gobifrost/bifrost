@@ -422,6 +422,25 @@ async def test_a_draining_worker_never_claims(db) -> None:
     assert not await claims.begin_drain(worker.id, "idle")  # once only
 
 
+async def test_chat_routine_waits_for_worker_that_rechecks_authorization(db) -> None:
+    from src.services.execution.agent_run_dispatch import stage_agent_run
+
+    previous = await _static_executor("previous")
+    current = await _static_executor("current")
+    run_id = uuid4()
+    async with db.sessions() as session:
+        stage_agent_run(
+            session, run_id=run_id, context={"trigger_source": "chat.routine"}, message={}
+        )
+        await session.commit()
+
+    assert await claims.claim_next(
+        previous, (("agent.run", 1), ("agent.run", 2)), fits_bytes=GIB, budget_bytes=GIB
+    ) is None
+    claim = await _claim(current)
+    assert claim is not None and claim.subject_id == run_id
+
+
 async def test_unsupported_handler_versions_wait_for_a_compatible_worker(db) -> None:
     worker = await _job_worker(db.sessions, state="ready")
     execution_id = await _accept_pool_run()

@@ -127,6 +127,7 @@ class OrganizationUpdate(BaseModel):
     """Input for updating an organization (all fields optional)."""
     name: str | None = None
     domain: str | None = None
+    personal_routines_enabled: bool | None = None
     is_active: bool | None = None
     settings: dict | None = None
     tags: list[str] | None = Field(
@@ -163,6 +164,7 @@ class OrganizationTagsBulkUpdate(BaseModel):
 
 class OrganizationPublic(OrganizationBase):
     """Organization output for API responses."""
+    personal_routines_enabled: bool = True
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID

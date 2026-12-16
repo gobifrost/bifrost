@@ -382,7 +382,7 @@ PERMISSION_DOMAINS: dict[str, PermissionDomain] = {
             "using the general AI SDK."
         ),
         who_should_hold="Members who may use their own Chat conversations. Others only through an admin-assigned role at a specific boundary.",
-        verbs={"execute": "Use Chat"},
+        verbs={"execute": "Use Chat", "schedule": "Schedule Personal Chats"},
     ),
     "secrets": PermissionDomain(
         title="Secret Values",

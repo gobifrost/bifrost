@@ -7,6 +7,8 @@
 
 import { ChatSource } from "./ChatSource";
 import { useState, useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { RoutinesLibrary } from "./RoutinesLibrary";
 import { PanelLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChatSidebar } from "./ChatSidebar";
@@ -30,13 +32,14 @@ import { useWorkspaceNavigation } from "@/contexts/WorkspaceNavigationContext";
 
 interface ChatLayoutProps {
 	initialConversationId?: string;
-	view?: "chat" | "artifacts";
+	view?: "chat" | "artifacts" | "routines";
 }
 
 export function ChatLayout({
 	initialConversationId,
 	view = "chat",
 }: ChatLayoutProps) {
+	const navigate = useNavigate();
 	const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
 	const isDesktop = useMediaQuery("(min-width: 900px)");
 	const workspaceNavigation = useWorkspaceNavigation();
@@ -76,7 +79,7 @@ export function ChatLayout({
 	);
 	const showChatNavigationTrigger = !isSidebarOpen || !isDesktop;
 	const chatTitle =
-		view === "artifacts"
+		view === "routines" ? "Routines" : view === "artifacts"
 			? "Artifacts"
 			: conversation?.title || conversation?.agent_name || "Chat";
 	const leading = (
@@ -195,6 +198,8 @@ export function ChatLayout({
 
 				{view === "artifacts" ? (
 					<ArtifactsLibrary />
+				) : view === "routines" ? (
+					<RoutinesLibrary onOpenChat={(id) => navigate(`/chat/${id}`)} />
 				) : (
 					<ChatWindow
 						conversationId={activeConversationId ?? undefined}

@@ -41,6 +41,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger_args={"minutes": 1}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
+        "personal_routines", "Personal Chat Routines", "Every minute",
+        callback="src.jobs.schedulers.chat_routines:dispatch_routines",
+        trigger="cron", trigger_args={"minute": "*/1"},
+    ),
+    ScheduledTaskDefinition(
         "schedule_processor", "Process Schedule Sources", "Every minute",
         callback="src.jobs.schedulers.cron_scheduler:process_schedule_sources",
         trigger="cron", trigger_args={"minute": "*/1"},
