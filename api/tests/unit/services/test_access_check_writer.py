@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID, uuid4
 
@@ -770,11 +771,11 @@ async def test_a_row_another_writer_is_inserting_is_written_by_a_later_attempt(d
     assert (row.action, row.outcome, row.organization_id) == ("access.check", "failure", home.id)
 
 
-async def _writer(db_session: AsyncSession):
+async def _writer(db_session: AsyncSession) -> tuple[Any, Any]:
     from src.core.cache.redis_client import get_shared_redis
     from src.services.access_check_writer import _Writer
 
-    redis = await get_shared_redis()
+    redis: Any = await get_shared_redis()
     return redis, _Writer(db_session, redis, _person_collector(uuid4()), ROUTE["operation"])
 
 
@@ -871,7 +872,7 @@ async def test_many_distinct_decisions_share_one_hash_and_are_deduplicated(
     assert len(await _person_rows(db_session, person.id)) == 1_025
     from src.core.cache.redis_client import get_shared_redis
 
-    redis = await get_shared_redis()
+    redis: Any = await get_shared_redis()
     marker_key = f"bifrost:access_check:person:{person.id}:markers"
     assert await redis.hlen(marker_key) == 2_050
 
