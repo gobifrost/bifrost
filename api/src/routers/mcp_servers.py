@@ -263,9 +263,8 @@ async def _configure_private_catalog(ctx: Context, server: MCPServer) -> None:
     provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id)
     if not provider or provider.oauth_flow_type != "authorization_code":
         return
-    if await ctx.db.scalar(select(MCPConnection.id).where(
-        MCPConnection.server_id == server.id, MCPConnection.organization_id.is_(None)
-    )):
+    repo = MCPServerRepository(session=ctx.db, org_id=None)
+    if await repo.has_private_catalog(server.id):
         return
     ctx.db.add(MCPConnection(
         server_id=server.id, organization_id=None, client_id=client_id,
@@ -407,9 +406,7 @@ async def update_mcp_server(
     update_fields = request.model_dump(exclude_unset=True)
     if "organization_id" in update_fields and request.organization_id != server.organization_id:
         target_org = request.organization_id
-        if target_org is not None and await ctx.db.scalar(select(MCPConnection.id).where(
-            MCPConnection.server_id == server.id, MCPConnection.organization_id.is_(None)
-        )):
+        if target_org is not None and await repo.has_private_catalog(server.id):
             raise HTTPException(422, "A private template catalog cannot be reassigned to an organization.")
         require_operation(caller, "PATCH /api/mcp-servers/{server_id}", org_target(target_org))
         if target_org is not None:

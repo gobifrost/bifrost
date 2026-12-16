@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from shared.connection_fields import ConnectionFieldSource, FieldValues
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -33,9 +33,8 @@ from src.models.contracts.external_mcp import (
     MCPConnectionToolPublic,
     UserMCPCredentialPublic,
 )
-from src.models.orm.external_mcp import MCPConnection, MCPServer, UserMCPCredential
+from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
 from src.models.orm.oauth import OAuthProvider, OAuthToken
-from src.models.orm.organizations import Organization
 from src.repositories.external_mcp import (
     MCPConnectionRepository,
     MCPServerRepository,
@@ -678,9 +677,7 @@ async def create_mcp_connection(
             raise HTTPException(422, "A private template cannot have organization overrides or shared access.")
         if public_client_id(server.discovery_metadata):
             raise HTTPException(409, "This template already uses Bifrost client identity.")
-        if await ctx.db.scalar(select(MCPConnection.id).where(
-            MCPConnection.server_id == server.id, MCPConnection.organization_id.is_(None)
-        )):
+        if await server_repo.has_private_catalog(server.id):
             raise HTTPException(409, "A private client is already configured for this template.")
     if request.connection_field_overrides.keys() - {f["key"] for f in server.connection_fields}:
         raise HTTPException(422, "Overrides must reference declared connection fields.")
@@ -1122,33 +1119,9 @@ async def available_personal_connections(
     """List approved templates without disclosing saved field values or client credentials."""
     caller = await load_caller(ctx.db, ctx.user)
     reach = operation_reach(caller, "GET /api/mcp-connections")
-    query = (
-        select(MCPConnection, OAuthProvider, OAuthToken, Organization.name, UserMCPCredential.id)
-        .outerjoin(Organization, Organization.id == MCPConnection.organization_id)
-        .join(MCPServer, MCPConnection.server_id == MCPServer.id)
-        .join(OAuthProvider, OAuthProvider.id == MCPServer.oauth_provider_id)
-        .outerjoin(UserMCPCredential, (UserMCPCredential.connection_id == MCPConnection.id)
-                   & (UserMCPCredential.user_id == ctx.user.user_id))
-        .outerjoin(OAuthToken, (OAuthToken.id == UserMCPCredential.oauth_token_id)
-                   & (OAuthToken.user_id == ctx.user.user_id)
-                   & OAuthToken.organization_id.is_not_distinct_from(MCPConnection.organization_id)
-                   & (OAuthToken.provider_id == OAuthProvider.id))
-        .options(joinedload(MCPConnection.server))
-        .where(
-            or_(MCPConnection.organization_id.is_(None), Organization.is_active.is_(True)),
-            MCPServer.is_active.is_(True), MCPServer.allow_personal_connections.is_(True),
-            MCPServer.organization_id.is_(None) | (MCPServer.organization_id == MCPConnection.organization_id),
-            OAuthProvider.oauth_flow_type == "authorization_code",
-        ).order_by(MCPServer.name, MCPConnection.organization_id.is_not(None), Organization.name, MCPConnection.id)
-    )
-    if organization_id is not None:
-        if not reach.covers(organization_id):
-            return []
-        query = query.where(or_(MCPConnection.organization_id == organization_id, MCPConnection.organization_id.is_(None)))
-    if (allowed := reach.where(MCPConnection.organization_id)) is not None:
-        query = query.where(or_(allowed, MCPConnection.organization_id.is_(None)) if not reach.is_empty else allowed)
+    repo = MCPConnectionRepository(session=ctx.db, org_id=organization_id, user_id=ctx.user.user_id)
+    choices = await repo.list_personal_choices(reach=reach)
     rows: list[MCPPersonalConnection] = []
-    choices = (await ctx.db.execute(query)).unique().all()
     templates = {c.server_id: c for c, *_ in choices if c.organization_id is None}
     inherited: dict[UUID, list[UUID]] = {}
     hidden: set[UUID] = set()
