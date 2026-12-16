@@ -336,8 +336,12 @@ def test_dev_artifact_is_built_on_merge_candidate_and_promoted_without_rebuild()
         assert "candidate-${GITHUB_SHA}-amd64" not in publish_source
         assert "candidate-${GITHUB_SHA}-arm64" not in publish_source
         assert f"{image}-candidate-digest.txt" in candidate_source
-        assert "linux/amd64=${AMD64_DIGEST}" in publish_source
-        assert "linux/arm64=${ARM64_DIGEST}" in publish_source
+        assert "platform_digest()" in publish_source
+        assert "--raw" in publish_source
+        assert 'AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)' in publish_source
+        assert 'ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)' in publish_source
+        assert 'MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)' in publish_source
+        assert 'MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)' in publish_source
         for step in publish_steps:
             if step.get("name", "").startswith("Sign "):
                 assert "steps.index.outputs.digest" in step["with"]["image"]
@@ -492,8 +496,12 @@ def test_release_tags_still_require_the_complete_suite() -> None:
         assert "${IMAGE}@${ARM64_DIGEST}" in publish_source
         assert "release-${GITHUB_SHA}-amd64" not in publish_source
         assert "release-${GITHUB_SHA}-arm64" not in publish_source
-        assert "linux/amd64=${AMD64_DIGEST}" in publish_source
-        assert "linux/arm64=${ARM64_DIGEST}" in publish_source
+        assert "platform_digest()" in publish_source
+        assert "--raw" in publish_source
+        assert 'AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)' in publish_source
+        assert 'ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)' in publish_source
+        assert 'MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)' in publish_source
+        assert 'MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)' in publish_source
         assert publish["permissions"]["id-token"] == "write"
         assert publish["permissions"]["attestations"] == "write"
         sign = next(

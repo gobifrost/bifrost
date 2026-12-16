@@ -336,20 +336,28 @@ jobs:
           for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
             case "$digest" in sha256:*) ;; *) echo "Invalid API candidate digest artifact: $digest" >&2; exit 1;; esac
           done
+          platform_digest() {
+            local ref="$1" platform="$2"
+            docker buildx imagetools inspect "$ref" --raw \
+              | jq -r --arg p "$platform" '[.manifests[] | select(((.platform.os // "") + "/" + (.platform.architecture // "")) == $p) | .digest] | unique | if length == 1 then .[0] else error("expected one \($p) manifest") end'
+          }
+          AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)
+          ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)
           INDEX="${IMAGE}:candidate-${GITHUB_SHA}"
           docker buildx imagetools create \
             --tag "$INDEX" \
             "${IMAGE}@${AMD64_DIGEST}" \
             "${IMAGE}@${ARM64_DIGEST}"
-          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
-          case " ${MANIFESTS} " in
-            *" linux/amd64=${AMD64_DIGEST} "*) ;;
-            *) echo "API candidate index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
-          case " ${MANIFESTS} " in
-            *" linux/arm64=${ARM64_DIGEST} "*) ;;
-            *) echo "API candidate index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
+          MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)
+          MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)
+          if [ "$MERGED_AMD64_MANIFEST" != "$AMD64_MANIFEST" ]; then
+            echo "API candidate index amd64 digest mismatch: expected ${AMD64_MANIFEST}, got ${MERGED_AMD64_MANIFEST}" >&2
+            exit 1
+          fi
+          if [ "$MERGED_ARM64_MANIFEST" != "$ARM64_MANIFEST" ]; then
+            echo "API candidate index arm64 digest mismatch: expected ${ARM64_MANIFEST}, got ${MERGED_ARM64_MANIFEST}" >&2
+            exit 1
+          fi
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid API candidate digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -483,20 +491,28 @@ jobs:
           for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
             case "$digest" in sha256:*) ;; *) echo "Invalid client candidate digest artifact: $digest" >&2; exit 1;; esac
           done
+          platform_digest() {
+            local ref="$1" platform="$2"
+            docker buildx imagetools inspect "$ref" --raw \
+              | jq -r --arg p "$platform" '[.manifests[] | select(((.platform.os // "") + "/" + (.platform.architecture // "")) == $p) | .digest] | unique | if length == 1 then .[0] else error("expected one \($p) manifest") end'
+          }
+          AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)
+          ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)
           INDEX="${IMAGE}:candidate-${GITHUB_SHA}"
           docker buildx imagetools create \
             --tag "$INDEX" \
             "${IMAGE}@${AMD64_DIGEST}" \
             "${IMAGE}@${ARM64_DIGEST}"
-          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
-          case " ${MANIFESTS} " in
-            *" linux/amd64=${AMD64_DIGEST} "*) ;;
-            *) echo "Client candidate index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
-          case " ${MANIFESTS} " in
-            *" linux/arm64=${ARM64_DIGEST} "*) ;;
-            *) echo "Client candidate index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
+          MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)
+          MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)
+          if [ "$MERGED_AMD64_MANIFEST" != "$AMD64_MANIFEST" ]; then
+            echo "Client candidate index amd64 digest mismatch: expected ${AMD64_MANIFEST}, got ${MERGED_AMD64_MANIFEST}" >&2
+            exit 1
+          fi
+          if [ "$MERGED_ARM64_MANIFEST" != "$ARM64_MANIFEST" ]; then
+            echo "Client candidate index arm64 digest mismatch: expected ${ARM64_MANIFEST}, got ${MERGED_ARM64_MANIFEST}" >&2
+            exit 1
+          fi
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid client candidate digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -1173,21 +1189,29 @@ jobs:
           for tag in "${tags[@]}"; do
             [ -n "$tag" ] && tag_args+=(--tag "$tag")
           done
+          platform_digest() {
+            local ref="$1" platform="$2"
+            docker buildx imagetools inspect "$ref" --raw \
+              | jq -r --arg p "$platform" '[.manifests[] | select(((.platform.os // "") + "/" + (.platform.architecture // "")) == $p) | .digest] | unique | if length == 1 then .[0] else error("expected one \($p) manifest") end'
+          }
+          AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)
+          ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)
           INDEX="${IMAGE}:release-${GITHUB_SHA}"
           docker buildx imagetools create \
             "${tag_args[@]}" \
             --tag "$INDEX" \
             "${IMAGE}@${AMD64_DIGEST}" \
             "${IMAGE}@${ARM64_DIGEST}"
-          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
-          case " ${MANIFESTS} " in
-            *" linux/amd64=${AMD64_DIGEST} "*) ;;
-            *) echo "API image index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
-          case " ${MANIFESTS} " in
-            *" linux/arm64=${ARM64_DIGEST} "*) ;;
-            *) echo "API image index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
+          MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)
+          MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)
+          if [ "$MERGED_AMD64_MANIFEST" != "$AMD64_MANIFEST" ]; then
+            echo "API image index amd64 digest mismatch: expected ${AMD64_MANIFEST}, got ${MERGED_AMD64_MANIFEST}" >&2
+            exit 1
+          fi
+          if [ "$MERGED_ARM64_MANIFEST" != "$ARM64_MANIFEST" ]; then
+            echo "API image index arm64 digest mismatch: expected ${ARM64_MANIFEST}, got ${MERGED_ARM64_MANIFEST}" >&2
+            exit 1
+          fi
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid API image digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -1376,21 +1400,29 @@ jobs:
           for tag in "${tags[@]}"; do
             [ -n "$tag" ] && tag_args+=(--tag "$tag")
           done
+          platform_digest() {
+            local ref="$1" platform="$2"
+            docker buildx imagetools inspect "$ref" --raw \
+              | jq -r --arg p "$platform" '[.manifests[] | select(((.platform.os // "") + "/" + (.platform.architecture // "")) == $p) | .digest] | unique | if length == 1 then .[0] else error("expected one \($p) manifest") end'
+          }
+          AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)
+          ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)
           INDEX="${IMAGE}:release-${GITHUB_SHA}"
           docker buildx imagetools create \
             "${tag_args[@]}" \
             --tag "$INDEX" \
             "${IMAGE}@${AMD64_DIGEST}" \
             "${IMAGE}@${ARM64_DIGEST}"
-          MANIFESTS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }}={{ .Digest }} {{ end }}')
-          case " ${MANIFESTS} " in
-            *" linux/amd64=${AMD64_DIGEST} "*) ;;
-            *) echo "Client image index missing amd64 digest ${AMD64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
-          case " ${MANIFESTS} " in
-            *" linux/arm64=${ARM64_DIGEST} "*) ;;
-            *) echo "Client image index missing arm64 digest ${ARM64_DIGEST}: ${MANIFESTS}" >&2; exit 1;;
-          esac
+          MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)
+          MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)
+          if [ "$MERGED_AMD64_MANIFEST" != "$AMD64_MANIFEST" ]; then
+            echo "Client image index amd64 digest mismatch: expected ${AMD64_MANIFEST}, got ${MERGED_AMD64_MANIFEST}" >&2
+            exit 1
+          fi
+          if [ "$MERGED_ARM64_MANIFEST" != "$ARM64_MANIFEST" ]; then
+            echo "Client image index arm64 digest mismatch: expected ${ARM64_MANIFEST}, got ${MERGED_ARM64_MANIFEST}" >&2
+            exit 1
+          fi
           DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
           case "$DIGEST" in sha256:*) ;; *) echo "Invalid client image digest: $DIGEST" >&2; exit 1;; esac
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
