@@ -54,10 +54,10 @@ CONFIG_ROUTE_PATHS: frozenset[str] = frozenset(
     }
 )
 
-# The seven existing integrations facade routes
-# (get/list_mappings/get_mapping/find_mapping/upsert_mapping/delete_mapping plus the
-# OAuth refresh used by ``OAuthCredentials.refresh``). Mounted by identity
-# from the same router, exactly like the config routes.
+# Integration and connection-field facade routes. The latter accept only UUID
+# selectors and field overrides, so mounting them does not expose general MCP
+# connection or integration mapping settings to workflow code. All are mounted
+# by identity from the same router, exactly like the config routes.
 INTEGRATION_ROUTE_PATHS: frozenset[str] = frozenset(
     {
         "/api/sdk/integrations/get",
@@ -73,6 +73,10 @@ INTEGRATION_ROUTE_PATHS: frozenset[str] = frozenset(
         "/api/sdk/integrations/instances/upsert_mapping",
         "/api/sdk/integrations/instances/delete_mapping",
         "/api/sdk/integrations/refresh_token",
+        "/api/sdk/connection-fields/mcp/get",
+        "/api/sdk/connection-fields/mcp/update",
+        "/api/sdk/connection-fields/mapping/get",
+        "/api/sdk/connection-fields/mapping/update",
     }
 )
 

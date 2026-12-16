@@ -99,6 +99,12 @@ class Application(Base):
     # Metadata
     description: Mapped[str | None] = mapped_column(Text, default=None)
     dependencies: Mapped[dict | None] = mapped_column(JSON, default=None, nullable=True)
+    # Explicit local templates a standalone App may use for personal connections.
+    # Solution-owned Apps derive their requirements from the portable Solution
+    # declarations instead, keyed by the persisted portable app IDs.
+    connection_requirements: Mapped[list[dict]] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
     icon: Mapped[str | None] = mapped_column(String(50), default=None)
     logo_data: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
     logo_content_type: Mapped[str | None] = mapped_column(String(50), default=None)

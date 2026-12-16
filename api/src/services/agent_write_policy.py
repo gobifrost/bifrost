@@ -311,9 +311,9 @@ async def validate_agent_references(
     - ``delegated_agent_ids``: each must reference an existing, active
       Agent (and not the Agent being created/updated — no self-delegation).
     - ``role_ids``: each must reference an existing ``Role`` row.
-    - ``mcp_connection_ids``: a global Agent (``organization_id is None``)
-      may not carry any connection; each connection must exist and belong
-      to ``organization_id``.
+    - ``mcp_connection_ids``: each connection must exist and either belong to
+      ``organization_id`` or be a valid global private catalog. Regular MCP
+      connections remain exact-org only.
     - Every list also rejects duplicate entries.
     - ``clear_roles=True`` together with a non-null ``role_ids`` is
       contradictory (update only; ``clear_roles`` doesn't exist on create).
@@ -382,31 +382,35 @@ async def validate_agent_references(
                 errors.append(f"role_id '{role_id}' is not a valid UUID")
 
     if mcp_connection_ids:
-        if organization_id is None:
-            errors.append("Global Agents cannot be granted organization MCP connections")
-        else:
-            for connection_id in mcp_connection_ids:
-                try:
-                    connection_uuid = (
-                        connection_id
-                        if isinstance(connection_id, UUID)
-                        else UUID(str(connection_id))
-                    )
-                except ValueError:
-                    errors.append(f"mcp_connection_id '{connection_id}' is not a valid UUID")
-                    continue
-                result = await db.execute(
-                    select(MCPConnection).where(MCPConnection.id == connection_uuid)
+        from src.services.mcp_client.destination import is_private_catalog
+
+        for connection_id in mcp_connection_ids:
+            try:
+                connection_uuid = (
+                    connection_id
+                    if isinstance(connection_id, UUID)
+                    else UUID(str(connection_id))
                 )
-                connection = result.scalar_one_or_none()
-                if connection is None:
+            except ValueError:
+                errors.append(f"mcp_connection_id '{connection_id}' is not a valid UUID")
+                continue
+            result = await db.execute(
+                select(MCPConnection).where(MCPConnection.id == connection_uuid)
+            )
+            connection = result.scalar_one_or_none()
+            if connection is None:
+                errors.append(
+                    f"mcp_connection_id '{connection_id}' does not reference an existing connection"
+                )
+            elif connection.organization_id is None:
+                if not is_private_catalog(connection):
                     errors.append(
-                        f"mcp_connection_id '{connection_id}' does not reference an existing connection"
+                        f"mcp_connection_id '{connection_id}' is not a valid private catalog"
                     )
-                elif connection.organization_id != organization_id:
-                    errors.append(
-                        f"mcp_connection_id '{connection_id}' belongs to a different organization"
-                    )
+            elif connection.organization_id != organization_id:
+                errors.append(
+                    f"mcp_connection_id '{connection_id}' belongs to a different organization"
+                )
 
     if clear_roles and role_ids is not None:
         errors.append("clear_roles and role_ids cannot be provided together")

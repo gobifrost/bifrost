@@ -500,6 +500,7 @@ async def bifrost_integration_mapping_update(
     context: Any,
     integration_ref: str,
     mapping_id: str,
+    connection_field_overrides: dict[str, str] | None = None,
     entity_id: str | None = None,
     entity_name: str | None = None,
     config: dict[str, Any] | None = None,
@@ -534,6 +535,7 @@ async def bifrost_integration_mapping_update(
             )
 
     fields: dict[str, Any] = {
+        "connection_field_overrides": connection_field_overrides,
         "entity_id": entity_id,
         "entity_name": entity_name,
         "config": config,

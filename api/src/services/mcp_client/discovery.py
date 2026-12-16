@@ -21,11 +21,15 @@ manual config").
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from urllib.parse import urlparse, urlunparse
+from urllib.request import parse_http_list
 
 import httpx
+
+from src.services.oauth_discovery import _validate_discovery_url, discover_issuer, fetch_well_known
 
 logger = logging.getLogger(__name__)
 
@@ -84,40 +88,36 @@ def _protected_resource_metadata_url(server_url: str) -> str:
     )
 
 
-async def _fetch_well_known(
-    client: httpx.AsyncClient, url: str
-) -> dict[str, Any] | None:
-    """Fetch a single ``/.well-known`` endpoint, returning its JSON body or None."""
+async def _challenge_metadata(client: httpx.AsyncClient, server_url: str) -> dict[str, Any] | None:
+    """Ask an MCP endpoint for its RFC 9728 location when conventional paths are absent.
+
+    Read headers only. A successful Streamable HTTP GET can remain open indefinitely.
+    Do not send an initialize request, credentials or cookies from earlier discovery.
+    """
     try:
-        response = await client.get(url)
-    except (httpx.TimeoutException, httpx.ConnectError, httpx.RequestError) as exc:
-        logger.debug(
-            "MCP discovery: %s unreachable (%s)", url, exc.__class__.__name__
-        )
+        await asyncio.to_thread(_validate_discovery_url, server_url)
+        client.cookies.clear()
+        async with client.stream("GET", server_url, headers={"Accept": "text/event-stream"}) as response:
+            if response.status_code != 401:
+                return None
+            challenges = response.headers.get_list("www-authenticate")
+    except (httpx.RequestError, ValueError):
         return None
-
-    if response.status_code == 404:
-        logger.debug("MCP discovery: %s returned 404", url)
-        return None
-    if response.status_code >= 400:
-        logger.warning(
-            "MCP discovery: %s returned %s", url, response.status_code
-        )
-        return None
-
-    try:
-        body = response.json()
-    except ValueError:
-        logger.warning("MCP discovery: %s returned non-JSON body", url)
-        return None
-
-    if not isinstance(body, dict):
-        logger.warning(
-            "MCP discovery: %s returned non-object JSON (%s)", url, type(body).__name__
-        )
-        return None
-
-    return body
+    for challenge in challenges:
+        scheme, _, parameters = challenge.partition(" ")
+        if scheme.lower() != "bearer":
+            continue
+        for item in parse_http_list(parameters):
+            name, _, value = item.partition("=")
+            if name.strip().lower() != "resource_metadata":
+                continue
+            url = value.strip().strip('"')
+            client.cookies.clear()
+            document = await fetch_well_known(client, url)
+            if document and document.get("resource") == server_url:
+                return document
+            return None
+    return None
 
 
 async def discover_oauth_metadata(server_url: str) -> dict[str, Any] | None:
@@ -145,15 +145,39 @@ async def discover_oauth_metadata(server_url: str) -> dict[str, Any] | None:
         return None
 
     timeout = httpx.Timeout(_DISCOVERY_TIMEOUT_SECONDS)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        authz_doc = await _fetch_well_known(client, base + _AUTHZ_SERVER_PATH)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        authz_doc = await fetch_well_known(client, base + _AUTHZ_SERVER_PATH)
         # MCP authorization spec: try the path-inserted RFC 9728 URL first,
         # then fall back to the host root.
         resource_url = _protected_resource_metadata_url(server_url)
-        resource_doc = await _fetch_well_known(client, resource_url)
+        resource_doc = await fetch_well_known(client, resource_url)
         root_resource_url = base + _PROTECTED_RESOURCE_PATH
         if resource_doc is None and resource_url != root_resource_url:
-            resource_doc = await _fetch_well_known(client, root_resource_url)
+            resource_doc = await fetch_well_known(client, root_resource_url)
+
+        if resource_doc is None:
+            resource_doc = await _challenge_metadata(client, server_url)
+
+        # A protected-resource document may advertise the authorization
+        # server responsible for this resource. Discover its OIDC document
+        # instead of assuming the MCP server host also owns OAuth metadata.
+        # Each URL is SSRF-checked by fetch_well_known; redirects are never
+        # followed, and no registration request is made.
+        advertised_servers = (
+            resource_doc.get("authorization_servers")
+            if resource_doc is not None
+            else None
+        )
+        if isinstance(advertised_servers, list) and advertised_servers:
+            # An advertised issuer replaces any unrelated document at the resource host.
+            authz_doc = None
+            for issuer in advertised_servers[:3]:
+                if not isinstance(issuer, str):
+                    continue
+                discovered = await discover_issuer(client, issuer)
+                if discovered is not None:
+                    authz_doc = discovered
+                    break
 
     if authz_doc is None and resource_doc is None:
         return None

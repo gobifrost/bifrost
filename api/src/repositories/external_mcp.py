@@ -2,20 +2,19 @@
 External MCP repositories.
 
 Database operations for ``mcp_servers`` (org-scoped, cascade — global +
-per-org), ``mcp_connections`` (strict per-org only), ``mcp_connection_tools``
+per-org), ``mcp_connections`` (private templates and org clients), ``mcp_connection_tools``
 (scoped by connection_id), and ``user_mcp_credentials`` (scoped by user_id).
 
 The cascade pattern on ``MCPServerRepository`` mirrors ``AgentRepository``:
 platform-level templates (organization_id IS NULL) are visible to every org,
 and an org may shadow them with a per-org template by inserting a non-NULL
-row. ``MCPConnectionRepository`` is strict org-only — connections never have
-a global fallback because they carry per-org secrets.
+row. Private catalogs hold tool approvals, never a shared identity.
 """
 
 import logging
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload, with_loader_criteria
 
@@ -26,10 +25,29 @@ from src.models.orm.external_mcp import (
     MCPServer,
     UserMCPCredential,
 )
+from src.models.orm.oauth import OAuthToken
 from src.repositories.org_scoped import OrgScopedRepository
 from src.services.authorization.reach import OrgReach
 
 logger = logging.getLogger(__name__)
+
+
+async def delete_personal_tokens(
+    session: AsyncSession, *, server_id: UUID, connection_id: UUID | None = None
+) -> None:
+    """Remove local grants before hard deletion cascades away their ownership links."""
+    owned = (
+        select(UserMCPCredential.id)
+        .join(MCPConnection, MCPConnection.id == UserMCPCredential.connection_id)
+        .where(
+            MCPConnection.server_id == server_id,
+            UserMCPCredential.oauth_token_id == OAuthToken.id,
+            UserMCPCredential.user_id == OAuthToken.user_id,
+        )
+    )
+    if connection_id is not None:
+        owned = owned.where(MCPConnection.id == connection_id)
+    await session.execute(delete(OAuthToken).where(owned.exists()))
 
 
 class MCPServerRepository(OrgScopedRepository[MCPServer]):
@@ -99,6 +117,8 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
         if connection_reach is not None:
             connection_filter = connection_reach.where(MCPConnection.organization_id)
             if connection_filter is not None:
+                if not connection_reach.is_empty:
+                    connection_filter = or_(connection_filter, MCPConnection.organization_id.is_(None))
                 query = query.options(
                     with_loader_criteria(
                         MCPConnection, connection_filter, include_aliases=True
@@ -111,12 +131,7 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
 
 
 class MCPConnectionRepository(OrgScopedRepository[MCPConnection]):
-    """Repository for per-org MCP connections.
-
-    Strict org scoping — no global fallback because connections carry per-org
-    secrets. ``self.org_id`` MUST be set; queries return empty for org-less
-    callers (which would otherwise silently broaden access).
-    """
+    """Organization clients and the private catalog of each shared template."""
 
     model = MCPConnection
     role_table = None
@@ -138,13 +153,18 @@ class MCPConnectionRepository(OrgScopedRepository[MCPConnection]):
             )
             .order_by(MCPConnection.created_at)
         )
+        private = MCPConnection.organization_id.is_(None)
         reach_filter = reach.where(MCPConnection.organization_id)
         if reach_filter is not None:
-            query = query.where(reach_filter)
+            query = query.where(or_(reach_filter, private) if not reach.is_empty else reach_filter)
+        query = query.where(or_(MCPConnection.organization_id.is_not(None), MCPConnection.server.has(
+            MCPServer.organization_id.is_(None) & MCPServer.allow_personal_connections.is_(True)
+            & MCPServer.is_active.is_(True)
+        )))
         if server_id is not None:
             query = query.where(MCPConnection.server_id == server_id)
         if organization_id is not None:
-            query = query.where(MCPConnection.organization_id == organization_id)
+            query = query.where(or_(MCPConnection.organization_id == organization_id, private))
 
         result = await self.session.execute(query)
         return list(result.scalars().unique().all())

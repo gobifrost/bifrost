@@ -249,3 +249,19 @@ class TestOutcomeShape:
         assert outcome["encrypted_access_token"] == b"encrypted-fresh"
         assert outcome["expires_at"] is not None
         assert outcome["scopes"] == ["read", "write"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error,temporary", [("max_retries_exceeded", True), ("invalid_grant", False)])
+async def test_transient_refresh_error_is_distinct_from_revocation(error, temporary):
+    from src.services.oauth_provider import refresh_oauth_token_http
+
+    td = _context_authorization_code()
+    with (
+        patch("src.services.oauth_provider.OAuthProviderClient") as client,
+        patch("src.services.oauth_provider.decrypt_secret", return_value="synthetic"),
+    ):
+        client.return_value.refresh_access_token = AsyncMock(return_value=(False, {"error": error}))
+        outcome = await refresh_oauth_token_http(td)
+    assert outcome["success"] is False
+    assert bool(outcome.get("temporary_failure")) is temporary

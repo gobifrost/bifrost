@@ -17,7 +17,7 @@ import {
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 
 import {
 	AlertDialog,
@@ -30,12 +30,23 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+import { LogoImage } from "@/components/EntityLogo";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+	Tabs,
+	TabsContent,
+	TabsToolbar,
+	TabsTrigger,
+} from "@/components/ui/tabs";
 import { $api } from "@/lib/api-client";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { toast } from "sonner";
@@ -65,6 +76,7 @@ export function MCPServerDetail() {
 		return map;
 	}, [organizations]);
 
+	const [view, setView] = useState("connections");
 	const [createOpen, setCreateOpen] = useState(false);
 	const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -147,7 +159,7 @@ export function MCPServerDetail() {
 	}
 
 	return (
-		<PageWorkspace className="max-w-7xl mx-auto">
+		<PageWorkspace className="@container mx-auto w-full max-w-7xl gap-4">
 			{error && (
 				<Alert variant="destructive">
 					<AlertDescription>
@@ -167,128 +179,141 @@ export function MCPServerDetail() {
 					</Button>
 				</Alert>
 			)}
-			{/* Breadcrumb / header */}
-			<div className="space-y-2">
-				<Link
-					to="/mcp-servers"
-					className="min-h-11 text-sm text-primary hover:underline inline-flex items-center"
-				>
-					<ArrowLeft className="h-3.5 w-3.5 mr-1" />
-					MCP Servers
-				</Link>
-				<div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-					<div>
-						<h1 className="font-display text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
-							{server.name}
-						</h1>
-						<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-							<code className="text-xs text-muted-foreground break-all">
-								{server.server_url}
-							</code>
-							{server.is_active ? (
-								<Badge
-									variant="default"
-									className="bg-[var(--bf-success)]/10 text-[var(--bf-success)]"
-								>
-									Active
-								</Badge>
-							) : (
-								<Badge variant="secondary">Inactive</Badge>
-							)}
-						</div>
-					</div>
-					<Button
-						variant="outline"
-						size="sm"
-						className="min-h-11 text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/30"
-						onClick={() => {
-							deleteServer.reset();
-							setDeleteOpen(true);
-						}}
+			<header className="space-y-3">
+				<div className="flex items-center justify-between">
+					<Link
+						to="/mcp-servers"
+						className="inline-flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11"
 					>
-						<Trash2 className="h-4 w-4 mr-1" />
-						Delete server
-					</Button>
+						<ArrowLeft className="size-3.5" />
+						MCP Servers
+					</Link>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label="Delete Server"
+								className="size-8 [@media(pointer:coarse)]:size-11"
+								onClick={() => {
+									deleteServer.reset();
+									setDeleteOpen(true);
+								}}
+							>
+								<Trash2 />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Delete Server</TooltipContent>
+					</Tooltip>
 				</div>
-			</div>
+				<div className="flex items-start gap-3 sm:items-center">
+					<LogoImage
+						src={server.logo_url ?? null}
+						size={48}
+						aria-hidden
+						className="shrink-0"
+						imageClassName="object-contain p-1.5"
+						fallback={
+							<Server className="size-6 text-muted-foreground" />
+						}
+					/>
+					<div className="min-w-0">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<h1 className="font-display text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
+								{server.name}
+							</h1>
+							<Badge
+								variant={
+									server.is_active ? "success" : "secondary"
+								}
+							>
+								{server.is_active ? "Active" : "Inactive"}
+							</Badge>
+						</div>
+						<code className="block break-all text-xs leading-5 text-muted-foreground">
+							{server.server_url}
+						</code>
+					</div>
+				</div>
+			</header>
 
 			<Tabs
-				defaultValue="connections"
+				value={view}
+				onValueChange={setView}
 				className="flex min-h-0 w-full flex-1 flex-col"
 			>
-				<TabsList
+				<TabsToolbar
 					aria-label="Server views"
-					className="grid w-full grid-cols-3 group-data-horizontal/tabs:h-auto sm:w-fit"
+					actions={
+						view === "connections" && (
+							<>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-label="Refresh Connections"
+											className="size-8 [@media(pointer:coarse)]:size-11"
+											disabled={isFetching}
+											onClick={() => void refetch()}
+										>
+											<RefreshCw
+												className={
+													isFetching
+														? "motion-safe:animate-spin"
+														: undefined
+												}
+											/>
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>
+										Refresh Connections
+									</TooltipContent>
+								</Tooltip>
+								<Button
+									size="sm"
+									className="[@media(pointer:coarse)]:min-h-11"
+									onClick={() => setCreateOpen(true)}
+								>
+									<Plus />
+									New Connection
+								</Button>
+							</>
+						)
+					}
 				>
-					<TabsTrigger
-						className="h-auto min-h-11 whitespace-normal"
-						value="connections"
-					>
-						Connections
-					</TabsTrigger>
-					<TabsTrigger
-						className="h-auto min-h-11 whitespace-normal"
-						value="settings"
-					>
-						Server settings
-					</TabsTrigger>
-					<TabsTrigger
-						className="h-auto min-h-11 whitespace-normal"
-						value="manifest"
-					>
-						Manifest
-					</TabsTrigger>
-				</TabsList>
+					<TabsTrigger value="connections">Connections</TabsTrigger>
+					<TabsTrigger value="settings">Server Settings</TabsTrigger>
+					<TabsTrigger value="manifest">Manifest</TabsTrigger>
+				</TabsToolbar>
 
 				<TabsContent
 					value="connections"
-					className="flex min-h-0 flex-1 flex-col pt-4"
+					className="flex min-h-0 flex-1 flex-col pt-2"
 				>
-					<PageScrollArea className="space-y-4">
-						<div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-							<p className="text-sm text-muted-foreground">
-								Per-org connections to this server. Each org
-								sets its own OAuth app credentials.
-							</p>
-							<div className="flex flex-wrap gap-2 [&_button]:min-h-11">
-								<Button
-									variant="outline"
-									size="sm"
-									type="button"
-									disabled={isFetching}
-									onClick={() => {
-										queryClient.invalidateQueries({
-											queryKey: [
-												"get",
-												"/api/mcp-servers/{server_id}",
-											],
-										});
-									}}
-								>
-									<RefreshCw className="h-4 w-4 mr-1" />
-									Refresh
-								</Button>
-								<Button
-									size="sm"
-									onClick={() => setCreateOpen(true)}
-								>
-									<Plus className="h-4 w-4 mr-1" />
-									New Connection
-								</Button>
-							</div>
-						</div>
-
+					<PageScrollArea className="-mx-2 px-2 pb-4 pt-0.5">
 						{server.connections && server.connections.length > 0 ? (
 							<ServerConnectionList
+								allowPersonalConnections={
+									server.allow_personal_connections ===
+										true &&
+									server.oauth_flow_type ===
+										"authorization_code"
+								}
 								serverId={server.id}
 								connections={server.connections}
 								organizationNames={orgById}
 							/>
 						) : (
 							<Card>
-								<CardContent className="py-8 text-center text-sm text-muted-foreground">
-									No connections yet. Click "New Connection"
-									to add one.
+								<CardContent className="py-8 text-center">
+									<p className="font-medium text-foreground">
+										No connections yet.
+									</p>
+									<p className="mx-auto mt-1 max-w-md text-muted-foreground">
+										Choose New Connection to set up access
+										for an organization or a shared account.
+									</p>
 								</CardContent>
 							</Card>
 						)}
@@ -297,7 +322,7 @@ export function MCPServerDetail() {
 
 				<TabsContent
 					value="settings"
-					className="flex min-h-0 flex-1 flex-col pt-4"
+					className="flex min-h-0 flex-1 flex-col pt-2"
 				>
 					<PageScrollArea>
 						<ServerSettingsSummary server={server} />
@@ -306,7 +331,7 @@ export function MCPServerDetail() {
 
 				<TabsContent
 					value="manifest"
-					className="flex min-h-0 flex-1 flex-col pt-4"
+					className="flex min-h-0 flex-1 flex-col pt-2"
 				>
 					<PageScrollArea>
 						<Card>
@@ -341,6 +366,12 @@ export function MCPServerDetail() {
 				isClientCredentials={
 					server.oauth_flow_type === "client_credentials"
 				}
+				bifrostClientId={server.public_client_id}
+				allowPersonalConnections={server.allow_personal_connections}
+				isGlobalTemplate={server.organization_id === null}
+				hasPersonalCatalog={server.connections?.some(
+					(connection) => connection.organization_id === null,
+				)}
 			/>
 
 			<AlertDialog

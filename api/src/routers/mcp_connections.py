@@ -1,20 +1,10 @@
-"""External MCP per-org connections router.
+"""External MCP clients and personal grants.
 
-Connections are per-org instances of a server template. They carry the
-encrypted client_secret, the visibility flags
-(``available_in_chat`` / ``available_to_autonomous``), and (after the
-``/connect`` flow completes) a ``service_oauth_token_id`` pointing at the
-shared service token that backs both flags.
-
-Authorization model:
-- Shared connection reads require ``mcp.readbasic`` and mutations require
-  ``mcp.readwrite`` at the connection's persisted organization. Detail
-  lookups mask connections outside the caller's operation reach as not found.
-- Shared service-token connect and catalog refresh use the same persisted-org
-  ``mcp.readwrite`` authorization as other mutations.
-- Per-user OAuth connect requires visibility of the shared connection through
-  ``mcp.readbasic``; credential enumeration and disconnect remain restricted
-  to the caller's own credential rows.
+A template client stores tool approvals and OAuth client configuration.
+Only an organization connection can also have a shared service identity.
+Administrators manage each client in its persisted scope. Users with read
+access can connect their own account to an enabled client. Credential
+enumeration and disconnect are restricted to the signed-in user.
 """
 
 from __future__ import annotations
@@ -24,9 +14,11 @@ from datetime import datetime, timezone
 from typing import Literal, Union
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+
+from shared.connection_fields import ConnectionFieldSource, FieldValues
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -41,15 +33,23 @@ from src.models.contracts.external_mcp import (
     MCPConnectionToolPublic,
     UserMCPCredentialPublic,
 )
-from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
+from src.models.orm.external_mcp import MCPConnection, MCPServer, UserMCPCredential
 from src.models.orm.oauth import OAuthProvider, OAuthToken
+from src.models.orm.organizations import Organization
 from src.repositories.external_mcp import (
     MCPConnectionRepository,
     MCPServerRepository,
+    delete_personal_tokens,
 )
 from src.services.mcp_client import catalog_sync
+from src.services.connection_fields import inspect_fields
+from src.services.mcp_client.destination import (
+    Destination, bound_destination, client_metadata_url, destination, is_private_catalog, public_client_id,
+)
 from src.services.mcp_client.auth_resolution import service_token_binding_error
+from src.services.mcp_client.personal import personal_client_for_user, select_personal_client
 from src.services.mcp_client.oauth_state import (
+    browser_proof,
     encode_state,
     generate_pkce_verifier,
     remember_nonce,
@@ -91,8 +91,10 @@ class MCPConnectionCreateRequest(BaseModel):
     it; the API surface accepts plaintext and encrypts here.
     """
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     server_id: UUID = Field(...)
-    organization_id: UUID = Field(...)
+    organization_id: UUID | None = Field(..., description="Null selects the private template client.")
+    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str = Field(..., min_length=1, max_length=512)
     client_secret: str | None = Field(default=None, min_length=1)
     assertion_source_id: str | None = Field(default=None, min_length=1, max_length=100)
@@ -104,6 +106,8 @@ class MCPConnectionCreateRequest(BaseModel):
 class MCPConnectionUpdateRequest(BaseModel):
     """Router-level update payload — plaintext ``client_secret`` if rotated."""
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
+    use_personal_connections: bool = Field(default_factory=lambda: True)
     client_id: str | None = Field(default=None, min_length=1, max_length=512)
     client_secret: str | None = Field(default=None, min_length=1)
     assertion_source_id: str | None = Field(default=None, min_length=1, max_length=100)
@@ -163,14 +167,29 @@ MCPConnectResponse = Union[
 # =============================================================================
 
 
-def _connection_to_public(connection: MCPConnection) -> MCPConnectionPublic:
+async def _connection_to_public(ctx: Context, connection: MCPConnection) -> MCPConnectionPublic:
     """Convert ``MCPConnection`` ORM to its public response.
 
     The contract model intentionally omits ``encrypted_client_secret``;
     pydantic's ``from_attributes`` discards it during validation.
     """
     public = MCPConnectionPublic.model_validate(connection)
-    public.credentials_configured = bool(connection.assertion_source_id or connection.encrypted_client_secret)
+    fields = await inspect_fields(
+        ctx.db,
+        connection.server.connection_fields or [],
+        connection.organization_id,
+        connection.connection_field_overrides or {},
+    )
+    public.connection_field_sources = [
+        ConnectionFieldSource(
+            key=field.key,
+            label=field.label,
+            managed=field.managed,
+            source=field.source,
+        )
+        for field in fields
+    ]
+    public.credentials_configured = bool(connection.assertion_source_id or connection.encrypted_client_secret or connection.token_endpoint_auth_method == "none")
     if not public.credentials_configured:
         public.service_oauth_status = "disconnected"
     token = connection.service_oauth_token if connection.assertion_source_id else None
@@ -201,14 +220,21 @@ async def _get_shared_connection_or_404(
     reach = operation_reach(caller, operation)
     repo = MCPConnectionRepository(session=ctx.db, org_id=None)
     connection = await repo.get_connection(connection_id)
-    if connection is None or not reach.covers(connection.organization_id):
+    if connection is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="MCP connection not found")
-    require_operation(caller, operation, org_target(connection.organization_id))
+    target = connection.organization_id
+    if target is None and operation.startswith("GET "):
+        target = shared_read_organization(caller, None)
+        if not is_private_catalog(connection) and not reach.covers(None):
+            raise HTTPException(404, "MCP connection not found")
+    if not reach.covers(target):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="MCP connection not found")
+    require_operation(caller, operation, org_target(target))
     return connection
 
 
 async def _enforce_can_write_org(
-    ctx: Context, user: CurrentActiveUser, organization_id: UUID, operation: str
+    ctx: Context, user: CurrentActiveUser, organization_id: UUID | None, operation: str
 ) -> None:
     """Authorize a shared connection mutation at the destination organization."""
     caller = await load_caller(ctx.db, user)
@@ -285,7 +311,7 @@ async def _load_provider_or_400(
 
 
 async def _build_authorization_url(
-    ctx: Context,
+    target: Destination,
     connection: MCPConnection,
     provider: OAuthProvider,
     state_token: str,
@@ -304,8 +330,7 @@ async def _build_authorization_url(
             detail="OAuth provider missing authorization_url; cannot start flow",
         )
 
-    defaults = await get_url_resolution_defaults(ctx.db, provider)
-    resolved = resolve_url_template(provider.authorization_url, defaults=defaults)
+    resolved = target.authorization_url
 
     from src.services.mcp_client.oauth_state import pkce_challenge_for
 
@@ -317,17 +342,18 @@ async def _build_authorization_url(
         "code_challenge": pkce_challenge_for(code_verifier),
         "code_challenge_method": "S256",
     }
-    if provider.scopes:
-        params["scope"] = " ".join(provider.scopes)
-    if provider.audience:
-        params["audience"] = provider.audience
+    params["resource"] = target.url
+    if target.scopes:
+        params["scope"] = " ".join(target.scopes)
+    if target.audience:
+        params["audience"] = target.audience
 
     return append_query_params(resolved, params)
 
 
 async def _verify_mcp_assertion(
     ctx: Context,
-    organization_id: UUID,
+    organization_id: UUID | None,
     provider: OAuthProvider | None,
     source_id: str,
     client_id: str,
@@ -335,7 +361,7 @@ async def _verify_mcp_assertion(
     *,
     lock_identity: bool = False,
 ) -> dict:
-    if provider is None or provider.oauth_flow_type != "client_credentials" or not provider.token_url:
+    if organization_id is None or provider is None or provider.oauth_flow_type != "client_credentials" or not provider.token_url:
         raise HTTPException(status_code=422, detail="Workload JWT requires a Client Credentials server.")
     if provider.audience:
         raise HTTPException(status_code=422, detail="This server uses an incompatible audience setting.")
@@ -385,6 +411,7 @@ async def _activate_client_credentials(
                 detail="Existing service OAuth token is not valid for this connection",
             )
 
+    target = None
     if connection.assertion_source_id:
         result = await _verify_mcp_assertion(
             ctx, connection.organization_id, provider, connection.assertion_source_id, connection.client_id,
@@ -404,19 +431,18 @@ async def _activate_client_credentials(
                 detail="Stored client_secret could not be decrypted",
             )
 
-        defaults = await get_url_resolution_defaults(ctx.db, provider)
-        resolved_token_url = resolve_url_template(
-            provider.token_url, defaults=defaults
-        )
-
+        try:
+            target = await destination(ctx.db, connection, provider)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         oauth_client = OAuthProviderClient()
-        scopes = " ".join(provider.scopes) if provider.scopes else ""
+        scopes = " ".join(target.scopes)
         success, result = await oauth_client.get_client_credentials_token(
-            token_url=resolved_token_url,
+            token_url=target.token_url,
             client_id=connection.client_id,
             client_secret=client_secret,
             scopes=scopes,
-            audience=provider.audience,
+            audience=target.audience,
         )
 
         if not success:
@@ -435,6 +461,8 @@ async def _activate_client_credentials(
             )
 
     token_row = await _store_mcp_service_token(ctx, connection, provider, result)
+    if target is not None:
+        token_row.mcp_destination = target.fingerprint
     logger.info(
         "client_credentials connection %s activated (token=%s)",
         log_safe(str(connection.id)),
@@ -606,7 +634,7 @@ async def create_mcp_connection(
     ctx: Context,
     user: CurrentActiveUser,
 ) -> MCPConnectionPublic:
-    """Create a per-org connection under a server template.
+    """Configure an organization connection or a template’s private OAuth client.
 
     Encrypts the client_secret at rest using the same envelope encryption
     as ``oauth_providers.encrypted_client_secret``.
@@ -639,7 +667,35 @@ async def create_mcp_connection(
         ),
     )
 
-    if bool(request.assertion_source_id) == bool(request.client_secret):
+    if server.organization_id not in (None, request.organization_id):
+        raise HTTPException(422, "The server is not available in this organization.")
+    if request.organization_id is None:
+        provider = await ctx.db.get(OAuthProvider, server.oauth_provider_id) if server.oauth_provider_id else None
+        if not server.allow_personal_connections or not provider or provider.oauth_flow_type != "authorization_code":
+            raise HTTPException(422, "Enable personal connections on an authorization code template first.")
+        if (request.connection_field_overrides or request.server_url_override is not None or request.assertion_source_id
+                or request.available_in_chat or request.available_to_autonomous):
+            raise HTTPException(422, "A private template cannot have organization overrides or shared access.")
+        if public_client_id(server.discovery_metadata):
+            raise HTTPException(409, "This template already uses Bifrost client identity.")
+        if await ctx.db.scalar(select(MCPConnection.id).where(
+            MCPConnection.server_id == server.id, MCPConnection.organization_id.is_(None)
+        )):
+            raise HTTPException(409, "A private client is already configured for this template.")
+    if request.connection_field_overrides.keys() - {f["key"] for f in server.connection_fields}:
+        raise HTTPException(422, "Overrides must reference declared connection fields.")
+    metadata_client = request.client_id == client_metadata_url()
+    method = request.token_endpoint_auth_method or ("none" if metadata_client else "client_secret_post")
+    public_client = method == "none"
+    if metadata_client and not public_client:
+        raise HTTPException(422, "Bifrost client identity requires a public client.")
+    if public_client or method == "client_secret_basic":
+        oauth = await ctx.db.get(OAuthProvider, server.oauth_provider_id) if server.oauth_provider_id else None
+        if not oauth or oauth.oauth_flow_type != "authorization_code" or request.assertion_source_id:
+            raise HTTPException(422, "This client authentication requires an authorization code flow.")
+        if metadata_client and not request.client_id.startswith("https://"):
+            raise HTTPException(422, "URL client identity requires HTTPS.")
+    if sum(map(bool, [request.assertion_source_id, request.client_secret, public_client])) != 1:
         raise HTTPException(status_code=422, detail="Choose one client authentication method.")
     assertion = None
     provider = None
@@ -650,9 +706,11 @@ async def create_mcp_connection(
             ctx, request.organization_id, provider, request.assertion_source_id, request.client_id, resource_url, lock_identity=True,
         )
     connection = MCPConnection(
+        connection_field_overrides=request.connection_field_overrides,
         server_id=request.server_id,
         organization_id=request.organization_id,
         client_id=request.client_id,
+        token_endpoint_auth_method=method,
         encrypted_client_secret=encrypt_secret(request.client_secret) if request.client_secret else "",
         assertion_source_id=request.assertion_source_id,
         assertion_resource_url=resource_url if request.assertion_source_id else None,
@@ -677,7 +735,7 @@ async def create_mcp_connection(
         f"Created MCP connection {refreshed.id} for org {log_safe(request.organization_id)} "
         f"on server {log_safe(request.server_id)}"
     )
-    return _connection_to_public(refreshed)
+    return await _connection_to_public(ctx, refreshed)
 
 
 @router.get(
@@ -694,7 +752,7 @@ async def get_mcp_connection(
     connection = await _get_shared_connection_or_404(
         ctx, user, connection_id, operation="GET /api/mcp-connections/{connection_id}"
     )
-    return _connection_to_public(connection)
+    return await _connection_to_public(ctx, connection)
 
 
 @router.patch(
@@ -722,15 +780,28 @@ async def update_mcp_connection(
     ).with_for_update())
     await ctx.db.refresh(connection, ["assertion_source_id", "assertion_resource_url", "client_id", "server_url_override", "service_oauth_token_id"])
     update_fields = request.model_dump(exclude_unset=True)
+    if request.connection_field_overrides.keys() - {f["key"] for f in connection.server.connection_fields}:
+        raise HTTPException(422, "Overrides must reference declared connection fields.")
+    if connection.organization_id is None:
+        if connection.client_id == client_metadata_url():
+            raise HTTPException(422, "Manage Bifrost client identity on the server template.")
+        if update_fields.keys() - {"client_id", "client_secret"}:
+            raise HTTPException(422, "Only the private OAuth client can be edited here.")
+        if "client_id" in update_fields and not request.client_id:
+            raise HTTPException(422, "A client ID is required.")
     prior_source = connection.assertion_source_id
     if prior_source and update_fields == {"service_oauth_token_id": None}:
         await _release_workload_binding(ctx.db, connection)
         await ctx.db.flush()
-        return _connection_to_public(await _get_shared_connection_or_404(
+        return await _connection_to_public(ctx, await _get_shared_connection_or_404(
             ctx, user, connection_id, operation="GET /api/mcp-connections/{connection_id}",
         ))
     source_id = update_fields.get("assertion_source_id", prior_source)
     client_id = update_fields.get("client_id", connection.client_id)
+    if connection.token_endpoint_auth_method == "none" and (request.client_secret or source_id):
+        raise HTTPException(422, "A public client cannot use a secret or workload identity.")
+    if client_id == client_metadata_url() and connection.token_endpoint_auth_method != "none":
+        raise HTTPException(422, "Bifrost client identity requires a public client.")
     assertion = None
     provider = None
     if source_id and ({"assertion_source_id", "client_id", "client_secret", "server_url_override"} & update_fields.keys()):
@@ -778,7 +849,7 @@ async def update_mcp_connection(
         ctx, user, connection_id, operation="GET /api/mcp-connections/{connection_id}"
     )
     logger.info("Updated MCP connection %s", log_safe(str(connection_id)))
-    return _connection_to_public(refreshed)
+    return await _connection_to_public(ctx, refreshed)
 
 
 @router.delete(
@@ -796,10 +867,13 @@ async def delete_mcp_connection(
     user: CurrentActiveUser,
 ) -> None:
     """Delete a connection (cascade)."""
-    await _get_shared_connection_or_404(
+    connection = await _get_shared_connection_or_404(
         ctx, user, connection_id, operation="DELETE /api/mcp-connections/{connection_id}"
     )
+    if connection.organization_id is None and connection.client_id == client_metadata_url():
+        raise HTTPException(422, "Manage Bifrost client identity on the server template.")
 
+    await delete_personal_tokens(ctx.db, server_id=connection.server_id, connection_id=connection_id)
     await ctx.db.execute(delete(MCPConnection).where(MCPConnection.id == connection_id))
     await ctx.db.flush()
     logger.info("Deleted MCP connection %s", log_safe(str(connection_id)))
@@ -899,24 +973,25 @@ async def refresh_tools(
     connection_id: UUID,
     ctx: Context,
     user: CurrentActiveUser,
+    personal: bool = False,
 ) -> MCPConnectionRefreshToolsResponse:
     """Refresh the per-connection tool catalog."""
     connection = await _get_shared_connection_or_404(
         ctx, user, connection_id, operation="POST /api/mcp-connections/{connection_id}/refresh-tools"
     )
 
+    if connection.organization_id is None and not personal:
+        raise HTTPException(422, "Refresh the private catalog with your own account.")
+    if personal:
+        await _require_interactive_user(ctx)
+        await ctx.db.refresh(connection.server, ["oauth_provider"])
     try:
-        tools = await catalog_sync.sync_catalog(connection, ctx.db)
+        tools = await catalog_sync.sync_catalog(
+            connection, ctx.db, personal_user_id=user.user_id if personal else None,
+        )
     except Exception as exc:
-        logger.warning(
-            "refresh-tools failed for connection %s: %s",
-            log_safe(str(connection_id)),
-            log_safe(str(exc)),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Catalog sync failed: {exc}",
-        )
+        logger.warning("Catalog refresh failed for %s (%s)", connection_id, type(exc).__name__)
+        raise HTTPException(400, "Catalog sync failed. Check the connection and try again.") from exc
 
     enabled = sum(1 for t in tools if t.enabled)
     return MCPConnectionRefreshToolsResponse(
@@ -953,6 +1028,8 @@ async def connect_service_token(
         ctx, user, connection_id, operation="POST /api/mcp-connections/{connection_id}/connect"
     )
 
+    if connection.organization_id is None:
+        raise HTTPException(422, "A private template cannot use a shared service account.")
     provider = await _load_provider_or_400(ctx, connection)
 
     if provider.oauth_flow_type == "client_credentials":
@@ -978,18 +1055,23 @@ async def connect_service_token(
                 await ctx.db.commit()
             raise
 
+    try:
+        target = await destination(ctx.db, connection, provider)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     redirect_uri = _build_callback_redirect_uri()
     code_verifier = generate_pkce_verifier()
     state_token, nonce = encode_state(
         connection_id=connection_id,
         flow_type="service",
+        destination=target.fingerprint,
         pkce_verifier=code_verifier,
         redirect_uri=redirect_uri,
     )
     await remember_nonce(nonce)
 
     authorization_url = await _build_authorization_url(
-        ctx, connection, provider, state_token, code_verifier, redirect_uri
+        target, connection, provider, state_token, code_verifier, redirect_uri
     )
     return MCPConnectAuthorizeResponse(
         flow="authorization_code",
@@ -1001,6 +1083,122 @@ async def connect_service_token(
 # =============================================================================
 # Endpoints — per-user (delegated) connect
 # =============================================================================
+
+
+async def _require_interactive_user(ctx: Context) -> None:
+    from shared.sdk_integrations import IntegrationServiceError, require_personal_connection_caller
+
+    try:
+        await require_personal_connection_caller(await load_caller(ctx.db, ctx.user))
+    except IntegrationServiceError:
+        raise HTTPException(403, "Sign in with your own account to connect.") from None
+
+
+class MCPPersonalField(BaseModel):
+    key: str
+    label: str
+    managed: bool
+    source: str
+    has_value: bool
+
+
+class MCPPersonalConnection(BaseModel):
+    server_id: UUID
+    connection_id: UUID
+    inherited_connection_ids: list[UUID] = Field(default_factory=list)
+    organization_id: UUID | None
+    organization_name: str | None
+    connection_name: str
+    logo_url: str | None
+    status: Literal["connected", "needs_setup", "needs_reconnect", "not_connected"]
+    requested_scopes: list[str] = Field(default_factory=list)
+    fields: list[MCPPersonalField]
+
+
+@me_router.get("/available")
+async def available_personal_connections(
+    ctx: Context, organization_id: UUID | None = None,
+) -> list[MCPPersonalConnection]:
+    """List approved templates without disclosing saved field values or client credentials."""
+    caller = await load_caller(ctx.db, ctx.user)
+    reach = operation_reach(caller, "GET /api/mcp-connections")
+    query = (
+        select(MCPConnection, OAuthProvider, OAuthToken, Organization.name, UserMCPCredential.id)
+        .outerjoin(Organization, Organization.id == MCPConnection.organization_id)
+        .join(MCPServer, MCPConnection.server_id == MCPServer.id)
+        .join(OAuthProvider, OAuthProvider.id == MCPServer.oauth_provider_id)
+        .outerjoin(UserMCPCredential, (UserMCPCredential.connection_id == MCPConnection.id)
+                   & (UserMCPCredential.user_id == ctx.user.user_id))
+        .outerjoin(OAuthToken, (OAuthToken.id == UserMCPCredential.oauth_token_id)
+                   & (OAuthToken.user_id == ctx.user.user_id)
+                   & OAuthToken.organization_id.is_not_distinct_from(MCPConnection.organization_id)
+                   & (OAuthToken.provider_id == OAuthProvider.id))
+        .options(joinedload(MCPConnection.server))
+        .where(
+            or_(MCPConnection.organization_id.is_(None), Organization.is_active.is_(True)),
+            MCPServer.is_active.is_(True), MCPServer.allow_personal_connections.is_(True),
+            MCPServer.organization_id.is_(None) | (MCPServer.organization_id == MCPConnection.organization_id),
+            OAuthProvider.oauth_flow_type == "authorization_code",
+        ).order_by(MCPServer.name, MCPConnection.organization_id.is_not(None), Organization.name, MCPConnection.id)
+    )
+    if organization_id is not None:
+        if not reach.covers(organization_id):
+            return []
+        query = query.where(or_(MCPConnection.organization_id == organization_id, MCPConnection.organization_id.is_(None)))
+    if (allowed := reach.where(MCPConnection.organization_id)) is not None:
+        query = query.where(or_(allowed, MCPConnection.organization_id.is_(None)) if not reach.is_empty else allowed)
+    rows: list[MCPPersonalConnection] = []
+    choices = (await ctx.db.execute(query)).unique().all()
+    templates = {c.server_id: c for c, *_ in choices if c.organization_id is None}
+    inherited: dict[UUID, list[UUID]] = {}
+    hidden: set[UUID] = set()
+    for connection, _, _, _, grant_id in choices:
+        if connection.organization_id is None:
+            continue
+        template = templates.get(connection.server_id)
+        if template is None:
+            continue
+        selected = await select_personal_client(
+            ctx.db, connection, template, has_grant=grant_id is not None,
+        )
+        if selected.id == template.id:
+            inherited.setdefault(template.id, []).append(connection.id)
+            hidden.add(connection.id)
+        elif organization_id is not None:
+            # A scoped App must honor overrides and explicit opt-outs.
+            hidden.add(template.id)
+
+    for connection, provider, token, org_name, _ in choices:
+        if not connection.use_personal_connections or connection.id in hidden:
+            continue
+        server = connection.server
+        fields = await inspect_fields(
+            ctx.db, server.connection_fields, connection.organization_id, connection.connection_field_overrides,
+            token.mcp_field_values if token else None,
+        )
+        state: Literal["connected", "needs_setup", "needs_reconnect", "not_connected"] = "not_connected"
+        if (any(f.managed and not f.value for f in fields) or not provider.authorization_url or not provider.token_url
+                or (connection.token_endpoint_auth_method != "none" and not connection.encrypted_client_secret)):
+            state = "needs_setup"
+        elif token is not None:
+            try:
+                await bound_destination(ctx.db, connection, token, provider)
+                expired = token.expires_at and token.expires_at <= datetime.now(timezone.utc)
+                state = "needs_reconnect" if (
+                    (expired and not token.encrypted_refresh_token) or not token.encrypted_access_token
+                    or token.status in {"failed", "revoked", "expired"}
+                ) else "connected"
+            except ValueError:
+                state = "needs_reconnect"
+        rows.append(MCPPersonalConnection(
+            server_id=connection.server_id, inherited_connection_ids=inherited.get(connection.id, []),
+            connection_id=connection.id, organization_id=connection.organization_id,
+            organization_name=org_name, connection_name=server.name,
+            logo_url=server.logo_url, status=state, requested_scopes=provider.scopes or [],
+            fields=[MCPPersonalField(key=f.key, label=f.label, managed=f.managed, source=f.source,
+                                     has_value=f.value is not None) for f in fields],
+        ))
+    return rows
 
 
 @me_router.get(
@@ -1019,9 +1217,23 @@ async def connect_service_token(
 )
 async def connect_user_credential(
     connection_id: UUID,
+    response: Response,
     ctx: Context,
 ) -> MCPConnectAuthorizeResponse:
     """Begin a per-user OAuth flow for the caller."""
+    return await _begin_user_connection(ctx, response, connection_id, {})
+
+
+@me_router.post("/{connection_id}/connect")
+async def connect_with_fields(
+    connection_id: UUID, ctx: Context, field_values: FieldValues, response: Response,
+) -> MCPConnectAuthorizeResponse:
+    return await _begin_user_connection(ctx, response, connection_id, field_values)
+
+
+async def _begin_user_connection(
+    ctx: Context, response: Response, connection_id: UUID, field_values: dict[str, str],
+) -> MCPConnectAuthorizeResponse:
     connection = await _get_shared_connection_or_404(
         ctx,
         ctx.user,
@@ -1042,19 +1254,40 @@ async def connect_user_credential(
             ),
         )
 
+    await _require_interactive_user(ctx)
+    allowed = {f["key"] for f in connection.server.connection_fields if not f.get("managed", True)}
+    if field_values.keys() - allowed:
+        raise HTTPException(422, "Only personal fields can be supplied")
+    if not connection.use_personal_connections or not connection.server.allow_personal_connections:
+        raise HTTPException(403, "Personal connections are disabled")
+    selected = await personal_client_for_user(ctx.db, connection, ctx.user.user_id)
+    if selected.id != connection.id:
+        raise HTTPException(409, "This connection uses the template sign-in. Refresh your connections.")
+    try:
+        target = await destination(ctx.db, connection, provider, field_values)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     redirect_uri = _build_callback_redirect_uri()
     code_verifier = generate_pkce_verifier()
     state_token, nonce = encode_state(
         connection_id=connection_id,
         flow_type="user",
+        destination=target.fingerprint,
+        field_values=field_values,
         pkce_verifier=code_verifier,
         user_id=ctx.user.user_id,
         redirect_uri=redirect_uri,
     )
+    response.set_cookie(
+        key=f"mcp_connect_{nonce}", value=browser_proof(code_verifier, nonce),
+        httponly=True, secure=redirect_uri.startswith("https://"), samesite="lax",
+        max_age=600, path="/api/mcp/oauth/callback",
+    )
+    response.headers["Cache-Control"] = "no-store"
     await remember_nonce(nonce)
 
     authorization_url = await _build_authorization_url(
-        ctx, connection, provider, state_token, code_verifier, redirect_uri
+        target, connection, provider, state_token, code_verifier, redirect_uri
     )
     return MCPConnectAuthorizeResponse(
         flow="authorization_code",
@@ -1112,10 +1345,8 @@ async def disconnect_user_credential(connection_id: UUID, ctx: Context) -> None:
     await ctx.db.execute(
         delete(UserMCPCredential).where(UserMCPCredential.id == cred.id)
     )
-    # Tokens are CASCADE-deleted from credentials, but we own the lifecycle
-    # for the per-user case: drop the token explicitly so it doesn't linger
-    # if some future schema change drops the cascade.
-    await ctx.db.execute(delete(OAuthToken).where(OAuthToken.id == token_id))
+    # The foreign key cascades from token to credential, never in reverse.
+    await ctx.db.execute(delete(OAuthToken).where(OAuthToken.id == token_id, OAuthToken.user_id == ctx.user.user_id))
     await ctx.db.commit()
     logger.info(
         "user mcp credential disconnected: user=%s connection=%s",

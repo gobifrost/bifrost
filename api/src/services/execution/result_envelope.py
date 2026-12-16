@@ -21,6 +21,7 @@ def execution_result_envelope(
         "result": result.get("result"),
         "error": result.get("error_message"),
         "error_type": result.get("error_type"),
+        "details": result.get("details"),
         "duration_ms": result.get("duration_ms", duration_ms),
         "logs": result.get("logs", []),
         "variables": result.get("variables"),

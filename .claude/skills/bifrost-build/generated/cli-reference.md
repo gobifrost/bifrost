@@ -989,6 +989,49 @@ Options:
   --help                          Show this message and exit.
 ```
 
+## `connections`
+
+```
+Usage: connections [OPTIONS] COMMAND [ARGS]...
+
+  Inspect and manage administrative connection field overrides.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+
+Commands:
+  get-mcp     Inspect one MCP connection's field sources and non-secret...
+  update-mcp  Replace MCP field overrides; use an empty object to clear...
+```
+
+### `connections get-mcp`
+
+```
+Usage: connections get-mcp [OPTIONS] CONNECTION_ID
+
+  Inspect one MCP connection's field sources and non-secret overrides.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+```
+
+### `connections update-mcp`
+
+```
+Usage: connections update-mcp [OPTIONS] CONNECTION_ID
+
+  Replace MCP field overrides; use an empty object to clear them.
+
+Options:
+  --connection-field-overrides TEXT
+                                  JSON object or @YAML/JSON file. Pass '{}' to
+                                  clear every override.  [required]
+  --json                          Emit JSON instead of human-readable output.
+  --help                          Show this message and exit.
+```
+
 ## `events`
 
 ```
@@ -1885,14 +1928,19 @@ Usage: integrations add-mapping [OPTIONS] INTEGRATION_REF
   managed OAuth handshake data as a writable CLI field.
 
 Options:
-  --organization TEXT    org ref (UUID or name) for organization_id.
-                         [required]
-  --entity-id TEXT       entity_id  [required]
-  --entity-name TEXT     entity_name
-  --config TEXT          config as JSON literal or @path to a YAML/JSON file.
-  --oauth-token-id TEXT  OAuth token UUID (opt-in; empty means leave unset).
-  --json                 Emit JSON instead of human-readable output.
-  --help                 Show this message and exit.
+  --connection-field-overrides TEXT
+                                  connection_field_overrides as JSON literal
+                                  or @path to a YAML/JSON file.
+  --organization TEXT             org ref (UUID or name) for organization_id.
+                                  [required]
+  --entity-id TEXT                entity_id  [required]
+  --entity-name TEXT              entity_name
+  --config TEXT                   config as JSON literal or @path to a
+                                  YAML/JSON file.
+  --oauth-token-id TEXT           OAuth token UUID (opt-in; empty means leave
+                                  unset).
+  --json                          Emit JSON instead of human-readable output.
+  --help                          Show this message and exit.
 ```
 
 ### `integrations create`
@@ -2048,15 +2096,19 @@ Usage: integrations update-mapping [OPTIONS] INTEGRATION_REF
   updates (it's set by the OAuth flow, not by CLI users).
 
 Options:
-  --organization TEXT    organization ref (UUID or name) — identifies the
-                         mapping to update.  [required]
-  --entity-id TEXT       entity_id
-  --entity-name TEXT     entity_name
-  --config TEXT          config as JSON literal or @path to a YAML/JSON file.
-  --oauth-token-id TEXT  OAuth token UUID (opt-in; omitted means leave
-                         unchanged).
-  --json                 Emit JSON instead of human-readable output.
-  --help                 Show this message and exit.
+  --organization TEXT             organization ref (UUID or name) — identifies
+                                  the mapping to update.  [required]
+  --connection-field-overrides TEXT
+                                  connection_field_overrides as JSON literal
+                                  or @path to a YAML/JSON file.
+  --entity-id TEXT                entity_id
+  --entity-name TEXT              entity_name
+  --config TEXT                   config as JSON literal or @path to a
+                                  YAML/JSON file.
+  --oauth-token-id TEXT           OAuth token UUID (opt-in; omitted means
+                                  leave unchanged).
+  --json                          Emit JSON instead of human-readable output.
+  --help                          Show this message and exit.
 ```
 
 ## `orgs`

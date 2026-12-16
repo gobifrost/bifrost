@@ -94,6 +94,55 @@ class ExecutionFetchError extends Error {
   }
 }
 
+type ConnectionKind = "integration" | "mcp_server";
+
+interface ConnectionErrorMetadata {
+	kind?: unknown;
+	connection_id?: unknown;
+}
+
+interface ConnectionErrorDetail {
+	message?: unknown;
+	error_type?: unknown;
+	metadata?: ConnectionErrorMetadata;
+}
+
+export class ConnectionRequiredError extends Error {
+	readonly connectionId: string;
+	readonly kind: ConnectionKind;
+
+	constructor(message: string, connectionId: string, kind: ConnectionKind) {
+		super(message);
+		this.name = "ConnectionRequiredError";
+		this.connectionId = connectionId;
+		this.kind = kind;
+	}
+}
+
+function connectionRequiredError(
+	detail: unknown,
+	fallbackMessage = "A personal connection is required to continue.",
+	errorType?: unknown,
+): ConnectionRequiredError | null {
+	if (!detail || typeof detail !== "object") return null;
+	const value = detail as ConnectionErrorDetail;
+	const metadata =
+		errorType === "needs_reauth"
+			? (detail as ConnectionErrorMetadata)
+			: value.error_type === "needs_reauth"
+				? value.metadata
+				: undefined;
+	if (!metadata) return null;
+	const {kind,connection_id:connectionId} = metadata;
+    if (typeof connectionId !== "string" || !connectionId) return null;
+	if (kind !== "integration" && kind !== "mcp_server") return null;
+	return new ConnectionRequiredError(
+		typeof value.message === "string" ? value.message : fallbackMessage,
+		connectionId,
+		kind,
+	);
+}
+
 /**
  * Run a Bifrost workflow by UUID, portable `path::function` ref, or workflow
  * name from a v2 app. All three resolve identically: the server scopes the
@@ -104,7 +153,7 @@ class ExecutionFetchError extends Error {
  * `<BifrostProvider>` (throws otherwise — same contract as `useBifrostContext`).
  */
 export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<T> {
-  const { authedFetch, appId, orgScope } = useBifrostContext();
+  const { authedFetch, appId, orgScope, onConnectionRequired } = useBifrostContext();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -131,7 +180,25 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
         status?: string;
         result?: unknown;
         error_message?: string | null;
+		details?: unknown;
+		error_type?: unknown;
       }): T => {
+		const connectionError = connectionRequiredError(
+			exec.details,
+			exec.error_message ?? undefined,
+			exec.error_type,
+		);
+		if (connectionError) {
+			try {
+				onConnectionRequired?.({
+					connectionId: connectionError.connectionId,
+					kind: connectionError.kind,
+				});
+			} catch {
+				// Host prompt failures must not hide the failed workflow operation.
+			}
+			throw connectionError;
+		}
         if (exec.status === "Success" || exec.status === "CompletedWithErrors") {
           return exec.result as T;
         }
@@ -146,6 +213,8 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
           status?: string;
           result?: unknown;
           error_message?: string | null;
+			details?: unknown;
+			error_type?: unknown;
         };
       };
 
@@ -167,6 +236,19 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
 					}),
         });
         if (!resp.ok) {
+			const payload = await resp.json().catch(() => null) as { detail?: unknown } | null;
+			const connectionError = connectionRequiredError(payload?.detail);
+			if (connectionError) {
+				try {
+					onConnectionRequired?.({
+						connectionId: connectionError.connectionId,
+						kind: connectionError.kind,
+					});
+				} catch {
+					// Host prompt failures must not hide the failed workflow operation.
+				}
+				throw connectionError;
+			}
           throw new Error(`workflow execution failed: ${resp.status} ${resp.statusText}`);
         }
         const body = (await resp.json()) as ExecuteResponse & { is_transient?: boolean };
@@ -181,6 +263,8 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
             status: body.status,
             result: body.result,
             error_message: body.error,
+			details: body.details,
+			error_type: body.error_type,
           });
           if (seq === seqRef.current) setData(result);
           return result;
@@ -284,7 +368,7 @@ export function useWorkflow<T = unknown>(workflowRef: string): UseWorkflowState<
         if (seq === seqRef.current) setLoading(false);
       }
     },
-		[authedFetch, workflowRef, appId, orgScope],
+		[authedFetch, workflowRef, appId, orgScope, onConnectionRequired],
   );
 
   return { data, loading, error, run, logs, status, executionId };

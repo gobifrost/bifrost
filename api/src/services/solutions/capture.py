@@ -679,7 +679,7 @@ class SolutionCaptureService:
         ]
 
     async def _connection_entries(self, solution_id: UUID) -> list[dict[str, Any]]:
-        """Return the install's integration declarations.
+        """Return the install's portable connection declarations.
 
         Source of truth is the persisted ``SolutionConnectionSchema`` rows
         (created by deploy / a prior capture). When they exist — the
@@ -690,14 +690,19 @@ class SolutionCaptureService:
 
         Only when NO persisted rows exist (a fresh capture from a ``_repo/``
         workspace that was never deployed) do we fall back to scanning each
-        workflow's source for ``integrations.get("X")`` refs, resolving each to
-        a global Integration, building a scrubbed template, and upserting
-        ``SolutionConnectionSchema`` rows (by name) as a side-effect.
+        workflow's source for ``integrations.get("X")`` refs and each captured
+        standalone App's explicit local connection references.  The former are
+        Integration declarations with no affected App; the latter retain their
+        portable App IDs and may be an Integration or MCP Server with the same
+        name. Every fresh declaration gets a scrubbed template before it is
+        persisted by ``(kind, integration_name)``.
         """
+        from src.models.orm.external_mcp import MCPServer
         from src.models.orm.integrations import Integration
         from src.models.orm.solution_connection_schema import SolutionConnectionSchema
         from src.services.solutions.integration_template import (
             build_integration_template,
+            build_mcp_server_template,
         )
         from src.services.solutions.ref_scanner import scan_integration_refs
 
@@ -712,7 +717,9 @@ class SolutionCaptureService:
             return [
                 {
                     "integration_name": r.integration_name,
+                    "kind": r.kind,
                     "template": r.template,
+                    "app_ids": r.app_ids,
                     "position": r.position,
                 }
                 for r in persisted
@@ -723,7 +730,35 @@ class SolutionCaptureService:
                 select(Workflow).where(Workflow.solution_id == solution_id)
             )
         ).scalars().all()
-        names: set[str] = set()
+        declarations: dict[tuple[str, str], dict[str, Any]] = {}
+
+        async def template_for(kind: str, name: str) -> dict[str, Any]:
+            if kind == "integration":
+                integ = (
+                    await self.db.execute(
+                        select(Integration).where(
+                            Integration.name == name,
+                            Integration.is_deleted.is_(False),
+                        )
+                    )
+                ).scalar_one_or_none()
+                return (
+                    build_integration_template(integ)
+                    if integ is not None
+                    else {"name": name, "connection_fields": [], "oauth": None}
+                )
+            server = (
+                await self.db.execute(
+                    select(MCPServer)
+                    .options(selectinload(MCPServer.oauth_provider))
+                    .where(MCPServer.name == name, MCPServer.is_active.is_(True))
+                )
+            ).scalar_one_or_none()
+            if server is None:
+                return {"name": name, "connection_fields": []}
+            return build_mcp_server_template(server)
+
+        workflow_names: set[str] = set()
         for wf in wfs:
             if not wf.path:
                 continue
@@ -733,31 +768,50 @@ class SolutionCaptureService:
                 # Source not in _repo/ (already-deployed under _solutions/) —
                 # mirror _python_files: skip rather than fail the capture.
                 continue
-            names |= scan_integration_refs(src)
+            workflow_names |= scan_integration_refs(src)
+
+        for name in workflow_names:
+            declarations[("integration", name)] = {
+                "app_ids": [],
+            }
+
+        apps = (
+            await self.db.execute(
+                select(Application).where(Application.solution_id == solution_id)
+            )
+        ).scalars().all()
+        for app in apps:
+            for requirement in app.connection_requirements or []:
+                if not isinstance(requirement, dict):
+                    continue
+                name = requirement.get("name")
+                kind = requirement.get("kind")
+                if not isinstance(name, str) or kind not in {"integration", "mcp_server"}:
+                    continue
+                declaration = declarations.setdefault(
+                    (kind, name), {"app_ids": []}
+                )
+                if str(app.id) not in declaration["app_ids"]:
+                    declaration["app_ids"].append(str(app.id))
 
         entries: list[dict[str, Any]] = []
-        for pos, name in enumerate(sorted(names)):
-            integ = (
-                await self.db.execute(
-                    select(Integration).where(
-                        Integration.name == name,
-                        Integration.is_deleted.is_(False),
-                    )
-                )
-            ).scalar_one_or_none()
-            if integ is None:
-                template: dict[str, Any] = {
-                    "name": name, "config_schema": [], "oauth": None,
-                }
-            else:
-                template = build_integration_template(integ)
+        for pos, (kind, name) in enumerate(sorted(declarations)):
+            declaration = declarations[(kind, name)]
+            template = await template_for(kind, name)
             entries.append(
-                {"integration_name": name, "template": template, "position": pos}
+                {
+                    "integration_name": name,
+                    "kind": kind,
+                    "template": template,
+                    "app_ids": sorted(declaration["app_ids"]),
+                    "position": pos,
+                }
             )
             existing = (
                 await self.db.execute(
                     select(SolutionConnectionSchema).where(
                         SolutionConnectionSchema.solution_id == solution_id,
+                        SolutionConnectionSchema.kind == kind,
                         SolutionConnectionSchema.integration_name == name,
                     )
                 )
@@ -765,10 +819,12 @@ class SolutionCaptureService:
             if existing is None:
                 self.db.add(SolutionConnectionSchema(
                     solution_id=solution_id, integration_name=name,
-                    template=template, position=pos,
+                    kind=kind, template=template,
+                    app_ids=sorted(declaration["app_ids"]), position=pos,
                 ))
             else:
                 existing.template = template
+                existing.app_ids = sorted(declaration["app_ids"])
                 existing.position = pos
         return entries
 

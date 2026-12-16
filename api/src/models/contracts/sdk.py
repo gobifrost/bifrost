@@ -165,6 +165,7 @@ class OAuthCredentials(BaseModel):
     access_token: str | None = None
     refresh_token: str | None = None
     expires_at: str | None = None
+    personal: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

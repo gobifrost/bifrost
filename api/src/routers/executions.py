@@ -133,12 +133,28 @@ class ExecutionReadAdapter:
         row, error = await self._read_payload(execution_id, user, diagnostics=False)
         if row is None:
             return None, error
-        return {"result": row.result, "result_type": row.result_type}, None
+        return {
+            "result": row.result,
+            "result_type": row.result_type,
+            "error": row.error_message,
+            "error_type": row.error_type,
+            "details": row.error_details,
+        }, None
 
     async def _read_payload(
         self, execution_id: UUID, user: UserPrincipal, *, diagnostics: bool
     ) -> tuple[ExecutionModel | None, str | None]:
-        fields = [ExecutionModel.variables] if diagnostics else [ExecutionModel.result, ExecutionModel.result_type]
+        fields = (
+            [ExecutionModel.variables]
+            if diagnostics
+            else [
+                ExecutionModel.result,
+                ExecutionModel.result_type,
+                ExecutionModel.error_message,
+                ExecutionModel.error_type,
+                ExecutionModel.error_details,
+            ]
+        )
         row = await self.db.scalar(
             select(ExecutionModel).options(load_only(
                 ExecutionModel.id, ExecutionModel.payload_archive_id, ExecutionModel.organization_id,

@@ -120,7 +120,9 @@ describe("CreateIntegrationDialog — create mode", () => {
 		await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
 		expect(mockCreate.mock.calls[0]![0].body).toEqual({
 			name: "Synthetic integration",
+			allow_personal_connections: false,
 		authentication_method: "config",
+			connection_fields: [],
 			description: null,
 			config_schema: [
 				{

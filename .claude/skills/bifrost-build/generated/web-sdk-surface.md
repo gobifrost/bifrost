@@ -14,6 +14,8 @@
 - `BrandingSettings` (type)
 - `BrandPalette` (type)
 - `BrandPaletteTheme` (type)
+- `ConnectionPromptRequest` (type)
+- `ConnectionRequiredError` (value)
 - `DocumentCountByResponse` (type)
 - `DocumentCountRequest` (type)
 - `DocumentFilter` (type)

@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+FieldValues = dict[str, str]
+
 
 ConfigItemType = Literal["string", "int", "bool", "json", "secret"]
 IntegrationAuthenticationMethod = Literal["config", "oauth"]
@@ -97,6 +99,7 @@ class IntegrationInstanceUpdate(BaseModel):
 class IntegrationMappingCreate(BaseModel):
     """Request model for creating an integration mapping (CLI mirror)."""
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     organization_id: UUID
     entity_id: str = Field(min_length=1, max_length=255)
     entity_name: str | None = Field(default=None, max_length=255)
@@ -107,6 +110,7 @@ class IntegrationMappingCreate(BaseModel):
 class IntegrationMappingUpdate(BaseModel):
     """Request model for updating an integration mapping (CLI mirror)."""
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     entity_id: str | None = Field(default=None, min_length=1, max_length=255)
     entity_name: str | None = Field(default=None, max_length=255)
     oauth_token_id: UUID | None = Field(default=None)

@@ -144,6 +144,7 @@ async def test_chat_workflow_failure_retains_the_actual_execution_receipt(report
 
     assert result.error == workflow_failure_receipt(response)["error"]
     assert result.result == response.result
+    assert result.error_type == response.error_type
     assert result.metadata == workflow_failure_receipt(response)
     dispatch.assert_awaited_once()
     assert dispatch.await_args.kwargs["caller"] is caller

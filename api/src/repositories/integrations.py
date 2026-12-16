@@ -389,6 +389,8 @@ class IntegrationsRepository(BaseRepository[Integration]):
     async def create_integration(self, request: IntegrationCreate) -> Integration:
         """Create a new integration with normalized config schema."""
         integration = Integration(
+            connection_fields=[field.model_dump() for field in request.connection_fields],
+            allow_personal_connections=request.allow_personal_connections,
             name=request.name,
             instance_key="default",
             instance_name=request.name,
@@ -451,6 +453,10 @@ class IntegrationsRepository(BaseRepository[Integration]):
             )
         if request.entity_id is not None:
             integration.entity_id = request.entity_id
+        if "connection_fields" in request.model_fields_set:
+            integration.connection_fields = [field.model_dump() for field in request.connection_fields]
+        if "allow_personal_connections" in request.model_fields_set:
+            integration.allow_personal_connections = request.allow_personal_connections
         if request.entity_id_name is not None:
             integration.entity_id_name = request.entity_id_name
         if "default_entity_id" in request.model_fields_set:
@@ -627,6 +633,7 @@ class IntegrationsRepository(BaseRepository[Integration]):
     ) -> IntegrationMapping:
         """Create a mapping and save its config through :meth:`save_config`."""
         mapping = IntegrationMapping(
+            connection_field_overrides=request.connection_field_overrides,
             integration_id=integration_id,
             organization_id=request.organization_id,
             entity_id=request.entity_id,
@@ -663,6 +670,8 @@ class IntegrationsRepository(BaseRepository[Integration]):
 
         if request.entity_id is not None:
             mapping.entity_id = request.entity_id
+        if "connection_field_overrides" in request.model_fields_set:
+            mapping.connection_field_overrides = request.connection_field_overrides
         if request.entity_name is not None:
             mapping.entity_name = request.entity_name
         if request.oauth_token_id is not None:

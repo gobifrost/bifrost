@@ -94,3 +94,16 @@ async def test_nonce_store_unavailable_fails_closed():
         await remember_nonce("fixture-nonce")
         consumed = await consume_nonce("fixture-nonce")
         assert consumed is False
+
+
+def test_personal_state_keeps_pkce_verifier_and_user_values_out_of_the_browser():
+    from src.services.oauth_state_core import decode_state_jwt, generate_pkce_verifier
+
+    verifier = generate_pkce_verifier()
+    personal = {"verifier": verifier, "field_values": {"tenant": "personal-tenant"}}
+    state, _ = encode_state(provider_id=uuid4(), user=USER, redirect_uri=REDIRECT, personal=personal)
+    visible = decode_state_jwt(state, audience="bifrost-integration-oauth-state")
+    assert "personal" not in visible
+    assert verifier not in str(visible)
+    assert "personal-tenant" not in str(visible)
+    assert decode_state(state)["personal"] == personal

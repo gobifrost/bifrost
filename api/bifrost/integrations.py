@@ -68,6 +68,7 @@ class integrations:
         *,
         instance: str | None = None,
         on_missing: Literal["fail", "default"] = "fail",
+        personal: bool = False,
     ) -> IntegrationData | None:
         """
         Get integration configuration for an organization.
@@ -94,6 +95,8 @@ class integrations:
                 triggers a fresh token fetch for client_credentials flows.
                 Useful for accessing different resources with the same credentials.
                 Example: "https://outlook.office365.com/.default" for Exchange API.
+            personal: Require the current interactive user's personal OAuth
+                credential. This never falls back to a shared service account.
 
         Returns:
             IntegrationData | None: Integration data with attributes:
@@ -137,6 +140,8 @@ class integrations:
             request_data["on_missing"] = on_missing
         if oauth_scope:
             request_data["oauth_scope"] = oauth_scope
+        if personal:
+            request_data["personal"] = True
         # Carry the solution install id (F2 pattern, mirrors tables.py): when this
         # execution belongs to a solution that DECLARED this integration, the server
         # escalates a missing integration to a 424 instead of a silent None.

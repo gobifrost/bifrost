@@ -2,8 +2,8 @@
 External MCP client contract models.
 
 Pydantic Create / Update / Public models for the four external-MCP ORM
-entities: ``MCPServer`` (template, no secrets), ``MCPConnection`` (per-org
-instance, encrypted secret), ``MCPConnectionTool`` (per-connection catalog
+entities: ``MCPServer`` (template, no secrets), ``MCPConnection`` (template or
+organization client), ``MCPConnectionTool`` (per-connection catalog
 populated from vendor's tools/list), ``UserMCPCredential`` (per-user delegated
 tokens with consent metadata).
 
@@ -17,8 +17,46 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from shared.connection_fields import ConnectionFieldSource, ConnectionFields, FieldValues
+
 
 # ==================== MCP SERVER ====================
+
+
+class MCPDiscoveredAuthorizationServerMetadata(BaseModel):
+    """Safe subset of an advertised OAuth/OIDC authorization server document."""
+
+    model_config = ConfigDict(extra="allow")
+
+    issuer: str | None = None
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    scopes_supported: list[str] | None = None
+    grant_types_supported: list[str] | None = None
+    client_id_metadata_document_supported: bool | None = None
+
+
+class MCPDiscoveredProtectedResourceMetadata(BaseModel):
+    """RFC 9728 metadata retained from an MCP resource discovery response."""
+
+    model_config = ConfigDict(extra="allow")
+
+    resource: str | None = None
+    authorization_servers: list[str] | None = None
+    scopes_supported: list[str] | None = None
+
+
+class MCPServerDiscoveredMetadata(BaseModel):
+    """Discovery snapshot used by the MCP admin editor; it contains no secrets."""
+
+    model_config = ConfigDict(extra="allow")
+
+    authorization_server_metadata: MCPDiscoveredAuthorizationServerMetadata | None = None
+    protected_resource_metadata: MCPDiscoveredProtectedResourceMetadata | None = None
+    issuer: str | None = None
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    client_id_metadata_document_supported: bool | None = None
 
 
 class MCPServerOAuthProviderCreate(BaseModel):
@@ -26,10 +64,9 @@ class MCPServerOAuthProviderCreate(BaseModel):
 
     When present, ``POST /api/mcp-servers`` creates an ``OAuthProvider`` row
     and links it via ``mcp_servers.oauth_provider_id``. A placeholder
-    ``encrypted_client_secret`` is stored on the provider — the per-org
-    client_id+secret pair lives on each ``mcp_connections`` row, since each
-    org registers its own OAuth app with the vendor. The provider row is
-    just the schema (token_url, scopes, audience, flow_type).
+    ``encrypted_client_secret`` is stored on the provider. The template’s
+    personal client and any organization clients store their OAuth settings
+    on separate ``mcp_connections`` rows.
     """
 
     oauth_flow_type: Literal["authorization_code", "client_credentials"] = Field(
@@ -58,6 +95,8 @@ class MCPServerCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
     name: str = Field(
         ...,
         min_length=1,
@@ -98,6 +137,8 @@ class MCPServerUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
     name: str | None = Field(default=None, min_length=1, max_length=255)
     server_url: str | None = Field(default=None, min_length=1, max_length=2048)
     redirect_url: str | None = Field(default=None, max_length=2048)
@@ -111,6 +152,9 @@ class MCPServerSummary(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
+    logo_url: str | None = None
     id: UUID
     name: str
     server_url: str
@@ -121,10 +165,13 @@ class MCPServerSummary(BaseModel):
 
 
 class MCPServerPublic(BaseModel):
-    """Detailed server response including nested per-org connections."""
+    """Detailed server response including personal and organization clients."""
 
     model_config = ConfigDict(from_attributes=True)
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
+    logo_url: str | None = None
     id: UUID
     name: str
     server_url: str
@@ -143,6 +190,7 @@ class MCPServerPublic(BaseModel):
     workload_identity_scope: str | None = None
     redirect_url: str | None
     discovery_metadata: dict[str, Any] | None
+    public_client_id: str | None = None
     organization_id: UUID | None
     is_active: bool
     created_at: datetime
@@ -154,17 +202,18 @@ class MCPServerPublic(BaseModel):
 
 
 class MCPConnectionCreate(BaseModel):
-    """Request model for creating a per-org connection under a server template."""
+    """Request model for creating an OAuth client under a server template."""
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     server_id: UUID = Field(..., description="Parent server template UUID")
-    organization_id: UUID = Field(
-        ..., description="Organization that owns this connection (per-org only)"
+    organization_id: UUID | None = Field(
+        ..., description="Organization UUID, or null for the template’s private client"
     )
     client_id: str = Field(
         ...,
         min_length=1,
         max_length=512,
-        description="OAuth client_id this org registered with the vendor",
+        description="OAuth client ID for this connection",
     )
     encrypted_client_secret: str = Field(
         ...,
@@ -195,8 +244,9 @@ class MCPConnectionCreate(BaseModel):
 
 
 class MCPConnectionUpdate(BaseModel):
-    """Request model for updating a per-org connection."""
+    """Request model for updating an MCP connection."""
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     client_id: str | None = Field(default=None, min_length=1, max_length=512)
     encrypted_client_secret: str | None = Field(default=None, min_length=1)
     server_url_override: str | None = Field(default=None, max_length=2048)
@@ -210,9 +260,10 @@ class MCPConnectionSummary(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     id: UUID
     server_id: UUID
-    organization_id: UUID
+    organization_id: UUID | None
     client_id: str
     server_url_override: str | None
     available_in_chat: bool
@@ -227,15 +278,19 @@ class MCPConnectionPublic(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
+    connection_field_sources: list[ConnectionFieldSource] = Field(default_factory=list)
     id: UUID
     server_id: UUID
-    organization_id: UUID
+    organization_id: UUID | None
     client_id: str
     assertion_source_id: str | None = None
     server_url_override: str | None
     available_in_chat: bool
     available_to_autonomous: bool
     service_oauth_token_id: UUID | None
+    use_personal_connections: bool
+    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] = Field(default_factory=lambda: "client_secret_post")
     credentials_configured: bool | None = None
     service_oauth_status: str | None = None
     service_oauth_refresh_error: str | None = None

@@ -127,6 +127,8 @@ class TestOAuthProviderTokenExchange:
                 code=code,
                 client_id=client_id,
                 client_secret=None,  # PKCE - no secret
+                code_verifier="x" * 64,
+                resource="https://profile.example.test",
                 redirect_uri=redirect_uri
             )
 
@@ -136,6 +138,8 @@ class TestOAuthProviderTokenExchange:
             call_args = mock_session.post.call_args
             data = call_args[1].get("data")
             assert "client_secret" not in data
+            assert data["code_verifier"] == "x" * 64
+            assert data["resource"] == "https://profile.example.test"
 
     @pytest.mark.asyncio
     async def test_exchange_invalid_code(self, oauth_client):
@@ -691,3 +695,25 @@ class TestAppendQueryParams:
             "https://example.com/auth"
             "?redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb%3Fenv%3Dprod"
         )
+
+
+@pytest.mark.asyncio
+async def test_basic_auth_is_identical_for_exchange_and_refresh_without_form_secret():
+    import aiohttp
+
+    client = OAuthProviderClient(client_secret_basic=True)
+    with patch("aiohttp.ClientSession") as session:
+        session.return_value.__aenter__.return_value = MagicMock()
+        post = session.return_value.__aenter__.return_value.post
+        post.return_value.__aenter__.return_value.status = 200
+        post.return_value.__aenter__.return_value.json = AsyncMock(return_value={"access_token": "issued"})
+        args = dict(token_url="https://vendor.example/token", client_id="a:b", client_secret="x +&")
+        assert (await client.exchange_code_for_token(**args, code="code", redirect_uri="https://app.example/cb"))[0]
+        assert (await client.refresh_access_token(**args, refresh_token="refresh"))[0]
+        assert post.call_count == 2
+        for call in post.call_args_list:
+            basic = aiohttp.BasicAuth.decode(call.kwargs["headers"]["Authorization"])
+            assert (basic.login, basic.password) == ("a%3Ab", "x+%2B%26")
+            assert "client_secret" not in call.kwargs["data"]
+            assert "client_id" not in call.kwargs["data"]
+            assert call.kwargs["allow_redirects"] is False

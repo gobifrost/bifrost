@@ -231,6 +231,7 @@ class ExecutionRepository(BaseRepository[Execution]):
         result: Any = None,
         error_message: str | None = None,
         error_type: str | None = None,
+        error_details: dict[str, Any] | None = None,
         duration_ms: int | None = None,
         logs: list[dict] | None = None,
         variables: dict | None = None,
@@ -254,7 +255,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             status: New status
             result: Execution result
             error_message: Error message if failed
-            error_type: Error type if failed (not stored, for logging)
+            error_type: Error type if failed.
+            error_details: Structured recovery details for a failed execution.
             duration_ms: Execution duration in milliseconds
             logs: Execution logs to persist
             variables: Runtime variables normalized for JSONB
@@ -293,6 +295,10 @@ class ExecutionRepository(BaseRepository[Execution]):
 
         if error_message is not None:
             update_values["error_message"] = error_message
+        if error_type is not None:
+            update_values["error_type"] = error_type
+        if error_details is not None:
+            update_values["error_details"] = _make_json_safe(error_details)
 
         if duration_ms is not None:
             update_values["duration_ms"] = duration_ms
@@ -559,6 +565,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             result=execution.result,
             result_type=execution.result_type,
             error_message=execution.error_message,
+            error_type=execution.error_type,
+            details=execution.error_details,
             duration_ms=execution.duration_ms,
             started_at=execution.started_at,
             completed_at=execution.completed_at,
@@ -586,6 +594,9 @@ class ExecutionRepository(BaseRepository[Execution]):
             select(
                 Execution.result,
                 Execution.result_type,
+                Execution.error_message,
+                Execution.error_type,
+                Execution.error_details,
                 Execution.executed_by,
             ).where(Execution.id == execution_id)
         )
@@ -597,7 +608,13 @@ class ExecutionRepository(BaseRepository[Execution]):
         if not user.is_superuser and row.executed_by != user.user_id:
             return None, "Forbidden"
 
-        return {"result": row.result, "result_type": row.result_type}, None
+        return {
+            "result": row.result,
+            "result_type": row.result_type,
+            "error": row.error_message,
+            "error_type": row.error_type,
+            "details": row.error_details,
+        }, None
 
     async def get_execution_logs(
         self,
@@ -736,6 +753,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             result=execution.result,
             result_type=execution.result_type,
             error_message=execution.error_message,
+            error_type=execution.error_type,
+            details=execution.error_details,
             duration_ms=execution.duration_ms,
             started_at=execution.started_at,
             completed_at=execution.completed_at,
@@ -830,6 +849,7 @@ async def update_execution(
     result: Any = None,
     error_message: str | None = None,
     error_type: str | None = None,
+    error_details: dict[str, Any] | None = None,
     duration_ms: int | None = None,
     logs: list[dict] | None = None,
     variables: dict | None = None,
@@ -863,6 +883,7 @@ async def update_execution(
             result=result,
             error_message=error_message,
             error_type=error_type,
+            error_details=error_details,
             duration_ms=duration_ms,
             logs=logs,
             variables=variables,

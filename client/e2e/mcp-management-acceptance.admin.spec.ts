@@ -148,6 +148,22 @@ test.describe("MCP management acceptance", () => {
 		await expect(page.getByText(SERVER_URL)).toBeVisible();
 		await expect(page.getByText("No connections yet")).toBeVisible();
 
+		const connectionsTab = page.getByRole("tab", {
+			name: "Connections",
+			exact: true,
+		});
+		await connectionsTab.focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(
+			page.getByRole("tab", { name: "Server Settings" }),
+		).toHaveAttribute("aria-selected", "true");
+		await expect(
+			page.getByRole("button", { name: "New Connection" }),
+		).toHaveCount(0);
+		await page.getByRole("tab", { name: "Manifest" }).click();
+		await expect(page.getByText(".bifrost/mcp-servers.yaml")).toBeVisible();
+		await connectionsTab.click();
+		await page.getByRole("button", { name: "Refresh Connections" }).click();
 		const persistedServer = await readServer(api, serverId!);
 		expect(persistedServer).toMatchObject({
 			name: SERVER_NAME,
@@ -241,7 +257,11 @@ test.describe("MCP management acceptance", () => {
 		);
 		await expect(chatSwitch).toBeChecked();
 		await expect(autonomousSwitch).toBeChecked();
-		await expect(page.getByText("No tools cached")).toBeVisible();
+		await expect(
+			page.getByText(
+				"No tools yet. Connect an account and refresh the catalog.",
+			),
+		).toBeVisible();
 
 		await page
 			.getByRole("link", { name: SERVER_NAME, exact: true })
@@ -258,8 +278,8 @@ test.describe("MCP management acceptance", () => {
 				exact: true,
 			}),
 		).toBeVisible();
-		await expect(page.getByText("User chat")).toBeVisible();
-		await expect(page.getByText("Autonomous agents")).toBeVisible();
+		await expect(page.getByText("User Chat")).toBeVisible();
+		await expect(page.getByText("Autonomous Agents")).toBeVisible();
 		await expect(page.getByText("Available", { exact: true })).toHaveCount(
 			2,
 		);

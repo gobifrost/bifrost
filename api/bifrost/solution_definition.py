@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -89,12 +89,23 @@ class SolutionEventScheduleTransport(BaseModel):
 
 
 class SolutionConnectionSchema(BaseModel):
-    """Secret-free integration declaration carried by a Solution package."""
+    """Secret-free connection declaration carried by a Solution package.
+
+    ``integration_name`` remains the portable natural-name field for backwards
+    compatibility with existing packages.  ``kind`` gives that name a stable
+    namespace: an Integration and an external MCP server may deliberately have
+    the same name in one Solution.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     integration_name: str | None = None
+    kind: Literal["integration", "mcp_server"] = "integration"
     template: dict[str, Any] = Field(default_factory=dict)
+    # Portable App manifest IDs affected by this requirement. They are remapped
+    # only while resolving an installed App; never persist destination IDs in
+    # the declaration or it could not be exported again.
+    app_ids: list[str] = Field(default_factory=list)
     position: int = 0
 
 

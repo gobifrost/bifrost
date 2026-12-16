@@ -241,9 +241,10 @@ class AgentRepository(OrgScopedRepository[Agent]):
         Caller is responsible for committing.
 
         The caller must be allowed to write the parent Agent and must reach
-        each connection's actual organization. Connections must belong to the
-        Agent's organization; invalid IDs are refused before existing grants
-        are changed.
+        each connection's actual organization. Regular connections must belong
+        to the Agent's organization. A valid global private catalog is the
+        sole exception and may be granted to an Agent at any scope; it cannot
+        provide a shared or autonomous credential.
 
         Args:
             agent_id: Agent whose grants are being replaced.
@@ -297,8 +298,8 @@ class AgentRepository(OrgScopedRepository[Agent]):
 
         Manifest and Solution deployment authorization happens at their parent
         operation. This narrow internal entry point intentionally accepts no
-        request caller, but it retains the exact Agent/connection organization
-        invariant shared with the public setter.
+        request caller, but it retains the regular exact-organization or valid
+        private-catalog invariant shared with the public setter.
         """
         agent = (
             await self.session.execute(select(Agent).where(Agent.id == agent_id))
@@ -314,30 +315,40 @@ class AgentRepository(OrgScopedRepository[Agent]):
     async def _validated_mcp_connections(
         self, agent: Agent, connection_ids: list[UUID]
     ) -> list[MCPConnection]:
-        """Return exact-org connection rows or refuse before grant mutation."""
+        """Return grant-eligible connection rows before mutating grants.
+
+        Regular MCP connections remain exact-org only. A global connection is
+        eligible solely when it is an active private catalog template, which
+        has no service identity or autonomous availability.
+        """
         from fastapi import HTTPException, status
+        from src.services.mcp_client.destination import is_private_catalog
 
         if not connection_ids:
             return []
-        if agent.organization_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Global Agents cannot be granted organization MCP connections",
-            )
         connections = (
             await self.session.execute(
                 select(MCPConnection).where(MCPConnection.id.in_(connection_ids))
             )
         ).scalars().all()
         by_id = {connection.id: connection for connection in connections}
+
+        def is_grant_eligible(connection: MCPConnection) -> bool:
+            if connection.organization_id is None:
+                return is_private_catalog(connection)
+            return connection.organization_id == agent.organization_id
+
         if any(
             (connection := by_id.get(connection_id)) is None
-            or connection.organization_id != agent.organization_id
+            or not is_grant_eligible(connection)
             for connection_id in connection_ids
         ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="MCP connection does not belong to the Agent organization",
+                detail=(
+                    "MCP connection does not belong to the Agent organization "
+                    "or is not a valid private catalog"
+                ),
             )
         return [by_id[connection_id] for connection_id in connection_ids]
 
@@ -361,4 +372,10 @@ class AgentRepository(OrgScopedRepository[Agent]):
                 )
             )
         await self.session.flush()
+        agent = await self.session.get(Agent, agent_id)
+        if agent is not None:
+            # The update route loaded this collection before replacing grants.
+            # Expire it so its response reload observes the new association
+            # rows instead of serializing that stale empty collection.
+            self.session.expire(agent, ["mcp_connections"])
         return connection_ids

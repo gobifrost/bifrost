@@ -797,6 +797,56 @@ describe("chat-runtime reducer", () => {
 		});
 	});
 
+	it("keeps a structured personal-connection request in the live Chat projection", () => {
+		let projection = makeEmptyChatProjection("conversation-1");
+
+		projection = applyChatStreamEnvelope(
+			projection,
+			makeEnvelope(1, "run-1", {
+				type: "tool_call",
+				message_id: "tool-message-1",
+				tool_call: {
+					id: "tool-1",
+					name: "calendar_lookup",
+					arguments: {},
+				},
+			}),
+		);
+
+		projection = applyChatStreamEnvelope(
+			projection,
+			makeEnvelope(2, "run-1", {
+				type: "tool_result",
+				tool_result: {
+					tool_call_id: "tool-1",
+					tool_name: "calendar_lookup",
+					result: null,
+					error: "Connect your calendar before continuing.",
+					error_type: "needs_reauth",
+					metadata: {
+						kind: "integration",
+						connection_id: "calendar-connection",
+						reauth_url:
+							"/me/connections/integration/calendar-connection/connect",
+						reason: "connect",
+					},
+				},
+			}),
+		);
+
+		expect(
+			projection.messages.find((message) => message.id === "tool-message-1")
+				?.tool_result,
+		).toMatchObject({
+			error_type: "needs_reauth",
+			metadata: {
+				kind: "integration",
+				connection_id: "calendar-connection",
+				reason: "connect",
+			},
+		});
+	});
+
 	it("never projects a server diagnostic into a user-visible chat error", () => {
 		const rawError =
 			"1 validation error for ChatStreamChunk tool_result.result Field required";

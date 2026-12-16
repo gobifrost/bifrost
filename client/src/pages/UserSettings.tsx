@@ -9,7 +9,7 @@ import {
 import { BasicInfo } from "@/pages/user-settings/BasicInfo";
 import { Security } from "@/pages/user-settings/Security";
 import { DeveloperSettings } from "@/pages/user-settings/Developer";
-import { UserMCPConnections } from "@/components/user/UserMCPConnections";
+import { MyConnections } from "@/components/connections/PersonalConnections";
 import { Preferences } from "@/pages/user-settings/Preferences";
 
 const settingsTabs = [
@@ -18,7 +18,7 @@ const settingsTabs = [
 	{
 		value: "connections",
 		label: "Connections",
-		Component: UserMCPConnections,
+		Component: MyConnections,
 	},
 	{ value: "preferences", label: "Preferences", Component: Preferences },
 	{ value: "developer", label: "Developer", Component: DeveloperSettings },

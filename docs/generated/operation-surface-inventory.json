@@ -1314,6 +1314,59 @@
     {
       "observed": {
         "cli": {
+          "path": null,
+          "status": "intentionally_unsupported"
+        },
+        "manifest": {
+          "entity": null,
+          "status": "intentionally_unsupported"
+        },
+        "mcp": {
+          "name": null,
+          "status": "intentionally_unsupported"
+        },
+        "rest": {
+          "operation_id": "apps.connection_requirements",
+          "status": "exact_parity"
+        },
+        "sdk": {
+          "binding": null,
+          "status": "intentionally_unsupported"
+        }
+      },
+      "operation": {
+        "action_scopes": [
+          "apps.readbasic"
+        ],
+        "async_policy": "synchronous",
+        "audit_event": null,
+        "authorization_resolver": "ApplicationRepository plus role and Solution visibility",
+        "cli": null,
+        "exclusions": {
+          "cli": "Connection readiness is a runtime App launch concern.",
+          "manifest": "Manifests declare references; runtime readiness is destination-local.",
+          "mcp": "Connection readiness is a runtime App launch concern.",
+          "native_builder": "Connection readiness is resolved when an App launches.",
+          "sdk": "Application administration is not available to the in-app runtime SDK."
+        },
+        "manifest": null,
+        "mcp": null,
+        "native_builder": false,
+        "operation_id": "apps.connection_requirements",
+        "rest": {
+          "method": "GET",
+          "path": "/api/applications/{application_ref}/connection-requirements",
+          "request_model": null,
+          "response_model": "ApplicationConnectionRequirementsResponse"
+        },
+        "side_effects": [],
+        "summary": "Get launch-safe connection requirements for one Application",
+        "target_kind": "resource"
+      }
+    },
+    {
+      "observed": {
+        "cli": {
           "path": [
             "apps",
             "create"
@@ -11966,10 +12019,10 @@
     }
   ],
   "counts": {
-    "cli": 207,
+    "cli": 209,
     "manifest": 16,
-    "mcp": 108,
-    "rest": 820,
+    "mcp": 110,
+    "rest": 837,
     "sdk": 22
   },
   "schema_version": 1,
@@ -12141,6 +12194,24 @@
         "path": [
           "configs",
           "set"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "connections",
+          "get-mcp"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "connections",
+          "update-mcp"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -13116,6 +13187,18 @@
         "name": "bifrost_get_docs",
         "reason": "Reads generated platform documentation; owns no entity or state.",
         "status": "transport_only"
+      },
+      {
+        "hidden": false,
+        "name": "bifrost_mcp_connection_fields_get",
+        "reason": "MCP tool has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "hidden": false,
+        "name": "bifrost_mcp_connection_fields_update",
+        "reason": "MCP tool has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
       },
       {
         "hidden": false,
@@ -15023,6 +15106,13 @@
         "status": "missing_surface"
       },
       {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/integrations/personal-connections",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
         "method": "DELETE",
         "operation_id": "",
         "path": "/api/integrations/{integration_id}/logo",
@@ -15040,6 +15130,41 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/integrations/{integration_id}/logo",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "DELETE",
+        "operation_id": "",
+        "path": "/api/integrations/{integration_id}/personal/oauth",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/integrations/{integration_id}/personal/oauth/authorize",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/integrations/{integration_id}/personal/oauth/callback",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/integrations/{integration_id}/personal/oauth/client-metadata.json",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/integrations/{integration_id}/personal/oauth/discover",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15340,6 +15465,27 @@
       {
         "method": "DELETE",
         "operation_id": "",
+        "path": "/api/mcp-servers/{server_id}/logo",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/mcp-servers/{server_id}/logo",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/mcp-servers/{server_id}/logo",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "DELETE",
+        "operation_id": "",
         "path": "/api/mcp/config",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -15383,6 +15529,13 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/mcp/oauth/callback",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/mcp/oauth/client-metadata.json",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15457,6 +15610,13 @@
         "status": "missing_surface"
       },
       {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/me/mcp-connections/available",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
         "method": "DELETE",
         "operation_id": "",
         "path": "/api/me/mcp-connections/{connection_id}",
@@ -15465,6 +15625,13 @@
       },
       {
         "method": "GET",
+        "operation_id": "",
+        "path": "/api/me/mcp-connections/{connection_id}/connect",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
         "operation_id": "",
         "path": "/api/me/mcp-connections/{connection_id}/connect",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
@@ -16174,6 +16341,34 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/sdk/config/set",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/sdk/connection-fields/mapping/get",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/sdk/connection-fields/mapping/update",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/sdk/connection-fields/mcp/get",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/sdk/connection-fields/mcp/update",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

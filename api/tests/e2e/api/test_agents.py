@@ -710,8 +710,14 @@ class TestAgentScopeFiltering:
             e2e_client.delete(f"/api/agents/{agent_id}", headers=org1_user.headers)
 
 
-async def _make_mcp_connection(db_session, organization_id: UUID) -> UUID:
-    """Insert a minimal MCPServer + MCPConnection row for reference tests."""
+async def _make_mcp_connection(
+    db_session,
+    organization_id: UUID | None,
+    *,
+    private_catalog: bool = False,
+    server_active: bool = True,
+) -> UUID:
+    """Insert a minimal regular connection or valid global private catalog."""
     from src.models.orm.external_mcp import MCPConnection, MCPServer
 
     server = MCPServer(
@@ -719,7 +725,8 @@ async def _make_mcp_connection(db_session, organization_id: UUID) -> UUID:
         name=f"agent-write-policy-server-{uuid4().hex[:8]}",
         server_url="https://example.com/mcp",
         organization_id=None,
-        is_active=True,
+        is_active=server_active,
+        allow_personal_connections=private_catalog,
     )
     db_session.add(server)
     await db_session.flush()
@@ -730,7 +737,7 @@ async def _make_mcp_connection(db_session, organization_id: UUID) -> UUID:
         organization_id=organization_id,
         client_id="test-client",
         encrypted_client_secret="encrypted-blob",
-        available_in_chat=True,
+        available_in_chat=not private_catalog,
         available_to_autonomous=False,
     )
     db_session.add(connection)
@@ -988,6 +995,66 @@ class TestAgentWritePolicyGates:
             e2e_client.delete(
                 f"/api/agents/{agent_id}", headers=platform_admin.headers
             )
+
+    @pytest.mark.asyncio
+    async def test_admin_grants_private_catalog_to_org_and_global_agents(
+        self, e2e_client, platform_admin, admin_agent, db_session
+    ):
+        """A valid catalog is the sole cross-scope MCP grant exception."""
+        catalog_id = await _make_mcp_connection(
+            db_session, None, private_catalog=True
+        )
+        org_response = e2e_client.put(
+            f"/api/agents/{admin_agent}",
+            json={"mcp_connection_ids": [str(catalog_id)]},
+            headers=platform_admin.headers,
+        )
+        assert org_response.status_code == 200, org_response.text
+        assert org_response.json()["mcp_connection_ids"] == [str(catalog_id)]
+
+        create_response = e2e_client.post(
+            "/api/agents",
+            json={
+                "name": f"Global Private Catalog {uuid4().hex[:8]}",
+                "system_prompt": "Test prompt.",
+                "access_level": "authenticated",
+                "organization_id": None,
+            },
+            headers=platform_admin.headers,
+        )
+        assert create_response.status_code == 201, create_response.text
+        global_agent_id = create_response.json()["id"]
+        try:
+            global_response = e2e_client.put(
+                f"/api/agents/{global_agent_id}",
+                json={"mcp_connection_ids": [str(catalog_id)]},
+                headers=platform_admin.headers,
+            )
+            assert global_response.status_code == 200, global_response.text
+            assert global_response.json()["mcp_connection_ids"] == [str(catalog_id)]
+        finally:
+            e2e_client.delete(
+                f"/api/agents/{global_agent_id}", headers=platform_admin.headers
+            )
+
+    @pytest.mark.asyncio
+    async def test_admin_rejects_inactive_global_catalog_grant(
+        self, e2e_client, platform_admin, admin_agent, db_session
+    ):
+        """A null-org connection must pass the private-catalog predicate."""
+        catalog_id = await _make_mcp_connection(
+            db_session,
+            None,
+            private_catalog=True,
+            server_active=False,
+        )
+        response = e2e_client.put(
+            f"/api/agents/{admin_agent}",
+            json={"mcp_connection_ids": [str(catalog_id)]},
+            headers=platform_admin.headers,
+        )
+        assert response.status_code == 422, response.text
+        assert "valid private catalog" in str(response.json()["detail"])
 
     def test_admin_update_duplicate_role_ids_422(
         self, e2e_client, platform_admin, admin_agent

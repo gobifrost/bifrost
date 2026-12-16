@@ -3190,8 +3190,10 @@ class TestSplitManifestFormat:
             "integrations": {
                 "MappingTestInteg": {
                     "id": integ_id,
+                    "connection_fields": [{"key": "tenant", "label": "Tenant", "managed": True}],
                     "mappings": [
-                        {"organization_id": org_id, "entity_id": "tenant-1"},
+                        {"organization_id": org_id, "entity_id": "tenant-1",
+                         "connection_field_overrides": {"tenant": "value-1"}},
                     ],
                 },
             },
@@ -3213,9 +3215,12 @@ class TestSplitManifestFormat:
         mapping = mapping_result.scalar_one()
         original_mapping_id = mapping.id
 
-        # Second pull: same manifest
-        (work_dir / ".bifrost" / "trigger.txt").write_text("trigger re-sync")
-        working_clone.index.add([".bifrost/trigger.txt"])
+        assert mapping.connection_field_overrides == {"tenant": "value-1"}
+
+        # Update the local override while preserving the existing mapping.
+        manifest_path = bifrost_dir / "integrations.yaml"
+        manifest_path.write_text(manifest_path.read_text().replace("value-1", "value-2"))
+        working_clone.index.add([".bifrost/integrations.yaml"])
         working_clone.index.commit("trigger re-sync")
         working_clone.remotes.origin.push()
 
@@ -3230,6 +3235,7 @@ class TestSplitManifestFormat:
             )
         )
         mapping2 = mapping_result2.scalar_one()
+        assert mapping2.connection_field_overrides == {"tenant": "value-2"}
         assert mapping2.entity_id == "tenant-1"
         assert mapping2.id == original_mapping_id, "Mapping was recreated instead of upserted"
 
@@ -7303,3 +7309,42 @@ class TestPolicyRuleRoundTrip:
         table = await db_session.get(Table, UUIDType(table_id))
         assert table is not None
         assert table.name == "work_orders"
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_private_mcp_catalog_round_trip_does_not_share_or_replace_credentials(db_session):
+    from bifrost.manifest import ManifestMCPConnection
+    from src.models.orm.external_mcp import MCPConnection, MCPServer
+    from src.services.manifest_generator import serialize_mcp_connection
+    from src.services.manifest_import import ManifestResolver
+
+    server = MCPServer(name=f"private-{uuid4()}", server_url="https://example.com/mcp", allow_personal_connections=True)
+    db_session.add(server)
+    await db_session.flush()
+    resolver = ManifestResolver(db_session)
+    cid, sid = str(uuid4()), str(server.id)
+    entry = ManifestMCPConnection(
+        organization_id=None, client_id="registered", token_endpoint_auth_method="client_secret_basic",
+        use_personal_connections=True,
+    )
+    try:
+        await resolver._resolve_mcp_connection(cid, entry, {sid}, server_id=sid)
+        connection = await db_session.get(MCPConnection, UUID(cid))
+        assert connection.organization_id is None
+        assert connection.token_endpoint_auth_method == "client_secret_basic"
+        connection.encrypted_client_secret = "local-only"
+        await db_session.flush()
+        snapshot = serialize_mcp_connection(connection)
+        assert "local-only" not in snapshot.model_dump_json()
+        assert snapshot == entry
+        moved = snapshot.model_copy(update={"organization_id": str(uuid4())})
+        with pytest.raises(ValueError, match="Cannot move"):
+            await resolver._resolve_mcp_connection(cid, moved, {sid}, server_id=sid)
+        await resolver._resolve_mcp_connection(cid, snapshot, {sid}, server_id=sid)
+        await db_session.refresh(connection)
+        assert connection.encrypted_client_secret == "local-only"
+        assert connection.organization_id is None and connection.use_personal_connections
+    finally:
+        await db_session.execute(delete(MCPServer).where(MCPServer.id == server.id))
+        await db_session.flush()

@@ -570,6 +570,25 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         },
     ),
     OperationDefinition(
+        operation_id="apps.connection_requirements",
+        summary="Get launch-safe connection requirements for one Application",
+        target_kind=OperationTargetKind.RESOURCE,
+        rest=RestOperationBinding(
+            method="GET",
+            path="/api/applications/{application_ref}/connection-requirements",
+            response_model="ApplicationConnectionRequirementsResponse",
+        ),
+        action_scopes=("apps.readbasic",),
+        authorization_resolver="ApplicationRepository plus role and Solution visibility",
+        exclusions={
+            "cli": "Connection readiness is a runtime App launch concern.",
+            "mcp": "Connection readiness is a runtime App launch concern.",
+            "native_builder": "Connection readiness is resolved when an App launches.",
+            "manifest": "Manifests declare references; runtime readiness is destination-local.",
+            "sdk": _APP_SDK_EXCLUSION,
+        },
+    ),
+    OperationDefinition(
         operation_id="apps.create",
         summary="Create a loose Application in an allowed target",
         target_kind=OperationTargetKind.COLLECTION,

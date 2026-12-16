@@ -131,6 +131,8 @@ class WorkflowExecution(BaseModel):
     result: Any = None
     result_type: str | None
     error_message: str | None
+    error_type: str | None = None
+    details: dict[str, Any] | None = None
     duration_ms: int | None
     started_at: datetime | None
     completed_at: datetime | None
@@ -295,6 +297,7 @@ class OAuthCredentials(BaseModel):
     access_token: str | None
     refresh_token: str | None
     expires_at: str | None
+    personal: bool = False
 
     async def refresh(self) -> "OAuthCredentials":
         """Fetch a fresh OAuth token from the provider.
@@ -325,7 +328,7 @@ class OAuthCredentials(BaseModel):
         response = await client.engine_request(
             "POST",
             "/api/sdk/integrations/refresh_token",
-            json={"connection_name": self.connection_name},
+            json={"connection_name": self.connection_name, "personal": self.personal},
         )
 
         if response.status_code != 200:
@@ -353,6 +356,27 @@ class IntegrationMappingResponse(BaseModel):
     config: dict
     created_at: datetime
     updated_at: datetime
+
+
+class ConnectionFieldSource(BaseModel):
+    """Where an administrative connection field was resolved from.
+
+    Effective values are intentionally absent: this is provenance only.
+    """
+
+    key: str
+    label: str
+    managed: bool
+    source: Literal["override", "mapping", "personal", "missing"]
+
+
+class ConnectionFieldInspection(BaseModel):
+    """Non-secret override values and provenance for one connection."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    connection_field_overrides: dict[str, str] = Field(default_factory=dict)
+    connection_field_sources: list[ConnectionFieldSource] = Field(default_factory=list)
 
 
 class IntegrationMappingFindReceipt(BaseModel):

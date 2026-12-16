@@ -52,6 +52,7 @@ class CreateOAuthConnectionRequest(BaseModel):
         ...,
         description="OAuth 2.0 flow type"
     )
+    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str = Field(
         default="",
         description="OAuth client ID (not sensitive)"
@@ -146,6 +147,7 @@ class UpdateOAuthConnectionRequest(BaseModel):
     """
     name: str | None = Field(default=None, max_length=255, description="Display name")
     oauth_flow_type: OAuthFlowType | None = Field(default=None, description="OAuth 2.0 flow type")
+    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str | None = Field(default=None)
     client_secret: str | None = Field(default=None, min_length=1)
     authorization_url: str | None = Field(default=None, pattern=r"^https://")
@@ -223,6 +225,7 @@ class OAuthConnectionDetail(BaseModel):
     provider: str | None = Field(default=None, description="Provider identifier")
     description: str | None = None
     oauth_flow_type: OAuthFlowType
+    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str = Field(
         ...,
         description="OAuth client ID (safe to expose)"

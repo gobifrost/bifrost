@@ -10,6 +10,7 @@ credential is involved.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import ssl
 import threading
@@ -68,6 +69,26 @@ class VideoHandler(scheduler_fixture_server.FixtureHandler):
 class OAuthAssertionFixtureHandler(scheduler_fixture_server.FixtureHandler):
     def do_POST(self) -> None:  # noqa: N802
         values = parse_qs(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode())
+        if self.path == "/personal/token":
+            # The test issuer returns the S256 challenge as its one-time test code.
+            verifier = values.get("code_verifier", [""])[0]
+            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+            redirect = values.get("redirect_uri", [""])[0]
+            instance = redirect.rsplit("/", 1)[-1]
+            expected = {
+                "grant_type": ["authorization_code"],
+                "code": [challenge],
+                "code_verifier": [verifier],
+                "client_id": [f"http://localhost:3000/api/integrations/{instance}/personal/oauth/client-metadata.json"],
+                "redirect_uri": [f"http://localhost:3000/oauth/personal/{instance}"],
+                "scope": ["profile.read"],
+                "resource": ["https://profile.example.test"],
+            }
+            if len(verifier) < 43 or values != expected:
+                self._json(400, {"error": "invalid_grant"})
+                return
+            self._json(200, {"access_token": "fixture-profile-access", "expires_in": 3600, "scope": "profile.read"})
+            return
         if self.path != WORKLOAD_TOKEN_PATH or values != {
             "grant_type": ["client_credentials"],
             "client_id": [WORKLOAD_CLIENT_ID],

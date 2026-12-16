@@ -162,6 +162,8 @@ export function ConnectionItem({
 	// missing shell is the blocking case; OAuth is a warn-only nudge handled
 	// separately below.
 	const requiredUnset = item.required && !item.is_set;
+	const isMcp = item.connection_kind === "mcp_server";
+	const setupHref = isMcp ? "/mcp-servers" : integrationHref(item.key);
 	// Warn-only: the connection's template carried an OAuth shape but no token
 	// resolves yet. This must NOT gate the wizard — it's a reminder, not a block.
 	const showOauthWarning = item.has_oauth && !item.connected;
@@ -178,7 +180,7 @@ export function ConnectionItem({
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
 					<span className="w-full text-sm font-medium [overflow-wrap:anywhere]">{item.key}</span>
 					<Badge variant="outline" className="shrink-0 text-[10px]">
-						integration
+						{isMcp ? "MCP server" : "integration"}
 					</Badge>
 					{item.required && (
 						<span className="shrink-0 text-xs text-muted-foreground">required</span>
@@ -205,6 +207,35 @@ export function ConnectionItem({
 				<p className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{item.description}</p>
 			)}
 
+			{item.template_issues?.length ? (
+				<ul className="mt-3 space-y-1 text-xs text-[var(--bf-warning)]">
+					{item.template_issues.map((issue) => <li key={issue}>{issue}</li>)}
+				</ul>
+			) : null}
+
+			{item.connection_fields?.length ? (
+				<dl className="mt-3 space-y-2 border-t pt-3 text-xs">
+					{item.connection_fields.map((field) => (
+						<div key={field.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+							<dt className="font-medium">
+								{field.label} <span className="font-mono text-muted-foreground">{field.key}</span>
+							</dt>
+							<dd className="text-muted-foreground">
+								{!field.managed && field.source === "missing"
+									? "Each person supplies this when they connect"
+									: field.source === "override"
+										? "Organization override"
+										: field.source === "mapping"
+											? "Organization mapping"
+											: field.source === "personal"
+												? "Personal value"
+												: "Missing"}
+							</dd>
+						</div>
+					))}
+				</dl>
+			) : null}
+
 			{showOauthWarning && (
 				<div className="mt-3 flex items-start gap-2 rounded-[var(--bf-radius-surface)] border border-[var(--bf-warning)]/40 bg-[var(--bf-warning)]/10 px-3 py-2 text-xs text-[var(--bf-warning)]">
 					<AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -220,12 +251,12 @@ export function ConnectionItem({
 			<div className="mt-3">
 				<Button asChild variant="outline" className="min-h-11 h-auto whitespace-normal">
 					<a
-						href={integrationHref(item.key)}
+						href={setupHref}
 						target="_blank"
 						rel="noopener noreferrer"
 					>
 						<ExternalLink className="mr-1.5 h-3.5 w-3.5" />
-						Set up integration
+						Set up {isMcp ? "MCP server" : "integration"}
 					</a>
 				</Button>
 			</div>

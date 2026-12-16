@@ -50,6 +50,12 @@ vi.mock("@/components/layout/ImpersonationBanner", () => ({
 	ImpersonationBanner: () => null,
 }));
 
+vi.mock("@/components/connections/PersonalConnections", () => ({
+	ConnectionPrompt: ({ connectionId, onConnected }: { connectionId: string; onConnected: () => void }) => (
+		<button onClick={onConnected}>{connectionId}</button>
+	),
+}));
+
 function props(entry: string) {
 	return {
 		appId: "app-1",
@@ -150,6 +156,34 @@ afterEach(() => {
 });
 
 describe("StandaloneV2App", () => {
+	it("groups duplicate SDK requests and keeps other prompts and unsaved App input", async () => {
+		localStorage.setItem("bifrost_access_token", "tok-1");
+		let bootstrap!: BifrostAppBootstrap;
+		const mount = vi.fn((_mountEl: HTMLElement, value: BifrostAppBootstrap) => {
+			bootstrap = value;
+			return vi.fn();
+		});
+		render(<StandaloneV2App {...props("connection-prompt")} />);
+		await finishModuleLoad("connection-prompt", mount);
+		await waitFor(() => expect(mount).toHaveBeenCalledOnce());
+
+		const draft = document.createElement("input");
+		mount.mock.calls[0][0].append(draft);
+		draft.value = "Unsent request";
+		act(() => {
+			bootstrap.onConnectionRequired?.({ connectionId: "integration-42", kind: "integration" });
+			bootstrap.onConnectionRequired?.({ connectionId: "calendar", kind: "mcp_server" });
+			bootstrap.onConnectionRequired?.({ connectionId: "integration-42", kind: "integration" });
+		});
+		expect(screen.getByRole("dialog")).toHaveTextContent("Connect Your Account");
+		act(() => screen.getByRole("button", { name: "integration-42" }).click());
+		act(() => screen.getByRole("button", { name: "calendar" }).click());
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(mount).toHaveBeenCalledOnce();
+		expect(draft).toBeInTheDocument();
+		expect(draft).toHaveValue("Unsent request");
+	});
+
 	it("keeps the shared refresh host through rotation and App unmount", async () => {
 		localStorage.setItem("bifrost_access_token", "first");
 		const mount = vi.fn(() => vi.fn());

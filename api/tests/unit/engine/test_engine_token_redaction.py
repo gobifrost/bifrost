@@ -117,6 +117,25 @@ async def test_engine_token_redacted_from_error_message():
     assert _ENGINE_TOKEN not in (result.error_message or "")
 
 
+async def test_needs_reauth_keeps_recovery_metadata_through_the_engine():
+    from bifrost._errors import NeedsReauthError
+
+    metadata = {
+        "reauth_url": "/me/connections/integration/abc/connect",
+        "connection_id": "integration:abc",
+        "reason": "reconnect",
+    }
+
+    async def needs_reauth():
+        raise NeedsReauthError("Reconnect HaloPSA before running this workflow.", metadata)
+
+    result = await execute(_request(needs_reauth))
+
+    assert result.status == ExecutionStatus.FAILED
+    assert result.error_type == "needs_reauth"
+    assert result.details == metadata
+
+
 @pytest.mark.parametrize("format_secret", [str, repr], ids=["plain", "escaped"])
 def test_multiline_secret_is_redacted_from_formatted_log_records(format_secret):
     secret = "fixture-first-line\nfixture-second-line"

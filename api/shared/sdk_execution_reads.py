@@ -852,6 +852,8 @@ async def get_sdk_execution(
         result=execution.result,
         result_type=execution.result_type,
         error_message=execution.error_message,
+        error_type=execution.error_type,
+        details=execution.error_details,
         duration_ms=execution.duration_ms,
         started_at=execution.started_at,
         completed_at=execution.completed_at,

@@ -931,6 +931,10 @@ export interface BifrostAppBootstrap {
   /** Owning Solution supplied by the platform host. */
   solutionId?: string | null;
   onLogout: () => void;
+  onConnectionRequired?: (request: {
+    connectionId: string;
+    kind: "integration" | "mcp_server";
+  }) => void;
   theme: "light" | "dark";
 }
 
@@ -957,6 +961,7 @@ export function mount(mountEl: HTMLElement, bootstrap: BifrostAppBootstrap) {
         theme={bootstrap.theme}
         supportsTheme
         onLogout={bootstrap.onLogout}
+        onConnectionRequired={bootstrap.onConnectionRequired}
       >
         <BrowserRouter basename={bootstrap.basename}>
           <App />

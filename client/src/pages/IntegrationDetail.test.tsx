@@ -130,10 +130,13 @@ vi.mock("@/components/integrations/IntegrationOverview", () => ({
 vi.mock("@/components/integrations/IntegrationMappingsTab", () => ({
 	IntegrationMappingsTab: ({
 		canManageMapping,
+		hasOAuth,
 	}: {
+		hasOAuth: boolean;
 		canManageMapping: (organizationId: string) => boolean;
 	}) => (
 		<div>
+			{hasOAuth && <button type="button">Connect Organization</button>}
 			{canManageMapping("provider-org") && (
 				<button type="button">Edit Provider Mapping</button>
 			)}
@@ -268,6 +271,20 @@ describe("IntegrationDetail authorization", () => {
 		expect(
 			screen.queryByRole("button", { name: "Edit Customer Mapping" }),
 		).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["registered-client", true],
+		[`${window.location.origin}/api/integrations/integration-1/personal/oauth/client-metadata.json`, false],
+	] as const)("sets organization sign-in availability for %s", (clientId, allowShared) => {
+		setAuthorization({ globalRead: true, globalWrite: true });
+		const { data } = mockUseIntegration();
+		data.has_oauth_config = true;
+		data.oauth_config = { client_id: clientId, oauth_flow_type: "authorization_code" };
+		renderDetail();
+
+		const connect = screen.queryByRole("button", { name: "Connect Organization" });
+		expect(Boolean(connect)).toBe(allowShared);
 	});
 
 	it("lets a managed-organization writer edit only its own mapping", () => {

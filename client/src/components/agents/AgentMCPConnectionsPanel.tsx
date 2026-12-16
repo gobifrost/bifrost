@@ -7,20 +7,16 @@ import { SettingsResourceNotice } from "./SettingsResourceNotice";
 /**
  * AgentMCPConnectionsPanel — per-agent MCP connection grants.
  *
- * Lists every MCP connection in the agent's org with a checkbox. Each
- * checkbox is the grant: ticked means the agent may call any tool that
- * connection publishes; unticked means deny. Tools published by the
- * connection are listed below the checkbox as muted hints so the admin
- * can see what they're granting access to.
+ * Lists every eligible MCP connection with a checkbox. Regular connections
+ * must belong to the Agent's organization; global private catalogs may be
+ * granted to an Agent at any scope. Each checkbox is the grant: ticked means
+ * the agent may call any tool that connection publishes; unticked means deny.
  *
  * New agents start with zero grants (deny-by-default). The migration
  * that introduced the join table backfilled grants for agents that
  * existed before the rollout, preserving the legacy "every agent in the
  * org auto-receives every connection's tools" behavior on upgrade.
  *
- * Hidden entirely when the agent has no organization_id — MCP
- * connections are strictly per-org so platform-level agents have
- * nothing to grant.
  */
 export function AgentMCPConnectionsPanel({
 	organizationId,
@@ -33,38 +29,9 @@ export function AgentMCPConnectionsPanel({
 	onChange: (next: string[]) => void;
 	disabled?: boolean;
 }) {
-	// Platform-level agents (no org) cannot carry MCP grants — connections
-	// are per-org. Hide the panel entirely rather than show an always-empty
-	// list that would confuse admins.
-	if (!organizationId) {
-		return null;
-	}
-
-	return (
-		<AgentMCPConnectionsPanelInner
-			organizationId={organizationId}
-			value={value}
-			onChange={onChange}
-			disabled={disabled}
-		/>
-	);
-}
-
-function AgentMCPConnectionsPanelInner({
-	organizationId,
-	value,
-	onChange,
-	disabled = false,
-}: {
-	organizationId: string;
-	value: string[];
-	onChange: (next: string[]) => void;
-	disabled?: boolean;
-}) {
-	// Pull this org's connections + their tool catalogs. The list endpoint
-	// returns summaries (no nested tools), so we follow up with
-	// per-connection detail fetches. The list is small in practice (1–3
-	// connections per org).
+	// Scoped lists include valid global private catalogs. Global Agents load
+	// the unscoped shared list, then retain only those catalogs. The endpoint
+	// returns summaries (no nested tools), so we follow up with detail fetches.
 	const {
 		data: connections = [],
 		isError: connectionsError,
@@ -72,9 +39,11 @@ function AgentMCPConnectionsPanelInner({
 		isFetching: connectionsFetching,
 		dataUpdatedAt: connectionsUpdated,
 		refetch: refetchConnections,
-	} = $api.useQuery("get", "/api/mcp-connections", {
-		params: { query: { scope: organizationId } },
-	});
+	} = $api.useQuery(
+		"get",
+		"/api/mcp-connections",
+		organizationId ? { params: { query: { scope: organizationId } } } : {},
+	);
 	const {
 		data: servers = [],
 		isError: serversError,
@@ -91,9 +60,18 @@ function AgentMCPConnectionsPanelInner({
 		for (const s of servers) map.set(s.id, s.name);
 		return map;
 	}, [servers]);
+	const eligibleConnections = useMemo(
+		() =>
+			connections.filter(
+				(connection) =>
+					connection.organization_id === null ||
+					connection.organization_id === organizationId,
+			),
+		[connections, organizationId],
+	);
 
 	const connectionDetails = useQueries({
-		queries: connections.map((c) =>
+		queries: eligibleConnections.map((c) =>
 			$api.queryOptions("get", "/api/mcp-connections/{connection_id}", {
 				params: { path: { connection_id: c.id } },
 			}),
@@ -123,7 +101,7 @@ function AgentMCPConnectionsPanelInner({
 				onRetry={() => void refetchConnections()}
 			/>
 		);
-	if (connections.length === 0) {
+	if (eligibleConnections.length === 0) {
 		return (
 			<div
 				className="rounded-md bg-muted/50 ring-1 ring-foreground/5 p-3 text-xs text-muted-foreground"
@@ -137,8 +115,7 @@ function AgentMCPConnectionsPanelInner({
 					pending={connectionsFetching}
 					onRetry={() => void refetchConnections()}
 				/>
-				This organization has no MCP connections. Add one from the MCP
-				servers admin page to grant agents access to external tools.
+				No eligible MCP connections are available for this agent.
 			</div>
 		);
 	}
@@ -175,7 +152,7 @@ function AgentMCPConnectionsPanelInner({
 				</p>
 			</div>
 			<div className="space-y-3">
-				{connections.map((conn, idx) => {
+				{eligibleConnections.map((conn, idx) => {
 					const query = connectionDetails[idx];
 					const detail = query?.data;
 					const tools = detail?.tools ?? [];
@@ -208,6 +185,11 @@ function AgentMCPConnectionsPanelInner({
 								<div className="min-w-0 flex-1">
 									<div className="text-sm font-medium">
 										{serverName}
+										<span className="ml-2 text-xs font-normal text-muted-foreground">
+											{conn.organization_id === null
+												? "Personal"
+												: "Organization"}
+										</span>
 									</div>
 									{!detail &&
 									(query.isError ||
