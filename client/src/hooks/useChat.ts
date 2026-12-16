@@ -16,6 +16,7 @@ import {
 	getChatModelProfiles,
 	type ChatModelProfileId,
 } from "@/services/chatModels";
+import { deriveActiveRun } from "@/lib/chat-runtime";
 import { useChatStore } from "@/stores/chatStore";
 
 // Re-export types for convenience
@@ -199,13 +200,24 @@ export function useConversations({
 	});
 }
 
+// A draft gets a client ID before POST /chat/runs creates the conversation.
+// Neither detail nor message history exists until the first turn is accepted.
+function useHistoryEnabled(conversationId: string | undefined) {
+	return useChatStore((state) => {
+		if (!conversationId) return false;
+		const projection = state.projectionsByConversation[conversationId];
+		return !projection?.messages[0]?.is_optimistic ||
+			deriveActiveRun(projection)?.status !== "pending";
+	});
+}
+
 /** Hook to fetch a specific conversation */
 export function useConversation(conversationId: string | undefined) {
 	return $api.useQuery(
 		"get",
 		"/api/chat/conversations/{conversation_id}",
 		{ params: { path: { conversation_id: conversationId ?? "" } } },
-		{ enabled: !!conversationId },
+		{ enabled: useHistoryEnabled(conversationId) },
 	);
 }
 
@@ -215,7 +227,7 @@ export function useMessages(conversationId: string | undefined) {
 		"get",
 		"/api/chat/conversations/{conversation_id}/messages",
 		{ params: { path: { conversation_id: conversationId ?? "" } } },
-		{ enabled: !!conversationId },
+		{ enabled: useHistoryEnabled(conversationId) },
 	);
 }
 

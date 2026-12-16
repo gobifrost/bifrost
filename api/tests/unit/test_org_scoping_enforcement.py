@@ -202,6 +202,9 @@ IDENTITY_MODELS: set[str] = {
     # Addressed intake keys each thread by connector owner, workflow, selected
     # organization and external address. An org/global name lookup would join distinct threads.
     "AgentConversationAddress",
+    # A source badge is keyed by the exact (organization, connector owner,
+    # subject) of an authorized address. It never resolves by name or cascades.
+    "ChatSourceStyle",
     "Execution",
     "ExecutionMetricsDaily",
     "WorkflowROIDaily",

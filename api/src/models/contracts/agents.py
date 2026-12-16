@@ -280,6 +280,10 @@ class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=500)
 
 
+ChatSourceIcon = Literal["discord", "teams", "slack", "telegram", "github", "chat", "mail", "ticket", "phone", "channel"]
+ChatSourceColor = Literal["blue", "purple", "teal", "green", "amber"]
+
+
 class ConversationPublic(BaseModel):
     """Conversation output for API responses."""
     model_config = ConfigDict(from_attributes=True)
@@ -289,6 +293,10 @@ class ConversationPublic(BaseModel):
     user_id: UUID | None = None
     space_id: UUID | None = None
     channel: str
+    needs_presentation: bool = False
+    source_label: str | None = None
+    source_icon: ChatSourceIcon | None = None
+    source_color: ChatSourceColor | None = None
     title: str | None = None
     is_active: bool
     created_at: datetime
@@ -324,6 +332,9 @@ class ConversationSummary(BaseModel):
     agent_id: UUID | None = None
     space_id: UUID | None = None
     agent_name: str | None = None
+    source_label: str | None = None
+    source_icon: ChatSourceIcon | None = None
+    source_color: ChatSourceColor | None = None
     title: str | None = None
     updated_at: datetime
     last_message_preview: str | None = None

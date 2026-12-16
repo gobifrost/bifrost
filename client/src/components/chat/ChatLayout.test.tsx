@@ -34,14 +34,16 @@ vi.mock("./ChatWindow", () => ({
 		conversationId,
 		agentName,
 		textOnly,
+		readOnly,
 		startContent,
 	}: {
 		conversationId?: string;
 		agentName?: string | null;
 		textOnly?: boolean;
+		readOnly?: boolean;
 		startContent?: React.ReactNode;
 	}) => (
-		<div data-marker="window">
+		<div data-marker="window" data-read-only={readOnly}>
 			{conversationId ?? "no-convo"}|{agentName ?? "no-agent"}|
 			{String(textOnly)}{startContent}
 		</div>
@@ -93,7 +95,7 @@ const conversationRef: { data: Record<string, unknown> | undefined } = {
 	data: undefined,
 };
 vi.mock("@/hooks/useChat", () => ({
-	useConversation: () => ({ data: conversationRef.data }),
+	useConversation: () => ({ data: conversationRef.data, isLoading: !!storeState.activeConversationId && !conversationRef.data }),
 }));
 
 const mediaQueryState = {
@@ -169,6 +171,24 @@ describe("ChatLayout — composition", () => {
 		).toBeInTheDocument();
 		// Subtitle is the agent name.
 		expect(screen.getByText(/with supportbot/i)).toBeInTheDocument();
+	});
+
+	it("waits for access before allowing input on a deep link", () => {
+		storeState.activeConversationId = "c-1";
+		const { container, rerender } = renderWithProviders(<ChatLayout initialConversationId="c-1" />);
+		const window = container.querySelector('[data-marker="window"]');
+		expect(window).toHaveAttribute("data-read-only", "true");
+		conversationRef.data = { read_only: false };
+		rerender(<ChatLayout initialConversationId="c-1" />);
+		expect(window).toHaveAttribute("data-read-only", "false");
+	});
+
+	it("identifies the shared conversation source in the header", () => {
+		storeState.activeConversationId = "c-1";
+		conversationRef.data = { title: "Take a look?", read_only: true, source_label: "Discord DM" };
+		renderWithProviders(<ChatLayout />);
+		expect(screen.getByText("Discord DM")).toBeVisible();
+		expect(screen.getByText("Read Only")).toBeVisible();
 	});
 
 	it("forwards agent name to ChatWindow", () => {

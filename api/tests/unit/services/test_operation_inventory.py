@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 207,  # Includes three GitHub connection commands and Solution Git refs.
         "manifest": 16,
         "mcp": 108,  # Includes three role-inclusion tools.
-        "rest": 819,  # Includes POST for filtered and grouped document counts.
+        "rest": 820,  # Includes Chat presentation backfill.
         "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }
     for surface, rows in inventory["uncataloged"].items():

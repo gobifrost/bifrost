@@ -55,6 +55,24 @@ describe("ChatSpacesNav", () => {
 		expect(selection.selectSpace).toHaveBeenLastCalledWith(null);
 	});
 
+	it("keeps the All Chats scope selection quiet beside active conversations", () => {
+		renderChatSpaces();
+
+		const allChats = screen.getByRole("button", { name: "All Chats" });
+		expect(allChats).toHaveClass("bg-muted/60", "text-muted-foreground");
+		expect(allChats).not.toHaveClass("bg-primary/10");
+	});
+
+	it("uses the shared understated section-heading treatment", () => {
+		renderChatSpaces();
+
+		expect(screen.getByRole("button", { name: "Spaces" })).toHaveClass(
+			"text-xs",
+			"font-semibold",
+			"text-muted-foreground",
+		);
+	});
+
 	it("toggles an already-selected space back to all chats", async () => {
 		selection.selectedSpaceId = "space-1";
 		const { user } = renderChatSpaces();

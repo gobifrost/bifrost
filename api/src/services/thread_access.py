@@ -7,15 +7,17 @@ or treats a display author as an identity.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import false, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.role_membership import load_role_memberships
 from src.core.principal import UserPrincipal
 from src.models.contracts.agents import (
+    ConversationPublic,
     MessagePublic,
     ThreadGrantPublic,
     ThreadPublic,
@@ -23,11 +25,12 @@ from src.models.contracts.agents import (
     ThreadUpdateRequest,
 )
 from src.models.enums import ADDRESSED_CHANNEL
-from src.models.orm.agent_intake import AgentConversationAddress
+from src.models.orm.agent_intake import AgentConversationAddress, ChatSourceStyle
 from src.models.orm.agents import Conversation, Message
 from src.models.orm.thread_grants import ThreadGrant
 from src.models.orm.users import Role, User
 from src.services.agent_intake_address import thread_address
+from src.services.chat_presentation import missing_source_fields, queue_presentation, source_join
 from src.services.conversation_messages import correspondence_filter, thread_history
 from src.services.authorization.enforce import Caller, load_caller, user_reach
 from src.services.authorization.callers import CallerUnavailable, load_human_caller
@@ -46,6 +49,8 @@ class ThreadAccess:
     address: AgentConversationAddress
     is_owner: bool
     preview: str | None = None
+    opening: str | None = None
+    style: ChatSourceStyle | None = None
 
 
 def _is_public_ticket(address: AgentConversationAddress) -> bool:
@@ -232,6 +237,9 @@ async def share(
                 granted_by_user_id=access.address.owner_id,
             ))
     await db.flush()
+    if not existing and (request.user_ids or request.role_ids):
+        # Sharing is the first point at which connector correspondence belongs in Chat.
+        await queue_presentation(db, access.conversation, principal, address=access.address)
     return await _thread_public(db, access)
 
 
@@ -300,6 +308,59 @@ async def thread_messages(
     ]
 
 
+def thread_title(opening: str | None) -> str:
+    """Use only correspondence already visible to the reader, never address IDs."""
+    text = re.sub(r"<@!?[0-9]+>", "", opening or "")
+    text = " ".join(text.split())
+    if not text:
+        return "Shared Conversation"
+    return text if len(text) <= 96 else text[:95].rstrip() + "…"
+
+
+def _opening_message():
+    # Keep the title stable across pagination, including outbound-first threads.
+    return (
+        select(Message.content)
+        .where(Message.conversation_id == Conversation.id, correspondence_filter(), Message.content.is_not(None))
+        .order_by(Message.sequence).limit(1).correlate(Conversation).scalar_subquery()
+    )
+
+
+async def shared_conversation_public(
+    db: AsyncSession, conversation: Conversation,
+) -> ConversationPublic:
+    """Project an already authorized shared thread the same way in Chat and on reload."""
+    count = (
+        select(func.count(Message.id))
+        .where(Message.conversation_id == Conversation.id, correspondence_filter())
+        .correlate(Conversation).scalar_subquery()
+    )
+    subject, opening, message_count, style = (await db.execute(
+        select(AgentConversationAddress.address["subject"].astext, _opening_message(), count, ChatSourceStyle)
+        .select_from(Conversation)
+        .join(AgentConversationAddress, AgentConversationAddress.conversation_id == Conversation.id)
+        .outerjoin(ChatSourceStyle, source_join())
+        .where(Conversation.id == conversation.id)
+    )).one()
+    return ConversationPublic(
+        id=conversation.id,
+        channel=conversation.channel,
+        title=conversation.title or thread_title(opening),
+        source_label=style.label if style and style.label else "External Chat",
+        source_icon=style.icon if style else None,
+        source_color=style.color if style else None,
+        needs_presentation=bool(
+            (opening and not conversation.title) or
+            (subject and subject.strip() and missing_source_fields(style))
+        ),
+        is_active=conversation.is_active,
+        created_at=conversation.created_at,
+        updated_at=conversation.updated_at,
+        message_count=message_count,
+        read_only=True,
+    )
+
+
 async def accessible_threads(
     db: AsyncSession,
     caller: Caller,
@@ -328,11 +389,12 @@ async def accessible_threads(
         .order_by(Message.sequence.desc()).limit(1).scalar_subquery()
     )
     statement = (
-        select(Conversation, AgentConversationAddress, preview)
+        select(Conversation, AgentConversationAddress, preview, _opening_message(), ChatSourceStyle)
         .join(
             AgentConversationAddress,
             AgentConversationAddress.conversation_id == Conversation.id,
         )
+        .outerjoin(ChatSourceStyle, source_join())
         .join(ThreadGrant, ThreadGrant.thread_id == Conversation.id)
         .where(
             Conversation.channel == ADDRESSED_CHANNEL,
@@ -356,9 +418,9 @@ async def accessible_threads(
         requested = (await db.execute(
             statement.where(Conversation.id.in_(include_ids))
         )).all()
-        seen = {conversation.id for conversation, _, _ in rows}
+        seen = {row[0].id for row in rows}
         rows.extend(row for row in requested if row[0].id not in seen)
     return [
-        ThreadAccess(conversation, address, address.owner_id == caller.ctx.user_id, text)
-        for conversation, address, text in rows
+        ThreadAccess(conversation, address, address.owner_id == caller.ctx.user_id, text, opening, style)
+        for conversation, address, text, opening, style in rows
     ]

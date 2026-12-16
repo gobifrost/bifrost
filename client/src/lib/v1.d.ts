@@ -7591,6 +7591,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/conversations/{conversation_id}/presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ensure Chat Presentation
+         * @description Fill missing display details. Only the owner may replace existing details.
+         */
+        post: operations["ensure_chat_presentation_api_chat_conversations__conversation_id__presentation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/runs": {
         parameters: {
             query?: never;
@@ -17771,6 +17791,17 @@ export interface components {
             space_id?: string | null;
             /** Channel */
             channel: string;
+            /**
+             * Needs Presentation
+             * @default false
+             */
+            needs_presentation: boolean;
+            /** Source Label */
+            source_label?: string | null;
+            /** Source Icon */
+            source_icon?: ("discord" | "teams" | "slack" | "telegram" | "github" | "chat" | "mail" | "ticket" | "phone" | "channel") | null;
+            /** Source Color */
+            source_color?: ("blue" | "purple" | "teal" | "green" | "amber") | null;
             /** Title */
             title?: string | null;
             /** Is Active */
@@ -17809,6 +17840,12 @@ export interface components {
             space_id?: string | null;
             /** Agent Name */
             agent_name?: string | null;
+            /** Source Label */
+            source_label?: string | null;
+            /** Source Icon */
+            source_icon?: ("discord" | "teams" | "slack" | "telegram" | "github" | "chat" | "mail" | "ticket" | "phone" | "channel") | null;
+            /** Source Color */
+            source_color?: ("blue" | "purple" | "teal" | "green" | "amber") | null;
             /** Title */
             title?: string | null;
             /** Updated At */
@@ -49198,6 +49235,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ensure_chat_presentation_api_chat_conversations__conversation_id__presentation_post: {
+        parameters: {
+            query?: {
+                regenerate?: boolean;
+            };
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformJobAccepted"] | null;
+                };
             };
             /** @description Validation Error */
             422: {

@@ -66,11 +66,14 @@ from src.services.specialist_threads import (
 from src.services.thread_access import (
     ThreadAccessUnavailable,
     require_thread_access,
+    shared_conversation_public,
     thread_messages,
 )
 
 
-def _conversation_public(conversation: Conversation, message_count: int) -> ConversationPublic:
+def conversation_public(
+    conversation: Conversation, message_count: int, *, last_message_at: datetime | None = None,
+) -> ConversationPublic:
     return ConversationPublic(
         id=conversation.id,
         agent_id=conversation.agent_id,
@@ -82,6 +85,8 @@ def _conversation_public(conversation: Conversation, message_count: int) -> Conv
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
         message_count=message_count,
+        needs_presentation=bool(conversation.channel == "chat" and not conversation.title and message_count),
+        last_message_at=last_message_at,
         agent_name=conversation.agent.name if conversation.agent else None,
         read_only=conversation.channel == ADDRESSED_CHANNEL,
     )
@@ -244,7 +249,7 @@ async def create_chat_run(
             )
         return ChatRunCreateResponse(
             run_id=existing_run.id,
-            conversation=_conversation_public(
+            conversation=conversation_public(
                 conversation,
                 message_count=await _conversation_message_count(db, conversation.id),
             ),
@@ -419,7 +424,7 @@ async def create_chat_run(
 
     return ChatRunCreateResponse(
         run_id=UUID(run_id),
-        conversation=_conversation_public(
+        conversation=conversation_public(
             conversation,
             message_count=await _conversation_message_count(db, conversation.id),
         ),
@@ -481,7 +486,7 @@ async def _create_specialist_chat_run(
         await hand_off_staged_agent_run(submission.staged, publish_queued)
     return ChatRunCreateResponse(
         run_id=submission.run.id,
-        conversation=_conversation_public(
+        conversation=conversation_public(
             conversation,
             await _conversation_message_count(db, conversation.id),
         ),
@@ -591,12 +596,13 @@ async def get_chat_state(
     conversation = await load_conversation_or_404(db, conversation_id, caller)
     if conversation.channel == ADDRESSED_CHANNEL:
         messages = await thread_messages(db, conversation.id)
-        message_count = len(messages)
+        summary = await shared_conversation_public(db, conversation)
         active_run = None
         events = []
         latest_sequence = 0
     else:
         message_count = await _conversation_message_count(db, conversation.id)
+        summary = conversation_public(conversation, message_count)
         messages = await _conversation_messages(
             db,
             conversation.id,
@@ -608,7 +614,7 @@ async def get_chat_state(
     if conversation.channel == "specialist":
         events = [_project_specialist_event(event) for event in events]
     return ChatRunStateResponse(
-        conversation=_conversation_public(conversation, message_count),
+        conversation=summary,
         active_run=_run_public(active_run),
         messages=messages,
         events=[_coerce_chat_event(event) for event in events],

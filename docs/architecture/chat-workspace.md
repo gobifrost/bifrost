@@ -12,6 +12,16 @@ The ordinary Chat route remains the entry point for a new conversation. A person
 | What did I bring forward or snooze? | Revisioned preferences belonging to the signed-in user. Reordering a personal list does not assign work to anyone. |
 | What should happen to a Halo ticket or GitHub issue? | The connected system owns the underlying record. The private spaces in this slice do not prescribe intake or automate source changes. |
 
+## Shared correspondence
+
+A native Chat run generates a short title after the first successful response. The first share makes a connector thread visible in Chat, so it queues a `chat.presentation` platform job even if no agent ever runs. A connector can record unshared messages without sending them to a model. Until a title is available, Chat uses an excerpt from the opening message the reader can see.
+
+The source badge has a separate lifetime. Generate the label, icon and color from the connector subject alone. Store them once per organization, connector owner and exact subject. The source prompt never receives message text, sender details, tenant IDs or external conversation IDs. Only predefined icons and color tokens are accepted. The badge does not authenticate the sender or participate in address matching.
+
+Opening an older conversation with missing details requests only the missing fields. Browsing Recents does not submit a backlog of old conversations to a model. Different readers can observe their own jobs. Database locks serialize generation and the worker checks the stored fields again before using the model. Updating display details preserves the original activity timestamp. An owner can explicitly request regeneration with `POST /api/chat/conversations/{conversation_id}/presentation?regenerate=true`. Replacing the source style updates every matching thread in that scope. Shared readers cannot request replacement.
+
+Use the ordinary Chat message layout without a composer. Preserve supplied authors and show every reply separately. The reader grant does not expose private tool calls, results or agent events. Never infer a run, an agent identity or a duration from adjacent replies. In native Chat, count recorded tool calls once by call ID and display elapsed time only when the run supplies a duration.
+
 ## Next acceptance slices
 
 1. **Harness tools for threads.** Expose lookup of visible threads and child status, a follow-up addressed to an existing child, and a receipt for its result through the same services as Chat. Start with “find the Northbank review and tell its specialist the customer replied.” Reuse the child and its original authority, accept a retried follow-up once, and verify a child-only participant cannot read the parent. Personal filing and snoozing should use the caller’s own preferences.

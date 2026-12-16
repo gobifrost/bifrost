@@ -21,6 +21,8 @@ it("shows the agent as conversation context and groups deletion in chat actions"
 	);
 
 	expect(screen.getByText("Support agent")).toBeInTheDocument();
+	const timestamp = document.querySelector('time[datetime="2026-12-08T12:00:00Z"]');
+	expect(timestamp?.parentElement).toHaveClass("text-right", "fine-hover:group-hover:opacity-0");
 	expect(screen.getByText("Review access")).toHaveClass("truncate");
 	await user.click(
 		screen.getByRole("button", { name: "Chat actions for Review access" }),
@@ -147,6 +149,7 @@ it("offers only a link for shared read-only correspondence", async () => {
 				title: "Ticket 123",
 				updated_at: "2026-12-08T12:00:00Z",
 				read_only: true,
+				source_label: "Public Ticket",
 			}}
 			active={false}
 			onSelect={vi.fn()}
@@ -160,7 +163,8 @@ it("offers only a link for shared read-only correspondence", async () => {
 			}}
 		/>,
 	);
-	expect(screen.getByText("Shared · Read Only")).toBeVisible();
+	expect(screen.getByText("Public Ticket")).toBeVisible();
+	expect(screen.getByText("Read Only")).toBeVisible();
 	await user.click(screen.getByRole("button", { name: "Chat actions for Ticket 123" }));
 	expect(screen.getAllByRole("menuitem")).toHaveLength(1);
 	expect(screen.getByRole("menuitem", { name: "Copy Chat Link" })).toBeVisible();

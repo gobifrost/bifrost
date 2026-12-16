@@ -9,6 +9,19 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.models.orm.base import Base
 
 
+class ChatSourceStyle(Base):
+    """Reusable, display-only metadata. No message or external address IDs."""
+
+    __tablename__ = "chat_source_styles"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(256), primary_key=True)
+    label: Mapped[str | None] = mapped_column(String(60))
+    icon: Mapped[str | None] = mapped_column(String(24))
+    color: Mapped[str | None] = mapped_column(String(24))
+
+
 class AgentConversationAddress(Base):
     __tablename__ = "agent_conversation_addresses"
 

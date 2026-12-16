@@ -14,9 +14,14 @@ vi.mock("@tanstack/react-query", () => ({
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
-vi.mock("@/stores/chatStore", () => ({ useChatStore: vi.fn() }));
+const projections = vi.hoisted(() => ({} as Record<string, ChatProjection>));
+vi.mock("@/stores/chatStore", () => ({
+	useChatStore: (select: (state: { projectionsByConversation: typeof projections }) => boolean) =>
+		select({ projectionsByConversation: projections }),
+}));
 
-import { useConversations } from "./useChat";
+import { makeEmptyChatProjection, stageOptimisticUserTurn, type ChatProjection } from "@/lib/chat-runtime";
+import { useConversation, useConversations, useMessages } from "./useChat";
 
 it("scopes recents to the selected space while including saved work IDs", () => {
 	useConversations({
@@ -33,3 +38,24 @@ it("scopes recents to the selected space while including saved work IDs", () => 
 		},
 	});
 });
+
+it.each([useConversation, useMessages])(
+	"defers %s until the server accepts the first optimistic turn",
+	(useHistory) => {
+		const draft = stageOptimisticUserTurn(makeEmptyChatProjection("draft"), {
+			run_id: "run",
+			user_message_id: "question",
+			content: "Check a ticket",
+		});
+		projections.draft = draft;
+		useHistory("draft");
+		expect(useQuery.mock.lastCall?.[3]).toEqual({ enabled: false });
+		useHistory("existing");
+		expect(useQuery.mock.lastCall?.[3]).toEqual({ enabled: true });
+
+		draft.runs.run.status = "running";
+		useHistory("draft");
+		expect(useQuery.mock.lastCall?.[3]).toEqual({ enabled: true });
+		delete projections.draft;
+	},
+);

@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export async function openHeaderHelp(page: Page) {
 	await page
@@ -17,7 +17,21 @@ export async function toggleHeaderAppearance(
 	await page
 		.getByRole("menuitem", { name: "Appearance", exact: true })
 		.click();
-	await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+	const checkbox = page.getByRole("menuitemcheckbox", { name, exact: true });
+	const checked = (await checkbox.getAttribute("aria-checked")) === "true";
+	await checkbox.click();
+	await expect(
+		page.getByRole("menuitem", { name: "Appearance", exact: true }),
+	).toBeHidden();
+	if (name === "Dark Theme") {
+		// The root class changes before the old theme stops being painted.
+		await page.waitForFunction(
+			(wasDark) =>
+				document.documentElement.classList.contains("dark") !== wasDark,
+			checked,
+		);
+		await page.evaluate(() => document.activeViewTransition?.finished);
+	}
 }
 
 export async function openHeaderEditor(page: Page) {

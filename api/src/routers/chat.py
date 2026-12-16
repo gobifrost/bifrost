@@ -79,6 +79,7 @@ from src.services.chat_attachments import (
 from src.services.chat_runs import (
     _viewer_content_by_message_id,
     cancel_chat_run,
+    conversation_public,
     create_chat_run,
     get_chat_state,
     load_conversation_or_404,
@@ -96,7 +97,12 @@ from src.services.chat_work_preferences import (
     get_preference,
     save_preference,
 )
-from src.services.thread_access import accessible_threads, thread_messages
+from src.models.contracts.platform_jobs import PlatformJobAccepted
+from src.services.chat_presentation import queue_presentation
+from src.services.thread_access import (
+    ThreadAccessUnavailable, accessible_threads, require_thread_access, shared_conversation_public,
+    thread_messages, thread_title,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -393,10 +399,10 @@ async def list_conversations(
         included_ids.add(conversation.id)
         summaries.append(ConversationSummary(
             id=conversation.id,
-            agent_id=conversation.agent_id,
-            space_id=None,
-            agent_name=None,
-            title=" · ".join(str(part) for part in (access.address.address.get("subject"), access.address.address.get("external_conversation_id")) if part),
+            title=conversation.title or thread_title(access.opening),
+            source_label=access.style.label if access.style and access.style.label else "External Chat",
+            source_icon=access.style.icon if access.style else None,
+            source_color=access.style.color if access.style else None,
             updated_at=conversation.updated_at,
             last_message_preview=access.preview[:100] if access.preview else None,
             read_only=True,
@@ -469,6 +475,9 @@ async def get_conversation(
     caller, _ = await _chat_caller(db, user)
     conversation = await load_conversation_or_404(db, conversation_id, caller)
 
+    if conversation.channel == ADDRESSED_CHANNEL:
+        return await shared_conversation_public(db, conversation)
+
     # Get message count
     count_result = await db.execute(
         select(func.count(Message.id))
@@ -485,24 +494,31 @@ async def get_conversation(
     )
     last_message_at = last_msg_result.scalar_one_or_none()
 
-    return ConversationPublic(
-        id=conversation.id,
-        agent_id=conversation.agent_id,
-        user_id=None if conversation.channel == ADDRESSED_CHANNEL else conversation.user_id,
-        space_id=conversation.space_id,
-        channel=conversation.channel,
-        title=conversation.title,
-        is_active=conversation.is_active,
-        created_at=conversation.created_at,
-        updated_at=conversation.updated_at,
-        message_count=(
-            len(await thread_messages(db, conversation.id))
-            if conversation.channel == ADDRESSED_CHANNEL else message_count
-        ),
-        last_message_at=(None if conversation.channel == ADDRESSED_CHANNEL else last_message_at),
-        agent_name=conversation.agent.name if conversation.agent else None,
-        read_only=conversation.channel == ADDRESSED_CHANNEL,
-    )
+    return conversation_public(conversation, message_count, last_message_at=last_message_at)
+
+
+@router.post("/conversations/{conversation_id}/presentation")
+async def ensure_chat_presentation(
+    conversation_id: UUID, db: DbSession, user: CurrentActiveUser, regenerate: bool = False,
+) -> PlatformJobAccepted | None:
+    """Fill missing display details. Only the owner may replace existing details."""
+    caller, owner_id = await _chat_caller(db, user)
+    conversation = await db.get(Conversation, conversation_id)
+    if not conversation or not conversation.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation unavailable")
+    address = None
+    if conversation.channel == ADDRESSED_CHANNEL:
+        # An owner can manage a shared source without granting themselves a Chat item.
+        try:
+            access = await require_thread_access(db, caller, conversation_id, require_grant=not regenerate)
+        except ThreadAccessUnavailable as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation unavailable") from exc
+        if regenerate and not access.is_owner:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the owner can regenerate Chat details")
+        address = access.address
+    elif conversation.channel != "chat" or conversation.user_id != owner_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation unavailable")
+    return await queue_presentation(db, conversation, user, address=address, regenerate=regenerate)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)

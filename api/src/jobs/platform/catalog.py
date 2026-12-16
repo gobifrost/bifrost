@@ -287,6 +287,13 @@ _METADATA = MappingProxyType(
                 encrypt_payload=True,
             ),
             _metadata(
+                "chat.presentation",
+                "src.jobs.platform.chat_presentation",
+                "CHAT_PRESENTATION_DEFINITION",
+                PlatformJobPolicy(90, max_attempts=2, max_concurrency=4),
+                display_name="Chat Titles and Sources",
+            ),
+            _metadata(
                 "chat.video_generation",
                 "src.jobs.platform.video_generation",
                 "VIDEO_GENERATION_DEFINITION",

@@ -110,3 +110,12 @@ describe("formatRunDuration", () => {
 		expect(formatRunDuration(125_000)).toBe("2m 5s");
 	});
 });
+
+it("pairs measured run time with the recorded call count", () => {
+	renderWithProviders(
+		<ChatRunActivity isActive={false} durationMs={8200} toolCount={1}>
+			<span>Look up status</span>
+		</ChatRunActivity>,
+	);
+	expect(screen.getByRole("button", { name: "Worked for 8s 1 tool call" })).toBeVisible();
+});

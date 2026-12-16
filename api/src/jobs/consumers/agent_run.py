@@ -171,45 +171,6 @@ async def _load_run_as(
     )
 
 
-async def _generate_conversation_title(
-    db,
-    conversation: Conversation,
-    user_message: str,
-) -> str | None:
-    from src.services.llm import LLMMessage, get_llm_client
-
-    try:
-        llm_client = await get_llm_client(db)
-        response = await llm_client.complete(
-            messages=[
-                LLMMessage(
-                    role="system",
-                    content=(
-                        "Generate a very short, concise title (3-6 words max) for a "
-                        "conversation that starts with the following message. "
-                        "Respond with ONLY the title, no quotes or punctuation at the end."
-                    ),
-                ),
-                LLMMessage(role="user", content=user_message),
-            ],
-            max_tokens=1024,
-        )
-
-        if response.content:
-            title = response.content.strip().strip('"\'')
-            if len(title) > 100:
-                title = title[:97] + "..."
-            return title
-    except Exception as exc:
-        logger.warning(
-            "Failed to generate title for conversation %s: %s",
-            conversation.id,
-            exc,
-        )
-
-    return None
-
-
 class AgentRunConsumer:
     def __init__(self):
         self._session_factory = get_session_factory()
@@ -1116,22 +1077,15 @@ class AgentRunConsumer:
                 )
 
                 if not addressed and terminal_status == "completed" and conversation.title is None:
-                    title = None
-                    async with self._session_factory() as db:
-                        conv = await db.get(
-                            Conversation,
-                            conversation.id,
-                            with_for_update={"of": Conversation},
-                        )
-                        if conv is not None and conv.title is None:
-                            title = await _generate_conversation_title(
-                                db,
-                                conv,
-                                user_message,
-                            )
-                            if title:
-                                conv.title = title
-                                await db.commit()
+                    from src.services.chat_presentation import generate_title
+
+                    try:
+                        async with self._session_factory() as db:
+                            title = await generate_title(db, conversation.id, user_message)
+                            await db.commit()
+                    except Exception:
+                        logger.warning("Could not title Chat conversation %s", conversation.id)
+                        title = None
                     if title:
                         await publish_chat_run_event(
                             conversation_id=conversation.id,
