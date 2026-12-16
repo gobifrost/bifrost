@@ -1,0 +1,12 @@
+{
+  "key": "pr:1726",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: system tools publish their declared parameter types, so agent and MCP-gateway callers can pass workflow inputs to bifrost_workflow_execute; no new feature.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1726"
+    ]
+  }
+}
