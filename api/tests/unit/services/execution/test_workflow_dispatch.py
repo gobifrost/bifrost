@@ -333,3 +333,20 @@ async def test_agent_origin_survives_durable_acceptance_and_claim(harness):
         await session.commit()
     assert pending is not None
     assert (pending["execution_origin"], pending["agent_id"], pending["is_agent"]) == ("agent", agent_id, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorized", [True, False])
+async def test_personal_tool_owner_is_stamped_only_by_authorized_launch(harness, authorized):
+    """In-flight tools must remain readable by either API version during upgrade."""
+    execution_id = await _accept(
+        execution_origin="agent", agent_id=str(uuid4()), is_agent=True, personal_tool=authorized,
+        parameters={"interactive_tool_user_id": str(uuid4())},
+    )
+    execution = await harness.execution(execution_id)
+    assert execution is not None
+    context = execution.execution_context or {}
+    if authorized:
+        assert context["interactive_tool_user_id"] == str(execution.executed_by)
+    else:
+        assert "interactive_tool_user_id" not in context

@@ -8,6 +8,10 @@ from uuid import UUID
 
 ExecutionOrigin = Literal["agent", "human", "unknown"]
 
+# Keep the stored key stable across rolling upgrades. Both interactive and
+# scheduled tools must authorize the owner before writing this execution fact.
+PERSONAL_TOOL_USER_KEY = "interactive_tool_user_id"
+
 
 @dataclass(frozen=True)
 class ExecutionProvenance:

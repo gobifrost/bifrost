@@ -46,9 +46,11 @@ An administrator can turn off **Allow Personal Routines** for an organization. R
 
 The scheduler locks the routine and commits its next time, message, AgentRun and work dispatch together. Worker negotiation requires `agent.run` version 3 for these turns. The worker checks the owner, agent, schedule revision, organization and permissions at startup and at tool launch. Pausing, deleting or editing a routine invalidates queued work. An already running tool follows normal cancellation rules. A workflow can use a personal grant only when its own launch recorded the verified user. An arbitrary job with a matching user ID cannot opt itself in.
 
+During a rolling upgrade, old workers can claim ordinary turns and workflow tools. Only workers that support `agent.run` version 3 can claim a routine turn. Keep the stored `interactive_tool_user_id` key stable so both API versions can verify the owner of an in-flight workflow tool. Completion replaces the internal launch context with the public result.
+
 ### Remaining work
 
-- Rehearse an upgrade with older and newer workers together. The protocol tests verify capability matching in isolation.
+- Verify a rolling deployment with both worker versions serving live traffic. The isolated upgrade rehearsal covers migrations, worker claims and ownership checks.
 - Add per-organization spending controls and scoped administrator oversight of usage and status. Keep private instructions and transcripts out of the oversight view.
 - Treat channel routines as organization-managed work. Require an explicit execution identity, an authorized channel binding and a delivery receipt from the provider. Validate the destination at send time. Never transfer a private transcript or personal grant into a channel routine. Verify delivery with an approved test channel before enabling it.
 

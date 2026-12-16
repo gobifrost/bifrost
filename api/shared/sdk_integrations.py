@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared import access_checks
+from shared.execution_provenance import PERSONAL_TOOL_USER_KEY
 from src.services.authorization.enforce import external_credential_restrictions
 from src.core.log_safety import log_safe
 from src.services.authorization.enforce import (
@@ -170,7 +171,7 @@ async def require_personal_connection_caller(
         # Only the launch gate stamps this on a live execution. It is never
         # copied from parameters, a parent workflow, or a trigger payload.
         owner = await session.scalar(
-            select(Execution.execution_context["personal_tool_user_id"].as_string())
+            select(Execution.execution_context[PERSONAL_TOOL_USER_KEY].as_string())
             .where(Execution.id == runtime.credential_id)
         )
         if owner == str(principal.user_id):

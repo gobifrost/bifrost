@@ -269,6 +269,8 @@ async def {workflow_name}() -> dict:
                         select(Execution).where(Execution.workflow_id == workflow_id)
                     )).one()
                     owner = str(platform_admin.user_id)
+                    # Completion replaces internal launch metadata with the public context.
+                    assert "interactive_tool_user_id" not in (execution.execution_context or {})
                     assert execution.result == {"owner": owner, "personal": True}, execution.error_message
 
             asyncio.run(check_tool())
