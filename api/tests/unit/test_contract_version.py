@@ -459,7 +459,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Additive named GitHub connections and Solution reference discovery.
     # Optional Solution release tracking and automatic deployment settings.
     # Personal connections add optional fields and new commands.
-    "a9d5dd9ef25355e8e6aee0d593f22af00b198f1ffaad428e5979a8fb4e12426a"
+    # Organization control for personal routines is optional.
+    "f01cbf140512391afd371f7afcf997702810f1c97bafde102a1628d5b180d873"
 )
 
 

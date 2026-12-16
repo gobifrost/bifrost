@@ -7,7 +7,7 @@ import { usePresentationStore } from "@/stores/presentationStore";
  * Supports full markdown rendering for AI responses.
  */
 
-import { Bot, Check, Copy } from "lucide-react";
+import { Bot, CalendarClock, Check, Copy } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -205,6 +205,18 @@ function ChatMessageView({
 					data-pii-surface
 					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] border border-primary/15 bg-primary/5 px-4 py-3 text-foreground sm:max-w-[80%]"
 				>
+					{message.scheduled_at && (
+						<div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+							<CalendarClock className="size-3.5" aria-hidden="true" />
+							Scheduled Run
+							<span aria-hidden="true">·</span>
+							<time dateTime={message.scheduled_at}>
+								{new Date(message.scheduled_at).toLocaleString([], {
+									month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+								})}
+							</time>
+						</div>
+					)}
 					{author && (
 						<p className="mb-1 text-xs font-medium text-muted-foreground">
 							{author}

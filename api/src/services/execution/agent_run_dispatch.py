@@ -28,7 +28,7 @@ from src.models.orm.execution_workers import ExecutionWorkerClaim
 from src.models.orm.work_dispatches import WorkDispatch
 from src.services.memory_requests import AGENT_RUN_REQUEST_BYTES
 from src.services.work_dispatch import WAKE_AGENT_RUN, hand_off, stage_dispatch
-from src.worker.remote.protocol import ADDRESSED_AGENT_RUN_HANDLER
+from src.worker.remote.protocol import ADDRESSED_AGENT_RUN_HANDLER, SCHEDULED_AGENT_RUN_HANDLER
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +46,17 @@ def stage_agent_run(
     message: dict[str, Any],
 ) -> WorkDispatch:
     """Add the run's dispatch to the caller's transaction (with its row)."""
+    version = HANDLER_VERSION
+    if message.get("trigger_type") == ADDRESSED_TRIGGER:
+        version = ADDRESSED_AGENT_RUN_HANDLER[1]
+    elif context.get("trigger_source") == "chat.routine":
+        version = SCHEDULED_AGENT_RUN_HANDLER[1]
     return stage_dispatch(
         db,
         family=FAMILY,
         subject_id=run_id,
         handler=HANDLER,
-        handler_version=(
-            ADDRESSED_AGENT_RUN_HANDLER[1]
-            if message.get("trigger_type") == ADDRESSED_TRIGGER
-            else HANDLER_VERSION
-        ),
+        handler_version=version,
         message=message,
         payload=context,
         memory_request_bytes=AGENT_RUN_REQUEST_BYTES,

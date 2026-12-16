@@ -1,0 +1,12 @@
+{
+  "key": "pr:1732",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Personal routines are part of the planned Chat workspace milestone. Announce them together with Personal Connections in one update.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1732"
+    ]
+  }
+}

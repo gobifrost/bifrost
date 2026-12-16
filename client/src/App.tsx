@@ -207,8 +207,8 @@ const MCPCallback = lazyWithReload(() =>
 const Chat = lazyWithReload(() =>
 	import("@/pages/Chat").then((m) => ({ default: m.Chat })),
 );
-const ChatArtifacts = lazyWithReload(() =>
-	import("@/pages/ChatArtifacts").then((m) => ({ default: m.ChatArtifacts })),
+const ChatLibrary = lazyWithReload(() =>
+	import("@/pages/ChatLibrary").then((m) => ({ default: m.ChatLibrary })),
 );
 const ROIReports = lazyWithReload(() =>
 	import("@/pages/ROIReports").then((m) => ({
@@ -1200,19 +1200,17 @@ const routeElements = (
 					</ProtectedRoute>
 				}
 			/>
-			<Route
-				path="chat/artifacts"
-				element={
-					<ProtectedRoute
-						requirePermission={{
-							permission: "chat.execute",
-							at: "home",
-						}}
-					>
-						<ChatArtifacts />
-					</ProtectedRoute>
-				}
-			/>
+			{(["artifacts", "routines"] as const).map((view) => (
+				<Route
+					key={view}
+					path={`chat/${view}`}
+					element={
+						<ProtectedRoute requirePermission={{ permission: "chat.execute", at: "home" }}>
+							<ChatLibrary view={view} />
+						</ProtectedRoute>
+					}
+				/>
+			))}
 			{/* Execution Details */}
 			<Route
 				path="history/:executionId"

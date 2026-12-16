@@ -11,6 +11,9 @@ describe("routeRevealKey", () => {
 		expect(
 			routeRevealKey("/chat/artifacts", { preserveChatDraft: true }),
 		).toBe("/chat/artifacts");
+		expect(
+			routeRevealKey("/chat/routines", { preserveChatDraft: true }),
+		).toBe("/chat/routines");
 		expect(routeRevealKey("/agents", { preserveChatDraft: true })).toBe(
 			"/agents",
 		);

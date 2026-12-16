@@ -186,7 +186,7 @@ async def stage_workflow_run(
     record_exists: bool,
 ) -> AcceptedRun:
     """Add the run's durable records to the caller's transaction."""
-    from shared.execution_provenance import execution_provenance
+    from shared.execution_provenance import PERSONAL_TOOL_USER_KEY, execution_provenance
 
     validate_jsonb_text(pending, subject="Workflow run input")
     provenance = execution_provenance(pending.get("execution_origin"), pending.get("agent_id"))
@@ -216,8 +216,8 @@ async def stage_workflow_run(
                 api_key_id=UUID(pending["api_key_id"]) if pending["api_key_id"] else None,
                 execution_context={
                     "is_platform_admin": pending["is_platform_admin"],
-                    **({"interactive_tool_user_id": pending["user_id"]}
-                       if provenance.origin == "agent" and message.get("interactive_tool") is True else {}),
+                    **({PERSONAL_TOOL_USER_KEY: pending["user_id"]}
+                       if provenance.origin == "agent" and message.get("personal_tool") is True else {}),
                 },
                 execution_origin=provenance.origin,
                 execution_lane=execution_lane,

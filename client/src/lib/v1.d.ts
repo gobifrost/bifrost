@@ -7511,6 +7511,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Routines */
+        get: operations["get_routines_api_chat_routines_get"];
+        put?: never;
+        /** Create Routine */
+        post: operations["create_routine_api_chat_routines_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/routines/{routine_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Edit Routine */
+        put: operations["edit_routine_api_chat_routines__routine_id__put"];
+        post?: never;
+        /** Delete Routine */
+        delete: operations["delete_routine_api_chat_routines__routine_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/routines/{routine_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause Routine */
+        post: operations["pause_routine_api_chat_routines__routine_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/routines/{routine_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Routine */
+        post: operations["resume_routine_api_chat_routines__routine_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/spaces": {
         parameters: {
             query?: never;
@@ -17458,6 +17528,11 @@ export interface components {
          */
         ChatRunCreateRequest: {
             /**
+             * Timezone
+             * @description IANA time zone for scheduling from Chat.
+             */
+            timezone?: string | null;
+            /**
              * Conversation Id
              * @description Conversation to append to. Omit to create a new chat conversation.
              */
@@ -26365,6 +26440,8 @@ export interface components {
             role: components["schemas"]["MessageRole"];
             /** Content */
             content?: string | null;
+            /** Scheduled At */
+            scheduled_at?: string | null;
             /** Author */
             author?: string | null;
             /** Attachments */
@@ -27486,6 +27563,11 @@ export interface components {
              */
             tags?: string[];
             /**
+             * Personal Routines Enabled
+             * @default true
+             */
+            personal_routines_enabled: boolean;
+            /**
              * Id
              * Format: uuid
              */
@@ -27552,6 +27634,8 @@ export interface components {
             name?: string | null;
             /** Domain */
             domain?: string | null;
+            /** Personal Routines Enabled */
+            personal_routines_enabled?: boolean | null;
             /** Is Active */
             is_active?: boolean | null;
             /** Settings */
@@ -30188,6 +30272,75 @@ export interface components {
              * @description Workflow IDs assigned to the role
              */
             workflow_ids: string[];
+        };
+        /** RoutineDefinition */
+        RoutineDefinition: {
+            /** Name */
+            name: string;
+            /** Instructions */
+            instructions: string;
+            /** Run Date */
+            run_date?: string | null;
+            /**
+             * Cadence
+             * @enum {string}
+             */
+            cadence: "once" | "hourly" | "daily" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /** Local Time */
+            local_time: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Timezone */
+            timezone: string;
+        };
+        /** RoutineList */
+        RoutineList: {
+            /** Routines */
+            routines: components["schemas"]["RoutinePublic"][];
+            /** Can Schedule */
+            can_schedule: boolean;
+            /** Can Use Default */
+            can_use_default: boolean;
+            /** Limit */
+            limit: number;
+        };
+        /** RoutinePublic */
+        RoutinePublic: {
+            /** Name */
+            name: string;
+            /** Instructions */
+            instructions: string;
+            /** Run Date */
+            run_date?: string | null;
+            /**
+             * Cadence
+             * @enum {string}
+             */
+            cadence: "once" | "hourly" | "daily" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /** Local Time */
+            local_time: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Conversation Id
+             * Format: uuid
+             */
+            conversation_id: string;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Last Run Id */
+            last_run_id: string | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Last Run Status */
+            last_run_status?: string | null;
         };
         /** RunPayloadExportRequest */
         RunPayloadExportRequest: {
@@ -49812,6 +49965,185 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplyTuningResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_routines_api_chat_routines_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineList"];
+                };
+            };
+        };
+    };
+    create_routine_api_chat_routines_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutineDefinition"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_routine_api_chat_routines__routine_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutineDefinition"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_routine_api_chat_routines__routine_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_routine_api_chat_routines__routine_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_routine_api_chat_routines__routine_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
                 };
             };
             /** @description Validation Error */

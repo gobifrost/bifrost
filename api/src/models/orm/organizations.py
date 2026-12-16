@@ -37,6 +37,7 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String(255))
     domain: Mapped[str | None] = mapped_column(String(255), default=None)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    personal_routines_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     is_provider: Mapped[bool] = mapped_column(Boolean, default=False)
     settings: Mapped[dict] = mapped_column(JSONB, default={})
     # Free-form operator labels (e.g. "MSP", "Licence") for grouping and

@@ -68,6 +68,8 @@ from src.models.contracts.agents import (
     ChatArtifactUpdate,
     ToolCall,
 )
+from src.models.contracts.chat_routines import RoutineDefinition, RoutineList, RoutinePublic
+from src.services import chat_routines
 from src.models.enums import ADDRESSED_CHANNEL, MessageRole
 from src.models.orm import Artifact, Agent, Conversation, Message, MessageAttachment
 from src.services.ai_model_service import AIModelService
@@ -137,6 +139,44 @@ async def _chat_caller(db: DbSession, user: CurrentActiveUser) -> tuple[Caller, 
     if caller.ctx is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Chat caller is unavailable")
     return caller, caller.ctx.user_id
+
+
+@router.get("/routines")
+async def get_routines(db: DbSession, user: CurrentActiveUser) -> RoutineList:
+    caller, _ = await _chat_caller(db, user)
+    return await chat_routines.list_routines(db, caller)
+
+
+@router.post("/routines", status_code=201)
+async def create_routine(data: RoutineDefinition, db: DbSession, user: CurrentActiveUser) -> RoutinePublic:
+    caller, _ = await _chat_caller(db, user)
+    return await chat_routines.create_routine(db, caller, data)
+
+
+@router.put("/routines/{routine_id}")
+async def edit_routine(
+    routine_id: UUID, data: RoutineDefinition, db: DbSession, user: CurrentActiveUser,
+) -> RoutinePublic:
+    caller, _ = await _chat_caller(db, user)
+    return await chat_routines.change_routine(db, caller, routine_id, "edit", data)
+
+
+@router.post("/routines/{routine_id}/pause")
+async def pause_routine(routine_id: UUID, db: DbSession, user: CurrentActiveUser) -> RoutinePublic:
+    caller, _ = await _chat_caller(db, user)
+    return await chat_routines.change_routine(db, caller, routine_id, "pause")
+
+
+@router.post("/routines/{routine_id}/resume")
+async def resume_routine(routine_id: UUID, db: DbSession, user: CurrentActiveUser) -> RoutinePublic:
+    caller, _ = await _chat_caller(db, user)
+    return await chat_routines.change_routine(db, caller, routine_id, "resume")
+
+
+@router.delete("/routines/{routine_id}", status_code=204)
+async def delete_routine(routine_id: UUID, db: DbSession, user: CurrentActiveUser) -> None:
+    caller, _ = await _chat_caller(db, user)
+    await chat_routines.change_routine(db, caller, routine_id, "remove")
 
 
 @router.get("/spaces")
@@ -542,6 +582,7 @@ async def delete_conversation(
             detail=f"Conversation {conversation_id} not found",
         )
 
+    await chat_routines.retire_chat_schedule(db, conversation.id)
     conversation.is_active = False
     conversation.updated_at = datetime.now(timezone.utc)
     await db.flush()
@@ -937,6 +978,7 @@ async def get_messages(
             id=m.id,
             conversation_id=m.conversation_id,
             role=m.role,
+            scheduled_at=(m.thread_input or {}).get("scheduled_at"),
             content=(
                 viewer_content.get(m.id)
                 if conversation.channel == "specialist" and m.role == MessageRole.TOOL

@@ -170,6 +170,9 @@ vi.mock("./ChatInput", () => ({
 }));
 
 const toolCardProps = vi.hoisted(() => vi.fn());
+vi.mock("./RoutineConfirmation", () => ({
+	RoutineConfirmation: ({routineId}: {routineId: string}) => <div>Scheduled {routineId}</div>,
+}));
 vi.mock("./ToolExecutionCard", () => ({
 	ToolExecutionCard: (props: Record<string, unknown>) => {
 		toolCardProps(props);
@@ -606,6 +609,24 @@ describe("ChatWindow — messages render & send", () => {
 				toolCallMessage,
 			}),
 		);
+	});
+
+	it("keeps one routine receipt outside collapsed activity and ignores other tools", () => {
+		const tool = {
+			id: "tool-1", role: "tool_call", tool_name: "schedule_routine",
+			tool_call_id: "schedule", tool_state: "completed",
+			tool_result: { routine_id: "weekly" }, created_at: "2026-12-13T00:00:01Z",
+		};
+		messagesRef.data = [
+			{ id: "user-1", role: "user", content: "Every Friday", created_at: "2026-12-13T00:00:00Z" },
+			tool,
+			{ ...tool, id: "tool-2", tool_call_id: "duplicate" },
+			{ ...tool, id: "tool-3", tool_call_id: "other", tool_name: "search", tool_result: {routine_id: "other"} },
+			{ id: "assistant-1", role: "assistant", content: "Scheduled.", duration_ms: 10, created_at: "2026-12-13T00:00:02Z" },
+		];
+		renderWithProviders(<ChatWindow conversationId="c-1" />);
+		expect(screen.getByText("Scheduled weekly").closest("[inert]")).toBeNull();
+		expect(screen.queryByText("Scheduled other")).toBeNull();
 	});
 
 	it("renders a persisted connection request without replaying the Chat turn", async () => {

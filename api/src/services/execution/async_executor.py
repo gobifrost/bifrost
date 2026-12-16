@@ -66,7 +66,7 @@ def _pending_run(
     event: dict[str, Any] | None = None,
     dispatch_metadata: dict[str, Any] | None = None,
     trusted_app_context: bool = False,
-    interactive_tool: bool = False,
+    personal_tool: bool = False,
     artifact_workspace_id: str | None = None,
     is_agent: bool = False,
     execution_origin: str = "unknown",
@@ -112,9 +112,9 @@ def _pending_run(
     }
     if dispatch_metadata is not None:
         message["dispatch_metadata"] = dispatch_metadata
-    if interactive_tool:
+    if personal_tool:
         # Server-only launch metadata, independent of workflow parameters.
-        message["interactive_tool"] = True
+        message["personal_tool"] = True
     if trusted_app_context:
         # Set only by a server authorization path, never from request JSON.
         message["trusted_app_context"] = True
@@ -166,7 +166,7 @@ async def enqueue_workflow_execution(
     file_path: str | None = None,
     dispatch_metadata: dict[str, Any] | None = None,
     trusted_app_context: bool = False,
-    interactive_tool: bool = False,
+    personal_tool: bool = False,
     *,
     lineage: RunLineage | None,
 ) -> str:
@@ -204,7 +204,7 @@ async def enqueue_workflow_execution(
         file_path=file_path,
         dispatch_metadata=dispatch_metadata,
         trusted_app_context=trusted_app_context,
-        interactive_tool=interactive_tool,
+        personal_tool=personal_tool,
         thread_trigger=(
             context.thread_trigger.model_dump(mode="json")
             if context.thread_trigger is not None

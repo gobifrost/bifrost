@@ -63,6 +63,7 @@ def _control(lease: FakeLease, **kwargs) -> ControlPlane:
 # control between hosts must not add, drop or retime any of these tasks.
 LEGACY_SCHEDULES = {
     "app_sdk_upgrades": ("interval", {"minutes": 1}, True),
+    "personal_routines": ("cron", {"minute": "*/1"}, False),
     "schedule_processor": ("cron", {"minute": "*/1"}, False),
     "summary_backfill_reconciliation": ("interval", {"seconds": 60}, True),
     "deferred_execution_promoter": ("interval", {"seconds": 60}, True),

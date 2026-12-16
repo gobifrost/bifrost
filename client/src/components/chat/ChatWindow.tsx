@@ -9,6 +9,7 @@ import { useEffect, useRef, useMemo, useState, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Bot, MessageSquare } from "lucide-react";
 import { MessageHistoryError } from "./MessageHistoryError";
+import { RoutineConfirmation } from "./RoutineConfirmation";
 import { ChatMessage } from "./ChatMessage";
 import { ChatAttachmentList } from "./ChatAttachmentList";
 import { ChatInput } from "./ChatInput";
@@ -704,9 +705,15 @@ export function ChatWindow({
 
 	// A sign-in is an action for the user, even when tool activity is collapsed.
 	// Streaming and persisted messages can refer to the same failed call.
-	const connectionCards = (items: TimelineItem[]) => {
+	const turnCards = (items: TimelineItem[]) => {
 		const requests = new Map<string, NeedsReauthMetadata>();
-		function collect(result: unknown) {
+		const routines = new Set<string>();
+		function collect(name: string | null | undefined, result: unknown) {
+			if (name === "schedule_routine" && result && typeof result === "object"
+				&& "routine_id" in result && typeof result.routine_id === "string") {
+				routines.add(result.routine_id);
+				return;
+			}
 			const metadata = extractNeedsReauth(result);
 			if (metadata?.connection_id) {
 				requests.set(`${metadata.kind ?? "mcp_server"}:${metadata.connection_id}`, metadata);
@@ -714,10 +721,11 @@ export function ChatWindow({
 		}
 		for (const item of items) {
 			if (item.type === "tool_group") {
-				for (const tool of item.data) collect(tool.tool_result);
+				for (const tool of item.data) collect(tool.tool_name, tool.tool_result);
 			} else if (item.type === "message") {
 				for (const tool of item.data.tool_calls ?? []) {
 					collect(
+						tool.name,
 						getToolExecution(conversationId, tool.id)?.result ??
 						toolCallMessages.get(tool.id)?.tool_result ??
 						toolResultMessages.get(tool.id)?.tool_result,
@@ -725,9 +733,14 @@ export function ChatWindow({
 				}
 			}
 		}
-		return Array.from(requests, ([key, metadata]) => (
-			<NeedsReauthCard key={key} metadata={metadata} />
-		));
+		return (
+			<>
+				{Array.from(routines, (id) => <RoutineConfirmation key={id} routineId={id} />)}
+				{Array.from(requests, ([key, metadata]) => (
+					<NeedsReauthCard key={key} metadata={metadata} />
+				))}
+			</>
+		);
 	};
 
 	const renderTimelineItem = (
@@ -827,7 +840,7 @@ export function ChatWindow({
 				<div className="max-w-4xl mx-auto pt-2 sm:pt-4">
 					{/* Unified user turns and their progressive activity */}
 					{preludeItems.map((item) => renderTimelineItem(item))}
-					{!readOnly && connectionCards(preludeItems)}
+					{!readOnly && turnCards(preludeItems)}
 					{turns.map((turn, turnIndex) => {
 						const assistantIndexes = turn.activity
 							.map((item, index) =>
@@ -953,7 +966,7 @@ export function ChatWindow({
 								{errors.map((item) => renderTimelineItem(item))}
 								{finalAssistant &&
 									renderTimelineItem(finalAssistant)}
-								{connectionCards(turn.activity)}
+								{turnCards(turn.activity)}
 							</div>
 						);
 					})}

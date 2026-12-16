@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared import access_checks
+from shared.execution_provenance import PERSONAL_TOOL_USER_KEY
 from src.services.authorization.enforce import external_credential_restrictions
 from src.core.log_safety import log_safe
 from src.services.authorization.enforce import (
@@ -113,12 +114,12 @@ def personal_reauth_error(
 async def require_personal_connection_caller(
     caller: Caller, session: AsyncSession | None = None
 ) -> None:
-    """Allow only a provably direct-human workflow or a browser user.
+    """Require a direct user or a tool explicitly authorized for that user.
 
     A runtime credential alone is not authority to use personal OAuth. The
     live workflow must run for its initiating user, either directly or as an
-    explicitly interactive tool. Unattended agents, services, embeds, workload
-    tokens and unknown provenance fail closed.
+    interactive or personal routine tool. Other agents, services, embeds,
+    workload tokens and unknown provenance fail closed.
     """
     principal = caller.principal
     if (
@@ -168,9 +169,9 @@ async def require_personal_connection_caller(
         from src.models.orm.executions import Execution
 
         # Only the launch gate stamps this on a live execution. It is never
-        # copied from parameters, a parent workflow, or a scheduled trigger.
+        # copied from parameters, a parent workflow, or a trigger payload.
         owner = await session.scalar(
-            select(Execution.execution_context["interactive_tool_user_id"].as_string())
+            select(Execution.execution_context[PERSONAL_TOOL_USER_KEY].as_string())
             .where(Execution.id == runtime.credential_id)
         )
         if owner == str(principal.user_id):

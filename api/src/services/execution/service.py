@@ -504,7 +504,7 @@ async def _enqueue_workflow_async(
     trusted_app_context: bool = False,
     *,
     lineage: RunLineage | None,
-    interactive_tool: bool = False,
+    personal_tool: bool = False,
     result_wait_seconds: int | None = None,
 ) -> WorkflowExecutionResponse:
     """
@@ -529,7 +529,7 @@ async def _enqueue_workflow_async(
         sync=sync,
         dispatch_metadata=dispatch_metadata,
         trusted_app_context=trusted_app_context,
-        interactive_tool=interactive_tool,
+        personal_tool=personal_tool,
         lineage=lineage,
     )
 
@@ -632,7 +632,7 @@ async def execute_tool(
     sync: bool = True,
     *,
     lineage: RunLineage | None,
-    interactive_tool: bool = False,
+    personal_tool: bool = False,
     thread_trigger: dict[str, Any] | None = None,
     result_wait_seconds: int | None = None,
 ) -> WorkflowExecutionResponse:
@@ -712,5 +712,5 @@ async def execute_tool(
         sync=sync,
         lineage=lineage,
         result_wait_seconds=result_wait_seconds,
-        interactive_tool=interactive_tool,
+        personal_tool=personal_tool,
     )
