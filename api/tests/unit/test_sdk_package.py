@@ -42,6 +42,7 @@ _SRC_FILES = [
     "brand-palette.ts",
     "bifrost-header.tsx",
     "errors.ts",
+    "connection-error.ts",
     "hosted-binding.tsx",
     "hosted-contract.ts",
     "hosted-loader.ts",
@@ -168,6 +169,7 @@ def test_build_sdk_tarball_shape_and_exports():
         assert "package/package.json" in names
         assert "package/dist/index.mjs" in names
         assert "package/types/hosted-binding.d.ts" in names
+        assert "package/types/connection-error.d.ts" in names
 
         pkg_file = tar.extractfile("package/package.json")
         assert pkg_file is not None
@@ -187,7 +189,7 @@ def test_build_sdk_tarball_shape_and_exports():
         assert bundle_file is not None
         bundle = bundle_file.read().decode()
         for sym in (
-            "BifrostProvider", "useWorkflow", "useWorkflowQuery",
+            "BifrostProvider", "useWorkflow", "useWorkflowQuery", "isConnectionRequiredError",
             "useWorkflowMutation", "useTable", "tables", "BifrostHeader",
             "useUser", "RequireRole", "useBranding", "useOrganizations",
         ):

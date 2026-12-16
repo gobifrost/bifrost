@@ -122,6 +122,7 @@ COPY client/src/lib/app-sdk/provider.tsx \
      client/src/lib/app-sdk/brand-palette.ts \
      client/src/lib/app-sdk/bifrost-header.tsx \
      client/src/lib/app-sdk/errors.ts \
+     client/src/lib/app-sdk/connection-error.ts \
      client/src/lib/app-sdk/hosted-binding.tsx \
      client/src/lib/app-sdk/hosted-contract.ts \
      client/src/lib/app-sdk/hosted-loader.ts \
