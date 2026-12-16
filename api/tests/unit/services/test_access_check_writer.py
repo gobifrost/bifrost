@@ -784,11 +784,11 @@ async def test_a_stale_claim_never_releases_its_successors(db_session: AsyncSess
     stale = await writer.reserve(note)
     assert stale is not None
     # The claim expired and another judgement took the decision.
-    await redis.set(stale.key, "successor", ex=300)
+    await redis.hset(stale.key, stale.field, "successor")
 
     await writer.settle(stale, done=False)
 
-    assert await redis.get(stale.key) == "successor"
+    assert await redis.hget(stale.key, stale.field) == "successor"
 
 
 async def test_a_stale_claim_cannot_keep_the_decision_for_the_day(db_session: AsyncSession) -> None:
@@ -796,11 +796,11 @@ async def test_a_stale_claim_cannot_keep_the_decision_for_the_day(db_session: As
     note = _power("agents.read", uuid4())
     stale = await writer.reserve(note)
     assert stale is not None
-    await redis.set(stale.key, "successor", ex=300)
+    await redis.hset(stale.key, stale.field, "successor")
 
     await writer.settle(stale, done=True)
 
-    assert await redis.ttl(stale.key) <= 300
+    assert await redis.hget(stale.key, stale.field) == "successor"
     assert await writer.reserve(note) is None
 
 
@@ -815,8 +815,69 @@ async def test_a_held_claim_is_kept_for_the_day_or_released(db_session: AsyncSes
     await writer.settle(released, done=False)
 
     assert await redis.ttl(kept.key) > 300
-    assert await redis.get(kept.key) == "done"
-    assert await redis.exists(released.key) == 0
+    assert await redis.hget(kept.key, kept.field) == "done"
+    assert await redis.hexists(released.key, released.field) == 0
+
+
+async def test_markers_for_one_run_share_a_hash_without_extending_its_day(db_session: AsyncSession) -> None:
+    redis, writer = await _writer(db_session)
+    first = await writer.reserve(_power("agents.read", uuid4()))
+    assert first is not None
+    await writer.settle(first, done=True)
+    keys = [key async for key in redis.scan_iter(match=f"bifrost:access_check:{writer.run_key}:*")]
+    assert keys == [writer.marker_key]
+    assert 300 < await redis.ttl(writer.marker_key) <= 86_400
+
+    await redis.expire(writer.marker_key, 100)
+    second = await writer.reserve(_power("agents.read", uuid4()))
+    assert second is not None
+    await writer.settle(second, done=True)
+
+    # A decision recorded late in the window does not extend the hash's day.
+    assert await redis.ttl(writer.marker_key) <= 100
+    assert await redis.hlen(writer.marker_key) == 2
+
+
+async def test_an_expired_in_flight_marker_can_be_taken_over(db_session: AsyncSession) -> None:
+    redis, writer = await _writer(db_session)
+    note = _power("agents.read", uuid4())
+    stale = await writer.reserve(note)
+    assert stale is not None
+    await redis.hset(stale.key, stale.field, "expired:1")
+
+    successor = await writer.reserve(note)
+
+    assert successor is not None and successor.field == stale.field
+    await writer.settle(successor, done=True)
+    assert await redis.hget(stale.key, stale.field) == "done"
+
+
+async def test_many_distinct_decisions_share_one_hash_and_are_deduplicated(
+    db_session: AsyncSession,
+) -> None:
+    home = await _org(db_session)
+    person = await _person(db_session, home)
+    # 1,025 decisions create 2,050 markers (judging + write), exceeding the
+    # 2,048-marker cap considered for an earlier draft.
+    notes = [
+        Note("policy", None, {"today": True, "model": True, "missing": [], "table": f"t{index}"})
+        for index in range(1_025)
+    ]
+
+    def collector() -> Collector:
+        return _person_collector(person.id, *notes)
+
+    await flush(db_session, collector(), **ROUTE)
+    assert len(await _person_rows(db_session, person.id)) == 1_025
+    from src.core.cache.redis_client import get_shared_redis
+
+    redis = await get_shared_redis()
+    marker_key = f"bifrost:access_check:person:{person.id}:markers"
+    assert await redis.hlen(marker_key) == 2_050
+
+    await flush(db_session, collector(), **ROUTE)
+    assert len(await _person_rows(db_session, person.id)) == 1_025
+    assert await redis.hlen(marker_key) == 2_050
 
 
 async def test_agent_checks_keep_the_person_and_run_without_permission_passes(db_session: AsyncSession) -> None:
@@ -954,6 +1015,83 @@ async def test_a_captured_permission_success_without_a_row_skips_the_audit_fk_lo
 
     assert fk_lookups == []
     assert await _person_rows(db_session, person.id) == []
+    from src.core.cache.redis_client import get_shared_redis
+
+    redis = await get_shared_redis()
+    assert not await redis.exists(f"bifrost:access_check:person:{person.id}:markers")
+
+
+async def test_a_captured_success_does_not_suppress_a_later_denial(db_session: AsyncSession) -> None:
+    from shared import access_checks
+    from fastapi import HTTPException
+    from sqlalchemy import delete
+    from src.core.principal import UserPrincipal
+    from src.services.authorization.enforce import load_caller, require_permission
+
+    home = await _org(db_session)
+    person = await _impersonator(db_session, home, home)
+    principal = UserPrincipal(user_id=person.id, email=person.email, organization_id=home.id)
+    token = access_checks.collect_person(person.id)
+    try:
+        caller = await load_caller(db_session, principal)
+        require_permission(caller, "users.impersonate", home.id)
+        success = access_checks.current()
+    finally:
+        access_checks.stop_collecting(token)
+    assert success is not None
+    await flush(db_session, success, **ROUTE)
+    assert await _person_rows(db_session, person.id) == []
+
+    await db_session.execute(delete(UserRole).where(UserRole.user_id == person.id))
+    await db_session.flush()
+    token = access_checks.collect_person(person.id)
+    try:
+        caller = await load_caller(db_session, principal)
+        with pytest.raises(HTTPException):
+            require_permission(caller, "users.impersonate", home.id)
+        denial = access_checks.current()
+    finally:
+        access_checks.stop_collecting(token)
+    assert denial is not None
+
+    await flush(db_session, denial, **ROUTE)
+    [row] = await _person_rows(db_session, person.id)
+    assert (row.action, row.outcome, row.resource_type) == ("access.check", "failure", "permission")
+    assert row.details is not None and row.details["enforced"] is True
+
+    await flush(db_session, denial, **ROUTE)
+    assert len(await _person_rows(db_session, person.id)) == 1
+
+
+async def test_a_settle_failure_after_commit_is_contained_and_the_claim_stays_in_flight(
+    db_session: AsyncSession, caplog
+) -> None:
+    from src.services import access_check_writer
+
+    home, other = await _org(db_session), await _org(db_session)
+    person = await _person(db_session, home)
+    collector = _person_collector(person.id, _power("agents.read", other.id))
+    real_settle = access_check_writer._Writer.settle
+    calls = 0
+
+    async def failing_once(self, claim, *, done):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("redis unavailable")
+        return await real_settle(self, claim, done=done)
+
+    with patch.object(access_check_writer._Writer, "settle", failing_once), caplog.at_level(logging.WARNING):
+        await flush(db_session, collector, **ROUTE)
+
+    assert "access checks not written" in caplog.text
+    [row] = await _person_rows(db_session, person.id)
+    assert (row.action, row.outcome) == ("access.check", "failure")
+
+    # The unset write marker is still held by the failed settle, so a retry
+    # during its in-flight lease does not write the row again.
+    await flush(db_session, _person_collector(person.id, _power("agents.read", other.id)), **ROUTE)
+    assert len(await _person_rows(db_session, person.id)) == 1
 
 
 async def test_an_undecided_note_in_a_mixed_collector_reloads_current_authority(db_session: AsyncSession) -> None:

@@ -2250,8 +2250,11 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     "src.routers.platform.workers.list_pools": (2, "Worker pool diagnostics."),
     "src.routers.platform.workers.recycle_all_processes": (2, "Checks a pool exists before asking it to recycle."),
     "src.routers.platform.workers.recycle_process": (1, "Checks a pool exists before asking it to recycle."),
+    "src.services.access_check_writer._Writer._claim": (
+        1, "Atomic marker claim: whether a decision is held, complete, or available for this report-only write.",
+    ),
     "src.services.access_check_writer._Writer.settle": (
-        2, "Checks audit-write claim ownership before retaining or releasing a diagnostic deduplication marker.",
+        1, "Checks marker ownership before retaining or releasing a diagnostic deduplication marker.",
     ),
     "src.services.access_check_writer._Writer._write_once": (
         1,

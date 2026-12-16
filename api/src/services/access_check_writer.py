@@ -7,9 +7,15 @@ permission successes are not sampled. Missing facts produce coverage gaps.
 
 Each decision is deduplicated per run or direct user for a day. Enforced Run As
 is recorded on every call. Redis claims prevent concurrent duplicate writes.
-Unloaded objects are resolved here; objects owned by the requester need no
-additional ownership permission check. Writer failures never raise into the
-request.
+Markers for a run or direct user share one Redis hash with a fixed one-day
+lifetime from its first marker: every marker in that window expires together,
+so a decision first recorded late in the window is deduplicated only for the
+remainder, and a claim in flight when the window ends is lost. Captured
+enforced decisions skip the judging marker and only claim the row's write
+marker, so Redis memory grows with active runs and distinct written decisions
+per window rather than per-marker key overhead. Unloaded objects are resolved
+here; objects owned by the requester need no additional ownership permission
+check. Writer failures never raise into the request.
 """
 
 from __future__ import annotations
@@ -178,30 +184,61 @@ def _written(
     return False
 
 
-# A marker's value is the token of the judgement or write holding it, or
-# _DONE once that work is complete for the day.
+# A marker's value is the token of the judgement or write holding it with its
+# expiry in milliseconds, or _DONE once that work is complete for the day.
 _DONE = "done"
 
+# Claim a hash field unless it is held or complete. An expired in-flight token
+# may be taken over. The hash gets one fixed one-day window on first use; all
+# of a run's markers expire together, so an active user cannot retain markers
+# forever. Redis TIME keeps replicas with skewed clocks on one deadline.
+# ARGV: field, token, in_flight_seconds, done, dedupe_seconds. Returns the
+# stored claim value when acquired, or nil when another holder owns the field.
+_CLAIM_SCRIPT = """
+local now = redis.call('time')
+local now_ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+local existing = redis.call('hget', KEYS[1], ARGV[1])
+if existing then
+    if existing == ARGV[4] then
+        return nil
+    end
+    local deadline = tonumber(string.match(existing, ':(%d+)$'))
+    if (not deadline) or deadline > now_ms then
+        return nil
+    end
+end
+local value = ARGV[2] .. ':' .. string.format('%.0f', now_ms + tonumber(ARGV[3]) * 1000)
+redis.call('hset', KEYS[1], ARGV[1], value)
+if redis.call('ttl', KEYS[1]) < 0 then
+    redis.call('expire', KEYS[1], ARGV[5])
+end
+return value
+"""
+
 # Settle a claim only while it is still ours: a claim that expired and was
-# taken by another judgement is left alone. ARGV: token, then the new TTL in
-# seconds (keep as done) or nothing (release).
+# taken by another judgement is left alone. ARGV: field, expected value,
+# keep flag, done value.
 _SETTLE_SCRIPT = """
-if redis.call('get', KEYS[1]) ~= ARGV[1] then
+if redis.call('hget', KEYS[1], ARGV[1]) ~= ARGV[2] then
     return 0
 end
-if ARGV[2] then
-    return redis.call('set', KEYS[1], ARGV[3], 'EX', ARGV[2])
+if ARGV[3] == '1' then
+    redis.call('hset', KEYS[1], ARGV[1], ARGV[4])
+else
+    redis.call('hdel', KEYS[1], ARGV[1])
 end
-return redis.call('del', KEYS[1])
+return 1
 """
 
 
 @dataclass(frozen=True)
 class Claim:
-    """A marker this judgement holds: its key and the token proving it."""
+    """A marker this judgement holds: its hash key, field and stored value
+    proving ownership."""
 
     key: str
-    token: str
+    field: str
+    value: str
 
 
 class _Writer:
@@ -220,8 +257,9 @@ class _Writer:
             if collector.direct and not collector.is_run
             else str(collector.execution_id or f"run-user:{collector.run_user_id}")
         )
+        self.marker_key = f"bifrost:access_check:{self.run_key}:markers"
 
-    def _key(self, *parts: Any) -> str:
+    def _field(self, *parts: Any) -> str:
         provenance = (
             ()
             if self.collector.impersonated_by_user_id is None
@@ -232,26 +270,42 @@ class _Writer:
                 self.collector.impersonation_session_id,
             )
         )
-        digest = hashlib.sha256(
+        return hashlib.sha256(
             "|".join(
                 str(part)
                 for part in (*provenance, *parts)
             ).encode()
         ).hexdigest()[:16]
-        return f"bifrost:access_check:{self.run_key}:{digest}"
 
-    async def _claim(self, key: str) -> Claim | None:
-        """Hold ``key`` briefly, unless someone holds it or it was kept for the day."""
-        token = uuid4().hex
-        return Claim(key, token) if await self.redis.set(key, token, nx=True, ex=_IN_FLIGHT_SECONDS) else None
+    async def _claim(self, field: str) -> Claim | None:
+        """Hold ``field`` briefly, unless someone holds it or it was kept for
+        the day."""
+        value = await self.redis.eval(
+            _CLAIM_SCRIPT,
+            1,
+            self.marker_key,
+            field,
+            uuid4().hex,
+            _IN_FLIGHT_SECONDS,
+            _DONE,
+            _DEDUPE_SECONDS,
+        )
+        if value is None:
+            return None
+        return Claim(self.marker_key, field, value)
 
     async def settle(self, claim: Claim, *, done: bool) -> None:
         """Keep a claim for the day when its work is done, release it when
         not (a later request does the work); only while it is still ours."""
-        if done:
-            await self.redis.eval(_SETTLE_SCRIPT, 1, claim.key, claim.token, _DEDUPE_SECONDS, _DONE)
-        else:
-            await self.redis.eval(_SETTLE_SCRIPT, 1, claim.key, claim.token)
+        await self.redis.eval(
+            _SETTLE_SCRIPT,
+            1,
+            claim.key,
+            claim.field,
+            claim.value,
+            "1" if done else "0",
+            _DONE,
+        )
 
     async def _insert(self, **row: Any) -> None:
         if self._defer_audit_run_user_id:
@@ -269,11 +323,14 @@ class _Writer:
         """Insert the audit ``row`` unless it was written for ``parts`` today;
         whether the row exists. The day's marker is kept only once the row is
         committed, so a row another writer is still inserting does not exist
-        yet: that writer may fail, and then a later attempt must write it."""
-        key = self._key(*parts)
-        claim = await self._claim(key)
+        yet: that writer may fail, and then a later attempt must write it. A
+        settle failure after commit is contained by ``flush``; the claim stays
+        in flight for up to 300 seconds and a later retry may write the row
+        again."""
+        field = self._field(*parts)
+        claim = await self._claim(field)
         if claim is None:
-            return await self.redis.get(key) == _DONE
+            return await self.redis.hget(self.marker_key, field) == _DONE
         try:
             await self._insert(**row)
         except Exception:
@@ -290,7 +347,7 @@ class _Writer:
     async def reserve(self, note: Note) -> Claim | None:
         """Claim judging ``note`` unless it was judged for this run or person
         today, or is being judged now."""
-        return await self._claim(self._key("judged", *self._decision(note)))
+        return await self._claim(self._field("judged", *self._decision(note)))
 
     async def gap(self, kind: str, reason: str, user_id: UUID | None = None) -> bool:
         return await self._write_once(["gap", kind, self.operation, reason], **self._gap_row(kind, reason, user_id))
@@ -411,7 +468,11 @@ async def _write(db: AsyncSession, collector: Collector, *, operation: str, rout
     writer = _Writer(db, await get_shared_redis(), collector, operation)
     notes: list[tuple[Note, Claim | None]] = []
     for note in collector.notes:
-        if "gap" in note.facts or _every_call(note):
+        # Captured decisions already hold the exact judgment from the request:
+        # no judging marker is needed, a row that is not written does no Redis
+        # work, and a written row is deduplicated by its outcome-bearing write
+        # marker. That also lets a later denial write after an earlier success.
+        if "gap" in note.facts or _every_call(note) or _uses_captured_authority(note):
             notes.append((note, None))
         elif (claim := await writer.reserve(note)) is not None:
             notes.append((note, claim))
