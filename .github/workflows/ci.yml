@@ -216,13 +216,21 @@ jobs:
   build-dev-api-candidate:
     if: github.event_name == 'merge_group'
     needs: [prepare-dev-product-updates]
-    runs-on: ubuntu-latest
-    name: Build API Dev Candidate
+    runs-on: ${{ matrix.runner }}
+    name: Build API Dev Candidate (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     steps:
       - name: Checkout exact merge candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -252,42 +260,94 @@ jobs:
         with:
           context: .
           file: ./api/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           push: true
-          tags: ghcr.io/${{ env.API_IMAGE }}:candidate-${{ github.sha }}
+          tags: ghcr.io/${{ env.API_IMAGE }}:candidate-${{ github.sha }}-${{ matrix.arch }}
           build-args: BIFROST_VERSION=${{ steps.version.outputs.version }}
           # Keep build caches in the registry with the candidate artifacts.
           # Actions cache export returned not_found after a successful image push.
-          cache-from: type=registry,ref=ghcr.io/${{ env.API_IMAGE }}:buildcache
-          cache-to: type=registry,ref=ghcr.io/${{ env.API_IMAGE }}:buildcache,mode=max
+          cache-from: type=registry,ref=ghcr.io/${{ env.API_IMAGE }}:buildcache-${{ matrix.arch }}
+          cache-to: type=registry,ref=ghcr.io/${{ env.API_IMAGE }}:buildcache-${{ matrix.arch }},mode=max
 
       - name: Exercise the exact API candidate artifact
         env:
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
         run: scripts/ci-check.sh api-candidate "ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}" "$EXPECTED_VERSION"
 
-      - name: Sign API candidate digest
-        uses: ./.github/actions/sign-image
-        with:
-          image: ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}
-
-      - name: Attest API candidate provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ghcr.io/${{ env.API_IMAGE }}
-          subject-digest: ${{ steps.api.outputs.digest }}
-          push-to-registry: true
-
-  build-dev-client-candidate:
+  publish-dev-api-candidate:
     if: github.event_name == 'merge_group'
-    needs: [prepare-dev-product-updates]
+    needs: [build-dev-api-candidate]
     runs-on: ubuntu-latest
-    name: Build Client Dev Candidate
+    name: Publish API Dev Candidate
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge per-architecture API candidate digests
+        id: index
+        run: |
+          set -euo pipefail
+          INDEX="ghcr.io/${{ env.API_IMAGE }}:candidate-${GITHUB_SHA}"
+          docker buildx imagetools create \
+            --tag "$INDEX" \
+            "ghcr.io/${{ env.API_IMAGE }}:candidate-${GITHUB_SHA}-amd64" \
+            "ghcr.io/${{ env.API_IMAGE }}:candidate-${GITHUB_SHA}-arm64"
+          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
+          for platform in linux/amd64 linux/arm64; do
+            case " $PLATFORMS " in
+              *" $platform "*) ;;
+              *) echo "Missing $platform in API candidate: $PLATFORMS" >&2; exit 1;;
+            esac
+          done
+          DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
+          case "$DIGEST" in sha256:*) ;; *) echo "Invalid API candidate digest: $DIGEST" >&2; exit 1;; esac
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Sign API candidate digest
+        uses: ./.github/actions/sign-image
+        with:
+          image: ghcr.io/${{ env.API_IMAGE }}@${{ steps.index.outputs.digest }}
+
+      - name: Attest API candidate provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ env.API_IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+
+  build-dev-client-candidate:
+    if: github.event_name == 'merge_group'
+    needs: [prepare-dev-product-updates]
+    runs-on: ${{ matrix.runner }}
+    name: Build Client Dev Candidate (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout exact merge candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -318,23 +378,67 @@ jobs:
           context: ./client
           file: ./client/Dockerfile
           target: production
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           push: true
-          tags: ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${{ github.sha }}
+          tags: ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${{ github.sha }}-${{ matrix.arch }}
           build-args: VITE_BIFROST_VERSION=${{ steps.version.outputs.version }}
-          cache-from: type=registry,ref=ghcr.io/${{ env.CLIENT_IMAGE }}:buildcache
-          cache-to: type=registry,ref=ghcr.io/${{ env.CLIENT_IMAGE }}:buildcache,mode=max
+          cache-from: type=registry,ref=ghcr.io/${{ env.CLIENT_IMAGE }}:buildcache-${{ matrix.arch }}
+          cache-to: type=registry,ref=ghcr.io/${{ env.CLIENT_IMAGE }}:buildcache-${{ matrix.arch }},mode=max
+
+  publish-dev-client-candidate:
+    if: github.event_name == 'merge_group'
+    needs: [build-dev-client-candidate]
+    runs-on: ubuntu-latest
+    name: Publish Client Dev Candidate
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge per-architecture client candidate digests
+        id: index
+        run: |
+          set -euo pipefail
+          INDEX="ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${GITHUB_SHA}"
+          docker buildx imagetools create \
+            --tag "$INDEX" \
+            "ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${GITHUB_SHA}-amd64" \
+            "ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${GITHUB_SHA}-arm64"
+          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
+          for platform in linux/amd64 linux/arm64; do
+            case " $PLATFORMS " in
+              *" $platform "*) ;;
+              *) echo "Missing $platform in client candidate: $PLATFORMS" >&2; exit 1;;
+            esac
+          done
+          DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
+          case "$DIGEST" in sha256:*) ;; *) echo "Invalid client candidate digest: $DIGEST" >&2; exit 1;; esac
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Sign client candidate digest
         uses: ./.github/actions/sign-image
         with:
-          image: ghcr.io/${{ env.CLIENT_IMAGE }}@${{ steps.client.outputs.digest }}
+          image: ghcr.io/${{ env.CLIENT_IMAGE }}@${{ steps.index.outputs.digest }}
 
       - name: Attest client candidate provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ env.CLIENT_IMAGE }}
-          subject-digest: ${{ steps.client.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true
 
   # =============================================================================
@@ -350,7 +454,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         startsWith(github.ref, 'refs/tags/v')
       )
-    needs: [build-dev-client-candidate]
+    needs: [publish-dev-client-candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     name: Critical Browser Smoke
@@ -606,7 +710,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         startsWith(github.ref, 'refs/tags/v')
       )
-    needs: [test-e2e, test-azure-object-storage, test-client-unit, test-client-smoke, windows-credentials, build-dev-api-candidate, build-dev-client-candidate]
+    needs: [test-e2e, test-azure-object-storage, test-client-unit, test-client-smoke, windows-credentials, build-dev-api-candidate, publish-dev-api-candidate, build-dev-client-candidate, publish-dev-client-candidate]
     runs-on: ubuntu-latest
     name: E2E Tests
     steps:
@@ -632,13 +736,17 @@ jobs:
              [ "${{ needs.test-client-smoke.result }}" != "success" ] || \
              { [ "${{ github.event_name }}" = "merge_group" ] && \
                { [ "${{ needs.build-dev-api-candidate.result }}" != "success" ] || \
-                 [ "${{ needs.build-dev-client-candidate.result }}" != "success" ]; }; }; then
+                 [ "${{ needs.publish-dev-api-candidate.result }}" != "success" ] || \
+                 [ "${{ needs.build-dev-client-candidate.result }}" != "success" ] || \
+                 [ "${{ needs.publish-dev-client-candidate.result }}" != "success" ]; }; }; then
             echo "E2E matrix result: ${{ needs.test-e2e.result }}"
             echo "Azure object storage result: ${{ needs.test-azure-object-storage.result }}"
             echo "Client unit result: ${{ needs.test-client-unit.result }}"
             echo "Critical browser smoke result: ${{ needs.test-client-smoke.result }}"
-            echo "API candidate result: ${{ needs.build-dev-api-candidate.result }}"
-            echo "Client candidate result: ${{ needs.build-dev-client-candidate.result }}"
+            echo "API candidate build result: ${{ needs.build-dev-api-candidate.result }}"
+            echo "API candidate publish result: ${{ needs.publish-dev-api-candidate.result }}"
+            echo "Client candidate build result: ${{ needs.build-dev-client-candidate.result }}"
+            echo "Client candidate publish result: ${{ needs.publish-dev-client-candidate.result }}"
             exit 1
           fi
           echo "All exact-candidate suites and required artifact builds passed."
@@ -739,6 +847,18 @@ jobs:
           CLIENT_DIGEST=$(docker buildx imagetools inspect "$CLIENT_CANDIDATE" --format '{{ .Manifest.Digest }}')
           case "$API_DIGEST" in sha256:*) ;; *) echo "Invalid API candidate digest: $API_DIGEST" >&2; exit 1;; esac
           case "$CLIENT_DIGEST" in sha256:*) ;; *) echo "Invalid client candidate digest: $CLIENT_DIGEST" >&2; exit 1;; esac
+          verify_platforms() {
+            local label="$1" ref="$2" platforms platform
+            platforms=$(docker buildx imagetools inspect "$ref" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
+            for platform in linux/amd64 linux/arm64; do
+              case " $platforms " in
+                *" $platform "*) ;;
+                *) echo "Missing $platform in ${label}: $platforms" >&2; exit 1;;
+              esac
+            done
+          }
+          verify_platforms "API candidate" "$API_CANDIDATE"
+          verify_platforms "client candidate" "$CLIENT_CANDIDATE"
           echo "api_digest=$API_DIGEST" >> "$GITHUB_OUTPUT"
           echo "client_digest=$CLIENT_DIGEST" >> "$GITHUB_OUTPUT"
 
@@ -797,13 +917,21 @@ jobs:
       needs.test-e2e-gate.result == 'success' &&
       needs.lint.result == 'success'
     needs: [test-unit, test-e2e-gate, lint]
-    runs-on: ubuntu-latest
-    name: Build API Image
+    runs-on: ${{ matrix.runner }}
+    name: Build API Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
-      id-token: write # OIDC for keyless cosign signing
-      attestations: write # for actions/attest-build-provenance
 
     steps:
       - name: Checkout repository
@@ -855,7 +983,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels)
+      - name: Extract metadata (labels)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -870,30 +998,103 @@ jobs:
             # Latest tag only on stable releases (not pre-releases like v1.0.0-beta)
             type=raw,value=latest,enable=${{ !contains(github.ref, '-') }}
 
-      - name: Build and push API image
+      - name: Build and push API image (${{ matrix.arch }})
         id: build-api
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./api/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ghcr.io/${{ env.API_IMAGE }}:release-${{ github.sha }}-${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: BIFROST_VERSION=${{ steps.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=api-release-${{ matrix.arch }}
+          cache-to: type=gha,scope=api-release-${{ matrix.arch }},mode=max
+
+  publish-api:
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-api.result == 'success'
+    needs: [build-api]
+    runs-on: ubuntu-latest
+    name: Publish API Image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # OIDC for keyless cosign signing
+      attestations: write # for actions/attest-build-provenance
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.API_IMAGE }}
+          tags: |
+            # Semantic version tags
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            # SHA for traceability
+            type=sha
+            # Latest tag only on stable releases (not pre-releases like v1.0.0-beta)
+            type=raw,value=latest,enable=${{ !contains(github.ref, '-') }}
+
+      - name: Create multi-platform API image index
+        id: index
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          mapfile -t tags <<< "$TAGS"
+          tag_args=()
+          for tag in "${tags[@]}"; do
+            [ -n "$tag" ] && tag_args+=(--tag "$tag")
+          done
+          INDEX="ghcr.io/${{ env.API_IMAGE }}:release-${GITHUB_SHA}"
+          docker buildx imagetools create \
+            "${tag_args[@]}" \
+            --tag "$INDEX" \
+            "ghcr.io/${{ env.API_IMAGE }}:release-${GITHUB_SHA}-amd64" \
+            "ghcr.io/${{ env.API_IMAGE }}:release-${GITHUB_SHA}-arm64"
+          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
+          for platform in linux/amd64 linux/arm64; do
+            case " $PLATFORMS " in
+              *" $platform "*) ;;
+              *) echo "Missing $platform in API image index: $PLATFORMS" >&2; exit 1;;
+            esac
+          done
+          DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
+          case "$DIGEST" in sha256:*) ;; *) echo "Invalid API image digest: $DIGEST" >&2; exit 1;; esac
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Sign API image
         uses: ./.github/actions/sign-image
         with:
-          image: ghcr.io/${{ env.API_IMAGE }}@${{ steps.build-api.outputs.digest }}
+          image: ghcr.io/${{ env.API_IMAGE }}@${{ steps.index.outputs.digest }}
 
       - name: Attest API image provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ env.API_IMAGE }}
-          subject-digest: ${{ steps.build-api.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true
 
 
@@ -908,13 +1109,21 @@ jobs:
       needs.test-e2e-gate.result == 'success' &&
       needs.lint.result == 'success'
     needs: [test-unit, test-e2e-gate, lint]
-    runs-on: ubuntu-latest
-    name: Build Client Image
+    runs-on: ${{ matrix.runner }}
+    name: Build Client Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
-      id-token: write # OIDC for keyless cosign signing
-      attestations: write # for actions/attest-build-provenance
 
     steps:
       - name: Checkout repository
@@ -941,7 +1150,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels)
+      - name: Extract metadata (labels)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -956,31 +1165,104 @@ jobs:
             # Latest tag only on stable releases (not pre-releases like v1.0.0-beta)
             type=raw,value=latest,enable=${{ !contains(github.ref, '-') }}
 
-      - name: Build and push client image
+      - name: Build and push client image (${{ matrix.arch }})
         id: build-client
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./client
           file: ./client/Dockerfile
           target: production
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ghcr.io/${{ env.CLIENT_IMAGE }}:release-${{ github.sha }}-${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VITE_BIFROST_VERSION=${{ steps.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=client-release-${{ matrix.arch }}
+          cache-to: type=gha,scope=client-release-${{ matrix.arch }},mode=max
+
+  publish-client:
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-client.result == 'success'
+    needs: [build-client]
+    runs-on: ubuntu-latest
+    name: Publish Client Image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # OIDC for keyless cosign signing
+      attestations: write # for actions/attest-build-provenance
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.CLIENT_IMAGE }}
+          tags: |
+            # Semantic version tags
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            # SHA for traceability
+            type=sha
+            # Latest tag only on stable releases (not pre-releases like v1.0.0-beta)
+            type=raw,value=latest,enable=${{ !contains(github.ref, '-') }}
+
+      - name: Create multi-platform client image index
+        id: index
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          mapfile -t tags <<< "$TAGS"
+          tag_args=()
+          for tag in "${tags[@]}"; do
+            [ -n "$tag" ] && tag_args+=(--tag "$tag")
+          done
+          INDEX="ghcr.io/${{ env.CLIENT_IMAGE }}:release-${GITHUB_SHA}"
+          docker buildx imagetools create \
+            "${tag_args[@]}" \
+            --tag "$INDEX" \
+            "ghcr.io/${{ env.CLIENT_IMAGE }}:release-${GITHUB_SHA}-amd64" \
+            "ghcr.io/${{ env.CLIENT_IMAGE }}:release-${GITHUB_SHA}-arm64"
+          PLATFORMS=$(docker buildx imagetools inspect "$INDEX" --format '{{ range .Manifest.Manifests }}{{ .Platform.OS }}/{{ .Platform.Architecture }} {{ end }}')
+          for platform in linux/amd64 linux/arm64; do
+            case " $PLATFORMS " in
+              *" $platform "*) ;;
+              *) echo "Missing $platform in client image index: $PLATFORMS" >&2; exit 1;;
+            esac
+          done
+          DIGEST=$(docker buildx imagetools inspect "$INDEX" --format '{{ .Manifest.Digest }}')
+          case "$DIGEST" in sha256:*) ;; *) echo "Invalid client image digest: $DIGEST" >&2; exit 1;; esac
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Sign client image
         uses: ./.github/actions/sign-image
         with:
-          image: ghcr.io/${{ env.CLIENT_IMAGE }}@${{ steps.build-client.outputs.digest }}
+          image: ghcr.io/${{ env.CLIENT_IMAGE }}@${{ steps.index.outputs.digest }}
 
       - name: Attest client image provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ env.CLIENT_IMAGE }}
-          subject-digest: ${{ steps.build-client.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true
 
 
@@ -995,8 +1277,10 @@ jobs:
       always() &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.build-api.result == 'success' &&
-      needs.build-client.result == 'success'
-    needs: [build-api, build-client]
+      needs.publish-api.result == 'success' &&
+      needs.build-client.result == 'success' &&
+      needs.publish-client.result == 'success'
+    needs: [build-api, publish-api, build-client, publish-client]
     runs-on: ubuntu-latest
     name: Create Release
     permissions:
