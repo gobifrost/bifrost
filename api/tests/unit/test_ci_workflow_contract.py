@@ -64,14 +64,20 @@ def test_promotion_verifier_requires_every_merge_candidate_job() -> None:
             "test-unit",
             "test-client-unit",
             "test-client-smoke",
-            "build-dev-api-candidate",
-            "build-dev-client-candidate",
+            "publish-dev-api-candidate",
+            "publish-dev-client-candidate",
             "test-e2e-gate",
         )
     }
     expected.update(
         name_template.replace("${{ matrix.shard }}", shard) for shard in shards
     )
+    for job_id in ("build-dev-api-candidate", "build-dev-client-candidate"):
+        matrix = jobs[job_id]["strategy"]["matrix"]["include"]
+        expected.update(
+            jobs[job_id]["name"].replace("${{ matrix.arch }}", item["arch"])
+            for item in matrix
+        )
 
     assert REQUIRED_JOBS == expected
 
@@ -99,11 +105,15 @@ def test_full_suite_gates_exact_merge_candidate_before_dev_image() -> None:
         "test-client-smoke",
         "windows-credentials",
         "build-dev-api-candidate",
+        "publish-dev-api-candidate",
         "build-dev-client-candidate",
+        "publish-dev-client-candidate",
     }
     gate_source = "\n".join(step.get("run", "") for step in jobs["test-e2e-gate"]["steps"])
     assert "needs.build-dev-api-candidate.result" in gate_source
+    assert "needs.publish-dev-api-candidate.result" in gate_source
     assert "needs.build-dev-client-candidate.result" in gate_source
+    assert "needs.publish-dev-client-candidate.result" in gate_source
     assert jobs["test-e2e-gate"]["name"] == "E2E Tests"
     assert [
         name for name, job in jobs.items() if job.get("name") == "E2E Tests"
@@ -137,7 +147,7 @@ def test_critical_browser_smoke_strengthens_only_exact_candidate_events() -> Non
     assert "github.event_name == 'workflow_dispatch'" in condition
     assert "startsWith(github.ref, 'refs/tags/v')" in condition
     assert "pull_request" not in condition
-    assert smoke["needs"] == ["build-dev-client-candidate"]
+    assert smoke["needs"] == ["publish-dev-client-candidate"]
 
     run_steps = [step.get("run", "") for step in smoke["steps"]]
     assert "scripts/ci-check.sh browser" in run_steps
@@ -239,18 +249,24 @@ def test_dev_artifact_is_built_on_merge_candidate_and_promoted_without_rebuild()
     assert sources["permissions"] == {"contents": "read", "pull-requests": "read"}
     assert "needs" not in sources
 
-    for candidate in (api_candidate, client_candidate):
+    for candidate, image in ((api_candidate, "API"), (client_candidate, "Client")):
         assert _normalized(candidate["if"]) == "github.event_name == 'merge_group'"
-        assert candidate["permissions"]["packages"] == "write"
-        assert candidate["permissions"]["id-token"] == "write"
-        assert candidate["permissions"]["attestations"] == "write"
+        assert candidate["permissions"] == {"contents": "read", "packages": "write"}
         assert candidate["needs"] == ["prepare-dev-product-updates"]
         assert any(
             step.get("uses") == "./.github/actions/prepare-product-updates"
             for step in candidate["steps"]
         )
-    assert api_candidate["name"] == "Build API Dev Candidate"
-    assert client_candidate["name"] == "Build Client Dev Candidate"
+        assert candidate["name"] == f"Build {image} Dev Candidate (${{{{ matrix.arch }}}})"
+        assert {
+            (item["arch"], item["platform"], item["runner"])
+            for item in candidate["strategy"]["matrix"]["include"]
+        } == {
+            ("amd64", "linux/amd64", "ubuntu-latest"),
+            ("arm64", "linux/arm64", "ubuntu-24.04-arm"),
+        }
+    assert api_candidate["runs-on"] == "${{ matrix.runner }}"
+    assert client_candidate["runs-on"] == "${{ matrix.runner }}"
 
     candidate_steps = api_candidate["steps"] + client_candidate["steps"]
     candidate_builds = [
@@ -259,20 +275,78 @@ def test_dev_artifact_is_built_on_merge_candidate_and_promoted_without_rebuild()
     ]
     assert len(candidate_builds) == 2
     assert all(step["with"]["push"] == "true" for step in candidate_builds)
+    assert all(
+        step["with"]["platforms"] == "${{ matrix.platform }}"
+        for step in candidate_builds
+    )
     assert {
         step["with"]["tags"] for step in candidate_builds
     } == {
-        "ghcr.io/${{ env.API_IMAGE }}:candidate-${{ github.sha }}",
-        "ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${{ github.sha }}",
+        "ghcr.io/${{ env.API_IMAGE }}:candidate-${{ github.sha }}-${{ matrix.arch }}",
+        "ghcr.io/${{ env.CLIENT_IMAGE }}:candidate-${{ github.sha }}-${{ matrix.arch }}",
     }
     candidate_source = "\n".join(
         step.get("run", "") for step in candidate_steps
     )
     assert 'scripts/ci-check.sh api-candidate "ghcr.io/${{ env.API_IMAGE }}@${{ steps.api.outputs.digest }}" "$EXPECTED_VERSION"' in candidate_source
-    for candidate in (api_candidate, client_candidate):
-        candidate_steps = candidate["steps"]
-        assert any(step.get("name", "").startswith("Sign ") for step in candidate_steps)
-        assert any(step.get("name", "").startswith("Attest ") for step in candidate_steps)
+
+    for publish, candidate_id, candidate, image in (
+        (
+            jobs["publish-dev-api-candidate"],
+            "build-dev-api-candidate",
+            api_candidate,
+            "api",
+        ),
+        (
+            jobs["publish-dev-client-candidate"],
+            "build-dev-client-candidate",
+            client_candidate,
+            "client",
+        ),
+    ):
+        assert _normalized(publish["if"]) == "github.event_name == 'merge_group'"
+        assert publish["needs"] == [candidate_id]
+        assert publish["permissions"]["packages"] == "write"
+        assert publish["permissions"]["id-token"] == "write"
+        assert publish["permissions"]["attestations"] == "write"
+        publish_steps = publish["steps"]
+        assert any(step.get("name", "").startswith("Sign ") for step in publish_steps)
+        assert any(step.get("name", "").startswith("Attest ") for step in publish_steps)
+        upload = next(
+            step for step in candidate["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        )
+        assert upload["with"]["name"] == (
+            f"{image}-candidate-digest-${{{{ github.sha }}}}-${{{{ matrix.arch }}}}"
+        )
+        downloads = [
+            step for step in publish_steps
+            if step.get("uses", "").startswith("actions/download-artifact@")
+        ]
+        assert {
+            step["with"]["name"] for step in downloads
+        } == {
+            f"{image}-candidate-digest-${{{{ github.sha }}}}-amd64",
+            f"{image}-candidate-digest-${{{{ github.sha }}}}-arm64",
+        }
+        publish_source = "\n".join(step.get("run", "") for step in publish_steps)
+        assert "docker buildx imagetools create" in publish_source
+        assert "${IMAGE}@${AMD64_DIGEST}" in publish_source
+        assert "${IMAGE}@${ARM64_DIGEST}" in publish_source
+        assert "candidate-${GITHUB_SHA}-amd64" not in publish_source
+        assert "candidate-${GITHUB_SHA}-arm64" not in publish_source
+        assert f"{image}-candidate-digest.txt" in candidate_source
+        assert "platform_digest()" in publish_source
+        assert "--raw" in publish_source
+        assert 'AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)' in publish_source
+        assert 'ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)' in publish_source
+        assert 'MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)' in publish_source
+        assert 'MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)' in publish_source
+        for step in publish_steps:
+            if step.get("name", "").startswith("Sign "):
+                assert "steps.index.outputs.digest" in step["with"]["image"]
+            if step.get("name", "").startswith("Attest "):
+                assert step["with"]["subject-digest"] == "${{ steps.index.outputs.digest }}"
 
     assert promotion["name"] == "Promote Dev Images"
     assert not any(
@@ -285,6 +359,10 @@ def test_dev_artifact_is_built_on_merge_candidate_and_promoted_without_rebuild()
     assert "candidate-${GITHUB_SHA}" in promotion_source
     assert "docker buildx imagetools create" in promotion_source
     assert "Digest mismatch" in promotion_source
+    assert "verify_platforms" in promotion_source
+    assert "linux/arm64" in promotion_source
+    assert "ghcr.io/${{ env.API_IMAGE }}@${API_DIGEST}" in promotion_source
+    assert "ghcr.io/${{ env.CLIENT_IMAGE }}@${CLIENT_DIGEST}" in promotion_source
     assert "fallback" not in promotion_source.lower()
     assert promotion["outputs"]["version"] == "${{ steps.version.outputs.version }}"
 
@@ -298,7 +376,9 @@ def test_candidate_caches_use_separate_registry_refs_and_keep_export_errors_fata
             step for step in job["steps"]
             if str(step.get("uses", "")).startswith("docker/build-push-action@")
         )
-        cache_ref = "ghcr.io/${{ env." + image.upper() + "_IMAGE }}:buildcache"
+        cache_ref = (
+            "ghcr.io/${{ env." + image.upper() + "_IMAGE }}:buildcache-${{ matrix.arch }}"
+        )
         assert build["with"]["cache-from"] == f"type=registry,ref={cache_ref}"
         assert build["with"]["cache-to"] == f"type=registry,ref={cache_ref},mode=max"
         assert "continue-on-error" not in build
@@ -351,20 +431,97 @@ def test_release_tags_still_require_the_complete_suite() -> None:
 
     assert set(jobs["build-api"]["needs"]) == release_prerequisites
     assert set(jobs["build-client"]["needs"]) == release_prerequisites
-    assert set(jobs["create-release"]["needs"]) == {"build-api", "build-client"}
+    assert set(jobs["create-release"]["needs"]) == {
+        "build-api",
+        "publish-api",
+        "build-client",
+        "publish-client",
+    }
 
-    for job_name in ("build-api", "build-client"):
-        condition = _normalized(jobs[job_name]["if"])
+    for job_name, image in (("build-api", "api"), ("build-client", "client")):
+        job = jobs[job_name]
+        condition = _normalized(job["if"])
         assert "always()" in condition
         assert "startsWith(github.ref, 'refs/tags/v')" in condition
         for prerequisite in release_prerequisites:
             assert f"needs.{prerequisite}.result == 'success'" in condition
+        assert job["runs-on"] == "${{ matrix.runner }}"
+        assert job["permissions"] == {"contents": "read", "packages": "write"}
+        assert {
+            (item["arch"], item["platform"], item["runner"])
+            for item in job["strategy"]["matrix"]["include"]
+        } == {
+            ("amd64", "linux/amd64", "ubuntu-latest"),
+            ("arm64", "linux/arm64", "ubuntu-24.04-arm"),
+        }
+        build = next(
+            step for step in job["steps"]
+            if str(step.get("uses", "")).startswith("docker/build-push-action@")
+        )
+        assert build["with"]["tags"] == (
+            f"ghcr.io/${{{{ env.{image.upper()}_IMAGE }}}}:release-${{{{ github.sha }}}}-${{{{ matrix.arch }}}}"
+        )
+        upload = next(
+            step for step in job["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        )
+        assert upload["with"]["name"] == (
+            f"{image}-release-digest-${{{{ github.sha }}}}-${{{{ matrix.arch }}}}"
+        )
+
+    for publish_name, build_name, image in (
+        ("publish-api", "build-api", "api"),
+        ("publish-client", "build-client", "client"),
+    ):
+        publish = jobs[publish_name]
+        assert publish["needs"] == [build_name]
+        publish_condition = _normalized(publish["if"])
+        assert "always()" in publish_condition
+        assert "startsWith(github.ref, 'refs/tags/v')" in publish_condition
+        assert f"needs.{build_name}.result == 'success'" in publish_condition
+        publish_steps = publish["steps"]
+        downloads = [
+            step for step in publish_steps
+            if step.get("uses", "").startswith("actions/download-artifact@")
+        ]
+        assert {
+            step["with"]["name"] for step in downloads
+        } == {
+            f"{image}-release-digest-${{{{ github.sha }}}}-amd64",
+            f"{image}-release-digest-${{{{ github.sha }}}}-arm64",
+        }
+        publish_source = "\n".join(step.get("run", "") for step in publish_steps)
+        assert "docker buildx imagetools create" in publish_source
+        assert "${IMAGE}@${AMD64_DIGEST}" in publish_source
+        assert "${IMAGE}@${ARM64_DIGEST}" in publish_source
+        assert "release-${GITHUB_SHA}-amd64" not in publish_source
+        assert "release-${GITHUB_SHA}-arm64" not in publish_source
+        assert "platform_digest()" in publish_source
+        assert "--raw" in publish_source
+        assert 'AMD64_MANIFEST=$(platform_digest "${IMAGE}@${AMD64_DIGEST}" linux/amd64)' in publish_source
+        assert 'ARM64_MANIFEST=$(platform_digest "${IMAGE}@${ARM64_DIGEST}" linux/arm64)' in publish_source
+        assert 'MERGED_AMD64_MANIFEST=$(platform_digest "$INDEX" linux/amd64)' in publish_source
+        assert 'MERGED_ARM64_MANIFEST=$(platform_digest "$INDEX" linux/arm64)' in publish_source
+        assert publish["permissions"]["id-token"] == "write"
+        assert publish["permissions"]["attestations"] == "write"
+        sign = next(
+            step for step in publish_steps
+            if step.get("name", "").startswith("Sign ")
+        )
+        attest = next(
+            step for step in publish_steps
+            if step.get("name", "").startswith("Attest ")
+        )
+        assert "steps.index.outputs.digest" in sign["with"]["image"]
+        assert attest["with"]["subject-digest"] == "${{ steps.index.outputs.digest }}"
 
     release_condition = _normalized(jobs["create-release"]["if"])
     assert "always()" in release_condition
     assert "startsWith(github.ref, 'refs/tags/v')" in release_condition
     assert "needs.build-api.result == 'success'" in release_condition
+    assert "needs.publish-api.result == 'success'" in release_condition
     assert "needs.build-client.result == 'success'" in release_condition
+    assert "needs.publish-client.result == 'success'" in release_condition
 
 
 def test_nightly_owns_full_browser_slow_and_clean_build_discovery() -> None:
@@ -453,7 +610,7 @@ def test_all_image_publishers_use_the_verified_signer() -> None:
                     assert "@${{ steps." in step["with"]["image"]
                     assert job["permissions"]["id-token"] == "write"
     assert sorted(consumers) == sorted([
-        "build-dev-api-candidate", "build-dev-client-candidate", "build-api", "build-client", "publish",
+        "publish-dev-api-candidate", "publish-dev-client-candidate", "publish-api", "publish-client", "publish",
     ])
     installer = _load_workflow(SIGN_IMAGE_ACTION)["runs"]["steps"][0]
     assert installer["with"]["cosign-release"] == "v3.1.4"

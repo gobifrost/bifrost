@@ -21,8 +21,12 @@ REQUIRED_JOBS = {
     "E2E Tests (shard 2/3)",
     "E2E Tests (shard 3/3)",
     "Critical Browser Smoke",
-    "Build API Dev Candidate",
-    "Build Client Dev Candidate",
+    "Build API Dev Candidate (amd64)",
+    "Build API Dev Candidate (arm64)",
+    "Publish API Dev Candidate",
+    "Build Client Dev Candidate (amd64)",
+    "Build Client Dev Candidate (arm64)",
+    "Publish Client Dev Candidate",
     "E2E Tests",
 }
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
