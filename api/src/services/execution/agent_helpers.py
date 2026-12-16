@@ -225,6 +225,11 @@ async def resolve_agent_tools(
     # the agent gets zero MCP tools, regardless of the connection's
     # availability flags. The scope predicate is belt-and-suspenders — grants
     # should already imply it, but it guards against stale association rows.
+    # A global agent has no organization service connection. Private
+    # catalogs require a human identity, so unattended runs have no candidates.
+    if agent.organization_id is None and caller_user_id is None:
+        return tool_definitions, tool_workflow_id_map
+
     connection_scope = (
         MCPConnection.organization_id.is_(None)
         if agent.organization_id is None

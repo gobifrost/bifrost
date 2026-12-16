@@ -708,11 +708,10 @@ class WorkflowExecutionConsumer:
         # Async callers await this terminal status notification. Publish it
         # after the durable commit (and sync handoff) before every deferred
         # log, event, aggregate, history, or cache follow-up.
-        await publish_execution_update(
-            execution_id,
-            status.value,
-            {"error": error, "errorType": error_type, "details": error_details},
-        )
+        failure: dict[str, Any] = {"error": error, "errorType": error_type}
+        if error_details is not None:
+            failure["details"] = error_details
+        await publish_execution_update(execution_id, status.value, failure)
 
         if event_delivery is not None:
             try:

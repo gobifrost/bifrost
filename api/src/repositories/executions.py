@@ -231,7 +231,6 @@ class ExecutionRepository(BaseRepository[Execution]):
         result: Any = None,
         error_message: str | None = None,
         error_type: str | None = None,
-        error_details: dict[str, Any] | None = None,
         duration_ms: int | None = None,
         logs: list[dict] | None = None,
         variables: dict | None = None,
@@ -240,6 +239,8 @@ class ExecutionRepository(BaseRepository[Execution]):
         time_saved: int | None = None,
         value: float | None = None,
         owner_worker_id: UUID | None = None,
+        *,
+        error_details: dict[str, Any] | None = None,
     ) -> bool:
         """
         Update an execution record with results.
@@ -594,9 +595,6 @@ class ExecutionRepository(BaseRepository[Execution]):
             select(
                 Execution.result,
                 Execution.result_type,
-                Execution.error_message,
-                Execution.error_type,
-                Execution.error_details,
                 Execution.executed_by,
             ).where(Execution.id == execution_id)
         )
@@ -608,13 +606,7 @@ class ExecutionRepository(BaseRepository[Execution]):
         if not user.is_superuser and row.executed_by != user.user_id:
             return None, "Forbidden"
 
-        return {
-            "result": row.result,
-            "result_type": row.result_type,
-            "error": row.error_message,
-            "error_type": row.error_type,
-            "details": row.error_details,
-        }, None
+        return {"result": row.result, "result_type": row.result_type}, None
 
     async def get_execution_logs(
         self,
@@ -849,7 +841,6 @@ async def update_execution(
     result: Any = None,
     error_message: str | None = None,
     error_type: str | None = None,
-    error_details: dict[str, Any] | None = None,
     duration_ms: int | None = None,
     logs: list[dict] | None = None,
     variables: dict | None = None,
@@ -859,6 +850,8 @@ async def update_execution(
     value: float | None = None,
     session: "AsyncSession | None" = None,
     owner_worker_id: UUID | None = None,
+    *,
+    error_details: dict[str, Any] | None = None,
 ) -> bool:
     """
     Update an execution record with results; whether it was written.

@@ -133,13 +133,14 @@ class ExecutionReadAdapter:
         row, error = await self._read_payload(execution_id, user, diagnostics=False)
         if row is None:
             return None, error
-        return {
-            "result": row.result,
-            "result_type": row.result_type,
-            "error": row.error_message,
-            "error_type": row.error_type,
-            "details": row.error_details,
-        }, None
+        payload: dict[str, Any] = {"result": row.result, "result_type": row.result_type}
+        if row.error_message is not None:
+            payload["error"] = row.error_message
+        if row.error_type is not None:
+            payload["error_type"] = row.error_type
+        if row.error_details is not None:
+            payload["details"] = row.error_details
+        return payload, None
 
     async def _read_payload(
         self, execution_id: UUID, user: UserPrincipal, *, diagnostics: bool

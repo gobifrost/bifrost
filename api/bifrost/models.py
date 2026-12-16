@@ -325,10 +325,13 @@ class OAuthCredentials(BaseModel):
         from ._context import register_secret
 
         client = get_client()
+        payload: dict[str, Any] = {"connection_name": self.connection_name}
+        if self.personal:
+            payload["personal"] = True
         response = await client.engine_request(
             "POST",
             "/api/sdk/integrations/refresh_token",
-            json={"connection_name": self.connection_name, "personal": self.personal},
+            json=payload,
         )
 
         if response.status_code != 200:
