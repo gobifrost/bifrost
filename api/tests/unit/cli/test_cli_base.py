@@ -223,6 +223,7 @@ class TestSubgroupRegistration:
             "agents",
             "apps",
             "integrations",
+            "connections",
             "configs",
             "tables",
             "claims",

@@ -818,6 +818,7 @@ Entity commands (see 'bifrost <entity> --help'):
   apps         Manage applications and dependencies
   claims       Manage custom claims
   integrations Manage integrations, config schemas, and mappings
+  connections  Inspect and manage MCP connection field overrides
   configs      Manage config values
   tables       Manage tables
   files        Read/write _repo files, Solution runtime files, and file policies

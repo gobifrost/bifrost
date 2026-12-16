@@ -529,8 +529,8 @@ class ManifestAgent(EntityCodec, BaseModel):
 class ManifestAppConnectionRequirement(BaseModel):
     """A local template reference a standalone App requires at launch."""
 
-    name: str = Field(min_length=1, max_length=255)
-    kind: Literal["integration", "mcp_server"]
+    name: str = Field(min_length=1, max_length=255, **classify(FieldClass.CONTENT))
+    kind: Literal["integration", "mcp_server"] = Field(**classify(FieldClass.CONTENT))
 
 
 class ManifestApp(EntityCodec, BaseModel):

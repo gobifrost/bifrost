@@ -44,6 +44,14 @@ class ConfigSchemaItem(BaseModel):
 
 
 
+class ConnectionField(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    key: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    label: str = Field(min_length=1, max_length=128)
+    managed: bool = True
+    source_integration: str | None = Field(default=None, min_length=1, max_length=255)
+
+
 class IntegrationWorkflowLink(BaseModel):
     """An integration-owned shortcut; execution retains workflow authorization."""
 
@@ -55,6 +63,8 @@ class IntegrationWorkflowLink(BaseModel):
 class IntegrationCreate(BaseModel):
     """Request model for creating an integration (CLI mirror)."""
 
+    connection_fields: list[ConnectionField] = Field(default_factory=list, max_length=32)
+    allow_personal_connections: bool = Field(default_factory=bool)
     workflow_links: list[IntegrationWorkflowLink] = Field(default_factory=list)
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
@@ -69,6 +79,8 @@ class IntegrationCreate(BaseModel):
 class IntegrationUpdate(BaseModel):
     """Request model for updating an integration (CLI mirror)."""
 
+    connection_fields: list[ConnectionField] = Field(default_factory=list, max_length=32)
+    allow_personal_connections: bool = Field(default_factory=bool)
     workflow_links: list[IntegrationWorkflowLink] | None = None
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)

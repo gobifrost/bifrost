@@ -111,6 +111,12 @@ APP_OPERATIONS = {
         ("apps", "get"),
         "bifrost_app_get",
     ),
+    "apps.connection_requirements": (
+        "GET",
+        "/api/applications/{application_ref}/connection-requirements",
+        None,
+        None,
+    ),
     "apps.create": (
         "POST",
         "/api/applications",

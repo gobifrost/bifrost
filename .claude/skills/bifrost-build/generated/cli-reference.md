@@ -444,19 +444,22 @@ Usage: apps create [OPTIONS]
   in place — there is no rollback.
 
 Options:
-  --name TEXT          name  [required]
-  --description TEXT   description
-  --slug TEXT          slug  [required]
-  --access-level TEXT  access_level
-  --app-model TEXT     app_model
-  --role-ids TEXT      role_ids (repeat for multiple; comma-split also
-                       accepted).
-  --organization TEXT  org ref (UUID or name) for organization_id.
-  --deps TEXT          Dependencies as a JSON literal or @path to a
-                       package.json / {name: version} file. Triggers a follow-
-                       up PUT to /dependencies after the app is created.
-  --json               Emit JSON instead of human-readable output.
-  --help               Show this message and exit.
+  --name TEXT                     name  [required]
+  --description TEXT              description
+  --slug TEXT                     slug  [required]
+  --access-level TEXT             access_level
+  --app-model TEXT                app_model
+  --connection-requirements TEXT  JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
+  --role-ids TEXT                 role_ids (repeat for multiple; comma-split
+                                  also accepted).
+  --organization TEXT             org ref (UUID or name) for organization_id.
+  --deps TEXT                     Dependencies as a JSON literal or @path to a
+                                  package.json / {name: version} file.
+                                  Triggers a follow-up PUT to /dependencies
+                                  after the app is created.
+  --json                          Emit JSON instead of human-readable output.
+  --help                          Show this message and exit.
 ```
 
 ### `apps delete`
@@ -647,19 +650,22 @@ Usage: apps update [OPTIONS] REF
   leaves the metadata change in place — there is no rollback.
 
 Options:
-  --name TEXT          name
-  --slug TEXT          slug
-  --description TEXT   description
-  --scope TEXT         scope
-  --access-level TEXT  access_level
-  --role-ids TEXT      role_ids (repeat for multiple; comma-split also
-                       accepted).
-  --deps TEXT          Dependencies as a JSON literal or @path to a
-                       package.json / {name: version} file. Triggers a follow-
-                       up PUT to /dependencies after the metadata patch.
-                       Mirrors `apps create --deps`.
-  --json               Emit JSON instead of human-readable output.
-  --help               Show this message and exit.
+  --name TEXT                     name
+  --slug TEXT                     slug
+  --description TEXT              description
+  --scope TEXT                    scope
+  --access-level TEXT             access_level
+  --connection-requirements TEXT  JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
+  --role-ids TEXT                 role_ids (repeat for multiple; comma-split
+                                  also accepted).
+  --deps TEXT                     Dependencies as a JSON literal or @path to a
+                                  package.json / {name: version} file.
+                                  Triggers a follow-up PUT to /dependencies
+                                  after the metadata patch. Mirrors `apps
+                                  create --deps`.
+  --json                          Emit JSON instead of human-readable output.
+  --help                          Show this message and exit.
 ```
 
 ## `audit`
@@ -1955,11 +1961,18 @@ Usage: integrations create [OPTIONS]
   ``config_schema`` / ``items`` list.
 
 Options:
-  --workflow-links TEXT           workflow_links (repeat for multiple).
+  --connection-fields TEXT        JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
+  --allow-personal-connections / --no-allow-personal-connections
+                                  allow_personal_connections (tri-state; omit
+                                  to leave unchanged).
+  --workflow-links TEXT           JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
   --name TEXT                     name  [required]
   --description TEXT              description
   --notes TEXT                    notes
-  --config-schema TEXT            config_schema (repeat for multiple).
+  --config-schema TEXT            JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
   --entity-id TEXT                entity_id
   --entity-id-name TEXT           entity_id_name
   --default-entity-id TEXT        default_entity_id
@@ -2050,14 +2063,21 @@ Options:
                                   drops keys currently present on the
                                   integration (cascade-deletes related
                                   configs).
-  --workflow-links TEXT           workflow_links (repeat for multiple).
+  --connection-fields TEXT        JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
+  --allow-personal-connections / --no-allow-personal-connections
+                                  allow_personal_connections (tri-state; omit
+                                  to leave unchanged).
+  --workflow-links TEXT           JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
   --name TEXT                     name
   --description TEXT              description
   --notes TEXT                    notes
   --list-entities-data-provider TEXT
                                   workflow ref (UUID or name) for
                                   list_entities_data_provider_id.
-  --config-schema TEXT            config_schema (repeat for multiple).
+  --config-schema TEXT            JSON object, array, or @path to YAML/JSON.
+                                  Repeat to add items. Use [] to clear.
   --entity-id TEXT                entity_id
   --entity-id-name TEXT           entity_id_name
   --default-entity-id TEXT        default_entity_id
