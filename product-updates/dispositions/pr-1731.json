@@ -1,0 +1,13 @@
+{
+  "key": "pr:1731",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal container-publish CI change: adds arm64 slices to the existing API and client images while preserving tags, digests, signatures and promotion behavior. No application or in-app behavior changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1731",
+      "https://github.com/gobifrost/bifrost/issues/1730"
+    ]
+  }
+}
