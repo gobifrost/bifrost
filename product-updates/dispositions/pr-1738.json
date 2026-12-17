@@ -1,0 +1,10 @@
+{
+  "key": "pr:1738",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: restores App workflow calls during browser impersonation. No new user-facing capability.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1738"]
+  }
+}
