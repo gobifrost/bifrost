@@ -1,0 +1,12 @@
+{
+  "key": "pr:1737",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine database performance repair for Recommended Access on workflows with large audit histories.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1737"
+    ]
+  }
+}
