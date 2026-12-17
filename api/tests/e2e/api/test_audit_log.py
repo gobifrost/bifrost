@@ -9,7 +9,7 @@ Covers:
 """
 
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select
@@ -205,6 +205,38 @@ class TestAuditLogPagination:
         assert resp.status_code == 200
         body = resp.json()
         assert len(body["entries"]) <= 1
+
+
+    @pytest.mark.asyncio
+    async def test_workflow_filter_pages_across_actions(self, e2e_client, platform_admin, db_session):
+        workflow_id = str(uuid4())
+        created_at = datetime.now(timezone.utc)
+        ids = sorted([uuid4() for _ in range(3)], reverse=True)
+        unrelated_id, malformed_id = uuid4(), uuid4()
+        db_session.add_all([
+            AuditLog(id=ids[0], created_at=created_at, action="access.check", details={"workflow_id": workflow_id}),
+            AuditLog(id=ids[1], created_at=created_at, action="access.check_gap", details={"workflow_id": workflow_id}),
+            AuditLog(id=ids[2], created_at=created_at, action="workflow.execute", details={"workflow_id": workflow_id}),
+            AuditLog(id=unrelated_id, created_at=created_at, action="access.check", details={"workflow_id": str(uuid4())}),
+            AuditLog(id=malformed_id, created_at=created_at, action="test.metadata", details={"workflow_id": "?" * 5000}),
+        ])
+        await db_session.commit()
+
+        try:
+            params = {"workflow_id": workflow_id, "limit": 2}
+            first = e2e_client.get("/api/audit", headers=platform_admin.headers, params=params)
+            assert first.status_code == 200, first.text
+            body = first.json()
+            assert [UUID(row["id"]) for row in body["entries"]] == ids[:2]
+            second = e2e_client.get(
+                "/api/audit", headers=platform_admin.headers,
+                params={**params, "continuation_token": body["continuation_token"]},
+            )
+            assert second.status_code == 200, second.text
+            assert [UUID(row["id"]) for row in second.json()["entries"]] == ids[2:]
+        finally:
+            await db_session.execute(delete(AuditLog).where(AuditLog.id.in_([*ids, unrelated_id, malformed_id])))
+            await db_session.commit()
 
 
 @pytest.mark.e2e
