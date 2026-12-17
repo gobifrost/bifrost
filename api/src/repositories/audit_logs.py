@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, String, Text, and_, cast, func, or_, select, text
+from sqlalchemy import ColumnElement, Select, String, Text, and_, cast, func, literal_column, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm.audit import AUDIT_IP_ADDRESS_MAX_LENGTH, AuditLog, named_workflow_id
@@ -151,7 +151,11 @@ def _filtered(
     if workflow_id == "none":
         query = query.where(named_workflow_id().is_(None))
     elif workflow_id:
-        query = query.where(named_workflow_id() == str(workflow_id))
+        workflow = named_workflow_id()
+        query = query.where(
+            workflow == str(workflow_id),
+            func.length(workflow) == literal_column("36"),
+        )
     if organization_id == "none":
         query = query.where(AuditLog.organization_id.is_(None))
     elif organization_id:

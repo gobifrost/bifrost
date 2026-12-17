@@ -34,4 +34,13 @@ def test_the_audit_log_filters_by_the_indexed_expression() -> None:
     )
     query = _filtered(select(AuditLog.id), **filters, workflow_id=uuid4())
 
-    assert "(audit_logs.details ->> 'workflow_id') = " in _sql(query)
+    compiled = _sql(query)
+    assert "(audit_logs.details ->> 'workflow_id') = " in compiled
+    assert "length((audit_logs.details ->> 'workflow_id')) = 36" in compiled
+    [index] = [index for index in AuditLog.__table__.indexes if index.name == "ix_audit_logs_workflow_timeline"]
+    assert [_sql(expression) for expression in index.expressions] == [
+        "(details ->> 'workflow_id')",
+        "audit_logs.created_at",
+        "audit_logs.id",
+    ]
+    assert _sql(index.dialect_options["postgresql"]["where"]) == "length(details ->> 'workflow_id') = 36"
