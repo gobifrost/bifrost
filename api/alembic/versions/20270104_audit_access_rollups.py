@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "20270104_audit_access_rollups"
-down_revision = "20270101_routine_triggers"
+down_revision = "20270103_audit_workflow_timeline"
 branch_labels = None
 depends_on = None
 
