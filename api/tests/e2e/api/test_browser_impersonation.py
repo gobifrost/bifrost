@@ -7,12 +7,18 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from http.cookies import SimpleCookie
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import pytest_asyncio
+from sqlalchemy import select
 
 from src.core.security import create_access_token
+from src.models.orm.applications import Application
+from src.models.orm.audit import AuditLog
+from src.models.orm.executions import Execution
+from tests.e2e.conftest import write_and_register
 from tests.e2e.fixtures.setup import _anonymous_client, _login_user
 from tests.e2e.fixtures.users import E2EUser
 
@@ -158,6 +164,92 @@ def test_browser_impersonation_cookie_overrides_human_credentials_and_exits_fail
         )
         expired = browser.post("/auth/impersonation/end", headers={"Cookie": expired_cookie})
         assert expired.status_code == 204
+
+
+@pytest_asyncio.fixture
+async def identity_app(db_session, e2e_client, platform_admin, org1):
+    """Seed V2 App metadata and one runnable workflow without building a bundle."""
+    suffix = uuid4().hex
+    name = f"impersonation_identity_{suffix}"
+    path = f"{name}.py"
+    app = Application(
+        name="Impersonation Identity",
+        slug=f"impersonation-identity-{suffix}",
+        organization_id=UUID(org1["id"]),
+        app_model="standalone_v2",
+        access_level="authenticated",
+    )
+    db_session.add(app)
+    await db_session.commit()
+    source = f"""from bifrost import context, workflow
+
+@workflow(name={name!r})
+async def {name}():
+    return {{"user_id": str(context.user_id)}}
+"""
+    admin = platform_admin.headers
+    try:
+        workflow = write_and_register(
+            e2e_client, admin, path, source, name, organization_id=org1["id"],
+        )
+        shared = e2e_client.patch(
+            f"/api/workflows/{workflow['id']}", headers=admin,
+            json={"access_level": "authenticated"},
+        )
+        assert shared.status_code == 200, shared.text
+        yield app.id, workflow["id"]
+    finally:
+        await db_session.delete(app)
+        await db_session.commit()
+        deleted = e2e_client.delete("/api/files/editor", params={"path": path}, headers=admin)
+        assert deleted.status_code == 204, deleted.text
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_impersonated_app_workflow_retains_user_and_operator(
+    platform_admin, org1_user, identity_app, db_session,
+) -> None:
+    app_id, workflow_id = identity_app
+    with _owned_browser_session(platform_admin) as (browser, caller):
+        browser.cookies.set("access_token", caller.access_token)
+        browser.cookies.set("refresh_token", caller.refresh_token)
+        started = browser.post(f"/auth/impersonate/{org1_user.user_id}", headers=caller.headers)
+        assert started.status_code == 200, started.text
+
+        # Match the same-origin SDK request. Keep the browser cookies and
+        # remove the fixture's CSRF header only for this workflow call.
+        request = browser.build_request(
+            "POST", "/api/workflows/execute",
+            headers={
+                "Authorization": f"Bearer {started.json()['access_token']}",
+                "X-Bifrost-App": str(app_id),
+            },
+            json={"workflow_id": workflow_id, "sync": True},
+        )
+        del request.headers["X-CSRF-Token"]
+        has_marker = "impersonation_token=" in request.headers.get("Cookie", "")
+        assert has_marker
+        response = browser.send(request)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["status"] == "Success", result.get("error")
+        assert result["result"] == {"user_id": str(org1_user.user_id)}
+
+        execution = await db_session.get(Execution, UUID(result["execution_id"]))
+        assert execution is not None
+        assert execution.executed_by == org1_user.user_id
+        assert execution.run_user_id == org1_user.user_id
+        assert execution.impersonated_by_user_id == caller.user_id
+        assert execution.impersonation_session_id is not None
+        operator = await db_session.scalar(
+            select(AuditLog.user_id).where(
+                AuditLog.action == "auth.impersonation.started",
+                AuditLog.resource_id == org1_user.user_id,
+                AuditLog.impersonation_session_id == execution.impersonation_session_id,
+            )
+        )
+        assert operator == caller.user_id
 
 
 @pytest.mark.e2e
