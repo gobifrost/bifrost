@@ -85,6 +85,7 @@ LEGACY_SCHEDULES = {
     "solution_export_job_cleanup": ("interval", {"hours": 1}, False),
     "artifact_retention_cleanup": ("cron", {"hour": 3, "minute": 30}, False),
     "github_setup_cleanup": ("interval", {"hours": 1}, True),
+    "audit_access_rollups": ("interval", {"minutes": 15}, True),
     "audit_archive": ("cron", {"hour": 2, "minute": 30}, False),
     "run_retention": ("cron", {"hour": 3, "minute": 0}, False),
     "stuck_event_cleanup": ("cron", {"minute": "*/5"}, True),

@@ -7,8 +7,8 @@ Represents audit logs for tracking user actions.
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, DateTime, ForeignKey, Index, String, Text, literal_column, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import ColumnElement, DateTime, ForeignKey, Index, String, Text, Uuid, literal_column, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models.orm.base import Base
@@ -83,3 +83,26 @@ def named_workflow_id() -> ColumnElement[str]:
     none). The key is a literal, not a bound parameter, so the expression is
     the one ix_audit_logs_access_check_workflow indexes."""
     return AuditLog.details[literal_column("'workflow_id'")].astext
+
+
+class AuditAccessRollupHour(Base):
+    """A fully summarized hour, including hours without any access checks."""
+
+    __tablename__ = "audit_access_rollup_hours"
+
+    hour_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+
+
+class AuditAccessRollup(Base):
+    """A rebuildable projection of one workflow's checks in a completed hour."""
+
+    __tablename__ = "audit_access_rollups"
+
+    hour_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        ForeignKey("audit_access_rollup_hours.hour_start", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    workflow_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actions: Mapped[list] = mapped_column(JSONB)
+    execution_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid))

@@ -13,13 +13,14 @@ def test_catalog_metadata_matches_each_materialized_definition() -> None:
 
     metadata = list_platform_job_metadata()
 
-    assert len(metadata) == 28
+    assert len(metadata) == 29
     assert {item.job_type for item in metadata} == {
         "agent.summary_backfill",
         "application.deploy",
         "application.publish",
         "application.sdk_update",
         "artifact.retention_cleanup",
+        "audit.access_rollups",
         "audit.archive",
         "audit.query",
         "embedding.reindex",
