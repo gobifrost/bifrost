@@ -1117,12 +1117,72 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  test-release-compose-arm64:
+    # Tag jobs have skipped dev-candidate ancestors. Require the direct builds
+    # explicitly so a skipped, failed or cancelled build cannot open the gate.
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-api.result == 'success' &&
+      needs.build-client.result == 'success'
+    needs: [build-api, build-client]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    name: Smoke Test ARM64 Release Compose
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      api-digest: ${{ steps.smoke.outputs.api_digest }}
+      client-digest: ${{ steps.smoke.outputs.client_digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download ARM64 API release digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-release-digest-${{ github.sha }}-arm64
+          path: ${{ runner.temp }}/api-release-arm64
+
+      - name: Download ARM64 client release digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-release-digest-${{ github.sha }}-arm64
+          path: ${{ runner.temp }}/client-release-arm64
+
+      - name: Test and record the ARM64 release image pair
+        id: smoke
+        run: |
+          set -euo pipefail
+          api_digest=$(cat "$RUNNER_TEMP/api-release-arm64/api-release-digest.txt")
+          client_digest=$(cat "$RUNNER_TEMP/client-release-arm64/client-release-digest.txt")
+          for digest in "$api_digest" "$client_digest"; do
+            if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "Invalid ARM64 release digest artifact" >&2
+              exit 1
+            fi
+          done
+          bash scripts/release/arm64-compose-smoke.sh \
+            "$REGISTRY/$API_IMAGE@$api_digest" "$REGISTRY/$CLIENT_IMAGE@$client_digest"
+          printf 'api_digest=%s\nclient_digest=%s\n' "$api_digest" "$client_digest" >> "$GITHUB_OUTPUT"
+
   publish-api:
     if: >-
       always() &&
       startsWith(github.ref, 'refs/tags/v') &&
-      needs.build-api.result == 'success'
-    needs: [build-api]
+      needs.build-api.result == 'success' &&
+      needs.test-release-compose-arm64.result == 'success'
+    needs: [build-api, test-release-compose-arm64]
     runs-on: ubuntu-latest
     name: Publish API Image
     permissions:
@@ -1166,21 +1226,15 @@ jobs:
           name: api-release-digest-${{ github.sha }}-amd64
           path: ${{ runner.temp }}/api-release-amd64
 
-      - name: Download arm64 API release digest
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: api-release-digest-${{ github.sha }}-arm64
-          path: ${{ runner.temp }}/api-release-arm64
-
       - name: Create multi-platform API image index
         id: index
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          ARM64_DIGEST: ${{ needs.test-release-compose-arm64.outputs.api-digest }}
         run: |
           set -euo pipefail
           IMAGE="ghcr.io/${{ env.API_IMAGE }}"
           AMD64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/api-release-amd64/api-release-digest.txt")"
-          ARM64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/api-release-arm64/api-release-digest.txt")"
           for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
             case "$digest" in sha256:*) ;; *) echo "Invalid API release digest artifact: $digest" >&2; exit 1;; esac
           done
@@ -1332,8 +1386,9 @@ jobs:
     if: >-
       always() &&
       startsWith(github.ref, 'refs/tags/v') &&
-      needs.build-client.result == 'success'
-    needs: [build-client]
+      needs.build-client.result == 'success' &&
+      needs.test-release-compose-arm64.result == 'success'
+    needs: [build-client, test-release-compose-arm64]
     runs-on: ubuntu-latest
     name: Publish Client Image
     permissions:
@@ -1377,21 +1432,15 @@ jobs:
           name: client-release-digest-${{ github.sha }}-amd64
           path: ${{ runner.temp }}/client-release-amd64
 
-      - name: Download arm64 client release digest
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: client-release-digest-${{ github.sha }}-arm64
-          path: ${{ runner.temp }}/client-release-arm64
-
       - name: Create multi-platform client image index
         id: index
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          ARM64_DIGEST: ${{ needs.test-release-compose-arm64.outputs.client-digest }}
         run: |
           set -euo pipefail
           IMAGE="ghcr.io/${{ env.CLIENT_IMAGE }}"
           AMD64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/client-release-amd64/client-release-digest.txt")"
-          ARM64_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/client-release-arm64/client-release-digest.txt")"
           for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
             case "$digest" in sha256:*) ;; *) echo "Invalid client release digest artifact: $digest" >&2; exit 1;; esac
           done

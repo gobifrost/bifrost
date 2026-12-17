@@ -474,11 +474,12 @@ def test_release_tags_still_require_the_complete_suite() -> None:
         ("publish-client", "build-client", "client"),
     ):
         publish = jobs[publish_name]
-        assert publish["needs"] == [build_name]
+        assert publish["needs"] == [build_name, "test-release-compose-arm64"]
         publish_condition = _normalized(publish["if"])
         assert "always()" in publish_condition
         assert "startsWith(github.ref, 'refs/tags/v')" in publish_condition
         assert f"needs.{build_name}.result == 'success'" in publish_condition
+        assert "needs.test-release-compose-arm64.result == 'success'" in publish_condition
         publish_steps = publish["steps"]
         downloads = [
             step for step in publish_steps
@@ -488,8 +489,11 @@ def test_release_tags_still_require_the_complete_suite() -> None:
             step["with"]["name"] for step in downloads
         } == {
             f"{image}-release-digest-${{{{ github.sha }}}}-amd64",
-            f"{image}-release-digest-${{{{ github.sha }}}}-arm64",
         }
+        index = next(step for step in publish_steps if step.get("id") == "index")
+        assert index["env"]["ARM64_DIGEST"] == (
+            f"${{{{ needs.test-release-compose-arm64.outputs.{image}-digest }}}}"
+        )
         publish_source = "\n".join(step.get("run", "") for step in publish_steps)
         assert "docker buildx imagetools create" in publish_source
         assert "${IMAGE}@${AMD64_DIGEST}" in publish_source
@@ -522,6 +526,44 @@ def test_release_tags_still_require_the_complete_suite() -> None:
     assert "needs.publish-api.result == 'success'" in release_condition
     assert "needs.build-client.result == 'success'" in release_condition
     assert "needs.publish-client.result == 'success'" in release_condition
+
+
+def test_arm64_compose_exercises_both_release_digests_on_version_tags() -> None:
+    jobs = _load_workflow(CI_WORKFLOW)["jobs"]
+    gate = jobs["test-release-compose-arm64"]
+
+    assert gate["runs-on"] == "ubuntu-24.04-arm"
+    assert gate["permissions"] == {"contents": "read", "packages": "read"}
+    assert set(gate["needs"]) == {"build-api", "build-client"}
+    assert _normalized(gate["if"]) == (
+        "always() && startsWith(github.ref, 'refs/tags/v') && "
+        "needs.build-api.result == 'success' && needs.build-client.result == 'success'"
+    )
+    assert {
+        job_id for job_id, job in jobs.items()
+        if "test-release-compose-arm64" in job.get("needs", [])
+    } == {"publish-api", "publish-client"}
+
+    downloads = {
+        step["with"]["name"]: step["with"]["path"]
+        for step in gate["steps"]
+        if step.get("uses", "").startswith("actions/download-artifact@")
+    }
+    assert downloads == {
+        f"{image}-release-digest-${{{{ github.sha }}}}-arm64": (
+            f"${{{{ runner.temp }}}}/{image}-release-arm64"
+        )
+        for image in ("api", "client")
+    }
+    assert gate["outputs"] == {
+        f"{image}-digest": f"${{{{ steps.smoke.outputs.{image}_digest }}}}"
+        for image in ("api", "client")
+    }
+    smoke = next(step["run"] for step in gate["steps"] if step.get("id") == "smoke")
+    for image in ("api", "client"):
+        assert f'{image}_digest=$(cat "$RUNNER_TEMP/{image}-release-arm64/{image}-release-digest.txt")' in smoke
+        assert f'"$REGISTRY/${image.upper()}_IMAGE@${image}_digest"' in smoke
+    assert smoke.index("bash scripts/release/arm64-compose-smoke.sh") < smoke.index('"$GITHUB_OUTPUT"')
 
 
 def test_nightly_owns_full_browser_slow_and_clean_build_discovery() -> None:
