@@ -1,0 +1,12 @@
+{
+  "key": "pr:1728",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal Redis storage and deduplication change for access-check audit markers; no customer-facing behavior or workflow change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1728"
+    ]
+  }
+}
