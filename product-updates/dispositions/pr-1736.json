@@ -1,0 +1,13 @@
+{
+  "key": "pr:1736",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Release CI now tests the existing production Compose stack on ARM64 before publishing images. Application behavior and the shipped Compose file are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1736",
+      "https://github.com/gobifrost/bifrost/issues/1733"
+    ]
+  }
+}
