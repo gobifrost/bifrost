@@ -1,0 +1,13 @@
+{
+  "key": "pr:1734",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal release CI now smoke-tests the ARM64 API and client release builds together before publishing. No application behavior or installation changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1734",
+      "https://github.com/gobifrost/bifrost/issues/1733"
+    ]
+  }
+}
