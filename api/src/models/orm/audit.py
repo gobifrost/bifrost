@@ -59,6 +59,15 @@ class AuditLog(Base):
         Index("ix_audit_logs_action_created", "action", "created_at"),
         Index("ix_audit_logs_execution_id", "execution_id"),
         Index("ix_audit_logs_created_id", "created_at", "id"),
+        # Named workflow filters page across all actions. Only canonical UUID
+        # lengths can match, and arbitrary audit metadata stays out of the index.
+        Index(
+            "ix_audit_logs_workflow_timeline",
+            text("(details ->> 'workflow_id')"),
+            "created_at",
+            "id",
+            postgresql_where=text("length(details ->> 'workflow_id') = 36"),
+        ),
         # Recommended Access reads a workflow's recorded checks.
         Index(
             "ix_audit_logs_access_check_workflow",
