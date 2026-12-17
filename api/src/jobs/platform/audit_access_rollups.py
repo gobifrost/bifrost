@@ -8,7 +8,7 @@ from src.core.database import get_db_context
 from src.jobs.platform.base import PlatformJobContext, define_platform_job
 from src.jobs.platform.system_maintenance import EmptyMaintenancePayload, enqueue_system_maintenance
 from src.scheduler.registry import ScheduledTaskOutcome
-from src.services.audit_access_rollups import build_hour, missing_hours
+from src.services.audit_access_rollups import build_hour, missing_hours, prune_expired_hours
 from src.services.audit_retention.settings import AuditRetentionSettingsService
 
 _HOUR = timedelta(hours=1)
@@ -19,9 +19,11 @@ async def run_audit_access_rollups(context: PlatformJobContext, payload: EmptyMa
     current_hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     async with get_db_context() as db:
         settings = await AuditRetentionSettingsService(db).get_settings()
+        first_hour = current_hour - timedelta(days=settings.hot_days)
+        await prune_expired_hours(db, first_hour, limit=_BATCH_HOURS)
         hours = await missing_hours(
             db,
-            current_hour - timedelta(days=settings.hot_days),
+            first_hour,
             current_hour - _HOUR,
             limit=_BATCH_HOURS,
         )

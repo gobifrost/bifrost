@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import delete
 
 from src.models.orm.audit import AuditLog
-from src.services.audit_access_rollups import build_hour, missing_hours
+from src.services.audit_access_rollups import build_hour, missing_hours, prune_expired_hours
 from src.services.recommended_access import CheckedAction, _recorded_actions
 
 
@@ -63,6 +63,13 @@ async def test_rollups_preserve_cutoff_decisions_and_distinct_run_counts(db_sess
         remaining, total = await _recorded_actions(db_session, workflow_id, cutoff)
         assert set(remaining) == expected - {CheckedAction("file", None, ("role:reader",))}
         assert total == 1
+
+        await prune_expired_hours(db_session, next_hour, limit=2)
+        await db_session.commit()
+        assert await missing_hours(db_session, hour, next_hour, limit=2) == [next_hour, hour]
+        pruned, pruned_total = await _recorded_actions(db_session, workflow_id, cutoff)
+        assert set(pruned) == set(remaining)
+        assert pruned_total == total
     finally:
         await db_session.execute(delete(AuditLog).where(AuditLog.id.in_([event.id for event in events])))
         await db_session.commit()

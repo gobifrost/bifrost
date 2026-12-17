@@ -103,6 +103,21 @@ async def recorded_access(
     return actions or [], runs
 
 
+async def prune_expired_hours(db: AsyncSession, first_hour: datetime, *, limit: int) -> None:
+    # Empty hours do not receive archival deletes, so retire their coverage
+    # alongside any summaries that are no longer useful to the reader.
+    await db.execute(
+        text("""
+            DELETE FROM audit_access_rollup_hours WHERE hour_start IN (
+                SELECT hour_start FROM audit_access_rollup_hours
+                WHERE hour_start < :first_hour ORDER BY hour_start LIMIT :limit
+                FOR UPDATE SKIP LOCKED
+            )
+        """),
+        {"first_hour": first_hour, "limit": limit},
+    )
+
+
 async def missing_hours(
     db: AsyncSession, first_hour: datetime, last_hour: datetime, *, limit: int
 ) -> list[datetime]:
