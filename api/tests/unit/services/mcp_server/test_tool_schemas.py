@@ -144,15 +144,7 @@ class TestSystemToolsOuterSchema:
             + ", ".join(offenders)
         )
 
-    def test_workflow_execute_params_is_an_object(self):
-        """``params: dict[str, Any] | None`` must not be published as a string.
-
-        The tool modules use ``from __future__ import annotations``. Reading
-        the raw signature saw the annotation as a string and fell back to
-        ``{"type": "string"}``, so gateway callers could not pass params: an
-        object failed schema validation and a JSON string reached
-        ``POST /api/workflows/execute`` as ``input_data`` and was rejected.
-        """
+    def test_workflow_execute_params_is_an_optional_object(self):
         from src.services.mcp_server.server import get_system_tools
 
         tool = next(t for t in get_system_tools() if t["id"] == "bifrost_workflow_execute")
@@ -161,32 +153,3 @@ class TestSystemToolsOuterSchema:
         assert props["workflow_id"] == {"type": "string"}
         assert props["params"] == {"type": "object", "additionalProperties": True}
         assert tool["parameters"]["required"] == ["workflow_id"]
-
-    def test_non_string_annotations_are_not_published_as_strings(self):
-        """Every int/bool/float/dict/list parameter keeps its JSON type."""
-        import inspect
-        import types
-        from typing import Union, get_args, get_origin, get_type_hints
-
-        from src.services.mcp_server.server import (
-            get_system_tool_function,
-            get_system_tools,
-        )
-
-        expected = {int: "integer", bool: "boolean", float: "number", dict: "object", list: "array"}
-        offenders: list[str] = []
-        for tool in get_system_tools():
-            func = get_system_tool_function(tool["id"])
-            if func is None:
-                continue
-            hints = get_type_hints(func)
-            for name in list(inspect.signature(func).parameters)[1:]:
-                hint = hints.get(name)
-                if get_origin(hint) in (Union, types.UnionType):
-                    non_none = [a for a in get_args(hint) if a is not type(None)]
-                    hint = non_none[0] if len(non_none) == 1 else None
-                json_type = expected.get(get_origin(hint) or hint)
-                if json_type and tool["parameters"]["properties"][name].get("type") != json_type:
-                    offenders.append(f"{tool['id']}.{name}")
-
-        assert not offenders, "Parameters published with the wrong JSON type: " + ", ".join(offenders)

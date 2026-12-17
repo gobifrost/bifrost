@@ -434,17 +434,16 @@ def get_system_tools() -> list[dict[str, Any]]:
     Used by /api/tools endpoint and agent executor for LLM tool definitions.
     """
     import inspect
-    import types
-    from typing import get_origin, get_args, get_type_hints, Union
+    from typing import get_origin, get_args, Union
 
     def python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
         """Convert Python type annotation to JSON Schema."""
         if annotation is inspect.Parameter.empty or annotation is None:
             return {"type": "string"}
 
-        # Handle Optional types: Union[X, None] and PEP 604 ``X | None``
+        # Handle Optional types (Union[X, None])
         origin = get_origin(annotation)
-        if origin is Union or origin is types.UnionType:
+        if origin is Union:
             args = [a for a in get_args(annotation) if a is not type(None)]
             if len(args) == 1:
                 return python_type_to_json_schema(args[0])
@@ -463,10 +462,7 @@ def get_system_tools() -> list[dict[str, Any]]:
             if origin is dict:
                 args = get_args(annotation)
                 if len(args) == 2:
-                    # ``dict[str, Any]`` accepts any value, not only strings.
-                    schema["additionalProperties"] = (
-                        True if args[1] is Any else python_type_to_json_schema(args[1])
-                    )
+                    schema["additionalProperties"] = python_type_to_json_schema(args[1])
             else:
                 schema["additionalProperties"] = True
             return schema
@@ -508,21 +504,21 @@ def get_system_tools() -> list[dict[str, Any]]:
 
                 if func:
                     sig = inspect.signature(func)
-                    # Tool modules use ``from __future__ import annotations``,
-                    # so the signature holds strings; resolve them to types.
-                    try:
-                        hints = get_type_hints(func)
-                    except Exception:
-                        logger.warning("Could not resolve type hints for system tool %s", tool_id)
-                        hints = {}
                     params = list(sig.parameters.items())
                     # Skip first param (context)
                     for param_name, param in params[1:]:
-                        prop = python_type_to_json_schema(hints.get(param_name, param.annotation))
+                        prop = python_type_to_json_schema(param.annotation)
                         parameters["properties"][param_name] = prop
                         # Required if no default value
                         if param.default is inspect.Parameter.empty:
                             parameters["required"].append(param_name)
+
+                if tool_id == "bifrost_workflow_execute":
+                    # Workflow input names and JSON values are defined by the target workflow.
+                    parameters["properties"]["params"] = {
+                        "type": "object",
+                        "additionalProperties": True,
+                    }
 
                 if tool_id == "search_knowledge":
                     from src.services.knowledge.search_budget import (

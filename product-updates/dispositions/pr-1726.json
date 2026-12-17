@@ -2,7 +2,7 @@
   "key": "pr:1726",
   "classification": "omit",
   "entry_ids": [],
-  "reason": "Routine fix: system tools publish their declared parameter types, so agent and MCP-gateway callers can pass workflow inputs to bifrost_workflow_execute; no new feature.",
+  "reason": "Routine fix: restores object-valued workflow inputs for bifrost_workflow_execute in agents and the MCP gateway.",
   "review": {
     "status": "approved",
     "evidence": [
