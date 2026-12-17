@@ -11,6 +11,7 @@ Note: Bearer token authentication (Authorization header) does NOT require
 CSRF protection since the token is not automatically included by browsers.
 """
 
+import hmac
 import logging
 from typing import Awaitable, Callable
 
@@ -76,7 +77,8 @@ class CSRFMiddleware(BaseHTTPMiddleware):
 
     Only enforces CSRF for requests that:
     1. Use an unsafe HTTP method (POST, PUT, DELETE, PATCH)
-    2. Select a browser access or impersonation cookie as their credential
+    2. Select a browser access or impersonation cookie as their credential,
+       without presenting that same credential as a bearer
     3. Are NOT exempt paths (login, register, etc.)
 
     This allows API clients using Bearer tokens to work without CSRF,
@@ -109,8 +111,17 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         selected = select_http_auth_token(request, bearer)
         marker = request.cookies.get(IMPERSONATION_COOKIE_NAME)
         access_cookie = read_access_cookie(request.cookies)
+        # A bearer that itself presents the marker is not ambient cookie
+        # authority: a cross-site page cannot set Authorization. App SDKs send
+        # the impersonation token as their bearer on same-origin requests, so
+        # the browser attaches the marker cookie with the same value.
+        bearer_presents_marker = (
+            marker is not None
+            and bearer is not None
+            and hmac.compare_digest(bearer.encode(), marker.encode())
+        )
         uses_browser_cookie = bool(selected) and (
-            (bool(marker) and selected == marker)
+            (bool(marker) and selected == marker and not bearer_presents_marker)
             or (selected != bearer and selected == access_cookie)
         )
 
