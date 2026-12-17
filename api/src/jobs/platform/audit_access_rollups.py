@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import text
+
 from src.core.database import get_db_context
 from src.jobs.platform.base import PlatformJobContext, define_platform_job
 from src.jobs.platform.system_maintenance import EmptyMaintenancePayload, enqueue_system_maintenance
@@ -25,11 +27,12 @@ async def run_audit_access_rollups(context: PlatformJobContext, payload: EmptyMa
         )
 
     built = 0
-    for hour in hours:
+    for processed, hour in enumerate(hours, start=1):
         async with get_db_context() as db:
+            await db.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             if await build_hour(db, hour):
                 built += 1
-        await context.report(f"Summarized {built} audit hours", current=built, total=len(hours))
+        await context.report(f"Summarized {built} audit hours", current=processed, total=len(hours))
     return {"hours_built": built}
 
 
