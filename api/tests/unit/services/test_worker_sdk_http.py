@@ -678,9 +678,13 @@ class TestRouteReuse:
             | AI_ROUTE_PATHS
             | frozenset(SDK_CONTEXT_ROUTE_METHODS)
         )
-        assert len(INTEGRATION_ROUTE_PATHS) == 13
+        assert len(INTEGRATION_ROUTE_PATHS) == 17
         assert all(
-            path.startswith("/api/sdk/integrations/")
+            path.startswith(("/api/sdk/integrations/", "/api/sdk/connection-fields/"))
+            for path in INTEGRATION_ROUTE_PATHS
+        )
+        assert not any(
+            path.startswith(("/api/mcp-connections", "/api/integrations/"))
             for path in INTEGRATION_ROUTE_PATHS
         )
 

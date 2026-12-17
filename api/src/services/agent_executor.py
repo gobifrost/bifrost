@@ -178,6 +178,22 @@ def _serialize_tool_result_for_runtime(tool_result: ToolResult) -> str:
     return _serialize_for_json(tool_result.result)
 
 
+def _viewer_tool_result(tool_result: ToolResult) -> Any:
+    """Build the durable viewer receipt for a completed Chat tool call."""
+    if not tool_result.error:
+        return tool_result.result
+
+    receipt: dict[str, Any] = {
+        "error": tool_result.error,
+        "result": tool_result.result,
+    }
+    if tool_result.error_type:
+        receipt["error_type"] = tool_result.error_type
+    if tool_result.metadata:
+        receipt["metadata"] = tool_result.metadata
+    return receipt
+
+
 def _tool_result_from_framework_part(
     tool_call: ToolCall, part: ToolReturnPart[Any]
 ) -> ToolResult:
@@ -236,6 +252,8 @@ class AgentExecutor:
         *,
         stream: bool = True,
         enable_routing: bool = True,
+        scheduled: bool = False,
+        routine_timezone: str | None = None,
         addressed: bool = False,
         allow_input_request: bool = False,
         input_answer: bool = False,
@@ -394,7 +412,13 @@ class AgentExecutor:
                         "additionalProperties": False,
                     },
                 ))
-            elif not addressed:
+            elif scheduled and agent is not None:
+                tool_definitions = [
+                    definition for definition in tool_definitions
+                    if (route := resolve_capability_route(agent, definition.name, self._tool_workflow_id_map))
+                    and route.source != "delegation"
+                ]
+            elif not addressed and not scheduled:
                 from src.services.chat_artifacts import artifact_tool_definitions
 
                 existing_tool_names = {definition.name for definition in tool_definitions}
@@ -408,9 +432,19 @@ class AgentExecutor:
                 ]
                 tool_definitions.extend(chat_artifact_definitions)
                 chat_artifact_tool_names = {definition.name for definition in chat_artifact_definitions}
+            from src.services.chat_routines import SCHEDULE_ROUTINE, routine_tool
+
+            offer_routine = False
+            if (
+                routine_timezone and chat_run_id is not None and not addressed and not scheduled
+                and should_offer_tool_calling(model_capabilities)
+                and all(tool.name != SCHEDULE_ROUTINE for tool in tool_definitions)
+            ):
+                tool_definitions.append(routine_tool(routine_timezone))
+                offer_routine = True
             delegate_tool_name = "delegate_to_specialist"
             available_specialists: dict[str, Agent] = {}
-            if agent is None and chat_run_id is not None and should_offer_tool_calling(model_capabilities):
+            if not scheduled and agent is None and chat_run_id is not None and should_offer_tool_calling(model_capabilities):
                 available_specialists = {
                     str(candidate.id): candidate for candidate in await router.get_available_agents()
                     if not addressed or (
@@ -442,7 +476,8 @@ class AgentExecutor:
 
             composition = None
             if (
-                self._agent_execution_mode == "automatic"
+                not scheduled
+                and self._agent_execution_mode == "automatic"
                 and agent
                 and agent.delegated_agents
                 and should_offer_tool_calling(model_capabilities)
@@ -638,10 +673,7 @@ class AgentExecutor:
 
             async def persist_tool_result(key: ToolKey, result: ToolResult) -> None:
                 message_id = tool_message_ids[key]
-                persisted = (
-                    result.result if not result.error
-                    else {"error": result.error, "result": result.result, **(result.metadata or {})}
-                )
+                persisted = _viewer_tool_result(result)
                 nested_tool_call_ids = nested_tool_call_ids_by_outer.get(key)
                 if nested_tool_call_ids:
                     # Keep the relation on the outer audit row, separately
@@ -663,6 +695,7 @@ class AgentExecutor:
                         "outcome": "error" if result.error else "success",
                         "result": result.result,
                         **({"error": result.error} if result.error else {}),
+                        **({"error_type": result.error_type} if result.error_type else {}),
                         **({"metadata": result.metadata} if result.metadata else {}),
                     },
                     duration_ms=result.duration_ms,
@@ -709,11 +742,13 @@ class AgentExecutor:
                 try:
                     owner = agent
                     workflow_ids = None
-                    # Chat artifact tools are added by the chat surface, not
-                    # bound to an AgentTool row. Their existing executor checks
-                    # the conversation/caller; specialist tools still require
-                    # an exact live composition binding.
-                    if composition is not None and name not in chat_artifact_tool_names and name != input_tool_name:
+                    # Chat owns these tools. Specialist tools require an exact
+                    # live composition binding.
+                    is_routine = offer_routine and name == SCHEDULE_ROUTINE
+                    if (
+                        composition is not None and name not in chat_artifact_tool_names
+                        and name != input_tool_name and not is_routine
+                    ):
                         binding = await composition.resolve_call(name, arguments)
                         owner = binding.owner
                         name = binding.original_name
@@ -722,7 +757,16 @@ class AgentExecutor:
                     request = ToolCallRequest(
                         id=tool_call.id, name=name, arguments=arguments,
                     )
-                    if addressed and name == input_tool_name:
+                    if is_routine:
+                        from src.services.chat_routines import create_from_chat
+
+                        async with self._db() as session:
+                            receipt = await create_from_chat(
+                                session, caller, conversation.id, user_message_uuid,
+                                agent.id if agent is not None else None, arguments,
+                            )
+                        tool_result = ToolResult(tool_call_id=tool_call.id, tool_name=name, result=receipt)
+                    elif addressed and name == input_tool_name:
                         question = str(arguments["question"]).strip()
                         if not question or self.input_question is not None:
                             raise ValueError("Only one non-empty question can be requested per turn")
@@ -747,6 +791,7 @@ class AgentExecutor:
                             tool_message_id=message_id,
                             caller=caller,
                             workflow_ids=workflow_ids,
+                            scheduled=scheduled,
                             chat_run_id=chat_run_id,
                         )
                     tool_result = tool_result.model_copy(update={"tool_name": tool_call.name})
@@ -1572,6 +1617,7 @@ class AgentExecutor:
         *,
         caller: Caller,
         workflow_ids: Mapping[str, UUID] | None = None,
+        scheduled: bool = False,
         chat_run_id: UUID | None = None,
     ) -> ToolResult:
         """
@@ -1599,6 +1645,9 @@ class AgentExecutor:
                     error=str(exc),
                     duration_ms=int((time.time() - start_time) * 1000),
                 )
+
+        if scheduled and (agent is None or tool_call.name in BUILTIN_ARTIFACT_TOOL_NAMES):
+            raise ValueError("This tool is unavailable for scheduled turns.")
 
         if tool_call.name in BUILTIN_ARTIFACT_TOOL_NAMES:
             if conversation is None or tool_message_id is None:
@@ -1649,6 +1698,15 @@ class AgentExecutor:
             if agent is not None
             else None
         )
+
+        if scheduled and route is not None and route.source != "workflow":
+            # The workflow gate does this inside its own launch transaction.
+            from src.services.chat_routines import authorize_scheduled_tool
+
+            if route.source == "delegation":
+                raise ValueError("Scheduled turns cannot delegate.")
+            async with self._db() as session:
+                await authorize_scheduled_tool(session, caller, agent.id)
 
         # Check if this is a knowledge search tool call
         if (
@@ -1705,6 +1763,8 @@ class AgentExecutor:
 
             execution_response = await execute_agent_workflow_tool(
                 agent_id=agent.id,
+                interactive=not scheduled,
+                scheduled=scheduled,
                 workflow_id=workflow_id,
                 parameters=tool_call.arguments or {},
                 caller=caller,
@@ -1729,6 +1789,7 @@ class AgentExecutor:
                     tool_name=tool_call.name,
                     result=execution_response.result,
                     error=receipt["error"],
+                    error_type=receipt["error_type"],
                     duration_ms=duration_ms,
                     metadata=receipt,
                 )
@@ -1818,6 +1879,7 @@ class AgentExecutor:
                 duration_ms=int((time.time() - start_time) * 1000),
                 error_type="needs_reauth",
                 metadata={
+                    "kind": "mcp_server",
                     "reauth_url": exc.reauth_url,
                     "connection_id": str(exc.connection_id),
                     "tool_name": remote_tool_name,

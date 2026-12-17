@@ -7,6 +7,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlparse
 from uuid import UUID
 
 import pydantic_core
@@ -14,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from shared.run_lineage import RunLineage
+from src.config import get_settings
 from src.models.orm.agents import Agent
 from src.models.orm.agent_runs import AgentRun
 from src.models.orm.executions import Execution
@@ -26,6 +28,7 @@ from src.services.execution.agent_workflow_tools import (
 )
 from src.services.llm import ToolDefinition
 from src.services.mcp_client import dispatch as mcp_dispatch
+from src.services.mcp_client.destination import is_private_catalog
 from src.services.mcp_client.errors import (
     MisconfigError,
     NeedsReauthError,
@@ -55,6 +58,65 @@ MAX_EXECUTION_RESULT_BYTES = 24_000
 MCP_SYNC_RESULT_WAIT_SECONDS = 20
 
 DiscoveryScope = Literal["accessible", "all"]
+
+
+_CONNECTION_REAUTH_PATH = re.compile(
+    r"/me/connections/(?:integration/)?[A-Za-z0-9-]+/connect"
+)
+
+
+def public_connection_reauth_url(value: Any) -> str | None:
+    """Return a Bifrost-issued connection URL or reject untrusted details.
+
+    Workflow and external-tool errors are data from an upstream execution.  MCP
+    recovery must never turn an arbitrary URL in that data into a user-facing
+    link.  Reconnect routes have no query-string contract, so accepting only
+    their exact paths also keeps bearer tokens and provider URLs out of MCP
+    transcripts.
+    """
+    if not isinstance(value, str):
+        return None
+
+    public = urlparse(get_settings().public_url)
+    if public.scheme not in {"http", "https"} or not public.netloc:
+        return None
+    candidate = urlparse(value)
+    base_path = public.path.rstrip("/")
+    if candidate.scheme or candidate.netloc:
+        if (
+            candidate.scheme != public.scheme
+            or candidate.netloc != public.netloc
+            or candidate.query
+            or candidate.fragment
+        ):
+            return None
+        path = candidate.path
+        if base_path:
+            if not path.startswith(f"{base_path}/"):
+                return None
+            path = path[len(base_path):]
+    else:
+        if candidate.query or candidate.fragment:
+            return None
+        path = candidate.path
+
+    if not _CONNECTION_REAUTH_PATH.fullmatch(path):
+        return None
+    return f"{public.scheme}://{public.netloc}{base_path}{path}"
+
+
+def _external_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Give external MCP clients only a verified same-instance reconnect URL."""
+    if details is None:
+        return None
+    external_details = dict(details)
+    if "reauth_url" in external_details:
+        url = public_connection_reauth_url(external_details["reauth_url"])
+        if url is None:
+            external_details.pop("reauth_url")
+        else:
+            external_details["reauth_url"] = url
+    return external_details
 
 
 class GatewayError(Exception):
@@ -656,6 +718,8 @@ class MCPAgentGatewayService:
                 "completed_at": execution.completed_at,
                 "duration_ms": execution.duration_ms,
                 "error": execution.error_message,
+                "error_type": execution.error_type,
+                "details": _external_details(execution.error_details),
                 "result_available": result_available,
                 "result": result_value,
                 "result_page": result_page,
@@ -1121,6 +1185,7 @@ class MCPAgentGatewayService:
         try:
             response = await execute_agent_workflow_tool(
                 agent_id=agent.id,
+                interactive=True,
                 workflow_id=tool.source_id,
                 parameters=arguments,
                 caller=caller,
@@ -1133,6 +1198,7 @@ class MCPAgentGatewayService:
             raise GatewayError("TOOL_NOT_FOUND_OR_FORBIDDEN", str(exc)) from exc
         except CallerUnavailable as exc:
             raise GatewayError("AUTHENTICATION_REQUIRED", str(exc)) from exc
+        details = _external_details(response.details) if response.error_type == "needs_reauth" else response.details
         data = {
             "execution_id": response.execution_id,
             "status": response.status.value,
@@ -1140,6 +1206,7 @@ class MCPAgentGatewayService:
             "result": response.result,
             "error": response.error,
             "error_type": response.error_type,
+            "details": details,
         }
         if async_execution:
             return {
@@ -1150,6 +1217,15 @@ class MCPAgentGatewayService:
         if response.status.value in {"Pending", "Running"}:
             return _WorkflowContinuation(response.execution_id, response.status.value)
         if response.status.value != "Success":
+            if response.error_type == "needs_reauth":
+                raise GatewayError(
+                    "NEEDS_REAUTH",
+                    response.error or "A personal connection needs reauthorization.",
+                    details={
+                        **(details or {}),
+                        "underlying_result": data,
+                    },
+                )
             raise GatewayError(
                 "TOOL_EXECUTION_FAILED",
                 response.error or "Workflow execution failed.",
@@ -1286,7 +1362,10 @@ class MCPAgentGatewayService:
                     )
                 )
                 connection = result.scalar_one_or_none()
-                if connection is None:
+                if connection is None or (
+                    connection.organization_id is None
+                    and not is_private_catalog(connection)
+                ):
                     raise GatewayError(
                         "TOOL_NOT_FOUND_OR_FORBIDDEN",
                         "External MCP connection is no longer available.",
@@ -1301,15 +1380,18 @@ class MCPAgentGatewayService:
                 )
                 return self.unwrap_external_result(result)
         except NeedsReauthError as exc:
+            details = {
+                "kind": "mcp_server",
+                "connection_id": str(exc.connection_id),
+                "tool_name": tool.remote_tool_name,
+            }
+            if reauth_url := public_connection_reauth_url(exc.reauth_url):
+                details["reauth_url"] = reauth_url
             raise GatewayError(
                 "NEEDS_REAUTH",
                 str(exc),
                 retryable=True,
-                details={
-                    "reauth_url": exc.reauth_url,
-                    "connection_id": str(exc.connection_id),
-                    "tool_name": tool.remote_tool_name,
-                },
+                details=details,
             ) from exc
         except MisconfigError as exc:
             raise GatewayError(

@@ -1,10 +1,9 @@
 """Unit: compute_setup_status unifies config + connection declarations.
 
 Config items get ``kind="config"`` and ``is_set`` from a matching Config value
-in the install scope. Connection items get ``kind="connection"`` and ``is_set``
-purely from whether a GLOBAL Integration with that name exists (integrations are
-global — no org filter). ``has_oauth`` is a warn-only flag and ``connected`` is
-informational; neither gates ``setup_complete``.
+in the install scope. Connection items compare their portable requirement to the
+destination template and the managed field sources. ``has_oauth`` is a warn-only
+flag and ``connected`` is informational; neither gates ``setup_complete``.
 """
 from __future__ import annotations
 
@@ -116,6 +115,42 @@ async def test_connection_item_unmet_when_only_deleted_integration_exists(
     status = await compute_setup_status(db_session, sol)
     conn = [item for item in status.items if item.kind == "connection"][0]
     assert conn.is_set is False
+    assert status.setup_complete is False
+
+
+async def test_connection_item_requires_managed_field_source(db_session: AsyncSession):
+    """A local name match is not enough when a managed field is unresolved."""
+    sol = Solution(id=uuid4(), slug="managed-field", name="Managed", organization_id=None)
+    db_session.add_all([sol, Integration(name="Calendar", connection_fields=[{
+        "key": "tenant_id",
+        "label": "Tenant ID",
+        "managed": True,
+        "source_integration": "Microsoft 365",
+    }])])
+    await db_session.flush()
+    db_session.add(
+        SolutionConnectionSchema(
+            solution_id=sol.id,
+            integration_name="Calendar",
+            template={
+                "name": "Calendar",
+                "connection_fields": [{
+                    "key": "tenant_id",
+                    "label": "Tenant ID",
+                    "managed": True,
+                    "source_integration": "Microsoft 365",
+                }],
+            },
+        )
+    )
+    await db_session.flush()
+
+    status = await compute_setup_status(db_session, sol)
+    connection = next(item for item in status.items if item.kind == "connection")
+
+    assert connection.is_set is False
+    assert connection.needs_admin_setup is True
+    assert connection.connection_fields[0].source == "missing"
     assert status.setup_complete is False
 
 

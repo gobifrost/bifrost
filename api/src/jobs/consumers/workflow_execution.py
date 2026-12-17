@@ -414,6 +414,7 @@ class WorkflowExecutionConsumer:
                 result=workflow_result,
                 error_message=result.get("error"),
                 error_type=result.get("error_type"),
+                error_details=result.get("details"),
                 duration_ms=duration_ms,
                 variables=variables,
                 execution_context=execution_context,
@@ -611,6 +612,7 @@ class WorkflowExecutionConsumer:
 
         error = result.get("error", "Unknown error")
         error_type = result.get("error_type", "ExecutionError")
+        error_details = result.get("details")
         duration_ms = result.get("duration_ms", 0)
 
         metadata, recovered_from_database = await self._load_completion_metadata(
@@ -653,6 +655,7 @@ class WorkflowExecutionConsumer:
                 status=status,
                 error_message=error,
                 error_type=error_type,
+                error_details=error_details,
                 duration_ms=duration_ms,
                 metrics=failure_metrics,
                 session=session,
@@ -698,17 +701,17 @@ class WorkflowExecutionConsumer:
                 status=status.value,
                 error=error,
                 error_type=error_type,
+                details=error_details,
                 duration_ms=duration_ms,
             )
 
         # Async callers await this terminal status notification. Publish it
         # after the durable commit (and sync handoff) before every deferred
         # log, event, aggregate, history, or cache follow-up.
-        await publish_execution_update(
-            execution_id,
-            status.value,
-            {"error": error, "errorType": error_type},
-        )
+        failure: dict[str, Any] = {"error": error, "errorType": error_type}
+        if error_details is not None:
+            failure["details"] = error_details
+        await publish_execution_update(execution_id, status.value, failure)
 
         if event_delivery is not None:
             try:

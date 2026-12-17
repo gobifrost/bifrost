@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote_plus
 from uuid import UUID
 
 import aiohttp
@@ -60,7 +61,6 @@ def resolve_url_template(
 
     # Check if URL contains any placeholders
     if "{" not in url:
-        logger.debug(f"URL has no placeholders: {url}")
         return url
 
     result = url
@@ -75,14 +75,8 @@ def resolve_url_template(
 
         if placeholder == "entity_id" and entity_id:
             replacement = entity_id
-            logger.debug(
-                f"Resolving {{entity_id}} in URL with provided entity_id: {entity_id}"
-            )
         elif placeholder in defaults:
             replacement = defaults[placeholder]
-            logger.debug(
-                f"Resolving {{{placeholder}}} in URL with default value: {replacement}"
-            )
         else:
             logger.warning(
                 f"URL placeholder {{{placeholder}}} has no value or default, leaving unresolved"
@@ -146,7 +140,7 @@ class OAuthProviderClient:
     - Timeout handling
     """
 
-    def __init__(self, timeout: int = 10, max_retries: int = 3):
+    def __init__(self, timeout: int = 10, max_retries: int = 3, *, client_secret_basic: bool = False):
         """
         Initialize OAuth provider client
 
@@ -154,6 +148,7 @@ class OAuthProviderClient:
             timeout: Request timeout in seconds (default: 10)
             max_retries: Maximum number of retry attempts (default: 3)
         """
+        self.client_secret_basic = client_secret_basic
         self.timeout = aiohttp.ClientTimeout(total=timeout)
         self.max_retries = max_retries
         logger.debug(f"OAuthProviderClient initialized (timeout={timeout}s, max_retries={max_retries})")
@@ -167,6 +162,8 @@ class OAuthProviderClient:
         redirect_uri: str,
         scopes: str | None = None,
         audience: str | None = None,
+        code_verifier: str | None = None,
+        resource: str | None = None,
     ) -> tuple[bool, dict]:
         """
         Exchange authorization code for access token (authorization code flow)
@@ -190,12 +187,14 @@ class OAuthProviderClient:
             "redirect_uri": redirect_uri
         }
 
+        if code_verifier:
+            payload["code_verifier"] = code_verifier
+        if resource:
+            payload["resource"] = resource
+
         # Only include client_secret if provided (PKCE flow omits this)
         if client_secret:
             payload["client_secret"] = client_secret
-            logger.info(f"Exchanging authorization code for token at {token_url} (with client_secret)")
-        else:
-            logger.info(f"Exchanging authorization code for token at {token_url} (PKCE flow - no client_secret)")
 
         if audience:
             payload["audience"] = audience
@@ -213,6 +212,7 @@ class OAuthProviderClient:
         client_secret: str | None,
         scopes: str | None = None,
         audience: str | None = None,
+        resource: str | None = None,
     ) -> tuple[bool, dict]:
         """
         Refresh access token using refresh token
@@ -235,9 +235,9 @@ class OAuthProviderClient:
         # Only include client_secret if provided (PKCE flow omits this)
         if client_secret:
             payload["client_secret"] = client_secret
-            logger.info(f"Refreshing access token at {token_url} (with client_secret)")
-        else:
-            logger.info(f"Refreshing access token at {token_url} (PKCE flow - no client_secret)")
+
+        if resource:
+            payload["resource"] = resource
 
         if audience:
             payload["audience"] = audience
@@ -280,8 +280,6 @@ class OAuthProviderClient:
         if audience:
             payload["audience"] = audience
 
-        logger.info(f"Requesting client credentials token at {token_url}")
-
         return await self._make_token_request(token_url, payload)
 
     async def _make_token_request(
@@ -299,6 +297,17 @@ class OAuthProviderClient:
         Returns:
             Tuple of (success, result_dict)
         """
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        if self.client_secret_basic:
+            if not payload.get("client_id") or not payload.get("client_secret"):
+                return False, {"error": "invalid_client"}
+            # RFC 6749 section 2.3.1 encodes both components before HTTP Basic.
+            payload = payload.copy()
+            headers["Authorization"] = aiohttp.BasicAuth(
+                quote_plus(payload.pop("client_id")), quote_plus(payload.pop("client_secret")),
+            ).encode()
+        # Resolved endpoints and HTTP exceptions can include private connection values.
+        # Keep diagnostics to status, attempt counts and exception categories.
         last_error = None
 
         for attempt in range(self.max_retries):
@@ -309,14 +318,13 @@ class OAuthProviderClient:
                     async with session.post(
                         token_url,
                         data=payload,
-                        headers={"Content-Type": "application/x-www-form-urlencoded"}
+                        headers=headers, allow_redirects=False,
                     ) as response:
                         response_data = await response.json()
 
                         # Success (2xx status codes)
                         if 200 <= response.status < 300:
                             logger.info(f"Token request successful (status={response.status})")
-                            logger.debug(f"Raw OAuth response keys: {list(response_data.keys())}")
 
                             # Parse token response
                             result = self._parse_token_response(response_data)
@@ -325,7 +333,7 @@ class OAuthProviderClient:
                         # Client errors (4xx) - don't retry
                         elif 400 <= response.status < 500:
                             error_msg = response_data.get("error_description") or response_data.get("error") or f"HTTP {response.status}"
-                            logger.error(f"Token request failed with client error: {error_msg}")
+                            logger.error("Token endpoint rejected request (HTTP %s)", response.status)
                             return (False, {
                                 "error": response_data.get("error", "client_error"),
                                 "error_description": error_msg,
@@ -352,8 +360,11 @@ class OAuthProviderClient:
                 })
 
             except aiohttp.ClientError as e:
-                logger.warning(f"Network error during token request: {str(e)} (attempt {attempt + 1}/{self.max_retries})")
-                last_error = str(e)
+                logger.warning(
+                    "OAuth token request failed (%s, attempt %d/%d)",
+                    type(e).__name__, attempt + 1, self.max_retries,
+                )
+                last_error = "Network error contacting the OAuth provider"
 
                 if attempt < self.max_retries - 1:
                     wait_time = 2 ** attempt
@@ -370,14 +381,14 @@ class OAuthProviderClient:
                     continue
 
             except Exception as e:
-                logger.exception(f"Unexpected error during token request: {str(e)}", exc_info=True)
+                logger.error("Unexpected OAuth token request error (%s)", type(e).__name__)
                 return (False, {
                     "error": "unexpected_error",
-                    "error_description": str(e)
+                    "error_description": "Unexpected error contacting the OAuth provider"
                 })
 
         # All retries exhausted
-        logger.error(f"Token request failed after {self.max_retries} attempts: {last_error}")
+        logger.error("OAuth token request failed after %d attempts", self.max_retries)
         return (False, {
             "error": "max_retries_exceeded",
             "error_description": f"Failed after {self.max_retries} attempts: {last_error}"
@@ -534,11 +545,16 @@ async def build_token_refresh_context(
         and token_org_id != org_id
     )
 
+    personal_grant = (
+        provider.integration_id is not None
+        and provider.oauth_flow_type == "authorization_code"
+        and token is not None and token.personal_destination is not None
+    )
     # A fresh client-credentials acquisition uses configured defaults; it
     # does not repurpose an existing organization-bound credential.
     is_acquisition = token is None and provider.oauth_flow_type == "client_credentials"
     resolved_entity_id: str | None = None
-    if provider.integration_id and not tenant_context_mismatch:
+    if provider.integration_id and not tenant_context_mismatch and not personal_grant:
         # 1. A mapping that explicitly references this token is the strongest
         # source. Constrain it to the token's effective tenant so a stale or
         # inconsistent cross-tenant link cannot influence URL resolution.
@@ -591,7 +607,7 @@ async def build_token_refresh_context(
         context_error = "OAuth token organization does not match refresh context"
     elif resolved_entity_id:
         token_url_defaults["entity_id"] = resolved_entity_id
-    elif effective_org_id is not None and provider.integration_id and not is_acquisition:
+    elif effective_org_id is not None and provider.integration_id and not is_acquisition and not personal_grant:
         token_url_defaults.pop("entity_id", None)
         if provider.token_url and "{entity_id}" in provider.token_url:
             context_error = (
@@ -641,12 +657,88 @@ async def build_token_refresh_context(
         elif token.mcp_workload_owner_id is not None:
             context_error = "Workload JWT service token has no MCP connection binding."
 
+    token_url = provider.token_url
+    scopes = provider.scopes
+    audience = provider.audience
+    resource = None
+    method = (provider.provider_metadata or {}).get("token_endpoint_auth_method")
+    if personal_grant and token is not None and provider.integration_id is not None and not context_error:
+        from shared.sdk_integrations import IntegrationServiceError, resolve_personal_oauth_destination
+        from src.repositories.integrations import IntegrationsRepository
+        from src.services.oauth_client_metadata import integration_client_id
+
+        repo = IntegrationsRepository(db)
+        integration = await repo.get_integration_by_id(provider.integration_id)
+        definition = await repo.get_definition_by_id(provider.integration_id)
+        if (
+            not token.user_id or token.provider_id != provider.id
+            or not integration or not definition or not definition.allow_personal_connections
+            or not integration.oauth_provider or integration.oauth_provider.id != provider.id
+        ):
+            context_error = "This personal connection is no longer available."
+        else:
+            mapping = (
+                await repo.get_mapping_by_org(integration.id, effective_org_id)
+                if effective_org_id is not None
+                else None
+            )
+            try:
+                destination, fingerprint = await resolve_personal_oauth_destination(
+                    db, definition=definition, integration=integration, mapping=mapping,
+                    organization_id=effective_org_id, personal_values=token.personal_field_values or {},
+                )
+                if token.personal_destination != fingerprint:
+                    raise ValueError("Destination changed")
+            except (IntegrationServiceError, ValueError):
+                context_error = "Personal connection settings changed. Reconnect to continue."
+            else:
+                token_url, scopes, audience = destination["token_url"], destination["scopes"], destination["audience"]
+                token_url_defaults = {}
+                if client_id == integration_client_id(integration.id):
+                    resource, audience = audience, None
+                    if encrypted_secret:
+                        context_error = "A public OAuth client cannot have a client secret."
+    # Pre-destination MCP grants still belong to an organization-specific
+    # client. Never refresh them with the server template's placeholder.
+    if token is not None and provider.integration_id is None and (
+        token.mcp_destination
+        or (provider.oauth_flow_type == "authorization_code" and provider.client_id == "__mcp_per_connection__")
+    ):
+        from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
+        from src.services.mcp_client.destination import bound_destination
+
+        query = select(MCPConnection).where(MCPConnection.organization_id == token.organization_id)
+        if token.user_id is not None:
+            query = query.join(UserMCPCredential, UserMCPCredential.connection_id == MCPConnection.id).where(
+                UserMCPCredential.user_id == token.user_id, UserMCPCredential.oauth_token_id == token.id,
+            )
+        else:
+            query = query.where(MCPConnection.service_oauth_token_id == token.id)
+        linked = (await db.execute(query)).scalar_one_or_none()
+        if linked is None:
+            context_error = "MCP token is no longer connected."
+        else:
+            try:
+                target = await bound_destination(db, linked, token, provider)
+            except ValueError:
+                context_error = "MCP connection settings changed. Reconnect to continue."
+            else:
+                client_id = linked.client_id
+                method = linked.token_endpoint_auth_method
+                encrypted_secret = linked.encrypted_client_secret
+                token_url, scopes, audience = target.token_url, target.scopes, target.audience
+                resource_url = target.url
+                mcp_connection = linked
+                kind = "mcp"
+
     return {
         "token_id": token.id if token else None,
         "provider_id": provider.id,
         "token_updated_at": token.updated_at if token else None,
         "mcp_connection_id": mcp_connection.id if mcp_connection else None,
         "mcp_resource_url": resource_url,
+        "token_endpoint_auth_method": method,
+        "resource": resource,
         "mcp_updated_at": mcp_connection.updated_at if mcp_connection else None,
         "assertion_source_id": source_id,
         "assertion_target_kind": kind,
@@ -655,10 +747,10 @@ async def build_token_refresh_context(
         "oauth_flow_type": provider.oauth_flow_type,
         "client_id": client_id,
         "encrypted_client_secret": encrypted_secret,
-        "token_url": provider.token_url,
+        "token_url": token_url,
         "token_url_defaults": token_url_defaults,
-        "scopes": provider.scopes,
-        "audience": provider.audience,
+        "scopes": scopes,
+        "audience": audience,
         "encrypted_refresh_token": token.encrypted_refresh_token if token else None,
         "context_error": context_error,
     }
@@ -726,7 +818,7 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
             defaults=td["token_url_defaults"],
         )
 
-        oauth_client = OAuthProviderClient()
+        oauth_client = OAuthProviderClient(client_secret_basic=td.get("token_endpoint_auth_method") == "client_secret_basic")
 
         if td["oauth_flow_type"] == "client_credentials":
             source_id = td.get("assertion_source_id")
@@ -778,15 +870,19 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
             refresh_token_value = decrypt_secret(
                 raw_refresh.decode() if isinstance(raw_refresh, bytes) else raw_refresh
             )
+            resource = td.get("mcp_resource_url") or td.get("resource")
             success, result = await oauth_client.refresh_access_token(
                 token_url=token_url,
                 refresh_token=refresh_token_value,
+                **({"resource": resource} if resource else {}),
                 client_id=td["client_id"],
                 client_secret=client_secret,
                 audience=td["audience"],
             )
 
         if not success:
+            if result.get("error") in {"max_retries_exceeded", "temporarily_unavailable", "server_error"} or result.get("status_code") == 429:
+                outcome["temporary_failure"] = True
             error_msg = result.get(
                 "error_description", result.get("error", "Refresh failed")
             )
@@ -833,8 +929,8 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
         if td.get("assertion_source_id"):
             outcome["error"] = "Could not renew the Workload JWT connection."
             return outcome
-        logger.exception(f"Error refreshing OAuth token: {e}", exc_info=True)
-        outcome["error"] = f"Token refresh failed: {str(e)[:200]}"
+        logger.error("OAuth token refresh failed (%s)", type(e).__name__)
+        outcome["error"] = "Token refresh failed unexpectedly."
         return outcome
 
 
@@ -867,7 +963,11 @@ async def get_token_for_org(
     mapping = mapping_result.scalar_one_or_none()
     if mapping and mapping.oauth_token_id:
         token = await db.get(OAuthToken, mapping.oauth_token_id)
-        if token:
+        if (
+            token
+            and token.user_id is None
+            and token.personal_destination is None
+        ):
             return token
 
     # 2. Integration-level fallback — most-recent token with organization_id IS NULL
@@ -884,6 +984,8 @@ async def get_token_for_org(
         .where(
             OAuthToken.provider_id == provider.id,
             OAuthToken.organization_id.is_(None),
+            OAuthToken.user_id.is_(None),
+            OAuthToken.personal_destination.is_(None),
         )
         .order_by(OAuthToken.created_at.desc())
     )

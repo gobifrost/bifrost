@@ -20,6 +20,8 @@ Callers wrap these primitives with their own payload schema + validation
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -34,6 +36,21 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_TTL = timedelta(minutes=10)
 _NONCE_BYTES = 16
+
+
+def generate_pkce_verifier() -> str:
+    """RFC 7636: 43–128 chars of unreserved-set entropy.
+
+    We use ``secrets.token_urlsafe(64)`` truncated to 128 chars; the
+    base64url alphabet is a subset of the unreserved set.
+    """
+    return secrets.token_urlsafe(64)[:128]
+
+
+def pkce_challenge_for(verifier: str) -> str:
+    """RFC 7636 §4.2 S256 challenge: base64url(sha256(verifier)) without padding."""
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
 class StateDecodeError(Exception):

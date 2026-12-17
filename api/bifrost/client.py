@@ -37,6 +37,7 @@ from .credentials import (
     save_refreshed_credentials,
     save_credentials,
 )
+from ._errors import NeedsReauthError
 
 logger = logging.getLogger(__name__)
 
@@ -225,13 +226,23 @@ def raise_for_status_with_detail(response: httpx.Response) -> None:
     if response.is_success:
         return
 
-    detail = ""
+    detail: object = ""
     try:
         body = response.json()
         detail = body.get("detail") or body.get("message") or body.get("error") or ""
     except (ValueError, AttributeError) as e:
         # Response wasn't JSON or didn't have dict-like .get — fall back to raise_for_status
         logger.debug(f"could not extract error detail from response body: {e}")
+
+    if (
+        response.status_code == 424
+        and isinstance(detail, dict)
+        and detail.get("error_type") == "needs_reauth"
+    ):
+        message = detail.get("message")
+        metadata = detail.get("metadata")
+        if isinstance(message, str) and isinstance(metadata, dict):
+            raise NeedsReauthError(message, metadata)
 
     error_type: type[BifrostAPIError]
     if response.status_code == 401:

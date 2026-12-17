@@ -179,6 +179,7 @@ async def update_organization(
     name: str | None = None,
     domain: str | None = None,
     is_active: bool | None = None,
+    personal_routines_enabled: bool | None = None,
     settings: dict | None = None,
     tags: list[str] | None = None,
 ) -> OrganizationPublic:
@@ -210,6 +211,17 @@ async def update_organization(
         org.domain = domain.lower() if domain else None
     if is_active is not None:
         org.is_active = is_active
+    if personal_routines_enabled is not None:
+        org.personal_routines_enabled = personal_routines_enabled
+    if personal_routines_enabled is False or is_active is False:
+        from sqlalchemy import update
+        from src.models.orm.chat_routines import ChatRoutine
+
+        await session.execute(
+            update(ChatRoutine)
+            .where(ChatRoutine.organization_id == org_id)
+            .values(next_run_at=None, revision=ChatRoutine.revision + 1)
+        )
     if settings is not None:
         if settings.get("default_base_role_id") != (org.settings or {}).get("default_base_role_id"):
             raise OrganizationServiceError(422, "Set the default base role through Base Role Defaults")
@@ -243,6 +255,7 @@ async def update_organization(
             ("domain", domain),
             ("is_active", is_active),
             ("settings", settings),
+            ("personal_routines_enabled", personal_routines_enabled),
             ("tags", tags),
         )
         if v is not None

@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterator, Mapping, get_type_hints, get_origin,
 
 from pydantic import BaseModel
 
+from bifrost._errors import NeedsReauthError
 from bifrost._runtime_io import write_log
 from bifrost.models import ThreadTrigger
 
@@ -377,10 +378,18 @@ class ExecutionResult:
     # Error details
     error_message: str | None = None
     error_type: str | None = None
+    details: dict[str, Any] | None = None
 
     # Data provider specific
     cached: bool = False
     cache_expires_at: str | None = None
+
+
+def _structured_error_fields(exc: BaseException) -> tuple[str, dict[str, Any] | None]:
+    """Extract the personal recovery contract without changing other errors."""
+    if isinstance(exc, NeedsReauthError):
+        return exc.error_type, exc.metadata
+    return type(exc).__name__, None
 
 
 def _coerce_params_to_type_hints(func: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -754,7 +763,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
 
         # Determine error type from original exception
         original_exc = e.original_exception
-        error_type = type(original_exc).__name__
+        error_type, error_details = _structured_error_fields(original_exc)
         execution_context = "executing script" if request.code else "executing workflow"
         error_message = format_exception_message(
             original_exc,
@@ -806,7 +815,8 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             integration_calls=context._integration_calls,
             execution_context=context.to_public_dict(),
             error_message=scrubbed_err,
-            error_type=error_type
+            error_type=error_type,
+            details=error_details,
         )
 
     except WorkflowError as e:
@@ -850,7 +860,8 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             integration_calls=context._integration_calls,
             execution_context=context.to_public_dict(),
             error_message=scrubbed_err,
-            error_type=type(e).__name__
+            error_type=_structured_error_fields(e)[0],
+            details=_structured_error_fields(e)[1],
         )
 
     except Exception as e:
@@ -917,7 +928,8 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             integration_calls=context._integration_calls,
             execution_context=context.to_public_dict(),
             error_message=scrubbed_err,
-            error_type=type(e).__name__
+            error_type=_structured_error_fields(e)[0],
+            details=_structured_error_fields(e)[1],
         )
 
     finally:

@@ -21,6 +21,7 @@ class OrganizationUpdate(BaseModel):
 
     name: str | None = None
     domain: str | None = None
+    personal_routines_enabled: bool | None = None
     is_active: bool | None = None
     settings: dict | None = None
     tags: list[str] | None = None

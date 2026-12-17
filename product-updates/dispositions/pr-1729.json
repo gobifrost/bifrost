@@ -1,0 +1,12 @@
+{
+  "key": "pr:1729",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine hardening of OAuth diagnostics and local CodeQL coverage for #1727. The personal sign-in workflow is unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1729"
+    ]
+  }
+}

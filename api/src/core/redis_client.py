@@ -192,6 +192,8 @@ class RedisClient:
         error: str | None = None,
         error_type: str | None = None,
         duration_ms: int | None = None,
+        *,
+        details: dict[str, Any] | None = None,
     ) -> None:
         """
         Push execution result to Redis for sync callers.
@@ -215,6 +217,8 @@ class RedisClient:
             "error_type": error_type,
             "duration_ms": duration_ms,
         }
+        if details is not None:
+            payload["details"] = details
         encoded = json.dumps(payload, default=str, allow_nan=False)
         if result is not None:
             # Preserve the original Redis bytes, including keys that become

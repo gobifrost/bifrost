@@ -34,7 +34,7 @@ VOCABULARY = frozenset(
         "ai.execute", "ai.read", "ai.readwrite",
         "apps.publish", "apps.read", "apps.readbasic", "apps.readwrite",
         "artifacts.read", "artifacts.read.all", "artifacts.readwrite", "artifacts.readwrite.all",
-        "chat.execute", "chat.read", "chat.readwrite",
+        "chat.execute", "chat.read", "chat.readwrite", "chat.schedule",
         "claims.read", "claims.readwrite",
         "code.execute", "code.read", "code.readwrite",
         "configs.read", "configs.readwrite",

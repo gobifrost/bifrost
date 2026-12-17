@@ -3,6 +3,7 @@
 import httpx
 import pytest
 
+from bifrost._errors import NeedsReauthError
 from bifrost.client import raise_for_status_with_detail
 
 
@@ -70,3 +71,27 @@ class TestRaiseForStatusWithDetail:
             raise_for_status_with_detail(response)
         assert exc_info.value.response is response
         assert exc_info.value.request is response.request
+
+    def test_needs_reauth_preserves_the_structured_recovery_contract(self):
+        metadata = {
+            "reauth_url": "/me/connections/integration/abc/connect",
+            "connection_id": "integration:abc",
+            "reason": "reconnect",
+        }
+        response = _make_response(
+            424,
+            json_body={
+                "detail": {
+                    "message": "Reconnect HaloPSA before running this workflow.",
+                    "error_type": "needs_reauth",
+                    "metadata": metadata,
+                }
+            },
+        )
+
+        with pytest.raises(NeedsReauthError) as exc_info:
+            raise_for_status_with_detail(response)
+
+        assert str(exc_info.value) == "Reconnect HaloPSA before running this workflow."
+        assert exc_info.value.error_type == "needs_reauth"
+        assert exc_info.value.metadata == metadata

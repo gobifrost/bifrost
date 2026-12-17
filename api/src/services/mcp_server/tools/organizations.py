@@ -141,6 +141,7 @@ async def bifrost_organization_update(
     organization_ref: str,
     name: str | None = None,
     is_active: bool | None = None,
+    personal_routines_enabled: bool | None = None,
     tags: list[str] | None = None,
 ) -> ToolResult:
     """Update an organization — ``PATCH /api/organizations/{uuid}``.
@@ -170,7 +171,10 @@ async def bifrost_organization_update(
                 _ref_error_payload(exc),
             )
 
-        fields: dict[str, Any] = {"name": name, "is_active": is_active, "tags": tags}
+        fields: dict[str, Any] = {
+            "name": name, "is_active": is_active, "tags": tags,
+            "personal_routines_enabled": personal_routines_enabled,
+        }
         try:
             body = await assemble_body(
                 OrganizationUpdate,
@@ -229,7 +233,7 @@ TOOLS = [
     ("bifrost_organization_list", "List Organizations", "List all organizations in the platform."),
     ("bifrost_organization_get", "Get Organization", "Get organization details by ID or domain."),
     ("bifrost_organization_create", "Create Organization", "Create a new organization."),
-    ("bifrost_organization_update", "Update Organization", "Update an organization (name, is_active, tags)."),
+    ("bifrost_organization_update", "Update Organization", "Update an organization (name, is_active, tags, personal_routines_enabled)."),
     ("bifrost_organization_delete", "Delete Organization", "Delete (soft-delete) an organization."),
 ]
 

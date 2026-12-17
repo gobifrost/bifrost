@@ -26,7 +26,18 @@ class SolutionConnectionSchema(Base):
         ForeignKey("solutions.id", ondelete="CASCADE"), nullable=False
     )
     integration_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Kept beside the historic integration_name column so installed declarations
+    # can distinguish an Integration from an MCPServer with the same natural
+    # name. Existing rows are integrations by definition.
+    kind: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="integration", server_default=text("'integration'")
+    )
     template: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # These are portable manifest App IDs, not destination Application IDs.
+    # Keeping them with the declaration preserves the export/install round trip.
+    app_ids: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
     position: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -43,8 +54,9 @@ class SolutionConnectionSchema(Base):
     __table_args__ = (
         Index("ix_solution_connection_schema_solution_id", "solution_id"),
         Index(
-            "ix_solution_connection_schema_sol_name_unique",
+            "ix_solution_connection_schema_sol_kind_name_unique",
             "solution_id",
+            "kind",
             "integration_name",
             unique=True,
         ),

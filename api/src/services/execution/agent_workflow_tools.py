@@ -45,6 +45,8 @@ async def execute_agent_workflow_tool(
     workflow_id: UUID | str,
     parameters: dict[str, Any],
     caller: Caller,
+    interactive: bool = False,
+    scheduled: bool = False,
     execution_id: str | None = None,
     artifact_workspace_id: str | None = None,
     sync: bool = True,
@@ -125,6 +127,24 @@ async def execute_agent_workflow_tool(
             raise AgentWorkflowAuthorizationError("Workflow tool is not available to this Solution")
 
         trigger = await workflow_thread_trigger(db, refreshed, workflow_permission_org)
+        # Scheduled work requires the live, owner-approved routine. Matching
+        # user IDs alone never authorize arbitrary unattended executions.
+        if scheduled:
+            from src.services.chat_routines import authorize_scheduled_tool
+
+            await authorize_scheduled_tool(db, refreshed, agent_uuid)
+        principal = caller.principal
+        interactive_user = (
+            interactive
+            and principal.runtime_authority is None
+            and not principal.embed
+            and principal.service_id is None
+            and principal.service_attempt_id is None
+            and principal.engine_execution_id is None
+            and principal.workload_credential_id is None
+            and principal.impersonated_by_user_id is None
+            and principal.user_id == refreshed.principal.user_id
+        )
         response = await execute_tool(
             workflow_id=str(workflow.id),
             workflow_name=workflow.name,
@@ -136,6 +156,7 @@ async def execute_agent_workflow_tool(
             is_platform_admin=refreshed.principal.is_superuser,
             is_agent=True,
             execution_origin="agent",
+            personal_tool=interactive_user or scheduled,
             agent_id=str(agent.id),
             execution_id=execution_id,
             artifact_workspace_id=artifact_workspace_id,

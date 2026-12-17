@@ -29,23 +29,22 @@ export function AccountMenuContent({
 	children?: ReactNode;
 }) {
 	return (
-		<DropdownMenuContent
-			align="end"
-			collisionPadding={16}
-			className="w-[min(20rem,calc(100vw-2rem))]"
-		>
-			<DropdownMenuLabel className="p-3">
-				<div className="flex items-start gap-3">
+		<DropdownMenuContent align="end" collisionPadding={16} className="w-68">
+			<DropdownMenuLabel>
+				<div className="flex items-center gap-2.5 py-1.5">
 					<Avatar
 						data-pii
 						data-pii-avatar
-						className="size-10 shrink-0"
+						className="size-8 shrink-0"
 					>
 						<AvatarImage src={avatarUrl || undefined} />
 						<AvatarFallback>{initials}</AvatarFallback>
 					</Avatar>
-					<div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-						<p data-pii className="text-sm font-medium">
+					<div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
+						<p
+							data-pii
+							className="text-sm font-medium text-foreground"
+						>
 							{name}
 						</p>
 						<p
@@ -58,26 +57,23 @@ export function AccountMenuContent({
 				</div>
 			</DropdownMenuLabel>
 			<DropdownMenuSeparator />
-			<DropdownMenuItem className="min-h-11" onClick={onSettings}>
+			<DropdownMenuItem onSelect={onSettings}>
 				<Settings aria-hidden="true" className="size-4" />
 				Settings
 			</DropdownMenuItem>
 			{children}
 			<DropdownMenuSeparator />
-			<DropdownMenuItem
-				variant="destructive"
-				className="min-h-11"
-				onClick={onLogout}
-			>
-				<LogOut aria-hidden="true" className="size-4" />
-				Log out
-			</DropdownMenuItem>
-			{showVersion && (
-				<>
-					<DropdownMenuSeparator />
-					<VersionMenuItem />
-				</>
-			)}
+			<div className="flex items-center justify-between gap-2">
+				<DropdownMenuItem
+					variant="destructive"
+					className="shrink-0"
+					onSelect={onLogout}
+				>
+					<LogOut aria-hidden="true" className="size-4" />
+					Log Out
+				</DropdownMenuItem>
+				{showVersion && <VersionMenuItem />}
+			</div>
 		</DropdownMenuContent>
 	);
 }

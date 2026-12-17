@@ -415,3 +415,43 @@ test("ordinary Chat keeps a real child run inline without binding the conversati
 		await expectDeleted(await api.delete(`/api/admin/ai/connections/${connectionId}`));
 	}
 });
+
+test("Chat schedules a routine inline and keeps the confirmation after reload", async ({page, api}, testInfo) => {
+    const {connectionId, profileId} = await createFixtureProfile(api, "fixture-addressed-chat", true, " Routines");
+    let conversationId: string | undefined;
+    let routineChatId: string | undefined;
+    try {
+        await page.goto("/chat");
+        await page.getByRole("combobox", {name:"Response model"}).click();
+        await page.getByRole("option", {name: PROFILE_NAME + " Routines", exact:true}).click();
+        await page.getByRole("textbox", {name:"Chat input"}).fill("Every Friday at 3 PM, ask me what went well this week and follow up on my goals.");
+        const accepted = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/chat/runs"));
+        await page.getByRole("button", {name:"Send message"}).click();
+        const response = await accepted;
+        await expectOk(response);
+        conversationId = (await response.json()).conversation.id;
+        const confirmation = page.getByRole("button", {name:/Friday Reflection Scheduled/});
+        await expect(page.getByText("I’ll check in with you on Fridays.", {exact:true})).toBeVisible();
+        const listing = await api.get("/api/chat/routines");
+        await expectOk(listing);
+        const matches = (await listing.json()).routines.filter((r: {name: string}) => r.name === "Friday Reflection");
+        expect(matches).toHaveLength(1);
+        routineChatId = matches[0].conversation_id;
+        expect(matches[0].timezone).toBe(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
+        await expect(confirmation).toHaveAttribute("aria-expanded","false");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) await confirmation.locator("../..").screenshot({path:testInfo.outputPath("inline-routine.png")});
+        await page.reload();
+        await expect(confirmation).toHaveAttribute("aria-expanded","false");
+        await confirmation.click();
+        await expect(page.getByRole("link", {name:"Open Chat",exact:true})).toHaveAttribute("href",`/chat/${routineChatId}`);
+        if (process.env.PLAYWRIGHT_SCREENSHOT_ALL) await confirmation.locator("../..").screenshot({path:testInfo.outputPath("expanded-routine.png")});
+        await page.getByRole("button",{name:"Pause",exact:true}).click();
+        await expect(page.getByRole("button",{name:/Friday Reflection Paused/})).toBeVisible();
+    } finally {
+        if (conversationId) await expectDeleted(await api.delete(`/api/chat/conversations/${conversationId}`));
+        if (routineChatId) await expectDeleted(await api.delete(`/api/chat/conversations/${routineChatId}`));
+        await expectDeleted(await api.delete(`/api/admin/ai/profiles/${profileId}`));
+        await expectDeleted(await api.delete(`/api/admin/ai/connections/${connectionId}`));
+    }
+});

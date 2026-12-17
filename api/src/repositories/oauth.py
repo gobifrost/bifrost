@@ -224,7 +224,11 @@ class OAuthProviderRepository(OrgScopedRepository[OAuthProvider]):
 
         query = (
             select(OAuthToken)
-            .where(OAuthToken.provider_id == provider.id)
+            .where(
+                OAuthToken.provider_id == provider.id,
+                OAuthToken.user_id.is_(None),
+                OAuthToken.personal_destination.is_(None),
+            )
         )
         if self.org_id is not None:
             query = query.where(OAuthToken.organization_id == self.org_id)
@@ -311,6 +315,10 @@ class OAuthProviderRepository(OrgScopedRepository[OAuthProvider]):
         scopes_str = " ".join(provider.scopes) if provider.scopes else ""
 
         return OAuthConnectionDetail(
+            token_endpoint_auth_method=(
+                (provider.provider_metadata or {}).get("token_endpoint_auth_method")
+                or ("client_secret_post" if provider.encrypted_client_secret else "none")
+            ) if provider.oauth_flow_type == "authorization_code" else None,
             connection_name=provider.provider_name,
             name=provider.display_name,
             provider=provider.provider_name,
@@ -381,6 +389,7 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
         query = select(OAuthToken).where(
             OAuthToken.provider_id == provider_id,
             OAuthToken.user_id.is_(None),
+            OAuthToken.personal_destination.is_(None),
         )
         if self.org_id is None:
             query = query.where(OAuthToken.organization_id.is_(None))
@@ -390,6 +399,35 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
             query = query.with_for_update()
         result = await self.session.execute(query)
         return result.scalars().first()
+
+    async def get_exact_personal_for_provider(
+        self,
+        provider_id: UUID,
+        user_id: UUID,
+        *,
+        for_update: bool = False,
+    ) -> OAuthToken | None:
+        """Return one user's credential in this exact organization or user scope.
+
+        Personal credentials never participate in the organization/global
+        cascade.  In particular, this must not return a service credential
+        (``user_id IS NULL``), a different user's credential, or a Global
+        credential when the caller selected an organization. ``org_id=None``
+        is the explicitly user-owned, unscoped personal-connection tier.
+        """
+        query = select(OAuthToken).where(
+            OAuthToken.provider_id == provider_id,
+            OAuthToken.user_id == user_id,
+            OAuthToken.personal_destination.is_not(None),
+        )
+        if self.org_id is None:
+            query = query.where(OAuthToken.organization_id.is_(None))
+        else:
+            query = query.where(OAuthToken.organization_id == self.org_id)
+        if for_update:
+            query = query.with_for_update()
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
 
     async def get_org_level_for_provider(
         self, provider_id: UUID, *, for_update: bool = False
@@ -423,6 +461,7 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
                 OAuthToken.provider_id == provider_id,
                 OAuthToken.organization_id == self.org_id,
                 OAuthToken.user_id.is_(None),
+                OAuthToken.personal_destination.is_(None),
             )
             if for_update:
                 query = query.with_for_update()
@@ -441,6 +480,7 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
             OAuthToken.provider_id == provider_id,
             OAuthToken.organization_id.is_(None),
             OAuthToken.user_id.is_(None),
+            OAuthToken.personal_destination.is_(None),
         )
         if for_update:
             query = query.with_for_update()

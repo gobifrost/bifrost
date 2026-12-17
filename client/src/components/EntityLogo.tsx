@@ -31,17 +31,10 @@ const PATHS: Record<EntityLogoProps["entityType"], string> = {
 export function EntityLogo({
 	entityType,
 	entityId,
-	fallback,
-	size,
 	cacheKey,
-	className,
-	imageClassName,
-	"aria-label": ariaLabel,
-	"aria-hidden": ariaHidden,
 	logo,
+	...presentation
 }: EntityLogoProps) {
-	const [erroredSource, setErroredSource] = useState<string | null>(null);
-	const [loadedSource, setLoadedSource] = useState<string | null>(null);
 	const globalVersion = useEntityLogoVersion(entityType, entityId);
 	const base = `${PATHS[entityType]}/${entityId}/logo`;
 	const effectiveKey = cacheKey ?? globalVersion?.toString() ?? null;
@@ -49,6 +42,25 @@ export function EntityLogo({
 		? `${base}?v=${encodeURIComponent(effectiveKey)}`
 		: base;
 	const src = logo === null ? null : (logo ?? endpointSource);
+	return <LogoImage src={src} {...presentation} />;
+}
+
+type LogoImageProps = Omit<EntityLogoProps, "entityType" | "entityId" | "cacheKey" | "logo"> & {
+	src: string | null;
+};
+
+/** Render a resolved logo without needing access to its owning entity. */
+export function LogoImage({
+	src,
+	fallback,
+	size,
+	className,
+	imageClassName,
+	"aria-label": ariaLabel,
+	"aria-hidden": ariaHidden,
+}: LogoImageProps) {
+	const [erroredSource, setErroredSource] = useState<string | null>(null);
+	const [loadedSource, setLoadedSource] = useState<string | null>(null);
 	const hasUsableSource = src !== null && erroredSource !== src;
 	const imageLoaded = src !== null && loadedSource === src;
 

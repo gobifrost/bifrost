@@ -71,7 +71,7 @@ def is_builtin_role_id(role_id: UUID) -> bool:
     return role_id in BUILTIN_ROLE_IDS
 
 
-# Frozen permission set from 20261106_chat_execute. The access list records
+# Frozen permission set from 20261231_chat_schedule. The access list records
 # enforcement; it is not a source of new role grants.
 USER_BASE_PERMISSIONS: frozenset[str] = frozenset(
     {
@@ -82,6 +82,7 @@ USER_BASE_PERMISSIONS: frozenset[str] = frozenset(
         "ai.read",
         "apps.readbasic",
         "chat.execute",
+        "chat.schedule",
         "executions.readbasic",
         "forms.readbasic",
         "knowledge.read",

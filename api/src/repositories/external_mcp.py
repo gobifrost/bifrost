@@ -2,20 +2,19 @@
 External MCP repositories.
 
 Database operations for ``mcp_servers`` (org-scoped, cascade — global +
-per-org), ``mcp_connections`` (strict per-org only), ``mcp_connection_tools``
+per-org), ``mcp_connections`` (private templates and org clients), ``mcp_connection_tools``
 (scoped by connection_id), and ``user_mcp_credentials`` (scoped by user_id).
 
 The cascade pattern on ``MCPServerRepository`` mirrors ``AgentRepository``:
 platform-level templates (organization_id IS NULL) are visible to every org,
 and an org may shadow them with a per-org template by inserting a non-NULL
-row. ``MCPConnectionRepository`` is strict org-only — connections never have
-a global fallback because they carry per-org secrets.
+row. Private catalogs hold tool approvals, never a shared identity.
 """
 
 import logging
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload, with_loader_criteria
 
@@ -26,10 +25,30 @@ from src.models.orm.external_mcp import (
     MCPServer,
     UserMCPCredential,
 )
+from src.models.orm.oauth import OAuthProvider, OAuthToken
+from src.models.orm.organizations import Organization
 from src.repositories.org_scoped import OrgScopedRepository
 from src.services.authorization.reach import OrgReach
 
 logger = logging.getLogger(__name__)
+
+
+async def delete_personal_tokens(
+    session: AsyncSession, *, server_id: UUID, connection_id: UUID | None = None
+) -> None:
+    """Remove local grants before hard deletion cascades away their ownership links."""
+    owned = (
+        select(UserMCPCredential.id)
+        .join(MCPConnection, MCPConnection.id == UserMCPCredential.connection_id)
+        .where(
+            MCPConnection.server_id == server_id,
+            UserMCPCredential.oauth_token_id == OAuthToken.id,
+            UserMCPCredential.user_id == OAuthToken.user_id,
+        )
+    )
+    if connection_id is not None:
+        owned = owned.where(MCPConnection.id == connection_id)
+    await session.execute(delete(OAuthToken).where(owned.exists()))
 
 
 class MCPServerRepository(OrgScopedRepository[MCPServer]):
@@ -42,6 +61,12 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
 
     model = MCPServer
     role_table = None  # Server templates have no role-based access
+
+    async def has_private_catalog(self, server_id: UUID) -> bool:
+        """Check the one private catalog on an already authorized template."""
+        return await self.session.scalar(select(MCPConnection.id).where(
+            MCPConnection.server_id == server_id, MCPConnection.organization_id.is_(None)
+        )) is not None
 
     async def list_servers(
         self,
@@ -99,6 +124,8 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
         if connection_reach is not None:
             connection_filter = connection_reach.where(MCPConnection.organization_id)
             if connection_filter is not None:
+                if not connection_reach.is_empty:
+                    connection_filter = or_(connection_filter, MCPConnection.organization_id.is_(None))
                 query = query.options(
                     with_loader_criteria(
                         MCPConnection, connection_filter, include_aliases=True
@@ -111,15 +138,42 @@ class MCPServerRepository(OrgScopedRepository[MCPServer]):
 
 
 class MCPConnectionRepository(OrgScopedRepository[MCPConnection]):
-    """Repository for per-org MCP connections.
-
-    Strict org scoping — no global fallback because connections carry per-org
-    secrets. ``self.org_id`` MUST be set; queries return empty for org-less
-    callers (which would otherwise silently broaden access).
-    """
+    """Organization clients and the private catalog of each shared template."""
 
     model = MCPConnection
     role_table = None
+
+    async def list_personal_choices(
+        self, *, reach: OrgReach,
+    ) -> list[tuple[MCPConnection, OAuthProvider, OAuthToken | None, str | None, UUID | None]]:
+        """Resolve permitted clients and only this user's own grants in the selected scope."""
+        organization_id = self.org_id
+        if self.user_id is None or reach.is_empty or (organization_id is not None and not reach.covers(organization_id)):
+            return []
+        query = (
+            select(MCPConnection, OAuthProvider, OAuthToken, Organization.name, UserMCPCredential.id)
+            .outerjoin(Organization, Organization.id == MCPConnection.organization_id)
+            .join(MCPServer, MCPConnection.server_id == MCPServer.id)
+            .join(OAuthProvider, OAuthProvider.id == MCPServer.oauth_provider_id)
+            .outerjoin(UserMCPCredential, (UserMCPCredential.connection_id == MCPConnection.id)
+                       & (UserMCPCredential.user_id == self.user_id))
+            .outerjoin(OAuthToken, (OAuthToken.id == UserMCPCredential.oauth_token_id)
+                       & (OAuthToken.user_id == self.user_id)
+                       & OAuthToken.organization_id.is_not_distinct_from(MCPConnection.organization_id)
+                       & (OAuthToken.provider_id == OAuthProvider.id))
+            .options(joinedload(MCPConnection.server))
+            .where(
+                or_(MCPConnection.organization_id.is_(None), Organization.is_active.is_(True)),
+                MCPServer.is_active.is_(True), MCPServer.allow_personal_connections.is_(True),
+                MCPServer.organization_id.is_(None) | (MCPServer.organization_id == MCPConnection.organization_id),
+                OAuthProvider.oauth_flow_type == "authorization_code",
+            ).order_by(MCPServer.name, MCPConnection.organization_id.is_not(None), Organization.name, MCPConnection.id)
+        )
+        if organization_id is not None:
+            query = query.where(or_(MCPConnection.organization_id == organization_id, MCPConnection.organization_id.is_(None)))
+        if (allowed := reach.where(MCPConnection.organization_id)) is not None:
+            query = query.where(or_(allowed, MCPConnection.organization_id.is_(None)))
+        return list((await self.session.execute(query)).unique().tuples().all())
 
     async def list_connections(
         self,
@@ -138,13 +192,18 @@ class MCPConnectionRepository(OrgScopedRepository[MCPConnection]):
             )
             .order_by(MCPConnection.created_at)
         )
+        private = MCPConnection.organization_id.is_(None)
         reach_filter = reach.where(MCPConnection.organization_id)
         if reach_filter is not None:
-            query = query.where(reach_filter)
+            query = query.where(or_(reach_filter, private) if not reach.is_empty else reach_filter)
+        query = query.where(or_(MCPConnection.organization_id.is_not(None), MCPConnection.server.has(
+            MCPServer.organization_id.is_(None) & MCPServer.allow_personal_connections.is_(True)
+            & MCPServer.is_active.is_(True)
+        )))
         if server_id is not None:
             query = query.where(MCPConnection.server_id == server_id)
         if organization_id is not None:
-            query = query.where(MCPConnection.organization_id == organization_id)
+            query = query.where(or_(MCPConnection.organization_id == organization_id, private))
 
         result = await self.session.execute(query)
         return list(result.scalars().unique().all())

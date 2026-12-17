@@ -43,7 +43,13 @@ beforeEach(() => {
 			};
 		}
 		return {
-			data: [{ id: "connection-1", server_id: "server-1" }],
+			data: [
+				{
+					id: "connection-1",
+					server_id: "server-1",
+					organization_id: null,
+				},
+			],
 			isLoading: false,
 			isError: false,
 			isFetching: false,
@@ -53,14 +59,26 @@ beforeEach(() => {
 });
 
 describe("MCPServers", () => {
+	it("labels a template-level catalog without treating it as an organization", () => {
+		renderWithProviders(<MCPServers />);
+
+		expect(
+			screen.getByRole("cell", { name: "Personal Connections" }),
+		).toBeVisible();
+		expect(screen.queryByText("1 org")).not.toBeInTheDocument();
+	});
+
 	it("opens a server row href on ctrl-click from a plain cell", () => {
 		const open = vi.spyOn(window, "open").mockImplementation(() => null);
 
 		renderWithProviders(<MCPServers />);
 
-		fireEvent.click(screen.getByRole("cell", { name: "1 org" }), {
-			ctrlKey: true,
-		});
+		fireEvent.click(
+			screen.getByRole("cell", { name: "Personal Connections" }),
+			{
+				ctrlKey: true,
+			},
+		);
 
 		expect(open).toHaveBeenCalledWith("/mcp-servers/server-1", "_blank");
 	});

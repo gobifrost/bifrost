@@ -170,12 +170,33 @@ vi.mock("./ChatInput", () => ({
 }));
 
 const toolCardProps = vi.hoisted(() => vi.fn());
+vi.mock("./RoutineConfirmation", () => ({
+	RoutineConfirmation: ({routineId}: {routineId: string}) => <div>Scheduled {routineId}</div>,
+}));
 vi.mock("./ToolExecutionCard", () => ({
 	ToolExecutionCard: (props: Record<string, unknown>) => {
 		toolCardProps(props);
 		return <div data-marker="tool-card" />;
 	},
 }));
+const needsReauthCardProps = vi.hoisted(() => vi.fn());
+vi.mock("./NeedsReauthCard", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("./NeedsReauthCard")>();
+	return {
+		...actual,
+		NeedsReauthCard: ({
+			metadata,
+			onConnected,
+		}: {
+			metadata: unknown;
+			onConnected?: () => void;
+		}) => {
+			needsReauthCardProps({ metadata, onConnected });
+			return <div data-testid="needs-reauth-card" />;
+		},
+	};
+});
 vi.mock("./ToolExecutionBadge", () => ({
 	ToolExecutionBadge: () => <div data-marker="tool-badge" />,
 }));
@@ -235,6 +256,8 @@ beforeEach(() => {
 	storeSelectors.projectionsByConversation = {};
 	storeSelectors.todos = [];
 	storeSelectors.setMessages.mockReset();
+	toolCardProps.mockReset();
+	needsReauthCardProps.mockReset();
 	mockNavigate.mockReset();
 });
 
@@ -586,6 +609,84 @@ describe("ChatWindow — messages render & send", () => {
 				toolCallMessage,
 			}),
 		);
+	});
+
+	it("keeps one routine receipt outside collapsed activity and ignores other tools", () => {
+		const tool = {
+			id: "tool-1", role: "tool_call", tool_name: "schedule_routine",
+			tool_call_id: "schedule", tool_state: "completed",
+			tool_result: { routine_id: "weekly" }, created_at: "2026-12-13T00:00:01Z",
+		};
+		messagesRef.data = [
+			{ id: "user-1", role: "user", content: "Every Friday", created_at: "2026-12-13T00:00:00Z" },
+			tool,
+			{ ...tool, id: "tool-2", tool_call_id: "duplicate" },
+			{ ...tool, id: "tool-3", tool_call_id: "other", tool_name: "search", tool_result: {routine_id: "other"} },
+			{ id: "assistant-1", role: "assistant", content: "Scheduled.", duration_ms: 10, created_at: "2026-12-13T00:00:02Z" },
+		];
+		renderWithProviders(<ChatWindow conversationId="c-1" />);
+		expect(screen.getByText("Scheduled weekly").closest("[inert]")).toBeNull();
+		expect(screen.queryByText("Scheduled other")).toBeNull();
+	});
+
+	it("renders a persisted connection request without replaying the Chat turn", async () => {
+		messagesRef.data = [
+			{
+				id: "user-1",
+				role: "user",
+				content: "Check my calendar",
+				created_at: "2026-12-13T00:00:00Z",
+			},
+			{
+				id: "tool-1",
+				role: "tool_call",
+				tool_call_id: "calendar-call",
+				tool_name: "calendar_lookup",
+				tool_state: "error",
+				tool_result: {
+					error: "Connect your calendar before continuing.",
+					error_type: "needs_reauth",
+					metadata: {
+						kind: "integration",
+						connection_id: "calendar-connection",
+						connection_name: "Calendar",
+						provider_display_name: "Microsoft 365",
+						reauth_url:
+							"/me/connections/integration/calendar-connection/connect",
+						reason: "connect",
+						requirement_ref: "integration:calendar:default",
+					},
+				},
+				created_at: "2026-12-13T00:00:01Z",
+			},
+			{
+				id: "assistant-1",
+				role: "assistant",
+				content: "I need your calendar connection before that step can continue.",
+				duration_ms: 10,
+				created_at: "2026-12-13T00:00:02Z",
+			},
+		];
+
+		renderWithProviders(<ChatWindow conversationId="c-1" />);
+		expect(screen.getByRole("button", { expanded: false })).toBeInTheDocument();
+		expect(screen.getByTestId("needs-reauth-card").closest("[inert]")).toBeNull();
+		expect(needsReauthCardProps).toHaveBeenCalledWith(
+			expect.objectContaining({
+				onConnected: undefined,
+				metadata: expect.objectContaining({
+					kind: "integration",
+					connection_id: "calendar-connection",
+					connection_name: "Calendar",
+					provider_display_name: "Microsoft 365",
+					reauth_url:
+						"/me/connections/integration/calendar-connection/connect",
+					reason: "connect",
+					requirement_ref: "integration:calendar:default",
+				}),
+			}),
+		);
+		expect(streamRef.sendMessage).not.toHaveBeenCalled();
 	});
 
 	it("keeps routed activity after its user message despite clock skew", () => {

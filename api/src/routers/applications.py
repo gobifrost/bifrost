@@ -33,6 +33,8 @@ from src.core.org_filter import OrgFilterType
 from src.core.pubsub import publish_app_draft_update
 from src.models.contracts.applications import (
     ApplicationCreate,
+    ApplicationConnectionRequirementsResponse,
+    ApplicationConnectionRequirementStatus,
     ApplicationDefinition,
     ApplicationDraftSave,
     ApplicationListResponse,
@@ -230,6 +232,7 @@ async def application_to_public(
         ),
         is_solution_managed=application.solution_id is not None,
         solution_id=application.solution_id,
+        connection_requirements=application.connection_requirements or [],
         sdk_package_version=application.sdk_package_version,
         sdk_fingerprint=application.sdk_fingerprint,
         sdk_contract_version=application.sdk_contract_version,
@@ -669,6 +672,36 @@ async def batch_update_application_sdks(
         await ctx.db.refresh(job)
         await publish_platform_job_update(job)
     return ApplicationSdkUpdateBatchResponse(accepted=accepted, skipped=skipped)
+
+
+@router.get(
+    "/{application_ref}/connection-requirements",
+    response_model=ApplicationConnectionRequirementsResponse,
+    summary="Get App connection requirements",
+    **operation_route("apps.connection_requirements"),
+)
+async def get_application_connection_requirements(
+    application_ref: str,
+    ctx: Context,
+) -> ApplicationConnectionRequirementsResponse:
+    """Return launch-safe connection readiness without credential values."""
+    application = await get_application_or_404(ctx, application_ref)
+    from src.services.solutions.connection_requirements import (
+        list_installed_app_connection_requirements,
+    )
+
+    requirements = await list_installed_app_connection_requirements(ctx.db, application.id)
+    return ApplicationConnectionRequirementsResponse(
+        organization_id=application.organization_id,
+        requirements=[
+            ApplicationConnectionRequirementStatus(
+                name=requirement.name,
+                kind=requirement.kind,
+                needs_admin_setup=requirement.needs_admin_setup,
+            )
+            for requirement in requirements
+        ],
+    )
 
 
 @router.get(

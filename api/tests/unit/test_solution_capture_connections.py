@@ -9,6 +9,8 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from src.models.orm.applications import Application
+from src.models.orm.external_mcp import MCPServer
 from src.models.orm.integrations import Integration
 from src.models.orm.oauth import OAuthProvider
 from src.models.orm.solution_connection_schema import SolutionConnectionSchema
@@ -133,7 +135,252 @@ async def test_capture_uses_active_integration_when_name_was_reused(db_session) 
     assert len(entries) == 1
     assert entries[0]["integration_name"] == name
     assert entries[0]["position"] == 0
-    assert entries[0]["template"]["default_entity_id"] == "active"
+    assert "default_entity_id" not in entries[0]["template"]
+
+
+async def test_capture_declares_standalone_app_connection_requirements(db_session) -> None:
+    """Fresh capture keeps App-owned integration and MCP declarations distinct."""
+    db = db_session
+    sol = await _make_solution(db)
+    name = f"shared-{uuid.uuid4().hex[:8]}"
+    app = Application(
+        id=uuid.uuid4(),
+        name="Personal dashboard",
+        slug=f"personal-{uuid.uuid4().hex[:8]}",
+        app_model="standalone_v2",
+        solution_id=sol.id,
+        connection_requirements=[
+            {"name": name, "kind": "integration"},
+            {"name": name, "kind": "mcp_server"},
+        ],
+    )
+    integration = Integration(
+        name=name,
+        connection_fields=[{
+            "key": "tenant", "label": "Tenant", "managed": False,
+            "source_integration": None,
+        }],
+        allow_personal_connections=True,
+        default_entity_id="source-tenant",
+    )
+    server = MCPServer(
+        name=name,
+        server_url="https://mcp.example.test",
+        connection_fields=[{
+            "key": "region", "label": "Region", "managed": False,
+            "source_integration": None,
+        }],
+        allow_personal_connections=True,
+    )
+    db.add_all([
+        app,
+        integration,
+        server,
+    ])
+    await db.flush()
+    server_provider = OAuthProvider(
+        provider_name=f"mcp-{uuid.uuid4().hex[:8]}",
+        client_id="capture-only-client-id",
+        encrypted_client_secret=b"capture-only-secret",
+        scopes=["tools.read"],
+        token_url="https://auth.example.test/source-tenant/token",
+    )
+    db.add_all([
+        OAuthProvider(
+            provider_name=f"integration-{uuid.uuid4().hex[:8]}",
+            client_id="capture-only-client-id",
+            encrypted_client_secret=b"capture-only-secret",
+            integration_id=integration.id,
+            scopes=["profile.read"],
+        ),
+        server_provider,
+    ])
+    await db.flush()
+    server.oauth_provider_id = server_provider.id
+    await db.flush()
+
+    entries = await SolutionCaptureService(db, repo=_FakeRepo({}))._connection_entries(sol.id)
+
+    assert {(entry["kind"], entry["integration_name"]) for entry in entries} == {
+        ("integration", name), ("mcp_server", name),
+    }
+    assert all(entry["app_ids"] == [str(app.id)] for entry in entries)
+    integration = next(entry for entry in entries if entry["kind"] == "integration")
+    assert integration["template"]["connection_fields"][0]["key"] == "tenant"
+    assert integration["template"]["allow_personal_connections"] is True
+    assert integration["template"]["oauth"]["scopes"] == ["profile.read"]
+    assert "default_entity_id" not in integration["template"]
+    mcp = next(entry for entry in entries if entry["kind"] == "mcp_server")
+    assert mcp["template"]["connection_fields"][0]["key"] == "region"
+    assert mcp["template"]["allow_personal_connections"] is True
+    assert mcp["template"]["oauth"]["scopes"] == ["tools.read"]
+    assert set(mcp["template"]["oauth"]) == {"scopes"}
+    assert "server_url" not in mcp["template"]
+
+    persisted = (
+        await db.execute(
+            select(SolutionConnectionSchema).where(
+                SolutionConnectionSchema.solution_id == sol.id
+            )
+        )
+    ).scalars().all()
+    assert {(row.kind, row.integration_name) for row in persisted} == {
+        ("integration", name), ("mcp_server", name),
+    }
+
+
+async def test_connection_preview_reports_scope_drift_without_changing_destination(
+    db_session,
+) -> None:
+    """Both connection kinds show portable scope requirements without mutation."""
+    from src.services.solutions.connection_requirements import (
+        inspect_connection_requirements,
+    )
+
+    integration_name = f"integration-{uuid.uuid4().hex[:8]}"
+    mcp_name = f"mcp-{uuid.uuid4().hex[:8]}"
+    integration = Integration(name=integration_name)
+    server = MCPServer(name=mcp_name, server_url="https://mcp.example.test")
+    db_session.add_all([integration, server])
+    await db_session.flush()
+
+    integration_provider = OAuthProvider(
+        provider_name=f"provider-{uuid.uuid4().hex[:8]}",
+        client_id="preview-client-id",
+        encrypted_client_secret=b"preview-secret",
+        integration_id=integration.id,
+        scopes=["profile.read"],
+    )
+    server_provider = OAuthProvider(
+        provider_name=f"provider-{uuid.uuid4().hex[:8]}",
+        client_id="preview-client-id",
+        encrypted_client_secret=b"preview-secret",
+        scopes=["tools.read", "destination.extra"],
+    )
+    db_session.add_all([integration_provider, server_provider])
+    await db_session.flush()
+    server.oauth_provider_id = server_provider.id
+    await db_session.flush()
+
+    requirements = await inspect_connection_requirements(
+        db_session,
+        [
+            {
+                "integration_name": integration_name,
+                "kind": "integration",
+                "template": {
+                    "oauth": {
+                        "scopes": [
+                            "profile.read",
+                            "api://{tenant_id}/tasks.read",
+                        ],
+                    },
+                },
+            },
+            {
+                "integration_name": mcp_name,
+                "kind": "mcp_server",
+                "template": {"oauth": {"scopes": ["tools.read"]}},
+            },
+        ],
+        organization_id=None,
+    )
+
+    by_kind = {requirement.kind: requirement for requirement in requirements}
+    integration_requirement = by_kind["integration"]
+    assert integration_requirement.requested_scopes == [
+        "profile.read",
+        "api://{tenant_id}/tasks.read",
+    ]
+    assert integration_requirement.template_issues == [
+        "Missing OAuth scopes: api://{tenant_id}/tasks.read",
+    ]
+    assert integration_requirement.needs_admin_setup is True
+
+    mcp_requirement = by_kind["mcp_server"]
+    assert mcp_requirement.requested_scopes == ["tools.read"]
+    assert mcp_requirement.template_issues == [
+        "Additional OAuth scopes: destination.extra",
+    ]
+    assert mcp_requirement.needs_admin_setup is True
+
+    await db_session.refresh(integration_provider)
+    await db_session.refresh(server_provider)
+    assert integration_provider.scopes == ["profile.read"]
+    assert server_provider.scopes == ["tools.read", "destination.extra"]
+
+
+def test_scope_comparison_preserves_legacy_declarations_and_flags_explicit_empty_scope() -> None:
+    from src.services.solutions.connection_requirements import (
+        _declared_oauth_scopes,
+        _oauth_scope_issues,
+    )
+
+    assert _declared_oauth_scopes({}) is None
+    assert _oauth_scope_issues(None, ["destination.extra"]) == []
+    assert _oauth_scope_issues([], ["destination.extra"]) == [
+        "Additional OAuth scopes: destination.extra",
+    ]
+
+
+def test_export_retains_same_name_connection_kinds() -> None:
+    """YAML keys cannot collapse Integration and MCP declarations sharing a name."""
+    from src.services.solutions.deploy import SolutionBundle
+    from src.services.solutions.export import build_workspace_zip
+    from src.services.solutions.zip_install import preview_zip
+
+    name = "Shared Connection"
+    archive = build_workspace_zip(SolutionBundle(
+        solution=Solution(slug="same-name", name="Same Name"),
+        connection_schemas=[
+            {
+                "integration_name": name,
+                "kind": "integration",
+                "template": {
+                    "name": name,
+                    "default_entity_id": "source-tenant",
+                    "oauth": {
+                        "token_url": "https://token.example.test",
+                        "token_url_defaults": {"tenant": "source-tenant"},
+                        "redirect_uri": "https://source.example.test/callback",
+                    },
+                },
+                "app_ids": ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"],
+                "position": 0,
+            },
+            {
+                "integration_name": name,
+                "kind": "mcp_server",
+                "template": {
+                    "name": name,
+                    "oauth": {
+                        "scopes": ["tools.read", "api://{tenant_id}/tasks.read"],
+                        "token_url": "https://auth.example.test/source-tenant/token",
+                        "client_id": "must-not-travel",
+                    },
+                },
+                "app_ids": ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"],
+                "position": 1,
+            },
+        ],
+    ))
+
+    preview = preview_zip(archive)
+    assert {(entry["kind"], entry["integration_name"]) for entry in preview.connection_schemas} == {
+        ("integration", name), ("mcp_server", name),
+    }
+    integration = next(
+        entry for entry in preview.connection_schemas if entry["kind"] == "integration"
+    )
+    assert "default_entity_id" not in integration["template"]
+    assert "token_url_defaults" not in integration["template"]["oauth"]
+    assert "redirect_uri" not in integration["template"]["oauth"]
+    mcp = next(entry for entry in preview.connection_schemas if entry["kind"] == "mcp_server")
+    assert mcp["template"]["oauth"]["scopes"] == [
+        "tools.read",
+        "api://{tenant_id}/tasks.read",
+    ]
+    assert set(mcp["template"]["oauth"]) == {"scopes"}
 
 
 async def test_connection_entries_prefers_persisted_rows(db_session) -> None:

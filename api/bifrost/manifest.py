@@ -526,6 +526,13 @@ class ManifestAgent(EntityCodec, BaseModel):
         return ImportFields(indexer_content=indexer)
 
 
+class ManifestAppConnectionRequirement(BaseModel):
+    """A local template reference a standalone App requires at launch."""
+
+    name: str = Field(min_length=1, max_length=255, **classify(FieldClass.CONTENT))
+    kind: Literal["integration", "mcp_server"] = Field(**classify(FieldClass.CONTENT))
+
+
 class ManifestApp(EntityCodec, BaseModel):
     """App entry in manifest."""
     id: str = Field(description="App UUID", **classify(FieldClass.IDENTITY))
@@ -536,6 +543,11 @@ class ManifestApp(EntityCodec, BaseModel):
     name: str | None = Field(default=None, description="Display name", **classify(FieldClass.CONTENT))
     description: str | None = Field(default=None, description="App description", **classify(FieldClass.CONTENT))
     dependencies: dict[str, str] = Field(default_factory=dict, description="NPM packages {name: version}", **classify(FieldClass.CONTENT))
+    connection_requirements: list[ManifestAppConnectionRequirement] = Field(
+        default_factory=list,
+        description="Approved local Integration or MCP Server template references.",
+        **classify(FieldClass.CONTENT),
+    )
     organization_id: str | None = Field(default=None, description="Org UUID (null = global)", **classify(FieldClass.ENVIRONMENT))
     # roles is ENVIRONMENT but install carries the access grant (drop-none; never None via from_row).
     roles: list[str] = Field(default_factory=list, description="Role UUIDs that can access this app", **classify(FieldClass.ENVIRONMENT, install_view="keep"))
@@ -572,6 +584,7 @@ class ManifestApp(EntityCodec, BaseModel):
             name=app.name,
             description=app.description,
             dependencies=app.dependencies or {},
+            connection_requirements=app.connection_requirements or [],
             organization_id=str(app.organization_id) if app.organization_id else None,
             roles=roles or [],
             access_level=app.access_level if app.access_level else "authenticated",
@@ -601,6 +614,10 @@ class ManifestApp(EntityCodec, BaseModel):
                 "repo_path": self.path,
                 "organization_id": UUID(self.organization_id) if self.organization_id else None,
                 "dependencies": self.dependencies or None,
+                "connection_requirements": [
+                    requirement.model_dump(mode="json")
+                    for requirement in self.connection_requirements
+                ],
                 "app_model": self.app_model or "inline_v1",
             }
             if self.access_level is not None:
@@ -613,6 +630,10 @@ class ManifestApp(EntityCodec, BaseModel):
             "repo_path": self.path or f"apps/{self.slug}",
             "description": self.description,
             "dependencies": self.dependencies or None,
+            "connection_requirements": [
+                requirement.model_dump(mode="json")
+                for requirement in self.connection_requirements
+            ],
             "app_model": self.app_model or "inline_v1",
         }
         if self.access_level is not None:
@@ -702,6 +723,7 @@ class ManifestOAuthProvider(EntityCodec, BaseModel):
 
 class ManifestIntegrationMapping(EntityCodec, BaseModel):
     """Integration mapping to an org + external entity."""
+    connection_field_overrides: dict[str, str] = Field(default_factory=dict, **classify(FieldClass.ENVIRONMENT))
     organization_id: str | None = Field(default=None, description="Org UUID this mapping belongs to", **classify(FieldClass.ENVIRONMENT))
     entity_id: str = Field(description="External entity identifier (e.g. tenant ID)", **classify(FieldClass.REFERENCE))
     entity_name: str | None = Field(default=None, description="Display name for the entity", **classify(FieldClass.CONTENT))
@@ -714,6 +736,7 @@ class ManifestIntegrationMapping(EntityCodec, BaseModel):
             organization_id=str(im.organization_id) if im.organization_id else None,
             entity_id=im.entity_id,
             entity_name=im.entity_name,
+            connection_field_overrides=im.connection_field_overrides or {},
             oauth_token_id=str(im.oauth_token_id) if im.oauth_token_id else None,
         )
 
@@ -737,6 +760,8 @@ class ManifestIntegrationWorkflowLink(BaseModel):
 
 class ManifestIntegration(EntityCodec, BaseModel):
     """Integration entry in manifest."""
+    connection_fields: list[dict[str, Any]] = Field(default_factory=list, **classify(FieldClass.CONTENT))
+    allow_personal_connections: bool = Field(default=False, **classify(FieldClass.ENVIRONMENT))
     id: str = Field(description="Integration UUID", **classify(FieldClass.IDENTITY))
     name: str = Field(default="", description="Integration display name", **classify(FieldClass.CONTENT, match_key=True))
     parent_integration_id: str | None = Field(
@@ -812,6 +837,8 @@ class ManifestIntegration(EntityCodec, BaseModel):
             workflow_links=integ.workflow_links or [],
             entity_id=integ.entity_id,
             entity_id_name=integ.entity_id_name,
+            connection_fields=integ.connection_fields or [],
+            allow_personal_connections=bool(integ.allow_personal_connections),
             default_entity_id=integ.default_entity_id,
             list_entities_data_provider_id=(
                 str(integ.list_entities_data_provider_id)
@@ -850,6 +877,8 @@ class ManifestIntegration(EntityCodec, BaseModel):
                 "notes": self.notes,
                 "workflow_links": [link.model_dump() for link in self.workflow_links],
                 "entity_id": self.entity_id,
+                "connection_fields": self.connection_fields,
+                "allow_personal_connections": self.allow_personal_connections,
                 "entity_id_name": self.entity_id_name,
                 "default_entity_id": self.default_entity_id,
                 "list_entities_data_provider_id": self.list_entities_data_provider_id,
@@ -1486,14 +1515,17 @@ class ManifestMCPConnectionTool(EntityCodec, BaseModel):
 
 
 class ManifestMCPConnection(EntityCodec, BaseModel):
-    """Per-org MCP connection nested under a server template.
+    """Private tool catalog or organization connection nested under an MCP template.
 
-    Carries the per-org OAuth client_id and the visibility flags. The
+    Carries the OAuth client_id and the visibility flags. The
     encrypted client_secret is intentionally NOT serialized — secrets stay
     out of the manifest, in the same way ``Config`` values do.
     """
-    organization_id: str = Field(description="Organization UUID this connection belongs to", **classify(FieldClass.ENVIRONMENT))
-    client_id: str = Field(description="Vendor-issued OAuth client_id for this org", **classify(FieldClass.REFERENCE))
+    connection_field_overrides: dict[str, str] = Field(default_factory=dict, **classify(FieldClass.ENVIRONMENT))
+    organization_id: str | None = Field(default=None, description="Null for the private template catalog", **classify(FieldClass.ENVIRONMENT))
+    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = Field(default=None, **classify(FieldClass.CONTENT))
+    use_personal_connections: bool | None = Field(default=None, **classify(FieldClass.ENVIRONMENT))
+    client_id: str = Field(description="OAuth client ID for this connection", **classify(FieldClass.REFERENCE))
     server_url_override: str | None = Field(default=None, description="Per-org URL override (regional/sovereign)", **classify(FieldClass.CONTENT))
     available_in_chat: bool = Field(default=False, description="Chat fallback to shared service token when user not connected", **classify(FieldClass.CONTENT))
     available_to_autonomous: bool = Field(default=False, description="Autonomous runs may use shared service token", **classify(FieldClass.CONTENT))
@@ -1508,9 +1540,12 @@ class ManifestMCPConnection(EntityCodec, BaseModel):
         gitignored, the same treatment Config secrets get today.
         """
         return cls(
-            organization_id=str(conn.organization_id),
+            organization_id=str(conn.organization_id) if conn.organization_id else None,
+            token_endpoint_auth_method=conn.token_endpoint_auth_method,
+            use_personal_connections=conn.use_personal_connections,
             client_id=conn.client_id,
             server_url_override=conn.server_url_override,
+            connection_field_overrides=conn.connection_field_overrides or {},
             available_in_chat=conn.available_in_chat,
             available_to_autonomous=conn.available_to_autonomous,
             service_oauth_token_id=(
@@ -1530,6 +1565,8 @@ class ManifestMCPConnection(EntityCodec, BaseModel):
 
 class ManifestMCPServer(EntityCodec, BaseModel):
     """External MCP server template (top-level manifest entry)."""
+    connection_fields: list[dict[str, Any]] = Field(default_factory=list, **classify(FieldClass.CONTENT))
+    allow_personal_connections: bool = Field(default=False, **classify(FieldClass.ENVIRONMENT))
     id: str = Field(description="Server template UUID", **classify(FieldClass.IDENTITY))
     name: str = Field(description="Display name (unique)", **classify(FieldClass.CONTENT))
     server_url: str = Field(description="MCP server URL (Streamable HTTP endpoint)", **classify(FieldClass.CONTENT))
@@ -1563,6 +1600,8 @@ class ManifestMCPServer(EntityCodec, BaseModel):
             id=str(server.id),
             name=server.name,
             server_url=server.server_url,
+            connection_fields=server.connection_fields or [],
+            allow_personal_connections=bool(server.allow_personal_connections),
             oauth_provider_id=(
                 str(server.oauth_provider_id) if server.oauth_provider_id else None
             ),
@@ -1591,6 +1630,8 @@ class ManifestMCPServer(EntityCodec, BaseModel):
         direct: dict = {
             "id": self.id,
             "name": self.name,
+            "connection_fields": self.connection_fields,
+            "allow_personal_connections": self.allow_personal_connections,
             "server_url": self.server_url,
             "oauth_provider_id": self.oauth_provider_id,
             "redirect_url": self.redirect_url,
@@ -2007,7 +2048,12 @@ def validate_manifest(manifest: Manifest) -> list[str]:
                 f"{server.organization_id}"
             )
         for conn_id, conn in server.connections.items():
-            if conn.organization_id not in org_ids:
+            if conn.organization_id is None:
+                if (server.organization_id or conn.available_in_chat or conn.available_to_autonomous
+                        or conn.service_oauth_token_id or conn.server_url_override or conn.connection_field_overrides
+                        or conn.use_personal_connections is False):
+                    errors.append(f"MCP connection '{conn_id}' is not a valid private template catalog")
+            elif conn.organization_id not in org_ids:
                 errors.append(
                     f"MCP connection '{conn_id}' (under server '{server_label}') "
                     f"references unknown organization: {conn.organization_id}"

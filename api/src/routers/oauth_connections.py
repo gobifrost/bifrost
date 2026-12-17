@@ -38,6 +38,7 @@ from src.jobs.platform.system_maintenance import (
 )
 from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
 from src.services.oauth_entity_id import extract_entity_id
+from src.services.oauth_client_metadata import integration_client_id
 from src.services.oauth_provider import (
     append_query_params,
     build_token_refresh_context,
@@ -238,6 +239,16 @@ async def create_connection(
             detail=f"Integration '{request.integration_id}' not found",
         )
 
+    if request.client_id == integration_client_id(integration_id):
+        from src.repositories.integrations import IntegrationsRepository
+
+        definition = await IntegrationsRepository(ctx.db).get_definition_by_id(integration_id)
+        if (
+            definition is None or not definition.allow_personal_connections
+            or request.oauth_flow_type != "authorization_code" or request.client_secret
+        ):
+            raise HTTPException(422, "Bifrost client identity requires personal authorization without a secret.")
+
     # Use the integration name as the provider/connection name
     provider_name = integration.name
 
@@ -251,6 +262,11 @@ async def create_connection(
 
     assertion = None
     scopes = request.scopes.split(",") if request.scopes else []
+    if request.oauth_flow_type == "authorization_code":
+        scopes = [scope for group in scopes for scope in group.split()]
+    method = request.token_endpoint_auth_method
+    if method and (request.oauth_flow_type != "authorization_code" or (method == "none") == bool(request.client_secret)):
+        raise HTTPException(422, "Client authentication must match the authorization code credentials.")
     if request.assertion_source_id is not None:
         try:
             source, assertion = await exchange_bound_source(
@@ -292,8 +308,9 @@ async def create_connection(
         created_by=ctx.user.email,
         integration_id=integration_id,
         provider_metadata={
-            "tenant_id": request.tenant_id,
-        } if request.tenant_id else {},
+            **({"tenant_id": request.tenant_id} if request.tenant_id else {}),
+            **({"token_endpoint_auth_method": method} if method else {}),
+        },
     )
 
     ctx.db.add(provider)
@@ -347,6 +364,11 @@ async def update_connection(
         else prior_source
     )
     effective_flow = request.oauth_flow_type or provider.oauth_flow_type
+    if provider.integration_id and (request.client_id or provider.client_id) == integration_client_id(provider.integration_id):
+        if provider.client_id and provider.client_id != integration_client_id(provider.integration_id):
+            raise HTTPException(409, "Create a separate personal connection to preserve the current registration.")
+        if effective_flow != "authorization_code" or request.client_secret or provider.encrypted_client_secret:
+            raise HTTPException(422, "Bifrost client identity requires personal authorization without a secret.")
     if effective_flow != "client_credentials":
         if request.assertion_source_id:
             raise HTTPException(status_code=422, detail="Workload JWT requires Client Credentials.")
@@ -478,6 +500,13 @@ async def update_connection(
             provider.scopes = request.scopes
         if request.audience is not None:
             provider.audience = request.audience
+    method = request.token_endpoint_auth_method or provider.provider_metadata.get("token_endpoint_auth_method")
+    if effective_flow != "authorization_code":
+        provider.provider_metadata.pop("token_endpoint_auth_method", None)
+    elif method:
+        if (method == "none") == bool(provider.encrypted_client_secret):
+            raise HTTPException(422, "Client authentication must match the authorization code credentials.")
+        provider.provider_metadata = {**provider.provider_metadata, "token_endpoint_auth_method": method}
     if "tenant_id" in request.model_fields_set:
         provider.provider_metadata = {
             **(provider.provider_metadata or {}),
@@ -554,6 +583,8 @@ async def authorize_connection(
         ctx, user, connection_name, "integrations.readwrite"
     )
 
+    if provider.integration_id and provider.client_id == integration_client_id(provider.integration_id):
+        raise HTTPException(422, "Connect this personal account in My Connections.")
     if provider.oauth_flow_type == "workload_identity":
         raise _workload_identity_error()
     if not provider.authorization_url:
@@ -857,6 +888,8 @@ async def oauth_callback(
         if not request.state:
             raise OAuthStateError("missing state")
         payload = decode_state(request.state)
+        if "personal" in payload:
+            raise OAuthStateError("Personal OAuth state cannot authorize a shared connection")
         mapping_id_from_state = UUID(payload["mapping_id"]) if payload["mapping_id"] else None
         if payload["caller"] != caller_binding(user) or payload["redirect_uri"] != request.redirect_uri:
             raise OAuthStateError("state binding mismatch")
@@ -947,7 +980,9 @@ async def oauth_callback(
     )
 
     # Exchange authorization code for tokens
-    oauth_client = OAuthProviderClient()
+    oauth_client = OAuthProviderClient(
+        client_secret_basic=(provider.provider_metadata or {}).get("token_endpoint_auth_method") == "client_secret_basic",
+    )
     success, result = await oauth_client.exchange_code_for_token(
         token_url=resolved_token_url,
         code=request.code,

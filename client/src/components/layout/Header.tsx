@@ -254,18 +254,16 @@ export function Header({
 						showVersion
 					>
 						{compact && (
-							<DropdownMenuItem className="min-h-11 min-[480px]:hidden" onSelect={() => openQuickAccess()}>
+							<DropdownMenuItem className="min-[480px]:hidden" onSelect={() => openQuickAccess()}>
 								<Search className="size-4" /> Search Bifrost
 							</DropdownMenuItem>
 						)}
 						<PasskeySetupBadge />
-						<DropdownMenuSeparator />
 						<AccountMenuSub
 							label="Appearance"
 							icon={<Palette className="size-4" />}
 						>
 							<DropdownMenuCheckboxItem
-								className="min-h-11"
 								checked={theme === "dark"}
 								onCheckedChange={toggleTheme}
 							>
@@ -273,7 +271,6 @@ export function Header({
 								Dark Theme
 							</DropdownMenuCheckboxItem>
 							<DropdownMenuCheckboxItem
-								className="min-h-11"
 								checked={presentationMode}
 								onCheckedChange={togglePresentation}
 								title="Visual masking for demos, not access control"
@@ -295,7 +292,6 @@ export function Header({
 								</DropdownMenuLabel>
 								{runInfo?.enabled && (
 									<DropdownMenuItem
-										className="min-h-11"
 										onSelect={() => setAssistantOpen(true)}
 									>
 										<Bot className="size-4" />
@@ -304,7 +300,6 @@ export function Header({
 								)}
 								{canWriteRepository && (
 									<DropdownMenuItem
-										className="min-h-11"
 										onSelect={() => openEditor()}
 									>
 										<Terminal className="size-4" />

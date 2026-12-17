@@ -12,8 +12,8 @@ vi.mock("@/pages/user-settings/Security", () => ({
 vi.mock("@/pages/user-settings/Developer", () => ({
 	DeveloperSettings: () => <button>Developer settings</button>,
 }));
-vi.mock("@/components/user/UserMCPConnections", () => ({
-	UserMCPConnections: () => <button>Connections settings</button>,
+vi.mock("@/components/connections/PersonalConnections", () => ({
+	MyConnections: () => <button>Connections settings</button>,
 }));
 vi.mock("@/pages/user-settings/Preferences", () => ({
 	Preferences: () => <button>Preference settings</button>,

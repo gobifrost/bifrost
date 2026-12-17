@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+import { isConnectionRequiredError } from "./hosted-binding";
 import { BifrostProvider } from "./provider";
 import { useWorkflow } from "./use-workflow";
 
@@ -55,6 +56,96 @@ function isGetExecution(url: string, id: string) {
 }
 
 describe("useWorkflow", () => {
+	  it("asks the host to open the personal-connection prompt for a 424 without replaying the workflow", async () => {
+		const onConnectionRequired = vi.fn();
+		const calls: string[] = [];
+		const fakeFetch = (async (input: RequestInfo | URL) => {
+			calls.push(String(input));
+			return new Response(
+				JSON.stringify({
+					detail: {
+						message: "Connect your GitHub account to continue.",
+						error_type: "needs_reauth",
+						metadata: {
+							kind: "integration", connection_id: "integration-42",
+							requirement_ref: "integration:integration-42",
+						},
+					},
+				}),
+				{ status: 424, headers: { "content-type": "application/json" } },
+			);
+		}) as typeof fetch;
+		const rejections: Error[] = [];
+
+		function PromptRunner() {
+			const { run } = useWorkflow<{ ok: boolean }>("my-wf");
+			return <button onClick={() => void run().catch((error: Error) => rejections.push(error))}>go</button>;
+		}
+
+		render(
+			<BifrostProvider
+				baseUrl="https://dev.example"
+				token="tok-x"
+				fetchImpl={fakeFetch}
+				onConnectionRequired={onConnectionRequired}
+			>
+				<PromptRunner />
+			</BifrostProvider>,
+		);
+		screen.getByText("go").click();
+
+		await waitFor(() => expect(onConnectionRequired).toHaveBeenCalledWith({
+			connectionId: "integration-42",
+			kind: "integration",
+		}));
+		expect(rejections).toHaveLength(1);
+		expect(isConnectionRequiredError(rejections[0])).toBe(true);
+		expect(rejections[0].message).toBe("Connect your GitHub account to continue.");
+		expect(calls).toEqual(["https://dev.example/api/workflows/execute"]);
+	});
+
+	it("asks the host to open the prompt when an immediately terminal workflow returns needs_reauth details", async () => {
+		const onConnectionRequired = vi.fn();
+		const fakeFetch = (async () =>
+			new Response(
+				JSON.stringify({
+					execution_id: "e0",
+					status: "Failed",
+					error: "Reconnect your PSA account to continue.",
+					result: null,
+					error_type: "needs_reauth",
+					details: { kind: "mcp_server", connection_id: "server-42" },
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			)) as typeof fetch;
+		const rejections: Error[] = [];
+
+		function PromptRunner() {
+			const { run } = useWorkflow<{ ok: boolean }>("my-wf");
+			return <button onClick={() => void run().catch((error: Error) => rejections.push(error))}>go</button>;
+		}
+
+		render(
+			<BifrostProvider
+				baseUrl="https://dev.example"
+				token="tok-x"
+				fetchImpl={fakeFetch}
+				onConnectionRequired={onConnectionRequired}
+			>
+				<PromptRunner />
+			</BifrostProvider>,
+		);
+		screen.getByText("go").click();
+
+		await waitFor(() => expect(onConnectionRequired).toHaveBeenCalledWith({
+			connectionId: "server-42",
+			kind: "mcp_server",
+		}));
+		expect(rejections).toHaveLength(1);
+		expect(isConnectionRequiredError(rejections[0])).toBe(true);
+		expect(rejections[0]).toBeInstanceOf(Error);
+	});
+
   it("POSTs /api/workflows/execute (no sync key) through the provider's authed fetch", async () => {
     const calls: { url: string; body: unknown; auth: string | null }[] = [];
     const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -194,6 +285,7 @@ describe("useWorkflow", () => {
     await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("error"));
     expect(onResult).not.toHaveBeenCalled();
     expect(rejections).toHaveLength(1);
+    expect(isConnectionRequiredError(rejections[0])).toBe(false);
     expect(rejections[0].message).toMatch(/failed/);
     // data must NOT be set to the failed run's null result
     expect(screen.getByTestId("data").textContent).toBe("null");

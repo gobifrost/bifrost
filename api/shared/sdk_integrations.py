@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared import access_checks
+from shared.execution_provenance import PERSONAL_TOOL_USER_KEY
 from src.services.authorization.enforce import external_credential_restrictions
 from src.core.log_safety import log_safe
 from src.services.authorization.enforce import (
@@ -62,10 +63,176 @@ class IntegrationServiceError(Exception):
     from the shared scope resolver, and missing entities are ``None``.
     """
 
-    def __init__(self, status_code: int, detail: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        *,
+        error_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+        self.error_type = error_type
+        self.metadata = metadata or {}
+
+    def http_detail(self) -> str | dict[str, Any]:
+        """Return the legacy string detail or the structured actionable form."""
+        if self.error_type is None:
+            return self.detail
+        return {
+            "message": self.detail,
+            "error_type": self.error_type,
+            "metadata": self.metadata,
+        }
+
+
+def personal_reauth_error(
+    *,
+    integration_id: UUID,
+    connection_name: str,
+    requirement_ref: str,
+    reason: str,
+) -> IntegrationServiceError:
+    """Build the stable, user-actionable missing-personal-credential error."""
+    return IntegrationServiceError(
+        424,
+        f"Personal connection required for '{connection_name}'.",
+        error_type="needs_reauth",
+        metadata={
+            "reauth_url": f"/me/connections/integration/{integration_id}/connect",
+            "connection_id": str(integration_id),
+            "kind": "integration",
+            "connection_name": connection_name,
+            "reason": reason,
+            "requirement_ref": requirement_ref,
+        },
+    )
+
+
+async def require_personal_connection_caller(
+    caller: Caller, session: AsyncSession | None = None
+) -> None:
+    """Require a direct user or a tool explicitly authorized for that user.
+
+    A runtime credential alone is not authority to use personal OAuth. The
+    live workflow must run for its initiating user, either directly or as an
+    interactive or personal routine tool. Other agents, services, embeds,
+    workload tokens and unknown provenance fail closed.
+    """
+    principal = caller.principal
+    if (
+        principal.embed
+        or principal.service_id is not None
+        or principal.service_attempt_id is not None
+        or principal.workload_credential_id is not None
+    ):
+        raise IntegrationServiceError(
+            424,
+            "Personal connections require an interactive signed-in user.",
+            error_type="needs_reauth",
+        )
+
+    runtime = principal.runtime_authority
+    if runtime is None:
+        if principal.engine_execution_id is None:
+            return
+        raise IntegrationServiceError(
+            424,
+            "Personal connections require a direct signed-in user workflow.",
+            error_type="needs_reauth",
+        )
+
+    if (
+        session is None
+        or runtime.kind != "workflow_execution"
+        or runtime.acting_user_id != principal.user_id
+        or runtime.started_by_user_id != principal.user_id
+        or runtime.run_user.user_id != principal.user_id
+        or not runtime.run_user.is_active
+    ):
+        raise IntegrationServiceError(
+            424,
+            "Personal connections require a direct signed-in user workflow.",
+            error_type="needs_reauth",
+        )
+
+    from src.services.authorization.runtime import load_execution_provenance
+
+    provenance = await load_execution_provenance(session, runtime)
+    if provenance.origin == "human":
+        return
+    if provenance.origin == "agent":
+        from sqlalchemy import select
+
+        from src.models.orm.executions import Execution
+
+        # Only the launch gate stamps this on a live execution. It is never
+        # copied from parameters, a parent workflow, or a trigger payload.
+        owner = await session.scalar(
+            select(Execution.execution_context[PERSONAL_TOOL_USER_KEY].as_string())
+            .where(Execution.id == runtime.credential_id)
+        )
+        if owner == str(principal.user_id):
+            return
+    raise IntegrationServiceError(
+        424,
+        "Personal connections require a direct signed-in user workflow.",
+        error_type="needs_reauth",
+    )
+
+
+async def resolve_personal_credential_scope(
+    session: AsyncSession,
+    *,
+    definition: Any,
+    integration: Any,
+    mapping: Any | None,
+    organization_id: UUID | None,
+    provider_id: UUID,
+    user_id: UUID,
+) -> UUID | None:
+    """Select the only scope allowed to own one user's personal grant.
+
+    Plain templates are user-owned and unscoped. An organization participates
+    only when it supplies connection configuration, or when the user already
+    has an organization-bound personal grant created by an earlier version.
+    """
+    if organization_id is None:
+        return None
+    if mapping is not None:
+        overrides = mapping.connection_field_overrides or {}
+        provider = integration.oauth_provider
+        destination_templates = (
+            provider.authorization_url,
+            provider.token_url,
+            provider.audience,
+            *(provider.scopes or []),
+        ) if provider is not None else ()
+        if overrides or any(
+            "{entity_id}" in template
+            for template in destination_templates
+            if template is not None
+        ):
+            return organization_id
+
+    from src.repositories.oauth import OAuthTokenRepository
+    from src.services.connection_fields import inspect_fields
+
+    fields = await inspect_fields(
+        session,
+        definition.connection_fields or [],
+        organization_id,
+        {},
+    )
+    if any(field.source in {"override", "mapping"} for field in fields):
+        return organization_id
+
+    existing = await OAuthTokenRepository(
+        session, org_id=organization_id, is_superuser=False
+    ).get_exact_personal_for_provider(provider_id, user_id)
+    return organization_id if existing is not None else None
 
 
 async def _resolve_instance(repo: Any, name: str, instance: str | None) -> tuple[Any, Any] | None:
@@ -343,6 +510,215 @@ async def build_oauth_data(
     }
 
 
+async def resolve_personal_oauth_destination(
+    session: AsyncSession,
+    *,
+    definition: Any,
+    integration: Any,
+    mapping: Any | None,
+    organization_id: UUID | None,
+    personal_values: dict[str, str],
+) -> tuple[dict[str, Any], str]:
+    """Resolve the approved OAuth destination for one personal credential.
+
+    The field resolver deliberately supplies only declared managed sources and
+    the values this person entered.  Rendering then constrains substitutions
+    to the configured destination; callers never pass a raw URL or scope.
+    """
+    from shared.connection_fields import destination_fingerprint, render_scope, render_url
+    from src.services.connection_fields import resolve_fields
+
+    provider = integration.oauth_provider
+    if provider is None or provider.oauth_flow_type != "authorization_code":
+        raise IntegrationServiceError(
+            424,
+            f"Personal OAuth is unavailable for '{definition.name}'.",
+        )
+    if not provider.authorization_url or not provider.token_url:
+        raise IntegrationServiceError(
+            424,
+            f"Personal OAuth is not configured for '{definition.name}'.",
+        )
+
+    values = await resolve_fields(
+        session,
+        definition.connection_fields or [],
+        organization_id,
+        (mapping.connection_field_overrides if mapping is not None else {}) or {},
+        personal_values,
+    )
+    legacy_values = dict(values)
+    entity_id = (
+        mapping.entity_id
+        if mapping is not None and mapping.entity_id
+        else integration.default_entity_id or definition.entity_id
+    )
+    if entity_id:
+        legacy_values.setdefault("entity_id", entity_id)
+    template_values = {
+        **(provider.token_url_defaults or {}),
+        **legacy_values,
+    }
+
+    def render_endpoint(template: str) -> str:
+        return render_url(template, template_values)
+
+    authorization_url = render_endpoint(provider.authorization_url)
+    token_url = render_endpoint(provider.token_url)
+    scopes = [render_scope(scope, template_values) for scope in (provider.scopes or [])]
+    audience = (
+        render_scope(provider.audience, template_values) if provider.audience else None
+    )
+    fingerprint = destination_fingerprint(
+        authorization_url,
+        token_url,
+        provider.client_id,
+        audience or "",
+        *scopes,
+    )
+    return {
+        "authorization_url": authorization_url,
+        "token_url": token_url,
+        "scopes": scopes,
+        "audience": audience,
+        "values": values,
+    }, fingerprint
+
+
+async def get_personal_sdk_integration_dict(
+    session: AsyncSession,
+    *,
+    definition: Any,
+    integration: Any,
+    mapping: Any | None,
+    org_id: UUID | None,
+    caller: Caller,
+    repo: Any,
+    can_read_secrets: bool,
+) -> dict[str, Any]:
+    """Resolve only the active user's exact personal OAuth credential."""
+    from src.core.security import decrypt_secret
+    from src.repositories.oauth import OAuthTokenRepository
+    from src.services.connection_fields import ConnectionFieldsRequired
+
+    if not definition.allow_personal_connections:
+        raise IntegrationServiceError(
+            424,
+            f"Personal connections are not enabled for '{definition.name}'.",
+        )
+    provider = integration.oauth_provider
+    requirement_ref = f"integration:{definition.id}:{integration.instance_key}"
+    try:
+        await require_personal_connection_caller(caller, session)
+    except IntegrationServiceError:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="connect",
+        ) from None
+    if provider is None:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="connect",
+        )
+    credential_org_id = await resolve_personal_credential_scope(
+        session,
+        definition=definition,
+        integration=integration,
+        mapping=mapping,
+        organization_id=org_id,
+        provider_id=provider.id,
+        user_id=caller.principal.user_id,
+    )
+    token_repo = OAuthTokenRepository(
+        session, org_id=credential_org_id, is_superuser=False
+    )
+    token = await token_repo.get_exact_personal_for_provider(
+        provider.id, caller.principal.user_id
+    )
+    if token is None:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="connect",
+        )
+
+    try:
+        destination, fingerprint = await resolve_personal_oauth_destination(
+            session,
+            definition=definition,
+            integration=integration,
+            mapping=mapping,
+            organization_id=credential_org_id,
+            personal_values=token.personal_field_values or {},
+        )
+    except ConnectionFieldsRequired:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="reconnect",
+        ) from None
+    except ValueError:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="reconnect",
+        ) from None
+    if token.personal_destination != fingerprint or token.status not in {"connected", "completed"}:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="reconnect",
+        )
+
+    config = (
+        await repo.get_config_for_mapping(
+            integration.id,
+            org_id,
+            external=external_credential_restrictions(caller),
+            reveal_secrets=can_read_secrets,
+        )
+        if mapping is not None
+        else await repo.get_integration_defaults(
+            integration.id,
+            external=external_credential_restrictions(caller),
+            reveal_secrets=can_read_secrets,
+        )
+    )
+    oauth = await build_oauth_data(
+        provider,
+        token,
+        None,
+        lambda **_: destination["token_url"],
+        decrypt_secret,
+        can_read_secrets=can_read_secrets,
+    )
+    oauth.update(
+        authorization_url=destination["authorization_url"],
+        token_url=destination["token_url"],
+        scopes=destination["scopes"],
+        personal=True,
+    )
+    secret_keys = [field.key for field in definition.config_schema if field.type == "secret"]
+    return {
+        "integration_id": str(integration.id),
+        "definition_id": str(definition.id),
+        "instance_key": integration.instance_key,
+        "entity_id": mapping.entity_id if mapping is not None else integration.default_entity_id or definition.entity_id,
+        "entity_name": mapping.entity_name if mapping is not None else None,
+        "config": config or {},
+        "oauth": oauth,
+        "config_secret_keys": secret_keys,
+    }
+
+
 async def get_sdk_integration_dict(
     session: AsyncSession,
     *,
@@ -352,6 +728,7 @@ async def get_sdk_integration_dict(
     on_missing: str = "fail",
     oauth_scope: str | None = None,
     solution_id: UUID | str | None = None,
+    personal: bool = False,
     caller: Caller,
 ) -> dict[str, Any] | None:
     """Resolve one integration for an SDK caller (shared by both paths).
@@ -420,6 +797,18 @@ async def get_sdk_integration_dict(
 
     # Try to get an org-specific mapping on the selected connection first.
     mapping = await repo.get_mapping_by_org(integration.id, org_id) if org_id else None
+
+    if personal:
+        return await get_personal_sdk_integration_dict(
+            session,
+            definition=definition,
+            integration=integration,
+            mapping=mapping,
+            org_id=org_id,
+            caller=caller,
+            repo=repo,
+            can_read_secrets=can_read_secrets,
+        )
 
     if mapping:
         # Org-specific mapping found. EXTERNAL callers (OPEN-E) drop the
@@ -943,6 +1332,7 @@ async def refresh_sdk_oauth_token(
     *,
     connection_name: str,
     scope: str | None,
+    personal: bool = False,
     caller: Caller,
 ) -> dict[str, Any]:
     """Refresh an OAuth token for an integration (shared).
@@ -1022,6 +1412,14 @@ async def refresh_sdk_oauth_token(
     if not provider:
         raise IntegrationServiceError(
             404, f"OAuth provider '{connection_name}' not found"
+        )
+
+    if personal:
+        return await _refresh_personal_sdk_oauth_token(
+            session,
+            provider=provider,
+            org_id=org_id,
+            caller=caller,
         )
 
     if provider.oauth_flow_type == "workload_identity":
@@ -1126,3 +1524,94 @@ async def refresh_sdk_oauth_token(
     )
 
     return {"access_token": access_token, "expires_at": expires_at}
+
+
+async def _refresh_personal_sdk_oauth_token(
+    session: AsyncSession,
+    *,
+    provider: Any,
+    org_id: UUID | None,
+    caller: Caller,
+) -> dict[str, Any]:
+    """Refresh only the current user's approved, destination-bound token."""
+    from datetime import datetime, timezone
+
+    from src.repositories.integrations import IntegrationsRepository
+    from src.repositories.oauth import OAuthTokenRepository
+    from src.services.oauth_provider import build_token_refresh_context, refresh_oauth_token_http
+
+    if provider.integration_id is None:
+        raise IntegrationServiceError(
+            424,
+            "Personal OAuth is unavailable for this integration.",
+            error_type="needs_reauth",
+        )
+    repo = IntegrationsRepository(session)
+    integration = await repo.get_integration_by_id(provider.integration_id)
+    definition = await repo.get_definition_by_id(provider.integration_id)
+    if (
+        integration is None
+        or definition is None
+        or not definition.allow_personal_connections
+        or provider.oauth_flow_type != "authorization_code"
+    ):
+        raise IntegrationServiceError(424, "Personal OAuth is unavailable for this integration.")
+    requirement_ref = f"integration:{definition.id}:{integration.instance_key}"
+    try:
+        await require_personal_connection_caller(caller, session)
+    except IntegrationServiceError:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="connect",
+        ) from None
+    mapping = await repo.get_mapping_by_org(integration.id, org_id) if org_id else None
+    credential_org_id = await resolve_personal_credential_scope(
+        session,
+        definition=definition,
+        integration=integration,
+        mapping=mapping,
+        organization_id=org_id,
+        provider_id=provider.id,
+        user_id=caller.principal.user_id,
+    )
+    token = await OAuthTokenRepository(
+        session, org_id=credential_org_id, is_superuser=False
+    ).get_exact_personal_for_provider(provider.id, caller.principal.user_id, for_update=True)
+    if token is None or not token.encrypted_refresh_token:
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="connect" if token is None else "reconnect",
+        )
+    context = await build_token_refresh_context(
+        session, provider, token, credential_org_id
+    )
+    outcome = await refresh_oauth_token_http(context)
+    if outcome.get("temporary_failure"):
+        raise IntegrationServiceError(503, "The provider is temporarily unavailable. Try again later.")
+    if not outcome["success"]:
+        token.status = "failed"
+        token.status_message = outcome.get("error", "Token refresh failed")
+        await session.commit()
+        raise personal_reauth_error(
+            integration_id=integration.id,
+            connection_name=definition.name,
+            requirement_ref=requirement_ref,
+            reason="reconnect",
+        )
+    expires_at_dt = outcome.get("expires_at")
+    token.encrypted_access_token = outcome["encrypted_access_token"]
+    if outcome.get("encrypted_refresh_token"):
+        token.encrypted_refresh_token = outcome["encrypted_refresh_token"]
+    if expires_at_dt and hasattr(expires_at_dt, "isoformat"):
+        token.expires_at = expires_at_dt
+    token.scopes = outcome.get("scopes") or context["scopes"]
+    token.status = "completed"
+    token.status_message = None
+    token.last_refresh_at = datetime.now(timezone.utc)
+    await session.commit()
+    expires_at = token.expires_at.isoformat() if token.expires_at else None
+    return {"access_token": outcome["access_token"], "expires_at": expires_at}

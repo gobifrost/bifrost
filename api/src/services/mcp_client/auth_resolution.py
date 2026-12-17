@@ -1,30 +1,9 @@
-"""Token selection for external MCP dispatch — the 5-path resolution table.
+"""Choose and verify the identity and endpoint for an external MCP call.
 
-There is one place that decides whether the vendor sees the user identity
-or the service identity: ``resolve_token`` here. Both the chat executor
-and the autonomous executor route through it. The five paths match the
-table in the v2 spec (``docs/superpowers/specs/2026-04-25-external-mcp-client-design.md``)
-§ Auth resolution and the wireframe in ``/tmp/bifrost-mcp-mockup.html`` §10.
-
-| # | caller_user_id | per-user creds healthy | flag                           | outcome             |
-|---|---|---|---|---|
-| 1 | present        | yes                    | —                              | USER_TOKEN          |
-| 2 | present        | no                     | available_in_chat + svc healthy| SERVICE_FALLBACK_CHAT |
-| 3 | present        | no                     | no fallback                    | NeedsReauthError    |
-| 4 | None           | n/a                    | available_to_autonomous + svc  | SERVICE_FALLBACK_AUTONOMOUS |
-| 5 | None           | n/a                    | none of the above              | MisconfigError      |
-
-Path 5 must never reach this function in normal operation — the planner
-filters MCP tools out at ``resolve_agent_tools()`` when no token can
-resolve. We raise ``MisconfigError`` rather than silently fail-closed so
-the bug is visible.
-
-Token freshness check: if a token's ``expires_at`` is in the past (or
-within a small skew margin), we attempt a single refresh through the
-shared ``oauth_provider`` primitives. On refresh success, the new token
-is persisted via the same path the scheduler uses. On refresh failure,
-we treat the credential as unrecoverable and proceed to the fallback
-path (or raise NeedsReauthError if no fallback exists).
+Personal Chat connections require a valid grant for the caller. A missing,
+expired or mismatched grant prompts the caller to connect. Shared Chat and
+autonomous calls each require their respective opt-in and a healthy service
+credential. Refresh an expiring grant once using the bound OAuth destination.
 """
 
 from __future__ import annotations
@@ -41,7 +20,9 @@ from sqlalchemy.orm import selectinload
 from src.core.security import decrypt_secret
 from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
 from src.models.orm.oauth import OAuthProvider, OAuthToken
-from src.services.mcp_client.errors import MisconfigError, NeedsReauthError
+from src.services.mcp_client.destination import bound_destination, is_private_catalog
+from src.services.mcp_client.errors import MisconfigError, NeedsReauthError, ToolDispatchError
+from src.services.mcp_client.personal import personal_client_for_user
 from src.services.oauth_provider import (
     build_token_refresh_context,
     refresh_oauth_token_http,
@@ -117,6 +98,8 @@ async def _refresh_token_in_place(
         logger.warning("MCP auth: refresh raised for token %s", token.id)
         return False
 
+    if outcome.get("temporary_failure"):
+        raise ToolDispatchError("The provider is temporarily unavailable. Try again later.")
     if not outcome.get("success"):
         # Don't log outcome["error"] verbatim — OAuth provider error responses can
         # echo client tokens or other sensitive material back. We only need to
@@ -247,7 +230,12 @@ async def _user_token_healthy(
         return None
 
     token = credential.oauth_token
-    if token is None:
+    if (
+        token is None or token.user_id != caller_user_id
+        or token.organization_id != connection.organization_id
+        or token.provider_id != connection.server.oauth_provider_id
+        or token.status in {"failed", "revoked"}
+    ):
         return None
 
     if _is_token_fresh(token):
@@ -267,20 +255,32 @@ async def _user_token_healthy(
 
 
 def _build_reauth_url(connection: MCPConnection) -> str:
-    """Server-relative URL the chat surface opens to start per-user reauth.
-
-    The frontend opens this verbatim — it does not assemble OAuth state
-    itself. Phase 4 (the OAuth router) builds the actual vendor authorize
-    URL behind this endpoint, primes PKCE/state, and 302s the popup.
-    """
+    """Open the signed-in Bifrost page that starts a fresh OAuth request."""
     return f"/me/connections/{connection.id}/connect"
+
+
+async def _bound_access(
+    db: AsyncSession, connection: MCPConnection, token: OAuthToken, path: ResolutionPath,
+) -> tuple[str, ResolutionPath, str]:
+    endpoint = connection.server_url_override or connection.server.server_url
+    if connection.organization_id is None or token.mcp_destination or connection.server.connection_fields:
+        provider = connection.server.oauth_provider
+        try:
+            if provider is None:
+                raise ValueError("Missing OAuth provider")
+            endpoint = (await bound_destination(db, connection, token, provider)).url
+        except ValueError as exc:
+            if path == ResolutionPath.USER_TOKEN:
+                raise NeedsReauthError(_build_reauth_url(connection), connection.id) from exc
+            raise MisconfigError(connection.id, str(exc)) from exc
+    return _decode_access_token(token), path, endpoint
 
 
 async def resolve_token(
     connection: MCPConnection,
     caller_user_id: UUID | None,
     db: AsyncSession,
-) -> tuple[str, ResolutionPath]:
+) -> tuple[str, ResolutionPath, str]:
     """Resolve which access token to use for an MCP dispatch.
 
     Args:
@@ -293,14 +293,12 @@ async def resolve_token(
             here; the caller's outer transaction sees the updated tokens.
 
     Returns:
-        ``(access_token, resolution_path)``. The path enum is recorded by
-        the dispatch layer in the per-call audit row.
+        The access token, the resolution path for auditing, and the resolved
+        server URL for this grant.
 
     Raises:
-        NeedsReauthError: Path 3 — chat caller has no fallback.
-        MisconfigError: Path 5 — autonomous caller hit a connection that
-            wasn't filtered at planning. This is a Bifrost-side bug, not
-            an operator-side misconfig despite the name.
+        NeedsReauthError: The caller needs a new personal grant.
+        MisconfigError: The administrator must repair a shared connection.
     """
     # Determine if this connection's OAuth flow allows per-user delegation.
     # client_credentials has NO per-user mode — there's no user OAuth flow
@@ -311,31 +309,36 @@ async def resolve_token(
         else None
     )
     flow_type = provider.oauth_flow_type if provider else None
-    user_delegation_possible = flow_type != "client_credentials"
+    if connection.server is None or not connection.server.is_active:
+        raise MisconfigError(connection.id, "This server is inactive.")
+    if connection.organization_id is None and (
+        not is_private_catalog(connection) or caller_user_id is None or flow_type != "authorization_code"
+    ):
+        raise MisconfigError(connection.id, "This catalog requires a personal account.")
+    user_delegation_possible = (
+        flow_type == "authorization_code" and connection.server.allow_personal_connections
+        and connection.use_personal_connections
+    )
 
     if caller_user_id is not None:
         # Path 1: per-user credential healthy (chat OR webhook with claim).
         # Only meaningful for authorization_code flow; for client_credentials
         # there's no user OAuth path so this lookup is skipped.
         if user_delegation_possible:
+            # The grant and the endpoint must come from the same client.
+            connection = await personal_client_for_user(db, connection, caller_user_id)
             user_token = await _user_token_healthy(
                 connection, caller_user_id, db
             )
             if user_token is not None:
-                return (
-                    _decode_access_token(user_token),
-                    ResolutionPath.USER_TOKEN,
-                )
+                return await _bound_access(db, connection, user_token, ResolutionPath.USER_TOKEN)
 
-        # Path 2: chat fallback to service token
-        if connection.available_in_chat:
+        # Shared Chat credentials are only eligible on shared connections.
+        if connection.available_in_chat and not user_delegation_possible:
             healthy = await _service_token_healthy(connection, db)
             if healthy is not None:
                 token, _ = healthy
-                return (
-                    _decode_access_token(token),
-                    ResolutionPath.SERVICE_FALLBACK_CHAT,
-                )
+                return await _bound_access(db, connection, token, ResolutionPath.SERVICE_FALLBACK_CHAT)
 
         # Path 3: chat caller, no fallback. For authorization_code flows the
         # user can recover by re-OAuthing personally → NeedsReauthError. For
@@ -345,11 +348,8 @@ async def resolve_token(
             raise MisconfigError(
                 connection_id=connection.id,
                 reason=(
-                    "Connection's OAuth flow is client_credentials "
-                    "(server-to-server only) and 'Available in user chat' "
-                    "is disabled. Admin must enable that flag for chat "
-                    "users to invoke these tools — there is no per-user "
-                    "OAuth path for this connection."
+                    "This connection has no usable service account for Chat "
+                    "and personal sign-in is unavailable."
                 ),
             )
         raise NeedsReauthError(
@@ -362,10 +362,7 @@ async def resolve_token(
         healthy = await _service_token_healthy(connection, db)
         if healthy is not None:
             token, _ = healthy
-            return (
-                _decode_access_token(token),
-                ResolutionPath.SERVICE_FALLBACK_AUTONOMOUS,
-            )
+            return await _bound_access(db, connection, token, ResolutionPath.SERVICE_FALLBACK_AUTONOMOUS)
 
     # Path 5: should never reach here — planner missed a case
     raise MisconfigError(

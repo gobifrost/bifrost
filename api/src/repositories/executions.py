@@ -239,6 +239,8 @@ class ExecutionRepository(BaseRepository[Execution]):
         time_saved: int | None = None,
         value: float | None = None,
         owner_worker_id: UUID | None = None,
+        *,
+        error_details: dict[str, Any] | None = None,
     ) -> bool:
         """
         Update an execution record with results.
@@ -254,7 +256,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             status: New status
             result: Execution result
             error_message: Error message if failed
-            error_type: Error type if failed (not stored, for logging)
+            error_type: Error type if failed.
+            error_details: Structured recovery details for a failed execution.
             duration_ms: Execution duration in milliseconds
             logs: Execution logs to persist
             variables: Runtime variables normalized for JSONB
@@ -293,6 +296,10 @@ class ExecutionRepository(BaseRepository[Execution]):
 
         if error_message is not None:
             update_values["error_message"] = error_message
+        if error_type is not None:
+            update_values["error_type"] = error_type
+        if error_details is not None:
+            update_values["error_details"] = _make_json_safe(error_details)
 
         if duration_ms is not None:
             update_values["duration_ms"] = duration_ms
@@ -559,6 +566,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             result=execution.result,
             result_type=execution.result_type,
             error_message=execution.error_message,
+            error_type=execution.error_type,
+            details=execution.error_details,
             duration_ms=execution.duration_ms,
             started_at=execution.started_at,
             completed_at=execution.completed_at,
@@ -736,6 +745,8 @@ class ExecutionRepository(BaseRepository[Execution]):
             result=execution.result,
             result_type=execution.result_type,
             error_message=execution.error_message,
+            error_type=execution.error_type,
+            details=execution.error_details,
             duration_ms=execution.duration_ms,
             started_at=execution.started_at,
             completed_at=execution.completed_at,
@@ -839,6 +850,8 @@ async def update_execution(
     value: float | None = None,
     session: "AsyncSession | None" = None,
     owner_worker_id: UUID | None = None,
+    *,
+    error_details: dict[str, Any] | None = None,
 ) -> bool:
     """
     Update an execution record with results; whether it was written.
@@ -863,6 +876,7 @@ async def update_execution(
             result=result,
             error_message=error_message,
             error_type=error_type,
+            error_details=error_details,
             duration_ms=duration_ms,
             logs=logs,
             variables=variables,

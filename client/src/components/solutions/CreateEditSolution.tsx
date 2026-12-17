@@ -100,6 +100,7 @@ import {
 	asConfigSchemas,
 	nonBlankConfigValues,
 } from "./SolutionConfigFields";
+import { SolutionConnectionRequirements } from "./SolutionConnectionRequirements";
 import type { components } from "@/lib/v1";
 
 /** Pre-filled From-repository fields (e.g. from a `?repo=` deep link). */
@@ -1066,6 +1067,10 @@ function PreviewConfirmation({
 					<KnowledgeNamespaceNote preview={preview} />
 				</div>
 			)}
+
+			<SolutionConnectionRequirements
+				requirements={preview.connection_requirements ?? []}
+			/>
 
 			{configMode === "edit" && preview.requires_password && (
 				<div className="space-y-2 rounded-lg border p-3">

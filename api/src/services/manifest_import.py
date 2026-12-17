@@ -2244,6 +2244,8 @@ class ManifestResolver:
             "notes": fields.get("notes"),
             "workflow_links": fields["workflow_links"],
             "entity_id": fields["entity_id"],
+            "connection_fields": fields["connection_fields"],
+            "allow_personal_connections": fields["allow_personal_connections"],
             "entity_id_name": fields["entity_id_name"],
             "default_entity_id": fields["default_entity_id"],
             "list_entities_data_provider_id": (
@@ -2493,6 +2495,7 @@ class ManifestResolver:
                 existing_m = existing_m_by_org[org_key]
                 existing_m.entity_id = mapping.entity_id
                 existing_m.entity_name = mapping.entity_name
+                existing_m.connection_field_overrides = mapping.connection_field_overrides
                 if mapping.oauth_token_id is not None:
                     existing_m.oauth_token_id = UUID(mapping.oauth_token_id)
             else:
@@ -2501,6 +2504,7 @@ class ManifestResolver:
                     organization_id=UUID(mapping.organization_id) if mapping.organization_id else None,
                     entity_id=mapping.entity_id,
                     entity_name=mapping.entity_name,
+                    connection_field_overrides=mapping.connection_field_overrides,
                     oauth_token_id=UUID(mapping.oauth_token_id) if mapping.oauth_token_id else None,
                 )
                 await self.db.execute(m_stmt)
@@ -3416,6 +3420,8 @@ class ManifestResolver:
             id=server_id,
             name=server_name,
             server_url=vals["server_url"],
+            connection_fields=vals["connection_fields"],
+            allow_personal_connections=vals["allow_personal_connections"],
             oauth_provider_id=oauth_provider_id,
             redirect_url=vals["redirect_url"],
             discovery_metadata=vals["discovery_metadata"],
@@ -3426,6 +3432,8 @@ class ManifestResolver:
             set_={
                 "name": server_name,
                 "server_url": vals["server_url"],
+                "connection_fields": vals["connection_fields"],
+                "allow_personal_connections": vals["allow_personal_connections"],
                 "oauth_provider_id": oauth_provider_id,
                 "redirect_url": vals["redirect_url"],
                 "discovery_metadata": vals["discovery_metadata"],
@@ -3444,7 +3452,7 @@ class ManifestResolver:
         *,
         server_id: str,
     ) -> None:
-        """Resolve a per-org MCP connection from manifest by UUID upsert.
+        """Resolve an MCP client or organization connection from manifest by UUID upsert.
 
         Skips connections whose parent server wasn't imported in this run
         to avoid FK violations (mirrors the workflow-skip pattern in
@@ -3472,18 +3480,23 @@ class ManifestResolver:
             return
 
         conn_uuid = UUID(connection_id)
-        org_uuid = UUID(mconn.organization_id)
+        org_uuid = UUID(mconn.organization_id) if mconn.organization_id else None
+        # Older files omit these fields. Preserve the local authentication
+        # policy on updates and let column defaults apply on first import.
+        policy = mconn.model_dump(include={"token_endpoint_auth_method", "use_personal_connections"}, exclude_none=True)
         server_uuid = UUID(server_id)
 
         # Insert: empty secret placeholder (the connect popup must overwrite).
         # Update: keep existing encrypted_client_secret intact.
         stmt = insert(MCPConnection).values(
+            **policy,
             id=conn_uuid,
             server_id=server_uuid,
             organization_id=org_uuid,
             client_id=mconn.client_id,
             encrypted_client_secret="",
             server_url_override=mconn.server_url_override,
+            connection_field_overrides=mconn.connection_field_overrides,
             available_in_chat=mconn.available_in_chat,
             available_to_autonomous=mconn.available_to_autonomous,
             service_oauth_token_id=(
@@ -3494,10 +3507,10 @@ class ManifestResolver:
         ).on_conflict_do_update(
             index_elements=["id"],
             set_={
-                "server_id": server_uuid,
-                "organization_id": org_uuid,
+                **policy,
                 "client_id": mconn.client_id,
                 "server_url_override": mconn.server_url_override,
+                "connection_field_overrides": mconn.connection_field_overrides,
                 "available_in_chat": mconn.available_in_chat,
                 "available_to_autonomous": mconn.available_to_autonomous,
                 "service_oauth_token_id": (
@@ -3507,8 +3520,12 @@ class ManifestResolver:
                 ),
                 "updated_at": datetime.now(timezone.utc),
             },
-        )
-        await self.db.execute(stmt)
+            # A stored client secret and grants belong to their original scope.
+            where=(MCPConnection.server_id == server_uuid)
+            & MCPConnection.organization_id.is_not_distinct_from(org_uuid),
+        ).returning(MCPConnection.id)
+        if (await self.db.execute(stmt)).scalar_one_or_none() is None:
+            raise ValueError("Cannot move an MCP connection to another server or organization")
 
         # Upsert each tool by (connection_id, tool_name) — that's the
         # unique constraint on the catalog table.

@@ -5500,6 +5500,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sdk/connection-fields/mcp/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect MCP connection field sources
+         * @description Return non-secret override values and source labels for one MCP connection.
+         */
+        post: operations["sdk_mcp_connection_fields_get_api_sdk_connection_fields_mcp_get_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sdk/connection-fields/mcp/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update MCP connection field overrides
+         * @description Replace only non-secret MCP field overrides for one authorized connection.
+         */
+        post: operations["sdk_mcp_connection_fields_update_api_sdk_connection_fields_mcp_update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sdk/connection-fields/mapping/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect integration mapping field sources
+         * @description Return non-secret override values and source labels for one mapping.
+         */
+        post: operations["sdk_integration_mapping_fields_get_api_sdk_connection_fields_mapping_get_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sdk/connection-fields/mapping/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update integration mapping field overrides
+         * @description Replace only non-secret mapping field overrides for one authorized mapping.
+         */
+        post: operations["sdk_integration_mapping_fields_update_api_sdk_connection_fields_mapping_update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sdk/integrations/find_mapping": {
         parameters: {
             query?: never;
@@ -7431,6 +7511,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Routines */
+        get: operations["get_routines_api_chat_routines_get"];
+        put?: never;
+        /** Create Routine */
+        post: operations["create_routine_api_chat_routines_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/routines/{routine_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Edit Routine */
+        put: operations["edit_routine_api_chat_routines__routine_id__put"];
+        post?: never;
+        /** Delete Routine */
+        delete: operations["delete_routine_api_chat_routines__routine_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/routines/{routine_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause Routine */
+        post: operations["pause_routine_api_chat_routines__routine_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/routines/{routine_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Routine */
+        post: operations["resume_routine_api_chat_routines__routine_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/spaces": {
         parameters: {
             query?: never;
@@ -8168,6 +8318,126 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/personal-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Personal Connections
+         * @description List the direct user's approved personal OAuth choices.
+         */
+        get: operations["list_personal_connections_api_integrations_personal_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{integration_id}/personal/oauth/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discover Personal Issuer
+         * @description Look up the public client support of an administrator-selected OAuth issuer.
+         */
+        post: operations["discover_personal_issuer_api_integrations__integration_id__personal_oauth_discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{integration_id}/personal/oauth/client-metadata.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Personal Client Metadata
+         * @description Publish only the Bifrost identity and its single registered callback.
+         */
+        get: operations["personal_client_metadata_api_integrations__integration_id__personal_oauth_client_metadata_json_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{integration_id}/personal/oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin Personal OAuth Authorization
+         * @description Begin a user-bound OAuth authorization without changing service state.
+         */
+        post: operations["authorize_personal_oauth_api_integrations__integration_id__personal_oauth_authorize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{integration_id}/personal/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Personal OAuth Authorization
+         * @description Exchange a code for the signed-in user at the authorized destination.
+         */
+        post: operations["callback_personal_oauth_api_integrations__integration_id__personal_oauth_callback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/{integration_id}/personal/oauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect Personal OAuth
+         * @description Remove only the current user's exact credential; service OAuth remains.
+         */
+        delete: operations["disconnect_personal_oauth_api_integrations__integration_id__personal_oauth_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11685,6 +11955,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/applications/{application_ref}/connection-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get App connection requirements
+         * @description Return launch-safe connection readiness without credential values.
+         */
+        get: operations["apps.connection_requirements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/applications/{application_ref}": {
         parameters: {
             query?: never;
@@ -12757,9 +13047,8 @@ export interface paths {
          *     If ``oauth_provider`` is set on the request, this also creates an
          *     ``OAuthProvider`` row and links it on the new server. The provider
          *     holds the schema (token_url, flow_type, scopes, audience). The actual
-         *     per-org client_id+secret pairs live on ``mcp_connections`` rows since
-         *     each org registers its own OAuth app with the vendor — the provider's
-         *     ``encrypted_client_secret`` is a non-authoritative placeholder.
+         *     OAuth client belongs to the template or an organization override.
+         *     The provider's ``encrypted_client_secret`` is a placeholder.
          */
         post: operations["create_mcp_server_api_mcp_servers_post"];
         delete?: never;
@@ -12777,7 +13066,7 @@ export interface paths {
         };
         /**
          * Get MCP server template
-         * @description Get a server template with its nested per-org connections and per-connection tool catalog.
+         * @description Get a server template with its personal and organization connections and per-connection tool catalog.
          */
         get: operations["get_mcp_server_api_mcp_servers__server_id__get"];
         put?: never;
@@ -12816,6 +13105,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp-servers/{server_id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Mcp Logo */
+        get: operations["get_mcp_logo_api_mcp_servers__server_id__logo_get"];
+        put?: never;
+        /** Upload Mcp Logo */
+        post: operations["upload_mcp_logo_api_mcp_servers__server_id__logo_post"];
+        /** Delete Mcp Logo */
+        delete: operations["delete_mcp_logo_api_mcp_servers__server_id__logo_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp-connections": {
         parameters: {
             query?: never;
@@ -12835,7 +13143,7 @@ export interface paths {
         put?: never;
         /**
          * Create MCP connection
-         * @description Create a per-org connection under a server template.
+         * @description Configure an organization connection or a template’s private OAuth client.
          *
          *     Encrypts the client_secret at rest using the same envelope encryption
          *     as ``oauth_providers.encrypted_client_secret``.
@@ -12959,6 +13267,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/mcp-connections/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Available Personal Connections
+         * @description List approved templates without disclosing saved field values or client credentials.
+         */
+        get: operations["available_personal_connections_api_me_mcp_connections_available_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/mcp-connections/{connection_id}/connect": {
         parameters: {
             query?: never;
@@ -12974,7 +13302,8 @@ export interface paths {
          */
         get: operations["connect_user_credential_api_me_mcp_connections__connection_id__connect_get"];
         put?: never;
-        post?: never;
+        /** Connect With Fields */
+        post: operations["connect_with_fields_api_me_mcp_connections__connection_id__connect_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13016,6 +13345,26 @@ export interface paths {
          * @description Deletes the caller's user_mcp_credentials row for this connection and the underlying oauth_tokens row. Idempotent — returns 204 whether or not a credential existed.
          */
         delete: operations["disconnect_user_credential_api_me_mcp_connections__connection_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/oauth/client-metadata.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mcp Client Metadata
+         * @description Public OAuth client identity for authorization servers advertising CIMD.
+         */
+        get: operations["mcp_client_metadata_api_mcp_oauth_client_metadata_json_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -15088,6 +15437,38 @@ export interface components {
             sdk_binding_api_major?: number | null;
         };
         /**
+         * ApplicationConnectionRequirement
+         * @description An approved local Integration or MCP template an App may depend on.
+         */
+        ApplicationConnectionRequirement: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "integration" | "mcp_server";
+        };
+        /** ApplicationConnectionRequirementStatus */
+        ApplicationConnectionRequirementStatus: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "integration" | "mcp_server";
+            /** Needs Admin Setup */
+            needs_admin_setup: boolean;
+        };
+        /** ApplicationConnectionRequirementsResponse */
+        ApplicationConnectionRequirementsResponse: {
+            /** Organization Id */
+            organization_id: string | null;
+            /** Requirements */
+            requirements?: components["schemas"]["ApplicationConnectionRequirementStatus"][];
+        };
+        /**
          * ApplicationCreate
          * @description Input for creating an application.
          */
@@ -15134,6 +15515,11 @@ export interface components {
              * @description Organization ID. Null for global application.
              */
             organization_id?: string | null;
+            /**
+             * Connection Requirements
+             * @description Approved Integration or MCP Server template references used by this standalone App.
+             */
+            connection_requirements?: components["schemas"]["ApplicationConnectionRequirement"][];
         };
         /**
          * ApplicationDefinition
@@ -15251,6 +15637,8 @@ export interface components {
              * @description UUID of the owning Solution install (null if not solution-managed)
              */
             solution_id?: string | null;
+            /** Connection Requirements */
+            connection_requirements?: components["schemas"]["ApplicationConnectionRequirement"][];
             /** Role Ids */
             role_ids?: string[];
             /**
@@ -15468,6 +15856,11 @@ export interface components {
              * @description Role IDs for role_based access (replaces existing roles)
              */
             role_ids?: string[] | null;
+            /**
+             * Connection Requirements
+             * @description Replace approved Integration or MCP Server template references.
+             */
+            connection_requirements?: components["schemas"]["ApplicationConnectionRequirement"][] | null;
         };
         /**
          * ApplyTuningRequest
@@ -16453,6 +16846,11 @@ export interface components {
              */
             file: string;
         };
+        /** Body_upload_mcp_logo_api_mcp_servers__server_id__logo_post */
+        Body_upload_mcp_logo_api_mcp_servers__server_id__logo_post: {
+            /** File */
+            file: string;
+        };
         /** Body_upload_package_logo_api_mcp_run_branding_logo_post */
         Body_upload_package_logo_api_mcp_run_branding_logo_post: {
             /** File */
@@ -17130,6 +17528,11 @@ export interface components {
          */
         ChatRunCreateRequest: {
             /**
+             * Timezone
+             * @description IANA time zone for scheduling from Chat.
+             */
+            timezone?: string | null;
+            /**
              * Conversation Id
              * @description Conversation to append to. Omit to create a new chat conversation.
              */
@@ -17700,6 +18103,41 @@ export interface components {
             base_content?: string | null;
         };
         /**
+         * ConnectionField
+         * @description One value referenced by a connection's URL or OAuth scope.
+         */
+        ConnectionField: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Managed
+             * @default true
+             */
+            managed: boolean;
+            /** Source Integration */
+            source_integration?: string | null;
+        };
+        /**
+         * ConnectionFieldSource
+         * @description Non-sensitive provenance for one resolved connection field.
+         *
+         *     This deliberately omits the resolved value. Administrative connection
+         *     inspection may show where a field was supplied without disclosing a
+         *     person-specific value or a value from another connection.
+         */
+        ConnectionFieldSource: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Managed */
+            managed: boolean;
+            /** Source */
+            source: string;
+        };
+        /**
          * ConsolidatedDryRunRequest
          * @description Body for ``POST /api/agents/{id}/tuning-session/dry-run``.
          */
@@ -17945,6 +18383,8 @@ export interface components {
              * @enum {string}
              */
             oauth_flow_type: "authorization_code" | "client_credentials" | "refresh_token" | "workload_identity";
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /**
              * Client Id
              * @description OAuth client ID (not sensitive)
@@ -23327,6 +23767,10 @@ export interface components {
          *     POST /api/integrations
          */
         IntegrationCreate: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
             /** Workflow Links */
             workflow_links?: components["schemas"]["IntegrationWorkflowLink"][];
             /**
@@ -23379,6 +23823,10 @@ export interface components {
          *     GET /api/integrations/{integration_id}
          */
         IntegrationDetailResponse: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
             /**
              * Id
              * Format: uuid
@@ -23674,6 +24122,10 @@ export interface components {
          *     programmatically via migrations or admin scripts, not through the API.
          */
         IntegrationMappingCreate: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
             /**
              * Organization Id
              * Format: uuid
@@ -23726,6 +24178,12 @@ export interface components {
          *     GET /api/integrations/{integration_id}/mappings/{mapping_id}
          */
         IntegrationMappingResponse: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
+            /** Connection Field Sources */
+            connection_field_sources?: components["schemas"]["ConnectionFieldSource"][];
             /**
              * Id
              * Format: uuid
@@ -23804,6 +24262,10 @@ export interface components {
          *     PUT /api/integrations/{integration_id}/mappings/{mapping_id}
          */
         IntegrationMappingUpdate: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
             /**
              * Entity Id
              * @description External entity ID (empty string allowed; see IntegrationMappingCreate)
@@ -23833,6 +24295,10 @@ export interface components {
          *     GET /api/integrations/{integration_id}
          */
         IntegrationResponse: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
             /**
              * Id
              * Format: uuid
@@ -24014,6 +24480,10 @@ export interface components {
          *     PUT /api/integrations/{integration_id}
          */
         IntegrationUpdate: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
             /** Workflow Links */
             workflow_links?: components["schemas"]["IntegrationWorkflowLink"][] | null;
             /**
@@ -24825,6 +25295,10 @@ export interface components {
          *     it; the API surface accepts plaintext and encrypts here.
          */
         MCPConnectionCreateRequest: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
             /**
              * Server Id
              * Format: uuid
@@ -24832,9 +25306,11 @@ export interface components {
             server_id: string;
             /**
              * Organization Id
-             * Format: uuid
+             * @description Null selects the private template client.
              */
-            organization_id: string;
+            organization_id: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /** Client Id */
             client_id: string;
             /** Client Secret */
@@ -24859,6 +25335,12 @@ export interface components {
          * @description Detailed connection response; omits encrypted_client_secret.
          */
         MCPConnectionPublic: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
+            /** Connection Field Sources */
+            connection_field_sources?: components["schemas"]["ConnectionFieldSource"][];
             /**
              * Id
              * Format: uuid
@@ -24869,11 +25351,8 @@ export interface components {
              * Format: uuid
              */
             server_id: string;
-            /**
-             * Organization Id
-             * Format: uuid
-             */
-            organization_id: string;
+            /** Organization Id */
+            organization_id: string | null;
             /** Client Id */
             client_id: string;
             /** Assertion Source Id */
@@ -24886,6 +25365,13 @@ export interface components {
             available_to_autonomous: boolean;
             /** Service Oauth Token Id */
             service_oauth_token_id: string | null;
+            /** Use Personal Connections */
+            use_personal_connections: boolean;
+            /**
+             * Token Endpoint Auth Method
+             * @enum {string}
+             */
+            token_endpoint_auth_method?: "none" | "client_secret_basic" | "client_secret_post";
             /** Credentials Configured */
             credentials_configured?: boolean | null;
             /** Service Oauth Status */
@@ -24933,6 +25419,10 @@ export interface components {
          * @description Lightweight connection summary; omits encrypted secret.
          */
         MCPConnectionSummary: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
             /**
              * Id
              * Format: uuid
@@ -24943,11 +25433,8 @@ export interface components {
              * Format: uuid
              */
             server_id: string;
-            /**
-             * Organization Id
-             * Format: uuid
-             */
-            organization_id: string;
+            /** Organization Id */
+            organization_id: string | null;
             /** Client Id */
             client_id: string;
             /** Server Url Override */
@@ -25015,6 +25502,12 @@ export interface components {
          * @description Router-level update payload — plaintext ``client_secret`` if rotated.
          */
         MCPConnectionUpdateRequest: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
+            /** Use Personal Connections */
+            use_personal_connections?: boolean;
             /** Client Id */
             client_id?: string | null;
             /** Client Secret */
@@ -25029,6 +25522,40 @@ export interface components {
             available_to_autonomous?: boolean | null;
             /** Service Oauth Token Id */
             service_oauth_token_id?: string | null;
+        };
+        /**
+         * MCPDiscoveredAuthorizationServerMetadata
+         * @description Safe subset of an advertised OAuth/OIDC authorization server document.
+         */
+        MCPDiscoveredAuthorizationServerMetadata: {
+            /** Issuer */
+            issuer?: string | null;
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
+            /** Scopes Supported */
+            scopes_supported?: string[] | null;
+            /** Grant Types Supported */
+            grant_types_supported?: string[] | null;
+            /** Client Id Metadata Document Supported */
+            client_id_metadata_document_supported?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * MCPDiscoveredProtectedResourceMetadata
+         * @description RFC 9728 metadata retained from an MCP resource discovery response.
+         */
+        MCPDiscoveredProtectedResourceMetadata: {
+            /** Resource */
+            resource?: string | null;
+            /** Authorization Servers */
+            authorization_servers?: string[] | null;
+            /** Scopes Supported */
+            scopes_supported?: string[] | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * MCPGatewayCapabilityAgent
@@ -25191,6 +25718,12 @@ export interface components {
             duration_ms?: number | null;
             /** Error */
             error?: string | null;
+            /** Error Type */
+            error_type?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            } | null;
             /** Result Available */
             result_available: boolean;
             /** Result */
@@ -25247,6 +25780,51 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** MCPPersonalConnection */
+        MCPPersonalConnection: {
+            /**
+             * Server Id
+             * Format: uuid
+             */
+            server_id: string;
+            /**
+             * Connection Id
+             * Format: uuid
+             */
+            connection_id: string;
+            /** Inherited Connection Ids */
+            inherited_connection_ids?: string[];
+            /** Organization Id */
+            organization_id: string | null;
+            /** Organization Name */
+            organization_name: string | null;
+            /** Connection Name */
+            connection_name: string;
+            /** Logo Url */
+            logo_url: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "connected" | "needs_setup" | "needs_reconnect" | "not_connected";
+            /** Requested Scopes */
+            requested_scopes?: string[];
+            /** Fields */
+            fields: components["schemas"]["MCPPersonalField"][];
+        };
+        /** MCPPersonalField */
+        MCPPersonalField: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Managed */
+            managed: boolean;
+            /** Source */
+            source: string;
+            /** Has Value */
+            has_value: boolean;
+        };
         /**
          * MCPRunInfoResponse
          * @description Connection information for installing the Bifrost Agent plugin.
@@ -25273,6 +25851,10 @@ export interface components {
          * @description Request model for creating an MCP server template.
          */
         MCPServerCreate: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
             /**
              * Name
              * @description Unique server name (e.g. 'Microsoft 365 Copilot', 'halopsa-mcp')
@@ -25325,10 +25907,25 @@ export interface components {
          *     return usable JSON; the frontend falls back to manual entry.
          */
         MCPServerDiscoverResponse: {
-            /** Metadata */
-            metadata?: {
-                [key: string]: unknown;
-            } | null;
+            metadata?: components["schemas"]["MCPServerDiscoveredMetadata"] | null;
+        };
+        /**
+         * MCPServerDiscoveredMetadata
+         * @description Discovery snapshot used by the MCP admin editor; it contains no secrets.
+         */
+        MCPServerDiscoveredMetadata: {
+            authorization_server_metadata?: components["schemas"]["MCPDiscoveredAuthorizationServerMetadata"] | null;
+            protected_resource_metadata?: components["schemas"]["MCPDiscoveredProtectedResourceMetadata"] | null;
+            /** Issuer */
+            issuer?: string | null;
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
+            /** Client Id Metadata Document Supported */
+            client_id_metadata_document_supported?: boolean | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * MCPServerOAuthProviderCreate
@@ -25336,10 +25933,9 @@ export interface components {
          *
          *     When present, ``POST /api/mcp-servers`` creates an ``OAuthProvider`` row
          *     and links it via ``mcp_servers.oauth_provider_id``. A placeholder
-         *     ``encrypted_client_secret`` is stored on the provider — the per-org
-         *     client_id+secret pair lives on each ``mcp_connections`` row, since each
-         *     org registers its own OAuth app with the vendor. The provider row is
-         *     just the schema (token_url, scopes, audience, flow_type).
+         *     ``encrypted_client_secret`` is stored on the provider. The template’s
+         *     personal client and any organization clients store their OAuth settings
+         *     on separate ``mcp_connections`` rows.
          */
         MCPServerOAuthProviderCreate: {
             /**
@@ -25363,9 +25959,15 @@ export interface components {
         };
         /**
          * MCPServerPublic
-         * @description Detailed server response including nested per-org connections.
+         * @description Detailed server response including personal and organization clients.
          */
         MCPServerPublic: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
+            /** Logo Url */
+            logo_url?: string | null;
             /**
              * Id
              * Format: uuid
@@ -25394,6 +25996,8 @@ export interface components {
             discovery_metadata: {
                 [key: string]: unknown;
             } | null;
+            /** Public Client Id */
+            public_client_id?: string | null;
             /** Organization Id */
             organization_id: string | null;
             /** Is Active */
@@ -25416,6 +26020,12 @@ export interface components {
          * @description Lightweight server summary used in list responses.
          */
         MCPServerSummary: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
+            /** Logo Url */
+            logo_url?: string | null;
             /**
              * Id
              * Format: uuid
@@ -25445,6 +26055,10 @@ export interface components {
          * @description Request model for updating an MCP server template.
          */
         MCPServerUpdate: {
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["ConnectionField"][];
+            /** Allow Personal Connections */
+            allow_personal_connections?: boolean;
             /** Name */
             name?: string | null;
             /** Server Url */
@@ -25826,6 +26440,8 @@ export interface components {
             role: components["schemas"]["MessageRole"];
             /** Content */
             content?: string | null;
+            /** Scheduled At */
+            scheduled_at?: string | null;
             /** Author */
             author?: string | null;
             /** Attachments */
@@ -26465,6 +27081,8 @@ export interface components {
              * @enum {string}
              */
             oauth_flow_type: "authorization_code" | "client_credentials" | "refresh_token" | "workload_identity";
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /**
              * Client Id
              * @description OAuth client ID (safe to expose)
@@ -26945,6 +27563,11 @@ export interface components {
              */
             tags?: string[];
             /**
+             * Personal Routines Enabled
+             * @default true
+             */
+            personal_routines_enabled: boolean;
+            /**
              * Id
              * Format: uuid
              */
@@ -27011,6 +27634,8 @@ export interface components {
             name?: string | null;
             /** Domain */
             domain?: string | null;
+            /** Personal Routines Enabled */
+            personal_routines_enabled?: boolean | null;
             /** Is Active */
             is_active?: boolean | null;
             /** Settings */
@@ -27521,6 +28146,85 @@ export interface components {
             scope: "per_organization" | "platform_wide" | "varies";
             /** Enforced */
             enforced: boolean;
+        };
+        /** PersonalConnectionFieldResponse */
+        PersonalConnectionFieldResponse: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Managed */
+            managed: boolean;
+            /** Source */
+            source: string;
+            /** Has Value */
+            has_value: boolean;
+        };
+        /** PersonalConnectionResponse */
+        PersonalConnectionResponse: {
+            /** Requested Scopes */
+            requested_scopes?: string[];
+            /**
+             * Integration Id
+             * Format: uuid
+             */
+            integration_id: string;
+            /**
+             * Definition Id
+             * Format: uuid
+             */
+            definition_id: string;
+            /** Instance Key */
+            instance_key: string;
+            /** Connection Name */
+            connection_name: string;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Status */
+            status: string;
+            /** Reauth Url */
+            reauth_url: string;
+            /** Fields */
+            fields?: components["schemas"]["PersonalConnectionFieldResponse"][];
+            /** Missing Field Keys */
+            missing_field_keys?: string[];
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** PersonalIssuerRequest */
+        PersonalIssuerRequest: {
+            /** Issuer */
+            issuer: string;
+        };
+        /** PersonalIssuerResponse */
+        PersonalIssuerResponse: {
+            /** Client Id */
+            client_id: string;
+            /** Authorization Url */
+            authorization_url: string;
+            /** Token Url */
+            token_url: string;
+            /** Redirect Uri */
+            redirect_uri: string;
+        };
+        /**
+         * PersonalOAuthAuthorizeRequest
+         * @description Unmanaged field values supplied by the person connecting their account.
+         */
+        PersonalOAuthAuthorizeRequest: {
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+        };
+        /** PersonalOAuthAuthorizeResponse */
+        PersonalOAuthAuthorizeResponse: {
+            /** Authorization Url */
+            authorization_url: string;
+            /** State */
+            state: string;
         };
         /**
          * Place
@@ -29569,6 +30273,75 @@ export interface components {
              */
             workflow_ids: string[];
         };
+        /** RoutineDefinition */
+        RoutineDefinition: {
+            /** Name */
+            name: string;
+            /** Instructions */
+            instructions: string;
+            /** Run Date */
+            run_date?: string | null;
+            /**
+             * Cadence
+             * @enum {string}
+             */
+            cadence: "once" | "hourly" | "daily" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /** Local Time */
+            local_time: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Timezone */
+            timezone: string;
+        };
+        /** RoutineList */
+        RoutineList: {
+            /** Routines */
+            routines: components["schemas"]["RoutinePublic"][];
+            /** Can Schedule */
+            can_schedule: boolean;
+            /** Can Use Default */
+            can_use_default: boolean;
+            /** Limit */
+            limit: number;
+        };
+        /** RoutinePublic */
+        RoutinePublic: {
+            /** Name */
+            name: string;
+            /** Instructions */
+            instructions: string;
+            /** Run Date */
+            run_date?: string | null;
+            /**
+             * Cadence
+             * @enum {string}
+             */
+            cadence: "once" | "hourly" | "daily" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /** Local Time */
+            local_time: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Conversation Id
+             * Format: uuid
+             */
+            conversation_id: string;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Last Run Id */
+            last_run_id: string | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Last Run Status */
+            last_run_status?: string | null;
+        };
         /** RunPayloadExportRequest */
         RunPayloadExportRequest: {
             /**
@@ -29695,6 +30468,71 @@ export interface components {
         RuntimeLogResponse: {
             /** Entry Id */
             entry_id: string | null;
+        };
+        /**
+         * SDKConnectionFieldInspection
+         * @description Only non-secret overrides and provenance available to SDK callers.
+         */
+        SDKConnectionFieldInspection: {
+            /** Connection Field Overrides */
+            connection_field_overrides?: {
+                [key: string]: string;
+            };
+            /** Connection Field Sources */
+            connection_field_sources?: components["schemas"]["SDKConnectionFieldSource"][];
+        };
+        /**
+         * SDKConnectionFieldSource
+         * @description Non-sensitive provenance for an effective connection field.
+         */
+        SDKConnectionFieldSource: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Managed */
+            managed: boolean;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "override" | "mapping" | "missing";
+        };
+        /**
+         * SDKIntegrationMappingFieldsRequest
+         * @description Select one integration mapping by validated UUIDs.
+         */
+        SDKIntegrationMappingFieldsRequest: {
+            /**
+             * Integration Id
+             * Format: uuid
+             */
+            integration_id: string;
+            /**
+             * Mapping Id
+             * Format: uuid
+             */
+            mapping_id: string;
+        };
+        /**
+         * SDKIntegrationMappingFieldsUpdateRequest
+         * @description Replace a mapping's field overrides; an empty object clears them.
+         */
+        SDKIntegrationMappingFieldsUpdateRequest: {
+            /**
+             * Integration Id
+             * Format: uuid
+             */
+            integration_id: string;
+            /**
+             * Mapping Id
+             * Format: uuid
+             */
+            mapping_id: string;
+            /** Connection Field Overrides */
+            connection_field_overrides: {
+                [key: string]: string;
+            };
         };
         /**
          * SDKIntegrationsDeleteMappingRequest
@@ -29843,6 +30681,12 @@ export interface components {
              * @description Solution install id (from ctx.solution_id) — when set and the named integration is missing but DECLARED by this solution, the server raises 424 instead of returning null.
              */
             solution?: string | null;
+            /**
+             * Personal
+             * @description Require the signed-in user's personal OAuth credential. This never falls back to an organization or service credential.
+             * @default false
+             */
+            personal: boolean;
         };
         /**
          * SDKIntegrationsGetResponse
@@ -30034,6 +30878,12 @@ export interface components {
              * @description Token expiration (ISO format)
              */
             expires_at?: string | null;
+            /**
+             * Personal
+             * @description Whether this credential is isolated to the signed-in user.
+             * @default false
+             */
+            personal: boolean;
         };
         /**
          * SDKIntegrationsRefreshTokenRequest
@@ -30050,6 +30900,12 @@ export interface components {
              * @description Organization scope: None=context default, UUID=specific org, 'global'=global scope
              */
             scope?: string | null;
+            /**
+             * Personal
+             * @description Refresh only the signed-in user's personal OAuth credential.
+             * @default false
+             */
+            personal: boolean;
         };
         /**
          * SDKIntegrationsRefreshTokenResponse
@@ -30104,6 +30960,32 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * SDKMCPConnectionFieldsRequest
+         * @description Select one MCP connection by validated UUID.
+         */
+        SDKMCPConnectionFieldsRequest: {
+            /**
+             * Connection Id
+             * Format: uuid
+             */
+            connection_id: string;
+        };
+        /**
+         * SDKMCPConnectionFieldsUpdateRequest
+         * @description Replace an MCP connection's field overrides; an empty object clears them.
+         */
+        SDKMCPConnectionFieldsUpdateRequest: {
+            /**
+             * Connection Id
+             * Format: uuid
+             */
+            connection_id: string;
+            /** Connection Field Overrides */
+            connection_field_overrides: {
+                [key: string]: string;
+            };
         };
         /**
          * SDKTableCreateRequest
@@ -31605,6 +32487,50 @@ export interface components {
             value_set: boolean;
         };
         /**
+         * SolutionConnectionFieldPreview
+         * @description One non-secret resolved field shown during Solution setup.
+         */
+        SolutionConnectionFieldPreview: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Managed */
+            managed: boolean;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "override" | "mapping" | "personal" | "missing";
+        };
+        /**
+         * SolutionConnectionRequirementPreview
+         * @description Read-only readiness comparison for one portable connection declaration.
+         */
+        SolutionConnectionRequirementPreview: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "integration" | "mcp_server";
+            /** App Ids */
+            app_ids?: string[];
+            /** Exists */
+            exists: boolean;
+            /** Template Matches */
+            template_matches: boolean;
+            /** Fields */
+            fields?: components["schemas"]["SolutionConnectionFieldPreview"][];
+            /** Requested Scopes */
+            requested_scopes?: string[];
+            /** Template Issues */
+            template_issues?: string[];
+            /** Needs Admin Setup */
+            needs_admin_setup: boolean;
+        };
+        /**
          * SolutionCreate
          * @description Create-shape for an install.
          *
@@ -32299,6 +33225,8 @@ export interface components {
             connection_schemas?: {
                 [key: string]: unknown;
             }[];
+            /** Connection Requirements */
+            connection_requirements?: components["schemas"]["SolutionConnectionRequirementPreview"][];
             existing_install?: components["schemas"]["SolutionExistingInstall"] | null;
             diff?: components["schemas"]["SolutionUpgradeDiff"] | null;
             /**
@@ -32493,6 +33421,21 @@ export interface components {
              * @default false
              */
             connected: boolean;
+            /**
+             * Connection Kind
+             * @default integration
+             * @enum {string}
+             */
+            connection_kind: "integration" | "mcp_server";
+            /** Connection Fields */
+            connection_fields?: components["schemas"]["SolutionConnectionFieldPreview"][];
+            /** Template Issues */
+            template_issues?: string[];
+            /**
+             * Needs Admin Setup
+             * @default false
+             */
+            needs_admin_setup: boolean;
             /** Workflow Id */
             workflow_id?: string | null;
             /** Workflow Name */
@@ -33342,6 +34285,8 @@ export interface components {
              * @description OAuth 2.0 flow type
              */
             oauth_flow_type?: ("authorization_code" | "client_credentials" | "refresh_token" | "workload_identity") | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /** Client Id */
             client_id?: string | null;
             /** Client Secret */
@@ -34606,6 +35551,12 @@ export interface components {
             result?: {
                 [key: string]: unknown;
             } | unknown[] | string | null;
+            /** Error Type */
+            error_type?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            } | null;
             /** Logs */
             logs?: {
                 [key: string]: unknown;
@@ -35757,6 +36708,8 @@ export interface components {
             config_schemas?: {
                 [key: string]: unknown;
             }[];
+            /** Connection Requirements */
+            connection_requirements?: components["schemas"]["SolutionConnectionRequirementPreview"][];
             /**
              * Source Kind
              * @default zip
@@ -45628,6 +46581,138 @@ export interface operations {
             };
         };
     };
+    sdk_mcp_connection_fields_get_api_sdk_connection_fields_mcp_get_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SDKMCPConnectionFieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SDKConnectionFieldInspection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sdk_mcp_connection_fields_update_api_sdk_connection_fields_mcp_update_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SDKMCPConnectionFieldsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SDKConnectionFieldInspection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sdk_integration_mapping_fields_get_api_sdk_connection_fields_mapping_get_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SDKIntegrationMappingFieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SDKConnectionFieldInspection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sdk_integration_mapping_fields_update_api_sdk_connection_fields_mapping_update_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SDKIntegrationMappingFieldsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SDKConnectionFieldInspection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sdk_integrations_find_mapping_api_sdk_integrations_find_mapping_post: {
         parameters: {
             query?: never;
@@ -48893,6 +49978,185 @@ export interface operations {
             };
         };
     };
+    get_routines_api_chat_routines_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineList"];
+                };
+            };
+        };
+    };
+    create_routine_api_chat_routines_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutineDefinition"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_routine_api_chat_routines__routine_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutineDefinition"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_routine_api_chat_routines__routine_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_routine_api_chat_routines__routine_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_routine_api_chat_routines__routine_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutinePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_spaces_api_chat_spaces_get: {
         parameters: {
             query?: never;
@@ -50349,6 +51613,193 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelDisplayNamesResponse"];
+                };
+            };
+        };
+    };
+    list_personal_connections_api_integrations_personal_connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalConnectionResponse"][];
+                };
+            };
+        };
+    };
+    discover_personal_issuer_api_integrations__integration_id__personal_oauth_discover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalIssuerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalIssuerResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personal_client_metadata_api_integrations__integration_id__personal_oauth_client_metadata_json_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    authorize_personal_oauth_api_integrations__integration_id__personal_oauth_authorize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalOAuthAuthorizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalOAuthAuthorizeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    callback_personal_oauth_api_integrations__integration_id__personal_oauth_callback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["src__models__contracts__oauth__OAuthCallbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthCallbackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_personal_oauth_api_integrations__integration_id__personal_oauth_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -57543,6 +58994,37 @@ export interface operations {
             };
         };
     };
+    "apps.connection_requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationConnectionRequirementsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     "apps.get": {
         parameters: {
             query?: {
@@ -59683,6 +61165,103 @@ export interface operations {
             };
         };
     };
+    get_mcp_logo_api_mcp_servers__server_id__logo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_mcp_logo_api_mcp_servers__server_id__logo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_mcp_logo_api_mcp_servers__server_id__logo_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mcp_logo_api_mcp_servers__server_id__logo_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mcp_connections_api_mcp_connections_get: {
         parameters: {
             query?: {
@@ -59915,7 +61494,9 @@ export interface operations {
     };
     refresh_tools_api_mcp_connections__connection_id__refresh_tools_post: {
         parameters: {
-            query?: never;
+            query?: {
+                personal?: boolean;
+            };
             header?: never;
             path: {
                 connection_id: string;
@@ -59975,6 +61556,37 @@ export interface operations {
             };
         };
     };
+    available_personal_connections_api_me_mcp_connections_available_get: {
+        parameters: {
+            query?: {
+                organization_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPPersonalConnection"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     connect_user_credential_api_me_mcp_connections__connection_id__connect_get: {
         parameters: {
             query?: never;
@@ -59985,6 +61597,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPConnectAuthorizeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_with_fields_api_me_mcp_connections__connection_id__connect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -60051,6 +61700,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mcp_client_metadata_api_mcp_oauth_client_metadata_json_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

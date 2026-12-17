@@ -753,11 +753,11 @@
 		{
 			"id": "MCP-CATALOG-01",
 			"area": "MCP servers",
-			"title": "activates, refreshes, reloads, disconnects, and deletes a service MCP catalog",
+			"title": "activates a service catalog and requires approval before a discovered tool can be used",
 			"tests": [
 				{
 					"spec": "mcp-catalog-acceptance.admin.spec.ts",
-					"title": "activates, refreshes, reloads, disconnects, and deletes a service MCP catalog",
+					"title": "activates a service catalog and requires approval before a discovered tool can be used",
 					"project": "platform-admin",
 					"variant": "desktop",
 					"proof": "real-platform"

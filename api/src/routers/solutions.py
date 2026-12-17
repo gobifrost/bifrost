@@ -323,8 +323,16 @@ async def preview_workspace_import(
             planned = await WorkspaceBundlePlanner(
                 ctx.db, preview_id=preview_id, organization_id=scope_org_id,
             ).plan(projection)
+            from src.services.solutions.connection_requirements import (
+                inspect_connection_requirements,
+            )
+
+            requirements = await inspect_connection_requirements(
+                ctx.db, list(projection.connection_schemas), scope_org_id
+            )
             preview = planned.preview.model_copy(update={
                 "preview_token": str(preview_id), "package_sha256": digest,
+                "connection_requirements": requirements,
             })
             await storage.stage_metadata({
                 "requested_by": str(original_user_id(caller)),
@@ -453,6 +461,13 @@ async def _stage_workspace_preview(
         planned = await WorkspaceBundlePlanner(
             ctx.db, preview_id=preview_id, organization_id=organization_id,
         ).plan(projection)
+        from src.services.solutions.connection_requirements import (
+            inspect_connection_requirements,
+        )
+
+        requirements = await inspect_connection_requirements(
+            ctx.db, list(projection.connection_schemas), organization_id
+        )
         preview = planned.preview.model_copy(update={
             "preview_token": str(preview_id),
             "package_sha256": digest,
@@ -461,6 +476,7 @@ async def _stage_workspace_preview(
             "git_ref": git_ref,
             "repo_subpath": repo_subpath,
             "resolved_commit": resolved_commit,
+            "connection_requirements": requirements,
         })
         await storage.stage_metadata({
             "requested_by": str(original_user_id(caller)),
@@ -3273,6 +3289,9 @@ async def _preview_to_dto(
     install for upgrade routing, then return the SolutionInstallPreview. Shared
     by the zip-upload and git-repo preview endpoints (no DB write)."""
     from src.services.solutions.zip_install import compute_upgrade_diff, find_install
+    from src.services.solutions.connection_requirements import (
+        inspect_connection_requirements,
+    )
 
     existing_install: SolutionExistingInstall | None = None
     diff: SolutionUpgradeDiff | None = None
@@ -3335,6 +3354,9 @@ async def _preview_to_dto(
         claims=result.claims,
         config_schemas=result.config_schemas,
         connection_schemas=result.connection_schemas,
+        connection_requirements=await inspect_connection_requirements(
+            ctx.db, result.connection_schemas, org_id
+        ),
         existing_install=existing_install,
         diff=diff,
         requires_password=result.requires_password,

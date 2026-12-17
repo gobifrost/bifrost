@@ -32,6 +32,8 @@ async def test_connection_schema_round_trips(db_session):
         )
     )).scalar_one()
     assert got.integration_name == "HaloPSA"
+    assert got.kind == "integration"
+    assert got.app_ids == []
     assert got.template["name"] == "HaloPSA"
 
 
@@ -55,3 +57,30 @@ async def test_duplicate_integration_name_same_solution_rejected(db_session):
     db_session.add(SolutionConnectionSchema(solution_id=sol.id, integration_name="DUP"))
     with pytest.raises(sqlalchemy.exc.IntegrityError):
         await db_session.flush()
+
+
+@pytest.mark.e2e
+async def test_same_connection_name_can_be_an_integration_and_mcp_server(db_session):
+    sol = Solution(id=uuid4(), slug=f"conn-{uuid4().hex[:8]}", name="S4", organization_id=None)
+    db_session.add(sol)
+    await db_session.flush()
+    db_session.add_all([
+        SolutionConnectionSchema(
+            solution_id=sol.id, integration_name="Calendar", kind="integration"
+        ),
+        SolutionConnectionSchema(
+            solution_id=sol.id, integration_name="Calendar", kind="mcp_server"
+        ),
+    ])
+
+    await db_session.flush()
+
+    rows = (await db_session.execute(
+        select(SolutionConnectionSchema).where(
+            SolutionConnectionSchema.solution_id == sol.id
+        )
+    )).scalars().all()
+    assert {(row.kind, row.integration_name) for row in rows} == {
+        ("integration", "Calendar"),
+        ("mcp_server", "Calendar"),
+    }

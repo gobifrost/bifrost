@@ -30,6 +30,14 @@ function makeMessage(overrides: Partial<MessagePublic>): MessagePublic {
 }
 
 describe("ChatMessage — user messages", () => {
+	it("labels an automated turn with the scheduled time", () => {
+		const scheduled = "2026-12-16T14:00:00Z";
+		renderWithProviders(
+			<ChatMessage message={makeMessage({ role: "user", scheduled_at: scheduled })} />,
+		);
+		expect(screen.getByText("Scheduled Run").querySelector("time")).toHaveAttribute("datetime", scheduled);
+	});
+
 	it("renders a user message inside the user bubble", () => {
 		const { container } = renderWithProviders(
 			<ChatMessage

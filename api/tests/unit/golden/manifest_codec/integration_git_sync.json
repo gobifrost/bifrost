@@ -1,4 +1,5 @@
 {
+  "allow_personal_connections": true,
   "authentication_method": "oauth",
   "config_schema": [
     {
@@ -11,6 +12,13 @@
       "type": "secret"
     }
   ],
+  "connection_fields": [
+    {
+      "key": "region",
+      "label": "Region",
+      "managed": true
+    }
+  ],
   "default_entity_id": null,
   "description": null,
   "entity_id": "tenant_id",
@@ -21,6 +29,9 @@
   "list_entities_data_provider_id": null,
   "mappings": [
     {
+      "connection_field_overrides": {
+        "region": "west"
+      },
       "entity_id": "tenant-abc-123",
       "entity_name": "Tenant ABC",
       "oauth_token_id": null,

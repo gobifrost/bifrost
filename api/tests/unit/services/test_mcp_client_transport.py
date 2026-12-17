@@ -68,3 +68,36 @@ async def test_existing_server_auth_schema_and_result_survive_sdk_upgrade(monkey
     assert result["is_error"] is False
     assert result["content"][0]["mimeType"] == "image/png"
     assert requests[0]["method"] == "initialize"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 500])
+async def test_failed_personal_call_is_not_replayed(monkeypatch, status):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from src.services.mcp_client import dispatch
+    from src.services.mcp_client.errors import NeedsReauthError, ToolDispatchError
+
+    connection = SimpleNamespace(id=uuid4())
+    rejected = httpx2.HTTPStatusError(
+        "untrusted 401 provider description", request=httpx2.Request("POST", "https://provider.test"),
+        response=httpx2.Response(status),
+    )
+    invoke = AsyncMock(side_effect=ExceptionGroup("transport", [rejected]))
+    sign_in_id = uuid4()
+    invalidate = AsyncMock(return_value=sign_in_id)
+    monkeypatch.setattr(dispatch, "_load_tool", AsyncMock(return_value=SimpleNamespace(enabled=True)))
+    monkeypatch.setattr(dispatch, "resolve_token", AsyncMock(
+        return_value=("token", dispatch.ResolutionPath.USER_TOKEN, "https://provider.test/mcp"),
+    ))
+    monkeypatch.setattr(dispatch, "_call_remote", invoke)
+    monkeypatch.setattr(dispatch, "_mark_rejected", invalidate)
+    with pytest.raises(NeedsReauthError if status == 401 else ToolDispatchError) as exc:
+        await dispatch.invoke(connection, "create", {}, uuid4(), AsyncMock())
+    assert "untrusted" not in str(exc.value)
+    assert invalidate.await_count == (1 if status == 401 else 0)
+    if status == 401:
+        assert exc.value.connection_id == sign_in_id
+        assert exc.value.reauth_url == f"/me/connections/{sign_in_id}/connect"
+    invoke.assert_awaited_once()

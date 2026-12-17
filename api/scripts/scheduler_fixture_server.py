@@ -118,6 +118,9 @@ SCHEDULING_FINDING = "The customer confirmed Thursday at 10 AM. Nina owns the ti
 THREAD_TRIGGER_TOOL_REQUEST = "Please confirm this Teams channel message is attached to the right ticket."
 
 
+ROUTINE_REQUEST = "Every Friday at 3 PM, ask me what went well this week and follow up on my goals."
+
+
 def _chat_content(request: dict[str, object]) -> str:
     messages = request.get("messages")
     if isinstance(messages, list) and messages:
@@ -139,6 +142,8 @@ def _chat_content(request: dict[str, object]) -> str:
     if request.get("model") == "fixture-addressed-chat":
         messages = request.get("messages")
         if isinstance(messages, list):
+            if messages and messages[-1].get("role") == "tool" and ROUTINE_REQUEST in str(messages):
+                return "I’ll check in with you on Fridays." if "routine_id" in str(messages[-1]) else "Scheduling failed."
             if messages and "[fixture:verify-addressed-history]" in str(messages[-1].get("content")):
                 history = [str(message.get("content")) for message in messages]
                 expected = (
@@ -225,6 +230,18 @@ def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
     if "[fixture:ask]" in content and "request_conversation_input" in functions:
         name = "request_conversation_input"
         arguments = {"question": "What is the synthetic confirmation code?"}
+    elif ROUTINE_REQUEST in content and "schedule_routine" in functions:
+        name = "schedule_routine"
+        arguments = {
+            "name": "Friday Reflection", "cadence": "friday", "local_time": "15:00",
+            "instructions": "Ask me what went well this week and follow up on my goals.",
+        }
+    elif "[fixture:routine]" in content:
+        matches = [name for name in functions if name.startswith("wf_routine_probe_")]
+        if len(matches) != 1:
+            return None
+        name = matches[0]
+        arguments = {}
     elif THREAD_TRIGGER_TOOL_REQUEST in content:
         # The parent receives ordinary sender text and delegates it. The child
         # receives that same text in its task and invokes its one exact bound

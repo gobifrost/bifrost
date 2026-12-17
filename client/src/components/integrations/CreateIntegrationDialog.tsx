@@ -25,7 +25,9 @@ import { IntegrationReadError } from "./IntegrationReadError";
 import { IntegrationSchemaEditor } from "./IntegrationSchemaEditor";
 import { Combobox } from "@/components/ui/combobox";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { LogoDropZone } from "@/components/LogoDropZone";
+import { ConnectionFieldEditor } from "@/components/connections/ConnectionFieldEditor";
 import { bumpEntityLogo } from "@/components/entityLogoVersions";
 import { Loader2, Trash2, Plug } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,12 +36,16 @@ import {
 	useCreateIntegration,
 	useUpdateIntegration,
 	useIntegration,
+	useIntegrations,
 	useResetEntityIdSource,
 	type ConfigSchemaItem,
 	type IntegrationDetail,
 } from "@/services/integrations";
 import { useDataProviders } from "@/services/dataProviders";
 import { IntegrationSetupNotesContext } from "./IntegrationSetupNotes";
+import type { components } from "@/lib/v1";
+
+type ConnectionField = components["schemas"]["ConnectionField"];
 
 interface CreateIntegrationDialogProps {
 	open: boolean;
@@ -86,6 +92,7 @@ function CreateIntegrationForm({
 
 	const createMutation = useCreateIntegration();
 	const updateMutation = useUpdateIntegration();
+	const { data: integrationOptions } = useIntegrations();
 
 	const isEditing = Boolean(editIntegrationId);
 	const isLoading =
@@ -110,6 +117,12 @@ function CreateIntegrationForm({
 	const [authenticationMethod, setAuthenticationMethod] = useState<
 		"config" | "oauth"
 	>(existingIntegration?.authentication_method ?? "config");
+	const [connectionFields, setConnectionFields] = useState<ConnectionField[]>(
+		existingIntegration?.connection_fields ?? [],
+	);
+	const [allowPersonalConnections, setAllowPersonalConnections] = useState(
+		existingIntegration?.allow_personal_connections ?? false,
+	);
 
 	// Track original values for confirmation dialogs
 	const originalName = existingIntegration?.name || "";
@@ -195,6 +208,8 @@ function CreateIntegrationForm({
 								name,
 								description: description.trim() || null,
 								config_schema: configSchema,
+								connection_fields: connectionFields,
+								allow_personal_connections: allowPersonalConnections,
 							}
 						: scope === "instance"
 							? {
@@ -210,6 +225,8 @@ function CreateIntegrationForm({
 									dataProviderId || undefined,
 								config_schema: configSchema,
 								default_entity_id: defaultEntityId || undefined,
+								connection_fields: connectionFields,
+								allow_personal_connections: allowPersonalConnections,
 							};
 				await updateMutation.mutateAsync({
 					params: {
@@ -228,6 +245,8 @@ function CreateIntegrationForm({
 							configSchema.length > 0 ? configSchema : undefined,
 						default_entity_id: defaultEntityId || undefined,
 						authentication_method: authenticationMethod,
+							connection_fields: connectionFields,
+							allow_personal_connections: allowPersonalConnections,
 					},
 				});
 				toast.success("Integration created successfully");
@@ -302,6 +321,9 @@ function CreateIntegrationForm({
 			provider.id ? [{ value: provider.id, label: provider.name }] : [],
 		) || []),
 	];
+	const sourceIntegrations = (integrationOptions?.items ?? [])
+		.map((integration) => integration.name)
+		.filter((integrationName) => integrationName !== name);
 
 	return (
 		<>
@@ -403,6 +425,30 @@ function CreateIntegrationForm({
 								onChange={(e) => setDescription(e.target.value)}
 							/>
 						</div>
+
+						<div className="flex items-center justify-between gap-4 rounded-[var(--bf-radius-surface)] border border-border/70 p-4">
+							<div className="space-y-1">
+								<Label htmlFor="allow-personal-connections">
+									Allow Personal Connections
+								</Label>
+								<p className="text-sm text-muted-foreground">
+									Eligible users can connect their own account after this
+									integration is approved for their organization.
+								</p>
+							</div>
+							<Switch
+								id="allow-personal-connections"
+								checked={allowPersonalConnections}
+								onCheckedChange={setAllowPersonalConnections}
+							/>
+						</div>
+
+						<ConnectionFieldEditor
+							fields={connectionFields}
+							onChange={setConnectionFields}
+							sourceIntegrations={sourceIntegrations}
+							disabled={isLoading}
+						/>
 						</>}
 
 						{/* Data Provider Selection */}

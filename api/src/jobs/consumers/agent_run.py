@@ -303,6 +303,10 @@ class AgentRunConsumer:
                     chat_caller = await load_caller(db, runtime_principal)
                     if chat_caller.ctx is None:
                         raise ValueError("Chat run caller is unavailable")
+                    if agent_run.trigger_source == "chat.routine":
+                        from src.services.chat_routines import authorize_scheduled_turn
+
+                        await authorize_scheduled_turn(db, agent_run)
                     allow_input_request = False
                     if is_addressed:
                         from src.services.agent_intake import prepare_addressed_turn
@@ -876,6 +880,13 @@ class AgentRunConsumer:
         if conversation is None:
             raise ValueError(f"Conversation {conversation_id} not found")
 
+        scheduled = agent_run.trigger_source == "chat.routine"
+        if scheduled and (
+            not conversation.is_active or conversation.user_id != agent_run.run_user_id
+            or conversation.channel != "chat" or conversation.agent_id != agent_run.agent_id
+            or input_data.get("agent_id")
+        ):
+            raise ValueError("Scheduled chat is no longer available.")
         chat_agent = conversation.agent or agent
         if chat_agent is None and agent_run.agent_id is not None:
             async with self._session_factory() as db:
@@ -941,7 +952,9 @@ class AgentRunConsumer:
                             addressed=addressed,
                             allow_input_request=allow_input_request,
                             input_answer=addressed and bool(input_data.get("input_request_id")),
-                            enable_routing=not addressed,
+                            enable_routing=not addressed and not scheduled,
+                            scheduled=scheduled,
+                            routine_timezone=(agent_run.input or {}).get("routine_timezone"),
                             local_id=local_id,
                             caller=caller,
                             attachment_ids=attachment_ids or None,

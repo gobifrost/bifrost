@@ -32,9 +32,17 @@ ApplicationSdkStatus = Literal[
     "update_available",
     "update_required",
 ]
+ApplicationConnectionKind = Literal["integration", "mcp_server"]
 
 
 # ==================== APPLICATION MODELS ====================
+
+
+class ApplicationConnectionRequirement(BaseModel):
+    """An approved local Integration or MCP template an App may depend on."""
+
+    name: str = Field(min_length=1, max_length=255)
+    kind: ApplicationConnectionKind
 
 
 class ApplicationBase(BaseModel):
@@ -77,6 +85,10 @@ class ApplicationCreate(ApplicationBase):
     organization_id: UUID | None = Field(
         default=None,
         description="Organization ID. Null for global application.",
+    )
+    connection_requirements: list[ApplicationConnectionRequirement] = Field(
+        default_factory=list,
+        description="Approved Integration or MCP Server template references used by this standalone App.",
     )
 
     @field_validator("slug")
@@ -126,6 +138,10 @@ class ApplicationUpdate(BaseModel):
         default=None,
         description="Role IDs for role_based access (replaces existing roles)",
     )
+    connection_requirements: list[ApplicationConnectionRequirement] | None = Field(
+        default=None,
+        description="Replace approved Integration or MCP Server template references.",
+    )
     @field_validator("slug")
     @classmethod
     def validate_slug(cls, v: str | None) -> str | None:
@@ -173,6 +189,7 @@ class ApplicationPublic(ApplicationBase):
     app_model: str = Field(default="inline_v1", description="Render model: inline_v1 (legacy inline) | standalone_v2")
     is_solution_managed: bool = Field(default=False, description="True if managed by a deployed Solution (read-only on platform)")
     solution_id: UUID | None = Field(default=None, description="UUID of the owning Solution install (null if not solution-managed)")
+    connection_requirements: list[ApplicationConnectionRequirement] = Field(default_factory=list)
     role_ids: list[UUID] = Field(default_factory=list)
     repo_path: str | None = Field(
         default=None,
@@ -226,6 +243,17 @@ class ApplicationListResponse(BaseModel):
 
     applications: list[ApplicationPublic]
     total: int
+
+
+class ApplicationConnectionRequirementStatus(BaseModel):
+    name: str
+    kind: ApplicationConnectionKind
+    needs_admin_setup: bool
+
+
+class ApplicationConnectionRequirementsResponse(BaseModel):
+    organization_id: UUID | None
+    requirements: list[ApplicationConnectionRequirementStatus] = Field(default_factory=list)
 
 
 class ApplicationSdkUpdateBatchRequest(BaseModel):

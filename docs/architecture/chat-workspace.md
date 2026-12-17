@@ -30,7 +30,51 @@ Use the ordinary Chat message layout without a composer. Preserve supplied autho
 4. **Cross-channel operation.** Confirm real sender mapping, reply destination and provider acknowledgement in each intended Halo and Teams configuration. A committed Bifrost reply receipt is a different milestone from delivery by the provider. Preserve the original execution authority on resume.
 5. **Personal execution.** Surface the connection a workflow or agent actually needs and allow a task to target a selected enrolled computer. Verify what the operator sees if the computer is offline or access is revoked.
 
-Scoped memory is a separate change. Filing, ordering and inspecting work must continue to function with memory disabled.
+## Personal routines
+
+Ask Chat to schedule a task or reminder. A model with tool calling can use `schedule_routine` when the owner has scheduling access. The browser supplies the local time zone. The model supplies the schedule, name and standalone instructions. Chat selects the agent and verifies the current user and organization. An addressed turn, impersonation, workflow or routine cannot schedule another routine through this tool.
+
+Chat confirms a saved routine with an inline card. No click is needed. Expand the card to inspect the instructions, pause or resume the routine, or open its chat. **Routines** in the sidebar opens the full list for manual creation, editing and removal. The card reads the owner's current schedule, so reopening the original chat reflects later changes. Chat commits the new schedule and its reference on the originating message together. Repeated calls for the same request return the original receipt. A different schedule requires a new turn.
+
+Each personal routine has its own private Chat conversation. The owner can continue the conversation between runs. Removing the routine keeps the chat. Deleting the conversation or the bound agent retires its schedule.
+
+Choose **Once** for a specific date and time, **Every Hour** for a minute within each hour, or a daily, weekday or weekly time. Use the owner's local time zone at creation. The scheduler checks every minute. A nonexistent local time is skipped for recurring work and rejected for a one-time request. A repeated time runs only on the first occurrence. Busy conversations skip a recurring turn. A one-time turn waits for the chat to become available within the same ten-minute catch-up window used by scheduled events. A missed turn stays visible. The owner's five routine slots count active and paused schedules. Dispatched and missed one-time turns release their slot.
+
+The built-in User role includes `chat.schedule`. Custom roles may omit it while retaining `chat.execute`. Both are required in the owner's home organization. **Default Chat** requires `ai.execute` and provides text replies. Selecting an agent requires current access to that Chat agent and `agents.execute`. The agent is fixed for that conversation. Its currently bound tools run with the owner's existing permissions, including connected personal accounts. A routine cannot route by mention, delegate to specialists or add unbound Chat tools. A missing personal grant cannot fall back to a service account.
+
+An administrator can turn off **Allow Personal Routines** for an organization. Restoring access leaves paused routines paused. Owners can still pause or remove routines while they have Chat access. Browser impersonation and runtime credentials cannot manage them.
+
+The scheduler locks the routine and commits its next time, message, AgentRun and work dispatch together. Worker negotiation requires `agent.run` version 3 for these turns. The worker checks the owner, agent, schedule revision, organization and permissions at startup and at tool launch. Pausing, deleting or editing a routine invalidates queued work. An already running tool follows normal cancellation rules. A workflow can use a personal grant only when its own launch recorded the verified user. An arbitrary job with a matching user ID cannot opt itself in.
+
+During a rolling upgrade, old workers can claim ordinary turns and workflow tools. Only workers that support `agent.run` version 3 can claim a routine turn. Keep the stored `interactive_tool_user_id` key stable so both API versions can verify the owner of an in-flight workflow tool. Completion replaces the internal launch context with the public result.
+
+### Remaining work
+
+- Verify a rolling deployment with both worker versions serving live traffic. The isolated upgrade rehearsal covers migrations, worker claims and ownership checks.
+- Add per-organization spending controls and scoped administrator oversight of usage and status. Keep private instructions and transcripts out of the oversight view.
+- Treat channel routines as organization-managed work. Require an explicit execution identity, an authorized channel binding and a delivery receipt from the provider. Validate the destination at send time. Never transfer a private transcript or personal grant into a channel routine. Verify delivery with an approved test channel before enabling it.
+
+## Scoped memory
+
+Proposed separately from the work above. Filing, ordering and inspecting work must continue to function with memory disabled. Build on the existing private memory service used by the agent gateway. Today it stores searchable entries for a user and organization, and Preferences lists them in date order.
+
+Let people review what Bifrost remembers in their own terms. Start with these views, using the sections observed in Claude as a design reference. The distinction between Topics and Areas is a hypothesis to test with real conversations.
+
+| View | What belongs here | Example |
+| --- | --- | --- |
+| You | Profile, preferences and working style | “Show me before and after examples.” |
+| Topics | Subjects that recur across different efforts | Media, Recent Work, Staffing Decisions |
+| Areas | A body of related work that can span several topics or projects | Bifrost, Conference Trip, Covi Positioning |
+| People | People the user works with and their roles in context | The person coordinating a conference session |
+| Projects | Specific efforts, optionally grouped for navigation | Bifrost → Agent Workspace → Personal Connections |
+
+For example, a decision about who will staff a conference booth could appear under Staffing Decisions, Conference Trip and the coordinator’s name. Save it once. Correcting the decision from any view should update every view and future recall. Show its source when accessible, when it last changed and where it can be used. Let the user correct, regroup or forget it without maintaining a folder tree. If Areas and Topics repeatedly produce the same results, combine them.
+
+Keep organization and user boundaries in place before searching. Treat project names, groups and links as navigation. Filing a chat in a shared space must never publish private memories. Allow project context to stay isolated, with an explicit choice about bringing in personal preferences. A routine may use only the context permitted for its owner and destination at run time. A remembered preference cannot authorize an action.
+
+Verify that a correction reaches both Chat and the gateway, forgetting removes the entry from every view and future search, and two customers with identically named projects cannot retrieve one another’s decisions. Check that a routine with memory disabled still runs from its explicit instructions without reading or writing memories.
+
+Reference — [Claude’s chat search and memory guide](https://support.claude.com/en/articles/11817273-use-claude-s-chat-search-and-memory-to-build-on-previous-context) describes topic updates and project isolation.
 
 ## Interaction review against the saved spike
 

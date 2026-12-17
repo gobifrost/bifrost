@@ -587,6 +587,7 @@ class MessagePublic(BaseModel):
     conversation_id: UUID
     role: MessageRole
     content: str | None = None
+    scheduled_at: datetime | None = None
     # Display-only external author label for addressed-thread correspondence.
     author: str | None = None
     attachments: list[AttachmentPublic] = Field(default_factory=list)
@@ -651,6 +652,8 @@ class ChatResponse(BaseModel):
 
 class ChatRunCreateRequest(BaseModel):
     """Request for durable chat submission."""
+
+    timezone: str | None = Field(default=None, max_length=100, description="IANA time zone for scheduling from Chat.")
 
     conversation_id: UUID | None = Field(
         default=None,
