@@ -1,0 +1,12 @@
+{
+  "key": "pr:1726",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: restores object-valued workflow inputs for bifrost_workflow_execute in agents and the MCP gateway.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1726"
+    ]
+  }
+}

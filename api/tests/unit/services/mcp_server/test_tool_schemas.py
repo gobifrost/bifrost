@@ -143,3 +143,13 @@ class TestSystemToolsOuterSchema:
             "Found array params missing `items` (Gemini rejects these): "
             + ", ".join(offenders)
         )
+
+    def test_workflow_execute_params_is_an_optional_object(self):
+        from src.services.mcp_server.server import get_system_tools
+
+        tool = next(t for t in get_system_tools() if t["id"] == "bifrost_workflow_execute")
+        props = tool["parameters"]["properties"]
+
+        assert props["workflow_id"] == {"type": "string"}
+        assert props["params"] == {"type": "object", "additionalProperties": True}
+        assert tool["parameters"]["required"] == ["workflow_id"]

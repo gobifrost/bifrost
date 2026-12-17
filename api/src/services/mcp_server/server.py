@@ -513,6 +513,13 @@ def get_system_tools() -> list[dict[str, Any]]:
                         if param.default is inspect.Parameter.empty:
                             parameters["required"].append(param_name)
 
+                if tool_id == "bifrost_workflow_execute":
+                    # Workflow input names and JSON values are defined by the target workflow.
+                    parameters["properties"]["params"] = {
+                        "type": "object",
+                        "additionalProperties": True,
+                    }
+
                 if tool_id == "search_knowledge":
                     from src.services.knowledge.search_budget import (
                         MAX_KNOWLEDGE_RESULTS,
