@@ -135,6 +135,12 @@ _METADATA = MappingProxyType(
                 ),
             ),
             _metadata(
+                "audit.access_rollups",
+                "src.jobs.platform.audit_access_rollups",
+                "AUDIT_ACCESS_ROLLUPS_DEFINITION",
+                PlatformJobPolicy(30 * 60, max_attempts=2, max_concurrency=1),
+            ),
+            _metadata(
                 "audit.archive",
                 "src.jobs.platform.audit_archive",
                 "AUDIT_ARCHIVE_DEFINITION",

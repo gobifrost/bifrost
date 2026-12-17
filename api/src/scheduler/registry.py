@@ -131,6 +131,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger_args={"hours": 1},
     ),
     ScheduledTaskDefinition(
+        "audit_access_rollups", "Summarize Access Checks", "Every 15 minutes", "durable_job",
+        callback="src.jobs.platform.audit_access_rollups:enqueue_automatic_audit_access_rollups",
+        trigger_args={"minutes": 15}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
         "audit_archive", "Archive Audit Events", "Daily at 02:30 UTC", "durable_job",
         callback="src.jobs.schedulers.audit_archive:archive_audit_events_schedule",
         trigger="cron", trigger_args={"hour": 2, "minute": 30},

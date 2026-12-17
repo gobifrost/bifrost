@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import distinct, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.access_checks import ALL_ORGS, NoteTarget
@@ -40,13 +40,13 @@ from src.models.contracts.recommended_access import (
     RecommendedAccessItem,
     RecommendedGrant,
 )
-from src.models.orm.audit import AuditLog, named_workflow_id
 from src.models.orm.organizations import Organization
 from src.models.orm.users import Role
 from src.models.orm.workflow_roles import WorkflowRole
 from src.models.orm.workflows import Workflow
 from src.repositories.workflows import WorkflowRepository
 from src.services.access_check_entry import run_user_may_open
+from src.services.audit_access_rollups import recorded_access
 from src.services.audit_retention.settings import AuditRetentionSettingsService
 from src.services.authorization.explain import RunUser, in_reach, load_run_user
 
@@ -209,21 +209,10 @@ async def _recorded_actions(
 ) -> tuple[list[CheckedAction], int]:
     """The workflow's distinct recorded checks since ``since``, and how many
     runs recorded them."""
-    recorded = (
-        AuditLog.action == "access.check",
-        named_workflow_id() == str(workflow_id),
-        AuditLog.created_at >= since,
-    )
-    inputs = AuditLog.details["inputs"]
-    rows = (
-        await db.execute(
-            select(AuditLog.resource_type, inputs["target"].astext, inputs["missing"]).where(*recorded).distinct()
-        )
-    ).all()
-    runs = await db.scalar(select(func.count(distinct(AuditLog.execution_id))).where(*recorded)) or 0
+    rows, runs = await recorded_access(db, workflow_id, since)
     actions = [
         CheckedAction(kind=kind or "", target=_target(target), missing=tuple(missing or ()))
-        for kind, target, missing in rows
+        for kind, target, missing, _ in rows
     ]
     return actions, runs
 

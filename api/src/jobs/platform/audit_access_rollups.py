@@ -1,0 +1,46 @@
+"""Build complete Recommended Access hours in small, independently committed units."""
+
+from datetime import UTC, datetime, timedelta
+
+from src.core.database import get_db_context
+from src.jobs.platform.base import PlatformJobContext, define_platform_job
+from src.jobs.platform.system_maintenance import EmptyMaintenancePayload, enqueue_system_maintenance
+from src.scheduler.registry import ScheduledTaskOutcome
+from src.services.audit_access_rollups import build_hour, missing_hours
+from src.services.audit_retention.settings import AuditRetentionSettingsService
+
+_HOUR = timedelta(hours=1)
+_BATCH_HOURS = 96
+
+
+async def run_audit_access_rollups(context: PlatformJobContext, payload: EmptyMaintenancePayload) -> dict:
+    current_hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    async with get_db_context() as db:
+        settings = await AuditRetentionSettingsService(db).get_settings()
+        hours = await missing_hours(
+            db,
+            current_hour - timedelta(days=settings.hot_days),
+            current_hour - _HOUR,
+            limit=_BATCH_HOURS,
+        )
+
+    built = 0
+    for hour in hours:
+        async with get_db_context() as db:
+            if await build_hour(db, hour):
+                built += 1
+        await context.report(f"Summarized {built} audit hours", current=built, total=len(hours))
+    return {"hours_built": built}
+
+
+AUDIT_ACCESS_ROLLUPS_DEFINITION = define_platform_job(
+    "audit.access_rollups", EmptyMaintenancePayload, run_audit_access_rollups
+)
+
+
+async def enqueue_automatic_audit_access_rollups() -> ScheduledTaskOutcome:
+    return await enqueue_system_maintenance(
+        AUDIT_ACCESS_ROLLUPS_DEFINITION,
+        EmptyMaintenancePayload(),
+        title="Summarize access checks",
+    )
