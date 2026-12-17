@@ -1,0 +1,8 @@
+# Only replace the Bifrost image references in the production stack.
+services:
+  init: &api
+    image: ${RELEASE_API_IMAGE:?ARM64 API image required}
+  api: *api
+  worker: *api
+  client:
+    image: ${RELEASE_CLIENT_IMAGE:?ARM64 client image required}

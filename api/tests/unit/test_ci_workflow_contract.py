@@ -425,6 +425,71 @@ def test_docs_only_inverse_workflow_covers_the_same_paths_and_check_names() -> N
     assert required_names <= noop_names
 
 
+def test_arm64_compose_smoke_uses_both_release_builds_only_on_tags() -> None:
+    job = _load_workflow(CI_WORKFLOW)["jobs"]["test-release-arm64"]
+    assert set(job["needs"]) == {"build-api", "build-client"}
+    condition = _normalized(job["if"])
+    assert "startsWith(github.ref, 'refs/tags/v')" in condition
+    assert job["runs-on"] == "ubuntu-24.04-arm"
+    assert job["permissions"] == {"contents": "read"}
+    downloads = {
+        step["with"]["name"]: step["with"]["path"] for step in job["steps"]
+        if step.get("uses", "").startswith("actions/download-artifact@")
+    }
+    for image in ("api", "client"):
+        assert f"needs.build-{image}.result == 'success'" in condition
+        assert downloads[f"{image}-release-digest-${{{{ github.sha }}}}-arm64"] == (
+            f"${{{{ runner.temp }}}}/{image}-release-arm64"
+        )
+        assert job["outputs"][f"{image}_digest"] == f"${{{{ steps.smoke.outputs.{image}_digest }}}}"
+
+
+@pytest.mark.parametrize("scenario", ["success", "invalid-digest", "smoke-failed"])
+def test_only_successfully_exercised_arm64_digests_reach_publishers(
+    tmp_path: Path, scenario: str
+) -> None:
+    job = _load_workflow(CI_WORKFLOW)["jobs"]["test-release-arm64"]
+    command = next(step["run"] for step in job["steps"] if step.get("id") == "smoke")
+    api = "sha256:" + "a" * 64
+    client = "sha256:" + "b" * 64
+    for image, digest in (("api", api), ("client", client)):
+        directory = tmp_path / f"{image}-release-arm64"
+        directory.mkdir()
+        if scenario == "invalid-digest" and image == "client":
+            digest += "\nextra=unexpected"
+        (directory / f"{image}-release-digest.txt").write_text(digest)
+
+    smoke = tmp_path / "scripts/release/arm64_compose_smoke.sh"
+    smoke.parent.mkdir(parents=True)
+    smoke.write_text('#!/bin/bash\necho "$1 $2" > inputs\nexit "$SMOKE_STATUS"\n')
+    smoke.chmod(0o755)
+    output = tmp_path / "output"
+    output.touch()
+    result = subprocess.run(
+        ["bash", "-c", command], cwd=tmp_path,
+        env={
+            **os.environ,
+            **_load_workflow(CI_WORKFLOW)["env"],
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "SMOKE_STATUS": "17" if scenario == "smoke-failed" else "0",
+        },
+    )
+    if scenario == "invalid-digest":
+        assert not (tmp_path / "inputs").exists()
+    else:
+        assert (tmp_path / "inputs").read_text().split() == [
+            f"ghcr.io/gobifrost/bifrost-api@{api}",
+            f"ghcr.io/gobifrost/bifrost-client@{client}",
+        ]
+    if scenario == "success":
+        assert result.returncode == 0
+        assert output.read_text().splitlines() == [f"api_digest={api}", f"client_digest={client}"]
+    else:
+        assert result.returncode != 0
+        assert not output.read_text()
+
+
 def test_release_tags_still_require_the_complete_suite() -> None:
     jobs = _load_workflow(CI_WORKFLOW)["jobs"]
     release_prerequisites = {"test-unit", "test-e2e-gate", "lint"}
@@ -474,8 +539,9 @@ def test_release_tags_still_require_the_complete_suite() -> None:
         ("publish-client", "build-client", "client"),
     ):
         publish = jobs[publish_name]
-        assert publish["needs"] == [build_name]
+        assert set(publish["needs"]) == {build_name, "test-release-arm64"}
         publish_condition = _normalized(publish["if"])
+        assert "needs.test-release-arm64.result == 'success'" in publish_condition
         assert "always()" in publish_condition
         assert "startsWith(github.ref, 'refs/tags/v')" in publish_condition
         assert f"needs.{build_name}.result == 'success'" in publish_condition
@@ -488,8 +554,11 @@ def test_release_tags_still_require_the_complete_suite() -> None:
             step["with"]["name"] for step in downloads
         } == {
             f"{image}-release-digest-${{{{ github.sha }}}}-amd64",
-            f"{image}-release-digest-${{{{ github.sha }}}}-arm64",
         }
+        index = next(step for step in publish_steps if step.get("id") == "index")
+        assert index["env"]["ARM64_DIGEST"] == (
+            f"${{{{ needs.test-release-arm64.outputs.{image}_digest }}}}"
+        )
         publish_source = "\n".join(step.get("run", "") for step in publish_steps)
         assert "docker buildx imagetools create" in publish_source
         assert "${IMAGE}@${AMD64_DIGEST}" in publish_source
