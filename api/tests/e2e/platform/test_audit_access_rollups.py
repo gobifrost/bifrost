@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import delete
 
 from src.models.orm.audit import AuditLog
-from src.services.audit_access_rollups import build_hour
+from src.services.audit_access_rollups import build_hour, missing_hours
 from src.services.recommended_access import CheckedAction, _recorded_actions
 
 
@@ -46,16 +46,20 @@ async def test_rollups_preserve_cutoff_decisions_and_distinct_run_counts(db_sess
         before, total = await _recorded_actions(db_session, workflow_id, cutoff)
         assert set(before) == expected
         assert total == 2
+        next_hour = hour + timedelta(hours=1)
+        assert await missing_hours(db_session, hour, next_hour, limit=1) == [next_hour]
         assert await build_hour(db_session, hour)
-        assert await build_hour(db_session, hour + timedelta(hours=1))
+        assert await build_hour(db_session, next_hour)
         await db_session.commit()
 
+        assert await missing_hours(db_session, hour, next_hour, limit=2) == []
         summarized, total = await _recorded_actions(db_session, workflow_id, cutoff)
         assert set(summarized) == expected
         assert total == 2
 
         await db_session.delete(independent)
         await db_session.commit()
+        assert await missing_hours(db_session, hour, next_hour, limit=2) == [next_hour]
         remaining, total = await _recorded_actions(db_session, workflow_id, cutoff)
         assert set(remaining) == expected - {CheckedAction("file", None, ("role:reader",))}
         assert total == 1

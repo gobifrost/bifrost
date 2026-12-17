@@ -40,6 +40,7 @@ _RECORDED_ACCESS = text("""
             FROM audit_logs
             WHERE action = 'access.check' AND details->>'workflow_id' = :workflow_id
               AND created_at >= gap.start_at
+              -- The upper bound is inclusive so the final gap also includes infinity.
               AND created_at <= gap.end_at - interval '1 microsecond'
             OFFSET 0
         ) event
