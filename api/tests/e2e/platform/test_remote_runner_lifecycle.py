@@ -643,13 +643,21 @@ async def {function_name}(hold: bool = False):
         assert (await old_inventory())["drain_acknowledged_at"] is None
 
         # Drive the canonical drain transition while the launcher stays up and
-        # neither worker is on the SIGTERM timer.
-        async with async_session_factory.begin() as db:
-            await db.execute(
-                update(ExecutionWorker)
-                .where(ExecutionWorker.id == old_id, ExecutionWorker.state == "ready")
-                .values(state="draining", end_reason="planned_upgrade")
-            )
+        # neither worker is on the SIGTERM timer. Repeating the request for
+        # this exact incarnation is safe while the handoff is in progress.
+        drain = e2e_client.post(
+            f"/api/platform/workers/{old_id}/drain", headers=platform_admin.headers,
+        )
+        assert drain.status_code == 200, drain.text
+        assert drain.json()["id"] == str(old_id)
+        assert drain.json()["state"] == "draining"
+        repeated_drain = e2e_client.post(
+            f"/api/platform/workers/{old_id}/drain", headers=platform_admin.headers,
+        )
+        assert repeated_drain.status_code == 200, repeated_drain.text
+        assert repeated_drain.json()["id"] == str(old_id)
+        assert repeated_drain.json()["state"] == "draining"
+        assert repeated_drain.json()["end_reason"] == "planned_upgrade"
         ack = await _wait_for(acknowledged, timeout=15, description="old worker's handoff acknowledgement")
 
         queued_run = await _start(e2e_client, platform_admin.headers, workflow["id"])

@@ -7,54 +7,56 @@ workflow and agent executions, summaries and backfills, local platform jobs,
 and supervised services. The timestamp survives retirement. Until an executor
 writes the receipt, the timestamp is null.
 
-## Blue/green wait point
+## Blue/green handoff
 
-1. Apply the forward schema migration and qualify the replacement image and
-   capacity. Every API replica eligible to own the retiring launcher must
-   understand the handoff. Determine the retiring static worker incarnation IDs
-   from their launcher-to-inventory mapping.
-2. At the worker handoff step, request a drain for those old incarnations while
-   their launchers and API control connections are still up. Poll the
-   platform-admin `GET /api/platform/workers/instances?form=static` endpoint by
-   exact incarnation ID, following `next_cursor` when needed. Wait for a
-   non-null `drain_acknowledged_at` on each matching `draining` or `retired`
-   row **before admitting the replacement and before stopping the old color**.
-   Treat a lost worker, a missing receipt, or a changed incarnation as a
-   reconciliation case. A compatible operator should use a bounded wait.
-3. Admit distinct replacement workers and verify they are ready to take queued
-   work. Keep the old launcher and its API owner connected until active runs
-   report results and the old worker reaches `retired`. Then stop the old color.
-   Supervised services are handed back through their existing leases.
+Use an updated CLI with global `platform.read` to list workers and
+`platform.readwrite` to request a drain. Upgrade all API replicas first.
+Keep the old launchers connected to a compatible API and the same database
+throughout the upgrade.
 
-The worker recognizes the existing canonical transition to `draining`.
-An operator-facing internal request for that transition is a follow-up. It
-should compare the exact launcher, incarnation, and current owner generation
-under the existing lease, make repeat requests for the same drain idempotent,
-and prevent an old color restart from silently admitting a new incarnation.
-The request needs to leave the control connection and child processes alive
-until retirement.
+1. Run `bifrost workers list --form static --json`. Match the live hostname to
+   the old Compose container and save its exact instance UUID. A restart creates
+   a new UUID. Do not select a worker by version alone.
+2. For compatible versions, bring up the replacement workers first and confirm
+   they are ready. Keep restart automation from recreating retiring containers.
+3. For each old instance, run the following, allowing as much time as the work
+   needs. A timeout ends the CLI wait and leaves the drain in effect.
+
+   ```sh
+   bifrost workers drain "$old_worker_id" --wait --timeout 7200 --json
+   ```
+
+4. Only remove the old containers after all selected workers have retired and
+   no new instance has appeared for an old container. A missing, lost or
+   unexpectedly restarted worker needs investigation. Do not tear down shared
+   dependencies.
+
+The CLI calls `POST /api/platform/workers/{worker_id}/drain` with no body.
+The request takes effect only for a normal-lane static launcher with a current
+owner. Repeating the same planned request is safe, including after retirement.
+Kubernetes Jobs and externally managed capacity use their own controllers.
+
+If old and new workers cannot accept jobs concurrently, omit `--wait` and poll
+`GET /api/platform/workers/instances?form=static&worker_id=<uuid>` for a
+non-null `drain_acknowledged_at` on each draining or retired instance before
+admitting the replacements. Work may queue during this interval. Then use
+`--wait` to verify retirement before stopping any old container.
 
 ## Shutdown deadline
 
-A Compose stop may complete the sequence for sufficiently short runs if claim
-settlement, acknowledgement, run completion, and terminal result delivery all
-fit inside the shutdown window. Production Compose gives the API and worker
-services [310 seconds before forced stop](../../docker-compose.yml#L306).
-The worker container runs a physical launcher. On SIGTERM it sends a
-[`draining` event](../../api/src/worker/remote/launcher.py#L827), and the
-[API owner starts a terminating drain](../../api/src/worker/remote/host.py#L844).
-The [launcher waits up to 300 seconds](../../api/src/worker/remote/launcher.py#L835)
-for its local children, jobs and pending terminal results. It can leave earlier
-when those sets are empty, even if the API is still settling a claim.
+The default physical stop grace is 300 seconds. For a longer grace set
+`BIFROST_WORKER_DRAIN_GRACE_SECONDS` on the API and workers and raise
+`BIFROST_WORKER_STOP_GRACE_PERIOD` for Compose too. For example, use
+`900` and `910s`, respectively. The CLI wait timeout is independent.
 
-The launcher then [shuts down](../../api/src/worker/remote/launcher.py#L119)
-and [kills remaining children](../../api/src/worker/remote/launcher.py#L819).
-The API owner also has a
-[300-second drain grace](../../api/src/worker/remote/protocol.py#L58), starting
-[after claim settlement and service handover](../../api/src/worker/pool_main.py#L932).
-It [cancels outstanding consumers and drains workflow children with the remaining time](../../api/src/worker/pool_main.py#L937).
-The launcher's earlier deadline can cut off a workflow or its terminal result
-before the API owner's grace ends. Acknowledgement proves claim admission is
-closed. Retirement proves the old executor has ended its drain. A planned
-request must initiate the drain before Compose sends SIGTERM so that existing
-work can finish within its own run timeout.
+On SIGTERM the [physical launcher](../../api/src/worker/remote/launcher.py)
+asks the [API owner](../../api/src/worker/remote/host.py) to stop taking work.
+The launcher waits for its local children, jobs and pending results until its
+deadline. It can exit earlier if they are empty, even while the API is still
+settling a claim. When its deadline expires it kills remaining children.
+
+The [API executor](../../api/src/worker/pool_main.py) starts its own grace
+after claim settlement and service handover. The launcher can reach its
+deadline first. Acknowledgement proves admission is closed, while retirement
+proves the old executor has ended its drain. For long runs, request the
+planned drain and wait for retirement before sending SIGTERM.

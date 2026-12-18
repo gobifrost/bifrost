@@ -419,6 +419,7 @@ WorkerInstanceForm = Literal["external", "job", "static"]
 
 
 class WorkerInstanceListQuery(BaseModel):
+    worker_id: UUID | None = None
     form: WorkerInstanceForm | None = None
     limit: int = Field(default=25, ge=1, le=100)
     before_created_at: AwareDatetime | None = None

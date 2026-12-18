@@ -460,7 +460,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Optional Solution release tracking and automatic deployment settings.
     # Personal connections add optional fields and new commands.
     # Organization control for personal routines is optional.
-    "f01cbf140512391afd371f7afcf997702810f1c97bafde102a1628d5b180d873"
+    # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
+    "964d98dd5d25754614d6b5217dcb74d8588a873cea603342f7423b15d40a0443"
 )
 
 

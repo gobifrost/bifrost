@@ -14,8 +14,8 @@ had started follow their domain's terminal sweeps (never replayed).
 After an upgrade the controller replaces Jobs running a build no live
 controller runs, launched by a controller that is gone (``LiveControllers``):
 the ready warm minimum remains available while outdated Jobs drain (never
-deleted), so their runs finish. Replacements launch after normal capacity
-becomes available.
+deleted), so their runs finish. A Kubernetes rollout may reserve one
+replacement above Max workers; ordinary capacity never uses that slot.
 
 Scaling (Warm workers, Max workers, Worker memory, Largest worker) is read
 from Settings -> Kubernetes at the start of every pass, so a change applies
@@ -427,7 +427,7 @@ class WorkerCapacityController(ABC):
             # for its large work and drains once idle. A standard Job near its
             # self-managed lifetime is excluded here so its handoff can start
             # before it stops claiming. An outdated Job still claims until it
-            # drains, so replacements stay within Max workers.
+            # drains. Only a rolling replacement can use the extra slot.
             undrained = sum(
                 1
                 for worker in workers
@@ -438,7 +438,8 @@ class WorkerCapacityController(ABC):
                 and not self.live.outdated(worker)
                 and not self._lifetime_handoff_imminent(worker, now)
             )
-            warm = max(0, policy.warm_workers - undrained - plan.standard - len(plan.sized))
+            warm_deficit = max(0, policy.warm_workers - undrained)
+            warm = max(0, warm_deficit - plan.standard - len(plan.sized))
             room = max(0, policy.max_workers - jobs)
             # Fast Path capacity is a fixed exclusive reservation, not an
             # elastic overflow lane. It intentionally ignores background
@@ -494,7 +495,32 @@ class WorkerCapacityController(ABC):
             )
             if sizing.standard_limit_bytes in blocked_limits:
                 warm = 0
-            if room == 0 and fast_path_warm:
+            # All active Jobs, including draining ones, count toward the
+            # ceiling. Only a build replacement can reserve the extra slot.
+            # Use the warm shortfall before backlog sizing so a burst cannot
+            # consume or hide that slot. Respect calibration and failure pacing.
+            rotation_lane: str | None = None
+            if (
+                self.worker_form == "job"
+                and jobs == policy.max_workers
+                and sizing.standard_limit_bytes not in blocked_limits
+            ):
+                for lane, deficit in (("fast_path", fast_path_warm), ("normal", warm_deficit)):
+                    if not deficit:
+                        continue
+                    candidates = [
+                        worker for worker in workers
+                        if worker.form == "job" and worker.execution_lane == lane
+                        and worker.state != "draining" and worker.resource_class == "standard"
+                    ]
+                    if (
+                        any(self.live.outdated(worker) for worker in candidates)
+                        and all(worker.state == "ready" and worker.memory_budget_bytes is not None
+                                for worker in candidates)
+                    ):
+                        rotation_lane = lane
+                    break
+            if room == 0 and fast_path_warm and rotation_lane is None:
                 # A Settings transition can reserve slots that were already
                 # occupied by Normal workers. Drain only idle Normal workers
                 # above the new Normal cap; active work is never preempted and
@@ -526,7 +552,7 @@ class WorkerCapacityController(ABC):
                         ).values(state="draining", end_reason="fast_path_reservation"))
                     await db.commit()
                     return []
-            if room == 0 and (plan.sized or plan.standard):
+            if room == 0 and (plan.sized or plan.standard) and rotation_lane is None:
                 # An idle undersized worker may yield the warm minimum, but it
                 # still occupies its slot until the canonical owner retires it.
                 owned = set((await db.scalars(select(ExecutionWorker.id).where(self._managed_scope(), ExecutionWorker.state == "ready"))).all())
@@ -595,6 +621,16 @@ class WorkerCapacityController(ABC):
                         execution_lane="fast_path",
                     )
                 )
+            if rotation_lane is not None:
+                launched.append(
+                    self._reserve(
+                        db,
+                        resource_class="standard",
+                        memory_limit_bytes=sizing.standard_limit_bytes,
+                        environment=environment,
+                        execution_lane=rotation_lane,
+                    )
+                )
             await db.commit()
         if launched:
             logger.info(
@@ -611,11 +647,8 @@ class WorkerCapacityController(ABC):
     async def replace_outdated(self, policy: KubernetesPolicy) -> list[UUID]:
         """Drain only old ready Jobs whose removal keeps the warm minimum.
 
-        Current replacements launch first whenever a slot is available. If
-        a full pool has no current standard Job making progress, standard
-        ready Jobs above the warm minimum let one old Job drain and free an
-        ordinary slot. Draining Jobs continue to count toward Max workers
-        until they retire.
+        A full Kubernetes pool can rotate one slot at a time after its
+        replacement reports a budget. Draining Jobs still count until retirement.
         """
         async with get_db_context() as db:
             locked = (
@@ -655,6 +688,8 @@ class WorkerCapacityController(ABC):
                     if worker.execution_lane == lane
                     and worker.resource_class == "standard"
                     and worker.memory_budget_bytes is not None
+                    and not worker.memory_pressured
+                    and worker.memory_budget_bytes > worker.memory_reserved_bytes
                     and not self.live.outdated(worker)
                 )
                 for lane in lane_floor
@@ -665,9 +700,10 @@ class WorkerCapacityController(ABC):
                 if floor == 0 or current_ready[lane] >= floor:
                     drainable.extend(lane_outdated)
                     continue
-                # At the hard total cap, one outdated standard worker above
-                # this lane's own floor can make room for its replacement.
-                # Do not use another lane's ready count for that decision.
+                # No Kubernetes worker yields warm capacity until at least
+                # one replacement in its own lane can actually claim.
+                if self.worker_form == "job" and not current_ready[lane]:
+                    continue
                 current_starting = any(
                     worker.execution_lane == lane
                     and worker.resource_class == "standard"
@@ -684,11 +720,8 @@ class WorkerCapacityController(ABC):
                 )
                 excess = max(0, ready_standard - floor)
                 if len(jobs) >= policy.max_workers and not current_starting:
-                    drainable.extend(
-                        worker
-                        for worker in lane_outdated[:excess]
-                        if worker.resource_class == "standard"
-                    )
+                    standard = [worker for worker in lane_outdated if worker.resource_class == "standard"]
+                    drainable.extend(standard[:excess])
             if not drainable:
                 return []
             drained = list(

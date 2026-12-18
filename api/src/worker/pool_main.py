@@ -372,14 +372,14 @@ class PoolWorker:
                 name="pool-diagnostics-heartbeat",
             ),
         ]
-        if self.hosts_remote_work:
+        if self.hosts_remote_work and not self._stop.is_set():
             # Runtime package generations apply to every executor. They are
             # maintenance of its workflow environment, not borrowed work.
             background.append(asyncio.create_task(self._package_loop(), name="pool-packages"))
             if self.execution_lane == "normal":
                 background.append(asyncio.create_task(self._platform_job_loop(), name="pool-platform-jobs"))
             background.extend(await self._start_background_control())
-        if self._on_ready is not None:
+        if self._on_ready is not None and not self._stop.is_set():
             self._on_ready()
         try:
             await self._claim_loop()

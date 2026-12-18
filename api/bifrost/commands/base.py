@@ -45,6 +45,14 @@ from bifrost.refs import AmbiguousRefError, RefNotFoundError, RefResolver
 _ExitCode = int
 
 
+class CommandError(Exception):
+    """A command-owned, user-safe failure that :func:`run_async` can render."""
+
+    def __init__(self, message: str, *, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 def _set_json_output(ctx: click.Context, _param: Any, value: bool) -> bool:
     ctx.ensure_object(dict)
     # Only overwrite when the flag is explicitly set, so a group-level
@@ -225,6 +233,12 @@ def _print_http_error(exc: httpx.HTTPStatusError) -> _ExitCode:
 
 
 def _handle_exception(exc: Exception) -> _ExitCode:
+    if isinstance(exc, CommandError):
+        _emit_error(
+            {"error": "command_error", "message": str(exc)},
+            [str(exc)],
+        )
+        return exc.exit_code
     if isinstance(exc, BifrostUnavailableError):
         # Distinguish "the platform is down" from "you are not signed in": the
         # remedy is to retry, not to run 'bifrost login' against a dead server.
@@ -382,6 +396,7 @@ def entity_group(name: str, help_text: str) -> click.Group:
 
 
 __all__ = [
+    "CommandError",
     "EntityGroup",
     "_apply_flags",
     "entity_group",

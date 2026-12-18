@@ -12867,6 +12867,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/platform/workers/{worker_id}/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Drain Worker Instance
+         * @description Request a graceful handoff for one remotely owned static worker.
+         */
+        post: operations["drain_worker_instance_api_platform_workers__worker_id__drain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/platform/workers/metrics": {
         parameters: {
             query?: never;
@@ -60696,6 +60716,7 @@ export interface operations {
     get_worker_instances_api_platform_workers_instances_get: {
         parameters: {
             query?: {
+                worker_id?: string | null;
                 form?: ("external" | "job" | "static") | null;
                 limit?: number;
                 before_created_at?: string | null;
@@ -60714,6 +60735,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerInstancePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    drain_worker_instance_api_platform_workers__worker_id__drain_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerInstance"];
                 };
             };
             /** @description Validation Error */

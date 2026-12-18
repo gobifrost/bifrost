@@ -17,6 +17,7 @@ from src.jobs.platform.kubernetes_client import (
     KubernetesJobClient,
     memory_resources,
 )
+from src.worker.remote.protocol import WORKER_DRAIN_GRACE_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -181,8 +182,8 @@ def build_worker_job_manifest(
                     "restartPolicy": "Never",
                     "serviceAccountName": service_account,
                     "automountServiceAccountToken": False,
-                    # Matches the worker Deployment's drain budget.
-                    "terminationGracePeriodSeconds": 360,
+                    # Leave cleanup time after a physical stop, even with a custom grace.
+                    "terminationGracePeriodSeconds": max(360, WORKER_DRAIN_GRACE_SECONDS + 60),
                     "securityContext": {
                         "runAsNonRoot": True,
                         "runAsUser": 1000,
@@ -198,6 +199,10 @@ def build_worker_job_manifest(
                             "envFrom": [dict(source) for source in spec.env_from],
                             "env": [
                                 {"name": "BIFROST_API_URL", "value": "http://api:8000"},
+                                {
+                                    "name": "BIFROST_WORKER_DRAIN_GRACE_SECONDS",
+                                    "value": str(WORKER_DRAIN_GRACE_SECONDS),
+                                },
                                 {"name": "BIFROST_WORKER_INCARNATION_ID", "value": str(incarnation_id)},
                                 # The controller's lifetime, so a worker never
                                 # disagrees with the controller that launched it.

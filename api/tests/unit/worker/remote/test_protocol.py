@@ -240,3 +240,17 @@ def test_mixed_keys_follow_json_contract_in_small_and_fragmented_results(padding
         received = assembler.feed(ControlEnvelope.from_json(frame.to_json()))
     assert received is not None
     assert received.payload == json.loads(json.dumps(payload))
+
+
+def test_physical_shutdown_grace_is_shared_and_defaults_to_five_minutes(monkeypatch) -> None:
+    from src.worker.remote.protocol import worker_drain_grace_seconds
+
+    key = "BIFROST_WORKER_DRAIN_GRACE_SECONDS"
+    monkeypatch.delenv(key, raising=False)
+    assert worker_drain_grace_seconds() == 300
+    monkeypatch.setenv(key, "900")
+    assert worker_drain_grace_seconds() == 900
+    for invalid in ("0", "-1", "infinite"):
+        monkeypatch.setenv(key, invalid)
+        with pytest.raises(ValueError):
+            worker_drain_grace_seconds()

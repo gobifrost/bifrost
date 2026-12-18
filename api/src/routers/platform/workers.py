@@ -12,15 +12,16 @@ only ever report two states in their heartbeat:
 
 import json
 import logging
-from typing import Annotated
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
+from uuid import UUID
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.models import WorkerInstanceListQuery, WorkerInstancePage
+from shared.models import WorkerInstance, WorkerInstanceListQuery, WorkerInstancePage
 
 from src.core.auth import CurrentActiveUser
 from src.core.database import get_db
@@ -46,13 +47,18 @@ from src.models.contracts.platform import (
 )
 from src.services.authorization.enforce import authorize_operation
 from src.services.authorization.evaluator import GLOBAL
-from src.services.worker_pool.inventory import list_worker_instances
+from src.services.worker_pool.inventory import (
+    StaticWorkerDrainUnavailable,
+    drain_static_worker,
+    list_worker_instances,
+)
 
 logger = logging.getLogger(__name__)
 
 WORKER_METRICS_OPERATION = "GET /api/platform/workers/metrics"
 WORKER_STATS_OPERATION = "GET /api/platform/workers/stats"
 WORKER_INSTANCES_OPERATION = "GET /api/platform/workers/instances"
+WORKER_DRAIN_OPERATION = "POST /api/platform/workers/{worker_id}/drain"
 WORKERS_LIST_OPERATION = "GET /api/platform/workers"
 WORKER_GET_OPERATION = "GET /api/platform/workers/{worker_id}"
 WORKER_PROCESS_RECYCLE_OPERATION = "POST /api/platform/workers/{worker_id}/processes/{pid}/recycle"
@@ -63,6 +69,7 @@ _PLATFORM_OPERATION_BY_ROUTE = {
     WORKER_METRICS_OPERATION: WORKER_METRICS_OPERATION,
     WORKER_STATS_OPERATION: WORKER_STATS_OPERATION,
     WORKER_INSTANCES_OPERATION: WORKER_INSTANCES_OPERATION,
+    WORKER_DRAIN_OPERATION: WORKER_DRAIN_OPERATION,
     WORKERS_LIST_OPERATION: WORKERS_LIST_OPERATION,
     WORKER_GET_OPERATION: WORKER_GET_OPERATION,
     WORKER_PROCESS_RECYCLE_OPERATION: WORKER_PROCESS_RECYCLE_OPERATION,
@@ -119,6 +126,21 @@ async def get_worker_instances(
 ) -> WorkerInstancePage:
     """List active and retained terminal execution worker instances."""
     return await list_worker_instances(db, query)
+
+
+@router.post("/{worker_id}/drain", response_model=WorkerInstance)
+async def drain_worker_instance(
+    worker_id: UUID,
+    db: DbSession,
+) -> WorkerInstance:
+    """Request a graceful handoff for one remotely owned static worker."""
+    try:
+        worker = await drain_static_worker(db, worker_id)
+    except StaticWorkerDrainUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if worker is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Static worker not found")
+    return worker
 
 
 @router.get(
