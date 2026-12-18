@@ -246,7 +246,7 @@ async def app_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown
     logger.info("Shutting down Bifrost API...")
 
-    # Stop accepting launchers and drain the API-owned consumers while the
+    # Hand launchers to successor replicas while the
     # database and transport clients are still available.
     await stop_remote_control_host()
 

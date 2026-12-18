@@ -2378,9 +2378,10 @@ WARM = replace(POLICY, warm_workers=1, max_workers=4)
 
 
 async def _admitted_job(  # type: ignore[no-untyped-def]
-    sessions, *, version: str | None, launched_by: UUID | None, reserved_for: UUID | None = None
+    sessions, *, version: str | None, launched_by: UUID | None, reserved_for: UUID | None = None,
+    execution_lane: str = "normal",
 ) -> UUID:
-    worker = await _job_worker(sessions, state="ready")
+    worker = await _job_worker(sessions, state="ready", execution_lane=execution_lane)
     async with sessions() as session:
         await session.execute(
             update(ExecutionWorker)
@@ -2679,7 +2680,7 @@ async def test_without_a_warm_minimum_outdated_jobs_drain_at_once(db) -> None:
     assert await _state(db.sessions, outdated) == ("draining", "rotated")
 
 
-async def test_a_full_outdated_pool_drains_one_ready_job_above_the_warm_minimum(db) -> None:
+async def test_a_full_outdated_pool_keeps_busy_workers_until_replacement_is_ready(db) -> None:
     policy = replace(WARM, max_workers=2, warm_workers=1)
     cluster = FakeCluster()
     pool = _controller(cluster, "2.0")
@@ -2693,40 +2694,22 @@ async def test_a_full_outdated_pool_drains_one_ready_job_above_the_warm_minimum(
         )
         await session.commit()
 
+    [replacement] = await _pass(pool, policy)
+    await _admit(db.sessions, replacement, pool_up=False)
     assert await _pass(pool, policy) == []
-    draining = [
-        worker_id
-        for worker_id in outdated
-        if await _state(db.sessions, worker_id) == ("draining", "rotated")
+    assert [await _state(db.sessions, worker_id) for worker_id in outdated] == [
+        ("ready", None), ("ready", None),
     ]
-    assert len(draining) == 1
-    remaining = next(worker_id for worker_id in outdated if worker_id not in draining)
-    assert await _state(db.sessions, remaining) == ("ready", None)
-    async with db.sessions() as session:
-        assert (await session.get(ExecutionWorker, draining[0])).active_runs == 1
+    await _report_budget(replacement, GIB)
+    assert await _pass(pool, policy) == []
+    for worker_id in outdated:
+        assert await _state(db.sessions, worker_id) == ("draining", "rotated")
+        async with db.sessions() as session:
+            assert (await session.get(ExecutionWorker, worker_id)).active_runs == 1
     assert cluster.deleted == []
 
-    assert await _pass(pool, policy) == []
-    assert [
-        worker_id
-        for worker_id in outdated
-        if await _state(db.sessions, worker_id) == ("draining", "rotated")
-    ] == draining
 
-    async with db.sessions() as session:
-        await session.execute(
-            update(ExecutionWorker)
-            .where(ExecutionWorker.id == draining[0])
-            .values(state="retired", active_runs=0)
-        )
-        await session.commit()
-
-    [replacement] = await _pass(pool, policy)
-    assert await _state(db.sessions, replacement) == ("starting", None)
-    assert await _state(db.sessions, remaining) == ("ready", None)
-
-
-async def test_a_full_pool_at_its_warm_minimum_does_not_surge_or_drain(db) -> None:
+async def test_a_full_warm_pool_surges_one_replacement_before_draining(db) -> None:
     policy = replace(WARM, max_workers=2, warm_workers=2)
     pool = _controller(FakeCluster(), "2.0")
     outdated = [
@@ -2734,16 +2717,61 @@ async def test_a_full_pool_at_its_warm_minimum_does_not_surge_or_drain(db) -> No
         await _admitted_job(db.sessions, version="1.0", launched_by=None),
     ]
 
-    assert await _pass(pool, policy) == []
+    [replacement] = await _pass(pool, policy)
+    assert await _state(db.sessions, replacement) == ("starting", None)
     assert [await _state(db.sessions, worker_id) for worker_id in outdated] == [
         ("ready", None),
         ("ready", None),
     ]
+
+    await _admit(db.sessions, replacement)
     assert await _pass(pool, policy) == []
-    assert [await _state(db.sessions, worker_id) for worker_id in outdated] == [
+    draining = [
+        worker_id
+        for worker_id in outdated
+        if await _state(db.sessions, worker_id) == ("draining", "rotated")
+    ]
+    assert len(draining) == 1
+    async with db.sessions() as session:
+        await session.execute(
+            update(ExecutionWorker)
+            .where(ExecutionWorker.id == draining[0])
+            .values(state="retired")
+        )
+        await session.commit()
+
+    [next_replacement] = await _pass(pool, policy)
+    assert await _state(db.sessions, next_replacement) == ("starting", None)
+
+
+async def test_a_full_fast_path_floor_surges_only_a_fast_path_replacement(db) -> None:
+    policy = replace(WARM, max_workers=2, warm_workers=1, reserved_fast_path_workers=1)
+    pool = _controller(FakeCluster(), "2.0")
+    normal = await _admitted_job(db.sessions, version="1.0", launched_by=None)
+    fast_path = await _admitted_job(
+        db.sessions, version="1.0", launched_by=None, execution_lane="fast_path"
+    )
+
+    [replacement] = await _pass(pool, policy)
+    async with db.sessions() as session:
+        worker = await session.get(ExecutionWorker, replacement)
+    assert (worker.state, worker.execution_lane) == ("starting", "fast_path")
+    assert [await _state(db.sessions, worker_id) for worker_id in (normal, fast_path)] == [
         ("ready", None),
         ("ready", None),
     ]
+
+
+async def test_a_draining_rollout_keeps_one_replacement_surge_available(db) -> None:
+    policy = replace(WARM, max_workers=6, warm_workers=1)
+    pool = _controller(FakeCluster(), "2.0")
+    outdated = await _admitted_job(db.sessions, version="1.0", launched_by=None)
+    for _ in range(5):
+        await _job_worker(db.sessions, state="draining")
+
+    [replacement] = await _pass(pool, policy)
+    assert await _state(db.sessions, replacement) == ("starting", None)
+    assert await _state(db.sessions, outdated) == ("ready", None)
 
 
 async def test_an_unmeasured_ready_job_does_not_supply_warm_rotation_capacity(db) -> None:
@@ -2895,6 +2923,10 @@ async def test_the_old_job_serves_until_its_replacement_can_claim(db) -> None:
     [replacement] = await _pass(pool)
     await _admit(db.sessions, replacement, pool_up=False)
 
+    await _pass(pool)
+    assert await _state(db.sessions, outdated) == ("ready", None)
+
+    await _report_budget(replacement, GIB, pressured=True)
     await _pass(pool)
     assert await _state(db.sessions, outdated) == ("ready", None)
 
@@ -3091,3 +3123,14 @@ async def test_worker_registration_stores_handler_names_once_across_versions(db)
     async with db.sessions() as session:
         worker = await session.get(ExecutionWorker, worker_id)
         assert worker.supported_handlers == ["workflow.execute", "agent.run"]
+
+
+def test_worker_job_leaves_cleanup_time_after_custom_physical_grace(monkeypatch) -> None:
+    monkeypatch.setattr("src.services.worker_pool.manifest.WORKER_DRAIN_GRACE_SECONDS", 900)
+    job = build_worker_job_manifest(
+        uuid4(), SETTINGS, SPEC, memory_limit_bytes=3072 * MIB, sized=False
+    )
+    pod = job["spec"]["template"]["spec"]
+    env = {entry["name"]: entry.get("value") for entry in pod["containers"][0]["env"]}
+    assert env["BIFROST_WORKER_DRAIN_GRACE_SECONDS"] == "900"
+    assert pod["terminationGracePeriodSeconds"] == 960

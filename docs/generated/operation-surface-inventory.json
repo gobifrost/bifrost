@@ -12019,10 +12019,10 @@
     }
   ],
   "counts": {
-    "cli": 209,
+    "cli": 211,
     "manifest": 16,
     "mcp": 110,
-    "rest": 843,
+    "rest": 844,
     "sdk": 22
   },
   "schema_version": 1,
@@ -13091,6 +13091,24 @@
         ],
         "reason": "Local authentication, source-control, or lifecycle command.",
         "status": "transport_only"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "workers",
+          "drain"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "workers",
+          "list"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
       },
       {
         "kind": "operation",
@@ -16005,6 +16023,13 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/platform/workers/{worker_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/platform/workers/{worker_id}/drain",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

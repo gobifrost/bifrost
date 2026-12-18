@@ -19,6 +19,7 @@ from click.testing import CliRunner
 
 from bifrost.commands.base import (
     BifrostClient,
+    CommandError,
     entity_group,
     output_result,
     pass_resolver,
@@ -104,6 +105,12 @@ class TestRunAsyncErrorSurfacing:
         # click stderr is merged into output by default in CliRunner.
         assert "bogus" in result.output
         assert "org" in result.output
+
+    def test_command_error_exits_with_safe_message(self) -> None:
+        runner = CliRunner()
+        result = runner.invoke(self._wrap(CommandError("controlled failure")), [])
+        assert result.exit_code == 1
+        assert result.output.strip() == "controlled failure"
 
     def test_ambiguous_ref_exits_2_with_candidates(self) -> None:
         runner = CliRunner()
@@ -237,6 +244,7 @@ class TestSubgroupRegistration:
             "reports",
             "retention",
             "admin",
+            "workers",
         }
 
     def test_dispatch_unknown_subgroup_exits_1(self) -> None:

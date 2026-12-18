@@ -32,6 +32,7 @@ from src.worker.remote.protocol import (
     CREDENTIAL_PROTOCOL,
     EXECUTION_HANDLERS,
     SUMMARY_CLAIM_PROTOCOL,
+    WORKER_DRAIN_GRACE_SECONDS,
     ControlEnvelope,
     FragmentAssembler,
     Hello,
@@ -42,7 +43,6 @@ from src.worker.remote.protocol import (
 )
 
 logger = logging.getLogger(__name__)
-LAUNCHER_DRAIN_GRACE_SECONDS = 300.0
 
 
 async def _next_control_frame(
@@ -835,7 +835,7 @@ class Launcher:
         """Ask the API to drain and retain physical children for its grace."""
         with contextlib.suppress(ConnectionError):
             await self.send({"event": "draining"})
-        deadline = time.monotonic() + LAUNCHER_DRAIN_GRACE_SECONDS
+        deadline = time.monotonic() + WORKER_DRAIN_GRACE_SECONDS
         # A child leaves ``children`` before its terminal result is ACKed.
         # Do not cancel that replay task merely because the process itself
         # exited; the canonical owner must persist the terminal outcome.

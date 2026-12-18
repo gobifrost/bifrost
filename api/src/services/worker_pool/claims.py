@@ -170,11 +170,11 @@ async def mark_static_ready(incarnation_id: UUID, *, memory_budget_bytes: int) -
     return ready is not None
 
 
-async def report_worker_handlers(incarnation_id: UUID, handlers: list[str]) -> bool:
-    """Persist negotiated physical capabilities under the current owner fence."""
+async def report_worker_handlers(incarnation_id: UUID, handlers: list[str]) -> str | None:
+    """Report capabilities and read the admission state under the same owner fence."""
     async with get_db_context() as db:
         if not await fence_remote_owner(db, for_update=True):
-            return False
+            return None
         return await db.scalar(
             update(ExecutionWorker)
             .where(
@@ -182,8 +182,8 @@ async def report_worker_handlers(incarnation_id: UUID, handlers: list[str]) -> b
                 ExecutionWorker.state.in_(("starting", "ready", "draining")),
             )
             .values(supported_handlers=list(dict.fromkeys(handlers)))
-            .returning(ExecutionWorker.id)
-        ) is not None
+            .returning(ExecutionWorker.state)
+        )
 
 
 async def claim_next(

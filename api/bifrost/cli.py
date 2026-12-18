@@ -831,6 +831,7 @@ Entity commands (see 'bifrost <entity> --help'):
    reports      Explore AI costs, storage, workflows, and resource activity
    retention    Show and change run, event, and audit retention
    admin        Platform administration (admin authz legacy-status)
+   workers      Inspect and drain platform worker instances
 
 Workspace/file targets:
   _repo source files:

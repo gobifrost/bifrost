@@ -117,7 +117,7 @@ def test_remote_control_route_precedes_the_root_mcp_mount(
     assert remote_route < root_mount
 
 
-def test_api_shutdown_budget_preserves_the_executor_drain_window() -> None:
+def test_api_rollout_keeps_ready_replicas_and_time_for_handoff() -> None:
     container = _deployment_container("k8s/api/deployment.yaml", "bifrost-api")
     command = container["command"]
     assert command[command.index("--timeout-graceful-shutdown") + 1] == "300"
@@ -140,6 +140,12 @@ def test_api_shutdown_budget_preserves_the_executor_drain_window() -> None:
     )
     assert local_deployment["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] >= 310
 
+    for manifest in (deployment, local_deployment):
+        spec = manifest["spec"]
+        assert spec["replicas"] >= 2
+        assert spec["minReadySeconds"] >= 5
+        assert spec["strategy"]["rollingUpdate"] == {"maxUnavailable": 0, "maxSurge": 1}
+
     compose_api = _compose_service("docker-compose.yml", "api")
     assert "--timeout-graceful-shutdown 300" in compose_api["command"]
     assert compose_api["stop_grace_period"] == "310s"
@@ -147,4 +153,8 @@ def test_api_shutdown_budget_preserves_the_executor_drain_window() -> None:
 
 def test_compose_worker_shutdown_budget_preserves_the_launcher_drain_window() -> None:
     worker = _compose_service("docker-compose.yml", "worker")
-    assert worker["stop_grace_period"] == "310s"
+    assert worker["stop_grace_period"] == "${BIFROST_WORKER_STOP_GRACE_PERIOD:-310s}"
+    for service in (worker, _compose_service("docker-compose.yml", "api")):
+        assert service["environment"]["BIFROST_WORKER_DRAIN_GRACE_SECONDS"] == (
+            "${BIFROST_WORKER_DRAIN_GRACE_SECONDS:-300}"
+        )

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import tempfile
@@ -64,7 +65,17 @@ SUMMARY_CLAIM_PROTOCOL = 1
 # Shared execution and capacity policy: live summaries never wait behind a
 # backfill, and adding physical workers adds one slot for each handler.
 HANDLER_CONCURRENCY_LIMITS = (("agent.summarize", 1), ("agent.summarize_backfill", 1))
-WORKER_DRAIN_GRACE_SECONDS = 300
+
+
+def worker_drain_grace_seconds() -> int:
+    """Physical stops only. Planned rotation has no additional deadline."""
+    seconds = int(os.environ.get("BIFROST_WORKER_DRAIN_GRACE_SECONDS", "300"))
+    if seconds < 1:
+        raise ValueError("BIFROST_WORKER_DRAIN_GRACE_SECONDS must be positive")
+    return seconds
+
+
+WORKER_DRAIN_GRACE_SECONDS = worker_drain_grace_seconds()
 
 
 def hello_execution_handlers(frame: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:

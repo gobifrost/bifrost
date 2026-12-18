@@ -7295,6 +7295,20 @@
     "mcp_tool": null,
     "method": "POST",
     "operation_id": null,
+    "path": "/api/platform/workers/{worker_id}/drain",
+    "permission": "platform.readwrite",
+    "reason": "Named permission at the Global target."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "platform",
+    "current_gate": "evaluator",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": null,
     "path": "/api/platform/workers/{worker_id}/processes/{pid}/recycle",
     "permission": "platform.readwrite",
     "reason": "Named permission at the Global target."
