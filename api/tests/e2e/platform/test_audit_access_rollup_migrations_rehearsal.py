@@ -62,6 +62,13 @@ async def _audit_schema(database_url: str) -> dict[str, dict[str, str]]:
     return await _run_in_database(database_url, read)
 
 
+async def _create_index(database_url: str, ddl: str) -> None:
+    async def create(connection: AsyncConnection) -> None:
+        await connection.execute(sa.text(ddl))
+
+    await _run_in_database(database_url, create)
+
+
 def test_audit_rollup_migrations_round_trip() -> None:
     database_name = f"bifrost_r2b_rehearsal_{uuid4().hex[:12]}"
     _assert_safe_database_name(database_name)
@@ -71,6 +78,12 @@ def test_audit_rollup_migrations_round_trip() -> None:
         _upgrade(database_url, BEFORE)
         before = asyncio.run(_audit_schema(database_url))
 
+        # Rehearse a restart after CREATE INDEX committed and before the old index was dropped.
+        asyncio.run(_create_index(
+            database_url,
+            "CREATE INDEX ix_audit_logs_access_check_unnamed ON audit_logs (created_at, id) "
+            "WHERE action = 'access.check' AND (details ->> 'workflow_id') IS NULL",
+        ))
         _upgrade(database_url, "head")
         at_head = asyncio.run(_audit_schema(database_url))
         assert "ix_audit_logs_access_check_workflow" not in at_head["indexes"]
@@ -85,6 +98,7 @@ def test_audit_rollup_migrations_round_trip() -> None:
             "EXECUTE FUNCTION invalidate_deleted_audit_access_rollups()"
         )
 
+        asyncio.run(_create_index(database_url, before["indexes"]["ix_audit_logs_access_check_workflow"]))
         _downgrade(database_url, BEFORE)
         assert asyncio.run(_audit_schema(database_url)) == before
     finally:

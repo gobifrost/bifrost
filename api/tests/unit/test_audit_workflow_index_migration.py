@@ -42,25 +42,31 @@ def _run(direction: str) -> list[str]:
 
 
 def _ddl(statements: list[str]) -> list[str]:
-    blocks = [statements[i : i + 7] for i in range(0, len(statements), 7)]
+    blocks = [statements[:8], statements[8:]]
+    ddl = []
     for block in blocks:
         assert block[0] == "<autocommit>" and block[-1] == "</autocommit>"
         assert block[1:3] == ["SET lock_timeout = '5s'", "SET statement_timeout = '30min'"]
-        assert block[4:6] == ["RESET statement_timeout", "RESET lock_timeout"]
-    return [block[3] for block in blocks]
+        assert block[-3:-1] == ["RESET statement_timeout", "RESET lock_timeout"]
+        ddl.extend(block[3:-3])
+    return ddl
 
 
 def test_upgrade_builds_the_unnamed_index_before_dropping_the_access_check_index() -> None:
-    create, drop = _ddl(_run("upgrade"))
-    assert create.startswith("CREATE INDEX CONCURRENTLY ix_audit_logs_access_check_unnamed ON audit_logs (created_at, id)")
+    create, validate, drop = _ddl(_run("upgrade"))
+    assert create.startswith(
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_audit_logs_access_check_unnamed ON audit_logs (created_at, id)"
+    )
     assert create.endswith("WHERE action = 'access.check' AND (details ->> 'workflow_id') IS NULL")
+    assert "to_regclass('ix_audit_logs_access_check_unnamed')" in validate and "AND indisvalid" in validate
     assert drop == "DROP INDEX CONCURRENTLY IF EXISTS ix_audit_logs_access_check_workflow"
 
 
 def test_downgrade_restores_the_access_check_index_before_dropping_the_unnamed_index() -> None:
-    create, drop = _ddl(_run("downgrade"))
+    create, validate, drop = _ddl(_run("downgrade"))
     assert create == (
-        "CREATE INDEX CONCURRENTLY ix_audit_logs_access_check_workflow "
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_audit_logs_access_check_workflow "
         "ON audit_logs ((details ->> 'workflow_id'), created_at) WHERE action = 'access.check'"
     )
+    assert "to_regclass('ix_audit_logs_access_check_workflow')" in validate and "AND indisvalid" in validate
     assert drop == "DROP INDEX CONCURRENTLY IF EXISTS ix_audit_logs_access_check_unnamed"
