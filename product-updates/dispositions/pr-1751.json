@@ -1,0 +1,12 @@
+{
+  "key": "pr:1751",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine client build-tool maintenance with verified evergreen browser rendering.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1751"
+    ]
+  }
+}
