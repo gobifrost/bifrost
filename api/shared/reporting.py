@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import String, case, cast, func, literal, select, and_, text
+from sqlalchemy import String, case, cast, func, literal, select, and_, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -151,10 +151,8 @@ async def _workflows(db: AsyncSession, q: ReportQuery, reach: OrgReach, out: Usa
     if q.resource_id:
         base = base.where(cast(r.workflow_id, String) == q.resource_id)
     day = func.date(func.timezone("UTC", r.last_started_at))
-    out.trends = _points((await db.execute(base.with_only_columns(day, func.sum(r.total_cpu_seconds))
-                                           .group_by(day).order_by(day))).all())
     query = base.with_only_columns(
-        r.organization_id, r.workflow_id, r.workflow_name, func.sum(r.run_count).label("uses"),
+        day.label("day"), r.organization_id, r.workflow_id, r.workflow_name, func.sum(r.run_count).label("uses"),
         func.sum(r.run_count).filter(r.status == ExecutionStatus.FAILED).label("failures"),
         func.sum(r.total_cpu_seconds).label("cpu_seconds"), func.sum(r.ai_cost).label("ai_cost"),
         func.sum(r.ai_calls).label("calls"), func.max(r.last_started_at).label("last_used"),
@@ -162,13 +160,21 @@ async def _workflows(db: AsyncSession, q: ReportQuery, reach: OrgReach, out: Usa
         *(func.max(r[k]).label(k) for k in ("max_cpu_seconds", "max_duration_ms", "max_peak_memory_bytes",
                                            "max_peak_cpu_cores", "max_peak_process_rss_bytes")),
         *(func.sum(r[k]).label(k) for k in ("measured_cpu", "measured_duration", "measured_memory")),
-    ).group_by(r.organization_id, r.workflow_id, r.workflow_name)
+    ).group_by(func.grouping_sets(tuple_(day), tuple_(r.organization_id, r.workflow_id, r.workflow_name)))
     items = []
+    daily_cpu = []
     for row in (await db.execute(query)).mappings():
+        # The workflow grouping omits day. The daily grouping always has a
+        # day because the query excludes runs without a start or completion.
+        if row.day is not None:
+            daily_cpu.append((row.day, row.cpu_seconds))
+            continue
         entry = dict(row)
+        entry.pop("day")
         resource = entry.pop("workflow_id")
         items.append(ReportRow(resource_type="workflow", name=entry.pop("workflow_name"),
                                resource_id=str(resource) if resource else None, **entry))
+    out.trends = _points(sorted(daily_cpu))
     out.cpu_seconds = sum(x.cpu_seconds or 0 for x in items)
     out.ai_cost = sum((x.ai_cost or Decimal(0) for x in items), Decimal(0))
     order = {"max_memory": "max_peak_memory_bytes", "max_duration": "max_duration_ms",
