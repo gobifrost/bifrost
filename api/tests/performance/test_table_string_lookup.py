@@ -1,0 +1,99 @@
+"""Replay real bound statements to verify selective JSONB plans and ordered pages."""
+
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import event, literal, text, true
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from shared import table_documents
+from shared.table_documents import DocumentRepository
+from src.models.contracts.tables import DocumentQuery
+from src.models.orm.tables import Document, Table
+from tests.performance.test_table_document_id_pagination import _index_scan_nodes, _shared_blocks
+
+
+@pytest.mark.asyncio
+@pytest.mark.slow
+async def test_string_equality_plan_depends_on_observed_value_frequency(
+    db_session: AsyncSession, monkeypatch,
+):
+    table = Table(id=uuid4(), name=f"lookup-{uuid4()}", created_by="test@example.com")
+    db_session.add(table)
+    await db_session.flush()
+    common, rare = str(uuid4()), str(uuid4())
+    await db_session.execute(text("""
+        INSERT INTO documents (table_id, id, data)
+        SELECT :table_id, 'doc-' || lpad(n::text, 6, '0'),
+            jsonb_build_object('org', CASE
+                WHEN n % 5000 = 0 THEN CAST(:rare AS text)
+                WHEN n % 5 < 3 THEN CAST(:common AS text)
+                ELSE md5(n::text) END,
+                'visible', n % 10000 = 0)
+        FROM generate_series(1, 150000) AS n
+    """), {"table_id": table.id, "rare": rare, "common": common})
+    await db_session.execute(text("ANALYZE documents"))
+    repo = DocumentRepository(db_session, table)
+    connection = await db_session.connection()
+    captured = []
+    # Model a slow scan and a fast indexed count independently of host speed.
+    clock = 0.0
+    monkeypatch.setattr(table_documents, "monotonic", lambda: clock)
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        nonlocal clock
+        if statement.startswith("SELECT"):
+            captured.append((statement, parameters))
+            clock += 0.001 if "@>" in statement else 1.0
+
+    async def explain(pair):
+        sql, params = pair
+        result = await connection.exec_driver_sql(
+            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params,
+        )
+        return result.scalar_one()[0]["Plan"]
+
+    event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        query = DocumentQuery(where={"org": rare}, limit=50)
+        first, total = await repo.query(query, extra_where=literal(True))
+        assert total == len(first) == 30
+        cold_count, first_page = captured
+        assert "@>" not in cold_count[0]
+        assert await repo.count(query.where, extra_where=true()) == total
+        warm_count = captured[-1]
+        cold_plan = await explain(cold_count)
+        for statement in [first_page, warm_count]:
+            plan = await explain(statement)
+            assert _index_scan_nodes(plan, "ix_documents_data_gin")
+            assert _shared_blocks(plan) < _shared_blocks(cold_plan) / 2
+
+        visible = Document.data["visible"].astext == "true"
+        assert await repo.count(query.where, extra_where=visible) == 15
+        assert "@>" not in captured[-1][0]
+        groups = await repo.count_by("visible", query.where, extra_where=true())
+        assert {g.value: g.count for g in groups} == {"true": 15, "false": 15}
+        assert "@>" in captured[-1][0]
+
+        common_filter = {"org": {"eq": common}}
+        assert await repo.count(common_filter) == 89_970
+        page, total = await repo.query(DocumentQuery(
+            where=common_filter, document_id_prefix="doc-", limit=50, skip_count=True,
+        ))
+        assert total == -1 and len(page) == 50
+        assert "@>" not in captured[-1][0]
+        plan = await explain(captured[-1])
+        assert _index_scan_nodes(plan, "ix_documents_table_id_id_c")
+        assert _shared_blocks(plan) < 100
+
+        # An old hint must neither cache results nor survive a high count.
+        await db_session.execute(text("""
+            UPDATE documents SET data = jsonb_build_object('org', CAST(:rare AS text))
+            WHERE table_id = :table_id AND id <= 'doc-001000'
+        """), {"rare": rare, "table_id": table.id})
+        page, total = await repo.query(query)
+        assert total == 1030 and len(page) == 50
+        assert "@>" in captured[-2][0]
+        assert "@>" not in captured[-1][0]
+    finally:
+        event.remove(connection.sync_connection, "before_cursor_execute", capture)

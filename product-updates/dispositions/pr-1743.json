@@ -1,0 +1,14 @@
+{
+  "key": "pr:1743",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine performance repair for existing table string equality filters, counts and pages.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1743",
+      "https://github.com/gobifrost/bifrost/issues/1741",
+      "https://github.com/gobifrost/bifrost/blob/59859a7b95d83aafdd3e3b971fd51630ef5ca712/docs/product-updates-authoring.md"
+    ]
+  }
+}
