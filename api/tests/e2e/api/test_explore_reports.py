@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete
 
 from src.models.enums import ExecutionStatus
-from src.models.orm import AIUsage, Execution, KnowledgeStorageDaily, PayloadArchiveSegment
+from src.models.orm import AIUsage, Execution, KnowledgeStorageDaily, PayloadArchiveSegment, WorkflowRunDaily
 from src.models.orm.usage_metering import ResourceActivityDaily, TableStorageDaily
 
 pytestmark = pytest.mark.e2e
@@ -39,6 +39,11 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
                       cpu_total_seconds=cpu, duration_ms=3000, peak_memory_bytes=mem)
             for owner, cpu, mem in ((org, 0, 40), (org, 2, 70), (UUID(org2["id"]), 999, 999))]
     run_ids = [row.id for row in runs]
+    rollup_id = uuid4()
+    rollup = WorkflowRunDaily(
+        id=rollup_id, day=prior, organization_id=org, workflow_name=f"{wf}-retired",
+        status=ExecutionStatus.FAILED, run_count=3, total_duration_ms=3000, total_cpu_seconds=0,
+    )
     usage = [AIUsage(organization_id=runs[i].organization_id, execution_id=run_ids[i],
                      provider="test", model=model, timestamp=today, input_tokens=101, output_tokens=23,
                      cost=price, provider_cost=price if i == 0 else None)
@@ -65,7 +70,7 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
             (archive_ids[2], org, today + timedelta(days=1), 500),
         )
     ]
-    db_session.add_all([*runs, *usage, *snapshots, knowledge, signal, *archives])
+    db_session.add_all([*runs, rollup, *usage, *snapshots, knowledge, signal, *archives])
     await db_session.commit()
 
     def query(report, **params):
@@ -99,9 +104,22 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
         assert operator["rows"][0]["execution_identity"] == "Test"
         assert all(row["organization_id"] == str(org) for row in operator["rows"])
         assert query("activity", resource_type="table")["report"] == "activity"
-        workflow = query("workflows", workflow=wf)["rows"][0]
+        workflows = query("workflows", workflow=wf, page_size=1)
+        workflow, = workflows["rows"]
         assert (workflow["min_cpu_seconds"], workflow["max_cpu_seconds"], workflow["measured_cpu"]) == (0, 2, 2)
         assert (workflow["min_peak_memory_bytes"], workflow["max_peak_memory_bytes"]) == (40, 70)
+        second = query("workflows", workflow=wf, page_size=1, page=2)
+        retired, = second["rows"]
+        assert (retired["name"], retired["uses"], retired["failures"]) == (f"{wf}-retired", 3, 3)
+        empty = query("workflows", workflow=wf, page_size=1, page=3)
+        assert empty["rows"] == []
+        for page in (workflows, second, empty):
+            assert page["total_rows"] == 2 and page["cpu_seconds"] == 2
+            assert page["trends"] == [
+                {"day": prior.isoformat(), "value": 0.0},
+                {"day": day.isoformat(), "value": 2.0},
+            ]
+            assert "Ranges cover measured executions only. Older rollups may lack minimums." in page["coverage"]
         table_row = query("storage", kind="tables")["rows"][0]
         assert table_row["average_bytes"] == 75 and table_row["growth_bytes"] == 50
         assert table_row["last_used"] is None
@@ -116,6 +134,7 @@ async def test_totals_ranking_and_access_are_consistent(e2e_client, db_session, 
         await db_session.rollback()
         for model, predicate in (
             (PayloadArchiveSegment, PayloadArchiveSegment.id.in_(archive_ids)),
+            (WorkflowRunDaily, WorkflowRunDaily.id == rollup_id),
             (AIUsage, AIUsage.execution_id.in_(run_ids)), (Execution, Execution.id.in_(run_ids)),
             (ResourceActivityDaily, ResourceActivityDaily.resource_id == namespace),
             (KnowledgeStorageDaily, KnowledgeStorageDaily.namespace == namespace),
