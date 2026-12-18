@@ -414,9 +414,12 @@ def test_identity_assignment_survives_capability_normalization_and_reconsent(mig
             "(COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid), lower((name)::text)) "
             "WHERE (identity_kind IS NOT NULL)"
         )
-        # Recommended Access reads a workflow's recorded checks through this index.
+        # Recommended Access read a workflow's recorded checks through this index
+        # until 20270105_audit_workflow_index moved them to the workflow timeline.
         assert at_head["workflow_index"] == (
-            "CREATE INDEX ix_audit_logs_access_check_workflow ON public.audit_logs USING btree "
+            None
+            if migration_target == "head"
+            else "CREATE INDEX ix_audit_logs_access_check_workflow ON public.audit_logs USING btree "
             "(((details ->> 'workflow_id'::text)), created_at) WHERE ((action)::text = 'access.check'::text)"
         )
         every_default = {row[2]: "Default Identity" for row in edited["identities"]}

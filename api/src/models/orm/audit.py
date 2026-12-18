@@ -7,7 +7,7 @@ Represents audit logs for tracking user actions.
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, DateTime, ForeignKey, Index, String, Text, Uuid, literal_column, text
+from sqlalchemy import ColumnElement, DateTime, ForeignKey, Index, String, Text, Uuid, and_, func, literal_column, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -59,8 +59,11 @@ class AuditLog(Base):
         Index("ix_audit_logs_action_created", "action", "created_at"),
         Index("ix_audit_logs_execution_id", "execution_id"),
         Index("ix_audit_logs_created_id", "created_at", "id"),
-        # Named workflow filters page across all actions. Only canonical UUID
-        # lengths can match, and arbitrary audit metadata stays out of the index.
+        # Every read of a named workflow's entries uses this index: the Event
+        # Log filter across all actions, and Recommended Access and permission
+        # conversion over access checks, which are nearly all such entries.
+        # Only canonical UUID lengths can match, and arbitrary audit metadata
+        # stays out of the index. Read through names_workflow().
         Index(
             "ix_audit_logs_workflow_timeline",
             text("(details ->> 'workflow_id')"),
@@ -68,12 +71,12 @@ class AuditLog(Base):
             "id",
             postgresql_where=text("length(details ->> 'workflow_id') = 36"),
         ),
-        # Recommended Access reads a workflow's recorded checks.
+        # Access-check aggregates also drill into checks that name no workflow.
         Index(
-            "ix_audit_logs_access_check_workflow",
-            text("(details ->> 'workflow_id')"),
+            "ix_audit_logs_access_check_unnamed",
             "created_at",
-            postgresql_where=text("action = 'access.check'"),
+            "id",
+            postgresql_where=text("action = 'access.check' AND (details ->> 'workflow_id') IS NULL"),
         ),
     )
 
@@ -81,8 +84,21 @@ class AuditLog(Base):
 def named_workflow_id() -> ColumnElement[str]:
     """The workflow an entry names in its details, as text (None when it names
     none). The key is a literal, not a bound parameter, so the expression is
-    the one ix_audit_logs_access_check_workflow indexes."""
+    the one ix_audit_logs_workflow_timeline indexes."""
     return AuditLog.details[literal_column("'workflow_id'")].astext
+
+
+def names_workflow(workflow_id: str) -> ColumnElement[bool]:
+    """Entries naming this workflow, matched through ix_audit_logs_workflow_timeline.
+
+    The planner cannot derive the index's length predicate from the equality,
+    so a canonical ID states it too. The equality already implies it, so the
+    matching entries are the same.
+    """
+    workflow = named_workflow_id()
+    if len(workflow_id) != 36:
+        return workflow == workflow_id
+    return and_(workflow == workflow_id, func.length(workflow) == literal_column("36"))
 
 
 class AuditAccessRollupHour(Base):
