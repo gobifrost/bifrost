@@ -179,14 +179,16 @@ class BudgetWindDown(AbstractCapability[object]):
         pending_calls: list[ToolCallPart],
     ) -> str:
         completed_names: list[str] = []
+        unsuccessful_names: list[str] = []
         for message in request_context.messages:
             if not isinstance(message, ModelRequest):
                 continue
             for part in message.parts:
                 if isinstance(part, ToolReturnPart):
                     name = cls._display_tool_name(part.tool_name)
-                    if name and name not in completed_names:
-                        completed_names.append(name)
+                    names = completed_names if part.outcome == "success" else unsuccessful_names
+                    if name and name not in names:
+                        names.append(name)
 
         pending_names: list[str] = []
         for call in pending_calls:
@@ -199,6 +201,8 @@ class BudgetWindDown(AbstractCapability[object]):
         ]
         if completed_names:
             lines.append(f"Completed before the limit: {'; '.join(completed_names)}.")
+        if unsuccessful_names:
+            lines.append(f"Unsuccessful attempts: {'; '.join(unsuccessful_names)}.")
         if pending_names:
             lines.append(f"Not completed: {'; '.join(pending_names)}.")
         lines.append(
