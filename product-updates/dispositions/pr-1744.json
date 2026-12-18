@@ -1,0 +1,13 @@
+{
+  "key": "pr:1744",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine correction to the existing agent run summary when a tool attempt fails at the budget limit.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1744",
+      "https://github.com/gobifrost/bifrost/blob/004d16fb886a4b1d1ced80e36d1d5da86b504280/docs/product-updates-authoring.md"
+    ]
+  }
+}
