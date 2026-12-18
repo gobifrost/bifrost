@@ -67,7 +67,6 @@
 		"@tiptap/starter-kit": "^3.35.2",
 		"@types/react-syntax-highlighter": "^15.5.13",
 		"altcha": "^3.9.0",
-		"autoprefixer": "^10.7.1",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
