@@ -104,3 +104,65 @@ async def test_rollup_builder_does_not_publish_over_a_concurrent_late_write(asyn
             await builder.rollback()
             await writer.execute(delete(AuditLog).where(AuditLog.id == record.id))
             await writer.commit()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_a_batch_delete_invalidates_each_summarized_hour_it_touches(db_session):
+    workflow_id = str(uuid4())
+    first = datetime(2025, 8, 11, 8, tzinfo=UTC)
+    hours = [first + timedelta(hours=offset) for offset in range(3)]
+    records = [
+        AuditLog(
+            action="access.check",
+            created_at=hour + timedelta(minutes=minute),
+            details={"workflow_id": workflow_id},
+            resource_type="policy",
+            execution_id=uuid4(),
+        )
+        for hour in hours
+        for minute in (5, 35)
+    ]
+    db_session.add_all(records)
+    await db_session.commit()
+    try:
+        for hour in hours:
+            assert await build_hour(db_session, hour)
+        await db_session.commit()
+        assert await missing_hours(db_session, first, hours[-1], limit=3) == []
+
+        # One statement removes an entry from each of the first two hours.
+        await db_session.execute(delete(AuditLog).where(AuditLog.id.in_([records[0].id, records[2].id])))
+        await db_session.commit()
+        assert await missing_hours(db_session, first, hours[-1], limit=3) == [hours[1], hours[0]]
+    finally:
+        await db_session.execute(delete(AuditLog).where(AuditLog.id.in_([record.id for record in records])))
+        await db_session.commit()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_the_builder_waits_for_an_uncommitted_delete(async_session_factory):
+    hour = datetime(2025, 8, 12, 8, tzinfo=UTC)
+    record = AuditLog(
+        action="access.check",
+        created_at=hour + timedelta(minutes=3),
+        details={"workflow_id": str(uuid4())},
+        resource_type="policy",
+        execution_id=uuid4(),
+    )
+    async with async_session_factory() as writer, async_session_factory() as builder:
+        writer.add(record)
+        await writer.commit()
+        try:
+            await writer.execute(delete(AuditLog).where(AuditLog.id == record.id))
+            assert not await build_hour(builder, hour)
+            await builder.rollback()
+            await writer.commit()
+
+            assert await build_hour(builder, hour)
+            await builder.commit()
+        finally:
+            await builder.rollback()
+            await writer.execute(delete(AuditLog).where(AuditLog.id == record.id))
+            await writer.commit()

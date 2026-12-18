@@ -1,0 +1,12 @@
+{
+  "key": "pr:1753",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine database performance fix for audit log writes. Recommended Access, audit filters and workflow conversion return the same results, and access summaries are invalidated for the same hours.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1753"
+    ]
+  }
+}
