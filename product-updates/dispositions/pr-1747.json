@@ -1,0 +1,17 @@
+{
+  "key": "pr:1747",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "PyJWT dependency security update with existing authentication and signing contracts preserved.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1747",
+      "https://github.com/advisories/GHSA-ffc3-869f-jxw9"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1747"
+  }
+}
