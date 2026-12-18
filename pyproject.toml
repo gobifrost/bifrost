@@ -123,7 +123,7 @@ dependencies = [
     # Git Integration
     # =========================================================================
     "PyGithub",
-    "GitPython>=3.1.62",  # Patched repository metadata discovery
+    "GitPython>=3.2.1",  # Includes upstream security fixes
 
     # =========================================================================
     # Background Jobs
