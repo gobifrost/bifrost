@@ -1,0 +1,13 @@
+{
+  "key": "pr:1740",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Table policies can now let workflows write rows while giving app users read-only access, even when the workflows run with Declared Permissions.",
+  "review": {
+    "status": "draft",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1740",
+      "https://github.com/gobifrost/bifrost/issues/1650"
+    ]
+  }
+}
