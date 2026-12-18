@@ -32,6 +32,31 @@ Solution outbound-access settings separately control network access.
 Full Access remains the platform default. This upgrade does not convert
 workflows to Declared Permissions.
 
+## Allow Table Writes Only Through Workflows
+
+Use this complete table policy to let reviewers read rows directly and
+require a workflow to record decisions. Rules grant access independently.
+Remove other write grants, including Admin Bypass, to require a workflow
+even for administrators.
+
+```yaml
+policies:
+  - name: reviewers_read
+    actions: [read]
+    when: {call: has_role, args: ["Review Approver"]}
+  - name: workflow_writes
+    actions: [create, update]
+    when: {authority: workflow}
+```
+
+The server verifies the running workflow in both permission modes. Direct
+app and API calls, inline scripts, agents, and services lack this authority.
+The workflow still runs within the original user's organization reach.
+For a Solution table, turn off **Allow Inbound Access** to restrict writes
+to that installation's workflows. With inbound access on, workflows from
+outside the installation can also match this rule. Check who can approve
+each review in the workflow, or combine the authority with a role using `and`.
+
 ## Solution Permission Requests
 
 A Solution declares each workflow's requested mode and permission capabilities.

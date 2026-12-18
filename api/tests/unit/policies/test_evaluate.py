@@ -65,6 +65,11 @@ def test_user_is_platform_admin_uses_role_id_instead_of_a_flag():
     assert evaluate(expr, row={}, user=FakeUser(is_platform_admin=True)) is False
 
 
+def test_direct_admin_does_not_match_workflow_authority():
+    admin = FakeUser(role_ids=[PLATFORM_ADMIN_ROLE_ID])
+    assert not evaluate(_e({"authority": "workflow"}), row={}, user=admin)
+
+
 def test_full_access_satisfies_the_legacy_admin_term_and_the_authority():
     """Policies written with ``user.is_platform_admin`` admitted every workflow
     before Zero Trust Automation; a Full Access run keeps that, while a direct

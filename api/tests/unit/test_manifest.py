@@ -1201,6 +1201,11 @@ class TestTablePoliciesManifest:
                                 "eq": [{"row": "owner_id"}, {"user": "user_id"}],
                             },
                         },
+                        {
+                            "name": "workflow_writes",
+                            "actions": ["create", "update"],
+                            "when": {"authority": "workflow"},
+                        },
                     ],
                 },
             },
@@ -1209,7 +1214,7 @@ class TestTablePoliciesManifest:
         manifest = parse_manifest(yaml.dump(raw, default_flow_style=False))
         table = manifest.tables[table_id]
         assert table.policies is not None
-        assert len(table.policies) == 2
+        assert len(table.policies) == 3
         first = table.policies[0]
         assert isinstance(first, ManifestPolicy)
         assert first.name == "admin_bypass"
@@ -1221,8 +1226,9 @@ class TestTablePoliciesManifest:
         restored = parse_manifest(output)
         restored_table = restored.tables[table_id]
         assert restored_table.policies is not None
-        assert len(restored_table.policies) == 2
+        assert len(restored_table.policies) == 3
         assert restored_table.policies[0].name == "admin_bypass"
+        assert restored_table.policies[2].when == {"authority": "workflow"}
         assert restored_table.policies[1].when == {
             "eq": [{"row": "owner_id"}, {"user": "user_id"}],
         }

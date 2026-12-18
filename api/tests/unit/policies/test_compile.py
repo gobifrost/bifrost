@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
@@ -132,15 +133,16 @@ def test_legacy_admin_term_holds_for_a_full_access_run_at_compile_time():
     assert "TRUE" in sql_full.upper() or "1 = 1" in sql_full
 
 
-def test_policy_authority_resolves_at_compile_time():
-    sql_full = _compile(
-        {"authority": "platform_admin"},
-        user=FakeUser(policy_authorities=frozenset({"platform_admin"})),
+@pytest.mark.parametrize("authority", ["platform_admin", "workflow"])
+def test_policy_authority_resolves_at_compile_time(authority):
+    sql_allowed = _compile(
+        {"authority": authority},
+        user=FakeUser(policy_authorities=frozenset({authority})),
     )
-    sql_restricted = _compile({"authority": "platform_admin"}, user=FakeUser())
+    sql_denied = _compile({"authority": authority}, user=FakeUser())
 
-    assert "TRUE" in sql_full.upper() or "1 = 1" in sql_full
-    assert "FALSE" in sql_restricted.upper() or "1 = 0" in sql_restricted
+    assert "TRUE" in sql_allowed.upper() or "1 = 1" in sql_allowed
+    assert "FALSE" in sql_denied.upper() or "1 = 0" in sql_denied
 
 
 def test_compound_realistic_policy():
