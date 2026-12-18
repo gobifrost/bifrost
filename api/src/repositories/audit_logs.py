@@ -14,10 +14,10 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, String, Text, and_, cast, func, literal_column, or_, select, text
+from sqlalchemy import ColumnElement, Select, String, Text, and_, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.orm.audit import AUDIT_IP_ADDRESS_MAX_LENGTH, AuditLog, named_workflow_id
+from src.models.orm.audit import AUDIT_IP_ADDRESS_MAX_LENGTH, AuditLog, named_workflow_id, names_workflow
 from src.models.orm.organizations import Organization
 from src.models.orm.users import User
 from shared.audit_aggregation import AggregateInterval, AggregateSelector
@@ -151,11 +151,7 @@ def _filtered(
     if workflow_id == "none":
         query = query.where(named_workflow_id().is_(None))
     elif workflow_id:
-        workflow = named_workflow_id()
-        query = query.where(
-            workflow == str(workflow_id),
-            func.length(workflow) == literal_column("36"),
-        )
+        query = query.where(names_workflow(str(workflow_id)))
     if organization_id == "none":
         query = query.where(AuditLog.organization_id.is_(None))
     elif organization_id:
@@ -170,7 +166,9 @@ def _filtered(
         query = query.where(
             AuditLog.created_at >= aggregate_selector.window_start,
             AuditLog.created_at < aggregate_selector.window_end,
-            _equal_or_null(named_workflow_id(), aggregate_selector.workflow_id),
+            named_workflow_id().is_(None)
+            if aggregate_selector.workflow_id is None
+            else names_workflow(aggregate_selector.workflow_id),
             _equal_or_null(AuditLog.resource_type, aggregate_selector.resource_type),
             _equal_or_null(AuditLog.organization_id, aggregate_selector.organization_id),
             _equal_or_null(AuditLog.operation_id, aggregate_selector.operation_id),

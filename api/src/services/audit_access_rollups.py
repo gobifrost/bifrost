@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.orm.audit import AuditAccessRollupHour
 
 # Read the published hours and the gaps in one MVCC snapshot. Coalescing the
-# gaps also lets an empty projection use one bounded scan of the original index.
+# gaps also lets an empty projection use one bounded scan of the workflow index.
 # OFFSET 0 keeps the lateral scan parameterized by both bounds of each gap.
 _RECORDED_ACCESS = text("""
     WITH cached_hours AS MATERIALIZED (
@@ -39,6 +39,8 @@ _RECORDED_ACCESS = text("""
             ) AS decision
             FROM audit_logs
             WHERE action = 'access.check' AND details->>'workflow_id' = :workflow_id
+              -- Implied by the equality; lets ix_audit_logs_workflow_timeline serve the scan.
+              AND length(details->>'workflow_id') = 36
               AND created_at >= gap.start_at
               -- The upper bound is inclusive so the final gap also includes infinity.
               AND created_at <= gap.end_at - interval '1 microsecond'
