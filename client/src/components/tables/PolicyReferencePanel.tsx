@@ -44,6 +44,10 @@ const USER_FIELDS: RefRow[] = [
 
 const AUTHORITIES: RefRow[] = [
 	{
+		term: "Workflow Execution",
+		def: 'Expression `{ authority: "workflow" }`. Matches registered workflows running with Full Access or Declared Permissions. Turn off Allow Inbound Access to limit this rule to the Solution’s own workflows.',
+	},
+	{
 		term: "Platform Admin Access",
 		def: 'Expression `{ authority: "platform_admin" }`. True for Platform Admin role holders and Full workflow executions. Full adds powers within the run user’s existing reach.',
 	},
@@ -122,6 +126,17 @@ const EXAMPLES: WorkedExample[] = [
 		heading: "role_gated_read",
 		description: "A specific role can read.",
 		policy: { policies: [POLICY_TEMPLATES.role_gated_read!] },
+	},
+	{
+		heading: "workflow_writes",
+		description:
+			"Replace YOUR_ROLE_NAME with the role that can read rows. Only workflows can write under these two rules. Remove any other rules that grant direct writes.",
+		policy: {
+			policies: [
+				POLICY_TEMPLATES.workflow_writes!,
+				POLICY_TEMPLATES.role_gated_read!,
+			],
+		},
 	},
 	{
 		heading: "read_only_finalized",

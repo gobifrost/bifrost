@@ -143,6 +143,8 @@ def resolve_policy_authority(user: Any, authority: str) -> bool:
     role member, or materializes the configured power of a Full workflow; it
     is the same fact as the legacy ``is_platform_admin`` term.
     """
+    if authority == "workflow":
+        return "workflow" in getattr(user, "policy_authorities", ())
     return authority == "platform_admin" and bool(resolve_user_field(user, "is_platform_admin"))
 
 

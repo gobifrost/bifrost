@@ -40,11 +40,11 @@
     "AuthorityRef": {
       "type": "object",
       "title": "Policy authority",
-      "description": "Platform Admin role membership or the powers added by a Full workflow, within the run user's reach.",
+      "description": "workflow matches a registered workflow execution in either permission mode. platform_admin matches Platform Admin role holders and Full Access workflows.",
       "required": ["authority"],
       "additionalProperties": false,
       "properties": {
-        "authority": { "type": "string", "enum": ["platform_admin"] }
+        "authority": { "type": "string", "enum": ["platform_admin", "workflow"] }
       }
     },
     "Call": {

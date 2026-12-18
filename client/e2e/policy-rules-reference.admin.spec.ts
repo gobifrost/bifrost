@@ -16,11 +16,7 @@
  *     3. Confirm the "Insert reference…" dropdown is visible and lists the rule.
  *     4. Pick the rule — the editor's doc gains a `$ref` entry.
  *
- * NOTE: The "save" step is intentionally omitted — saving a doc that contains
- * an unresolvable `$ref` (the named rule's body is empty here) returns a 422.
- * The test only exercises the UI affordance (rule appears in list, inserting
- * adds it to the buffer), which is what the component-level vitest tests can't
- * cover end-to-end.
+ *     5. Save the read reference alongside a workflow-only write template.
  */
 
 import { test, expect } from "./fixtures/api-fixture";
@@ -180,7 +176,7 @@ test.describe("Policy rule reference mode", () => {
 			.toContain(FILE_RULE_NAME);
 	});
 
-	test("Tables policy editor shows the rule in Insert reference dropdown", async ({
+	test("Tables policy editor saves a read reference with workflow writes", async ({
 		page,
 		api,
 	}) => {
@@ -224,6 +220,19 @@ test.describe("Policy rule reference mode", () => {
 		await expect
 			.poll(() => readEditorContent(editorForPath(page, "policies.json")))
 			.toContain(TABLE_RULE_NAME);
+
+		await tableDialog.getByLabel(/insert template/i).click();
+		await page.getByRole("option", { name: "workflow_writes" }).click();
+		await tableDialog.getByRole("button", { name: "Update" }).click();
+		await expect(tableDialog).toBeHidden();
+		const saved = await api.get(`/api/tables/${tableData.id}`);
+		expect(saved.ok(), await saved.text()).toBe(true);
+		expect((await saved.json()).policies.policies).toEqual(
+			expect.arrayContaining([
+				{ $ref: TABLE_RULE_NAME },
+				expect.objectContaining({ when: { authority: "workflow" } }),
+			]),
+		);
 
 		// Cleanup.
 		const tableCleanup = await api.delete(`/api/tables/${tableData.id}`);

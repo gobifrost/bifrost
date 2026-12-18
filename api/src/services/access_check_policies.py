@@ -139,12 +139,18 @@ async def policy_principal_at_target(
     principal: UserPrincipal,
     organization_id: UUID | None,
 ) -> UserPrincipal:
-    """Return the enforced policy user with role facts scoped to a target."""
-    return await project_policy_principal(
+    """Project the table caller, retaining verified workflow origin across run-as."""
+    projected = await project_policy_principal(
         db,
         await enforced_policy_principal(db, principal),
         organization_id,
     )
+    runtime = principal.runtime_authority
+    # Inline executions have no registered workflow. Services and agents can
+    # carry a workflow ID for permissions without being workflow executions.
+    if runtime is not None and runtime.kind == "workflow_execution" and runtime.workflow_id is not None:
+        projected.policy_authorities = projected.policy_authorities | {"workflow"}
+    return projected
 
 
 async def load_policy_user_principal(

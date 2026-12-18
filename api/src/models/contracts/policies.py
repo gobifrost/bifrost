@@ -30,10 +30,8 @@ KNOWN_USER_FIELDS: Final[frozenset[str]] = frozenset({
     "role_names",
 })
 
-# Internal policy authority used by the built-in admin-bypass policy. It is a
-# policy view of configured powers, not a third permission mode or a user role
-# fact: a Full workflow may hold it without changing its engine principal.
-KNOWN_POLICY_AUTHORITIES: Final[frozenset[str]] = frozenset({"platform_admin"})
+_FILE_AUTHORITIES: Final = frozenset({"platform_admin"})
+_TABLE_AUTHORITIES: Final = frozenset({"platform_admin", "workflow"})
 
 # Operators that produce boolean results.
 _LOGIC_OPS: Final[frozenset[str]] = frozenset({"and", "or", "not"})
@@ -103,14 +101,6 @@ def _validate_operand(
             raise ValueError(
                 f"{path}: unknown user field {ref!r}; "
                 f"available: {sorted(KNOWN_USER_FIELDS)}"
-            )
-        return
-    if keys == {"authority"}:
-        ref = node["authority"]
-        if ref not in KNOWN_POLICY_AUTHORITIES:
-            raise ValueError(
-                f"{path}: unknown policy authority {ref!r}; "
-                f"available: {sorted(KNOWN_POLICY_AUTHORITIES)}"
             )
         return
     if keys == {"call", "args"} or keys == {"call"}:
@@ -294,7 +284,7 @@ class Expr(RootModel[dict]):
 
     @model_validator(mode="after")
     def _validate(self):
-        _validate_operand(self.root, depth=0, path="$")
+        _validate_operand(self.root, extra_ref_namespaces={"authority": _TABLE_AUTHORITIES})
         return self
 
 
@@ -314,7 +304,7 @@ class FileExpr(RootModel[dict]):
             self.root,
             depth=0,
             path="$",
-            extra_ref_namespaces={"file": None},
+            extra_ref_namespaces={"file": None, "authority": _FILE_AUTHORITIES},
         )
         return self
 

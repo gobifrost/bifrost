@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +19,7 @@ from src.models.orm.tables import Table
 from src.models.orm.users import Role, User, UserRole
 from src.services.access_check_policies import (
     enforced_policy_principal,
+    policy_principal_at_target,
     project_policy_principal,
     record_table_policy,
 )
@@ -147,6 +149,43 @@ async def test_full_policy_authority_admits_admin_rules_without_a_role_or_actor_
     assert evaluate_action("create", _policies(AUTHORITY_RULE), {}, policy_principal)
     assert evaluate_action("create", _policies(ADMIN_RULE), {}, policy_principal)
     assert not evaluate_action("create", _policies(HR_RULE), {}, policy_principal)
+
+
+@pytest.mark.parametrize(
+    "kind, registered, allowed",
+    [
+        ("workflow_execution", True, True),
+        ("workflow_execution", False, False),
+        ("agent_run", True, False),
+        ("service_attempt", True, False),
+    ],
+)
+async def test_only_registered_workflow_runs_match_workflow_rules(
+    db_session, world, kind, registered, allowed,
+) -> None:
+    user = world["original"]
+    context = AuthorizationContext(
+        user_id=user.id,
+        home_organization_id=user.organization_id,
+        base_role_id=uuid4(),
+        is_external=False,
+        base_permissions=frozenset(),
+    )
+    principal = UserPrincipal(user_id=user.id, email=user.email, organization_id=user.organization_id)
+    principal.runtime_authority = RuntimeAuthority(
+        kind=kind,
+        credential_id=uuid4(),
+        run_user=RunUser(user.id, context, None, is_active=True),
+        powers=Powers(WorkflowPermissionMode.FULL, ()) if registered else None,
+        acting_user_id=user.id,
+        organization_id=user.organization_id,
+        workflow_id=uuid4() if registered else None,
+        started_by_user_id=user.id,
+        root_execution_id=uuid4(),
+    )
+    projected = await policy_principal_at_target(db_session, principal, user.organization_id)
+    policies = _policies({"name": "runs", "actions": ["create"], "when": {"authority": "workflow"}})
+    assert evaluate_action("create", policies, {}, projected) is allowed
 
 
 async def test_target_projection_keeps_full_authority_and_scopes_roles(

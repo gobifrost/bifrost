@@ -247,6 +247,19 @@ describe("PolicyEditor — templates", () => {
 		});
 	});
 
+	it("inserts a workflow rule for writes only", () => {
+		renderWithProviders(<PolicyEditor value={null} onChange={onChange} />);
+		fireEvent.change(screen.getByLabelText(/insert template/i), {
+			target: { value: "workflow_writes" },
+		});
+		expect(lastEmitted()!.policies).toMatchObject([
+			{
+				actions: ["create", "update", "delete"],
+				when: { authority: "workflow" },
+			},
+		]);
+	});
+
 	it("uses Platform Admin Access for the admin bypass template", () => {
 		renderWithProviders(<PolicyEditor value={null} onChange={onChange} />);
 		const select = screen.getByLabelText(
