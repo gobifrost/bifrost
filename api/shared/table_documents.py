@@ -11,7 +11,13 @@ first, then call into this module.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
+from hashlib import sha256
+import json
+import re
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
@@ -26,9 +32,11 @@ from sqlalchemy import (
     func,
     literal_column,
     select,
+    true,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
+from sqlalchemy.sql.elements import BindParameter
 
 from shared.claims.preresolve import preresolve_for_policies
 from shared.policies.probe import compile_read_filter, evaluate_action
@@ -227,14 +235,93 @@ def _build_document_filters(base_query: Any, where: dict[str, Any]) -> Any:
                     else:
                         base_query = base_query.where(~Document.data.has_key(field))
         else:
-            # Simple equality — use JSONB containment for type-safe comparison
-            # This handles booleans, numbers, and strings correctly
+            # String equality also matches the text representation of non-strings.
             if isinstance(value, (bool, int, float)):
                 base_query = base_query.where(Document.data.contains({field: value}))
             else:
                 base_query = base_query.where(json_field.astext == str(value))
 
     return base_query
+
+
+# Only try the extra GIN predicate for a costly count with few matches.
+# A common value can turn an ordered LIMIT into a bitmap scan of all matches.
+_SLOW_COUNT_SECONDS = 0.010
+_MAX_SELECTIVE_ROWS = 500
+_HINT_SECONDS = 300
+
+
+@dataclass
+class _CountHint:
+    baseline: float = 0
+    expires: float = 0
+
+    def active(self) -> bool:
+        return self.baseline > 0 and monotonic() < self.expires
+
+    def observe(self, total: int, started: float, indexed: bool) -> None:
+        now = monotonic()
+        elapsed = now - started
+        if indexed:
+            # Recheck after changes in distribution or a losing plan. Do not
+            # extend the lifetime on hits, even for frequently queried values.
+            if total > _MAX_SELECTIVE_ROWS or elapsed >= self.baseline:
+                self.baseline = 0
+        elif (
+            started >= self.expires
+            and total <= _MAX_SELECTIVE_ROWS
+            and elapsed >= _SLOW_COUNT_SECONDS
+        ):
+            self.baseline = elapsed
+            self.expires = now + _HINT_SECONDS
+
+
+@lru_cache(maxsize=4096)
+def _count_hint(table_id: UUID, digest: bytes) -> _CountHint:
+    """Bound per-process observations. Never retain rows, counts or filter values."""
+    return _CountHint()
+
+
+@dataclass
+class _StringLookup:
+    strings: dict[str, str]
+    hint: _CountHint
+
+    def apply(self, stmt: Any) -> Any:
+        return stmt.where(Document.data.contains(self.strings))
+
+
+def _string_lookup(
+    table_id: UUID, where: dict[str, Any] | None, extra_where: ColumnElement | None,
+) -> _StringLookup | None:
+    # A row policy can make a very common value look rare. Only use counts
+    # from an unrestricted read (including a resolved admin grant).
+    if not where or not (
+        extra_where is None or extra_where is true()
+        or (isinstance(extra_where, BindParameter) and extra_where.value is True)
+    ):
+        return None
+
+    strings: dict[str, str] = {}
+    for field, value in where.items():
+        if isinstance(value, dict) and value.keys() == {"eq"}:
+            value = value["eq"]
+        if isinstance(value, (bool, int, float)):
+            continue  # Already compiled to containment.
+        if not isinstance(value, str):
+            return None
+        # ->> renders non-string JSON as text. Adding @> for any such
+        # representation would silently exclude rows (e.g. 42 versus "42").
+        if value in ("true", "false", "null") or value.startswith(("[", "{")):
+            return None
+        if re.fullmatch(r"-?[0-9]+(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?", value):
+            return None
+        strings[field] = value
+
+    if not strings:
+        return None
+    digest = sha256(json.dumps(where, sort_keys=True).encode()).digest()
+    return _StringLookup(strings, _count_hint(table_id, digest))
 
 
 class DocumentRepository:
@@ -389,6 +476,20 @@ class DocumentRepository:
         await self.session.flush()
         return True
 
+    async def _filtered_count(
+        self, base_query: Any, lookup: _StringLookup | None, *, complete: bool = True,
+    ) -> int:
+        stmt = base_query.with_only_columns(func.count()).order_by(None)
+        indexed = lookup is not None and lookup.hint.active()
+        if lookup is not None and indexed:
+            stmt = lookup.apply(stmt)
+        started = monotonic()
+        result = await self.session.execute(stmt)
+        total = result.scalar() or 0
+        if complete and lookup is not None:
+            lookup.hint.observe(total, started, indexed)
+        return total
+
     async def query(
         self,
         query_params: DocumentQuery,
@@ -444,13 +545,18 @@ class DocumentRepository:
         if extra_where is not None:
             base_query = base_query.where(extra_where)
 
-        # Get total count before pagination (skip if caller doesn't need it)
+        # Explicit IDs already have a bounded primary-key lookup. A prefix or
+        # cursor may use a known hint, but cannot establish table-wide rarity.
+        lookup = None
+        if query_params.document_ids is None:
+            lookup = _string_lookup(self.table.id, query_params.where, extra_where)
+        total = -1
         if not query_params.skip_count:
-            count_query = base_query.with_only_columns(func.count()).order_by(None)
-            count_result = await self.session.execute(count_query)
-            total = count_result.scalar() or 0
-        else:
-            total = -1
+            total = await self._filtered_count(
+                base_query, lookup, complete=not document_id_pagination,
+            )
+        if lookup is not None and lookup.hint.active() and total <= _MAX_SELECTIVE_ROWS:
+            base_query = lookup.apply(base_query)
 
         # Apply ordering. Always append `Document.id` as a secondary sort key
         # so OFFSET/LIMIT pagination is stable when the primary key has ties
@@ -506,9 +612,7 @@ class DocumentRepository:
         if extra_where is not None:
             base_query = base_query.where(extra_where)
 
-        count_query = base_query.with_only_columns(func.count()).order_by(None)
-        result = await self.session.execute(count_query)
-        return result.scalar() or 0
+        return await self._filtered_count(base_query, _string_lookup(self.table.id, where, extra_where))
 
     async def count_by(
         self, group_by: str, where: dict[str, Any] | None, *, extra_where: ColumnElement,
@@ -531,6 +635,9 @@ class DocumentRepository:
         )
         if where:
             stmt = _build_document_filters(stmt, where)
+            lookup = _string_lookup(self.table.id, where, extra_where)
+            if lookup is not None and lookup.hint.active():
+                stmt = lookup.apply(stmt)
         rows = (await self.session.execute(stmt)).all()
         if len(rows) > 1000:
             raise HTTPException(422, "More than 1000 groups. Narrow the filter.")

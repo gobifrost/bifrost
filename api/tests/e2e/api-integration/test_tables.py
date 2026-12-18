@@ -994,3 +994,27 @@ async def test_string_timestamp_ranges(db_session, test_org, test_user_email):
     docs, _ = await repo.query(DocumentQuery(
         where={"date": {"gte": "2026-02-01", "lt": "2026-03-01"}}, order_by="date"))
     assert [d.data["date"] for d in docs] == ["2026-02-01"]
+
+
+@pytest.mark.asyncio
+async def test_string_equality_preserves_text_matches_after_repeated_counts(
+    db_session, test_org, test_user_email, monkeypatch,
+):
+    from shared import table_documents
+    from src.models.contracts.tables import DocumentQuery, TableCreate
+
+    monkeypatch.setattr(table_documents, "_SLOW_COUNT_SECONDS", 0)
+    table = await TableRepository(db_session, test_org.id).create_table(
+        TableCreate(name=f"equality_{uuid4().hex}"), created_by=test_user_email,
+    )
+    repo = DocumentRepository(db_session, table)
+    for value in [42, "42", True, "true", [1], "[1]", {"a": 1}, '{"a": 1}', None]:
+        await repo.insert({"value": value}, created_by=test_user_email)
+    await repo.insert({}, created_by=test_user_email)
+    for needle in ["42", "true", "[1]", '{"a": 1}']:
+        for predicate in [needle, {"eq": needle}]:
+            where = {"value": predicate}
+            assert await repo.count(where) == 2
+            rows, total = await repo.query(DocumentQuery(where=where))
+            assert total == len(rows) == 2
+            assert sum(isinstance(row.data["value"], str) for row in rows) == 1
