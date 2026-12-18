@@ -1,0 +1,13 @@
+{
+  "key": "pr:1742",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine maintenance of the client development compiler and its lockfile.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1742",
+      "https://github.com/gobifrost/bifrost/blob/4041144c59748948d1a95f33759a8c3615077f22/docs/product-updates-authoring.md"
+    ]
+  }
+}
