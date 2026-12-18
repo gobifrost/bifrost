@@ -510,6 +510,7 @@
 | GET | `/api/platform/workers/metrics` |
 | GET | `/api/platform/workers/stats` |
 | GET | `/api/platform/workers/{worker_id}` |
+| POST | `/api/platform/workers/{worker_id}/drain` |
 | POST | `/api/platform/workers/{worker_id}/processes/{pid}/recycle` |
 | POST | `/api/platform/workers/{worker_id}/recycle-all` |
 | GET | `/api/policy-rules` |

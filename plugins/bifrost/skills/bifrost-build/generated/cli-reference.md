@@ -4074,6 +4074,51 @@ Options:
   --help                Show this message and exit.
 ```
 
+## `workers`
+
+```
+Usage: workers [OPTIONS] COMMAND [ARGS]...
+
+  Inspect and drain platform worker instances.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+
+Commands:
+  drain  Request a worker drain by durable instance ID.
+  list   List all retained worker instances, including live pool hostnames.
+```
+
+### `workers drain`
+
+```
+Usage: workers drain [OPTIONS] INSTANCE_ID
+
+  Request a worker drain by durable instance ID.
+
+Options:
+  --wait                 Wait until the worker has acknowledged its drain and
+                         retired.
+  --timeout FLOAT RANGE  Maximum seconds to wait; requires --wait.  [default:
+                         300; x>=0.1]
+  --json                 Emit JSON instead of human-readable output.
+  --help                 Show this message and exit.
+```
+
+### `workers list`
+
+```
+Usage: workers list [OPTIONS]
+
+  List all retained worker instances, including live pool hostnames.
+
+Options:
+  --form [external|job|static]  Filter worker instances by launch form.
+  --json                        Emit JSON instead of human-readable output.
+  --help                        Show this message and exit.
+```
+
 ## `workflows`
 
 ```

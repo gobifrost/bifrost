@@ -22,10 +22,10 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
     # MCP thin-wrapper rewrite and tool-name migration, closing that parity
     # domain by domain.
     assert inventory["counts"] == {
-        "cli": 209,  # Includes connection field inspection and updates.
+        "cli": 211,  # Includes worker listing and planned drains.
         "manifest": 16,
         "mcp": 110,  # Includes connection field tools.
-        "rest": 843,  # Includes six Chat routine operations.
+        "rest": 844,  # Includes the static worker drain request.
         "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }
     for surface, rows in inventory["uncataloged"].items():
