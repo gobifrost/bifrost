@@ -1,0 +1,12 @@
+{
+  "key": "pr:1759",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine worker maintenance adds operator-only startup diagnostics for intermittent workflow stalls.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1759"
+    ]
+  }
+}
