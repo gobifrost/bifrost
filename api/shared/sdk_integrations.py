@@ -1440,12 +1440,11 @@ async def refresh_sdk_oauth_token(
     authorization_code = provider.oauth_flow_type == "authorization_code"
     # Authorization code can refresh the selected global fallback. Client
     # credentials may only mint and write in the authorized scope.
-    get_token = (
-        token_repo.get_org_level_for_provider
-        if authorization_code
-        else token_repo.get_exact_org_level_for_provider
-    )
-    observed_token = await get_token(provider.id)
+    if authorization_code:
+        observed_token = await token_repo.get_org_level_for_provider(provider.id)
+    else:
+        observed_token = await token_repo.get_exact_org_level_for_provider(provider.id)
+
     # Keep values rather than the ORM object: the locked query reloads that
     # object in place with the latest committed row.
     observed_credential = (
@@ -1453,7 +1452,14 @@ async def refresh_sdk_oauth_token(
         if observed_token is not None
         else None
     )
-    stored_token = await get_token(provider.id, for_update=True)
+    if authorization_code:
+        stored_token = await token_repo.get_org_level_for_provider(
+            provider.id, for_update=True
+        )
+    else:
+        stored_token = await token_repo.get_exact_org_level_for_provider(
+            provider.id, for_update=True
+        )
     if authorization_code and (
         not stored_token or not stored_token.encrypted_refresh_token
     ):
