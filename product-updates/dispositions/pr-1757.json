@@ -1,0 +1,12 @@
+{
+  "key": "pr:1757",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine database performance fix that reduces the cost of calculating the audit rollup lock key on access-check inserts.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1757"
+    ]
+  }
+}
