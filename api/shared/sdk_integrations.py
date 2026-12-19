@@ -1374,6 +1374,7 @@ async def refresh_sdk_oauth_token(
     """
     from datetime import datetime, timezone
 
+    from src.core.security import decrypt_secret
     from src.models.orm.oauth import OAuthToken
     from src.repositories.oauth import (
         OAuthProviderRepository,
@@ -1436,25 +1437,46 @@ async def refresh_sdk_oauth_token(
         is_superuser=not external,
         is_external=external,
     )
-    stored_token = None
-    if provider.oauth_flow_type == "authorization_code":
-        # Providers may rotate refresh tokens. Hold a row lock through
-        # refresh + persistence so concurrent workflow 401 retries cannot
-        # both submit the same one-time refresh token.
-        stored_token = await token_repo.get_org_level_for_provider(
-            provider.id,
-            for_update=True,
+    authorization_code = provider.oauth_flow_type == "authorization_code"
+    # Authorization code can refresh the selected global fallback. Client
+    # credentials may only mint and write in the authorized scope.
+    get_token = (
+        token_repo.get_org_level_for_provider
+        if authorization_code
+        else token_repo.get_exact_org_level_for_provider
+    )
+    observed_token = await get_token(provider.id)
+    # Keep values rather than the ORM object: the locked query reloads that
+    # object in place with the latest committed row.
+    observed_credential = (
+        (observed_token.id, observed_token.encrypted_access_token)
+        if observed_token is not None
+        else None
+    )
+    stored_token = await get_token(provider.id, for_update=True)
+    if authorization_code and (
+        not stored_token or not stored_token.encrypted_refresh_token
+    ):
+        raise IntegrationServiceError(
+            400,
+            "Cannot refresh: no refresh_token stored for this connection",
         )
-        if not stored_token or not stored_token.encrypted_refresh_token:
-            raise IntegrationServiceError(
-                400,
-                "Cannot refresh: no refresh_token stored for this connection",
-            )
-    else:
-        # Writes must use the authorized scope, never the global read fallback.
-        stored_token = await token_repo.get_exact_org_level_for_provider(
-            provider.id, for_update=True,
-        )
+
+    # Only reuse a valid credential replaced by another caller on the same
+    # row during this refresh. The lock still protects rotating refresh
+    # tokens when an exchange is required.
+    if (
+        observed_credential is not None
+        and stored_token is not None
+        and stored_token.id == observed_credential[0]
+        and stored_token.encrypted_access_token != observed_credential[1]
+        and stored_token.expires_at is not None
+        and stored_token.expires_at > datetime.now(timezone.utc)
+    ):
+        access_token = decrypt_secret(stored_token.encrypted_access_token.decode())
+        expires_at = stored_token.expires_at.isoformat()
+        await session.commit()
+        return {"access_token": access_token, "expires_at": expires_at}
 
     # Build the context dict and delegate to the shared primitive.
     # An authorization-code refresh uses the selected credential's scope.
@@ -1463,7 +1485,7 @@ async def refresh_sdk_oauth_token(
     td = await build_token_refresh_context(
         db=session,
         provider=provider,
-        token=stored_token if provider.oauth_flow_type == "authorization_code" else None,
+        token=stored_token if authorization_code else None,
         org_id=org_id,
     )
     outcome = await refresh_oauth_token_http(td)

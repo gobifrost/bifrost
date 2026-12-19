@@ -396,7 +396,7 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
         else:
             query = query.where(OAuthToken.organization_id == self.org_id)
         if for_update:
-            query = query.with_for_update()
+            query = query.with_for_update().execution_options(populate_existing=True)
         result = await self.session.execute(query)
         return result.scalars().first()
 
@@ -464,7 +464,7 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
                 OAuthToken.personal_destination.is_(None),
             )
             if for_update:
-                query = query.with_for_update()
+                query = query.with_for_update().execution_options(populate_existing=True)
             result = await self.session.execute(query)
             token = result.scalars().first()
             if token is not None:
@@ -483,6 +483,6 @@ class OAuthTokenRepository(OrgScopedRepository[OAuthToken]):
             OAuthToken.personal_destination.is_(None),
         )
         if for_update:
-            query = query.with_for_update()
+            query = query.with_for_update().execution_options(populate_existing=True)
         result = await self.session.execute(query)
         return result.scalars().first()
