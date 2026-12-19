@@ -771,6 +771,11 @@ class Launcher:
                     continue
                 reason = None
                 if child.timeout and time.monotonic() - child.started > child.timeout:
+                    logger.warning(
+                        "Execution deadline reached for route %s (PID=%s, timeout=%ss)",
+                        child.route_id, child.pid, child.timeout,
+                        extra={"execution_id": child.execution_id},
+                    )
                     reason = ("TimeoutError", "Execution timed out")
                 if reason:
                     # Once observed, a deadline/resource violation owns the

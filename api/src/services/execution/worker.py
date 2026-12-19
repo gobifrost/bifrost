@@ -166,6 +166,8 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
         )
 
     try:
+        startup_log_ids = {"execution_id": execution_id}
+        logger.info("Execution startup: preparing workspace modules", extra=startup_log_ids)
         # The shared execution boundary owns cache freshness so direct callers
         # and alternate worker paths cannot inherit stale workspace imports.
         # This must run after Solution context activation because resolution is
@@ -212,10 +214,12 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
                 try:
                     from src.core.module_cache_sync import get_module_sync
 
+                    logger.info("Execution startup: reading workflow source", extra=startup_log_ids)
                     cached = get_module_sync(file_path)
                     if cached:
                         loaded_code = cached["content"]
                         code_hash = _verify_entry_source(loaded_code, context_data)
+                        logger.info("Execution startup: loading workflow module", extra=startup_log_ids)
                         workflow_func, metadata, load_error = load_workflow_from_db(
                             code=loaded_code,
                             path=file_path,

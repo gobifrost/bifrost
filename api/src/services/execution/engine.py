@@ -606,8 +606,10 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
     # Set bifrost SDK context if available
     if BIFROST_CONTEXT_AVAILABLE:
         set_execution_context(context)
-        logger.debug(
-            f"Set bifrost execution context for execution {request.execution_id}")
+        logger.info(
+            "Execution startup: SDK context ready",
+            extra={"execution_id": request.execution_id},
+        )
 
     # NOTE: SDK cache warming is done in the consumer BEFORE dispatching to thread workers.
     # This avoids event loop issues - the consumer runs in a stable main event loop,
