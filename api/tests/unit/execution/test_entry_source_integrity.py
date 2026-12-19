@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import logging
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -36,6 +37,47 @@ async def test_unverified_source_never_reaches_the_loader(monkeypatch, service, 
     assert "source" in result["error_message"].lower()
     loader.assert_not_called()
     execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("source_available", [False, True])
+async def test_workflow_startup_logs_identify_source_read_and_module_load(
+    monkeypatch, caplog, source_available,
+):
+    execution_id = str(uuid4())
+    code = "synthetic module source"
+
+    def read_source(path):
+        assert caplog.records[-1].message == "Execution startup: reading workflow source"
+        return {"content": code} if source_available else None
+
+    def load_module(**kwargs):
+        assert caplog.records[-1].message == "Execution startup: loading workflow module"
+        return None, None, "Synthetic load error"
+
+    monkeypatch.setattr(worker, "_clear_workspace_modules", lambda: None)
+    monkeypatch.setattr(worker, "_set_process_engine_credentials", lambda _: True)
+    monkeypatch.setattr("src.core.module_cache_sync.get_module_sync", read_source)
+    monkeypatch.setattr("src.services.execution.module_loader.load_workflow_from_db", load_module)
+
+    with caplog.at_level(logging.INFO, logger=worker.__name__):
+        result = await worker.run_execution(execution_id, {
+            "caller": {"user_id": str(uuid4()), "email": "test@example.com", "name": "Test"},
+            "name": "synthetic-name",
+            "file_path": "workflows/synthetic.py",
+            "function_name": "run",
+            "content_hash": hashlib.sha256(code.encode()).hexdigest(),
+        })
+
+    stages = ["preparing workspace modules", "reading workflow source"]
+    if source_available:
+        stages.append("loading workflow module")
+    assert [
+        (record.getMessage(), record.__dict__["execution_id"])
+        for record in caplog.records
+        if record.getMessage().startswith("Execution startup:")
+    ] == [(f"Execution startup: {stage}", execution_id) for stage in stages]
+    assert result["error_type"] == ("WorkflowLoadError" if source_available else "ExecutableNotFound")
+    assert result["logs"] == []
 
 
 async def test_worker_reconstructs_thread_trigger_for_the_sdk(monkeypatch):

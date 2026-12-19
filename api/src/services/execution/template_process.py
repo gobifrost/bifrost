@@ -767,7 +767,7 @@ def _run_forked_child(
 
             execution_id, context = work_item
 
-            logger.info(f"Worker {worker_id} processing execution: {execution_id[:8]}...")
+            logger.info("Execution startup: work received", extra={"execution_id": execution_id})
 
             # NOTE: workspace-module eviction is done INSIDE _execute_sync /
             # _execute_async, AFTER the execution's Solution context is read from

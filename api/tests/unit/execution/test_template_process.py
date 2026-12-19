@@ -415,6 +415,16 @@ def test_forked_child_logs_execution_id_with_worker_prefix_and_redaction(capfd):
     assert "TypeError: [REDACTED]" in stderr
     assert secret not in stderr
     assert error_line.count(f"execution_id={execution_id}") == 1
+    stages = (
+        "work received",
+        "preparing workspace modules",
+        "SDK context ready",
+    )
+    assert [line for line in stderr.splitlines() if "Execution startup:" in line] == [
+        f"[{worker_id}] INFO - Execution startup: {stage} execution_id={execution_id}"
+        for stage in stages
+    ]
+    assert all("Execution startup:" not in log["message"] for log in result["logs"])
 
 
 def test_forked_child_logs_http_client_warnings_but_not_each_request(capfd):
