@@ -69,6 +69,22 @@ def test_unlimited_source_allows_any_rate():
     assert headers["WebHook-Allowed-Rate"] == "*"
 
 
+@pytest.mark.parametrize(
+    ("limit", "window", "allowed_rate"),
+    [(1, 60, "1"), (1, 61, None), (0, 60, None), (1, 0, None)],
+)
+def test_cloudevents_consent_requires_a_representable_rate(limit, window, allowed_rate):
+    headers = validation_handshake_headers(
+        _webhook_source(rate_limit_per_minute=limit, rate_limit_window_seconds=window),
+        "eventemitter.example.com",
+    )
+
+    assert "POST" in headers["Allow"]
+    assert headers.get("WebHook-Allowed-Rate") == allowed_rate
+    expected_origin = "eventemitter.example.com" if allowed_rate is not None else None
+    assert headers.get("WebHook-Allowed-Origin") == expected_origin
+
+
 @pytest.mark.asyncio
 async def test_unknown_source_gets_404_without_processing():
     with (

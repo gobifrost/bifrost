@@ -18,14 +18,18 @@ from src.models.orm.events import Event
 
 
 @pytest.fixture
-def generic_source(e2e_client, platform_admin):
+def generic_source(e2e_client, platform_admin, request):
     resp = e2e_client.post(
         "/api/events/sources",
         headers=platform_admin.headers,
         json={
             "name": f"handshake-e2e-{uuid.uuid4().hex[:8]}",
             "source_type": "webhook",
-            "webhook": {"adapter_name": "generic", "config": {}},
+            "webhook": {
+                "adapter_name": "generic",
+                "rate_limit_per_minute": 1,
+                "rate_limit_window_seconds": request.param,
+            },
         },
     )
     assert resp.status_code == 201, resp.text
@@ -39,10 +43,16 @@ def generic_source(e2e_client, platform_admin):
 
 @pytest.mark.e2e
 @pytest.mark.asyncio
-async def test_options_handshake_grants_active_source_without_an_event(
+@pytest.mark.parametrize(
+    ("generic_source", "allowed_rate"),
+    [(60, "1"), (120, None)],
+    indirect=["generic_source"],
+)
+async def test_options_handshake_uses_source_rate_without_creating_an_event(
     e2e_client,
     generic_source,
     db_session: AsyncSession,
+    allowed_rate: str | None,
 ):
     source_id = generic_source["id"]
 
@@ -55,8 +65,9 @@ async def test_options_handshake_grants_active_source_without_an_event(
         headers={"WebHook-Request-Origin": "eventemitter.example.com"},
     )
     assert cloudevents.status_code == 200, cloudevents.text
-    assert cloudevents.headers["webhook-allowed-origin"] == "eventemitter.example.com"
-    assert cloudevents.headers["webhook-allowed-rate"]
+    expected_origin = "eventemitter.example.com" if allowed_rate is not None else None
+    assert cloudevents.headers.get("webhook-allowed-origin") == expected_origin
+    assert cloudevents.headers.get("webhook-allowed-rate") == allowed_rate
 
     events = (
         await db_session.execute(

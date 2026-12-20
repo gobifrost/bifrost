@@ -74,16 +74,23 @@ def validation_handshake_headers(
     origin = (request_origin or "").strip()
     if not origin:
         return headers
-    headers["WebHook-Allowed-Origin"] = origin
+    allowed_rate = "*"
     if (
         webhook_source.rate_limit_enabled
         and webhook_source.rate_limit_per_minute is not None
     ):
-        window = max(webhook_source.rate_limit_window_seconds or 60, 1)
-        per_minute = max(webhook_source.rate_limit_per_minute * 60 // window, 1)
-        headers["WebHook-Allowed-Rate"] = str(per_minute)
-    else:
-        headers["WebHook-Allowed-Rate"] = "*"
+        window = webhook_source.rate_limit_window_seconds
+        # CloudEvents requires a positive integer rate. Without a
+        # representable rate, answer OPTIONS without granting consent.
+        if window <= 0:
+            return headers
+        per_minute = webhook_source.rate_limit_per_minute * 60 // window
+        if per_minute < 1:
+            return headers
+        allowed_rate = str(per_minute)
+
+    headers["WebHook-Allowed-Origin"] = origin
+    headers["WebHook-Allowed-Rate"] = allowed_rate
     return headers
 
 
@@ -100,10 +107,10 @@ async def validate_webhook(
     """Answer a sender's OPTIONS validation request for an active source.
 
     Read-only: no event is recorded and no adapter runs. Unknown or inactive
-    sources get the same 404 as a delivery would, so the handshake reveals
-    nothing a POST does not. Without this route, OPTIONS fell through to the
-    root ASGI mount and returned 404 for every source, so senders that
-    validate before registering (GoTo, CloudEvents) refused the URL.
+    sources get the same 404 as a delivery would. The CloudEvents response
+    advertises the allowed delivery rate when it can be represented.
+    Without this route, OPTIONS fell through to the root ASGI mount and
+    returned 404, so senders that validate before registering refused the URL.
     """
     resolved = await resolve_webhook_source(db, source_id)
     if resolved is None:
