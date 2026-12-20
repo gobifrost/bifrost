@@ -19,6 +19,7 @@ from src.core.client_address import client_address
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
 from src.core.rate_limit import RateLimiter
+from src.models.orm.events import WebhookSource
 from src.services.events.processor import (
     EventProcessor,
     QueuedDeliveries,
@@ -53,9 +54,76 @@ async def webhook_health() -> str:
     return "OK"
 
 
+RECEIVER_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+
+
+def validation_handshake_headers(
+    webhook_source: WebhookSource,
+    request_origin: str | None,
+) -> dict[str, str]:
+    """Headers granting a webhook validation handshake for an active source.
+
+    Implements the abuse-protection handshake of the CloudEvents HTTP 1.1
+    Web Hooks specification (section 4), which Azure Event Grid's CloudEvents
+    schema also uses: the sender sends OPTIONS with ``WebHook-Request-Origin``
+    and the target consents by echoing it in ``WebHook-Allowed-Origin``.
+    Senders that only check for a successful OPTIONS response (GoTo's
+    notification channels) receive the ``Allow`` header alone.
+    """
+    headers = {"Allow": ", ".join([*RECEIVER_METHODS, "OPTIONS"])}
+    origin = (request_origin or "").strip()
+    if not origin:
+        return headers
+    headers["WebHook-Allowed-Origin"] = origin
+    if (
+        webhook_source.rate_limit_enabled
+        and webhook_source.rate_limit_per_minute is not None
+    ):
+        window = max(webhook_source.rate_limit_window_seconds or 60, 1)
+        per_minute = max(webhook_source.rate_limit_per_minute * 60 // window, 1)
+        headers["WebHook-Allowed-Rate"] = str(per_minute)
+    else:
+        headers["WebHook-Allowed-Rate"] = "*"
+    return headers
+
+
+@router.options(
+    "/{source_id}",
+    summary="Webhook validation handshake",
+    include_in_schema=False,
+)
+async def validate_webhook(
+    source_id: str,
+    request: Request,
+    db: DbSession,
+) -> Response:
+    """Answer a sender's OPTIONS validation request for an active source.
+
+    Read-only: no event is recorded and no adapter runs. Unknown or inactive
+    sources get the same 404 as a delivery would, so the handshake reveals
+    nothing a POST does not. Without this route, OPTIONS fell through to the
+    root ASGI mount and returned 404 for every source, so senders that
+    validate before registering (GoTo, CloudEvents) refused the URL.
+    """
+    resolved = await resolve_webhook_source(db, source_id)
+    if resolved is None:
+        return Response(
+            content="Not Found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            media_type="text/plain",
+        )
+    _, webhook_source = resolved
+    return Response(
+        status_code=status.HTTP_200_OK,
+        headers=validation_handshake_headers(
+            webhook_source, request.headers.get("webhook-request-origin")
+        ),
+    )
+
+
 @router.api_route(
     "/{source_id}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    methods=RECEIVER_METHODS,
     summary="Webhook receiver",
     description="Public endpoint for receiving webhooks. Returns 202 on acceptance.",
     include_in_schema=False,  # Don't expose in API docs
