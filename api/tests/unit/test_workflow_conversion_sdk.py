@@ -41,6 +41,7 @@ def test_file_and_document_policy_candidates_do_not_invent_named_grants() -> Non
 @pytest.mark.parametrize("call,selectors,dynamic,expected", [
     ("bifrost.files.read", {"location": "workspace"}, [], ["repository.read"]),
     ("bifrost.files.write", {"location": "workspace"}, [], ["repository.readwrite"]),
+    ("bifrost.files.upload", {"location": "workspace"}, [], ["repository.readwrite"]),
     ("bifrost.files.read", {"location": "uploads"}, [], []),
     ("bifrost.files.read", {}, ["location"], ["repository.read"]),
     ("bifrost.files.get_signed_url", {"location": "workspace", "method": "GET"}, [], ["repository.read"]),

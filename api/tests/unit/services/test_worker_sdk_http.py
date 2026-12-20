@@ -644,7 +644,7 @@ class TestRouteReuse:
         )
 
     def test_files_route_selection_is_exact(self):
-        """Gate C4a mounts the ten files facade routes as real objects."""
+        """Mount the files facade routes as real objects."""
         assert FILES_ROUTE_PATHS == frozenset(
             {
                 "/api/files/read",
@@ -656,6 +656,7 @@ class TestRouteReuse:
                 "/api/files/stat",
                 "/api/files/exists",
                 "/api/files/signed-url",
+                "/api/files/complete-upload",
                 "/api/files/search",
             }
         )

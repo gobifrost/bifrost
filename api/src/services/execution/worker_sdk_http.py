@@ -112,7 +112,7 @@ TABLE_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/tables/{table_id}/documents/batch-delete": frozenset({"POST"}),
 }
 
-# The existing files facade routes. All ten live in
+# The existing files facade routes live in
 # ``src.routers.files`` (path-selected exactly, like the config and
 # integrations routes). They carry the ordinary ``CurrentActiveUser``
 # auth, the shared ``shared.sdk_files`` service, and the worker's
@@ -128,6 +128,7 @@ FILES_ROUTE_PATHS: frozenset[str] = frozenset(
         "/api/files/stat",
         "/api/files/exists",
         "/api/files/signed-url",
+        "/api/files/complete-upload",
         "/api/files/search",
     }
 )
