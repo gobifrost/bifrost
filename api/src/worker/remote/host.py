@@ -53,6 +53,7 @@ from src.worker.remote.protocol import (
     LEGACY_EXECUTION_HANDLERS,
     ProtocolError,
     SignedHello,
+    STATIC_INCARNATION_LOST_CLOSE,
     hello_credential_protocol,
     hello_execution_handlers,
     nonce_digest,
@@ -1194,6 +1195,22 @@ class RemoteControlHost:
             ),
         )
         if lease is None:
+            if hello.form == "static":
+                async with get_liveness_db_context() as db:
+                    lost_incarnation = await db.scalar(
+                        select(ExecutionWorker.id).where(
+                            ExecutionWorker.id == hello.incarnation_id,
+                            ExecutionWorker.form == "static",
+                            ExecutionWorker.remote_launcher_id == hello.launcher_id,
+                            ExecutionWorker.remote_hello_sequence < hello.hello_sequence,
+                            ExecutionWorker.execution_lane == hello.execution_lane,
+                            ExecutionWorker.state == "lost",
+                            ExecutionWorker.end_reason == "heartbeat_lost",
+                        )
+                    )
+                if lost_incarnation is not None:
+                    await socket.close(code=STATIC_INCARNATION_LOST_CLOSE)
+                    raise AuthenticationError("static launcher incarnation was lost")
             await socket.close(code=1008)
             raise AuthenticationError("launcher ownership was refused")
         if self.stopping:

@@ -41,6 +41,9 @@ MAX_CLOCK_SKEW_SECONDS = 60
 # refreshes them on the API's challenge. A hello without the field is 1, which
 # receives legacy runtime tokens.
 CREDENTIAL_PROTOCOL = 2
+# Private WebSocket close code for a matching static launcher whose runs
+# have already been finalized by heartbeat-loss recovery.
+STATIC_INCARNATION_LOST_CLOSE = 4001
 
 # Exact handler versions a physical launcher can execute. Older launchers
 # advertised no list and implemented only workflow and agent-run commands.
