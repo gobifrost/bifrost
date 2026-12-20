@@ -33,9 +33,14 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
 import time
-from typing import Literal
-from urllib.parse import urlencode
+from collections.abc import AsyncIterable, AsyncIterator
+from typing import Literal, TypedDict
+from urllib.parse import urlencode, urljoin
+
+import httpx
 
 from .client import get_client, raise_for_status_with_detail
 from ._context import resolve_scope, get_caller_solution, get_effective_solution
@@ -48,6 +53,15 @@ Mode = Literal["local", "cloud"]
 # Matches the files.move platform job's timeout, so the SDK never gives up on
 # a job that is still allowed to run.
 MOVE_TIMEOUT_SECONDS = 4 * 60 * 60
+
+
+class FileUploadResult(TypedDict):
+    """Metadata recorded for an SDK upload."""
+
+    path: str
+    size_bytes: int
+    sha256: str
+    content_type: str
 
 
 class FileMoveError(RuntimeError):
@@ -605,6 +619,114 @@ class files:
         )
         raise_for_status_with_detail(response)
         return response.json()
+
+    @staticmethod
+    async def upload(
+        path: str,
+        source: bytes | AsyncIterable[bytes],
+        *,
+        size: int | None = None,
+        content_type: str = "application/octet-stream",
+        location: str = "workspace",
+        scope: str | None = None,
+        sha256: str | None = None,
+    ) -> FileUploadResult:
+        """Upload bytes or a known-length async stream to managed storage.
+
+        Supply the byte count in `size` for a stream. The SDK computes SHA-256
+        and checks it against `sha256` when supplied. The upload uses the
+        provider's signed request headers and records metadata through Bifrost
+        after storage accepts the PUT. A completion failure can leave the
+        object in storage with its metadata still unfinalized.
+        """
+        if size is None and isinstance(source, bytes):
+            size = len(source)
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise ValueError("files.upload requires a nonnegative byte count for a stream")
+        if sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            raise ValueError("files.upload requires a hexadecimal SHA-256 digest")
+
+        digest = hashlib.sha256()
+        expected_size = size
+        verified = False
+
+        def verify_digest() -> None:
+            nonlocal verified
+            if sha256 is not None and digest.hexdigest() != sha256.lower():
+                raise ValueError("files.upload source did not match the expected SHA-256")
+            verified = True
+
+        async def checked_chunks(chunks: AsyncIterable[bytes]) -> AsyncIterator[bytes]:
+            transferred = 0
+            last = b""
+            async for chunk in chunks:
+                if not chunk:
+                    continue
+                transferred += len(chunk)
+                if transferred > expected_size:
+                    raise ValueError("files.upload source exceeded the expected byte count")
+                digest.update(chunk)
+                if transferred == expected_size:
+                    # Hold the final chunk until EOF and digest verification so
+                    # storage cannot accept a full request whose source failed.
+                    last = chunk
+                else:
+                    yield chunk
+            if transferred != expected_size:
+                raise ValueError("files.upload source ended before the expected byte count")
+            verify_digest()
+            if last:
+                yield last
+
+        body: bytes | AsyncIterator[bytes]
+        if isinstance(source, bytes):
+            if len(source) != size:
+                raise ValueError("files.upload source did not match the expected byte count")
+            digest.update(source)
+            verify_digest()
+            body = source
+        else:
+            body = checked_chunks(source)
+
+        client = get_client()
+        effective_scope = resolve_scope(scope)
+        solution_query = _solution_query()
+        signed = await files.get_signed_url(
+            path, method="PUT", content_type=content_type, location=location, scope=effective_scope
+        )
+        if size == 0 and not isinstance(body, bytes):
+            await anext(body, None)
+            body = b""
+        headers = httpx.Headers(signed["headers"])
+        headers.setdefault("Content-Type", content_type)
+        if headers.setdefault("Content-Length", str(size)) != str(size):
+            raise ValueError("files.upload signed length does not match the expected byte count")
+        url = urljoin(f"{client.api_url}/", signed["url"])
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0), follow_redirects=False) as storage:
+            try:
+                async with storage.stream("PUT", url, headers=headers, content=body) as put:
+                    if not put.is_success:
+                        raise RuntimeError(f"files.upload storage PUT failed (HTTP {put.status_code})")
+            except httpx.RequestError:
+                raise RuntimeError("files.upload could not complete the storage PUT") from None
+
+        if not verified:
+            raise RuntimeError("files.upload storage returned before consuming the source")
+
+        result: FileUploadResult = {
+            "path": path,
+            "size_bytes": size,
+            "sha256": digest.hexdigest(),
+            "content_type": headers["Content-Type"],
+        }
+        response = await client.engine_request(
+            "POST",
+            "/api/files/complete-upload",
+            params=solution_query.removeprefix("?"),
+            json={**result, "location": location, "scope": effective_scope},
+        )
+        raise_for_status_with_detail(response)
+        return result
 
     @staticmethod
     async def search(
