@@ -14,7 +14,7 @@ import pytest
 
 from src.worker.remote.identity import LauncherIdentity
 from src.worker.remote.launcher import Child, Launcher
-from src.worker.remote.protocol import ControlEnvelope
+from src.worker.remote.protocol import ControlEnvelope, STATIC_INCARNATION_LOST_CLOSE
 from src.repositories.executions import _make_json_safe
 
 
@@ -165,3 +165,71 @@ async def test_launcher_preserves_result_with_non_finite_captured_key(monkeypatc
     assert frame.payload["result"]["result"] == "ok"
     assert frame.payload["result"]["variables"] == {"bands": {"Infinity": "unbounded"}}
 
+
+
+@pytest.mark.asyncio
+async def test_lost_static_incarnation_is_replaced_after_stopping_old_launcher(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+
+    from websockets.exceptions import ConnectionClosedError
+    from websockets.frames import Close
+
+    from src.worker.remote import launcher as remote_launcher
+
+    monkeypatch.setenv("HOSTNAME", "runner")
+    monkeypatch.setenv("BIFROST_SECRET_KEY", "synthetic-test-key")
+    identity = LauncherIdentity.from_environment({"HOSTNAME": "runner"})
+    monkeypatch.setattr(remote_launcher, "load_launcher_identity", lambda: identity)
+
+    sockets = [AsyncMock() for _ in range(4)]
+    connections = iter(sockets)
+    welcome = json.dumps({"event": "welcome", "session_generation": 1})
+    sockets[0].recv.return_value = welcome
+    sockets[1].recv.side_effect = ConnectionClosedError(Close(1008, ""), None)
+    sockets[2].recv.side_effect = ConnectionClosedError(Close(STATIC_INCARNATION_LOST_CLOSE, ""), None)
+    sockets[3].recv.return_value = welcome
+
+    @asynccontextmanager
+    async def connect(*_args):
+        socket = next(connections, None)
+        if socket is None:
+            raise asyncio.CancelledError("unexpected extra reconnect")
+        yield socket
+
+    monkeypatch.setattr(remote_launcher, "connect_control", connect)
+    monkeypatch.setattr(remote_launcher, "load_control_headers", lambda _url: {})
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", MagicMock())
+    monkeypatch.setattr(remote_launcher.asyncio, "sleep", AsyncMock())
+    stopped = []
+    started = []
+
+    async def start(launcher):
+        started.append(launcher.identity)
+        if len(started) == 2:
+            assert stopped == [identity]
+
+    async def stop(launcher):
+        stopped.append(launcher.identity)
+
+    async def receive(launcher, *_args):
+        if len(started) == 1:
+            raise ConnectionError("transport disconnected")
+        launcher.retired.set()
+
+    monkeypatch.setattr(Launcher, "start", start)
+    monkeypatch.setattr(Launcher, "stop", stop)
+    monkeypatch.setattr(remote_launcher, "_receive_control_commands", receive)
+
+    assert await remote_launcher._run_launcher() == 0
+    assert len(started) == 2
+    assert started[1].incarnation_id != identity.incarnation_id
+    assert started[1].launcher_id != identity.launcher_id
+    assert stopped == started
+    hellos = [json.loads(socket.send.await_args_list[0].args[0])["hello"] for socket in sockets]
+    assert [hello["hello_sequence"] for hello in hellos] == [1, 2, 3, 1]
+    assert [hello["incarnation_id"] for hello in hellos] == [
+        str(identity.incarnation_id),
+        str(identity.incarnation_id),
+        str(identity.incarnation_id),
+        str(started[1].incarnation_id),
+    ]

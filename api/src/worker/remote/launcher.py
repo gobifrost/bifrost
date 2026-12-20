@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 from uuid import UUID, uuid4
 
+from websockets.exceptions import ConnectionClosed
+
 from shared.process_credentials import exec_with_credentials
 from shared.version import get_version
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
@@ -30,6 +32,7 @@ from src.worker.remote.control_connection import connect_control, load_control_h
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
 from src.worker.remote.protocol import (
     CREDENTIAL_PROTOCOL,
+    STATIC_INCARNATION_LOST_CLOSE,
     EXECUTION_HANDLERS,
     SUMMARY_CLAIM_PROTOCOL,
     WORKER_DRAIN_GRACE_SECONDS,
@@ -43,6 +46,10 @@ from src.worker.remote.protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class StaticIncarnationLost(ConnectionError):
+    """The API has finalized heartbeat loss for this static incarnation."""
 
 
 async def _next_control_frame(
@@ -351,7 +358,17 @@ class Launcher:
             "handlers": EXECUTION_HANDLERS,
             "summary_claim_protocol": SUMMARY_CLAIM_PROTOCOL,
         }, separators=(",", ":")))
-        welcome = json.loads(await self.socket.recv())
+        try:
+            raw_welcome = await self.socket.recv()
+        except ConnectionClosed as exc:
+            if (
+                self.identity.form == "static"
+                and exc.rcvd is not None
+                and exc.rcvd.code == STATIC_INCARNATION_LOST_CLOSE
+            ):
+                raise StaticIncarnationLost from exc
+            raise
+        welcome = json.loads(raw_welcome)
         if welcome.get("event") != "welcome" or not isinstance(welcome.get("session_generation"), int):
             raise RuntimeError("remote host refused launcher session")
         self.session_generation = welcome["session_generation"]
@@ -930,6 +947,14 @@ async def _run_launcher(
                     )
                     if stopping.is_set() and drain_task is not None and drain_task.done():
                         break
+            except StaticIncarnationLost:
+                if stopping.is_set():
+                    break
+                logger.warning("Static worker incarnation lost; enrolling a fresh worker")
+                if launcher is not None:
+                    await launcher.stop()
+                launcher = candidate = None
+                identity = LauncherIdentity.from_environment(os.environ)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
