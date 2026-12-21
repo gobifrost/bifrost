@@ -1,0 +1,12 @@
+{
+  "key": "pr:1781",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: repair stale nightly regression tests and restore the 44px phone touch target on Chat run activity; no new feature.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1781"
+    ]
+  }
+}
