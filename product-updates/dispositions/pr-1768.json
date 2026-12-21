@@ -1,0 +1,13 @@
+{
+  "key": "pr:1768",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Corrects the permission proposal for existing SDK file calls that use a same-module literal as their location.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1768",
+      "https://github.com/gobifrost/bifrost/issues/1767"
+    ]
+  }
+}
