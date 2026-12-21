@@ -1,0 +1,13 @@
+{
+  "key": "pr:1771",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores the documented table null check and aligns query and count results with existing live subscription filters.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1771",
+      "https://github.com/gobifrost/bifrost/issues/1770"
+    ]
+  }
+}
