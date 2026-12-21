@@ -171,10 +171,10 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         assert release.status_code == 200, release.text
         assert release.json()['version'] == '1.0.0'
         # Evict the read token to prove the subprocess mints a fresh scoped token.
-        from src.core.cache.redis_client import get_shared_redis
-        redis = await get_shared_redis()
-        async for key in redis.scan_iter('github:git-token:*'):
-            await redis.delete(key)
+        from src.core.cache.redis_client import get_redis
+        async with get_redis() as redis:
+            async for key in redis.scan_iter('github:git-token:*'):
+                await redis.delete(key)
         sha = work.head.commit.hexsha
         delivery = json.dumps({"installation": {"id": 2718}, "repository": {"id": 1619,
             "full_name": "thin-git-app/solutions", "default_branch": "main"}, "ref": "refs/heads/main",

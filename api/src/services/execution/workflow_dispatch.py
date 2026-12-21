@@ -188,6 +188,12 @@ async def stage_workflow_run(
     """Add the run's durable records to the caller's transaction."""
     from shared.execution_provenance import PERSONAL_TOOL_USER_KEY, execution_provenance
 
+    if pending["sync"]:
+        from src.services.maintenance import admit_sync
+
+        lineage = pending.get("lineage")
+        root = lineage["root_execution_id"] if lineage else None
+        await admit_sync(db, root_id=UUID(root) if root and root != pending["execution_id"] else None)
     validate_jsonb_text(pending, subject="Workflow run input")
     provenance = execution_provenance(pending.get("execution_origin"), pending.get("agent_id"))
     execution_id = UUID(pending["execution_id"])

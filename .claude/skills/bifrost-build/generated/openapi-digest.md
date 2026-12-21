@@ -501,6 +501,9 @@
 | GET | `/api/platform-jobs` |
 | GET | `/api/platform-jobs/{job_id}` |
 | POST | `/api/platform-jobs/{job_id}/cancel` |
+| POST | `/api/platform/maintenance/drain` |
+| POST | `/api/platform/maintenance/resume/{generation}` |
+| GET | `/api/platform/maintenance/status` |
 | GET | `/api/platform/queue` |
 | GET | `/api/platform/scheduler` |
 | GET | `/api/platform/scheduler/tasks/{task_id}/runs` |

@@ -176,6 +176,15 @@ class AgentRunConsumer:
         self._session_factory = get_session_factory()
 
     async def process_message(self, body: dict) -> None:
+        from src.services.maintenance import active_agent
+
+        token = active_agent.set(UUID(body["run_id"]))
+        try:
+            await self._process_run(body)
+        finally:
+            active_agent.reset(token)
+
+    async def _process_run(self, body: dict) -> None:
         from src.services.authorization.enforce import load_caller
         from src.services.authorization.runtime_auth import load_runtime_principal
 

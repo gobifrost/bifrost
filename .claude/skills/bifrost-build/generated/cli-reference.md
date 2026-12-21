@@ -2137,6 +2137,59 @@ Options:
   --help                          Show this message and exit.
 ```
 
+## `maintenance`
+
+```
+Usage: maintenance [OPTIONS] COMMAND [ARGS]...
+
+  Drain and resume the instance for a planned stop.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+
+Commands:
+  drain   Hold async work and refuse new sync calls until resumed.
+  resume  Resume admission for the generation returned by drain.
+  status  Show outstanding work and readiness to stop.
+```
+
+### `maintenance drain`
+
+```
+Usage: maintenance drain [OPTIONS]
+
+  Hold async work and refuse new sync calls until resumed.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+```
+
+### `maintenance resume`
+
+```
+Usage: maintenance resume [OPTIONS] GENERATION
+
+  Resume admission for the generation returned by drain.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+```
+
+### `maintenance status`
+
+```
+Usage: maintenance status [OPTIONS]
+
+  Show outstanding work and readiness to stop.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+```
+
 ## `orgs`
 
 ```

@@ -17,6 +17,7 @@ from src.services.audit_context import ActorContext, clear_actor, set_actor
 def env(monkeypatch):
     calls: list[str] = []
     session = AsyncMock()
+    session.scalar.return_value = None  # No instance maintenance configuration.
     session.add = MagicMock()
 
     @asynccontextmanager

@@ -738,3 +738,14 @@ class MagicLoginPresentation(BaseModel):
 
 class MagicLoginRedeemResponse(BaseModel):
     redirect_path: str
+
+
+class InstanceDrainStatus(BaseModel):
+    generation: UUID | None
+    draining: bool
+    ready_to_stop: bool
+    in_flight: int
+    pending_sync: int
+    platform_jobs: int
+    services: int
+    awaiting_replicas: int

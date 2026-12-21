@@ -13007,6 +13007,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/platform/maintenance/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maintenance Status */
+        get: operations["maintenance_status_api_platform_maintenance_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/platform/maintenance/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Maintenance Drain */
+        post: operations["maintenance_drain_api_platform_maintenance_drain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/platform/maintenance/resume/{generation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Maintenance Resume */
+        post: operations["maintenance_resume_api_platform_maintenance_resume__generation__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/platform/queue": {
         parameters: {
             query?: never;
@@ -23764,6 +23815,25 @@ export interface components {
             packages: components["schemas"]["InstalledPackage"][];
             /** Total Count */
             total_count: number;
+        };
+        /** InstanceDrainStatus */
+        InstanceDrainStatus: {
+            /** Generation */
+            generation: string | null;
+            /** Draining */
+            draining: boolean;
+            /** Ready To Stop */
+            ready_to_stop: boolean;
+            /** In Flight */
+            in_flight: number;
+            /** Pending Sync */
+            pending_sync: number;
+            /** Platform Jobs */
+            platform_jobs: number;
+            /** Services */
+            services: number;
+            /** Awaiting Replicas */
+            awaiting_replicas: number;
         };
         /**
          * IntegrationConfigResponse
@@ -60952,6 +61022,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecycleAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    maintenance_status_api_platform_maintenance_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceDrainStatus"];
+                };
+            };
+        };
+    };
+    maintenance_drain_api_platform_maintenance_drain_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceDrainStatus"];
+                };
+            };
+        };
+    };
+    maintenance_resume_api_platform_maintenance_resume__generation__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                generation: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceDrainStatus"];
                 };
             };
             /** @description Validation Error */

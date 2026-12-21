@@ -88,6 +88,7 @@ from src.routers.passkeys import router as passkeys_router
 from src.routers.permissions import router as permissions_router
 from src.routers.platform import queue_router as platform_queue_router
 from src.routers.platform import stuck_router as platform_stuck_router
+from src.routers.platform.maintenance import router as instance_maintenance_router
 from src.routers.platform import workers_router as platform_workers_router
 from src.routers.platform_jobs import router as platform_jobs_router
 from src.routers.policy_rules import router as policy_rules_router
@@ -464,6 +465,9 @@ def create_app() -> FastAPI:
     from src.core.app_wiring import install_request_context_middleware
 
     install_request_context_middleware(app)
+    from src.core.maintenance_http import ResponseTracker
+
+    app.add_middleware(ResponseTracker)
 
     # Register routers
     from src.routers.home import router as home_router
@@ -549,6 +553,7 @@ def create_app() -> FastAPI:
     app.include_router(export_import_router)
     app.include_router(docs_router)
     app.include_router(platform_workers_router)
+    app.include_router(instance_maintenance_router)
     app.include_router(platform_queue_router)
     app.include_router(platform_stuck_router)
     app.include_router(mcp_servers_router)
