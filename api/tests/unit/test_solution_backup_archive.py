@@ -125,11 +125,11 @@ async def test_preview_accepts_largest_docs_payload_without_extracting_encrypted
 
     original_parse = zip_install._parse_workspace
 
-    def parse_source_only(workspace):
+    def parse_source_only(workspace, **options: bool):
         assert not (workspace / ".bifrost/file-payloads").exists(), (
             "encrypted payload copy must stay in the ZIP"
         )
-        return original_parse(workspace)
+        return original_parse(workspace, **options)
 
     monkeypatch.setattr(zip_install, "_parse_workspace", parse_source_only)
     preview = zip_install.preview_zip_path(archive)

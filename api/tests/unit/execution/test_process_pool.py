@@ -730,6 +730,17 @@ class TestProcessPoolManagerRouting:
 class TestDangerousMemory:
     """Only dangerous memory stops a run, and then the one that grew most."""
 
+    @pytest.fixture(autouse=True)
+    def _no_live_child(self, monkeypatch):  # type: ignore[no-untyped-def]
+        # These handles have no real child behind them. Without this, the
+        # final sample in _attach_resource_peaks reads whatever runs as the
+        # sampler's PID (the test runner itself, as PID 1 in the container),
+        # so the reported growth depended on the suite's own memory.
+        from src.services.execution import cpu_sampler
+
+        monkeypatch.setattr(cpu_sampler, "read_proc_status_rss", lambda pid: None)
+        monkeypatch.setattr(cpu_sampler, "read_proc_stat", lambda pid: None)
+
     def _busy(self, pool, name: str, growth_mib: int):  # type: ignore[no-untyped-def]
         from src.services.execution.cpu_sampler import CPUSampler
 

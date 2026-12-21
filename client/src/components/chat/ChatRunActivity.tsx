@@ -79,7 +79,7 @@ export function ChatRunActivity({
 					onClick={() => setIsExpanded((value) => !value)}
 					aria-expanded={isExpanded}
 					aria-controls={detailsId}
-					className="flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+					className="flex min-h-11 max-w-full items-center sm:min-h-7 gap-1.5 rounded-sm text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 				>
 					<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0", isExpanded && "rotate-90")} />
 					{label && (

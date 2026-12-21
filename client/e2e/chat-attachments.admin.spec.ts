@@ -518,8 +518,11 @@ test.describe("Chat attachments and model profiles", () => {
 		});
 
 		await page.goto("/chat/artifacts");
+		// The chat header also names the view; check the library's own heading.
 		await expect(
-			page.getByRole("heading", { name: "Artifacts" }),
+			page
+				.locator("[data-page-workspace]")
+				.getByRole("heading", { name: "Artifacts" }),
 		).toBeVisible();
 		await expect(page.getByText("Bifrost Welcome Page.html")).toBeVisible();
 		await page
