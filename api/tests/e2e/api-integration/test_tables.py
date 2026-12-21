@@ -10,7 +10,7 @@ import pytest_asyncio
 import unicodedata
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm.tables import Document
@@ -660,22 +660,37 @@ class TestDocumentQueryOperators:
         assert all(d.data["status"] in ["active", "pending"] for d in documents)
 
     @pytest.mark.asyncio
-    async def test_is_null_operator(self, db_session: AsyncSession, test_table_with_data):
-        """Test is_null operator for checking null/missing fields."""
-        doc_repo = DocumentRepository(db_session, test_table_with_data)
-
+    @pytest.mark.parametrize("is_null", [True, False])
+    async def test_is_null_operator(self, db_session: AsyncSession, test_table_with_data, is_null):
+        """Queries, counts and subscription visibility agree on null values."""
+        from shared.policies.subscription import is_row_visible
+        from src.models.contracts.policies import Expr, TablePolicies
         from src.models.contracts.tables import DocumentQuery
 
-        # Find documents where amount is null/missing
-        query = DocumentQuery(where={"amount": {"is_null": True}})
-        documents, total = await doc_repo.query(query)
-        assert total == 1  # "Acme Beta" has no amount
-        assert documents[0].data["name"] == "Acme Beta"
+        doc_repo = DocumentRepository(db_session, test_table_with_data)
+        await doc_repo.insert({"name": "Explicit Null", "amount": None}, created_by=None)
+        await doc_repo.insert({"name": "Text Null", "amount": "null"}, created_by=None)
+        expected = {"Acme Beta", "Explicit Null"} if is_null else {
+            "Acme Corp", "Beta Inc", "Gamma LLC", "Delta Co", "Text Null",
+        }
+        where = {"amount": {"is_null": is_null}}
 
-        # Find documents where amount is NOT null
-        query = DocumentQuery(where={"amount": {"is_null": False}})
-        documents, total = await doc_repo.query(query)
-        assert total == 4  # All others have amount
+        documents, total = await doc_repo.query(DocumentQuery(where=where))
+        assert {d.data["name"] for d in documents} == expected
+        assert total == await doc_repo.count(where) == len(expected)
+        groups = await doc_repo.count_by("name", where, extra_where=true())
+        assert {group.value: group.count for group in groups} == dict.fromkeys(expected, 1)
+
+        policies = TablePolicies.model_validate({
+            "policies": [{"name": "allow_read", "actions": ["read"]}],
+        })
+        null_filter = {"is_null": {"row": "amount"}}
+        subscription_filter = Expr.model_validate(null_filter if is_null else {"not": null_filter})
+        all_documents, _ = await doc_repo.query(DocumentQuery())
+        assert {
+            d.data["name"] for d in all_documents
+            if is_row_visible(d.data, policies, None, subscription_filter)
+        } == expected
 
     @pytest.mark.asyncio
     async def test_combined_operators(self, db_session: AsyncSession, test_table_with_data):
