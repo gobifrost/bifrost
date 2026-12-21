@@ -461,7 +461,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Personal connections add optional fields and new commands.
     # Organization control for personal routines is optional.
     # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
-    "964d98dd5d25754614d6b5217dcb74d8588a873cea603342f7423b15d40a0443"
+    # The signed embed run-page opt-in adds an optional form setting.
+    "cf4526e28b71bbfce47150fb629102623c3a1c40635b871834ead47f338fb258"
 )
 
 

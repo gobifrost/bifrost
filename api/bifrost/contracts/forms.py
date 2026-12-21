@@ -23,6 +23,7 @@ class FormCreate(BaseModel):
 
     name: str
     description: str | None = None
+    show_execution_after_signed_embed: bool = False
     confirmation_markdown: str = DEFAULT_FORM_CONFIRMATION_MARKDOWN
     workflow_id: str | None = None
     launch_workflow_id: str | None = None
@@ -39,6 +40,7 @@ class FormUpdate(BaseModel):
 
     name: str | None = None
     description: str | None = None
+    show_execution_after_signed_embed: bool | None = None
     confirmation_markdown: str | None = None
     workflow_id: str | None = None
     launch_workflow_id: str | None = None

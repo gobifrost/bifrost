@@ -21934,6 +21934,11 @@ export interface components {
             /** Description */
             description?: string | null;
             /**
+             * Show Execution After Signed Embed
+             * @default false
+             */
+            show_execution_after_signed_embed: boolean;
+            /**
              * Confirmation Markdown
              * @default ## Form submitted
              *
@@ -22214,6 +22219,11 @@ export interface components {
             logo_url?: string | null;
             /** Logo Version */
             logo_version?: string | null;
+            /**
+             * Show Execution After Signed Embed
+             * @default false
+             */
+            show_execution_after_signed_embed: boolean;
             /**
              * Confirmation Markdown
              * @default ## Form submitted
@@ -22524,6 +22534,8 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
+            /** Show Execution After Signed Embed */
+            show_execution_after_signed_embed?: boolean | null;
             /** Confirmation Markdown */
             confirmation_markdown?: string | null;
             /** Workflow Id */

@@ -263,6 +263,7 @@ export function FormBuilder() {
 				const createRequest: FormCreate = {
 					name: formName,
 					description: formDescription || null,
+					show_execution_after_signed_embed: false,
 					confirmation_markdown: "## Form submitted\n\nThank you!",
 					workflow_id: linkedWorkflow || null,
 					form_schema: {
