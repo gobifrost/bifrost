@@ -6,7 +6,7 @@ Keep the shared instructions in `AGENTS.md` and `CLAUDE.md` byte-identical. Upda
 
 ## Contribution Eligibility
 
-Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate human review before publication. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
+Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate review before publication. A maintainer may delegate that review and publication for routine, bounded work. New contributions outside the delegated scope require maintainer review. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
 
 
 ## Worktree rule (CRITICAL)

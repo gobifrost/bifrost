@@ -23,6 +23,17 @@ function isActionPinUpdate(file) {
   return added.length > 0 && JSON.stringify(added) === JSON.stringify(removed);
 }
 
+function isPlaywrightImagePinUpdate(file) {
+  if (file.status !== "modified" || file.additions !== 1 || file.deletions !== 1 ||
+      typeof file.patch !== "string") return false;
+  const lines = file.patch.split("\n");
+  const pin = /^FROM mcr\.microsoft\.com\/playwright:v\d+\.\d+\.\d+-jammy@sha256:[a-f0-9]{64}$/;
+  return ["-", "+"].every(prefix => {
+    const changed = lines.filter(line => line.startsWith(prefix));
+    return changed.length === 1 && pin.test(changed[0].slice(1));
+  });
+}
+
 function isDependabotPullRequest(pr, repository) {
   const fullName = `${repository.owner}/${repository.repo}`;
   return pr.state === "open" && pr.base.ref === "main" &&
@@ -33,11 +44,13 @@ function isDependabotPullRequest(pr, repository) {
 
 function isDependencyOnlyUpdate(files, number) {
   const itemPath = `${ITEMS}/pr-${number}.json`;
-  const isWorkflow = file => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename);
-  return files.some(file => DEPENDENCY_FILES.has(file.filename) || isWorkflow(file)) &&
+  const isDependencyFile = file =>
+    DEPENDENCY_FILES.has(file.filename) ||
+    (file.filename === "client/Dockerfile.playwright" && isPlaywrightImagePinUpdate(file)) ||
+    (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename) && isActionPinUpdate(file));
+  return files.some(isDependencyFile) &&
     files.every(file => file.status !== "renamed" && (
-      file.filename === LEDGER || file.filename === itemPath ||
-      DEPENDENCY_FILES.has(file.filename) || (isWorkflow(file) && isActionPinUpdate(file))
+      file.filename === LEDGER || file.filename === itemPath || isDependencyFile(file)
     ));
 }
 

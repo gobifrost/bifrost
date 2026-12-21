@@ -70,3 +70,20 @@ test("workflow edits must update the same fully pinned action", () => {
     assert.equal(isDependencyOnlyUpdate([{ ...file, patch: bad }], 920), false);
   }
 });
+
+test("accepts only a one-line pinned Playwright image update in the runner Dockerfile", () => {
+  const oldPin = `FROM mcr.microsoft.com/playwright:v1.2.0-jammy@sha256:${"a".repeat(64)}`;
+  const newPin = `FROM mcr.microsoft.com/playwright:v1.2.1-jammy@sha256:${"b".repeat(64)}`;
+  const file = {
+    filename: "client/Dockerfile.playwright", status: "modified", additions: 1, deletions: 1,
+    patch: `@@ -11 +11 @@\n-${oldPin}\n+${newPin}`,
+  };
+  assert.ok(isDependencyOnlyUpdate([file], 920));
+  for (const change of [
+    { patch: undefined },
+    { status: "added" },
+    { additions: 2, patch: `${file.patch}\n+RUN npm install` },
+    { patch: file.patch.replace(newPin, "FROM mcr.microsoft.com/playwright:v1.2.1-jammy") },
+    { patch: file.patch.replace(newPin, newPin.replace("mcr.microsoft.com", "example.com")) },
+  ]) assert.equal(isDependencyOnlyUpdate([{ ...file, ...change }], 920), false);
+});
