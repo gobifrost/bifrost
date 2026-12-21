@@ -1,0 +1,12 @@
+{
+  "key": "pr:1779",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal dependency review and CI bookkeeping policy.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1779"
+    ]
+  }
+}
