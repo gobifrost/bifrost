@@ -244,6 +244,7 @@ class TestSubgroupRegistration:
             "reports",
             "retention",
             "admin",
+            "maintenance",
             "workers",
         }
 
