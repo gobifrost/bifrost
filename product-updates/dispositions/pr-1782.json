@@ -1,0 +1,14 @@
+{
+  "key": "pr:1782",
+  "classification": "highlight",
+  "entry_ids": [
+    "7fd06eab-569e-40c9-8abd-7609137e8e3d"
+  ],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1782",
+      "Jack approved the exact title and body in the implementation thread on 2026-12-21."
+    ]
+  }
+}
