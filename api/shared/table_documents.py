@@ -32,10 +32,12 @@ from sqlalchemy import (
     func,
     literal_column,
     select,
+    text,
     true,
 )
+from sqlalchemy.dialects.postgresql.operators import CONTAINS, HAS_KEY
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import ColumnElement
+from sqlalchemy.sql import ColumnElement, visitors
 from sqlalchemy.sql.elements import BindParameter
 
 from shared.claims.preresolve import preresolve_for_policies
@@ -323,6 +325,29 @@ def _string_lookup(
     return _StringLookup(strings, _count_hint(table_id, digest))
 
 
+def _walk_id_index(stmt: Any, query_params: DocumentQuery, total: int) -> bool:
+    """Decide whether a document-ID page must read its index in order.
+
+    PostgreSQL multiplies the selectivities of ``table_id`` and the ID range as
+    if they were independent. In the shared ``documents`` table they are not, so
+    it can expect fewer matches than one page and sort every row in the range
+    instead of stopping at LIMIT. A walk reads no rows outside that range.
+
+    Leave the choice to PostgreSQL when a walk could not stop early, or when
+    explicit IDs or the GIN index on ``data`` may offer a narrower path.
+    """
+    if query_params.after_document_id is None and query_params.document_id_prefix is None:
+        return False
+    if query_params.document_ids is not None:
+        return False
+    if 0 <= total <= query_params.offset + query_params.limit:
+        return False
+    return not any(
+        getattr(element, "operator", None) in (CONTAINS, HAS_KEY)
+        for element in visitors.iterate(stmt.whereclause)
+    )
+
+
 class DocumentRepository:
     """Repository for document operations within a table."""
 
@@ -571,8 +596,8 @@ class DocumentRepository:
             numeric = func.jsonb_typeof(field) == "number"
             rank = case((numeric, 0), else_=1)
             number = case((numeric, cast(field.astext, Numeric)), else_=None)
-            text = case((numeric, None), else_=field.astext)
-            keys = [rank, number, text]
+            string = case((numeric, None), else_=field.astext)
+            keys = [rank, number, string]
             if query_params.order_dir == "desc":
                 keys = [key.desc() for key in keys]
             base_query = base_query.order_by(*keys, Document.id)
@@ -588,8 +613,14 @@ class DocumentRepository:
         # Apply pagination
         base_query = base_query.offset(query_params.offset).limit(query_params.limit)
 
+        walk = _walk_id_index(base_query, query_params, total)
+        if walk:
+            # Transaction scoped, so a failed page cannot leak it past ROLLBACK.
+            await self.session.execute(text("SET LOCAL enable_sort = off"))
         result = await self.session.execute(base_query)
         documents = list(result.scalars().all())
+        if walk:
+            await self.session.execute(text("SET LOCAL enable_sort TO DEFAULT"))
 
         return documents, total
 

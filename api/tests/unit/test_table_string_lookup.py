@@ -84,3 +84,37 @@ async def test_partial_reads_cannot_train_a_hint(monkeypatch, restriction):
     await repo.count(where)
     stmt = db.execute.await_args.args[0]
     assert "@>" not in str(stmt.compile(dialect=postgresql.dialect()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("params,total,walks", [
+    ({"document_id_prefix": "a"}, None, True),
+    ({"after_document_id": "a"}, None, True),
+    ({"document_id_prefix": "a", "where": {"kind": "event"}}, None, True),
+    ({"document_id_prefix": "a"}, 51, True),
+    # Every match fits on this page, so a walk cannot stop early.
+    ({"document_id_prefix": "a"}, 50, False),
+    # Explicit IDs and GIN predicates can be narrower than the ID range.
+    ({"document_id_prefix": "a", "document_ids": ["a1"]}, None, False),
+    ({"document_id_prefix": "a", "where": {"rank": 7}}, None, False),
+    ({"document_id_prefix": "a", "where": {"kind": {"has_key": True}}}, None, False),
+    # Other orderings need the sort.
+    ({}, None, False),
+])
+async def test_document_id_pages_walk_the_index_unless_a_narrower_path_exists(
+    params, total, walks,
+):
+    db = AsyncMock()
+    result = Mock()
+    result.scalar.return_value = total
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+    repo = documents.DocumentRepository(db, Table(id=uuid4(), name="example"))
+    await repo.query(DocumentQuery(limit=50, skip_count=total is None, **params))
+    statements = [str(call.args[0]) for call in db.execute.await_args_list]
+    settings = [s for s in statements if s.startswith("SET LOCAL")]
+    if walks:
+        assert settings == ["SET LOCAL enable_sort = off", "SET LOCAL enable_sort TO DEFAULT"]
+        assert statements.index(settings[0]) == len(statements) - 3
+    else:
+        assert settings == []

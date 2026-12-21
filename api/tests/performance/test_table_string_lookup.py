@@ -19,8 +19,15 @@ async def test_string_equality_plan_depends_on_observed_value_frequency(
     db_session: AsyncSession, monkeypatch,
 ):
     table = Table(id=uuid4(), name=f"lookup-{uuid4()}", created_by="test@example.com")
-    db_session.add(table)
+    # Every table shares ``documents``. Other tables' rows make PostgreSQL
+    # underestimate this table's ID range, whichever tests ran before this one.
+    neighbor = Table(id=uuid4(), name=f"neighbor-{uuid4()}", created_by="test@example.com")
+    db_session.add_all([table, neighbor])
     await db_session.flush()
+    await db_session.execute(text("""
+        INSERT INTO documents (table_id, id, data)
+        SELECT :table_id, 'a-' || lpad(n::text, 6, '0'), '{}' FROM generate_series(1, 600000) AS n
+    """), {"table_id": neighbor.id})
     common, rare = str(uuid4()), str(uuid4())
     await db_session.execute(text("""
         INSERT INTO documents (table_id, id, data)
@@ -36,22 +43,28 @@ async def test_string_equality_plan_depends_on_observed_value_frequency(
     repo = DocumentRepository(db_session, table)
     connection = await db_session.connection()
     captured = []
+    planner = "SET LOCAL enable_sort TO DEFAULT"
     # Model a slow scan and a fast indexed count independently of host speed.
     clock = 0.0
     monkeypatch.setattr(table_documents, "monotonic", lambda: clock)
 
     def capture(conn, cursor, statement, parameters, context, executemany):
-        nonlocal clock
+        nonlocal clock, planner
+        if statement.startswith("SET LOCAL enable_sort"):
+            planner = statement
         if statement.startswith("SELECT"):
-            captured.append((statement, parameters))
+            captured.append((statement, parameters, planner))
             clock += 0.001 if "@>" in statement else 1.0
 
-    async def explain(pair):
-        sql, params = pair
+    async def explain(read):
+        sql, params, setting = read
+        await connection.exec_driver_sql(setting)
         result = await connection.exec_driver_sql(
             "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params,
         )
-        return result.scalar_one()[0]["Plan"]
+        plan = result.scalar_one()[0]["Plan"]
+        await connection.exec_driver_sql("SET LOCAL enable_sort TO DEFAULT")
+        return plan
 
     event.listen(connection.sync_connection, "before_cursor_execute", capture)
     try:
@@ -82,6 +95,8 @@ async def test_string_equality_plan_depends_on_observed_value_frequency(
         ))
         assert total == -1 and len(page) == 50
         assert "@>" not in captured[-1][0]
+        # The planner setting must not outlive the page that needed it.
+        assert await db_session.scalar(text("SHOW enable_sort")) == "on"
         plan = await explain(captured[-1])
         assert _index_scan_nodes(plan, "ix_documents_table_id_id_c")
         assert _shared_blocks(plan) < 100
