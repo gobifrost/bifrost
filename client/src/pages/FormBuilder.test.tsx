@@ -291,6 +291,9 @@ describe("FormBuilder save recovery", () => {
 			expect(mockNavigate).toHaveBeenCalledWith("/forms"),
 		);
 		expect(create).toHaveBeenCalledTimes(1);
+		expect(create).toHaveBeenCalledWith({
+			body: expect.objectContaining({ show_execution_after_signed_embed: false }),
+		});
 		expect(update).toHaveBeenCalledWith(
 			expect.objectContaining({
 				params: { path: { form_id: "created-form" } },

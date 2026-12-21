@@ -489,6 +489,7 @@ async def create_form(
     form = FormORM(
         name=request.name,
         description=request.description,
+        show_execution_after_signed_embed=request.show_execution_after_signed_embed,
         confirmation_markdown=request.confirmation_markdown,
         workflow_id=request.workflow_id,
         launch_workflow_id=request.launch_workflow_id,
@@ -895,6 +896,8 @@ async def update_form(
         form.name = request.name
     if "description" in request.model_fields_set:
         form.description = request.description
+    if request.show_execution_after_signed_embed is not None:
+        form.show_execution_after_signed_embed = request.show_execution_after_signed_embed
     if request.confirmation_markdown is not None:
         form.confirmation_markdown = request.confirmation_markdown
     if "workflow_id" in request.model_fields_set:
@@ -1711,7 +1714,7 @@ async def submit_form(
                     exc_info=True,
                 )
 
-            if ctx.user.grant == "hmac":
+            if ctx.user.grant == "hmac" and form.show_execution_after_signed_embed:
                 if not ctx.user.jti:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,

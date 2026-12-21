@@ -17,12 +17,15 @@ An issued form session can call only these routes for its bound form:
 - `POST /api/forms/{form_id}/submissions`
 
 It cannot call generic workflow execution, management form endpoints, or
-another form. Public submissions receive only the configured confirmation.
-HMAC submissions receive an execution ID and may read or stream only that
-session's exact execution; the HMAC token cannot list history or read an
-unrelated execution. Signed HMAC values are available to workflows under
-`context.embed`; validated visitor fields are under `context.form_inputs`;
-server-held launch output is under `context.startup`.
+another form. Public and HMAC submissions receive the configured confirmation
+by default. When a form enables **Show Execution After Submission**, its HMAC
+submitter receives an execution ID and can read or stream that session's
+execution. Administrators can find accepted submissions in History for either
+setting.
+
+Signed HMAC values are available to workflows under `context.embed`.
+Validated visitor fields are under `context.form_inputs`, and server-held
+launch output is under `context.startup`.
 
 The secret's Signed Fields setting defines which query values can enter
 `context.embed`. All Fields signs every query value except the signature
@@ -42,10 +45,11 @@ restricted, then confirm anonymous access and copy the iframe code. The HMAC
 tab manages shared secrets and signed-query integration examples for trusted
 systems.
 
-The **Confirmation Message** editor is in the **Website Embed** tab. It uses the
-shared rich Markdown editor with an explicit runtime preview, supports HTTPS
-images, and applies only to anonymous public submissions. HMAC and private-link
-submissions navigate to their authorized execution result instead.
+Edit **Confirmation Message** in **Website Embed** or in **HMAC** while the
+form shows confirmations. Both tabs edit the same Markdown, which supports
+HTTPS images and a preview. Enable **Show Execution After Submission** in
+**HMAC** to send signed submitters to the run page. Private links continue to
+open the authorized execution result.
 
 **Spam Protection** is enabled by default for public embeds. It uses a
 self-hosted ALTCHA proof-of-work challenge: visitors do not contact a CAPTCHA
@@ -87,7 +91,7 @@ explicit because it invalidates every existing public embed code.
 
 Publication keys, origin settings, and approval fingerprints are
 environment-specific and do not enter portable form manifests or Solutions.
-The confirmation Markdown does round-trip with the form.
+The confirmation Markdown and signed submission setting travel with the form.
 
 ## Security model and limits
 
@@ -148,13 +152,11 @@ challenge. `Verification has already been used` is a replay rejection.
 
 ## Rollout and rollback
 
-Apply both public-form migrations before deploying code that reads form
-publication, confirmation, or Spam Protection fields. During rollout, verify
-an authenticated form still
-navigates to execution history, a public iframe shows inline confirmation, and
-an enabled public CAPTCHA gates submission, and an HMAC iframe bypasses CAPTCHA
-and navigates to its own result while receiving `403` for an unrelated
-execution ID.
+Apply the form migrations before deploying. Existing HMAC forms use inline
+confirmation after upgrade. Enable **Show Execution After Submission** on any
+form whose signed audience should continue to see the run page. During rollout,
+verify authenticated form navigation, inline confirmation in both embed modes,
+public Spam Protection, and the run-page opt-in for HMAC.
 
 To disable public access without affecting normal or HMAC forms, unpublish the
 form. For a broader rollback, disable public bootstrap at the routing layer

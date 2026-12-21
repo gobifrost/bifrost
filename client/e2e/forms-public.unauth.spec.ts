@@ -492,7 +492,7 @@ test.describe.serial("Public form iframe", () => {
 		await expectParentToRemainFixed();
 	});
 
-	test("shows only the signed session's execution result after an HMAC submission", async ({
+	test("shows the saved confirmation after a signed submission by default", async ({
 		browser,
 		page,
 	}) => {
@@ -543,35 +543,17 @@ test.describe.serial("Public form iframe", () => {
 			).toHaveCount(0);
 			await frame.getByRole("button", { name: "Submit" }).click();
 
-			await expect
-				.poll(
-					() =>
-						page
-							.frames()
-							.some((candidate) =>
-								/\/history\/[0-9a-f-]{36}$/.test(
-									candidate.url(),
-								),
-							),
-					{ timeout: 20_000 },
-				)
-				.toBe(true);
-			await expect(
-				frame.getByRole("tabpanel", { name: "Result" }),
-			).toBeVisible({
-				timeout: 30_000,
-			});
-			await expect(
-				frame.getByText("hmac@example.com").first(),
-			).toBeVisible();
-			// The result page announces execution status. It must not show the
-			// public form's confirmation message instead of the signed result.
 			await expect(
 				frame.getByRole("heading", { name: "Thank you", exact: true }),
-			).toHaveCount(0);
+			).toBeVisible();
 			await expect(
 				frame.getByText("Your form was submitted.", { exact: true }),
-			).toHaveCount(0);
+			).toBeVisible();
+			expect(
+				page.frames().some((candidate) =>
+					new URL(candidate.url()).pathname.startsWith("/history/"),
+				),
+			).toBe(false);
 		} finally {
 				await secretsReader.context.close();
 		}

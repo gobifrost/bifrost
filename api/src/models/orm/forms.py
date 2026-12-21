@@ -100,6 +100,9 @@ class Form(Base):
     logo_thumbnail_data: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
     logo_thumbnail_content_type: Mapped[str | None] = mapped_column(String(50), default=None)
     logo_thumbnail_version: Mapped[str | None] = mapped_column(String(64), default=None)
+    show_execution_after_signed_embed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     confirmation_markdown: Mapped[str] = mapped_column(
         Text,
         nullable=False,

@@ -63,6 +63,7 @@ class FormPublic(BaseModel):
     id: str
     name: str
     description: str | None = None
+    show_execution_after_signed_embed: bool = False
     confirmation_markdown: str
     workflow_id: str | None
     launch_workflow_id: str | None
