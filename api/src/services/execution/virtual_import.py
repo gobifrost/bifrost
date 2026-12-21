@@ -40,6 +40,16 @@ logger = logging.getLogger(__name__)
 # Thread-local storage for recursion guard
 _thread_local = threading.local()
 
+# Source paths compiled by VirtualModuleLoader in this process. Log capture uses
+# them to tell workspace modules from platform and installed code.
+_loaded_source_paths: set[str] = set()
+
+
+def is_workspace_source(pathname: str) -> bool:
+    """Whether a log record's pathname is a module loaded from the workspace."""
+    return pathname in _loaded_source_paths
+
+
 # Standard library module prefixes that we should NEVER try to load from Redis.
 # These modules are needed by Python's import system itself or by Redis client.
 # Adding to this list prevents infinite recursion.
@@ -257,6 +267,9 @@ class VirtualModuleLoader(Loader):
             # Packages need __path__ for submodule imports
             # Use the directory portion of the relative path
             module.__path__ = [str(Path(self.path).parent)]
+
+        # Record the path first so logs emitted during import are captured too
+        _loaded_source_paths.add(self.path)
 
         # Compile and execute
         try:
