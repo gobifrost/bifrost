@@ -217,13 +217,13 @@ async def _clean(async_session_factory):
     await _clear_pool_state(async_session_factory)
 
 
-async def _accept_pool_run() -> str:
+async def _accept_pool_run(*, sync: bool = False) -> str:
     execution_id = str(uuid4())
     await _publish_pending(
         execution_id=execution_id, workflow_id=None, parameters={}, org_id=None,
         user_id="00000000-0000-0000-0000-000000000001", user_name="Dev", user_email="",
         form_id=None, startup=None, form_inputs={}, embed={}, api_key_id=None,
-        sync=False, is_platform_admin=True, file_path=None, lineage=None,
+        sync=sync, is_platform_admin=True, file_path=None, lineage=None,
     )
     return execution_id
 
@@ -3134,3 +3134,69 @@ def test_worker_job_leaves_cleanup_time_after_custom_physical_grace(monkeypatch)
     env = {entry["name"]: entry.get("value") for entry in pod["containers"][0]["env"]}
     assert env["BIFROST_WORKER_DRAIN_GRACE_SECONDS"] == "900"
     assert pod["terminationGracePeriodSeconds"] == 960
+
+
+@pytest.fixture
+async def isolated_maintenance(db):
+    from src.services import maintenance as instance
+
+    executions: list[UUID] = []
+    try:
+        yield executions
+    finally:
+        async with db.context() as session:
+            await session.execute(delete(Execution).where(Execution.id.in_(executions)))
+            await session.execute(delete(SystemConfig).where(SystemConfig.id == instance._STATE_ID))
+
+
+async def test_instance_drain_preserves_accepted_sync_and_holds_async_work(db, isolated_maintenance) -> None:
+    from fastapi import HTTPException
+    from src.services import maintenance as instance
+
+    worker = await _job_worker(db.sessions, state="ready")
+    queued = await _accept_pool_run()
+    accepted = await _accept_pool_run(sync=True)
+    isolated_maintenance.extend([UUID(queued), UUID(accepted)])
+    async with db.context() as session:
+        drain = await instance.transition(session)
+    try:
+        assert drain.pending_sync == 1
+        with pytest.raises(HTTPException) as refused:
+            await _accept_pool_run(sync=True)
+        assert refused.value.status_code == 503
+        assert refused.value.headers == {"Retry-After": "30"}
+        held = await _accept_pool_run()
+        isolated_maintenance.append(UUID(held))
+        claim = await _claim(worker.id)
+        assert claim and str(claim.subject_id) == accepted
+        assert await _claim(worker.id) is None
+        async with db.context() as session:
+            assert (await instance.status(session)).in_flight == drain.in_flight + 1
+            await session.execute(update(WorkDispatch).values(
+                created_at=datetime.now(timezone.utc) - work_dispatch.POOL_CLAIM_DEADLINE * 2
+            ))
+        await work_dispatch.reconcile_work_dispatches()
+    finally:
+        async with db.context() as session:
+            await instance.transition(session, resume=drain.generation)
+    await work_dispatch.reconcile_work_dispatches()
+    first = await _claim(worker.id)
+    second = await _claim(worker.id)
+    assert first and second
+    assert {str(first.subject_id), str(second.subject_id)} == {queued, held}
+    assert await _claim(worker.id) is None
+
+
+async def test_sync_intake_and_drain_fence_each_other_until_commit(db) -> None:
+    from sqlalchemy import func
+    from src.services import maintenance as instance
+
+    async with db.sessions() as intake, db.sessions() as operator:
+        await instance.admit_sync(intake)
+        assert not await operator.scalar(select(func.pg_try_advisory_xact_lock(instance._LOCK)))
+        await intake.commit()
+        drain = await instance.transition(operator)
+        assert drain.draining
+        assert not await intake.scalar(select(func.pg_try_advisory_xact_lock_shared(instance._LOCK)))
+        await operator.rollback()
+        assert not await instance.draining(intake)

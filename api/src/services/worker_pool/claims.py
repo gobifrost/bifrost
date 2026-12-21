@@ -255,6 +255,11 @@ async def claim_next(
     reserved = False
     try:
         async with get_db_context() as db:
+            from src.services.maintenance import draining, synchronous
+
+            if await draining(db):
+                candidate = candidate.where(synchronous())
+                unassigned = (*unassigned, synchronous())
             if not await fence_remote_owner(db, for_update=True, claiming=True):
                 return None
             picked = (await db.execute(candidate)).one_or_none()

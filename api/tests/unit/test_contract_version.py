@@ -462,7 +462,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Organization control for personal routines is optional.
     # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
     # The signed embed run-page opt-in adds an optional form setting.
-    "cf4526e28b71bbfce47150fb629102623c3a1c40635b871834ead47f338fb258"
+    # Instance drain adds a new operator response without changing existing DTOs.
+    "dce8afc120b87c6ce58061931a451cd0b9651ebe5a9afd98f12b183043423ff1"
 )
 
 

@@ -274,3 +274,24 @@ class TestDrainWorker:
 
         assert result.exit_code == 1
         assert "disappeared from worker inventory" in result.output
+
+
+def test_maintenance_commands_use_the_active_generation() -> None:
+    from bifrost.commands.maintenance import maintenance_group
+
+    path = "/api/platform/maintenance"
+    client = _FakeClient([
+        (f"{path}/drain", {"generation": _INSTANCE_ID}),
+        (f"{path}/status", {"ready_to_stop": True}),
+        (f"{path}/resume/{_INSTANCE_ID}", {"draining": False}),
+    ])
+    with mock.patch.object(
+        bifrost_client_module.BifrostClient, "get_instance",
+        classmethod(lambda cls, require_auth=False: client),
+    ):
+        runner = CliRunner()
+        for args in [["drain"], ["status"], ["resume", _INSTANCE_ID]]:
+            result = runner.invoke(maintenance_group, ["--json", *args], catch_exceptions=False)
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output)
+    assert [call[0] for call in client.calls] == ["POST", "GET", "POST"]

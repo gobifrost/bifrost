@@ -269,6 +269,9 @@ async def _reconcile_one(
         )
         return
     async with get_db_context() as db:
+        from src.services.maintenance import state
+
+        maintenance = await state(db)
         waiting = await family.lock_waiting(db, subject_id)
         if waiting is None:
             return  # An executor is claiming it right now.
@@ -284,7 +287,12 @@ async def _reconcile_one(
             await db.delete(row)
             return
         held_by = row.assigned_worker_id
-        failure = await _settle_pool_dispatch(db, family, row, largest)
+        if held_by is None and maintenance.get("generation") and not row.message.get("sync"):
+            return
+        resumed = maintenance.get("resumed_at")
+        failure = await _settle_pool_dispatch(
+            db, family, row, largest, datetime.fromisoformat(resumed) if resumed else None
+        )
         released = held_by is not None and row.assigned_worker_id is None
     if released:
         await wake_pool_workers(family_name)
@@ -293,7 +301,8 @@ async def _reconcile_one(
 
 
 async def _settle_pool_dispatch(
-    db: AsyncSession, family: DispatchFamily, row: WorkDispatch, largest: int | None
+    db: AsyncSession, family: DispatchFamily, row: WorkDispatch, largest: int | None,
+    resumed_at: datetime | None = None,
 ) -> tuple[dict[str, Any], str] | None:
     """Release work held by a dead worker; fail work no executor can ever
     hold (``largest``: see ``largest_budget``) or no capacity picked up."""
@@ -316,6 +325,8 @@ async def _settle_pool_dispatch(
         await db.delete(row)
         return payload, reason
     ready_since = row.created_at
+    if resumed_at and not row.message.get("sync"):
+        ready_since = max(ready_since, resumed_at)
     if row.family == WAKE_AGENT_RUN:
         from src.services.execution.agent_run_dispatch import addressed_turn_ready_since
 
@@ -401,6 +412,8 @@ async def reconcile_work_dispatches(*, limit: int = RECONCILE_BATCH) -> None:
             for handler, _version in SUPPORTED_HANDLERS
             for lane in ("normal", "fast_path")
         }
+        from src.services.maintenance import draining, synchronous
+
         due = WorkDispatch.created_at <= now - POOL_RECHECK_AFTER
         for (handler, lane), largest in budgets.items():
             if largest is not None:
@@ -410,6 +423,8 @@ async def reconcile_work_dispatches(*, limit: int = RECONCILE_BATCH) -> None:
                     & (WorkDispatch.execution_lane == lane)
                     & (WorkDispatch.memory_request_bytes > largest)
                 )
+        if await draining(db):
+            due = due & (synchronous() | WorkDispatch.assigned_worker_id.is_not(None))
         candidates = (
             await db.execute(
                 select(

@@ -45,6 +45,14 @@ async def heartbeat_scheduler_replica(
         "memory_limit_bytes": limit if limit > 0 else None,
     }
     async with get_db_context() as db:
+        if not runs_platform_jobs:
+            from src.core.maintenance_http import close_idle_transports
+            from src.services.maintenance import active_responses, state
+
+            generation = (await state(db)).get("generation")
+            if generation:
+                close_idle_transports()
+            values["drain_ack"] = UUID(generation) if generation and not active_responses else None
         await db.execute(
             insert(SchedulerReplica)
             .values(**values)

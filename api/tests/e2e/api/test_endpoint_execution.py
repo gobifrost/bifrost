@@ -426,3 +426,37 @@ class TestEndpointExecutionResult:
                 assert result_data.get("message") == "Output test"
                 assert result_data.get("count") == 2
                 assert len(result_data.get("messages", [])) == 2
+
+
+@pytest.mark.e2e
+def test_maintenance_blocks_sync_and_mcp_until_resume(
+    e2e_client, platform_admin, org1_user, endpoint_workflow_id, endpoint_api_key, human_minter
+):
+    from uuid import uuid4
+
+    human_minter(platform_admin)
+    path = "/api/platform/maintenance"
+    headers = platform_admin.headers
+    assert e2e_client.post(f"{path}/drain", headers=org1_user.headers).status_code == 403
+    response = e2e_client.post(f"{path}/drain", headers=headers)
+    assert response.status_code == 200, response.text
+    generation = response.json()["generation"]
+    mcp_headers = {**headers, "Accept": "application/json, text/event-stream"}
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    try:
+        assert e2e_client.post(f"{path}/drain", headers=headers).json()["generation"] == generation
+        assert e2e_client.post(f"{path}/resume/{uuid4()}", headers=headers).status_code == 409
+        assert e2e_client.get(f"{path}/status", headers=headers).json()["draining"]
+        refused = e2e_client.post(
+            f"/api/endpoints/{endpoint_workflow_id}", headers={"X-Bifrost-Key": endpoint_api_key},
+            json={"message": "maintenance"},
+        )
+        assert refused.status_code == 503, refused.text
+        assert refused.headers["Retry-After"] == "30"
+        assert "execution_id" not in refused.json()
+        assert e2e_client.post("/mcp", headers=mcp_headers, json=payload).status_code == 503
+    finally:
+        resumed = e2e_client.post(f"{path}/resume/{generation}", headers=headers)
+        assert resumed.status_code == 200, resumed.text
+    assert not resumed.json()["draining"]
+    assert e2e_client.post("/mcp", headers=mcp_headers, json=payload).status_code == 200

@@ -39,6 +39,7 @@ from .services import services_group
 from .tables import tables_group
 from .users import users_group
 from .workflows import workflows_group
+from .maintenance import maintenance_group
 from .workers import workers_group
 
 # Map first-arg subcommand name to Click group. Argparse-style ``main`` in
@@ -66,6 +67,7 @@ ENTITY_GROUPS: dict[str, click.Group] = {
     "retention": retention_group,
     "reports": reports_group,
     "admin": admin_group,
+    "maintenance": maintenance_group,
     "workers": workers_group,
 }
 

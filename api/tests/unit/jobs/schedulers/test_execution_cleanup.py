@@ -313,3 +313,30 @@ class TestExecutionCleanupAgentRuns:
         assert kwargs["status"] == "cancelled"
         assert kwargs["payload"].type == "cancelled"
         assert kwargs["payload"].run_status == "cancelled"
+
+
+async def test_maintenance_protects_queued_agents_during_hold_and_after_resume(
+    db_session, async_session_factory, seed_agent, monkeypatch,
+):
+    from sqlalchemy import delete
+    from src.models.orm.config import SystemConfig
+    from src.models.orm.work_dispatches import WorkDispatch
+    from src.services import maintenance
+    from src.services.execution.agent_run_dispatch import stage_agent_run
+
+    _patch_cleanup_dependencies(monkeypatch, async_session_factory)
+    queued, _, _ = await _seed_agent_runs(db_session, seed_agent)
+    stage_agent_run(db_session, run_id=queued.id, context={"sync": False}, message={"sync": False})
+    drain = await maintenance.transition(db_session)
+    await db_session.commit()
+    try:
+        await cleanup.cleanup_stuck_executions()
+        assert (await _load_run(async_session_factory, queued.id)).status == "queued"
+        await maintenance.transition(db_session, resume=drain.generation)
+        await db_session.commit()
+        await cleanup.cleanup_stuck_executions()
+        assert (await _load_run(async_session_factory, queued.id)).status == "queued"
+    finally:
+        await db_session.execute(delete(WorkDispatch).where(WorkDispatch.subject_id == queued.id))
+        await db_session.execute(delete(SystemConfig).where(SystemConfig.id == maintenance._STATE_ID))
+        await db_session.commit()

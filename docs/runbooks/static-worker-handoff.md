@@ -7,6 +7,34 @@ workflow and agent executions, summaries and backfills, local platform jobs,
 and supervised services. The timestamp survives retirement. Until an executor
 writes the receipt, the timestamp is null.
 
+## Full-Stop Upgrades
+
+Use this procedure once all API replicas and the CLI support instance drain.
+The operator needs global `platform.readwrite` for changes and `platform.read`
+to check status.
+
+1. Run `bifrost maintenance drain --json` and save the returned `generation`.
+   Repeating the command during the same drain returns the same generation.
+2. Check `bifrost maintenance status --json` until `ready_to_stop` is true
+   for that generation. Keep the API, workers, database and Redis running
+   while they finish. Check `in_flight`, `pending_sync`, `platform_jobs`,
+   `services` and `awaiting_replicas` if the wait exceeds your deadline.
+   A forced stop can interrupt remaining work.
+3. Stop incoming traffic and the stack, back up the data, upgrade, and start
+   the stack. The maintenance state persists across restarts.
+4. When the upgraded stack is healthy, run `bifrost maintenance resume <generation>`
+   using the UUID from step 1 and restore traffic. To abort before stopping,
+   use the same resume command. An old generation cannot resume a later drain.
+
+New synchronous execution requests receive HTTP 503 with `Retry-After` before
+a run is created. Already admitted synchronous calls can finish. MCP clients
+must reconnect after resume. Idle transports close during drain, and replicas
+acknowledge after outstanding replies finish. Acknowledgement can take a
+heartbeat interval. Supervised services stop cooperatively and retain their
+desired state. Async requests and events can queue while the API is available.
+Queued work becomes eligible on resume. The scheduler retains its normal
+ten-minute catch-up window and coalesces missed occurrences per source.
+
 ## Blue/green handoff
 
 Use an updated CLI with global `platform.read` to list workers and

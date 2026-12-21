@@ -692,7 +692,9 @@ async def claim_eligible_service(
     """
     from src.worker.remote.fencing import fence_remote_owner
 
-    if not await fence_remote_owner(db, claiming=True):
+    from src.services.maintenance import draining
+
+    if await draining(db) or not await fence_remote_owner(db, claiming=True):
         return None
     now = now or _now()
     result = await db.execute(

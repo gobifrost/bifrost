@@ -15,6 +15,8 @@ class SchedulerReplica(Base):
 
     __tablename__ = "scheduler_replicas"
 
+    drain_ack: Mapped[UUID | None] = mapped_column(nullable=True)
+
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     hostname: Mapped[str] = mapped_column(String(255), nullable=False)
     pid: Mapped[int] = mapped_column(Integer, nullable=False)

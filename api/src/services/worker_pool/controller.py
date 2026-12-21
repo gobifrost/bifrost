@@ -294,6 +294,9 @@ class WorkerCapacityController(ABC):
             ).scalar_one()
             if not locked:
                 return []
+            from src.services.maintenance import draining, synchronous
+
+            held = await draining(db)
             platform_job_ids = await pending_local_platform_job_ids(db, policy, _now())
             from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY, addressed_turn_is_ready
 
@@ -306,6 +309,7 @@ class WorkerCapacityController(ABC):
                         WorkDispatch.handler.label("handler"),
                     )
                     .where(
+                        synchronous() if held else literal(True),
                         WorkDispatch.assigned_worker_id.is_(None),
                         (WorkDispatch.family != AGENT_RUN_FAMILY) | addressed_turn_is_ready(WorkDispatch.subject_id),
                         WorkDispatch.execution_lane == "normal",
@@ -321,12 +325,13 @@ class WorkerCapacityController(ABC):
                             # Any physical worker runs local platform jobs.
                             literal(None),
                         ).where(
+                            literal(not held),
                             PlatformJob.id.in_(platform_job_ids),
                             PlatformJob.status == "queued",
                             PlatformJob.execution_backend == "local",
                             PlatformJob.available_at <= _now(),
                         ),
-                        pending_service_statement(_now()).with_only_columns(
+                        pending_service_statement(_now()).where(literal(not held)).with_only_columns(
                             ServiceDefinition.id,
                             workflow_request_sql(Workflow),
                             ServiceDefinition.updated_at,

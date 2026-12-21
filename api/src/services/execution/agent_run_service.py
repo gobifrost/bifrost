@@ -99,6 +99,10 @@ async def stage_agent_run_request(
     Nothing is committed here. Hand the run off with
     :func:`hand_off_staged_agent_run` once the caller's transaction commits.
     """
+    if sync:
+        from src.services.maintenance import admit_sync
+
+        await admit_sync(db, root_id=lineage.root_execution_id if lineage else None)
     if run_id is None:
         run_id = str(uuid4())
 
