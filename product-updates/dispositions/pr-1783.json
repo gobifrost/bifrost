@@ -1,0 +1,12 @@
+{
+  "key": "pr:1783",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: execution logs keep lines from imported workspace modules and the engine's own error rows; no new feature.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1783"
+    ]
+  }
+}
