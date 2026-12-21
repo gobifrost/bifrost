@@ -1146,9 +1146,9 @@ frozenlist==1.8.0 \
     # via
     #   aiohttp
     #   aiosignal
-genai-prices==0.2.5 \
-    --hash=sha256:7e3ee897a16a39a1ac1cff328a3f9d839412f6f619028821dcb45b84338f5d3a \
-    --hash=sha256:864883e3b52031840b8240283c0a3b4ba22315b588e7fe2876025e38194179fc
+genai-prices==0.4.0 \
+    --hash=sha256:5acb8af3e2af554222f24b4f5a9a9ec2ee80b4b1200ef4a9a16e4cdd3e6c6b41 \
+    --hash=sha256:acf76956122ddb79c9e6a0fc4991955f79fe083b9cc4ba0f083b2af264744024
     # via
     #   pydantic-ai-harness
     #   pydantic-ai-slim
@@ -1419,6 +1419,7 @@ idna==3.19 \
     #   email-validator
     #   httpx
     #   httpx2
+    #   pydantic-ai-slim
     #   requests
     #   yarl
 importlib-metadata==8.7.1 \
@@ -2206,9 +2207,9 @@ multidict==6.7.1 \
     # via
     #   aiohttp
     #   yarl
-openai==3.60.0 \
-    --hash=sha256:077657587f7d2d55b943a135c3e183f87cf7dc66644caa3c0bbc2bde1fe65de9 \
-    --hash=sha256:476e79f256a4ce74848b7abae9f074352a69dca6e7e8987d565ee883a3b7e496
+openai==3.74.1 \
+    --hash=sha256:9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a \
+    --hash=sha256:d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba
     # via pydantic-ai-slim
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2 \
@@ -2601,13 +2602,13 @@ pydantic[email]==2.14.3 \
     #   pydantic-graph
     #   pydantic-settings
     #   scim2-models
-pydantic-ai-harness==0.80.0 \
-    --hash=sha256:94c2b71b324bfc9d43bd8aaa2abd066810dbb20d47fc2ebd841951713b5d3f64 \
-    --hash=sha256:df10a7c724d7a735532d20d162eace94477c5d8509551f5bb5ef351ef5f5e933
+pydantic-ai-harness==0.82.0 \
+    --hash=sha256:5f6d157b5fa68e22214e40f77965c217d235efd05209ecd174a74cd51c0f08da \
+    --hash=sha256:e13acbb58d58815fcc78e3745f8864f703780e20a6428ef02026451ab4577944
     # via bifrost-api (pyproject.toml)
-pydantic-ai-slim[anthropic,google,openai,retries]==2.80.0 \
-    --hash=sha256:5489d171e4362585de0662c5056914e08dda0fbd6b35fd48b73fdbace9bb8b48 \
-    --hash=sha256:5f4978cc2d5ff31fa79ae0233067ae6d292b33eab39881ded5d028e6bde7de32
+pydantic-ai-slim[anthropic,google,openai,retries]==2.82.0 \
+    --hash=sha256:7da52411bdeca2100e89c7e2fe2606c34157e3b96ff60eec320f998051b4d6c4 \
+    --hash=sha256:be9bc7c12e41fdd7c80e3f2fe97de7a6c808c6d9e8bb4550635f933d1e80a878
     # via
     #   bifrost-api (pyproject.toml)
     #   pydantic-ai-harness
@@ -2753,9 +2754,9 @@ pydantic-core==2.50.4 \
     --hash=sha256:fc04affef30be98c1f36f0c422a4061ef618fdc1dde79f5ad5458dd496fecffa \
     --hash=sha256:ffb616d8d55965839670301dc3bae3abacff560a7e137a89056058a8a9da4d96
     # via pydantic
-pydantic-graph==2.80.0 \
-    --hash=sha256:2c8915fdb3416503296ec1fc65a44e0c704396cbe529ed043ee07dee5b45ac89 \
-    --hash=sha256:61e450faf5f2239ca0bcd2b37a54a4f66d6e0502b36241e955ac2793c3d37333
+pydantic-graph==2.82.0 \
+    --hash=sha256:43e3ce7ac122bce5e32448a28f4846a344a51d7cab9eba8cfa991db499712a7b \
+    --hash=sha256:6da1233719e07bb2c37f522a3602cc5524d6c7f88d9b4e451b769ece475a8204
     # via pydantic-ai-slim
 pydantic-monty==1.7.0 \
     --hash=sha256:e74fb9dc4f0b28dc600816ffc39a5aae5e67275b5b71152cb9e21a1dfd6e0665 \
