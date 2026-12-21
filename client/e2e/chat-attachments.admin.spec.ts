@@ -416,12 +416,11 @@ test.describe("Chat attachments and model profiles", () => {
 			}),
 		).toHaveCount(0);
 		await page.getByRole("button", { name: /Worked for/i }).click();
-		await expect(
-			page.getByText("Routed to", { exact: true }),
-		).toBeVisible();
+		// Default Chat is agentless: an agent_switch event is recorded but not
+		// shown, in the activity or anywhere else in the transcript.
 		await expect(
 			page.getByText("Document Agent", { exact: true }),
-		).toBeVisible();
+		).toHaveCount(0);
 		await page
 			.getByRole("button", { name: /create_text_artifact/i })
 			.click();
@@ -548,7 +547,9 @@ test.describe("Chat attachments and model profiles", () => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.reload();
 		await expect(
-			page.getByRole("heading", { name: "Artifacts" }),
+			page
+				.locator("[data-page-workspace]")
+				.getByRole("heading", { name: "Artifacts" }),
 		).toBeVisible();
 		await expectTouchTarget(
 			page.getByRole("button", { name: "Manage Launch Loop.mp4" }),
