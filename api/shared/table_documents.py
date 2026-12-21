@@ -145,7 +145,7 @@ def _build_document_filters(base_query: Any, where: dict[str, Any]) -> Any:
     - Contains: {"name": {"contains": "acme"}} (case-insensitive substring)
     - Starts/ends with: {"name": {"starts_with": "a"}}
     - IN lists: {"category": {"in": ["a", "b"]}}
-    - NULL checks: {"deleted_at": {"is_null": true}}
+    - Null or missing fields: {"deleted_at": {"is_null": true}}
     - Has key: {"field": {"has_key": true}}
     """
     for field, value in where.items():
@@ -225,10 +225,9 @@ def _build_document_filters(base_query: Any, where: dict[str, Any]) -> Any:
                             json_field.astext.in_([_jsonb_text(v) for v in op_value])
                         )
                 elif op == "is_null":
-                    if op_value:
-                        base_query = base_query.where(json_field.is_(None))
-                    else:
-                        base_query = base_query.where(json_field.isnot(None))
+                    # PostgreSQL text extraction maps JSON null and missing keys to SQL NULL.
+                    null_or_missing = json_field.astext.is_(None)
+                    base_query = base_query.where(null_or_missing if op_value else ~null_or_missing)
                 elif op == "has_key":
                     if op_value:
                         base_query = base_query.where(Document.data.has_key(field))
