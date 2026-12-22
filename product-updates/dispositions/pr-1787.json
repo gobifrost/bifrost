@@ -1,0 +1,12 @@
+{
+  "key": "pr:1787",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix for a workflow import deadlock and operator-only deadline diagnostics.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1787"
+    ]
+  }
+}
