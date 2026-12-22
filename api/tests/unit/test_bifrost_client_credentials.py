@@ -23,14 +23,14 @@ def test_get_instance_does_not_report_default_ambiguity_when_env_selects_url(
     )
     monkeypatch.setenv("BIFROST_API_URL", "https://second.example.com")
 
-    async def refresh_fails(*_args) -> None:
+    def refresh_fails(*_args) -> None:
         return None
 
     async def login_fails(*_args, **_kwargs) -> bool:
         return False
 
     monkeypatch.setattr(
-        client_mod, "refresh_connection_access_token", refresh_fails
+        client_mod, "_refresh_connection_access_token_sync", refresh_fails
     )
     monkeypatch.setattr(client_mod, "login_flow", login_fails)
 
@@ -133,7 +133,7 @@ async def test_get_instance_refreshes_expired_credentials_inside_running_loop(
 
     refreshed = False
 
-    async def refresh_succeeds(api_url, observed_access_token) -> str:
+    def refresh_succeeds(api_url, observed_access_token) -> str:
         nonlocal refreshed
         assert api_url == "https://api.example.com"
         assert observed_access_token == "expired-access-token"
@@ -147,7 +147,7 @@ async def test_get_instance_refreshes_expired_credentials_inside_running_loop(
         return "fresh-access-token"
 
     monkeypatch.setattr(
-        client_mod, "refresh_connection_access_token", refresh_succeeds
+        client_mod, "_refresh_connection_access_token_sync", refresh_succeeds
     )
 
     client = client_mod.BifrostClient.get_instance(require_auth=True)
@@ -172,23 +172,22 @@ async def test_concurrent_refreshes_for_same_stale_token_are_coalesced(
     )
     refresh_calls = 0
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             nonlocal refresh_calls
             assert path == "/auth/refresh"
             assert json == {"refresh_token": "rotating-refresh-token"}
             refresh_calls += 1
-            await asyncio.sleep(0.01)
             return httpx.Response(
                 200,
                 json={
@@ -199,7 +198,7 @@ async def test_concurrent_refreshes_for_same_stale_token_are_coalesced(
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
 
     first, second = await asyncio.gather(
         client_mod.refresh_connection_access_token(api_url, "stale-access-token"),
@@ -226,22 +225,22 @@ async def test_a_cancelled_refresh_does_not_leak_the_lock(
     )
     posted, release = threading.Event(), threading.Event()
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             pass
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             posted.set()
-            await asyncio.to_thread(release.wait, 10)
+            release.wait(10)
             return httpx.Response(401, request=httpx.Request("POST", f"{api_url}{path}"))
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
     waiter = asyncio.create_task(
         client_mod.refresh_connection_access_token(api_url, "stale-access-token")
     )
@@ -293,18 +292,18 @@ async def test_a_cancelled_successful_refresh_registers_the_published_token(
     if preexisting_context:
         set_execution_context(context)
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             assert path == "/auth/refresh"
             assert json == {"refresh_token": "rotating-refresh-token"}
             return httpx.Response(
@@ -322,7 +321,7 @@ async def test_a_cancelled_successful_refresh_registers_the_published_token(
         assert release.wait(10)
         return save_refreshed_credentials(*args, **kwargs)
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
     monkeypatch.setattr(
         client_mod, "save_refreshed_credentials", save_after_cancellation_window
     )
@@ -365,11 +364,11 @@ async def test_refresh_reuses_credentials_replaced_by_another_caller(
         (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
     )
 
-    class UnexpectedAsyncClient:
+    class UnexpectedClient:
         def __init__(self, **_kwargs):
             raise AssertionError("credentials were already refreshed; no network call expected")
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", UnexpectedAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", UnexpectedClient)
 
     token = await client_mod.refresh_connection_access_token(
         api_url, "stale-access-token"
@@ -399,18 +398,18 @@ async def test_global_credentials_survive_multiple_rotating_refreshes(
     )
     refresh_tokens_seen: list[str] = []
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             assert path == "/auth/refresh"
             refresh_tokens_seen.append(json["refresh_token"])
             generation = len(refresh_tokens_seen)
@@ -424,7 +423,7 @@ async def test_global_credentials_survive_multiple_rotating_refreshes(
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
 
     first = await client_mod.refresh_connection_access_token(api_url, "access-0")
     second = await client_mod.refresh_connection_access_token(api_url, "access-1")
@@ -451,18 +450,18 @@ async def test_process_credentials_refresh_in_process_without_persistence(
     monkeypatch.setenv("BIFROST_ACCESS_TOKEN", "access-0")
     monkeypatch.setenv("BIFROST_REFRESH_TOKEN", "refresh-0")
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             assert path == "/auth/refresh"
             assert json == {"refresh_token": "refresh-0"}
             return httpx.Response(
@@ -475,7 +474,7 @@ async def test_process_credentials_refresh_in_process_without_persistence(
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
 
     result = await client_mod.refresh_connection_access_token(api_url, "access-0")
 
@@ -499,25 +498,25 @@ async def test_failed_refresh_logs_status_and_source_without_tokens(
         (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
     )
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             assert path == "/auth/refresh"
             return httpx.Response(
                 401,
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
     caplog.set_level("WARNING", logger="bifrost.client")
 
     result = await client_mod.refresh_connection_access_token(
@@ -548,18 +547,18 @@ async def test_terminal_refresh_rejection_is_suppressed_until_credentials_change
     )
     refresh_tokens_seen: list[str] = []
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             assert path == "/auth/refresh"
             refresh_tokens_seen.append(json["refresh_token"])
             if json["refresh_token"] == "rejected-refresh":
@@ -578,7 +577,7 @@ async def test_terminal_refresh_rejection_is_suppressed_until_credentials_change
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
     caplog.set_level("WARNING", logger="bifrost.client")
 
     first, second = await asyncio.gather(
@@ -646,17 +645,17 @@ async def test_refresh_adopts_credential_rotation_observed_after_terminal_reject
     )
     refresh_calls = 0
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, **_kwargs):
             pass
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, _path, *, json):
+        def post(self, _path, *, json):
             nonlocal refresh_calls
             assert json == {"refresh_token": "rejected-refresh"}
             refresh_calls += 1
@@ -671,7 +670,7 @@ async def test_refresh_adopts_credential_rotation_observed_after_terminal_reject
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
 
     result = await client_mod.refresh_connection_access_token(
         api_url, "rejected-access"
@@ -697,17 +696,17 @@ async def test_transient_refresh_failures_remain_recoverable(
     outcomes: list[int | Exception] = [429, 503, httpx.ConnectError("offline"), 200]
     refresh_calls = 0
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, **_kwargs):
             pass
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, _path, *, json):
+        def post(self, _path, *, json):
             nonlocal refresh_calls
             assert json == {"refresh_token": "refresh-token"}
             refresh_calls += 1
@@ -729,7 +728,7 @@ async def test_transient_refresh_failures_remain_recoverable(
                 request=httpx.Request("POST", f"{api_url}/auth/refresh"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
 
     assert (
         await client_mod.refresh_connection_access_token(api_url, "stale-access")
@@ -760,21 +759,21 @@ async def test_refresh_exception_logs_class_without_exception_message_or_tokens(
         (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
     )
 
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             raise RuntimeError("secret-refresh must never appear")
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(client_mod.httpx, "Client", FakeClient)
     caplog.set_level("WARNING", logger="bifrost.client")
 
     result = await client_mod.refresh_connection_access_token(

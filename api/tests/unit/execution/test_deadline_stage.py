@@ -96,3 +96,72 @@ def test_stage_reporting_stops_at_the_snapshot_limit():
         work = _SendQueue(parent)
         assert work.deadline_stage() == "unknown"
         assert work.deadline_stage() == "unreported"
+
+
+def test_virtual_import_can_refresh_and_replay_inside_a_forked_workflow():
+    """A cold interpreter must not join a refresh helper under the import lock."""
+    from base64 import b64encode
+    from queue import Empty
+    import signal
+
+    from src.services.execution.template_process import TemplateProcess
+
+    # Run in the normal one-shot child. Keep the real finder, HTTP clients,
+    # refresh coordinator and replay loop, replacing only network I/O.
+    code = b'''
+import httpx
+import threading
+
+owner = threading.get_ident()
+calls = []
+
+def respond(self, request):
+    assert threading.get_ident() == owner
+    if request.url.path == "/auth/refresh":
+        calls.append("refresh")
+        return httpx.Response(200, json={
+            "access_token": "synthetic-new", "refresh_token": "synthetic-next", "expires_in": 3600,
+        })
+    if request.url.path == "/api/sdk/modules-resolve":
+        if request.url.params["name"] != "synthetic_import_target":
+            return httpx.Response(200, json={"kind": "not_found"})
+        calls.append("resolve")
+        if request.headers["authorization"] == "Bearer synthetic-access":
+            return httpx.Response(401, headers={
+                "www-authenticate": 'Bearer error="invalid_token", error_description="refresh_required"',
+            })
+        assert request.headers["authorization"] == "Bearer synthetic-new"
+        return httpx.Response(200, json={
+            "kind": "module", "path": "synthetic_import_target.py", "content": "value = 42",
+        })
+    raise AssertionError("unexpected SDK request")
+
+async def unexpected_async_request(self, request):
+    raise AssertionError("sync import attempted async I/O")
+
+httpx.HTTPTransport.handle_request = respond
+httpx.AsyncHTTPTransport.handle_async_request = unexpected_async_request
+import synthetic_import_target
+result = [synthetic_import_target.value, calls]
+'''
+    template = TemplateProcess()
+    template.start()
+    try:
+        pid, work, results = template.fork(worker_id="import-refresh")
+        try:
+            work.put((str(uuid4()), {
+                "caller": {"user_id": str(uuid4()), "email": "test@example.com", "name": "Test"},
+                "engine_token": "synthetic-access", "engine_refresh_token": "synthetic-refresh",
+                "name": "import-refresh", "code": b64encode(code).decode(),
+            }))
+            result = results.get(timeout=5)
+            assert result["success"], result["error"]
+            assert result["result"] == [42, ["resolve", "refresh", "resolve"]]
+        except Empty:
+            os.kill(pid, signal.SIGKILL)
+            raise AssertionError(f"import stalled at {work.deadline_stage()}") from None
+        finally:
+            work.close()
+            results.close()
+    finally:
+        template.shutdown()
