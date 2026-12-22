@@ -35,9 +35,8 @@ from sqlalchemy import (
     text,
     true,
 )
-from sqlalchemy.dialects.postgresql.operators import CONTAINS, HAS_KEY
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import ColumnElement, visitors
+from sqlalchemy.sql import ColumnElement
 from sqlalchemy.sql.elements import BindParameter
 
 from shared.claims.preresolve import preresolve_for_policies
@@ -256,12 +255,14 @@ _HINT_SECONDS = 300
 class _CountHint:
     baseline: float = 0
     expires: float = 0
+    common_until: float = 0
 
     def active(self) -> bool:
         return self.baseline > 0 and monotonic() < self.expires
 
     def observe(self, total: int, started: float, indexed: bool) -> None:
         now = monotonic()
+        self.common_until = now + _HINT_SECONDS if total > _MAX_SELECTIVE_ROWS else 0
         elapsed = now - started
         if indexed:
             # Recheck after changes in distribution or a losing plan. Do not
@@ -323,29 +324,6 @@ def _string_lookup(
         return None
     digest = sha256(json.dumps(where, sort_keys=True).encode()).digest()
     return _StringLookup(strings, _count_hint(table_id, digest))
-
-
-def _walk_id_index(stmt: Any, query_params: DocumentQuery, total: int) -> bool:
-    """Decide whether a document-ID page must read its index in order.
-
-    PostgreSQL multiplies the selectivities of ``table_id`` and the ID range as
-    if they were independent. In the shared ``documents`` table they are not, so
-    it can expect fewer matches than one page and sort every row in the range
-    instead of stopping at LIMIT. A walk reads no rows outside that range.
-
-    Leave the choice to PostgreSQL when a walk could not stop early, or when
-    explicit IDs or the GIN index on ``data`` may offer a narrower path.
-    """
-    if query_params.after_document_id is None and query_params.document_id_prefix is None:
-        return False
-    if query_params.document_ids is not None:
-        return False
-    if 0 <= total <= query_params.offset + query_params.limit:
-        return False
-    return not any(
-        getattr(element, "operator", None) in (CONTAINS, HAS_KEY)
-        for element in visitors.iterate(stmt.whereclause)
-    )
 
 
 class DocumentRepository:
@@ -613,14 +591,24 @@ class DocumentRepository:
         # Apply pagination
         base_query = base_query.offset(query_params.offset).limit(query_params.limit)
 
-        walk = _walk_id_index(base_query, query_params, total)
-        if walk:
-            # Transaction scoped, so a failed page cannot leak it past ROLLBACK.
+        # PostgreSQL can underestimate correlated table and ID ranges and
+        # sort every match before LIMIT. Prefer an ordered walk only for a
+        # recently observed common string filter. Unknown or restricted reads
+        # and filters with native containment keep their normal planner choices.
+        walk = (
+            document_id_pagination
+            and lookup is not None
+            and len(lookup.strings) == len(query_params.where or {})
+            and monotonic() < lookup.hint.common_until
+            and (total < 0 or total > query_params.offset + query_params.limit)
+        )
+        restore_sort = walk and await self.session.scalar(text("SHOW enable_sort")) == "on"
+        if restore_sort:
             await self.session.execute(text("SET LOCAL enable_sort = off"))
         result = await self.session.execute(base_query)
+        if restore_sort:
+            await self.session.execute(text("SET LOCAL enable_sort = on"))
         documents = list(result.scalars().all())
-        if walk:
-            await self.session.execute(text("SET LOCAL enable_sort TO DEFAULT"))
 
         return documents, total
 
