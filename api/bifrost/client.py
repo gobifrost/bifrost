@@ -15,7 +15,7 @@ import threading
 import time
 import webbrowser
 from contextvars import ContextVar
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
@@ -552,6 +552,12 @@ def _refresh_connection_access_token_sync(
     lock only on its own worker thread, so the wait ends when that refresh
     does, and this call adopts its token.
     """
+    # A one-shot workflow child can report this blocking wait to its launcher.
+    with getattr(_thread_local, "sync_refresh_scope", nullcontext)():
+        return _run_sync_refresh(api_url, observed_access_token)
+
+
+def _run_sync_refresh(api_url: str, observed_access_token: str) -> str | None:
     try:
         asyncio.get_running_loop()
     except RuntimeError:

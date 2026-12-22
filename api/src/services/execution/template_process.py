@@ -51,6 +51,7 @@ from src.core.workflow_result import (
     encode_workflow_result,
 )
 from src.services.execution.oom_priority import ForkOomScore
+from src.services.execution.worker_stage import MAX_MARKERS, Stage, report, start_reporting
 
 logger = logging.getLogger(__name__)
 
@@ -99,13 +100,27 @@ _WORKFLOW_SCRUB_KEYS = (
 
 class _SendQueue:
     """
-    Wraps a write-only Connection to provide a queue-like .put() interface.
+    Wraps the work connection with a queue-like .put() interface.
 
     Used for the work queue (consumer → child direction).
     """
 
     def __init__(self, conn: Connection) -> None:
         self._conn = conn
+
+    def deadline_stage(self) -> str:
+        """Read a bounded snapshot once, at deadline. Never decode child text."""
+        try:
+            fd = self._conn.fileno()
+            os.set_blocking(fd, False)
+            markers = os.read(fd, MAX_MARKERS)
+            if not markers or len(markers) == MAX_MARKERS:
+                return "unknown"
+            return Stage(markers[-1]).name.lower()
+        except BlockingIOError:
+            return "unreported"
+        except (ValueError, OSError):
+            return "unknown"
 
     def put(self, item: Any) -> None:
         """Send an item to the child."""
@@ -766,6 +781,7 @@ def _run_forked_child(
             work_item = work_recv.recv()
 
             execution_id, context = work_item
+            start_reporting(work_recv.fileno())
 
             logger.info("Execution startup: work received", extra={"execution_id": execution_id})
 
@@ -789,6 +805,7 @@ def _run_forked_child(
                         "duration_ms": 0,
                         "worker_id": worker_id,
                     }
+                report(Stage.RETURNING_RESULT)
                 mark_child_run(run_span, result)
 
             # Clean up per-execution state
@@ -1055,7 +1072,9 @@ class TemplateProcess:
         # Create pipe pairs:
         #   work:   consumer writes (work_send) → child reads (work_recv)
         #   result: child writes (result_send) → consumer reads (result_recv)
-        work_recv, work_send = multiprocessing.Pipe(duplex=False)
+        # Workflow children send stage bytes back on the otherwise unused
+        # direction. Terminal results still have their own one-way pipe.
+        work_recv, work_send = multiprocessing.Pipe(duplex=self.profile == "workflow")
         result_recv, result_send = multiprocessing.Pipe(duplex=False)
 
         try:

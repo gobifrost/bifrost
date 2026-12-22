@@ -400,6 +400,7 @@ def test_forked_child_logs_execution_id_with_worker_prefix_and_redaction(capfd):
                 "code": b64encode(code).decode("ascii"),
             }))
             result = result_queue.get(timeout=5.0)
+            assert work_queue.deadline_stage() == "returning_result"
         finally:
             work_queue.close()
             result_queue.close()

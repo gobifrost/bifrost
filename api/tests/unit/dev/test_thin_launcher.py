@@ -76,6 +76,35 @@ async def test_timeout_owns_result_after_deadline_was_observed():
 
 
 @pytest.mark.asyncio
+async def test_deadline_reports_stage_before_immediate_termination(caplog):
+    launcher = _launcher(Mock())
+    launcher.template = _live_template()
+    launcher.agent_template = _live_template()
+    work = Mock()
+    work.deadline_stage.return_value = "sync_token_refresh"
+    child = Child("route", "execution", 123, work, Mock(), time.monotonic() - 20, 10)
+    child.sampler = Mock(last_process_rss_bytes=1, peak_cpu_cores=0)
+    launcher.children[child.route_id] = child
+    terminated = asyncio.Event()
+    launcher.terminate = AsyncMock(side_effect=lambda *args, **kwargs: terminated.set())
+    launcher.send = AsyncMock()
+
+    with (
+        patch("src.worker.remote.launcher.effective_memory_sample", return_value=(1, 100)),
+        patch("src.worker.remote.launcher.memory_pressure_ratio", return_value=.1),
+    ):
+        task = asyncio.create_task(launcher.monitor())
+        try:
+            await asyncio.wait_for(terminated.wait(), timeout=1)
+            launcher.terminate.assert_awaited_once_with("route", "TimeoutError", "Execution timed out", grace=0)
+            assert child.terminal_reason == ("TimeoutError", "Execution timed out")
+            assert "last_stage=sync_token_refresh" in caplog.text
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_failed_template_replacement_marks_launcher_failed_and_closes_connection():
     socket = Mock(close=AsyncMock())
     launcher = _launcher(socket)

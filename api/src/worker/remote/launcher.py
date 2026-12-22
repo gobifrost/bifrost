@@ -789,8 +789,9 @@ class Launcher:
                 reason = None
                 if child.timeout and time.monotonic() - child.started > child.timeout:
                     logger.warning(
-                        "Execution deadline reached for route %s (PID=%s, timeout=%ss)",
+                        "Execution deadline reached for route %s (PID=%s, timeout=%ss, last_stage=%s)",
                         child.route_id, child.pid, child.timeout,
+                        child.work.deadline_stage() if child.kind == "workflow" else child.kind,
                         extra={"execution_id": child.execution_id},
                     )
                     reason = ("TimeoutError", "Execution timed out")
