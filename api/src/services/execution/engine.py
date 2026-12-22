@@ -35,6 +35,7 @@ from src.core.log_safety import ServiceLogFormatter, iter_log_ids
 from src.core.secret_string import redact_secrets, redact_stream_text
 from src.core.workflow_result import SerializationError
 from src.services.execution.virtual_import import is_workspace_source
+from src.services.execution.worker_stage import Stage, report
 
 logger = logging.getLogger(__name__)
 
@@ -607,6 +608,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
     # Set bifrost SDK context if available
     if BIFROST_CONTEXT_AVAILABLE:
         set_execution_context(context)
+        report(Stage.SDK_CONTEXT_READY)
         logger.info(
             "Execution startup: SDK context ready",
             extra={"execution_id": request.execution_id},
@@ -1711,6 +1713,7 @@ async def _execute_workflow_with_trace(
         try:
             with _capture_locals_on_return(capture_code, capture_variables_from_locals):
                 # Run the workflow directly - isolation is provided by subprocess
+                report(Stage.RUNNING_WORKFLOW)
                 result = await _run_workflow_async()
         finally:
             # Clear context
