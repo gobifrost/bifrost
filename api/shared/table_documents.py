@@ -32,6 +32,7 @@ from sqlalchemy import (
     func,
     literal_column,
     select,
+    text,
     true,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -254,12 +255,14 @@ _HINT_SECONDS = 300
 class _CountHint:
     baseline: float = 0
     expires: float = 0
+    common_until: float = 0
 
     def active(self) -> bool:
         return self.baseline > 0 and monotonic() < self.expires
 
     def observe(self, total: int, started: float, indexed: bool) -> None:
         now = monotonic()
+        self.common_until = now + _HINT_SECONDS if total > _MAX_SELECTIVE_ROWS else 0
         elapsed = now - started
         if indexed:
             # Recheck after changes in distribution or a losing plan. Do not
@@ -571,8 +574,8 @@ class DocumentRepository:
             numeric = func.jsonb_typeof(field) == "number"
             rank = case((numeric, 0), else_=1)
             number = case((numeric, cast(field.astext, Numeric)), else_=None)
-            text = case((numeric, None), else_=field.astext)
-            keys = [rank, number, text]
+            string = case((numeric, None), else_=field.astext)
+            keys = [rank, number, string]
             if query_params.order_dir == "desc":
                 keys = [key.desc() for key in keys]
             base_query = base_query.order_by(*keys, Document.id)
@@ -588,7 +591,23 @@ class DocumentRepository:
         # Apply pagination
         base_query = base_query.offset(query_params.offset).limit(query_params.limit)
 
+        # PostgreSQL can underestimate correlated table and ID ranges and
+        # sort every match before LIMIT. Prefer an ordered walk only for a
+        # recently observed common string filter. Unknown or restricted reads
+        # and filters with native containment keep their normal planner choices.
+        walk = (
+            document_id_pagination
+            and lookup is not None
+            and len(lookup.strings) == len(query_params.where or {})
+            and monotonic() < lookup.hint.common_until
+            and (total < 0 or total > query_params.offset + query_params.limit)
+        )
+        restore_sort = walk and await self.session.scalar(text("SHOW enable_sort")) == "on"
+        if restore_sort:
+            await self.session.execute(text("SET LOCAL enable_sort = off"))
         result = await self.session.execute(base_query)
+        if restore_sort:
+            await self.session.execute(text("SET LOCAL enable_sort = on"))
         documents = list(result.scalars().all())
 
         return documents, total

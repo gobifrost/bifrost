@@ -1,0 +1,12 @@
+{
+  "key": "pr:1784",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine performance fix: document-ID pages stop at their limit on large shared databases; results are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1784"
+    ]
+  }
+}
