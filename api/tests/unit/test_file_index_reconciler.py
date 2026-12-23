@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from src.models.orm.file_index import FileIndex, SolutionFileIndex
 from src.models.orm.solutions import Solution
@@ -195,3 +195,62 @@ async def test_large_object_that_vanishes_gets_no_row(db_session, monkeypatch):
     repo = VanishingRepo({"huge.bin": b"0123456789"})
     await reconcile_file_index(db_session, repo_storage=repo, solution_storage_factory=_no_solutions)
     assert not await _exists(db_session, "huge.bin")
+
+
+@pytest.mark.asyncio
+async def test_no_transaction_is_open_while_storage_is_read(db_session):
+    open_during_storage_work: list[str] = []
+
+    def note(step: str) -> None:
+        if db_session.in_transaction():
+            open_during_storage_work.append(step)
+
+    class WatchedRepo(FakeRepo):
+        async def list_with_metadata(self, prefix: str = "") -> dict[str, SourceFileMetadata]:
+            note("workspace list")
+            return await super().list_with_metadata(prefix)
+
+        async def read(self, path: str) -> bytes:
+            note(path)
+            return await super().read(path)
+
+    class WatchedSolution(FakeSolutionStorage):
+        async def list_with_metadata(self, prefix: str = "") -> dict[str, SourceFileMetadata]:
+            note("solution list")
+            return await super().list_with_metadata(prefix)
+
+        async def read(self, path: str) -> bytes:
+            note(path)
+            return await super().read(path)
+
+    solution = Solution(id=uuid4(), slug=f"rec-{uuid4().hex[:8]}", name="Reconcile")
+    db_session.add(solution)
+    await db_session.flush()
+    storage = WatchedSolution({"f.py": b"F = 1\n", "g.py": b"G = 1\n"})
+
+    def factory(sid: UUID) -> SolutionStorage:
+        return storage if sid == solution.id else FakeSolutionStorage()
+
+    # Each scope changes a row first, so the second read follows a write.
+    repo = WatchedRepo({f"idle-{n}-{uuid4().hex}.txt": b"x" for n in range(2)})
+    stats = await reconcile_file_index(db_session, repo_storage=repo, solution_storage_factory=factory)
+    assert stats["workspace"]["added"] == 2 and stats["solutions"]["added"] == 2
+    assert open_during_storage_work == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_does_not_fail_the_objects_after_it(db_session, monkeypatch):
+    real = FileIndexService.reconcile_row
+
+    async def flaky(self, path, *args, **kwargs):
+        if path == "a-bad.txt":
+            await self.db.execute(text("SELECT 1 / 0"))
+        await real(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(FileIndexService, "reconcile_row", flaky)
+    repo = FakeRepo({"a-bad.txt": b"bad", "b-good.txt": b"good", "c-good.txt": b"good"})
+    stats = await reconcile_file_index(db_session, repo_storage=repo, solution_storage_factory=_no_solutions)
+    assert (stats["workspace"]["added"], stats["workspace"]["failed"]) == (2, 1)
+    assert await _content(db_session, "b-good.txt") == "good"
+    assert await _content(db_session, "c-good.txt") == "good"
+    assert not await _exists(db_session, "a-bad.txt")

@@ -344,3 +344,46 @@ async def test_run_deploy_job_deletes_orphan_in_same_transaction_as_failed_statu
         assert refetched_job.install_id is None
         orphan = await verify.get(Solution, sol.id)
         assert orphan is None
+
+
+@pytest.mark.asyncio
+async def test_run_deploy_job_opens_no_transaction_before_the_bundle_is_read(
+    db_session, async_session_factory, tmp_path, monkeypatch
+):
+    """Unpacking and validating a bundle can outlast a database idle-in-transaction timeout."""
+    sol = Solution(slug=f"idle-{uuid4().hex[:8]}", name="Idle")
+    db_session.add(sol)
+    await db_session.flush()
+    job = SolutionDeployJob(id=uuid4(), install_id=sol.id, status="queued")
+    db_session.add(job)
+    await db_session.commit()
+
+    @asynccontextmanager
+    async def fake_db_context():
+        async with async_session_factory() as session:
+            yield session
+            await session.commit()
+
+    @asynccontextmanager
+    async def fake_write_lock(_solution_id):  # noqa: ANN001
+        yield
+
+    in_transaction: list[bool] = []
+
+    async def _deploy(db, solution, _zip_path, *, force):  # noqa: ANN001, ANN202
+        in_transaction.append(db.in_transaction())
+        assert solution.slug == sol.slug
+        raise ValueError("stop after the bundle hand-off")
+
+    from src.core import database
+    from src.services.solutions import write_lock, zip_install
+
+    monkeypatch.setattr(database, "get_db_context", fake_db_context)
+    monkeypatch.setattr(write_lock, "solution_write_lock", fake_write_lock)
+    monkeypatch.setattr(zip_install, "deploy_zip_to_solution_path", _deploy)
+    zip_path = tmp_path / "deploy.zip"
+    zip_path.write_bytes(b"not used")
+
+    await _run_deploy_job(job.id, sol.id, zip_path, force=False)
+
+    assert in_transaction == [False]
