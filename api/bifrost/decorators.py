@@ -49,11 +49,13 @@ class ExportMetadata:
 
 
 @overload
-def export(_func: F, *, sensitive: Iterable[str] = ()) -> F: ...
+def export(_func: F, *, sensitive: Iterable[str] = ()) -> F:
+    pass
 
 
 @overload
-def export(_func: None = None, *, sensitive: Iterable[str] = ()) -> Callable[[F], F]: ...
+def export(_func: None = None, *, sensitive: Iterable[str] = ()) -> Callable[[F], F]:
+    pass
 
 
 def export(

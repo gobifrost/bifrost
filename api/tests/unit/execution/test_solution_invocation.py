@@ -115,7 +115,7 @@ def test_import_rejects_changed_target_source_and_shared_substitution(monkeypatc
     sid = str(uuid4())
     imports.set_solution_context(sid, True, source_hashes={"modules/records.py": "old"})
     try:
-        monkeypatch.setattr(imports, "_get_engine_client", lambda: object())
+        monkeypatch.setattr(imports, "_get_engine_client", object)
         result = imports.ModuleResolution(
             kind="module",
             path="modules/records.py",

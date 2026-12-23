@@ -123,10 +123,10 @@ class SolutionCalls:
                     raise ValueError
             except Exception:
                 body = json.dumps(_FAILURE).encode()
-            writer.write(len(body).to_bytes(4, "big") + body)
-            await writer.drain()
-        except ConnectionError:
-            pass
+            # A cancelled caller can close its socket before the reply is sent.
+            with suppress(ConnectionError):
+                writer.write(len(body).to_bytes(4, "big") + body)
+                await writer.drain()
         finally:
             writer.close()
 
