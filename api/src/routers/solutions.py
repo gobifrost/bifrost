@@ -2739,6 +2739,9 @@ async def _run_deploy_job(
                         "This install became git-connected before deploy started; "
                         "deploy is disabled (auto-pull is the only writer)."
                     )
+                # Unpacking and validating the bundle can outlast a database
+                # idle-in-transaction timeout, so do it with no transaction open.
+                await db.commit()
                 await _set_phase("validating bundle and applying resources")
                 await _report("Validating Solution bundle", 12)
                 instrumentation = SolutionDeployInstrumentation(

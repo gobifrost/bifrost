@@ -1,0 +1,12 @@
+{
+  "key": "pr:1789",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: file indexing and Solution deploys no longer fail when the database closes idle transactions.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1789"
+    ]
+  }
+}
