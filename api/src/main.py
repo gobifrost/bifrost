@@ -471,6 +471,14 @@ def create_app() -> FastAPI:
 
     # Register routers
     from src.routers.home import router as home_router
+
+    # Every request tries over 800 routes in this order until one matches, so
+    # the routers workers call on every run come first.
+    app.include_router(files_router)
+    app.include_router(sdk_modules_router)
+    app.include_router(sdk_runtime_router)
+    app.include_router(cli_router)
+    app.include_router(tables_router)
     app.include_router(home_router)
     app.include_router(health_router)
     app.include_router(version_router)
@@ -490,7 +498,6 @@ def create_app() -> FastAPI:
     app.include_router(config_router)
     app.include_router(websocket_router)
     app.include_router(branding_router)
-    app.include_router(files_router)
     app.include_router(schedules_router)
     app.include_router(workflow_keys_router)
     app.include_router(audit_router)
@@ -504,7 +511,6 @@ def create_app() -> FastAPI:
     app.include_router(oauth_connections_router)
     app.include_router(workload_identities_router)
     app.include_router(endpoints_router)
-    app.include_router(cli_router)
     app.include_router(cli_install_router)
     app.include_router(notifications_router)
     app.include_router(profile_router)
@@ -538,7 +544,6 @@ def create_app() -> FastAPI:
     app.include_router(hooks_router)
     app.include_router(scim_router)
     app.include_router(identity_providers_router)
-    app.include_router(tables_router)
     app.include_router(claims_router)
     app.include_router(solutions_router)
     app.include_router(knowledge_sources_router)
@@ -560,8 +565,6 @@ def create_app() -> FastAPI:
     app.include_router(mcp_connections_router)
     app.include_router(mcp_me_connections_router)
     app.include_router(mcp_oauth_callback_router)
-    app.include_router(sdk_modules_router)
-    app.include_router(sdk_runtime_router)
     app.include_router(policy_rules_router)
     app.include_router(product_updates_router)
     # The FastMCP application below mounts at the root and catches unmatched
