@@ -79,6 +79,13 @@ async def module_scope_for_principal(db, user, *, solution_id=None, global_repo_
 
     runtime = user.runtime_authority
     caller = await load_caller(db, user)
+    if runtime is not None and getattr(runtime, "sdk_source_hashes", None) is not None:
+        # A worker-authenticated export has the parent's powers but its own
+        # install root. No caller-provided selector may override this root.
+        solution = await get_active_solution(db, runtime.solution_id)
+        if solution is None:
+            raise ModuleSourceError(403, "Solution source scope is unavailable")
+        return ModuleSourceScope(solution_id=str(runtime.solution_id), global_repo_access=solution.allow_outbound_access)
     if runtime is not None:
         if runtime.kind == "agent_run":
             raise ModuleSourceError(403, "A workflow source scope is required")

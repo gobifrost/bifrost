@@ -3198,7 +3198,7 @@ Commands:
   pull              Pull captured entities into the local .bifrost/...
   pull-manifests    Pull captured entities into the local .bifrost/...
   scaffold-app      Scaffold a standalone_v2 React app (package.json,...
-  sdk               Manage the app's vendored Bifrost SDK.
+  sdk               Discover Solution SDKs and manage vendored App SDKs.
   start             Run the app's dev server + local workflows on one...
   swap-slugs        Atomically exchange two apps' slugs (v1→v2 migration...
   sync              Update a Git-connected Solution from its configured ref.
@@ -3264,6 +3264,9 @@ Options:
   --allow-inbound-access / --no-allow-inbound-access
                                   Let other installs target this one via per-
                                   call solution refs.
+  --allow-sdk-access / --no-allow-sdk-access
+                                  Publish this install's SDK to other
+                                  workflows and Solutions.
   --url TEXT                      Bifrost instance URL (default: current
                                   profile).
   --global                        Target global scope (org=NULL). Alias for
@@ -3473,6 +3476,9 @@ Options:
   --allow-inbound-access / --no-allow-inbound-access
                                   Let other installs target this one via per-
                                   call solution refs.
+  --allow-sdk-access / --no-allow-sdk-access
+                                  Publish this install's SDK to other
+                                  workflows and Solutions.
   --url TEXT                      Bifrost instance URL (default: current
                                   profile).
   --global                        Target global scope (org=NULL). Alias for
@@ -3509,6 +3515,9 @@ Options:
   --reactivate                    Reactivate an existing inactive
                                   (uninstalled) install of the same slug
                                   rather than refusing.
+  --allow-sdk-access / --no-allow-sdk-access
+                                  Permit calls to published Python exports on
+                                  a new installation.
   --help                          Show this message and exit.
 ```
 
@@ -3533,6 +3542,9 @@ Options:
   --connection TEXT               Saved GitHub connection name or ID in the
                                   install organization.
   --git-source-id TEXT            Authorized Solution GitHub App source UUID.
+  --allow-sdk-access / --no-allow-sdk-access
+                                  Permit calls to published Python exports on
+                                  a new installation.
   --global                        Target global scope (org=NULL). Alias for
                                   --org global.
   --org, --organization, --scope TEXT
@@ -3612,7 +3624,7 @@ Options:
 ```
 Usage: solution sdk [OPTIONS] COMMAND [ARGS]...
 
-  Manage the app's vendored Bifrost SDK.
+  Discover Solution SDKs and manage vendored App SDKs.
 
 Options:
   --help  Show this message and exit.
@@ -3620,6 +3632,8 @@ Options:
 Commands:
   deployed-status  Show deployed SDK status for Apps owned by a Solution...
   deployed-update  Queue deployed SDK update jobs for Apps owned by a...
+  discover         Show the public Python SDK discovered for a deployed...
+  stubs            Generate a typed ``.pyi`` stub for a deployed Solution...
   update           Re-vendor the Bifrost SDK into the app (re-download +...
 ```
 
@@ -3643,6 +3657,30 @@ Usage: solution sdk deployed-update [OPTIONS] SOLUTION_REF
 
 Options:
   --help  Show this message and exit.
+```
+
+#### `solution sdk discover`
+
+```
+Usage: solution sdk discover [OPTIONS] SOLUTION_REF
+
+  Show the public Python SDK discovered for a deployed Solution.
+
+Options:
+  --json  Emit JSON instead of human-readable output.
+  --help  Show this message and exit.
+```
+
+#### `solution sdk stubs`
+
+```
+Usage: solution sdk stubs [OPTIONS] SOLUTION_REF
+
+  Generate a typed ``.pyi`` stub for a deployed Solution SDK.
+
+Options:
+  --output FILE  Write the generated .pyi stub to this path instead of stdout.
+  --help         Show this message and exit.
 ```
 
 #### `solution sdk update`
@@ -3719,6 +3757,9 @@ Options:
   --allow-inbound-access / --no-allow-inbound-access
                                   Let other installs target this one via per-
                                   call solution refs.
+  --allow-sdk-access / --no-allow-sdk-access
+                                  Publish this install's SDK to other
+                                  workflows and Solutions.
   --url TEXT                      Bifrost instance URL (default: current
                                   profile).
   --global                        Target global scope (org=NULL). Alias for

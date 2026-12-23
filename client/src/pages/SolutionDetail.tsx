@@ -148,6 +148,7 @@ import { webSocketService } from "@/services/websocket";
 import { SolutionUpdateDialog } from "@/components/solutions/SolutionUpdateDialog";
 import { SolutionSetupWizard } from "@/components/solutions/SolutionSetupWizard";
 import { SolutionReadmeTab } from "@/components/solutions/SolutionReadmeTab";
+import { SolutionSdkDiscovery } from "@/components/solutions/SolutionSdkDiscovery";
 import { workflowKeysService } from "@/services/workflowKeys";
 import { useUser } from "@/hooks/useUsers";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -179,7 +180,13 @@ type AccessEntitySummary = EntitySummary & {
  * (type chips); config VALUES + integration connections live in Configuration;
  * Setup is no longer a tab — it's a STATE surfaced as an Overview banner + a
  * Configuration badge. */
-type TabKey = "overview" | "contents" | "access" | "configuration" | "exports";
+type TabKey =
+	| "overview"
+	| "contents"
+	| "access"
+	| "configuration"
+	| "sdk"
+	| "exports";
 
 /** The entity kinds shown inside the Contents tab (the old per-entity tabs). */
 type EntityKind =
@@ -2328,6 +2335,7 @@ export function SolutionDetail() {
 		requestedTab === "contents" ||
 		requestedTab === "access" ||
 		requestedTab === "configuration" ||
+		requestedTab === "sdk" ||
 		requestedTab === "exports"
 			? requestedTab
 			: "overview";
@@ -3038,6 +3046,14 @@ export function SolutionDetail() {
 								)}
 							</TabsTrigger>
 							<TabsTrigger
+								value="sdk"
+								data-testid="tab-sdk"
+								className="min-h-11 gap-1.5 whitespace-normal"
+							>
+								<Code2 className="h-4 w-4" />
+								SDK
+							</TabsTrigger>
+							<TabsTrigger
 								value="exports"
 								data-testid="tab-exports"
 								className="min-h-11 gap-1.5 whitespace-normal"
@@ -3152,6 +3168,21 @@ export function SolutionDetail() {
 										onPick={(k) => setContentsFilter(k)}
 									/>
 								)}
+							</PageScrollArea>
+						</TabsContent>
+
+						<TabsContent
+							value="sdk"
+							className="flex min-h-0 flex-1 flex-col"
+						>
+							<PageScrollArea>
+								<SolutionSdkDiscovery
+									solutionId={sol.id}
+									solutionSlug={sol.slug}
+									module_name={sol.module_name}
+									sdk_exports={sol.sdk_exports}
+									allow_sdk_access={sol.allow_sdk_access}
+								/>
 							</PageScrollArea>
 						</TabsContent>
 

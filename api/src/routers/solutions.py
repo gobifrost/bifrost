@@ -767,6 +767,7 @@ async def create_solution(body: SolutionCreate, ctx: Context, user: CurrentActiv
         organization_id=org_id,
         allow_outbound_access=body.allow_outbound_access,
         allow_inbound_access=body.allow_inbound_access,
+        allow_sdk_access=body.allow_sdk_access,
         git_connected=body.git_connected,
         git_repo_url=body.git_repo_url,
         git_source_id=body.git_source_id,
@@ -2832,6 +2833,7 @@ async def _run_install_job(
     password: str | None,
     replace_secrets: bool,
     replace_data: bool,
+    allow_sdk_access: bool,
     reactivate: bool,
     progress_callback: Callable[[str, float], Awaitable[None]] | None = None,
     timing_callback: Callable[[str, int], Awaitable[None]] | None = None,
@@ -2909,6 +2911,7 @@ async def _run_install_job(
                     password=password,
                     replace_secrets=replace_secrets,
                     replace_data=replace_data,
+                    allow_sdk_access=allow_sdk_access,
                     reactivate=reactivate,
                 )
             await _report("Finalizing Solution installation", 98)
@@ -3582,6 +3585,7 @@ async def install_from_repo(
             git_source_id=body.git_source_id,
             git_tracking=body.git_tracking,
             git_auto_deploy=body.git_auto_deploy,
+            allow_sdk_access=body.allow_sdk_access,
             git_auto_deploy_user_id=original_user_id(caller) if body.git_auto_deploy != "off" else None,
             git_deployed_sha=deployed_sha,
             repo_subpath=body.repo_subpath,
@@ -3643,6 +3647,7 @@ async def install_solution(
     password: Annotated[str | None, FastapiForm()] = None,
     replace_secrets: Annotated[bool, FastapiForm()] = False,
     replace_data: Annotated[bool, FastapiForm()] = False,
+    allow_sdk_access: Annotated[bool, FastapiForm()] = True,
     force: bool = False,
     reactivate: bool = False,
 ) -> SolutionDeployEnqueued:
@@ -3772,6 +3777,7 @@ async def install_solution(
                 "password": password,
                 "replace_secrets": replace_secrets,
                 "replace_data": replace_data,
+                "allow_sdk_access": allow_sdk_access,
                 "reactivate": reactivate,
             },
             requested_by_user_id=original_user_id(caller),

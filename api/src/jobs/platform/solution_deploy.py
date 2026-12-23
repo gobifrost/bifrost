@@ -113,6 +113,7 @@ async def run_solution_deploy(
                         password=payload.options.get("password"),
                         replace_secrets=bool(payload.options.get("replace_secrets", False)),
                         replace_data=bool(payload.options.get("replace_data", False)),
+                        allow_sdk_access=bool(payload.options.get("allow_sdk_access", True)),
                         reactivate=bool(payload.options.get("reactivate", False)),
                         progress_callback=reporter.progress,
                         timing_callback=reporter.timing,

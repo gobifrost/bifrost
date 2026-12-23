@@ -38,7 +38,7 @@ import sys
 import time
 import uuid
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from queue import Empty
@@ -317,6 +317,7 @@ class ExecutionInfo:
     started_at: datetime
     timeout_seconds: int
     active_execution: ActiveExecution
+    sdk_bindings: dict[tuple, tuple] = field(default_factory=dict)
 
     @property
     def elapsed_seconds(self) -> float:

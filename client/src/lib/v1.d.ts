@@ -32310,6 +32310,21 @@ export interface components {
              */
             allow_inbound_access: boolean;
             /**
+             * Allow Sdk Access
+             * @default true
+             */
+            allow_sdk_access: boolean;
+            /** Module Name */
+            module_name?: string | null;
+            /** Sdk Exports */
+            sdk_exports?: {
+                [key: string]: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /**
              * Git Connected
              * @default false
              */
@@ -32663,6 +32678,11 @@ export interface components {
              * @default true
              */
             allow_inbound_access: boolean;
+            /**
+             * Allow Sdk Access
+             * @default true
+             */
+            allow_sdk_access: boolean;
             /**
              * Git Connected
              * @default false
@@ -33404,6 +33424,11 @@ export interface components {
              */
             git_auto_deploy?: "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
             /**
+             * Allow Sdk Access
+             * @default true
+             */
+            allow_sdk_access: boolean;
+            /**
              * Organization Id
              * @description Target org for the install (absent => caller's org, null => global).
              */
@@ -33594,6 +33619,8 @@ export interface components {
             allow_outbound_access?: boolean | null;
             /** Allow Inbound Access */
             allow_inbound_access?: boolean | null;
+            /** Allow Sdk Access */
+            allow_sdk_access?: boolean | null;
             /** Git Connected */
             git_connected?: boolean | null;
             /** Git Repo Url */
@@ -36890,6 +36917,11 @@ export interface components {
              * @default false
              */
             replace_data: boolean;
+            /**
+             * Allow Sdk Access
+             * @default true
+             */
+            allow_sdk_access: boolean;
         };
         /**
          * OAuthProviderInfo

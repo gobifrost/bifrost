@@ -246,3 +246,10 @@ def test_cannot_auto_deploy_a_pin_or_combine_branch_and_release(monkeypatch):
         result = _invoke(monkeypatch, ["install-repo", "https://github.com/example/catalog", *options], calls)
         assert result.exit_code == 2
     assert not calls
+
+
+def test_repository_install_can_disable_sdk_access(monkeypatch):
+    calls = []
+    result = _invoke(monkeypatch, ["install-repo", "https://example.test/sdk.git", "--no-allow-sdk-access"], calls)
+    assert result.exit_code == 0, result.output
+    assert calls[0][2]["allow_sdk_access"] is False

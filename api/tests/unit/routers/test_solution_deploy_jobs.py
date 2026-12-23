@@ -263,6 +263,7 @@ async def test_run_install_job_preserves_build_memory_failure(tmp_path, monkeypa
         password=None,
         replace_secrets=False,
         replace_data=False,
+        allow_sdk_access=True,
         reactivate=False,
     )
 

@@ -22,7 +22,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
     # MCP thin-wrapper rewrite and tool-name migration, closing that parity
     # domain by domain.
     assert inventory["counts"] == {
-        "cli": 214,  # Includes worker and instance maintenance commands.
+        "cli": 216,  # Includes Solution SDK discovery and stub generation.
         "manifest": 16,
         "mcp": 110,  # Includes connection field tools.
         "rest": 847,  # Includes worker and instance maintenance routes.
