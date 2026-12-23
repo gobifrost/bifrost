@@ -7,6 +7,7 @@ Manages MCP server configuration stored in the system_configs table.
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy import delete as sa_delete, select
@@ -101,6 +102,7 @@ class MCPConfigService:
         allowed_tool_ids: list[str] | None = None,
         blocked_tool_ids: list[str] | None = None,
         updated_by: str,
+        user_id: UUID | str | None = None,
     ) -> MCPConfig:
         """
         Save MCP configuration.
@@ -110,6 +112,7 @@ class MCPConfigService:
             allowed_tool_ids: List of allowed tool IDs (None = all)
             blocked_tool_ids: List of blocked tool IDs
             updated_by: Email of user making the change
+            user_id: Internal ID of user making the change, for diagnostics
 
         Returns:
             Updated MCPConfig
@@ -137,7 +140,7 @@ class MCPConfigService:
             existing.value_json = config_data
             existing.updated_by = updated_by
             existing.updated_at = now
-            logger.info(f"MCP config updated by {updated_by}")
+            logger.info("MCP config updated", extra={"user_id": user_id})
         else:
             # Create new
             new_config = SystemConfig(
@@ -148,7 +151,7 @@ class MCPConfigService:
                 updated_by=updated_by,
             )
             self.session.add(new_config)
-            logger.info(f"MCP config created by {updated_by}")
+            logger.info("MCP config created", extra={"user_id": user_id})
 
         return MCPConfig(
             enabled=enabled,

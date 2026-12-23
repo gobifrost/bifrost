@@ -52,7 +52,7 @@ class OrganizationRepository(BaseRepository[Organization]):  # type: ignore[type
         try:
             org_uuid = UUID(org_uuid_str)
         except ValueError:
-            logger.warning(f"Invalid organization ID format: {org_id}")
+            logger.warning("Invalid organization ID format")
             return None
 
         # Read-through cache.

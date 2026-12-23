@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -20,7 +21,7 @@ async def test_existing_debug_user_credentials_follow_config() -> None:
         default_user_password="unique-public-password",
         debug=True,
     )
-    existing = SimpleNamespace(hashed_password="old-hash", mfa_enabled=True)
+    existing = SimpleNamespace(id=uuid4(), hashed_password="old-hash", mfa_enabled=True)
     repository = MagicMock()
     repository.get_by_email = AsyncMock(return_value=existing)
     db = AsyncMock()
@@ -47,7 +48,7 @@ async def test_existing_non_debug_user_credentials_are_not_changed() -> None:
         default_user_password="configured-password",
         debug=False,
     )
-    existing = SimpleNamespace(hashed_password="existing-hash", mfa_enabled=True)
+    existing = SimpleNamespace(id=uuid4(), hashed_password="existing-hash", mfa_enabled=True)
     repository = MagicMock()
     repository.get_by_email = AsyncMock(return_value=existing)
     db = AsyncMock()

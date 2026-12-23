@@ -156,7 +156,7 @@ async def create_sdk_table(
         raise SDKTableMetadataError(409, f"Table '{name}' already exists") from exc
     await session.refresh(table)
 
-    logger.info(f"CLI created table '{log_safe(name)}' for user {actor_email}")
+    logger.info("CLI created table %r", log_safe(name), extra={"user_id": caller.principal.user_id})
 
     return _table_info_dict(table)
 

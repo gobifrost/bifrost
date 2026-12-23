@@ -128,14 +128,15 @@ class DistributedLockService:
             if acquired:
                 # Set TTL for safety (auto-release on crash)
                 await redis_client.expire(key, ttl_seconds)
-                logger.info(f"Lock acquired: {lock_name} by {owner_email}")
+                logger.info("Lock acquired: %s", lock_name, extra={"user_id": owner_user_id})
                 return True, None
 
             # Lock exists, get info about who holds it
             existing = await self.get_lock_info(lock_name)
             logger.info(
-                f"Lock denied: {lock_name} held by "
-                f"{existing.owner_email if existing else 'unknown'}"
+                "Lock denied: %s",
+                lock_name,
+                extra={"user_id": existing.owner_user_id if existing else None},
             )
             return False, existing
 
@@ -178,7 +179,7 @@ class DistributedLockService:
                 return False
 
             await redis_client.delete(key)
-            logger.info(f"Lock released: {lock_name} by {lock_info.owner_email}")
+            logger.info("Lock released: %s", lock_name, extra={"user_id": lock_info.owner_user_id})
             return True
 
         except Exception as e:

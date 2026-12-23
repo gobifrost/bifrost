@@ -514,6 +514,7 @@ async def update_mcp_config(
         allowed_tool_ids=request.allowed_tool_ids,
         blocked_tool_ids=request.blocked_tool_ids,
         updated_by=current_user.email,
+        user_id=current_user.user_id,
     )
 
     # The request-scoped DB dependency commits after the response is sent.

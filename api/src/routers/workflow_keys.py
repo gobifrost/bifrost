@@ -199,7 +199,11 @@ async def create_key(
             await recompute_and_persist_setup_complete(db, solution)
     await db.refresh(workflow)
 
-    logger.info(f"Created API key for workflow '{workflow.name}' (ID: {workflow.id}) by {user.email}")
+    logger.info(
+        "Created API key for workflow %r",
+        log_safe(workflow.name),
+        extra={"workflow_id": workflow.id, "user_id": user.user_id},
+    )
 
     return WorkflowKeyCreatedResponse(
         id=str(workflow.id),
@@ -261,7 +265,11 @@ async def revoke_key(
         solution = await db.get(Solution, workflow.solution_id)
         if solution is not None:
             await recompute_and_persist_setup_complete(db, solution)
-    logger.info(f"Revoked API key for workflow '{log_safe(workflow.name)}' (ID: {log_safe(workflow_id)}) by {user.email}")
+    logger.info(
+        "Revoked API key for workflow %r",
+        log_safe(workflow.name),
+        extra={"workflow_id": workflow.id, "user_id": user.user_id},
+    )
 
 
 # =============================================================================

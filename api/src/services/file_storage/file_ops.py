@@ -316,10 +316,12 @@ class FileOperationsService:
                 logger.warning(f"Failed to mark repo dirty: {e}")
 
         # Broadcast file_push event for watch mode sync
+        from src.core.request_context import get_request_user, get_request_session_id
+
+        req_user = get_request_user()
         try:
             from src.core.pubsub import publish_file_activity
-            from src.core.request_context import get_request_user, get_request_session_id
-            req_user = get_request_user()
+
             await publish_file_activity(
                 user_id=req_user.user_id if req_user else updated_by,
                 user_name=req_user.user_name if req_user else updated_by,
@@ -333,8 +335,8 @@ class FileOperationsService:
             )
 
         logger.info(
-            f"File written: {log_safe(path)} ({size_bytes} bytes) by "
-            f"{log_safe(updated_by)}"
+            "File written: %s (%s bytes)", log_safe(path), size_bytes,
+            extra={"user_id": req_user.user_id if req_user else None},
         )
         return WriteResult(
             file_record=None,

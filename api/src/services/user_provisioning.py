@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.identities import is_identity_email
 from src.core.constants import PROVIDER_ORG_ID
-from src.core.log_safety import log_safe
 from src.models import User
 from src.repositories.organizations import OrganizationRepository
 from src.repositories.users import UserRepository
@@ -92,7 +91,7 @@ async def ensure_user_provisioned(
         raise ValueError(f"Invalid email format: {email}")
 
     email = email.lower()
-    logger.info(f"Processing user provisioning for {log_safe(email)}")
+    logger.info("Processing user provisioning")
 
     if is_identity_email(email):
         raise ValueError("This email domain is reserved")
@@ -104,7 +103,7 @@ async def ensure_user_provisioned(
     user = await user_repo.get_by_email(email)
 
     if user:
-        logger.info(f"Found existing user: {log_safe(email)}")
+        logger.info("Found existing user", extra={"user_id": user.id, "org_id": user.organization_id})
         return ProvisioningResult(
             user=user,
             is_platform_admin=user.is_superuser,
@@ -113,14 +112,14 @@ async def ensure_user_provisioned(
         )
 
     # User doesn't exist - check if first user
-    logger.info(f"User {log_safe(email)} not found, checking provisioning rules")
+    logger.info("User not found, checking provisioning rules")
 
     has_users = await user_repo.has_any_users()
     is_first_user = not has_users
 
     if is_first_user:
         # First user in system - create as superuser
-        logger.info(f"First user login detected! Auto-promoting {log_safe(email)} to superuser")
+        logger.info("First user login detected, creating a superuser")
 
         user = await user_repo.create_user(
             email=email,
@@ -131,7 +130,7 @@ async def ensure_user_provisioned(
         await db.commit()
         await db.refresh(user)
 
-        logger.info(f"Successfully created first user as superuser: {log_safe(email)}")
+        logger.info("Successfully created first user as superuser", extra={"user_id": user.id})
         await emit_user_created(user, method=created_via, provider=provider)
 
         return ProvisioningResult(
@@ -142,23 +141,23 @@ async def ensure_user_provisioned(
         )
 
     # Not first user - try domain-based auto-provisioning
-    logger.info(f"Attempting domain-based auto-provisioning for {log_safe(email)}")
+    logger.info("Attempting domain-based auto-provisioning")
 
     # Extract domain from email
     user_domain = email.split("@")[1].lower()
-    logger.info(f"Looking for organization with domain: {log_safe(user_domain)}")
+    logger.info("Looking for organization with matching domain")
 
     # Query organizations with matching domain
     matched_org = await org_repo.get_by_domain(user_domain)
 
     if not matched_org:
-        logger.warning(f"No organization found with domain: {log_safe(user_domain)}")
+        logger.warning("No organization found with matching domain")
         raise ValueError(
             f"No organization configured for domain: {user_domain}. "
             f"Contact your administrator to be added manually."
         )
 
-    logger.info(f"Found matching organization: {log_safe(matched_org.name)} with domain {log_safe(matched_org.domain)}")
+    logger.info("Found matching organization", extra={"org_id": matched_org.id})
 
     # Create new ORG user
     user = await user_repo.create_user(
@@ -170,7 +169,7 @@ async def ensure_user_provisioned(
     await db.commit()
     await db.refresh(user)
 
-    logger.info(f"Auto-created ORG user: {log_safe(email)} for org {matched_org.id}")
+    logger.info("Auto-created organization user", extra={"user_id": user.id, "org_id": matched_org.id})
     await emit_user_created(user, method=created_via, provider=provider)
 
     return ProvisioningResult(

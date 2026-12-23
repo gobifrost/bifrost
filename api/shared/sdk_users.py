@@ -506,7 +506,7 @@ async def create_user(
     )
     await session.refresh(new_user)
 
-    logger.info(f"Created user {new_user.email} (id: {new_user.id})")
+    logger.info("Created user", extra={"user_id": new_user.id, "org_id": new_user.organization_id})
     await emit_audit(
         session,
         "user.create",

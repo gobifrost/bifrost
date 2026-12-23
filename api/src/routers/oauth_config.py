@@ -231,7 +231,7 @@ async def set_microsoft_config(
     await _authorize_oauth_settings(ctx, user, write=True)
     service = OAuthConfigService(db)
     try:
-        await service.set_microsoft_config(config, updated_by=user.email)
+        await service.set_microsoft_config(config, updated_by=user.email, user_id=user.user_id)
     except OAuthConfigValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -272,7 +272,7 @@ async def set_google_config(
     await _authorize_oauth_settings(ctx, user, write=True)
     service = OAuthConfigService(db)
     try:
-        await service.set_google_config(config, updated_by=user.email)
+        await service.set_google_config(config, updated_by=user.email, user_id=user.user_id)
     except OAuthConfigValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -316,7 +316,7 @@ async def set_oidc_config(
     await _authorize_oauth_settings(ctx, user, write=True)
     service = OAuthConfigService(db)
     try:
-        await service.set_oidc_config(config, updated_by=user.email)
+        await service.set_oidc_config(config, updated_by=user.email, user_id=user.user_id)
     except OAuthConfigValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -360,7 +360,7 @@ async def delete_oauth_config(
             detail=f"OAuth provider {provider} not found or already deleted",
         )
 
-    logger.info(f"OAuth config deleted for {log_safe(provider)} by {user.email}")
+    logger.info("OAuth config deleted for %s", log_safe(provider), extra={"user_id": user.user_id})
 
 
 @router.post(

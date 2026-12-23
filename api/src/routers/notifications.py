@@ -233,4 +233,4 @@ async def force_release_upload_lock(
             detail="No upload lock exists",
         )
 
-    logger.warning(f"Upload lock force released by admin: {user.email}")
+    logger.warning("Upload lock force released by admin", extra={"user_id": user.user_id})
