@@ -28,6 +28,7 @@ from src.services.execution.memory_monitor import (
     memory_stop_growth_bytes,
 )
 from src.services.execution.template_process import TemplateProcess
+from src.worker.remote.solution_calls import SolutionCalls
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
 from src.worker.remote.protocol import (
@@ -207,6 +208,7 @@ class Launcher:
         self.pending_terminal: dict[str, dict[str, Any]] = {}
         self.pending_terminal_inventory: dict[str, dict[str, Any]] = {}
         self.template = TemplateProcess()
+        self.solution_calls = SolutionCalls(self)
         # Started with the launcher and kept, like the workflow template.
         self.agent_template = TemplateProcess(profile="agent")
         # Finished agent children by PID -> start time. If their template
@@ -316,6 +318,7 @@ class Launcher:
         )
         current, limit = effective_memory_sample()
         self.baseline_bytes = current
+        await self.solution_calls.start()
         self._monitor_task = self.task(self.monitor())
 
     async def hello(self, requirements: dict[str, Any]) -> None:
@@ -436,7 +439,9 @@ class Launcher:
         action, payload = request["action"], request["payload"]
         try:
             response: dict[str, Any] = {}
-            if action in ("workflow", "service"):
+            if action == "solution_reply":
+                self.solution_calls.deliver(payload)
+            elif action in ("workflow", "service"):
                 from src.core.telemetry import launch_span
 
                 context = payload["context"]
@@ -465,6 +470,8 @@ class Launcher:
                                   started_at=payload.get("started_at"),
                                   memory_request_bytes=payload.get("memory_request_bytes"))
                     self.track_child(child)
+                    if action == "workflow" and self.solution_calls.path:
+                        context["sdk_invocation_socket"] = self.solution_calls.path
                     work.put_nowait((child.execution_id, context))
                 response["pid"] = pid
             elif action in ("agent_run", "agent_summary"):
@@ -841,6 +848,7 @@ class Launcher:
 
     async def stop(self) -> None:
         self.on_stop()
+        await self.solution_calls.stop()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

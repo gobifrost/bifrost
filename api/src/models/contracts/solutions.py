@@ -38,6 +38,7 @@ class SolutionBase(BaseModel):
         validation_alias=AliasChoices("allow_outbound_access", "global_repo_access"),
     )
     allow_inbound_access: bool = True
+    allow_sdk_access: bool = True
     git_connected: bool = False
     git_repo_url: str | None = None
     repo_subpath: str | None = None
@@ -94,6 +95,7 @@ class SolutionUpdate(BaseModel):
         validation_alias=AliasChoices("allow_outbound_access", "global_repo_access"),
     )
     allow_inbound_access: bool | None = None
+    allow_sdk_access: bool | None = None
     git_connected: bool | None = None
     git_repo_url: str | None = None
     git_source_id: UUID | None = None
@@ -304,6 +306,11 @@ class Solution(BaseModel):
         validation_alias=AliasChoices("allow_outbound_access", "global_repo_access"),
     )
     allow_inbound_access: bool = True
+    allow_sdk_access: bool = True
+    # Null identifies an untouched legacy install. Exports are deploy-derived,
+    # never client-authored portable definition fields.
+    module_name: str | None = None
+    sdk_exports: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
     git_connected: bool = False
     git_repo_url: str | None = None
     git_source_id: UUID | None = None
@@ -531,6 +538,8 @@ class SolutionRepoPreviewRequest(BaseModel):
     git_ref: str | None = None
     git_tracking: GitTracking = Field(default_factory=lambda: "ref")
     git_auto_deploy: GitAutoDeploy = Field(default_factory=lambda: "off")
+    # Preview ignores this; install-from-repo persists the installer-local gate.
+    allow_sdk_access: bool = True
     # Install kind for install-from-repo, per the unified --org standard:
     # absent => the caller's own org (HOME); explicit null => global; a UUID =>
     # that org. The descriptor no longer carries scope.

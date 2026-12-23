@@ -83,6 +83,19 @@ def _enum_value(value: Any) -> Any:
     return getattr(value, "value", value)
 
 
+def _sdk_export_paths(sdk_exports: dict | None) -> dict[str, str]:
+    """Recover portable descriptor paths from persisted discovered exports."""
+    paths: dict[str, str] = {}
+    for module, functions in (sdk_exports or {}).items():
+        if not isinstance(module, str) or not isinstance(functions, dict):
+            continue
+        for details in functions.values():
+            if isinstance(details, dict) and isinstance(details.get("path"), str):
+                paths[module] = details["path"]
+                break
+    return paths
+
+
 def _drop_none(data: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if v is not None}
 
@@ -398,6 +411,8 @@ class SolutionCaptureService:
             events=events,
             readme=solution.readme,
             version=solution.version,
+            module_name=solution.module_name,
+            sdk_export_paths=_sdk_export_paths(solution.sdk_exports),
             config_values=config_values,
             table_data=table_data,
             table_document_ids=table_document_ids,

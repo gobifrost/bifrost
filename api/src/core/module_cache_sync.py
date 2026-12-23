@@ -62,6 +62,7 @@ class SolutionContext:
 
     solution_id: str
     global_repo_access: bool
+    source_hashes: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -79,10 +80,10 @@ class ModuleResolutionError(RuntimeError):
     """Raised when targeted module resolution cannot reach the API."""
 
 
-def set_solution_context(solution_id: UUID | str, global_repo_access: bool) -> None:
+def set_solution_context(solution_id: UUID | str, global_repo_access: bool, *, source_hashes: dict[str, str] | None = None) -> None:
     """Activate the solution import root for the current thread/execution."""
     _solution_ctx.value = SolutionContext(
-        solution_id=str(solution_id), global_repo_access=bool(global_repo_access)
+        solution_id=str(solution_id), global_repo_access=bool(global_repo_access), source_hashes=source_hashes
     )
     _solution_ctx.resolution_cache = {}
 
@@ -582,6 +583,16 @@ def resolve_module_sync(name: str) -> ModuleResolution:
     if resolution is None:
         raise ModuleResolutionError(f"Module resolver unavailable for {name}")
 
+    if ctx and ctx.source_hashes is not None and resolution.content is not None:
+        import hashlib
+
+        prefix = f"{SOLUTIONS_ROOT}/{ctx.solution_id}/"
+        expected = ctx.source_hashes.get(resolution.path)
+        if expected is not None or (resolution.storage_path or "").startswith(prefix):
+            if not (resolution.storage_path or "").startswith(prefix) or expected != hashlib.sha256(
+                resolution.content.encode()
+            ).hexdigest():
+                raise ImportError("Solution source changed during SDK invocation")
     cache[cache_key] = resolution
     return resolution
 

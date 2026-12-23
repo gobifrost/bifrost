@@ -218,6 +218,33 @@ class NamespacePackageLoader(Loader):
         module.__loader__ = self
 
 
+class SolutionProxyLoader(Loader):
+    """Create no-I/O proxies for ``solutions.<module_name>`` imports."""
+
+    def __init__(self, fullname: str):
+        self.fullname = fullname
+
+    def create_module(self, spec: ModuleSpec) -> ModuleType | None:
+        return None
+
+    def exec_module(self, module: ModuleType) -> None:
+        parts = self.fullname.split(".")
+        module.__loader__ = self
+        module.__file__ = None
+        if len(parts) < 3:
+            module.__path__ = []
+            return
+
+        from bifrost.solutions import SolutionModuleProxy
+
+        module_proxy = SolutionModuleProxy(module=parts[2], module_name=parts[1])
+
+        def _getattr(name: str) -> Any:
+            return getattr(module_proxy, name)
+
+        module.__getattr__ = _getattr  # type: ignore[attr-defined]
+
+
 class VirtualModuleLoader(Loader):
     """
     Loads module content from cached source code.
@@ -355,6 +382,17 @@ class VirtualModuleFinder(MetaPathFinder):
         that privilege: the targeted resolver must first be allowed to claim a
         same-named workspace package, preserving the collision fix from #419.
         """
+        if fullname.startswith("solutions."):
+            root = sys.modules.get("solutions")
+            if root is not None and not isinstance(
+                getattr(root, "__loader__", None), (SolutionProxyLoader, VirtualModuleLoader, NamespacePackageLoader)
+            ):
+                # Filesystem roots belong entirely to Python’s normal finder.
+                return None
+            solution_spec = self._find_solution_proxy_spec(fullname)
+            if solution_spec is not None:
+                return solution_spec
+
         local_spec = PathFinder.find_spec(fullname, path)
         if local_spec is not None and not _is_bifrost_source_spec(local_spec):
             return None
@@ -401,7 +439,27 @@ class VirtualModuleFinder(MetaPathFinder):
             logger.debug(f"Virtual namespace package: {fullname} -> {resolution.path}/")
             return spec
 
+        if fullname == "solutions" and resolution.kind == "not_found":
+            return ModuleSpec(fullname, SolutionProxyLoader(fullname), is_package=True)
+
         return None
+
+    @staticmethod
+    def _find_solution_proxy_spec(fullname: str) -> ModuleSpec | None:
+        """Resolve cross-Solution imports only when no real root owns them.
+
+        A genuine filesystem/installed ``solutions`` root wins wholesale. Once
+        the synthetic root is installed, child imports create local SDK proxy
+        modules without further resolver/API calls.
+        """
+        root = sys.modules.get("solutions")
+        if root is None or not isinstance(getattr(root, "__loader__", None), SolutionProxyLoader):
+            return None
+
+        parts = fullname.split(".")
+        if len(parts) not in {2, 3} or any(not part for part in parts[1:]):
+            return None
+        return ModuleSpec(fullname, SolutionProxyLoader(fullname), is_package=len(parts) == 2)
 
 
 def _is_bifrost_source_spec(spec: ModuleSpec) -> bool:

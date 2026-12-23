@@ -29,7 +29,7 @@ Unknown parameters are ignored with a warning for backwards compatibility.
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, TypeVar
+from typing import Any, Callable, Iterable, Literal, TypeVar, overload
 
 from bifrost._service_runtime import attach_service_runtime as _attach_service_runtime
 
@@ -39,6 +39,42 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 # Type discriminator for all executable types
 ExecutableType = Literal["workflow", "tool", "data_provider", "service"]
+
+
+@dataclass(frozen=True)
+class ExportMetadata:
+    """Metadata the Solution runtime uses to expose a function safely."""
+
+    sensitive: tuple[str, ...] = ()
+
+
+@overload
+def export(_func: F, *, sensitive: Iterable[str] = ()) -> F: ...
+
+
+@overload
+def export(_func: None = None, *, sensitive: Iterable[str] = ()) -> Callable[[F], F]: ...
+
+
+def export(
+    _func: F | None = None,
+    *,
+    sensitive: Iterable[str] = (),
+) -> Callable[[F], F] | F:
+    """Mark a Solution function as callable by another installed Solution."""
+    if isinstance(sensitive, str):
+        raise TypeError("@export sensitive must be an iterable of parameter names")
+    sensitive_names = tuple(sensitive)
+    if any(not isinstance(name, str) or not name for name in sensitive_names):
+        raise TypeError("@export sensitive names must be non-empty strings")
+
+    def decorator(func: F) -> F:
+        func.__bifrost_export__ = ExportMetadata(sensitive=sensitive_names)  # type: ignore[attr-defined]
+        return func
+
+    if _func is not None:
+        return decorator(_func)
+    return decorator
 
 
 @dataclass

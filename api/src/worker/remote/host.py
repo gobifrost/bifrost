@@ -303,6 +303,15 @@ class Bridge:
                     future.set_exception(error(event["error"]))
                 else:
                     future.set_result(event["result"])
+        elif event.get("event") == "solution_call":
+            # A Solution SDK call may perform DB work and wait for a child
+            # process.  Keep the control receiver free to deliver its eventual
+            # command reply and all ordinary launcher traffic.
+            generation = self.lease.session_generation
+            task = asyncio.create_task(self._handle_solution_call(event, generation))
+            self.results.add(task)
+            task.add_done_callback(self.results.discard)
+            task.add_done_callback(_observe_task)
         elif event.get("event") == "sample":
             self.current, self.limit = int(event["current"]), int(event["limit"])
             self.pressure_ratio = float(event["pressure_ratio"]) if "pressure_ratio" in event else (
@@ -356,6 +365,65 @@ class Bridge:
             self.results.add(task)
             task.add_done_callback(self.results.discard)
             task.add_done_callback(_observe_task)
+
+    async def _handle_solution_call(
+        self, event: dict[str, Any], generation: int
+    ) -> None:
+        """Authorize or finish one launcher-originated Solution SDK call.
+
+        The launcher supplies only an execution id; resolve it against this
+        bridge's live pool rather than trusting route identifiers from another
+        session.  Error replies intentionally contain no exception details or
+        caller-provided values because they can include exported arguments.
+        """
+        request_id = event.get("request_id")
+        result: dict[str, Any] = {"error": "Solution call unavailable"}
+        try:
+            execution_id = event.get("execution_id")
+            action = event.get("action")
+            if not (
+                isinstance(request_id, str)
+                and isinstance(execution_id, str)
+                and action in {"authorize", "finish"}
+                and self.connected
+                and self.reconciliation_ready.is_set()
+                and self.lease.session_generation == generation
+                and self.pool is not None
+            ):
+                return
+            info = next(
+                (
+                    process.current_execution
+                    for process in self.pool.processes.values()
+                    if getattr(process, "current_execution", None) is not None
+                    and str(process.current_execution.execution_id) == execution_id
+                    and not getattr(process, "result_reported", False)
+                ),
+                None,
+            )
+            if info is None:
+                return
+            from src.services.execution.solution_invocation import handle_call_event
+
+            result = await handle_call_event(info, event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - errors must never expose SDK payloads
+            logging.getLogger(__name__).warning("Solution control call failed (%s)", type(exc).__name__)
+        finally:
+            if isinstance(request_id, str):
+                try:
+                    await self.request(
+                        "solution_reply",
+                        {"request_id": request_id, "result": result},
+                        expected_generation=generation,
+                    )
+                except (ConnectionError, CredentialRouteChanged, TimeoutError):
+                    # A reconnect or disconnect fences this reply; never forward
+                    # a reply for one launcher session to another.
+                    pass
+                except Exception as exc:  # noqa: BLE001 - retain no event data in logs
+                    logging.getLogger(__name__).warning("Solution control reply failed (%s)", type(exc).__name__)
 
     async def reconciliation_complete(self) -> None:
         """Permit terminal replay only after canonical routes were restored."""

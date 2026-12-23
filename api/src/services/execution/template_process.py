@@ -44,7 +44,6 @@ from shared.process_credentials import (
     split_platform_credentials,
 )
 from src.core.log_safety import configure_service_logging
-from src.core.secret_string import redact_stream_text
 from src.core.workflow_result import (
     RESULT_PYTHON_TYPE_KEY,
     SerializationError,
@@ -198,6 +197,7 @@ def _reject_json_constant(value: str) -> None:
 def _encode_child_result(result: dict[str, Any]) -> bytes:
     """Encode the child payload without changing the persisted result type."""
     from bifrost._context import collect_worker_secrets
+    from src.core.secret_string import redact_stream_text
 
     def render(value: Any) -> str:
         return redact_stream_text(str(value), collect_worker_secrets())
@@ -781,6 +781,15 @@ def _run_forked_child(
             work_item = work_recv.recv()
 
             execution_id, context = work_item
+            if invocation_socket := context.pop("sdk_invocation_socket", None):
+                from bifrost.solutions import _install_invocation_socket
+
+                _install_invocation_socket(invocation_socket)
+            if context.get("sdk_export"):
+                from src.services.execution.solution_child import run_export
+
+                _send_child_result(result_send, run_export(execution_id, context))
+                break
             start_reporting(work_recv.fileno())
 
             logger.info("Execution startup: work received", extra={"execution_id": execution_id})

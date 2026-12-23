@@ -80,6 +80,7 @@ class RuntimeAuthority:
     # Whether the run's own Solution is installed and active; None when the
     # run belongs to no Solution. Answers the run's own ``?solution=`` gate.
     solution_active: bool | None = None
+    sdk_source_hashes: dict[str, str] | None = None
 
 
 async def load_runtime_authority(
