@@ -1,0 +1,13 @@
+{
+  "key": "pr:1793",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine platform log maintenance replaces direct identity text with existing correlation IDs.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1793",
+      "https://github.com/gobifrost/bifrost/issues/1792"
+    ]
+  }
+}
