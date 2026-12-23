@@ -257,6 +257,13 @@ On-demand organization-scoped reporting operations.
 
 **`roles.update(role_id: str, updates: Any) -> Role`**
 
+### solutions
+
+Bind an installed Solution for lazy exported-function invocation.
+
+**`solutions.bind(slug: str, installation_id: str | None = None) -> BoundSolution`**
+  Return a lazy proxy for ``slug`` without making an HTTP request.
+
 ### tables
 
 

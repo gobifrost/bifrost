@@ -90,6 +90,17 @@ def test_update_inbound_false(tmp_path: pathlib.Path) -> None:
     ]
 
 
+def test_update_sdk_access_is_independent_from_inbound_access(tmp_path: pathlib.Path) -> None:
+    captured: dict = {}
+    result = _invoke(
+        ["update", str(_workspace(tmp_path)), "--no-allow-sdk-access"], captured
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["patches"] == [
+        (f"/api/solutions/{SOL}", {"allow_sdk_access": False})
+    ]
+
+
 def test_update_outbound_legacy_alias(tmp_path: pathlib.Path) -> None:
     captured: dict = {}
     result = _invoke(
@@ -170,6 +181,19 @@ def test_create_defaults_inbound_true(tmp_path: pathlib.Path) -> None:
     assert "allow_inbound_access: true" in (tmp_path / "bifrost.solution.yaml").read_text()
     _, body = captured["posts"][0]
     assert body["allow_inbound_access"] is True
+
+
+def test_create_sends_sdk_access_without_portabilizing_it_to_the_descriptor(tmp_path: pathlib.Path) -> None:
+    captured: dict = {}
+    result = _invoke(
+        ["create", str(tmp_path), "--slug", SLUG, "--url", "http://test",
+         "--no-allow-sdk-access"],
+        captured,
+    )
+    assert result.exit_code == 0, result.output
+    assert "allow_sdk_access" not in (tmp_path / "bifrost.solution.yaml").read_text()
+    _, body = captured["posts"][0]
+    assert body["allow_sdk_access"] is False
 
 
 def test_init_accepts_inbound_flag(tmp_path: pathlib.Path) -> None:

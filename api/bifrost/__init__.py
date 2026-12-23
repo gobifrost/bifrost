@@ -97,6 +97,7 @@ from .agents import agents
 from .threads import threads
 from .artifacts import artifacts
 from .reports import reports
+from .solutions import SecretString, solutions
 
 # SDK Models (single source of truth)
 from .models import (
@@ -148,7 +149,7 @@ import typing as _typing
 
 # Import decorators - try platform module first, fall back to local SDK version
 if _typing.TYPE_CHECKING:
-    from .decorators import workflow, data_provider, tool, service
+    from .decorators import workflow, data_provider, tool, service, export
 else:
     try:
         from src.sdk.decorators import workflow, data_provider, tool, service
@@ -156,6 +157,7 @@ else:
         # CLI/standalone mode - use local decorators
         from .decorators import workflow, data_provider, tool, service
         _ = WorkflowMetadata  # noqa: F401 - re-exported from .models above
+    from .decorators import export
 
 # Import context proxy for accessing ExecutionContext without parameter
 from ._context import context
@@ -267,6 +269,7 @@ __all__ = [
     'organizations',
     'roles',
     'reports',
+    'solutions',
     'tables',
     'users',
     'workflows',
@@ -306,11 +309,13 @@ __all__ = [
     'BatchResult',
     'BatchDeleteResult',
     'BulkUpsertResult',
+    'SecretString',
     # Decorators
     'workflow',
     'data_provider',
     'tool',
     'service',
+    'export',
     # Context
     'context',
     'ExecutionContext',

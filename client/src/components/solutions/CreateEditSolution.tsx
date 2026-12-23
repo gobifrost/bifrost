@@ -118,6 +118,29 @@ export type InstallDestination = "workspace" | "solution";
 export type InstallSource = "repo" | "zip";
 
 type GitTracking = "ref" | "branch" | "latest_release";
+
+function SdkAccessToggle({
+	checked,
+	onCheckedChange,
+	id,
+}: {
+	checked: boolean;
+	onCheckedChange: (value: boolean) => void;
+	id: string;
+}) {
+	return (
+		<div className="flex items-center justify-between gap-3 rounded-md border p-3">
+			<div className="space-y-0.5">
+				<Label htmlFor={id}>Allow SDK access</Label>
+				<p className="text-xs text-muted-foreground">
+					Publish this Solution&apos;s SDK for workflows and other
+					Solutions. This does not change inbound workflow access.
+				</p>
+			</div>
+			<Switch id={id} checked={checked} onCheckedChange={onCheckedChange} />
+		</div>
+	);
+}
 type GitAutoDeploy = "off" | "webhook" | "15m" | "hourly" | "6h" | "daily";
 
 export type CreateEditSolutionMode =
@@ -1186,6 +1209,7 @@ function CreateBody({
 	const [gitTracking, setGitTracking] = useState<GitTracking>("branch");
 	const [gitAutoDeploy, setGitAutoDeploy] = useState<GitAutoDeploy>("off");
 	const [webhookEnabled, setWebhookEnabled] = useState(false);
+	const [allowSdkAccess, setAllowSdkAccess] = useState(true);
 	const [dragging, setDragging] = useState(false);
 
 	// Monotonic guard so a stale preview response (scope changed while one was
@@ -1257,6 +1281,7 @@ function CreateBody({
 				replaceSecrets,
 				password: backupPassword.trim() || undefined,
 				reactivate: intent === "reactivate",
+				allowSdkAccess,
 			});
 		},
 		onSuccess: async (created) => {
@@ -1461,6 +1486,12 @@ function CreateBody({
 						/>
 					</div>
 				)}
+
+				<SdkAccessToggle
+					id="install-sdk-access"
+					checked={allowSdkAccess}
+					onCheckedChange={setAllowSdkAccess}
+				/>
 
 				{previewLoading ? (
 					<div className="flex items-center gap-2 py-4 text-muted-foreground">
@@ -1706,6 +1737,7 @@ function RepoBody({
 	);
 	const [gitAutoDeploy, setGitAutoDeploy] = useState<GitAutoDeploy>("off");
 	const [webhookEnabled, setWebhookEnabled] = useState(false);
+	const [allowSdkAccess, setAllowSdkAccess] = useState(true);
 	const [preview, setPreview] = useState<SolutionInstallPreview | null>(null);
 	const [previewError, setPreviewError] = useState<string | null>(null);
 	const [installError, setInstallError] = useState<string | null>(null);
@@ -1718,7 +1750,7 @@ function RepoBody({
 		setInstallError(null);
 	}
 
-	function buildBody(): SolutionRepoPreviewRequest {
+	function buildBody(includeSdkAccess = false): SolutionRepoPreviewRequest {
 		const body: SolutionRepoPreviewRequest = {
 			repo_url: repoUrl.trim(),
 			...(orgId !== undefined ? { organization_id: orgId } : {}),
@@ -1730,6 +1762,7 @@ function RepoBody({
 		body.git_tracking = gitTracking;
 		body.git_ref = gitTracking === "latest_release" ? null : ref || null;
 		body.git_auto_deploy = gitTracking === "ref" ? "off" : gitAutoDeploy;
+		if (includeSdkAccess) body.allow_sdk_access = allowSdkAccess;
 		return body;
 	}
 
@@ -1752,7 +1785,7 @@ function RepoBody({
 	const installMutation = useMutation({
 		onSettled: session.finish,
 		onMutate: () => setInstallError(null),
-		mutationFn: () => installSolutionFromRepo(buildBody()),
+		mutationFn: () => installSolutionFromRepo(buildBody(true)),
 		onSuccess: (created) => {
 			queryClient.invalidateQueries({ queryKey: ["solutions"] });
 			toast.success(
@@ -1819,6 +1852,11 @@ function RepoBody({
 						/>
 					</div>
 				)}
+				<SdkAccessToggle
+					id="install-repo-sdk-access"
+					checked={allowSdkAccess}
+					onCheckedChange={setAllowSdkAccess}
+				/>
 				<SolutionGitSourcePicker
 					organizationId={orgId}
 					sourceId={gitSourceId}
@@ -1986,6 +2024,9 @@ function EditBody({
 	const [allowInboundAccess, setAllowInboundAccess] = useState(
 		solution.allow_inbound_access ?? true,
 	);
+	const [allowSdkAccess, setAllowSdkAccess] = useState(
+		solution.allow_sdk_access ?? true,
+	);
 	const [gitRepoUrl, setGitRepoUrl] = useState(solution.git_repo_url ?? "");
 	const [gitSourceId, setGitSourceId] = useState<string | null>(
 		solution.git_source_id ?? null,
@@ -2012,6 +2053,7 @@ function EditBody({
 	const outboundInitial =
 		solution.allow_outbound_access ?? solution.global_repo_access;
 	const inboundInitial = solution.allow_inbound_access ?? true;
+	const sdkInitial = solution.allow_sdk_access ?? true;
 
 	function gitConnectionDraft() {
 		const trimmedUrl = gitRepoUrl.trim();
@@ -2046,6 +2088,8 @@ function EditBody({
 				update.allow_outbound_access = allowOutboundAccess;
 			if (allowInboundAccess !== inboundInitial)
 				update.allow_inbound_access = allowInboundAccess;
+			if (allowSdkAccess !== sdkInitial)
+				update.allow_sdk_access = allowSdkAccess;
 
 			// Connect when there's a URL and the user hasn't disconnected;
 			// disconnect otherwise. A disconnected install clears its repo coords.
@@ -2213,6 +2257,12 @@ function EditBody({
 									onCheckedChange={setAllowOutboundAccess}
 								/>
 							</div>
+
+							<SdkAccessToggle
+								id="edit-sdk-access"
+								checked={allowSdkAccess}
+								onCheckedChange={setAllowSdkAccess}
+							/>
 
 							<div className="flex items-center justify-between gap-3 rounded-[var(--bf-radius-surface)] border p-3">
 								<div className="space-y-0.5">

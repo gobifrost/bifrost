@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, LargeBinary, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.orm.base import Base
@@ -63,6 +64,19 @@ class Solution(Base):
             unique=True,
             postgresql_where=text("organization_id IS NULL"),
         ),
+        Index(
+            "ix_solutions_module_name_org_unique",
+            "module_name",
+            "organization_id",
+            unique=True,
+            postgresql_where=text("organization_id IS NOT NULL AND module_name IS NOT NULL"),
+        ),
+        Index(
+            "ix_solutions_module_name_global_unique",
+            "module_name",
+            unique=True,
+            postgresql_where=text("organization_id IS NULL AND module_name IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -70,6 +84,20 @@ class Solution(Base):
     # Definition identity (shared across installs of the same Solution).
     slug: Mapped[str] = mapped_column(String(255), index=True)
     name: Mapped[str] = mapped_column(String(255))
+
+    # Descriptor-backed Python SDK identity and deploy-derived public surface.
+    # Legacy installs remain nullable until their next descriptor-backed deploy.
+    module_name: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    sdk_exports: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    sdk_source_hashes: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    # Installer-local permission independent from inbound Solution targeting.
+    allow_sdk_access: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
 
     # Scope (§3.3): UUID = org scope, NULL = global scope.
     organization_id: Mapped[UUID | None] = mapped_column(

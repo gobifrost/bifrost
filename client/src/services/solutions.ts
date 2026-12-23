@@ -74,8 +74,12 @@ export type OutsideReference = components["schemas"]["OutsideReference"];
 export type SolutionCaptureResponse =
 	components["schemas"]["SolutionCaptureResponse"];
 export type SolutionReadme = components["schemas"]["SolutionReadme"];
-export type SolutionRepoPreviewRequest =
-	components["schemas"]["SolutionRepoPreviewRequest"];
+export type SolutionRepoPreviewRequest = Omit<
+	components["schemas"]["SolutionRepoPreviewRequest"],
+	"allow_sdk_access"
+> & {
+	allow_sdk_access?: boolean;
+};
 export type SolutionDeletionSummary =
 	components["schemas"]["SolutionDeletionSummary"];
 export type SolutionExportJob =
@@ -338,7 +342,7 @@ export async function previewSolutionFromRepo(
 	const { signal } = options;
 	const { data, error } = await apiClient.POST(
 		"/api/solutions/install/preview-repo",
-		{ body, signal },
+		{ body: { ...body, allow_sdk_access: body.allow_sdk_access ?? true }, signal },
 	);
 	if (error) {
 		throw new Error(getErrorMessage(error, "Failed to preview repository"));
@@ -359,7 +363,7 @@ export async function installSolutionFromRepo(
 	const { signal } = options;
 	const { data, error } = await apiClient.POST(
 		"/api/solutions/install/from-repo",
-		{ body, signal },
+		{ body: { ...body, allow_sdk_access: body.allow_sdk_access ?? true }, signal },
 	);
 	if (error) {
 		const detail = typeof error === "object" && "detail" in error ? error.detail : undefined;
@@ -859,6 +863,7 @@ export async function installSolution(
 		replaceData?: boolean;
 		password?: string;
 		reactivate?: boolean;
+		allowSdkAccess?: boolean;
 	},
 	options: RequestOptions = {},
 ): Promise<Solution> {
@@ -871,6 +876,7 @@ export async function installSolution(
 		replaceData,
 		password,
 		reactivate,
+		allowSdkAccess,
 	} = params;
 	const formData = new FormData();
 	formData.append("file", file);
@@ -879,6 +885,8 @@ export async function installSolution(
 	if (replaceSecrets) formData.append("replace_secrets", "true");
 	if (replaceData) formData.append("replace_data", "true");
 	if (password) formData.append("password", password);
+	if (allowSdkAccess !== undefined)
+		formData.append("allow_sdk_access", String(allowSdkAccess));
 
 	const query = new URLSearchParams();
 	if (force) query.set("force", "true");

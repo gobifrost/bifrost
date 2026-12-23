@@ -212,6 +212,11 @@ async def _get_current_user_optional(
     if not token:
         return None
 
+    if token.startswith("bf_sdk_"):
+        if getattr(request.state, "export_token", None) != token:
+            return None
+        return request.state.export_principal
+
     # Decode and validate token
     payload = decode_token(token, expected_type=token_type)
 

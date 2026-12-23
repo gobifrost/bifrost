@@ -2098,6 +2098,7 @@ _TOKEN_MINTING_SITES: dict[str, str] = {
     "src.services.execution.workflow_dispatch.stage_workflow_run": "cutover",
     "src.services.execution.agent_run_service.stage_agent_run_request": "cutover",
     "src.services.execution.async_executor._context_fields": "cutover",
+    "src.services.execution.solution_invocation._authorize": "cutover",  # Passes acting and original user facts to the export fork.
     "src.services.mcp_server.auth.BifrostAuthProvider.verify_token": "cutover",
 }
 _MINTING_KINDS = {"cutover", "route"}
@@ -2166,6 +2167,7 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "src.routers.oauth_sso.oauth_callback": (1, "cutover"),
     "src.services.app_storage.AppStorageService.get_render_cache": (1, "cutover"),
     "src.services.execution.agent_run_service.wait_for_agent_run_result": (1, "cutover"),
+    "src.services.execution.solution_invocation._get_grant": (1, "cutover"),  # Signed, call-bound grant with live principal revalidation.
     "src.services.github_sync.GitHubSyncService.load_connect_preview": (1, "cutover"),
     "src.services.legacy_broker_drain._redis_json": (1, "cutover"),
     "src.services.legacy_broker_drain.recover_agent_run": (1, "cutover"),

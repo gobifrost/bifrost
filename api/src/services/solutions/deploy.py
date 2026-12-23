@@ -399,6 +399,10 @@ class SolutionBundle:
     # The bundle's declared version (bifrost.solution.yaml ``version:``).
     # Recorded on the install by deploy; gates downgrades (Task 20).
     version: str | None = None
+    # Descriptor-declared SDK namespace and module-to-source declarations.
+    # The deployer derives and persists the AST metadata from these fields.
+    module_name: str | None = None
+    sdk_export_paths: dict[str, str] = field(default_factory=dict)
     # Solution-level icon (bifrost.solution.yaml ``logo:``), carried base64.
     # Deploy-owned: present => stamped on the install, absent => cleared.
     logo_b64: str | None = None
@@ -458,6 +462,27 @@ class SolutionDeployer:
         _validate_bundle_python_files(bundle.python_files)
         return await self._deploy_validated_bundle(bundle, force=force, file_mode=file_mode)
 
+    async def _assert_sdk_module_name_available(
+        self, solution: Solution, module_name: str
+    ) -> None:
+        """Reject SDK namespace collisions within the install's exact scope."""
+        predicate = Solution.organization_id.is_(None)
+        if solution.organization_id is not None:
+            predicate = Solution.organization_id == solution.organization_id
+        collision = (
+            await self.db.execute(
+                select(Solution.id).where(
+                    Solution.module_name == module_name,
+                    predicate,
+                    Solution.id != solution.id,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if collision is not None:
+            raise SolutionDeployConflict(
+                f"SDK module_name {module_name!r} is already installed in this scope"
+            )
+
     async def _deploy_validated_bundle(
         self,
         bundle: SolutionBundle,
@@ -476,6 +501,31 @@ class SolutionDeployer:
         from src.services.solutions.export import build_workspace_zip
 
         source_artifact = build_workspace_zip(bundle)
+
+        if bundle.sdk_export_paths:
+            if bundle.module_name is None:
+                raise SolutionDeployConflict("SDK exports require a module_name")
+            from bifrost.solution_sdk_metadata import build_sdk_metadata
+
+            try:
+                sdk_exports, sdk_source_hashes = build_sdk_metadata(
+                    module_name=bundle.module_name,
+                    exports=bundle.sdk_export_paths,
+                    python_files=bundle.python_files,
+                )
+            except ValueError as exc:
+                raise SolutionDeployConflict(str(exc)) from exc
+            await self._assert_sdk_module_name_available(solution, bundle.module_name)
+            solution.module_name = bundle.module_name
+            solution.sdk_exports = sdk_exports
+            solution.sdk_source_hashes = sdk_source_hashes
+        else:
+            # A descriptor may retain an optional namespace while declaring no
+            # public SDK modules. Do not reserve that namespace or retain stale
+            # source pins from a previous SDK-bearing deployment.
+            solution.module_name = None
+            solution.sdk_exports = {}
+            solution.sdk_source_hashes = {}
 
         # ── Module-closure backstop — before ANY writes ──────────────────────
         # Primary gate is in zip_install (returns a clean 422). This backstop
@@ -843,6 +893,8 @@ class SolutionDeployer:
             file_locations=list(bundle.file_locations),
             file_policies=file_policies,
             version=bundle.version,
+            module_name=bundle.module_name,
+            sdk_export_paths=dict(bundle.sdk_export_paths),
             readme=bundle.readme,
             connection_schemas=connections,
         )

@@ -12019,7 +12019,7 @@
     }
   ],
   "counts": {
-    "cli": 214,
+    "cli": 216,
     "manifest": 16,
     "mcp": 110,
     "rest": 847,
@@ -12967,6 +12967,26 @@
           "solution",
           "sdk",
           "deployed-update"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "solution",
+          "sdk",
+          "discover"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "solution",
+          "sdk",
+          "stubs"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"

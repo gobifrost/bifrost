@@ -290,7 +290,15 @@ def install_request_context_middleware(app: FastAPI) -> None:
             credentials = await bearer_scheme(request)
             bearer_token = credentials.credentials if credentials else None
             token = select_http_auth_token(request, bearer_token)
-            if token:
+            if token and token.startswith("bf_sdk_"):
+                from src.core.database import get_session_factory
+                from src.services.execution.solution_invocation import authenticate_export
+
+                async with get_session_factory()() as db:
+                    runtime_principal = await authenticate_export(db, token)
+                request.state.export_token = token
+                request.state.export_principal = runtime_principal
+            elif token:
                 payload = decode_token(token, expected_type="access")
             if payload:
                 from src.services.authorization.runtime_auth import is_legacy_runtime_payload, is_runtime_credential_payload

@@ -18,27 +18,11 @@ import json
 import logging
 from typing import Any
 
+from bifrost.secret_string import REDACTED, SecretString
+
 logger = logging.getLogger(__name__)
 
-REDACTED = "[REDACTED]"
 _MIN_SECRET_LENGTH = 4
-
-
-class SecretString(str):
-    """A string that masks itself in repr/logging but works normally as a value."""
-
-    def __repr__(self) -> str:
-        return f"'{REDACTED}'"
-
-    def __str__(self) -> str:
-        return REDACTED
-
-    def __format__(self, format_spec: str) -> str:
-        return super().__str__().__format__(format_spec)
-
-    def get_secret_value(self) -> str:
-        """Get the actual secret value."""
-        return super().__str__()
 
 
 def redact_secrets(obj: Any, secret_values: set[str]) -> Any:
