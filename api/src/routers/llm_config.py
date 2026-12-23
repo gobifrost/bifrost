@@ -217,8 +217,9 @@ async def set_embedding_config(
     api_key_set = bool(config.connection.encrypted_api_key)
 
     logger.info(
-        f"Embedding config updated by {user.email}: model={log_safe(request.model)}, "
-        f"endpoint={log_safe(normalized_endpoint or 'default')}"
+        "Embedding config updated: model=%s, endpoint=%s",
+        log_safe(request.model), log_safe(normalized_endpoint or "default"),
+        extra={"user_id": user.user_id},
     )
 
     saved_config = EmbeddingConfigResponse(
@@ -314,7 +315,7 @@ async def delete_embedding_config(
 
     await db.commit()
 
-    logger.info(f"Embedding config deleted by {user.email}")
+    logger.info("Embedding config deleted", extra={"user_id": user.user_id})
 
 
 @router.post("/embedding-reindex", response_model=EmbeddingReindexResponse)
@@ -403,8 +404,8 @@ async def trigger_embedding_reindex(
     await db.commit()
     await publish_platform_job_update(platform_job)
     logger.info(
-        f"On-demand embedding reindex triggered by {user.email}: "
-        f"notification_id={notification.id}, rows={row_count}"
+        "On-demand embedding reindex triggered: rows=%s", row_count,
+        extra={"user_id": user.user_id, "notification_id": notification.id},
     )
 
     return EmbeddingReindexResponse(

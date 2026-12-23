@@ -527,7 +527,7 @@ async def execute_sdk_workflow(
         if target is not None:
             scheduled_run_as = impersonation.scheduled_run_as(principal, target)
             if scheduled_run_as is not None:
-                logger.info(f"Impersonating user: {target.user_id} ({target.email})")
+                logger.info("Impersonating user", extra={"user_id": target.user_id})
             exec_user_id = str(target.user_id)
             exec_user_name = target.name or target.email or "Unknown"
             exec_user_email = target.email

@@ -167,7 +167,12 @@ async def create_pricing(
     await db.flush()
     await db.refresh(pricing)
 
-    logger.info(f"Created pricing for {log_safe(data.provider)}/{log_safe(data.model)} by {user.email}")
+    logger.info(
+        "Created pricing for %s/%s",
+        log_safe(data.provider),
+        log_safe(data.model),
+        extra={"user_id": user.user_id},
+    )
 
     # Backfill costs for historical usage records with NULL cost
     # This updates past executions/chats that used this model before pricing was configured
@@ -245,7 +250,13 @@ async def update_pricing(
     await db.flush()
     await db.refresh(pricing)
 
-    logger.info(f"Updated pricing {log_safe(pricing_id)} for {log_safe(pricing.provider)}/{log_safe(pricing.model)} by {user.email}")
+    logger.info(
+        "Updated pricing %s for %s/%s",
+        log_safe(pricing_id),
+        log_safe(pricing.provider),
+        log_safe(pricing.model),
+        extra={"user_id": user.user_id},
+    )
 
     return AIModelPricingPublic.model_validate(pricing)
 
@@ -280,4 +291,10 @@ async def delete_pricing(
     await db.delete(pricing)
     await db.flush()
 
-    logger.info(f"Deleted pricing {log_safe(pricing_id)} for {log_safe(provider)}/{log_safe(model)} by {user.email}")
+    logger.info(
+        "Deleted pricing %s for %s/%s",
+        log_safe(pricing_id),
+        log_safe(provider),
+        log_safe(model),
+        extra={"user_id": user.user_id},
+    )

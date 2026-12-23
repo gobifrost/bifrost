@@ -136,7 +136,7 @@ async def update_branding(
     branding = await branding_repo.set_branding(**update)
 
     await ctx.db.commit()
-    logger.info(f"Branding updated by {user.email}")
+    logger.info("Branding updated", extra={"user_id": user.user_id})
 
     return _branding_response(branding)
 
@@ -209,7 +209,7 @@ async def upload_logo(
         )
 
     await ctx.db.commit()
-    logger.info(f"Logo '{logo_type}' uploaded by {user.email}")
+    logger.info("Logo %r uploaded", logo_type, extra={"user_id": user.user_id})
 
     return _branding_response(branding)
 
@@ -307,7 +307,7 @@ async def reset_logo(
         )
 
     await ctx.db.commit()
-    logger.info(f"Logo '{logo_type}' reset to default by {user.email}")
+    logger.info("Logo %r reset to default", logo_type, extra={"user_id": user.user_id})
 
     return _branding_response(branding)
 
@@ -333,7 +333,7 @@ async def reset_color(
     branding = await branding_repo.set_branding(primary_color=None)
 
     await ctx.db.commit()
-    logger.info(f"Primary color reset to default by {user.email}")
+    logger.info("Primary color reset to default", extra={"user_id": user.user_id})
 
     return _branding_response(branding)
 
@@ -358,7 +358,7 @@ async def reset_application_name(
     branding = await branding_repo.set_branding(application_name=None)
 
     await ctx.db.commit()
-    logger.info(f"Application name reset to default by {user.email}")
+    logger.info("Application name reset to default", extra={"user_id": user.user_id})
 
     return _branding_response(branding)
 
@@ -384,7 +384,7 @@ async def reset_all_branding(
     await branding_repo.delete_branding()
 
     await ctx.db.commit()
-    logger.info(f"All branding reset to defaults by {user.email}")
+    logger.info("All branding reset to defaults", extra={"user_id": user.user_id})
 
     return BrandingSettings(
         application_name=None,

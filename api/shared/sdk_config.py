@@ -312,7 +312,7 @@ async def set_sdk_config_value(
         # cache module is optional in some deploys; DB write already committed
         logger.debug(f"cache module unavailable, skipping config cache upsert: {e}")
 
-    logger.info(f"CLI set config {log_safe(key)} for user {actor_email}")
+    logger.info("CLI set config %s", log_safe(key), extra={"user_id": caller.principal.user_id})
 
 
 async def list_sdk_config_values(
@@ -383,7 +383,6 @@ async def delete_sdk_config_value(
     invalidation, matching the historical handler.
     """
     require_permission(caller, "configs.readwrite", org_id)
-    actor_email = caller.principal.email
     from src.models import Config as ConfigModel
 
     stmt = select(ConfigModel).where(
@@ -408,5 +407,5 @@ async def delete_sdk_config_value(
         # cache module is optional; DB delete already committed
         logger.debug(f"cache module unavailable, skipping config cache invalidate: {e}")
 
-    logger.info(f"CLI deleted config {log_safe(key)} for user {actor_email}")
+    logger.info("CLI deleted config %s", log_safe(key), extra={"user_id": caller.principal.user_id})
     return True

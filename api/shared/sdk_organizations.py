@@ -141,7 +141,7 @@ async def create_organization(
     except ImportError:
         logger.debug("cache module unavailable, skipping org cache upsert")
 
-    logger.info(f"Created organization {org.id}: {org.name}")
+    logger.info("Created organization", extra={"org_id": org.id})
     await emit_audit(
         session,
         "organization.create",

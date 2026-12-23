@@ -353,10 +353,7 @@ async def login(
         # User has no MFA enrolled - require setup
         mfa_token = create_mfa_token(str(user.id), purpose="mfa_setup")
 
-        logger.info(
-            f"MFA setup required for user: {user.email}",
-            extra={"user_id": str(user.id)}
-        )
+        logger.info("MFA setup required", extra={"user_id": str(user.id)})
 
         return LoginResponse(
             mfa_setup_required=True,
@@ -372,19 +369,13 @@ async def login(
 
         if fingerprint and await mfa_service.is_device_trusted(user.id, fingerprint, client_ip):
             # Trusted device - skip MFA verification
-            logger.info(
-                f"Trusted device login for user: {user.email}",
-                extra={"user_id": str(user.id)}
-            )
+            logger.info("Trusted device login", extra={"user_id": str(user.id)})
             return await _generate_login_tokens(user, db, response, sign_in_method="password")
 
     # MFA verification required
     mfa_token = create_mfa_token(str(user.id), purpose="mfa_verify")
 
-    logger.info(
-        f"MFA verification required for user: {user.email}",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA verification required", extra={"user_id": str(user.id)})
 
     return LoginResponse(
         mfa_required=True,
@@ -490,10 +481,7 @@ async def mfa_initial_setup(
     setup_data = await mfa_service.setup_totp(user, force_new=force_new)
     await db.commit()
 
-    logger.info(
-        f"MFA setup initiated for user: {user.email} (force_new={force_new})",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA setup initiated (force_new=%s)", force_new, extra={"user_id": str(user.id)})
 
     return MFASetupResponse(**setup_data)
 
@@ -592,10 +580,7 @@ async def mfa_initial_verify(
             detail=str(e),
         )
 
-    logger.info(
-        f"MFA enrollment completed for user: {user.email}",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA enrollment completed", extra={"user_id": str(user.id)})
 
     tokens = await issue_human_session(user.id)
     await emit_user_signed_in(user, method="password")
@@ -712,10 +697,7 @@ async def verify_mfa_login(
 
     await db.commit()
 
-    logger.info(
-        f"MFA verification successful for user: {user.email}",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA verification successful", extra={"user_id": str(user.id)})
 
     return await _generate_login_tokens(user, db, response, sign_in_method="password")
 
@@ -756,7 +738,7 @@ async def _generate_login_tokens(
         set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
 
     logger.info(
-        f"User logged in: {user.email}",
+        "User logged in",
         extra={
             "user_id": str(user.id),
                 "is_superuser": user.is_superuser,
@@ -1186,7 +1168,7 @@ async def logout(
         await revoke_browser_impersonation(current_user)
     clear_auth_cookies(response, request.cookies)
 
-    logger.info(f"User logged out: {current_user.email}")
+    logger.info("User logged out", extra={"user_id": current_user.user_id})
     await emit_audit(
         db,
         "auth.logout",
@@ -1240,8 +1222,8 @@ async def revoke_all_sessions(
     clear_auth_cookies(response, request.cookies)
 
     logger.info(
-        f"User revoked all sessions: {current_user.email}",
-        extra={"sessions_revoked": count}
+        "User revoked all sessions",
+        extra={"user_id": current_user.user_id, "sessions_revoked": count},
     )
 
     return RevokeAllResponse(
@@ -1306,13 +1288,9 @@ async def admin_revoke_user_sessions(
     count = await revoke_all_human_sessions(target_user.id)
 
     logger.warning(
-        f"Admin revoked all sessions for user: {log_safe(target_user.email)}",
-        extra={
-            "admin_user": current_user.email,
-            "target_user": log_safe(target_user.email),
-            "target_user_id": log_safe(revoke_data.user_id),
-            "sessions_revoked": count,
-        }
+        "Admin revoked all sessions for target user %s",
+        target_user.id,
+        extra={"user_id": current_user.user_id, "sessions_revoked": count},
     )
 
     return RevokeAllResponse(
@@ -1393,7 +1371,7 @@ async def register_user(
             await db.commit()
 
             logger.info(
-                f"Pre-created user completed registration: {existing_user.email}",
+                "Pre-created user completed registration",
                 extra={
                     "user_id": str(existing_user.id),
                     "is_superuser": existing_user.is_superuser,
@@ -1438,7 +1416,7 @@ async def register_user(
     await db.commit()
 
     logger.info(
-        f"User registered: {user.email}",
+        "User registered",
         extra={
             "user_id": str(user.id),
             "is_superuser": user.is_superuser,
@@ -1708,7 +1686,7 @@ async def exchange_device_token(
         await r.delete(device_user_code_index_key(device_data["user_code"]))
 
         logger.info(
-            f"Device authorization completed for user: {log_safe(user.email)}",
+            "Device authorization completed",
             extra={
                 "user_id": str(user.id),
                 "device_code": log_safe(token_request.device_code[:8]) + "...",
@@ -1794,9 +1772,7 @@ async def setup_passkey_options(
             detail=str(e),
         )
 
-    logger.info(
-        f"Passkey setup initiated for first-time registration: {log_safe(setup_request.email)}",
-    )
+    logger.info("Passkey setup initiated for first-time registration")
 
     return SetupPasskeyOptionsResponse(
         registration_token=registration_token,
@@ -1856,7 +1832,7 @@ async def setup_passkey_verify(
         )
 
     logger.info(
-        f"Passkey setup completed for first-time registration: {user.email}",
+        "Passkey setup completed for first-time registration",
         extra={"user_id": str(user.id), "passkey_id": str(passkey.id)},
     )
 
@@ -1903,10 +1879,9 @@ async def _record_device_decision(
     await decide_app_connection("cli", user_code, current_user, approved)
 
     logger.info(
-        "CLI device login %s by user: %s",
+        "CLI device login %s",
         "approved" if approved else "denied",
-        log_safe(current_user.email),
-        extra={"user_id": str(current_user.user_id)},
+        extra={"user_id": current_user.user_id},
     )
 
     return DeviceAuthorizeResponse(success=True)

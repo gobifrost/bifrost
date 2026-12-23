@@ -665,6 +665,8 @@ class OAuthConfigService:
         self,
         config: MicrosoftOAuthConfigRequest,
         updated_by: str = "system",
+        *,
+        user_id: UUID | str | None = None,
     ) -> None:
         """Set Microsoft OAuth configuration."""
         auth = await self._validate_and_extract_client_auth("microsoft", config)
@@ -688,12 +690,14 @@ class OAuthConfigService:
             updated_by=updated_by,
         )
         await self._store_client_auth("microsoft", *auth, updated_by)
-        logger.info(f"Microsoft OAuth config updated by {updated_by}")
+        logger.info("Microsoft OAuth config updated", extra={"user_id": user_id})
 
     async def set_google_config(
         self,
         config: GoogleOAuthConfigRequest,
         updated_by: str = "system",
+        *,
+        user_id: UUID | str | None = None,
     ) -> None:
         """Set Google OAuth configuration."""
         auth = await self._validate_and_extract_client_auth("google", config)
@@ -714,12 +718,14 @@ class OAuthConfigService:
             updated_by=updated_by,
         )
         await self._store_client_auth("google", *auth, updated_by)
-        logger.info(f"Google OAuth config updated by {updated_by}")
+        logger.info("Google OAuth config updated", extra={"user_id": user_id})
 
     async def set_oidc_config(
         self,
         config: OIDCConfigRequest,
         updated_by: str = "system",
+        *,
+        user_id: UUID | str | None = None,
     ) -> None:
         """Set OIDC provider configuration."""
         auth = await self._validate_and_extract_client_auth("oidc", config)
@@ -751,7 +757,7 @@ class OAuthConfigService:
             updated_by=updated_by,
         )
         await self._store_client_auth("oidc", *auth, updated_by)
-        logger.info(f"OIDC config updated by {updated_by}")
+        logger.info("OIDC config updated", extra={"user_id": user_id})
 
     async def delete_provider_config(
         self,

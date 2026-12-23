@@ -360,12 +360,9 @@ async def create_default_user() -> None:
                 )
                 existing.mfa_enabled = False
                 await db.commit()
-                logger.info(
-                    "Synchronized debug user credentials: %s",
-                    settings.default_user_email,
-                )
+                logger.info("Synchronized debug user credentials", extra={"user_id": existing.id})
                 return
-            logger.info(f"Default user already exists: {settings.default_user_email}")
+            logger.info("Default user already exists", extra={"user_id": existing.id})
             return
 
         result = await ensure_user_provisioned(
@@ -378,7 +375,7 @@ async def create_default_user() -> None:
         user.hashed_password = get_password_hash(settings.default_user_password)
         user.mfa_enabled = False
         await db.commit()
-        logger.info(f"Created default admin user: {user.email} (id: {user.id})")
+        logger.info("Created default admin user", extra={"user_id": user.id})
 
 
 

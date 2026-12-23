@@ -502,7 +502,7 @@ async def oauth_callback(
     )
 
     logger.info(
-        f"OAuth login successful: {log_safe(user.email)}",
+        "OAuth login successful",
         extra={
             "user_id": str(user.id),
             "provider": log_safe(callback_data.provider),

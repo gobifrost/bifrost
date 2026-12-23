@@ -1619,8 +1619,8 @@ async def submit_form(
             agent_id=UUID(shared_ctx.agent_id) if shared_ctx.agent_id else None,
         )
         logger.info(
-            f"Form {log_safe(form_id)} scheduled by user {ctx.user.email}, "
-            f"execution_id={exec_id}, scheduled_at={scheduled_at.isoformat()}"
+            "Form %s scheduled at %s", log_safe(form_id), scheduled_at.isoformat(),
+            extra={"user_id": ctx.user.user_id, "execution_id": exec_id},
         )
         return FormExecutionResponse(
             mode="execution",
@@ -1930,7 +1930,11 @@ async def execute_startup_workflow(
             lineage=accepted_lineage,
         )
 
-        logger.info(f"Launch workflow executed for form {log_safe(form_id)} by user {ctx.user.email}")
+        logger.info(
+            "Launch workflow executed for form %s",
+            log_safe(form_id),
+            extra={"user_id": ctx.user.user_id},
+        )
 
         handle, expires_at = await store_startup_result(
             form_id=str(form.id),
