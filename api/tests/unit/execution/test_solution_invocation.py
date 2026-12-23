@@ -205,3 +205,22 @@ async def test_recursive_calls_and_redeployment_fail_closed(
         await sdk._authorize(MagicMock(), caller, info, call, None)
     assert exc.value.status_code == 409
     assert ("Recursive" in exc.value.detail) is recursive
+
+
+async def test_cached_grants_are_signed_expiring_and_bound_to_one_call(monkeypatch):
+    target = uuid4()
+    grant = sdk.Grant(
+        execution_id=uuid4(), target=target, generation="v1", chain=(target,),
+        module="records", function="upsert",
+    )
+    redis = MagicMock()
+    read = redis.return_value.__aenter__.return_value.get = AsyncMock()
+    monkeypatch.setattr(sdk, "get_redis", redis)
+    key = sdk._key("first")
+    read.return_value = sdk._sign_grant(key, grant, 60)
+    assert await sdk._get_grant("first") == grant
+    assert await sdk._get_grant("other") is None
+    read.return_value = grant.model_dump_json()
+    assert await sdk._get_grant("first") is None
+    read.return_value = sdk._sign_grant(key, grant, -60)
+    assert await sdk._get_grant("first") is None

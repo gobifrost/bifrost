@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import secrets
+import time
 from hashlib import sha256
 from dataclasses import replace
 from datetime import timedelta
@@ -12,6 +14,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 
+from src.config import get_settings
 from src.core.cache import get_redis
 from src.core.database import get_db_context
 from src.core.request_actor import actor_from_runtime_principal
@@ -48,10 +51,31 @@ def _key(token: str) -> str:
     return "solution-call:" + sha256(token.encode()).hexdigest()
 
 
-async def _get_grant(token: str):
+def _grant_mac(key: str, payload: str) -> str:
+    # Authenticate the cache entry and its exact lookup key independently of Redis.
+    return hmac.digest(
+        get_settings().secret_key.encode(), f"{key}:{payload}".encode(), "sha256"
+    ).hex()
+
+
+def _sign_grant(key: str, grant: Grant, ttl: int) -> str:
+    payload = f"{int(time.time()) + ttl}:{grant.model_dump_json()}"
+    return f"{_grant_mac(key, payload)}:{payload}"
+
+
+async def _get_grant(token: str) -> Grant | None:
+    key = _key(token)
     async with get_redis() as redis:
-        raw = await redis.get(_key(token))
-    return Grant.model_validate_json(raw) if raw else None
+        raw = await redis.get(key)
+    if not raw:
+        return None
+    signature, _, payload = raw.partition(":")
+    if not hmac.compare_digest(signature.encode(), _grant_mac(key, payload).encode()):
+        return None
+    expires, _, data = payload.partition(":")
+    if int(expires) <= time.time():
+        return None
+    return Grant.model_validate_json(data)
 
 
 async def authenticate_export(db, token: str):
@@ -229,7 +253,8 @@ async def _authorize(db, user, info, call, previous):
         else 3600
     )
     async with get_redis() as redis:
-        await redis.set(_key(context["engine_token"]), grant.model_dump_json(), ex=ttl)
+        key = _key(context["engine_token"])
+        await redis.set(key, _sign_grant(key, grant, ttl), ex=ttl)
     return {"success": True, "context": context}
 
 
