@@ -1,0 +1,13 @@
+{
+  "key": "pr:1795",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Completes the GitHub connection workflow from #1720 for authorized installations without a Workspace binding and includes routine webhook hardening. Existing installations require no upgrade steps.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1795",
+      "https://github.com/gobifrost/bifrost/pull/1720"
+    ]
+  }
+}
