@@ -170,13 +170,18 @@ class ConnectionManager:
             channel: Channel name
             message: Message payload
         """
+        await self.broadcast_to([channel], message)
+
+    async def broadcast_to(self, channels: list[str], message: dict[str, Any]) -> None:
+        """``broadcast`` one message on several channels, in one Redis round trip."""
         # Publish to Redis - the Redis listener will deliver to local connections
         # This avoids double-delivery (once here, once from Redis listener)
-        published = await self._publish_to_redis(channel, message)
+        published = await self._publish_to_redis(channels, message)
 
         # Only send locally if Redis is unavailable (fallback mode)
         if not published:
-            await self._send_local(channel, message)
+            for channel in channels:
+                await self._send_local(channel, message)
 
     async def _bridge_service_log(self, channel: str, data: Any) -> None:
         """Fan one attempt-scoped log line out to its service channel.
@@ -216,9 +221,9 @@ class ConnectionManager:
         for ws in dead_connections:
             self.disconnect(ws)
 
-    async def _publish_to_redis(self, channel: str, message: dict[str, Any]) -> bool:
+    async def _publish_to_redis(self, channels: list[str], message: dict[str, Any]) -> bool:
         """
-        Publish message to Redis pub/sub.
+        Publish message to Redis pub/sub on each channel.
 
         Returns:
             bool: True if successfully published, False otherwise
@@ -226,10 +231,11 @@ class ConnectionManager:
         try:
             async with get_redis() as r:
                 # Keep the existing wire contract until all readers can unwrap.
-                await r.publish(
-                    f"bifrost:{channel}",
-                    json.dumps(message),
-                )
+                payload = json.dumps(message)
+                pipeline = r.pipeline(transaction=False)
+                for channel in channels:
+                    pipeline.publish(f"bifrost:{channel}", payload)
+                await pipeline.execute()
             return True
         except Exception as e:
             logger.warning(f"Failed to publish to Redis: {e}")
@@ -394,8 +400,7 @@ async def publish_history_update(
     }
 
     # Always publish to user's channel and global admin channel
-    await manager.broadcast(f"history:user:{executed_by}", message)
-    await manager.broadcast("history:GLOBAL", message)
+    await manager.broadcast_to([f"history:user:{executed_by}", "history:GLOBAL"], message)
 
 
 # =============================================================================

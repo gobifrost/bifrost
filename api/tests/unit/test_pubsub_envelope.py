@@ -3,7 +3,7 @@
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -46,12 +46,9 @@ async def test_broadcast_preserves_bare_wire_contract():
     published = []
 
     def fake_get_redis():
-        client = AsyncMock()
-
-        async def capture(channel, body):
-            published.append((channel, body))
-
-        client.publish.side_effect = capture
+        client = MagicMock()
+        client.pipeline.return_value.publish.side_effect = lambda *sent: published.append(sent)
+        client.pipeline.return_value.execute = AsyncMock()
 
         @asynccontextmanager
         async def context():
@@ -186,8 +183,16 @@ async def test_mixed_versions_preserve_client_payload_and_authorized_delivery(
         callback = old_receive if listener_version == "old" else captured["on_message"]
         await callback(redis_channel, json.loads(encoded))
 
-    redis = AsyncMock()
-    redis.publish.side_effect = publish
+    redis = MagicMock()
+    queued = []
+    pipeline = redis.pipeline.return_value
+    pipeline.publish.side_effect = lambda *sent: queued.append(sent)
+
+    async def execute():
+        for sent in queued:
+            await publish(*sent)
+
+    pipeline.execute.side_effect = execute
 
     @asynccontextmanager
     async def redis_context():
@@ -203,7 +208,7 @@ async def test_mixed_versions_preserve_client_payload_and_authorized_delivery(
         try:
             if publisher_version == "old":
                 # Frozen eaa98d92 publish contract: bare JSON on bifrost:<channel>.
-                await redis.publish(f"bifrost:{channel}", json.dumps(payload))
+                await publish(f"bifrost:{channel}", json.dumps(payload))
             else:
                 await sender.broadcast(channel, payload)
         finally:
