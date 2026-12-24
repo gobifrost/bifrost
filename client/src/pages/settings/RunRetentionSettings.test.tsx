@@ -344,10 +344,10 @@ describe("RunRetentionSettings", () => {
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 	});
 
-	it("refuses a window under the minimum before asking the server", async () => {
+	it.each(["7", "", "45.5"])("refuses the window %j before asking the server", async (value) => {
 		const days = await renderLoaded();
 
-		fireEvent.change(days, { target: { value: "7" } });
+		fireEvent.change(days, { target: { value } });
 		fireEvent.blur(days);
 
 		expect(await screen.findByRole("alert")).toHaveTextContent(
