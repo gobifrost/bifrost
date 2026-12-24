@@ -206,6 +206,16 @@ test("saves a pending installation without a Workspace binding", async ({
 				});
 				saved = true;
 				return route.fulfill({ json: {} });
+			case "/api/github/connections/saved/installation":
+				expect(request.method()).toBe("GET");
+				expect(
+					new URL(request.url()).searchParams.get("organization_id"),
+				).toBe("GLOBAL");
+				return route.fulfill({
+					json: {
+						url: "https://github.com/organizations/northwind/settings/installations/2198",
+					},
+				});
 			case "/api/github/connections":
 				return route.fulfill({
 					json: {
@@ -230,7 +240,10 @@ test("saves a pending installation without a Workspace binding", async ({
 					},
 				});
 			default:
-				throw new Error("Unexpected GitHub operation during save");
+				throw new Error(
+					"Unexpected GitHub operation during save: " +
+						new URL(request.url()).pathname,
+				);
 		}
 	});
 	await page.goto("/settings/github");
