@@ -34,6 +34,7 @@ elif args[0] == 'inspect' and '{{.State.Health.Status}}' in args:
 elif args[0] == 'compose':
     if 'down' in args:
         running.unlink(missing_ok=True)
+        print('Volume session Removed', file=sys.stderr)
         sys.exit(int(os.environ.get('MOCK_DOWN_STATUS', '0')))
     elif 'up' in args:
         running.touch()
@@ -152,6 +153,15 @@ class StackLifecycleTests(unittest.TestCase):
         result = self.run_script("test.sh", "tests/unit/example.py", MOCK_RUN_STATUS="7")
         self.assertEqual(result.returncode, 7, result.stdout)
         self.assert_cleanup()
+
+    def test_teardown_progress_is_shown_only_when_teardown_fails(self):
+        for status, shown in (("0", False), ("5", True)):
+            with self.subTest(down_status=status):
+                result = self.run_script(
+                    "test.sh", "tests/unit/example.py", MOCK_RUN_STATUS="7", MOCK_DOWN_STATUS=status,
+                )
+                self.assertEqual(result.returncode, 7, result.stdout)
+                self.assertEqual("Volume session Removed" in result.stdout, shown)
 
     def test_combined_command_shares_stack_and_resets_between_suites(self):
         result = self.run_script("test.sh", "ci")

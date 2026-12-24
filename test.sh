@@ -341,10 +341,23 @@ except ResourceExistsError:
 }
 
 stack_down() {
-    local images
+    local status
     print_project
     echo "Tearing down stack..."
     export_logs "$COMPOSE_PROJECT_NAME" "$COMPOSE_FILE"
+    # Docker's progress would push the test summary out of the last lines, which
+    # is all that CI log viewers and coding agents often show.
+    remove_stack > "$LOG_DIR/stack-down.log" 2>&1 || {
+        status=$?
+        cat "$LOG_DIR/stack-down.log" >&2
+        return "$status"
+    }
+    echo "Logs and results: $LOG_DIR"
+    echo "Done."
+}
+
+remove_stack() {
+    local images
     docker compose -f "$COMPOSE_FILE" --profile '*' down --volumes --remove-orphans || return $?
     # Drop only this worktree's tags; shared CI images and build cache remain.
     images=$(docker image ls --format '{{.Repository}}:{{.Tag}}' \
@@ -352,8 +365,6 @@ stack_down() {
     if [ -n "$images" ]; then
         xargs -r docker image rm <<<"$images" || return $?
     fi
-    echo "Logs and results: $LOG_DIR"
-    echo "Done."
 }
 
 stack_status() {
