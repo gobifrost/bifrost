@@ -45,23 +45,20 @@ async function mockGitHubConsent(page: Page, access: "read" | "write") {
 	);
 }
 
-test("registers and authorizes an App for connection review", async ({
+test("registers and authorizes an App from Connections", async ({
 	page,
 	api,
 }) => {
 	// The backend E2E owns the one real workspace.git job. This journey proves
-	// GitHub browser handoffs through the existing connection-review UI.
+	// GitHub browser handoffs through the connection inventory UI.
 	// The provider fixture supplies synthetic credentials; only GitHub's browser
 	// consent pages are replaced here. Bifrost API calls use live services.
 	const settingsResponse = await page.goto("/settings/github");
 	expect(settingsResponse?.headers()["cache-control"]).toContain("no-store");
 	expect(settingsResponse?.headers()["referrer-policy"]).toBe("no-referrer");
-	await mockGitHubConsent(page, "write");
+	await mockGitHubConsent(page, "read");
 	try {
-		await page
-			.getByRole("combobox", { name: "Connection", exact: true })
-			.click();
-		await page.getByRole("option", { name: /GitHub App/ }).click();
+		await page.getByRole("button", { name: "Add Connection" }).click();
 		const setup = page.getByRole("region", { name: "GitHub App Setup" });
 		await setup
 			.getByLabel("GitHub Owner", { exact: true })
@@ -76,31 +73,19 @@ test("registers and authorizes an App for connection review", async ({
 		await setup
 			.getByRole("button", { name: "Authorize With GitHub" })
 			.click();
+		const app = page
+			.getByRole("group", { name: /Bifrost Fixture App/ })
+			.getByRole("button", { name: /1 Installation/ });
+		await expect(app).toBeVisible();
 		await expect(
-			setup.getByText("Authorized", { exact: true }),
+			page.getByRole("heading", { name: "Workspace Sync", exact: true }),
 		).toBeVisible();
-		await setup
-			.getByRole("button", { name: "Repositories for thin-git-app" })
-			.click();
-		await setup
-			.getByRole("combobox", { name: "Repository", exact: true })
-			.click();
-		await page
-			.getByRole("option", { name: /thin-git-app\/workspace/ })
-			.click();
-		await setup
-			.getByRole("button", { name: "Use Selected Repository" })
-			.click();
-		await page
-			.getByRole("button", { name: "Review connection", exact: true })
-			.click();
-		const review = page.getByRole("region", {
-			name: "Review workspace connection",
-		});
-		await expect(review).toContainText("Publish local workspace");
+		await expect(
+			page.getByRole("combobox", { name: "Connection", exact: true }),
+		).toContainText("Select a Connection");
 		await expect(page.locator("body")).not.toContainText("fixture-secret");
 	} finally {
-		const latest = await api.get("/api/github/app/setup");
+		const latest = await api.get("/api/github/app/setup?purpose=solution");
 		if (latest.ok()) {
 			const existing = (await latest.json()) as {
 				setup_id?: string;
@@ -108,7 +93,25 @@ test("registers and authorizes an App for connection review", async ({
 			if (existing?.setup_id)
 				await api.delete(`/api/github/app/setup/${existing.setup_id}`);
 		}
-		await api.post("/api/github/disconnect");
+		const connections = await api.get(
+			"/api/github/connections?all_scopes=true",
+		);
+		if (connections.ok()) {
+			const { connections: rows } = (await connections.json()) as {
+				connections: Array<{
+					id: string;
+					app_name?: string;
+					organization_id: string | null;
+				}>;
+			};
+			const source = rows.find(
+				(row) => row.app_name === "Bifrost Fixture App",
+			);
+			if (source)
+				await api.delete(
+					`/api/github/app/solution-sources/${source.id}/credentials?organization_id=${source.organization_id ?? "GLOBAL"}`,
+				);
+		}
 	}
 });
 
@@ -136,10 +139,7 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 			});
 		},
 	);
-	await page
-		.getByRole("combobox", { name: "Connection", exact: true })
-		.click();
-	await page.getByRole("option", { name: /GitHub App/ }).click();
+	await page.getByRole("button", { name: "Add Connection" }).click();
 	const setup = page.getByRole("region", { name: "GitHub App Setup" });
 	await setup
 		.getByLabel("GitHub Owner", { exact: true })
@@ -194,28 +194,25 @@ test("saves a pending installation without a Workspace binding", async ({
 					json: { configured: false, token_saved: false },
 				});
 			case "/api/github/app/setup":
+				if (
+					new URL(request.url()).searchParams.get("purpose") ===
+					"solution"
+				)
+					return route.fulfill({ json: null });
+				return route.fulfill({ json: saved ? null : draft });
 			case "/api/github/app/installations":
 				return route.fulfill({ json: saved ? null : draft });
 			case "/api/github/connections/app":
 				expect(request.postDataJSON()).toEqual({
 					setup_id: draft.setup_id,
 					installation_id: account.id,
+
 					organization_id: expect.any(String),
 					name: "northwind",
 					allow_workspace_write: false,
 				});
 				saved = true;
 				return route.fulfill({ json: {} });
-			case "/api/github/connections/saved/installation":
-				expect(request.method()).toBe("GET");
-				expect(
-					new URL(request.url()).searchParams.get("organization_id"),
-				).toBe("GLOBAL");
-				return route.fulfill({
-					json: {
-						url: "https://github.com/organizations/northwind/settings/installations/2198",
-					},
-				});
 			case "/api/github/connections":
 				return route.fulfill({
 					json: {
@@ -237,6 +234,16 @@ test("saves a pending installation without a Workspace binding", async ({
 									},
 								]
 							: [],
+						access: saved
+							? {
+									saved: {
+										status: "verified",
+										selection: "all",
+										contents: "read",
+										account: account.account,
+									},
+								}
+							: {},
 					},
 				});
 			default:
@@ -257,147 +264,138 @@ test("saves a pending installation without a Workspace binding", async ({
 		.getByRole("group", { name: /Northwind Git Sync/ })
 		.getByRole("button", { name: /1 Installation/ })
 		.click();
-	await expect(page.getByText("No repositories approved")).toBeVisible();
-	await expect(page.getByText("No active bindings")).toBeVisible();
+	await expect(page.getByText("No Repositories")).toBeVisible();
+	await expect(page.getByText(/Read Only/)).toBeVisible();
+	await expect(page.getByText("No active bindings")).toHaveCount(0);
 	await expect(page.getByText(/Sync is off/)).toBeVisible();
 });
 
-test("returns from GitHub with an unbound connection in the selected scope", async ({
+test("recovers a legacy replacement callback as a read-only connection", async ({
 	page,
 	api,
 }) => {
-	await page.goto("/settings/github");
-	await mockGitHubConsent(page, "read");
-	// The fixture already has an account. Simulate the moment before the first install.
-	await page.route(
-		"**/api/github/app/installations",
-		async (route) => {
-			const response = await route.fetch();
-			await route.fulfill({
-				response,
-				json: { ...(await response.json()), installations: [] },
-			});
-		},
-		{ times: 1 },
-	);
-	await page.route(
-		"https://github.com/apps/fixture-git-app/installations/new?*",
-		(route) => {
-			const state = new URL(route.request().url()).searchParams.get(
-				"state",
-			);
-			expect(state).toMatch(/^oauth[.]/);
-			return route.fulfill({
-				status: 302,
-				headers: {
-					location: new URL(
-						"/settings/github?installation_id=2718&code=fixture-oauth-code&state=" +
-							encodeURIComponent(state ?? ""),
-						page.url(),
-					).href,
-				},
-			});
-		},
-		{ times: 1 },
-	);
-	await page.getByRole("button", { name: "Add Connection" }).click();
-	await page.locator("#connection-org").click();
-	await page.getByRole("option", { name: /^Global/ }).click();
-	await page.getByLabel("GitHub Owner", { exact: true }).fill("thin-git-app");
-	await page
-		.getByRole("button", { name: "Create GitHub App", exact: true })
-		.click();
-	await page.getByRole("button", { name: "Install & Authorize" }).click();
-	const app = page
-		.getByRole("group", { name: /Bifrost Fixture App/ })
-		.getByRole("button", { name: /1 Installation/ });
-	await expect(app).toContainText("1 Installation");
-	await expect(app).not.toContainText("Installed on");
-	const connections = await api.get(
-		"/api/github/connections?all_scopes=true",
-	);
-	expect(connections.ok()).toBeTruthy();
-	const { connections: rows } = await connections.json();
-	const source = rows.find(
-		(row: { installation_id: number }) => row.installation_id === 2718,
-	);
-	expect(source).toBeDefined();
-	const path = "/api/github/app/solution-sources/" + source.id;
-	try {
-		expect(source).toMatchObject({
-			organization_id: null,
-			can_write: false,
-			repositories: [],
-			workspace_bound: false,
-		});
-		expect(
-			await (await api.get("/api/github/config")).json(),
-		).toMatchObject({ configured: false });
-		const manage = page.getByRole("button", {
-			name: /Manage connection for Bifrost Fixture App/,
-		});
-		await manage.click();
-		await page.route(
-			"https://github.com/apps/fixture-git-app/installations/new?*",
-			(route) => {
-				// Older Apps return an installation hint before issuing a code.
-				// The fixture user has no access to the hinted installation.
-				const state = new URL(route.request().url()).searchParams.get(
-					"state",
-				);
-				const target = new URL("/settings/github", page.url());
-				target.searchParams.set("state", state ?? "");
-				target.searchParams.set("installation_id", "9999");
+	const me = await api.get("/auth/me");
+	expect(me.ok()).toBeTruthy();
+	const home = (await me.json()).organization_id;
+	const accounts = [
+		{ id: 22, account: "northwind" },
+		{ id: 23, account: "northwind-services" },
+		{ id: 24, account: "northwind-labs" },
+	];
+	const repository = {
+		id: 42,
+		full_name: "northwind-services/automation",
+		private: true,
+		default_branch: "main",
+	};
+	const draft = {
+		setup_id: "recovered-legacy-app",
+		app_id: 77,
+		purpose: "solution",
+		source_organization_id: home,
+		registration_saved: true,
+		stage: "repository",
+		app_name: "Northwind Git Sync",
+		expires_at: new Date(Date.now() + 1_200_000).toISOString(),
+		allow_workspace_write: false,
+		installations: accounts,
+		repositories: [],
+	};
+	const source = {
+		id: "source",
+		app_id: 77,
+		installation_id: 23,
+		installation_account: "northwind-services",
+		app_name: draft.app_name,
+		name: "northwind-services",
+		organization_id: home,
+		can_write: false,
+		workspace_bound: false,
+		enabled: true,
+		webhook_enabled: true,
+		solution_bindings: [],
+		auth_kind: "app",
+		repositories: [repository],
+	};
+	const installations = accounts.map(({ id, account }) => ({
+		...source,
+		id: String(id),
+		installation_id: id,
+		installation_account: account,
+		name: account,
+		repositories: id === 23 ? [repository] : [],
+	}));
+	let saved = false;
+	await page.route("**/api/github/**", async (route) => {
+		const request = route.request();
+		switch (new URL(request.url()).pathname) {
+			case "/api/github/config":
 				return route.fulfill({
-					status: 302,
-					headers: { location: target.href },
+					json: { configured: false, token_saved: false },
 				});
-			},
-		);
-		const installRequest = page.waitForRequest(
-			"https://github.com/apps/fixture-git-app/installations/new?*",
-		);
-		const consentRequest = page.waitForRequest(
-			"https://github.com/login/oauth/authorize?*",
-		);
-		await page.getByRole("menuitem", { name: "Add Installation" }).click();
-		const initial = new URL((await installRequest).url()).searchParams.get(
-			"state",
-		);
-		const fresh = new URL((await consentRequest).url()).searchParams.get(
-			"state",
-		);
-		expect(fresh).toMatch(/^oauth[.]/);
-		expect(fresh).not.toBe(initial);
-		await expect(
-			page.getByRole("button", { name: "Repositories for thin-git-app" }),
-		).toBeVisible();
-		await expect(app).toContainText("1 Installation");
-		await app.click();
-		await page
-			.getByRole("button", { name: "Manage access for thin-git-app" })
-			.click();
-		await expect(
-			page.getByRole("menuitem", { name: "Manage on GitHub" }),
-		).toBeVisible();
-		await expect(
-			page.getByRole("menuitem", { name: "Webhook Settings" }),
-		).toBeVisible();
-		await page
-			.getByRole("menuitem", { name: "Authorize Repositories" })
-			.click();
-		await expect(
-			page.getByRole("button", { name: "Repositories for thin-git-app" }),
-		).toBeVisible();
-	} finally {
-		const draft = await (
-			await api.get("/api/github/app/setup?purpose=solution")
-		).json();
-		if (draft?.setup_id)
-			await api.delete("/api/github/app/setup/" + draft.setup_id);
-		await api.delete(path + "?organization_id=GLOBAL");
-		await api.delete(path + "/credentials?organization_id=GLOBAL");
-	}
+			case "/api/github/connections":
+				return route.fulfill({
+					json: {
+						connections: saved ? installations : [],
+						access: saved
+							? Object.fromEntries(
+									installations.map((c) => [
+										c.id,
+										{
+											status: "verified",
+											selection: "all",
+											contents: "read",
+											account: c.name,
+										},
+									]),
+								)
+							: {},
+					},
+				});
+			case "/api/github/app/authorize/complete":
+				expect(request.postDataJSON()).toEqual({
+					code: "recovered-code",
+					state: "oauth.recovered-legacy-app",
+				});
+				saved = true;
+				return route.fulfill({
+					json: {
+						...draft,
+						stage: "connected",
+						source_id: "23",
+					},
+				});
+			case "/api/github/app/setup":
+				return route.fulfill({ json: null });
+			default:
+				throw new Error(
+					"Unexpected GitHub operation during recovery: " +
+						new URL(request.url()).pathname,
+				);
+		}
+	});
+	await page.goto(
+		"/settings/github?code=recovered-code&state=oauth.recovered-legacy-app",
+	);
+	await expect(
+		page.getByRole("heading", { name: "Workspace Sync", exact: true }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("combobox", { name: "Connection", exact: true }),
+	).toContainText("Select a Connection");
+	const app = page
+		.getByRole("group", { name: /Northwind Git Sync/ })
+		.getByRole("button", { name: /3 Installations/ });
+	await expect(app).toHaveAttribute("aria-expanded", "true");
+	for (const { account } of accounts)
+		await expect(page.getByText(account, { exact: true })).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Approve Repository" }),
+	).toHaveCount(0);
+	await page.getByText("All Repositories", { exact: true }).click();
+	await expect(
+		page.getByText(repository.full_name, { exact: true }),
+	).toBeVisible();
 });
 
 test("reconnects an earlier registered App without re-entering its IDs", async ({
@@ -448,6 +446,9 @@ test("reconnects an earlier registered App without re-entering its IDs", async (
 	).toBeVisible();
 	const request = page.waitForRequest("**/api/github/app/authorize");
 	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
-	expect((await request).postDataJSON()).toEqual({ setup_id: "earlier" });
+	expect((await request).postDataJSON()).toEqual({
+		setup_id: "earlier",
+		connect_installations: true,
+	});
 	await expect(page).toHaveURL(destination);
 });

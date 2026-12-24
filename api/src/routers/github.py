@@ -153,7 +153,7 @@ async def finish_app_manifest(body: GitAppCallbackRequest, user: CurrentActiveUs
 async def authorize_app(body: GitAppAuthorizeRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
     return GitAppAuthorizeResponse(authorization_url=await github_git_app.authorize_setup(
         db, body.setup_id, str(user.user_id), ctx.org_id, replacement=body.replacement,
-        installation_state=body.installation_state,
+        installation_state=body.installation_state, connect_installations=body.connect_installations,
         authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
     ))
 
@@ -216,7 +216,7 @@ async def configure_app_webhook(
 async def save_app_connection(
     body: GitAppConnectionRequest, user: CurrentActiveUser, ctx: Context, db: DbSession,
 ) -> SolutionGitSource:
-    """Save an authorized installation without granting any repository or starting Sync."""
+    """Save an authorized installation without binding a feature."""
     await authorize_source_scope(db, user, body.organization_id)
     return await github_git_app.save_installation(db, body, str(user.user_id), ctx.org_id, user.email)
 
@@ -252,15 +252,23 @@ async def get_connections(
     all_scopes: bool = False,
 ):
     """List non-secret connection inventory; workspace entries are informational only."""
-    from shared.solution_git_sources import list_connections, list_connections_in_authorized_scopes
+    from shared.solution_git_sources import (
+        list_connections,
+        list_connections_in_authorized_scopes,
+        reconcile_connection_access,
+    )
     if all_scopes:
         caller = await load_caller(db, user)
-        return GitHubConnections(connections=await list_connections_in_authorized_scopes(
+        connections = await list_connections_in_authorized_scopes(
             db,
             permitted_organizations(caller, "solutions.readwrite"),
             user_reach(caller),
             ctx.org_id,
-        ))
+        )
+        return GitHubConnections(
+            connections=connections,
+            access=await reconcile_connection_access(db, connections),
+        )
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)
     return GitHubConnections(connections=await list_connections(db, scope))

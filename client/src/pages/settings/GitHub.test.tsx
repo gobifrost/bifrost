@@ -9,40 +9,50 @@ import { toast } from "sonner";
 vi.mock("@/contexts/AuthContext", () => ({
 	useAuth: () => ({ user: { organizationId: null } }),
 }));
+const grant = vi.hoisted(() => ({
+	workspace_bound: false,
+	unavailable: [] as number[],
+}));
 vi.mock("./GitHubConnections", () => ({
 	GitHubConnections: ({ children }: { children: React.ReactNode }) =>
 		children,
 	useGitHubConnections: () => ({
-		data: { connections: [] },
+		data: {
+			access: {
+				source: {
+					status: "verified",
+					contents: "write",
+				},
+			},
+			connections: [
+				{
+					id: "source",
+					app_name: "Fixture App",
+					workspace_bound: grant.workspace_bound,
+					workspace_repository: "fixture-owner/app",
+					enabled: true,
+					can_write: true,
+					auth_kind: "app",
+					repositories: grant.unavailable.includes(10)
+						? []
+						: [
+								{
+									id: 10,
+									full_name: "fixture-owner/app",
+									default_branch: "main",
+								},
+							],
+				},
+			],
+		},
 		refetch: vi.fn(),
 	}),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("./GitHubAppSetup", () => ({
-	GitHubAppSetup: ({
-		hidden,
-		onReady,
-	}: {
-		hidden?: boolean;
-		onReady: (
-			setupId: string,
-			repository: { full_name: string; default_branch: string },
-		) => void;
-	}) =>
-		hidden ? null : (
-			<button
-				onClick={() =>
-					onReady("app-setup", {
-						full_name: "fixture-owner/app",
-						default_branch: "main",
-					})
-				}
-			>
-				Use App Repository
-			</button>
-		),
+vi.mock("./GitHubAppSetup", () => ({ GitHubAppSetup: () => null }));
+vi.mock("@/services/githubGitApp", () => ({
+	prepareWorkspaceConnection: vi.fn(async () => ({ setup_id: "app-setup" })),
 }));
-
 const {
 	mockUseGitHubConfig,
 	mockUseGitHubRepositories,
@@ -85,6 +95,8 @@ vi.mock("@/hooks/useGitHub", () => ({
 }));
 
 beforeEach(() => {
+	grant.workspace_bound = false;
+	grant.unavailable = [];
 	vi.clearAllMocks();
 	useNotificationStore.getState().clearNotifications();
 	Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -165,8 +177,11 @@ describe("GitHub settings", () => {
 			"GitHub token validation failed (HTTP 403): GitHub rate limit exceeded. Resets at: 1793126584";
 		mockValidateGitHubToken.mockRejectedValueOnce(new Error(detail));
 		const { user } = renderWithProviders(<GitHub />);
+		await user.click(screen.getByRole("combobox", { name: "Connection" }));
 		await user.click(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			await screen.findByRole("option", {
+				name: /Personal Access Token/,
+			}),
 		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
@@ -195,8 +210,11 @@ describe("GitHub settings", () => {
 			.mockResolvedValue({ data: configQuery.data });
 		const { user } = renderWithProviders(<GitHub />);
 
+		await user.click(screen.getByRole("combobox", { name: "Connection" }));
 		await user.click(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			await screen.findByRole("option", {
+				name: /Personal Access Token/,
+			}),
 		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
@@ -291,11 +309,18 @@ describe("GitHub settings", () => {
 		await waitFor(() => expect(configQuery.refetch).toHaveBeenCalledOnce());
 	});
 
-	it("keeps the App-selected repository in App setup instead of repeating it", async () => {
+	it("requires an explicit connection and repository before preparing Workspace", async () => {
 		const { user } = renderWithProviders(<GitHub />);
-
+		const connection = screen.getByRole("combobox", { name: "Connection" });
+		expect(connection).toHaveTextContent("Select a Connection");
+		expect(
+			screen.getByRole("combobox", { name: "Repository" }),
+		).toBeDisabled();
+		await user.click(connection);
+		await user.click(screen.getByRole("option", { name: "Fixture App" }));
+		await user.click(screen.getByRole("combobox", { name: "Repository" }));
 		await user.click(
-			screen.getByRole("button", { name: "Use App Repository" }),
+			screen.getByRole("option", { name: "fixture-owner/app" }),
 		);
 		await waitFor(() =>
 			expect(mockListGitHubBranches).toHaveBeenCalledWith(
@@ -305,16 +330,19 @@ describe("GitHub settings", () => {
 		);
 
 		expect(
-			screen.queryByRole("combobox", { name: "Repository" }),
-		).not.toBeInTheDocument();
+			screen.getByRole("combobox", { name: "Repository" }),
+		).toHaveTextContent("fixture-owner/app");
 		expect(screen.getByRole("combobox", { name: "Branch" })).toBeVisible();
 	});
 
 	it("creates a repository with the current dialog draft and selects the created repo", async () => {
 		const { user } = renderWithProviders(<GitHub />);
 
+		await user.click(screen.getByRole("combobox", { name: "Connection" }));
 		await user.click(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			await screen.findByRole("option", {
+				name: /Personal Access Token/,
+			}),
 		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
@@ -374,9 +402,7 @@ describe("GitHub settings", () => {
 		const { user } = renderWithProviders(<GitHub />);
 
 		expect(
-			screen.queryByRole("switch", {
-				name: "Use a Personal Access Token",
-			}),
+			screen.queryByRole("combobox", { name: "Connection" }),
 		).not.toBeInTheDocument();
 		const summary = screen.getByRole("region", {
 			name: "Connected GitHub repository",
@@ -398,10 +424,44 @@ describe("GitHub settings", () => {
 			expect(mockDisconnectMutateAsync).toHaveBeenCalledWith({}),
 		);
 		expect(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			screen.getByRole("combobox", { name: "Connection" }),
 		).toBeVisible();
 		expect(
 			screen.queryByLabelText("GitHub Personal Access Token"),
 		).not.toBeInTheDocument();
 	});
+});
+
+it.each([
+	[10, "Configured GitHub repository"],
+	[11, "Connected GitHub repository"],
+] as const)(
+	"checks only the bound repository when repository %i is lost",
+	(id, label) => {
+		grant.workspace_bound = true;
+		grant.unavailable = [id];
+		mockUseGitHubConfig.mockReturnValue({
+			data: {
+				configured: true,
+				auth_kind: "app",
+				repo_url: "https://github.com/fixture-owner/app",
+				branch: "main",
+			},
+			refetch: vi.fn(),
+		});
+		renderWithProviders(<GitHub />);
+		expect(screen.getByRole("region", { name: label })).toBeVisible();
+	},
+);
+it("hides stale Workspace configuration after a failed refresh", () => {
+	mockUseGitHubConfig.mockReturnValue({
+		data: { configured: true, repo_url: "old/repository" },
+		isError: true,
+		refetch: vi.fn(),
+	});
+	renderWithProviders(<GitHub />);
+	expect(screen.getByRole("alert")).toHaveTextContent(
+		/Could not load GitHub configuration/,
+	);
+	expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
 });

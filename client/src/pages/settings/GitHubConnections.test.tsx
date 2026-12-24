@@ -12,7 +12,6 @@ import {
 	reuseSolutionGitApp,
 	getInstallationSettings,
 	authorizeGitApp,
-	openGitAppAuthorization,
 } from "@/services/githubGitApp";
 import { GitHubConnections } from "./GitHubConnections";
 
@@ -170,16 +169,6 @@ it("groups App installations by App and scope, then manages the selected account
 			},
 		],
 	});
-	vi.mocked(reuseSolutionGitApp).mockResolvedValue({
-		setup_id: "setup",
-		stage: "authorization",
-		purpose: "solution",
-		installations: [],
-		repositories: [],
-		expires_at: "2030-01-01",
-		registration_saved: false,
-		allow_workspace_write: false,
-	});
 	const user = userEvent.setup();
 	renderWithProviders(<ManagedConnections />);
 
@@ -213,7 +202,7 @@ it("groups App installations by App and scope, then manages the selected account
 	expect(card).toHaveAttribute("data-state", "open");
 	expect(screen.getByText("octo-personal")).toBeVisible();
 	expect(screen.getByText("octo-org")).toBeVisible();
-	expect(screen.getByText("octo-personal/private")).toBeVisible();
+	expect(screen.getByText(/octo-personal\/private/)).toBeVisible();
 	expect(screen.getByText("Private Solution")).toBeVisible();
 	expect(screen.queryByText(/Installation #/)).not.toBeInTheDocument();
 
@@ -223,18 +212,16 @@ it("groups App installations by App and scope, then manages the selected account
 		}),
 	);
 	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
-	vi.mocked(authorizeGitApp).mockResolvedValue({
-		authorization_url: "https://github.com/login/oauth/authorize",
-	});
-	await user.click(
-		await screen.findByRole("menuitem", { name: "Authorize Repositories" }),
-	);
-	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "acme-personal");
-	await waitFor(() =>
-		expect(openGitAppAuthorization).toHaveBeenCalledWith(
-			"https://github.com/login/oauth/authorize",
-		),
-	);
+	expect(
+		screen.getByRole("menuitem", { name: "Manage on GitHub" }),
+	).toBeVisible();
+	expect(
+		screen.queryByRole("menuitem", {
+			name: /Use GitHub Repository Access|Reconnect Account/,
+		}),
+	).toBeNull();
+	expect(screen.queryByText(/original selection/)).toBeNull();
+	expect(authorizeGitApp).not.toHaveBeenCalled();
 });
 
 it("removes a disconnected source and its saved App credentials", async () => {
@@ -478,18 +465,120 @@ it("opens settings for the exact account and keeps managed webhooks out of recov
 	);
 });
 
-it("checks saved installations on mount and coalesces focus with visibility changes", async () => {
-	vi.mocked(getInstallationSettings).mockRejectedValueOnce(
-		new Error("Unavailable"),
+it("hides cached data during focus reconciliation and preserves confirmed loss", async () => {
+	const fixture = await listGitHubConnections();
+	const query = vi.mocked(listGitHubConnections);
+	query.mockClear();
+	query.mockResolvedValueOnce({
+		...fixture,
+		access: {
+			source: { status: "unverified" },
+		},
+	});
+	let complete!: (result: typeof fixture) => void;
+	query.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				complete = resolve;
+			}),
 	);
 	renderWithProviders(<ManagedConnections />);
 	await screen.findByText("Access Unverified");
-	expect(getInstallationSettings).toHaveBeenCalledOnce();
 	fireEvent.focus(window);
 	fireEvent(document, new Event("visibilitychange"));
-	await waitFor(() =>
-		expect(screen.queryByText("Access Unverified")).toBeNull(),
-	);
-	expect(getInstallationSettings).toHaveBeenCalledTimes(2);
-	expect(listGitHubConnections).toHaveBeenCalledTimes(2);
+	await screen.findByText("Checking GitHub access…");
+	expect(screen.queryByText("App")).toBeNull();
+	complete({
+		...fixture,
+		connections: [
+			{
+				...fixture.connections[0],
+				repositories: [],
+				solution_bindings: [
+					{ id: "1", name: "Inventory", repository: "acme/private" },
+				],
+			},
+		],
+		access: {
+			source: {
+				status: "verified",
+				selection: "selected",
+				contents: "read",
+			},
+		},
+	});
+	await screen.findByText("Repository Access Lost");
+	await userEvent.click(screen.getByRole("button", { name: /^App/ }));
+	expect(screen.getByText("No Repositories")).toBeVisible();
+	expect(query).toHaveBeenCalledTimes(2);
+	expect(getInstallationSettings).not.toHaveBeenCalled();
+});
+
+it("picks up GitHub repository additions on focus without reauthorizing a saved App", async () => {
+	const fixture = await listGitHubConnections();
+	const source = fixture.connections[0];
+	const query = vi.mocked(listGitHubConnections);
+	const current = {
+		...fixture,
+		access: {
+			source: {
+				status: "verified" as const,
+				selection: "selected" as const,
+				contents: "read" as const,
+			},
+		},
+	};
+	query.mockResolvedValueOnce(current).mockResolvedValue({
+		...current,
+		connections: [
+			{
+				...source,
+				solution_bindings: [
+					{
+						id: "catalog",
+						name: "Inventory",
+						repository: "acme/catalog",
+					},
+				],
+				repositories: [
+					...source.repositories,
+					{
+						...source.repositories[0],
+						id: 3,
+						full_name: "acme/catalog",
+					},
+				],
+			},
+		],
+	});
+	const user = userEvent.setup();
+	renderWithProviders(<ManagedConnections />);
+	await user.click(await screen.findByRole("button", { name: /^App/ }));
+	expect(screen.getByText("1 Repository")).toBeVisible();
+	fireEvent.focus(window);
+	const trigger = await screen.findByRole("button", {
+		name: "2 Repositories for Team",
+	});
+	expect(trigger).toHaveAttribute("aria-expanded", "false");
+	trigger.focus();
+	await user.keyboard("{Enter}");
+	expect(trigger).toHaveAttribute("aria-expanded", "true");
+	expect(
+		screen.getByRole("list", { name: "Repositories for Team" }),
+	).toBeVisible();
+	expect(
+		screen.getByRole("link", { name: "Inventory" }).closest("li"),
+	).toHaveTextContent("acme/catalog");
+	expect(screen.getAllByText(/acme\/catalog/)).toHaveLength(1);
+	expect(screen.getByText("acme/catalog")).toBeVisible();
+	expect(screen.getByText("acme/private")).toBeVisible();
+	await user.keyboard("{Enter}");
+	expect(
+		screen.queryByRole("list", { name: "Repositories for Team" }),
+	).toBeNull();
+	expect(
+		screen.getByRole("link", { name: "Inventory" }).closest("p"),
+	).toHaveTextContent("acme/catalog");
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
+	expect(authorizeGitApp).not.toHaveBeenCalled();
 });

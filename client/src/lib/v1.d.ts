@@ -22733,6 +22733,11 @@ export interface components {
              * Format: uuid
              */
             setup_id: string;
+            /**
+             * Connect Installations
+             * @default false
+             */
+            connect_installations: boolean;
             /** Installation State */
             installation_state?: string | null;
             replacement?: components["schemas"]["GitAppReplacementCredentials"] | null;
@@ -23253,10 +23258,38 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * GitHubConnectionAccess
+         * @description Live, non-persistent GitHub access state for a saved App connection.
+         */
+        GitHubConnectionAccess: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "verified" | "unverified" | "revoked";
+            /** Account */
+            account?: string | null;
+            /** Selection */
+            selection?: ("all" | "selected") | null;
+            /** Contents */
+            contents?: ("read" | "write") | null;
+            /** Settings Url */
+            settings_url?: string | null;
+        };
+        /** GitHubConnectionUpdate */
+        GitHubConnectionUpdate: {
+            /** Name */
+            name: string;
+        };
         /** GitHubConnections */
         GitHubConnections: {
             /** Connections */
             connections: components["schemas"]["SolutionGitSource"][];
+            /** Access */
+            access?: {
+                [key: string]: components["schemas"]["GitHubConnectionAccess"];
+            };
         };
         /** GitHubInstallationSettings */
         GitHubInstallationSettings: {
