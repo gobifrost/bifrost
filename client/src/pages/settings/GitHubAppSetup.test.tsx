@@ -96,6 +96,7 @@ it("creates an App with least permissions and explicit visibility", async () => 
 	await waitFor(() =>
 		expect(service.createGitApp).toHaveBeenCalledWith({
 			owner: "our-org",
+			connect_installations: false,
 			owner_type: "organization",
 			name: "Bifrost Git Sync",
 			public: false,
@@ -240,6 +241,7 @@ it("requests write access only when Workspace Sync is explicitly enabled", async
 		<GitHubAppSetup
 			purpose="solution"
 			sourceOrganizationId="organization"
+			homeScope="organization"
 			initialSetup={null}
 			onReady={vi.fn()}
 			onMigrated={vi.fn()}
@@ -257,6 +259,7 @@ it("requests write access only when Workspace Sync is explicitly enabled", async
 	expect(service.createGitApp).toHaveBeenCalledWith(
 		expect.objectContaining({
 			allow_workspace_write: true,
+			connect_installations: true,
 			organization_id: "organization",
 			public: false,
 			workflows: false,
@@ -516,4 +519,71 @@ it("resumes a pending Solution installation in inventory under its original scop
 		screen.getByRole("button", { name: "Authorize With GitHub" }),
 	).toBeVisible();
 	expect(screen.queryByLabelText("Private Key")).not.toBeInTheDocument();
+});
+
+it("requests automatic connection in the chosen scope without write access", async () => {
+	const user = userEvent.setup();
+	render(
+		<GitHubAppSetup
+			purpose="solution"
+			homeScope="home"
+			sourceOrganizationId="other"
+			initialSetup={null}
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+			connectedWithApp={false}
+		/>,
+	);
+	await user.click(await screen.findByText("Advanced Permissions"));
+	expect(
+		screen.queryByRole("switch", {
+			name: "Request Repository Write Access",
+		}),
+	).toBeNull();
+	await user.type(screen.getByLabelText("GitHub Owner"), "acme");
+	await user.click(screen.getByRole("button", { name: "Create GitHub App" }));
+	expect(service.createGitApp).toHaveBeenCalledWith(
+		expect.objectContaining({
+			organization_id: "other",
+			connect_installations: true,
+			allow_workspace_write: false,
+			workflows: false,
+		}),
+	);
+});
+
+it("finishes automatically on return when installation follows authorization", async () => {
+	const saved = vi.fn();
+	const setup = {
+		...ready,
+		purpose: "solution" as const,
+		stage: "installation" as const,
+		source_organization_id: "home",
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	};
+	vi.mocked(service.refreshGitAppInstallations).mockResolvedValue({
+		...setup,
+		stage: "connected",
+	});
+	render(
+		<GitHubAppSetup
+			purpose="solution"
+			homeScope="home"
+			sourceOrganizationId="home"
+			initialSetup={setup}
+			onConnectionSaved={saved}
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+			connectedWithApp={false}
+		/>,
+	);
+	await screen.findByText(/Install App on GitHub/i);
+	fireEvent.focus(window);
+	await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+	expect(service.saveGitAppConnection).not.toHaveBeenCalled();
+	expect(service.listGitAppRepositories).not.toHaveBeenCalled();
+	expect(
+		screen.queryByRole("region", { name: "GitHub App Setup" }),
+	).toBeNull();
 });

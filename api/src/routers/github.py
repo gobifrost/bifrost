@@ -126,6 +126,8 @@ async def start_app_manifest(body: GitAppManifestRequest, user: CurrentActiveUse
     if body.purpose == "solution":
         target_scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
         await authorize_source_scope(db, user, target_scope)
+        if body.connect_installations and body.allow_workspace_write and target_scope != ctx.org_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workspace Sync requires a connection in the current organization.")
     return await github_git_app.start_manifest(db, body, str(user.user_id), ctx.org_id)
 
 
@@ -134,9 +136,11 @@ async def configure_existing_app(body: GitAppExistingRequest, user: CurrentActiv
     target_scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
     if body.purpose == "solution":
         await authorize_source_scope(db, user, target_scope)
+        if body.connect_installations and body.allow_workspace_write and target_scope != ctx.org_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workspace Sync requires a connection in the current organization.")
     return await github_git_app.existing_app(db, {"id": body.app_id, "client_id": body.client_id,
         "private_key": body.private_key.get_secret_value(), "client_secret": body.client_secret.get_secret_value()}, str(user.user_id), ctx.org_id, body.purpose, source_scope=target_scope,
-        allow_workspace_write=body.allow_workspace_write)
+        allow_workspace_write=body.allow_workspace_write, connect_installations=body.connect_installations)
 
 
 @router.post("/app/manifest/complete", response_model=GitAppSetupResponse)
@@ -151,12 +155,20 @@ async def authorize_app(body: GitAppSetupRequest, user: CurrentActiveUser, ctx: 
 
 @router.post("/app/authorize/complete", response_model=GitAppSetupResponse)
 async def finish_app_authorization(body: GitAppCallbackRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    return await github_git_app.complete_authorization(db, body.code, body.state, str(user.user_id), ctx.org_id)
+    return await github_git_app.complete_authorization(
+        db, body.code, body.state, str(user.user_id), ctx.org_id,
+        authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
+        updated_by=user.email,
+    )
 
 
 @router.post("/app/installations", response_model=GitAppSetupResponse)
 async def refresh_app_installations(body: GitAppSetupRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    return await github_git_app.refresh_installations(db, body.setup_id, str(user.user_id), ctx.org_id)
+    return await github_git_app.refresh_installations(
+        db, body.setup_id, str(user.user_id), ctx.org_id,
+        authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
+        updated_by=user.email,
+    )
 
 
 @router.post("/app/repositories", response_model=GitAppSetupResponse)

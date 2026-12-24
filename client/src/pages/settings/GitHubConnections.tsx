@@ -805,7 +805,7 @@ export function GitHubConnections({
 							tabIndex={-1}
 							ref={focusSetup}
 						>
-							{draft ? "Manage Access" : "Add Connection"}
+							{draft ? "GitHub Access" : "Add Connection"}
 						</h4>
 						{draft ? (
 							<p className="text-sm text-muted-foreground">
@@ -817,6 +817,7 @@ export function GitHubConnections({
 									Bifrost Organization
 								</Label>
 								<OrganizationSelect
+									aria-label="Bifrost Organization"
 									id="connection-org"
 									showGlobal
 									value={scope}

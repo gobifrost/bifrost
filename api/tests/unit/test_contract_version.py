@@ -466,7 +466,9 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Additive App installation save request and optional connection inventory metadata.
     # Solution Git sources expose an optional GitHub App id for UI grouping;
     # personal-access-token sources return null, and older CLIs ignore it.
-    "55eb01407e1020abcb86884b685624ab7b3180f526c427d75885c40475a2c940"
+    # GitHub App setup requests gained optional connect_installations. Existing
+    # CLI setup flows omit it and retain their explicit selection behavior.
+    "f42924e99366f72cf6f6d628577399d76cb7ecbc068df9628cbc678277ea3012"
 )
 
 

@@ -1,16 +1,7 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures/api-fixture";
 
-test("registers and authorizes an App for connection review", async ({
-	page,
-	api,
-}) => {
-	// The backend E2E owns the one real workspace.git job. This journey proves
-	// GitHub browser handoffs through the existing connection-review UI.
-	// The provider fixture supplies synthetic credentials; only GitHub's browser
-	// consent pages are replaced here. Bifrost API calls use live services.
-	const settingsResponse = await page.goto("/settings/github");
-	expect(settingsResponse?.headers()["cache-control"]).toContain("no-store");
-	expect(settingsResponse?.headers()["referrer-policy"]).toBe("no-referrer");
+async function mockGitHubConsent(page: Page, access: "read" | "write") {
 	const origin = new URL(page.url()).origin;
 	await page.route(
 		"https://github.com/organizations/*/settings/apps/new?*",
@@ -21,7 +12,7 @@ test("registers and authorizes an App for connection review", async ({
 					"manifest",
 				) ?? "{}",
 			);
-			expect(manifest.default_permissions).toEqual({ contents: "write" });
+			expect(manifest.default_permissions).toEqual({ contents: access });
 			expect(manifest.public).toBe(false);
 			expect(manifest.hook_attributes.active).toBe(true);
 			expect(manifest.hook_attributes.url).toMatch(
@@ -32,7 +23,7 @@ test("registers and authorizes an App for connection review", async ({
 			await route.fulfill({
 				status: 302,
 				headers: {
-					location: `${origin}/settings/github?code=fixture-manifest-code&state=${encodeURIComponent(url.searchParams.get("state") ?? "")}`,
+					location: `${origin}/settings/github?code=fixture-manifest-${access}&state=${encodeURIComponent(url.searchParams.get("state") ?? "")}`,
 				},
 			});
 		},
@@ -51,6 +42,20 @@ test("registers and authorizes an App for connection review", async ({
 			});
 		},
 	);
+}
+
+test("registers and authorizes an App for connection review", async ({
+	page,
+	api,
+}) => {
+	// The backend E2E owns the one real workspace.git job. This journey proves
+	// GitHub browser handoffs through the existing connection-review UI.
+	// The provider fixture supplies synthetic credentials; only GitHub's browser
+	// consent pages are replaced here. Bifrost API calls use live services.
+	const settingsResponse = await page.goto("/settings/github");
+	expect(settingsResponse?.headers()["cache-control"]).toContain("no-store");
+	expect(settingsResponse?.headers()["referrer-policy"]).toBe("no-referrer");
+	await mockGitHubConsent(page, "write");
 	try {
 		await page
 			.getByRole("button", { name: "Set Up Workspace Sync" })
@@ -234,4 +239,65 @@ test("saves a pending installation without a Workspace binding", async ({
 	await expect(page.getByText("No repositories approved")).toBeVisible();
 	await expect(page.getByText("No active bindings")).toBeVisible();
 	await expect(page.getByText(/Sync is off/)).toBeVisible();
+});
+
+test("returns from GitHub with an unbound connection in the selected scope", async ({
+	page,
+	api,
+}) => {
+	await page.goto("/settings/github");
+	await mockGitHubConsent(page, "read");
+	await page.getByRole("button", { name: "Add Connection" }).click();
+	await page.locator("#connection-org").click();
+	await page.getByRole("option", { name: /^Global/ }).click();
+	await page.getByLabel("GitHub Owner", { exact: true }).fill("thin-git-app");
+	await page
+		.getByRole("button", { name: "Create GitHub App", exact: true })
+		.click();
+	await expect(page.getByText("Installed On", { exact: true })).toBeVisible();
+	await expect(page.getByText("thin-git-app", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Authorize With GitHub" }).click();
+	const app = page
+		.getByRole("group", { name: /Bifrost Fixture App/ })
+		.locator("summary");
+	await expect(app).toContainText("Installed on thin-git-app");
+	const connections = await api.get(
+		"/api/github/connections?all_scopes=true",
+	);
+	expect(connections.ok()).toBeTruthy();
+	const { connections: rows } = await connections.json();
+	const source = rows.find(
+		(row: { installation_id: number }) => row.installation_id === 2718,
+	);
+	expect(source).toBeDefined();
+	const path = "/api/github/app/solution-sources/" + source.id;
+	try {
+		expect(source).toMatchObject({
+			organization_id: null,
+			can_write: false,
+			repositories: [],
+			workspace_bound: false,
+		});
+		expect(
+			await (await api.get("/api/github/config")).json(),
+		).toMatchObject({ configured: false });
+		await app.click();
+		await page
+			.getByRole("button", { name: "Manage access for thin-git-app" })
+			.click();
+		await page
+			.getByRole("menuitem", { name: "Authorize Repositories" })
+			.click();
+		await expect(
+			page.getByRole("button", { name: "Repositories for thin-git-app" }),
+		).toBeVisible();
+	} finally {
+		const draft = await (
+			await api.get("/api/github/app/setup?purpose=solution")
+		).json();
+		if (draft?.setup_id)
+			await api.delete("/api/github/app/setup/" + draft.setup_id);
+		await api.delete(path + "?organization_id=GLOBAL");
+		await api.delete(path + "/credentials?organization_id=GLOBAL");
+	}
 });

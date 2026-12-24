@@ -22764,6 +22764,11 @@ export interface components {
              * @default false
              */
             allow_workspace_write: boolean;
+            /**
+             * Connect Installations
+             * @default false
+             */
+            connect_installations: boolean;
         };
         /** GitAppInstallation */
         GitAppInstallation: {
@@ -22817,6 +22822,11 @@ export interface components {
              * @default false
              */
             allow_workspace_write: boolean;
+            /**
+             * Connect Installations
+             * @default false
+             */
+            connect_installations: boolean;
         };
         /** GitAppManifestResponse */
         GitAppManifestResponse: {

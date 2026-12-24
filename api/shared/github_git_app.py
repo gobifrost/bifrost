@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -459,6 +460,8 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
                "purpose": request.purpose, "workflows": request.workflows if allow_workspace_write else False,
                "allow_workspace_write": allow_workspace_write,
                "prior_generation": config.generation if config else None}
+    if request.connect_installations:
+        payload["connect_installations"] = True
     target_scope = request.organization_id if "organization_id" in request.model_fields_set else scope
     payload["source_scope"] = str(target_scope) if target_scope is not None else None
     row = SystemConfig(category="github_setup", key=str(setup_id), organization_id=scope, created_by=str(user_id))
@@ -515,7 +518,7 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         return setup_response(setup_id, payload)
 
 
-async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False) -> GitAppSetupResponse:
+async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False) -> GitAppSetupResponse:
     identity = await _request("GET", "/app", app_jwt(app))
     if int(identity["id"]) != int(app["id"]):
         raise fail("The private key does not belong to this App.", 403)
@@ -526,6 +529,8 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
     payload = {"app": app, "purpose": purpose, "stage": "authorization", "allow_workspace_write": workspace_write,
                "workflows": workspace_write and identity.get("permissions", {}).get("workflows") == "write",
                "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(), "prior_generation": config.generation if config else None}
+    if connect_installations:
+        payload["connect_installations"] = True
     payload["source_scope"] = str(source_scope) if source_scope is not None else None
     row = SystemConfig(category="github_setup", key=str(setup_id), organization_id=scope, created_by=str(user_id))
     db.add(row)
@@ -553,7 +558,16 @@ async def authorize_setup(db: AsyncSession, setup_id: UUID, user_id: str, scope:
     })
 
 
-async def complete_authorization(db: AsyncSession, code: str, state: str, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
+async def complete_authorization(
+    db: AsyncSession,
+    code: str,
+    state: str,
+    user_id: str,
+    scope: UUID | None,
+    *,
+    authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
+    updated_by: str | None = None,
+) -> GitAppSetupResponse:
     claims = _decode_state(state, user_id, scope, "oauth")
     if not await consume_nonce(claims["nonce"], audience=STATE_AUDIENCE):
         raise fail("Authorization callback has already been used.", 409)
@@ -580,7 +594,11 @@ async def complete_authorization(db: AsyncSession, code: str, state: str, user_i
                      _get_fernet().encrypt(result["access_token"].encode()).decode())
     payload["stage"] = "installation"
     await _save(db, row, payload)
-    return await refresh_installations(db, setup_id, user_id, scope)
+    return await refresh_installations(
+        db, setup_id, user_id, scope,
+        authorize_connection_scope=authorize_connection_scope,
+        updated_by=updated_by,
+    )
 
 
 async def _pages(path: str, token: str, key: str) -> list[dict]:
@@ -618,7 +636,84 @@ def _installation_accounts(result: list[dict], app_id: int) -> list[dict]:
         raise fail("GitHub returned incomplete installation details. Refresh installations to resume.", 502) from exc
 
 
-async def refresh_installations(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
+def _connection_intent_scope(payload: dict) -> UUID | None:
+    source_scope = payload.get("source_scope")
+    try:
+        return UUID(source_scope) if source_scope else None
+    except (TypeError, ValueError) as exc:
+        raise fail("GitHub setup has an invalid connection scope.", 409) from exc
+
+
+async def _save_connection_intent_installations(
+    db: AsyncSession,
+    row: SystemConfig,
+    setup_id: UUID,
+    payload: dict,
+    *,
+    authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None,
+    updated_by: str | None,
+) -> GitAppSetupResponse | None:
+    """Save consented installation-only sources and replace the draft with a receipt."""
+    if not payload.get("connect_installations"):
+        return None
+    if authorize_connection_scope is None or updated_by is None:
+        raise fail("GitHub connection authorization could not be confirmed.", 403)
+    if payload.get("purpose") != "solution":
+        raise fail("GitHub connection intent is only available for Solution sources.", 409)
+
+    target_scope = _connection_intent_scope(payload)
+    await authorize_connection_scope(target_scope)
+    installations = payload.get("installations", [])
+    if not isinstance(installations, list):
+        raise fail("GitHub returned invalid installation details. Refresh installations to resume.", 502)
+    if not installations:
+        return None
+    if not payload.get("registered_here") and len(installations) != 1:
+        # Imported registrations require one unambiguous installation choice.
+        # Do not let a later refresh silently promote a different account.
+        payload.pop("connect_installations", None)
+        return None
+    from shared.solution_git_sources import save_installation_source
+
+    requires_write = bool(payload.get("allow_workspace_write"))
+    sources: list[SolutionGitSource] = []
+    for installation in installations:
+        installation_id = _positive_int(installation.get("id")) if isinstance(installation, dict) else None
+        account = installation.get("account") if isinstance(installation, dict) else None
+        if installation_id is None or not isinstance(account, str) or not account:
+            raise fail("GitHub returned incomplete installation details. Refresh installations to resume.", 502)
+        await _verify_installation(payload, installation_id, requires_write)
+        source_payload = {
+            **payload,
+            "installation_id": installation_id,
+            "connection_name": account,
+        }
+        sources.append(await save_installation_source(db, source_payload, target_scope, updated_by))
+
+    # Source writes and this non-secret receipt share the same database commit.
+    if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
+        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
+    primary = sources[0]
+    receipt = {
+        "stage": "connected", "saved_installation": True, "purpose": "solution",
+        "expires_at": payload["expires_at"], "source_id": str(primary.id),
+        "source_scope": str(target_scope) if target_scope else None,
+        "installation_id": primary.installation_id,
+    }
+    await _save(db, row, receipt)
+    await _clear_user_token(setup_id)
+    return setup_response(setup_id, receipt)
+
+
+async def refresh_installations(
+    db: AsyncSession,
+    setup_id: UUID,
+    user_id: str,
+    scope: UUID | None,
+    *,
+    authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
+    updated_by: str | None = None,
+) -> GitAppSetupResponse:
     row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
     if payload["stage"] == "connected":
         raise fail("This installation has already been saved.", 409)
@@ -632,6 +727,13 @@ async def refresh_installations(db: AsyncSession, setup_id: UUID, user_id: str, 
     payload["installations"] = await _visible_installations(setup_id, payload)
     payload.pop("repositories", None)
     payload["stage"] = "repository" if payload["installations"] else "installation"
+    connected = await _save_connection_intent_installations(
+        db, row, setup_id, payload,
+        authorize_connection_scope=authorize_connection_scope,
+        updated_by=updated_by,
+    )
+    if connected is not None:
+        return connected
     await _save(db, row, payload)
     return setup_response(setup_id, payload)
 

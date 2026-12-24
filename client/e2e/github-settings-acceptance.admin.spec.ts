@@ -28,8 +28,11 @@ test.describe("GitHub settings acceptance (admin)", () => {
 	}, testInfo) => {
 		await page.addInitScript(() => localStorage.setItem("theme", "light"));
 		const config = unconfiguredConfig();
-		await page.route("**/api/github/app/setup", (route) =>
+		await page.route("**/api/github/app/setup**", (route) =>
 			route.fulfill({ json: null }),
+		);
+		await page.route("**/api/github/connections?**", (route) =>
+			route.fulfill({ json: { connections: [] } }),
 		);
 		let validateCalls = 0;
 		let previewPayload: unknown;
@@ -223,7 +226,7 @@ test("selects a saved write connection and repository for Workspace Sync", async
 	await page.route("**/api/github/config", (route) =>
 		route.fulfill({ json: unconfiguredConfig() }),
 	);
-	await page.route("**/api/github/app/setup", (route) =>
+	await page.route("**/api/github/app/setup**", (route) =>
 		route.fulfill({ json: null }),
 	);
 	const repo = {

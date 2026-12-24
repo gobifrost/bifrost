@@ -111,7 +111,7 @@ export function GitHubAppSetup({
 	const [workspaceScope, setConnectionScope] = useState(homeScope ?? null);
 	const connectionScope =
 		purpose === "solution"
-			? setup
+			? setup && setup.stage !== "connected"
 				? (setup.source_organization_id ?? null)
 				: sourceOrganizationId
 			: workspaceScope;
@@ -129,6 +129,13 @@ export function GitHubAppSetup({
 		onRepositoryReset?.();
 	}
 
+	function acceptAccess(result: GitAppSetup) {
+		if (result.stage === "connected") {
+			setSaved(true);
+			showSetup(null);
+			onConnectionSaved?.();
+		} else showSetup(result);
+	}
 	function refreshAccess() {
 		if (!setup || pending) return;
 		returningFromGitHub.current = false;
@@ -136,7 +143,7 @@ export function GitHubAppSetup({
 		setRefreshing(true);
 		void perform(async () => {
 			try {
-				showSetup(await refreshGitAppInstallations(setup.setup_id));
+				acceptAccess(await refreshGitAppInstallations(setup.setup_id));
 				setRefreshFailed(false);
 			} catch (error) {
 				setLoadedAt(Date.now());
@@ -197,6 +204,7 @@ export function GitHubAppSetup({
 				client_secret: clientSecret,
 				purpose,
 				allow_workspace_write: purpose === "workspace" || allowWrite,
+				connect_installations: purpose === "solution",
 				...(purpose === "solution"
 					? {
 							organization_id: connectionScope,
@@ -222,6 +230,7 @@ export function GitHubAppSetup({
 					purpose,
 					allow_workspace_write:
 						purpose === "workspace" || allowWrite,
+					connect_installations: purpose === "solution",
 					...(purpose === "solution"
 						? {
 								organization_id: connectionScope,
@@ -332,11 +341,14 @@ export function GitHubAppSetup({
 				onSourceScopeDetected?.(current.source_organization_id ?? null);
 			showSetup(current ?? null);
 			if (
-				current?.stage === "authorization" &&
+				(current?.stage === "authorization" ||
+					(current?.stage === "installation" &&
+						!initialSetup &&
+						purpose === "solution")) &&
 				Date.parse(current.expires_at) > Date.now()
 			) {
 				try {
-					showSetup(
+					acceptAccess(
 						await refreshGitAppInstallations(current.setup_id),
 					);
 				} catch (caught) {
@@ -515,6 +527,7 @@ export function GitHubAppSetup({
 									Bifrost Organization
 								</Label>
 								<OrganizationSelect
+									aria-label="Bifrost Organization"
 									id={fieldsId + "-scope"}
 									value={connectionScope}
 									showGlobal
@@ -532,6 +545,7 @@ export function GitHubAppSetup({
 								Bifrost Organization
 							</Label>
 							<OrganizationSelect
+								aria-label="Bifrost Organization"
 								id={fieldsId + "-saved-scope"}
 								value={connectionScope}
 								showGlobal
@@ -732,7 +746,16 @@ export function GitHubAppSetup({
 							<p className="text-sm text-muted-foreground">
 								{manual
 									? "For a connected App, open its account settings. Only import credentials for an unmanaged App."
-									: "Register the App with its owner on GitHub. Next, authorize your account and choose where to install it."}
+									: "Register the App with its owner on GitHub."}
+							</p>
+						)}
+						{purpose === "solution" && !registrationReview && (
+							<p className="text-sm text-muted-foreground">
+								{manual
+									? "After authorization, a single installation connects automatically. If several are available, choose one."
+									: "Authorizing connects every installation of this new App visible to your GitHub account."}{" "}
+								Repository approvals and Workspace Sync stay
+								unchanged.
 							</p>
 						)}
 						{manual ? (
@@ -901,37 +924,45 @@ export function GitHubAppSetup({
 											Advanced Permissions
 										</summary>
 										<div className="mt-3 space-y-3">
-											{purpose === "solution" && (
-												<div className="space-y-1">
-													<div className="flex items-center gap-2">
-														<Switch
-															id={
-																fieldsId +
-																"-write"
-															}
-															checked={allowWrite}
-															onCheckedChange={
-																setAllowWrite
-															}
-															disabled={pending}
-														/>
-														<Label
-															htmlFor={
-																fieldsId +
-																"-write"
-															}
-														>
-															Request Repository
-															Write Access
-														</Label>
+											{purpose === "solution" &&
+												connectionScope ===
+													homeScope && (
+													<div className="space-y-1">
+														<div className="flex items-center gap-2">
+															<Switch
+																id={
+																	fieldsId +
+																	"-write"
+																}
+																checked={
+																	allowWrite
+																}
+																onCheckedChange={
+																	setAllowWrite
+																}
+																disabled={
+																	pending
+																}
+															/>
+															<Label
+																htmlFor={
+																	fieldsId +
+																	"-write"
+																}
+															>
+																Request
+																Repository Write
+																Access
+															</Label>
+														</div>
+														<p className="text-sm text-muted-foreground">
+															Required for
+															Workspace Sync.
+															Solutions only need
+															read access.
+														</p>
 													</div>
-													<p className="text-sm text-muted-foreground">
-														Required for Workspace
-														Sync. Solutions only
-														need read access.
-													</p>
-												</div>
-											)}
+												)}
 
 											<div className="grid grid-cols-[auto_1fr_auto] items-center gap-2.5">
 												<Switch

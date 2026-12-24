@@ -124,6 +124,12 @@ export function GitHub() {
 		setup: GitAppSetup,
 	) {
 		setResumedAppSetup(setup);
+		if (purpose === "solution" && setup.stage === "connected") {
+			setAddingConnection(false);
+			void refreshConnections();
+			toast.success("GitHub connected.");
+			return;
+		}
 		setAddingConnection(purpose === "solution");
 		setWorkspaceMode(false);
 		if (purpose === "workspace") {
@@ -606,7 +612,8 @@ export function GitHub() {
 			<GitHubConnections
 				key={resumedAppSetup?.setup_id ?? "initial"}
 				callbackSetup={
-					resumedAppSetup?.purpose === "solution"
+					resumedAppSetup?.purpose === "solution" &&
+					resumedAppSetup.stage !== "connected"
 						? resumedAppSetup
 						: undefined
 				}

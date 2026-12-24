@@ -55,6 +55,17 @@ class GitAppManifestRequest(BaseModel):
     public: bool = False
     workflows: bool = False
     allow_workspace_write: bool = False
+    connect_installations: bool = False
+
+    @model_validator(mode="after")
+    def validate_connection_intent(self) -> "GitAppManifestRequest":
+        if self.connect_installations and (
+            self.purpose != "solution" or "organization_id" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "Connecting installations requires a Solution target organization or explicit Global scope."
+            )
+        return self
 
 
 class GitAppExistingRequest(BaseModel):
@@ -65,6 +76,17 @@ class GitAppExistingRequest(BaseModel):
     private_key: SecretStr
     client_secret: SecretStr
     allow_workspace_write: bool = False
+    connect_installations: bool = False
+
+    @model_validator(mode="after")
+    def validate_connection_intent(self) -> "GitAppExistingRequest":
+        if self.connect_installations and (
+            self.purpose != "solution" or "organization_id" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "Connecting installations requires a Solution target organization or explicit Global scope."
+            )
+        return self
 
 
 class GitAppSetupRequest(BaseModel):

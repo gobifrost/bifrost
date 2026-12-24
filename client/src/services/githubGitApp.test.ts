@@ -42,6 +42,7 @@ describe("GitHub App setup service", () => {
 		await getGitAppSetup();
 		await createGitApp({
 			purpose: "workspace",
+			connect_installations: false,
 			allow_workspace_write: true,
 			owner: "org",
 			name: "App",
@@ -51,6 +52,7 @@ describe("GitHub App setup service", () => {
 		});
 		await configureExistingGitApp({
 			purpose: "workspace",
+			connect_installations: false,
 			allow_workspace_write: true,
 			app_id: 1,
 			client_id: "client",
