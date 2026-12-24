@@ -20,12 +20,44 @@ CANONICAL_DIR="${REPO_ROOT}/.claude/skills"
 PUBLIC_MIRROR="${REPO_ROOT}/plugins/bifrost/skills"
 MAINTAINER_MIRROR="${REPO_ROOT}/.codex/skills"
 
+# Stage beside the destination so publication is a rename on the same volume.
+# Keep the old tree available for rollback until the verified copy is in place.
+replace_mirror() (
+    local src="$1" dst="$2" staging
+    staging="$(mktemp -d "$(dirname "$dst")/.skill-sync.XXXXXXXX")"
+    restore_mirror() {
+        if [[ -e "$staging/previous" || -L "$staging/previous" ]]; then
+            if [[ ! -e "$dst" && ! -L "$dst" ]]; then
+                if ! mv "$staging/previous" "$dst"; then
+                    echo "ERROR: prior skill mirror retained at $staging/previous" >&2
+                    return 1
+                fi
+            fi
+        fi
+        rm -rf "$staging"
+    }
+    trap restore_mirror EXIT
+    trap 'exit 1' HUP INT TERM
+
+    cp -a "$src" "$staging/new"
+    diff -qr "$src" "$staging/new"
+    if [[ -e "$dst" || -L "$dst" ]]; then
+        mv "$dst" "$staging/previous"
+    fi
+    mv "$staging/new" "$dst"
+)
+
 # ── 1. Compute the public-target basenames from skills/ symlinks ──────────────
 declare -A public_targets   # basename → 1
 
 for link in "${SKILLS_DIR}"/*; do
-    [[ -L "${link}" ]] || continue          # only symlinks
-    target="$(readlink "${link}")"          # e.g. ../.claude/skills/bifrost-build
+    if [[ -L "${link}" ]]; then
+        target="$(readlink "${link}")"      # e.g. ../.claude/skills/bifrost-build
+    elif [[ -f "${link}" ]]; then
+        target="$(<"${link}")"              # git writes this when core.symlinks is false
+    else
+        continue
+    fi
     basename_target="$(basename "${target}")"
     public_targets["${basename_target}"]=1
 done
@@ -43,7 +75,7 @@ for target_name in "${!public_targets[@]}"; do
         echo "  ERROR: skills/ symlink target missing: ${src}" >&2
         exit 1
     fi
-    rsync -a --delete "${src}/" "${dst}/"
+    replace_mirror "${src}" "${dst}"
     echo "  synced ${target_name}"
 done
 
@@ -68,7 +100,7 @@ for src in "${CANONICAL_DIR}"/*/; do
         continue    # public skill — belongs in plugins/bifrost/skills/, not here
     fi
     dst="${MAINTAINER_MIRROR}/${skill_name}"
-    rsync -a --delete "${src}/" "${dst}/"
+    replace_mirror "${src}" "${dst}"
     echo "  synced ${skill_name}"
 done
 

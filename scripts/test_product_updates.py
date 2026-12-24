@@ -772,7 +772,9 @@ class ProductUpdatesTests(unittest.TestCase):
             {"merge_group": {"pull_requests": [{"number": 10}, {"number": 11}]}},
             product_updates.load_dispositions(self.dispositions),
         )
-        self.assertEqual(["missing canonical disposition for pr:11"], errors)
+        self.assertEqual(1, len(errors))
+        self.assertIn("missing canonical disposition for pr:11", errors[0])
+        self.assertIn("product-updates/dispositions/pr-11.json", errors[0])
 
     def test_event_accepts_active_premerge_highlight_with_verified_author(self) -> None:
         entry = self.entry_data()
@@ -831,7 +833,8 @@ class ProductUpdatesTests(unittest.TestCase):
                     {"action": action, "pull_request": {"number": 11, **fields}},
                     self.disposition_data(),
                 )
-                self.assertEqual(["missing canonical disposition for pr:11"], errors)
+                self.assertEqual(1, len(errors))
+                self.assertIn("missing canonical disposition for pr:11", errors[0])
                 self.assertEqual([], notices)
 
     def test_dependabot_can_wait_for_its_disposition_until_queueing(self) -> None:
@@ -853,7 +856,8 @@ class ProductUpdatesTests(unittest.TestCase):
             {"pull_request": {**pr, "user": {"login": "maintainer", "type": "User"}}},
         ):
             errors, notices = product_updates.validate_event(event, self.disposition_data())
-            self.assertEqual(["missing canonical disposition for pr:11"], errors)
+            self.assertEqual(1, len(errors))
+            self.assertIn("missing canonical disposition for pr:11", errors[0])
             self.assertEqual([], notices)
 
     def test_draft_disposition_and_highlight_require_approval_before_ready(self) -> None:

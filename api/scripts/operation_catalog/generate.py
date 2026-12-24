@@ -127,6 +127,8 @@ def main() -> int:
     for path, value in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value, encoding="utf-8")
+    counts = json.loads(outputs[INVENTORY_PATH])["counts"]
+    print(f"Surface counts, pinned in test_operation_inventory.py: {counts}")
     return 0
 
 

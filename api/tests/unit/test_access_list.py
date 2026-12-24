@@ -3092,7 +3092,7 @@ class TestGeneratedJsonFreshness:
         )
         assert result.returncode == 0, (
             f"docs/generated/access-list.json is stale — run "
-            f"api/scripts/generate_access_list.py.\n{result.stdout}\n{result.stderr}"
+            f"./test.sh generate and commit the result.\n{result.stdout}\n{result.stderr}"
         )
 
 

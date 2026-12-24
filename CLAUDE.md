@@ -219,7 +219,7 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 
 1. Run the DTO-parity test: `./test.sh tests/unit/test_dto_flags.py`. If it fails, either add the new field to the appropriate CLI command / MCP tool, or add it to `DTO_EXCLUDES` in `api/bifrost/dto_flags.py` with a one-line comment explaining why (UI-managed, out-of-scope, etc.).
 2. If the field should round-trip in portable exports, update `api/bifrost/manifest.py` (`ManifestXxx` pydantic models) and the scrub rules in `api/bifrost/portable.py`.
-3. If the field changes a command or tool, regenerate the skill appendices via `python api/scripts/skill-truth/generate.py` (CI enforces freshness).
+3. Run `./test.sh generate` and commit the result after changing a route, CLI command, MCP tool, SDK surface, access-list entry or `.claude/skills/` file. It rebuilds the skill appendices, operation inventory, access list and Codex mirrors, which CI compares with a fresh build. If the surface counts it prints changed, update them in `api/tests/unit/services/test_operation_inventory.py`.
 4. **Run the CLI-contract tripwire: `./test.sh tests/unit/test_contract_version.py`.** It fingerprints every CLI/SDK-consumed DTO (command DTOs + all `src.models.contracts.cli` SDK DTOs, pulled in programmatically). If one changed, the test forces a decision: for a **CLI-impacting/breaking** change (field removed/renamed/retyped, a response shape the CLI parses), raise `MIN_CLI_VERSION` in `api/shared/version.py` to the release containing the compatible CLI, then refresh `EXPECTED_CONTRACT_FINGERPRINT`; for a **compatible additive/cosmetic** change, refresh only the fingerprint. The runtime hard gate is the server-provided minimum CLI version. `CONTRACT_VERSION = 10` is a frozen one-release bridge for older CLIs that shipped while minimum gating was absent; do not continue bumping it. (Pure route renames aren't fingerprinted — they 404 loudly rather than corrupt; the DTO layer catches silent shape breakages.)
 
 **When renaming or reassigning an entity (workflow, table, config):** grep the codebase before committing. Workflows are referenced by `path::func` in forms; tables are referenced by name in workflow SDK calls (`sdk.tables.get("...")`); configs are referenced by key. `bifrost tables update --name` warns on renames but does not block — the author is responsible for a full-workspace search (`rg -n '\b<old-name>\b' apps/ workflows/`) before pushing.
@@ -229,6 +229,9 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 **MCP vs REST routers (existing drift):** the MCP tools for `agents`, `forms`, `tables`, `apps`, `events` re-implement router logic and have diverged (different permission models, missing side effects, divergent validation). See `docs/plans/2026-04-18-mcp-router-reconciliation.md` for the catalog and reconciliation sequence. **New MCP tools must be thin HTTP wrappers that call the REST endpoints** (see `api/src/services/mcp_server/tools/roles.py` / `configs.py` / `_http_bridge.py` for the pattern) — no direct ORM access, no repository imports. A unit test (`api/tests/unit/test_mcp_thin_wrapper.py`) enforces this.
 
 ## Product Updates
+
+Open every PR as a draft. Its number names the disposition file, and the check
+fails on a ready PR without one. Commit the file, then mark the PR ready.
 
 Default to `omit` for bug fixes, hardening, and maintenance, including fixes
 that improve errors or restore expected behavior in production. Record the
@@ -337,7 +340,10 @@ export async function getDataProviders() {
 ./test.sh all                                      # All backend tests, including slow tests
 ./test.sh tests/unit/test_foo.py::test_bar -v      # Passthrough to pytest
 
-# Client tests
+# Generated files
+./test.sh generate                                 # Rebuild every committed file CI checks for freshness
+
+# Client tests (a new worktree needs `(cd client && npm ci)` first)
 ./test.sh client unit                              # Vitest on host (no stack needed)
 ./test.sh client e2e                               # Playwright; owns its test stack
 ./test.sh client smoke                             # Critical zero-retry Playwright merge gate

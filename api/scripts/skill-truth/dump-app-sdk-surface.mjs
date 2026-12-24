@@ -71,7 +71,7 @@ const sorted = [...seen.entries()].sort(([a], [b]) => a.localeCompare(b));
 const lines = [
   "# Web SDK (v2) Surface (generated — do not edit)",
   "",
-  "> Regenerate: `node api/scripts/skill-truth/dump-app-sdk-surface.mjs`. CI enforces freshness.",
+  "> Regenerate: `./test.sh generate`. CI enforces freshness.",
   "",
 ];
 for (const [name, kind] of sorted) {

@@ -17,6 +17,7 @@ import click
 #   parents[2] = api/                     (or /app in container)
 #   parents[3] = repo root                (or / in container, where /.claude/skills is mounted)
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 GEN_DIR = REPO / ".claude/skills/bifrost-build/generated"
 
 
@@ -41,7 +42,7 @@ def gen_cli_reference() -> str:
     from bifrost.commands.solution import solution_group
 
     lines: list[str] = ["# CLI Reference (generated — do not edit)\n"]
-    lines.append("> Regenerate: `python api/scripts/skill-truth/generate.py`. CI enforces freshness.\n")
+    lines.append("> Regenerate: `./test.sh generate`. CI enforces freshness.\n")
     groups = {**ENTITY_GROUPS, "app": app_group, "git connections": connections_group, "solution": solution_group}
     for name in sorted(groups):
         _walk_group(name, groups[name], lines)
@@ -55,7 +56,7 @@ def gen_python_sdk_signatures() -> str:
     from src.services.mcp_server.tools import sdk as sdk_tools
 
     lines: list[str] = ["# Python SDK Signatures (generated — do not edit)\n"]
-    lines.append("> Regenerate: `python api/scripts/skill-truth/generate.py`. CI enforces freshness.\n")
+    lines.append("> Regenerate: `./test.sh generate`. CI enforces freshness.\n")
 
     sdk_modules = [
         "agents", "ai", "artifacts", "config", "connections", "events", "executions",
@@ -84,7 +85,7 @@ def gen_openapi_digest() -> str:
     spec = app.openapi()
     lines: list[str] = [
         "# OpenAPI Digest (generated — do not edit)\n",
-        "> Regenerate: `python api/scripts/skill-truth/generate.py`. CI enforces freshness.\n",
+        "> Regenerate: `./test.sh generate`. CI enforces freshness.\n",
         "",
         "| Method | Path |",
         "|---|---|",

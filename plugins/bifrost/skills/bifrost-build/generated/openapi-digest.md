@@ -1,6 +1,6 @@
 # OpenAPI Digest (generated — do not edit)
 
-> Regenerate: `python api/scripts/skill-truth/generate.py`. CI enforces freshness.
+> Regenerate: `./test.sh generate`. CI enforces freshness.
 
 
 | Method | Path |
