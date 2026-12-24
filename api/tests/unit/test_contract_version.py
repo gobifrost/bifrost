@@ -468,7 +468,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # personal-access-token sources return null, and older CLIs ignore it.
     # GitHub App setup requests gained optional connect_installations. Existing
     # CLI setup flows omit it and retain their explicit selection behavior.
-    "f42924e99366f72cf6f6d628577399d76cb7ecbc068df9628cbc678277ea3012"
+    # Optional setup history and replacement credentials preserve existing CLI requests.
+    "163d1569f815a8e81e07a1616456ae6962d32ffb7e460ad4ae0d226f67322d2e"
 )
 
 

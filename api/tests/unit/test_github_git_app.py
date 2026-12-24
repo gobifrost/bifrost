@@ -620,3 +620,29 @@ async def test_consumed_installation_is_not_a_repository_selection(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await app.select_repository(AsyncMock(), uuid4(), 7, 91, "actor", None, "operator")
     assert error.value.status_code == 409
+
+
+def test_reconnect_window_is_bounded_and_excludes_legacy_and_ready_setups():
+    now = datetime.now(timezone.utc)
+    payload = {"stage": "authorization", "registered_here": True, "connect_installations": True,
+               "registration_until": (now + timedelta(days=7)).isoformat()}
+    assert app._can_resume_registration(payload, now)
+    assert not app._can_resume_registration(payload, now + timedelta(days=7))
+    assert not app._can_resume_registration({**payload, "stage": "ready"}, now)
+    assert not app._can_resume_registration({**payload, "connect_installations": False}, now)
+
+
+@pytest.mark.asyncio
+async def test_reconnect_rechecks_original_scope_before_authorizing(monkeypatch):
+    now = datetime.now(timezone.utc)
+    target = uuid4()
+    payload = {"purpose": "solution", "source_scope": str(target), "stage": "repository",
+               "registered_here": True, "connect_installations": True,
+               "registration_until": (now + timedelta(days=1)).isoformat(),
+               "expires_at": (now - timedelta(minutes=5)).isoformat()}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, payload)))
+    check = AsyncMock(side_effect=HTTPException(403, "denied"))
+    with pytest.raises(HTTPException) as exc:
+        await app.authorize_setup(AsyncMock(), uuid4(), "actor", uuid4(), authorize_connection_scope=check)
+    assert exc.value.status_code == 403
+    check.assert_awaited_once_with(target)

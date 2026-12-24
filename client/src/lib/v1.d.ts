@@ -22721,6 +22721,15 @@ export interface components {
              */
             usage_example: string;
         };
+        /** GitAppAuthorizeRequest */
+        GitAppAuthorizeRequest: {
+            /**
+             * Setup Id
+             * Format: uuid
+             */
+            setup_id: string;
+            replacement?: components["schemas"]["GitAppReplacementCredentials"] | null;
+        };
         /** GitAppAuthorizeResponse */
         GitAppAuthorizeResponse: {
             /** Authorization Url */
@@ -22847,6 +22856,12 @@ export interface components {
         };
         /** GitAppManifestResponse */
         GitAppManifestResponse: {
+            /** App Settings Url */
+            app_settings_url?: string | null;
+            /** App Id */
+            app_id?: number | null;
+            /** Recovery */
+            recovery?: ("reauthorize" | "replace_credentials") | null;
             /**
              * Purpose
              * @default workspace
@@ -22892,6 +22907,19 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** GitAppReplacementCredentials */
+        GitAppReplacementCredentials: {
+            /**
+             * Private Key
+             * Format: password
+             */
+            private_key: string;
+            /**
+             * Client Secret
+             * Format: password
+             */
+            client_secret: string;
+        };
         /** GitAppRepository */
         GitAppRepository: {
             /** Id */
@@ -22924,6 +22952,55 @@ export interface components {
             /** Organization Id */
             organization_id?: string | null;
         };
+        /** GitAppSetupHistory */
+        GitAppSetupHistory: {
+            /** App Settings Url */
+            app_settings_url?: string | null;
+            /** App Id */
+            app_id?: number | null;
+            /** Recovery */
+            recovery?: ("reauthorize" | "replace_credentials") | null;
+            /**
+             * Purpose
+             * @default workspace
+             * @enum {string}
+             */
+            purpose: "workspace" | "solution";
+            /** Source Organization Id */
+            source_organization_id?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /**
+             * Setup Id
+             * Format: uuid
+             */
+            setup_id: string;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "registration" | "registration_needs_review" | "authorization" | "installation" | "repository" | "ready" | "connected";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** App Name */
+            app_name?: string | null;
+            /** Install Url */
+            install_url?: string | null;
+            /**
+             * Allow Workspace Write
+             * @default false
+             */
+            allow_workspace_write: boolean;
+            /** Installations */
+            installations: components["schemas"]["GitAppInstallation"][];
+            /** Repositories */
+            repositories: components["schemas"]["GitAppRepository"][];
+            /** Other Setups */
+            other_setups?: components["schemas"]["GitAppSetupResponse"][];
+        };
         /** GitAppSetupRequest */
         GitAppSetupRequest: {
             /**
@@ -22934,6 +23011,12 @@ export interface components {
         };
         /** GitAppSetupResponse */
         GitAppSetupResponse: {
+            /** App Settings Url */
+            app_settings_url?: string | null;
+            /** App Id */
+            app_id?: number | null;
+            /** Recovery */
+            recovery?: ("reauthorize" | "replace_credentials") | null;
             /**
              * Purpose
              * @default workspace
@@ -44531,7 +44614,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GitAppSetupResponse"] | null;
+                    "application/json": components["schemas"]["GitAppSetupHistory"] | null;
                 };
             };
             /** @description Validation Error */
@@ -44682,7 +44765,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GitAppSetupRequest"];
+                "application/json": components["schemas"]["GitAppAuthorizeRequest"];
             };
         };
         responses: {

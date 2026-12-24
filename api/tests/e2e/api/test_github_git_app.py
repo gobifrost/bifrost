@@ -535,3 +535,64 @@ async def test_personal_token_setup_preserves_existing_workspace_connection(
     config = await get_github_config(db_session, preserve_git_configuration)
     assert config is not None
     assert (config.repo_url, config.branch, config.token) == (repo_url, "existing-branch", "current-fixture-pat")
+
+
+@pytest.mark.asyncio
+async def test_legacy_registration_recovers_by_setup_without_entering_ids(e2e_client, platform_admin, db_session):
+    first, _ = register(e2e_client, platform_admin)
+    row = (await db_session.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup", SystemConfig.key == first["setup_id"],
+    ))).scalar_one()
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    replacement = {key: payload["app"].pop(key) for key in ("private_key", "client_secret")}
+    payload["app"].pop("webhook_secret", None)
+    payload.pop("registered_here", None)
+    payload.pop("registration_owner", None)
+    payload.update(stage="repository", installations=[{"id": 99, "account": "old"}],
+                   expires_at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat())
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    await db_session.commit()
+    second, _ = register(e2e_client, platform_admin)
+    history = e2e_client.get("/api/github/app/setup", headers=platform_admin.headers).json()
+    assert history["setup_id"] == second["setup_id"]
+    attempt = next(item for item in history["other_setups"] if item["setup_id"] == first["setup_id"])
+    assert attempt["recovery"] == "replace_credentials" and not attempt["installations"]
+    assert "private_key" not in json.dumps(history) and "client_secret" not in json.dumps(history)
+    response = e2e_client.post("/api/github/app/authorize", headers=platform_admin.headers,
+                               json={"setup_id": first["setup_id"], "replacement": replacement})
+    assert response.status_code == 200, response.text
+    state = parse_qs(urlsplit(response.json()["authorization_url"]).query)["state"][0]
+    result = e2e_client.post("/api/github/app/authorize/complete", headers=platform_admin.headers,
+                             json={"code": "fixture-oauth-code", "state": state})
+    assert result.status_code == 200, result.text
+    assert result.json()["setup_id"] == first["setup_id"]
+    assert result.json()["installations"] == [{"id": 2718, "account": "thin-git-app"}]
+
+
+@pytest.mark.asyncio
+async def test_scoped_registration_survives_expired_consent_for_reconnect(e2e_client, platform_admin, db_session):
+    headers = platform_admin.headers
+    setup = e2e_client.post("/api/github/app/manifest", headers=headers, json={
+        "owner": "thin-git-app", "name": "Recoverable", "purpose": "solution",
+        "organization_id": None, "connect_installations": True,
+    }).json()
+    state = parse_qs(urlsplit(setup["registration_url"]).query)["state"][0]
+    result = e2e_client.post("/api/github/app/manifest/complete", headers=headers,
+                             json={"code": "fixture-manifest-" + setup["setup_id"], "state": state})
+    assert result.status_code == 200
+    row = (await db_session.execute(select(SystemConfig).where(
+        SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"],
+    ))).scalar_one()
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    payload["expires_at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    await db_session.commit()
+    await scrub_expired_setups(db_session)
+    current = e2e_client.get("/api/github/app/setup?purpose=solution", headers=headers).json()
+    assert current["recovery"] == "reauthorize"
+    assert current["app_settings_url"] == "https://github.com/organizations/thin-git-app/settings/apps/fixture-git-app"
+    assert e2e_client.post("/api/github/app/installations", headers=headers,
+                           json={"setup_id": setup["setup_id"]}).status_code == 410
+    response = e2e_client.post("/api/github/app/authorize", headers=headers, json={"setup_id": setup["setup_id"]})
+    assert response.status_code == 200, response.text
+    assert "authorization_url" in response.json()

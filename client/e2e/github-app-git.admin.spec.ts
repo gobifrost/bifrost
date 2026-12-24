@@ -151,9 +151,15 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 	);
 	await setup.getByRole("button", { name: "Manage GitHub Access" }).click();
 	await setup.getByRole("button", { name: "Remove Setup" }).click();
+	await expect(
+		page.getByRole("link", { name: "Open App Settings on GitHub" }),
+	).toHaveAttribute(
+		"href",
+		"https://github.com/organizations/thin-git-app/settings/apps/fixture-git-app",
+	);
 	await page
 		.getByRole("alertdialog", { name: "Remove GitHub App Setup?" })
-		.getByRole("button", { name: "Remove Permanently" })
+		.getByRole("button", { name: "Remove Setup Only" })
 		.click();
 	await expect(setup).toHaveCount(0);
 	await page.reload();
@@ -330,4 +336,52 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 		await api.delete(path + "?organization_id=GLOBAL");
 		await api.delete(path + "/credentials?organization_id=GLOBAL");
 	}
+});
+
+test("reconnects an earlier registered App without re-entering its IDs", async ({
+	page,
+}) => {
+	const attempt = {
+		purpose: "solution",
+		stage: "repository",
+		app_name: "Northwind",
+		setup_id: "latest",
+		expires_at: "2020-01-01T00:00:00Z",
+		recovery: "replace_credentials",
+		installations: [],
+		repositories: [],
+	};
+	await page.route("**/api/github/app/setup**", (route) =>
+		route.fulfill({
+			json:
+				new URL(route.request().url()).searchParams.get("purpose") ===
+				"solution"
+					? {
+							...attempt,
+							other_setups: [
+								{
+									...attempt,
+									setup_id: "earlier",
+									app_name: "Northwind Support",
+									recovery: "reauthorize",
+								},
+							],
+						}
+					: null,
+		}),
+	);
+	const destination =
+		"https://github.com/login/oauth/authorize?state=oauth.reconnect";
+	await page.route("**/api/github/app/authorize", (route) =>
+		route.fulfill({ json: { authorization_url: destination } }),
+	);
+	await page.route(destination, (route) =>
+		route.fulfill({ body: "Mock GitHub consent" }),
+	);
+	await page.goto("/settings/github");
+	await expect(page.getByLabel("App ID", { exact: true })).toHaveCount(0);
+	const request = page.waitForRequest("**/api/github/app/authorize");
+	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
+	expect((await request).postDataJSON()).toEqual({ setup_id: "earlier" });
+	await expect(page).toHaveURL(destination);
 });

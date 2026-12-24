@@ -7,7 +7,6 @@ export type SolutionGitSource = components["schemas"]["SolutionGitSource"];
 type SourceList = components["schemas"]["SolutionGitSources"];
 type ManifestRequest = components["schemas"]["GitAppManifestRequest"];
 type ManifestResponse = components["schemas"]["GitAppManifestResponse"];
-type ExistingRequest = components["schemas"]["GitAppExistingRequest"];
 type AuthorizeResponse = components["schemas"]["GitAppAuthorizeResponse"];
 
 async function request<T>(
@@ -39,7 +38,7 @@ async function request<T>(
 export const getGitAppSetup = (
 	purpose: "workspace" | "solution" = "workspace",
 ) =>
-	request<GitAppSetup | null>(
+	request<components["schemas"]["GitAppSetupHistory"] | null>(
 		"/api/github/app/setup" +
 			(purpose === "solution" ? "?purpose=solution" : ""),
 	);
@@ -88,10 +87,14 @@ export const removeSolutionGitSource = (
 	);
 export const createGitApp = (body: ManifestRequest) =>
 	request<ManifestResponse>("/api/github/app/manifest", body);
-export const configureExistingGitApp = (body: ExistingRequest) =>
-	request<GitAppSetup>("/api/github/app/existing", body);
-export const authorizeGitApp = (setup_id: string) =>
-	request<AuthorizeResponse>("/api/github/app/authorize", { setup_id });
+export const authorizeGitApp = (
+	setup_id: string,
+	replacement?: components["schemas"]["GitAppReplacementCredentials"],
+) =>
+	request<AuthorizeResponse>("/api/github/app/authorize", {
+		setup_id,
+		replacement,
+	});
 export const refreshGitAppInstallations = (setup_id: string) =>
 	request<GitAppSetup>("/api/github/app/installations", { setup_id });
 export const listGitAppRepositories = (

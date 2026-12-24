@@ -17,7 +17,6 @@ import {
 	reuseSolutionGitApp,
 	createGitApp,
 	authorizeGitApp,
-	configureExistingGitApp,
 	refreshGitAppInstallations,
 	listGitAppRepositories,
 	selectGitAppRepository,
@@ -51,15 +50,6 @@ describe("GitHub App setup service", () => {
 			public: false,
 			workflows: false,
 		});
-		await configureExistingGitApp({
-			purpose: "workspace",
-			connect_installations: false,
-			allow_workspace_write: true,
-			app_id: 1,
-			client_id: "client",
-			private_key: "key",
-			client_secret: "secret",
-		});
 		await authorizeGitApp("setup");
 		await refreshGitAppInstallations("setup");
 		await listGitAppRepositories("setup", 10);
@@ -69,7 +59,6 @@ describe("GitHub App setup service", () => {
 		expect(vi.mocked(authFetch).mock.calls.map((call) => call[0])).toEqual([
 			"/api/github/app/setup",
 			"/api/github/app/manifest",
-			"/api/github/app/existing",
 			"/api/github/app/authorize",
 			"/api/github/app/installations",
 			"/api/github/app/repositories",
@@ -78,7 +67,7 @@ describe("GitHub App setup service", () => {
 			"/api/github/app/authorize/complete",
 		]);
 		expect(
-			JSON.parse(vi.mocked(authFetch).mock.calls[5][1]?.body as string),
+			JSON.parse(vi.mocked(authFetch).mock.calls[4][1]?.body as string),
 		).toEqual({ setup_id: "setup", installation_id: 10 });
 	});
 
@@ -264,5 +253,24 @@ it("looks up the installation for the selected connection and scope", async () =
 	expect(authFetch).toHaveBeenCalledWith(
 		"/api/github/connections/source/installation?organization_id=org",
 		undefined,
+	);
+});
+
+it("sends replacement credentials only in the authenticated authorization body", async () => {
+	vi.mocked(authFetch).mockResolvedValue(
+		new Response(
+			JSON.stringify({
+				authorization_url: "https://github.com/login/oauth/authorize",
+			}),
+		),
+	);
+	const replacement = { private_key: "fixture", client_secret: "fixture" };
+	await authorizeGitApp("legacy", replacement);
+	expect(authFetch).toHaveBeenCalledWith(
+		"/api/github/app/authorize",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({ setup_id: "legacy", replacement }),
+		}),
 	);
 });

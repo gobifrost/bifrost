@@ -1,5 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import {
+	within,
+	render,
+	screen,
+	waitFor,
+	fireEvent,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GitHubAppSetup } from "./GitHubAppSetup";
 import * as service from "@/services/githubGitApp";
@@ -18,7 +24,6 @@ vi.mock("@/services/githubGitApp", () => ({
 	takeGitAppCallback: vi.fn(),
 	completeGitAppCallback: vi.fn(),
 	createGitApp: vi.fn(),
-	configureExistingGitApp: vi.fn(),
 	reuseSolutionGitApp: vi.fn(),
 	submitGitAppManifest: vi.fn(),
 	authorizeGitApp: vi.fn(),
@@ -145,7 +150,6 @@ it("only returns the verified selected repository to the existing Git UI", async
 });
 
 it("keeps an uncertain registration in recovery instead of offering another create", async () => {
-	const user = userEvent.setup();
 	vi.mocked(service.getGitAppSetup).mockResolvedValue({
 		...ready,
 		app_name: null,
@@ -162,15 +166,81 @@ it("keeps an uncertain registration in recovery instead of offering another crea
 	expect(
 		screen.queryByRole("button", { name: /^Create GitHub App$/ }),
 	).not.toBeInTheDocument();
-	await user.click(
-		screen.getByRole("combobox", { name: "GitHub App Registration" }),
+	expect(screen.queryByText("Import an Unmanaged App")).toBeNull();
+	expect(screen.queryByLabelText("App ID")).toBeNull();
+});
+
+it("reconnects a selected registration without identifiers or secret entry", async () => {
+	const user = userEvent.setup();
+	const expired = {
+		...ready,
+		expires_at: "2020-01-01",
+		recovery: "reauthorize" as const,
+	};
+	vi.mocked(service.getGitAppSetup).mockResolvedValue({
+		...expired,
+		other_setups: [
+			{ ...expired, setup_id: "earlier", app_name: "Previous App" },
+		],
+	});
+	vi.mocked(service.authorizeGitApp).mockResolvedValue({
+		authorization_url: "https://github.com/login/oauth/authorize",
+	});
+	render(
+		<GitHubAppSetup
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+			connectedWithApp={false}
+		/>,
 	);
-	expect(
-		screen.getByRole("option", { name: "Import an Unmanaged App" }),
-	).toBeVisible();
-	expect(
-		screen.queryByRole("option", { name: "Create a New App" }),
-	).not.toBeInTheDocument();
+	const earlier = await screen.findByRole("group", { name: "Previous App" });
+	await user.click(
+		within(earlier).getByRole("button", { name: "Reconnect" }),
+	);
+	expect(service.authorizeGitApp).toHaveBeenCalledWith("earlier");
+	expect(screen.queryByLabelText("App ID")).toBeNull();
+	expect(screen.queryByLabelText("New Client Secret")).toBeNull();
+});
+
+it("uses the saved registration in the same scope before offering credential recovery", async () => {
+	const user = userEvent.setup();
+	vi.mocked(service.getGitAppSetup).mockResolvedValue({
+		...ready,
+		app_id: 42,
+		expires_at: "2020-01-01",
+		recovery: "replace_credentials",
+	});
+	vi.mocked(service.reuseSolutionGitApp).mockResolvedValue({
+		...ready,
+		setup_id: "fresh",
+	});
+	vi.mocked(service.authorizeGitApp).mockResolvedValue({
+		authorization_url: "https://github.com/login/oauth/authorize",
+	});
+	render(
+		<GitHubAppSetup
+			homeScope="home"
+			connections={["other", "home"].map((organization_id) => ({
+				organization_id,
+				id: organization_id,
+				app_id: 42,
+				enabled: true,
+				app_name: "App",
+				installation_id: 1,
+				repositories: [],
+				auth_kind: "app" as const,
+				can_write: false,
+				workspace_bound: false,
+				webhook_enabled: true,
+			}))}
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+			connectedWithApp={false}
+		/>,
+	);
+	await user.click(await screen.findByRole("button", { name: "Reconnect" }));
+	expect(service.reuseSolutionGitApp).toHaveBeenCalledWith("home", "home");
+	expect(service.authorizeGitApp).toHaveBeenCalledWith("fresh");
 });
 
 it("removes an expired setup instead of offering unusable actions", async () => {
@@ -207,9 +277,7 @@ it("removes an expired setup instead of offering unusable actions", async () => 
 	expect(service.deleteGitAppSetup).not.toHaveBeenCalled();
 	expect(removeButton).toHaveFocus();
 	await user.click(removeButton);
-	await user.click(
-		screen.getByRole("button", { name: "Remove Permanently" }),
-	);
+	await user.click(screen.getByRole("button", { name: "Remove Setup Only" }));
 	await waitFor(() =>
 		expect(service.deleteGitAppSetup).toHaveBeenCalledWith("id"),
 	);
@@ -586,4 +654,36 @@ it("finishes automatically on return when installation follows authorization", a
 	expect(
 		screen.queryByRole("region", { name: "GitHub App Setup" }),
 	).toBeNull();
+});
+
+it("recovers an erased registration without asking for GitHub IDs", async () => {
+	const user = userEvent.setup();
+	vi.mocked(service.getGitAppSetup).mockResolvedValue({
+		...ready,
+		expires_at: "2020-01-01",
+		recovery: "replace_credentials",
+	});
+	render(
+		<GitHubAppSetup
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+			connectedWithApp={false}
+		/>,
+	);
+	await user.click(
+		await screen.findByRole("button", { name: "Recover App" }),
+	);
+	expect(screen.queryByLabelText("App ID")).toBeNull();
+	expect(screen.queryByLabelText("Client ID")).toBeNull();
+	expect(screen.getByLabelText("New Client Secret")).toHaveAttribute(
+		"type",
+		"password",
+	);
+	expect(screen.getByLabelText("New Private Key (.pem)")).toHaveAttribute(
+		"type",
+		"file",
+	);
+	expect(
+		screen.getByRole("button", { name: "Continue to GitHub" }),
+	).toBeDisabled();
 });

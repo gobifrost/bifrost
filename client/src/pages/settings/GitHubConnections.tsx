@@ -218,7 +218,7 @@ export function GitHubConnections({
 						onClick={() => {
 							if (open) close();
 							else {
-								setDraft(undefined);
+								setDraft(null);
 								setWebhookSource(null);
 								setWebhookSecret("");
 								setWebhookUrl(null);
