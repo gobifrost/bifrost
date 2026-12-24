@@ -753,6 +753,8 @@ class S3Transport:
         query_names = {"ResponseContentType": "response-content-type", "ResponseContentDisposition": "response-content-disposition"}
         query = [(wire, str(Params[name])) for name, wire in query_names.items() if Params.get(name) is not None]
         headers = {"content-type": str(Params["ContentType"])} if Params.get("ContentType") is not None else {}
+        if Params.get("IfNoneMatch") is not None:
+            headers["if-none-match"] = str(Params["IfNoneMatch"])
         request = httpx.Request(
             operation,
             _query_url(

@@ -248,7 +248,7 @@ class S3ObjectStore:
     async def signed_request(
         self, key: str, method: Literal["GET", "PUT"], *, expires_in: int = 3600,
         content_type: str | None = None, content_length: int | None = None, response_content_type: str | None = None,
-        response_content_disposition: str | None = None,
+        response_content_disposition: str | None = None, create_only: bool = False,
     ) -> SignedRequest:
         if not 1 <= expires_in <= 604800:
             raise ValueError("S3 signed request expiry must be between 1 and 604800 seconds")
@@ -258,6 +258,8 @@ class S3ObjectStore:
             raise ValueError("Response overrides apply only to signed downloads")
         if method == "GET" and content_type is not None:
             raise ValueError("Content type is an upload request header; use a download response override")
+        if create_only and method != "PUT":
+            raise ValueError("Create-only applies only to signed uploads")
         if content_length is not None:
             if method != "PUT" or isinstance(content_length, bool) or not isinstance(content_length, int) or content_length < 0:
                 raise ValueError("Content length must be a nonnegative integer for a signed upload")
@@ -270,6 +272,8 @@ class S3ObjectStore:
             params["ResponseContentType"] = response_content_type
         if response_content_disposition is not None:
             params["ResponseContentDisposition"] = response_content_disposition
+        if create_only:
+            params["IfNoneMatch"] = "*"
         async with _errors():
             url = await self._signer.generate_presigned_url(
                 "get_object" if method == "GET" else "put_object", Params=params, ExpiresIn=expires_in,
@@ -279,6 +283,8 @@ class S3ObjectStore:
             parts = urlsplit(url)
             url = f"{self._public_prefix.rstrip('/')}{parts.path}?{parts.query}"
         headers = {"Content-Type": content_type} if content_type is not None else {}
+        if create_only:
+            headers["If-None-Match"] = "*"
         if content_length is not None:
             headers["Content-Length"] = str(content_length)
         return SignedRequest(method, url, headers, expires_in)

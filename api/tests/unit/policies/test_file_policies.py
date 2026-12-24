@@ -203,3 +203,22 @@ def test_negated_unresolved_claim_denies_file_access() -> None:
     assert not evaluate_file_action(
         "read", policies, _ctx(), _user(claims={"paths": ["reports/q1.pdf"]})
     )
+
+
+def test_signed_url_cap_is_action_specific_and_cannot_be_lifted_by_another_allow():
+    from shared.file_access import SigningLimits
+
+    rules = FilePolicies.model_validate({"policies": [
+        {"name": "admin", "actions": ["read", "write"]},
+        {"name": "short", "actions": ["read"], "max_signed_url_ttl": 60},
+        {"name": "long", "actions": ["read"], "max_signed_url_ttl": 300},
+    ]})
+    limits = SigningLimits(600)
+    limits.restrict(rules, "write")
+    assert limits.expires_in == 600
+    limits.restrict(rules, "read")
+    assert limits.expires_in == 60
+    shorter = SigningLimits(10)
+    shorter.restrict(rules, "read")
+    assert shorter.expires_in == 10
+    assert "max_signed_url_ttl" not in rules.model_dump()["policies"][0]

@@ -216,7 +216,7 @@ class ObjectStore(Protocol):
     async def signed_request(
         self, key: str, method: Literal["GET", "PUT"], *, expires_in: int = 3600,
         content_type: str | None = None, content_length: int | None = None, response_content_type: str | None = None,
-        response_content_disposition: str | None = None,
+        response_content_disposition: str | None = None, create_only: bool = False,
     ) -> SignedRequest:
         raise NotImplementedError
 

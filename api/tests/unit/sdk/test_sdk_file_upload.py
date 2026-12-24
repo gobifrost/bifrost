@@ -97,3 +97,14 @@ async def test_invalid_stream_does_not_finalize(storage, chunks, size, digest, m
     with pytest.raises(ValueError, match=message):
         await files.upload("data.bin", stream(*chunks), size=size, sha256=digest)
     storage.engine.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_create_only_upload_forwards_signed_condition(storage):
+    storage.engine.side_effect = [
+        httpx.Response(200, json={"url": "/s3/new", "headers": {"If-None-Match": "*"}}),
+        httpx.Response(204),
+    ]
+    await files.upload("new", b"contents", create_only=True)
+    assert storage.engine.await_args_list[0].kwargs["json"]["create_only"] is True
+    assert storage.requests[0].headers["If-None-Match"] == "*"

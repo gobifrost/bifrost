@@ -408,3 +408,65 @@ async def test_get_metadata_with_colocated_solution_row_returns_org_row(
     assert row.size_bytes == 200, (
         f"Wrong row returned: size_bytes={row.size_bytes} (expected 200 for org row)"
     )
+
+
+async def test_solution_file_lookup_tracks_parent_visibility(e2e_client, platform_admin, org1, org1_user, db_session):
+    """A direct file check follows the live parent's read grant, including revocation."""
+    from src.core.principal import UserPrincipal
+    from src.models.orm.tables import Document, Table
+    from src.services.file_policy_service import FilePolicyService
+
+    org_id = UUID(org1["id"])
+    slug = f"file-reference-{uuid.uuid4().hex[:8]}"
+    install = _create_solution(e2e_client, platform_admin.headers, slug, org_id=str(org_id))
+    install_id = UUID(install["id"])
+
+    def lookup(name, **fields):
+        return {"exists": {"table": name, "where": {"and": [
+            {"eq": [{"row": target}, {"subject": source}]} for target, source in fields.items()
+        ]}}}
+
+    def read_policy(condition):
+        return {"policies": [{"name": "linked", "actions": ["read"], "when": condition}]}
+
+    parents = Table(name="parents", organization_id=org_id, solution_id=install_id,
+                    access=read_policy({"eq": [{"row": "visible"}, True]}))
+    attachments = Table(name="attachments", organization_id=org_id, solution_id=install_id,
+                        access=read_policy(lookup("parents", id="parent_id", organization_id="organization_id")))
+    db_session.add_all([parents, attachments])
+    await db_session.flush()
+    parent = Document(table_id=parents.id, id="p", data={"visible": True, "organization_id": str(org_id)})
+    attachment = Document(table_id=attachments.id, id="a", data={
+        "parent_id": "p", "organization_id": str(org_id), "storage_location": "reports", "storage_path": "map.pdf",
+    })
+    db_session.add_all([parent, attachment])
+    await _seed_policy(db_session, organization_id=org_id, solution_id=install_id,
+                       location="reports", path="", policies=read_policy(
+                           lookup("attachments", storage_path="path", storage_location="location")))
+    service = FilePolicyService(db_session)
+
+    async def readable():
+        user = UserPrincipal(user_id=UUID(str(org1_user.user_id)), organization_id=org_id, email="reader@example.com")
+        return (await service.evaluate("read", organization_id=org_id, solution_id=install_id,
+                                       location="reports", path="map.pdf", user=user)).allowed
+
+    from shared.table_documents import get_table_document, _prepare_table_read
+    from sqlalchemy import select
+    from fastapi import HTTPException
+
+    actor = UserPrincipal(user_id=UUID(str(org1_user.user_id)), organization_id=org_id, email="reader@example.com")
+    async def visible_ids():
+        _, _, predicate = await _prepare_table_read(db_session, attachments, actor)
+        assert predicate is not None
+        return list(await db_session.scalars(select(Document.id).where(Document.table_id == attachments.id, predicate)))
+
+    assert await visible_ids() == ["a"]
+    assert (await get_table_document(db_session, attachments, "a", actor)).id == "a"
+    assert await readable()
+    parent.data = {**parent.data, "visible": False}
+    await db_session.flush()
+    assert not await readable()
+    assert await visible_ids() == []
+    with pytest.raises(HTTPException) as denied:
+        await get_table_document(db_session, attachments, "a", actor)
+    assert denied.value.status_code == 403

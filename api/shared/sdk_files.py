@@ -35,6 +35,7 @@ from uuid import UUID
 from shared.file_access import (
     FileCaller,
     FileServiceError,
+    SigningLimits,
     authorize_file_policy,
     ctx_solution_id,
     deny_file_policy,
@@ -677,6 +678,7 @@ async def sdk_signed_url(
     method: str = "PUT",
     content_type: str = "application/octet-stream",
     expires_in: int = 600,
+    create_only: bool = False,
 ) -> SignedUrlResult:
     """Resolve and presign a direct-upload (PUT) or download (GET) URL.
 
@@ -689,6 +691,9 @@ async def sdk_signed_url(
     from shared.file_paths import resolve_s3_key
     from src.services.file_storage import FileStorageService
 
+    limits = SigningLimits(expires_in)
+    if create_only and method != "PUT":
+        raise FileServiceError(400, "Create-only applies only to signed uploads")
     try:
         if method == "GET":
             try:
@@ -707,6 +712,7 @@ async def sdk_signed_url(
                     await require_file_policy(
                         caller,
                         action="signed_get",
+                        signing_limits=limits,
                         location=location,
                         scope=tier.scope,
                         path=path,
@@ -723,6 +729,7 @@ async def sdk_signed_url(
                         if not await authorize_file_policy(
                             caller,
                             action="signed_get",
+                            signing_limits=limits,
                             location=location,
                             scope=tier.scope,
                             path=path,
@@ -752,7 +759,7 @@ async def sdk_signed_url(
                     caller.db
                 ).generate_signed_download_request(
                     path=s3_path,
-                    expires_in=expires_in,
+                    expires_in=limits.expires_in,
                 )
             except ValueError as exc:
                 raise FileServiceError(400, str(exc)) from exc
@@ -775,23 +782,26 @@ async def sdk_signed_url(
             await require_file_policy(
                 caller,
                 action="signed_put",
+                signing_limits=limits,
                 location=location,
                 scope=effective_scope,
                 path=path,
                 content_type=content_type,
                 solution_id=solution_id,
             )
-            request = await FileStorageService(
-                caller.db
-            ).generate_signed_upload_request(
-                path=s3_path,
-                content_type=content_type,
-                expires_in=expires_in,
-            )
+            try:
+                request = await FileStorageService(caller.db).generate_signed_upload_request(
+                    path=s3_path,
+                    content_type=content_type,
+                    expires_in=limits.expires_in,
+                    create_only=create_only,
+                )
+            except ValueError as exc:
+                raise FileServiceError(400, str(exc)) from exc
         return SignedUrlResult(
             url=request.url,
             path=s3_path,
-            expires_in=expires_in,
+            expires_in=limits.expires_in,
             headers=dict(request.headers),
         )
     except FileServiceError:

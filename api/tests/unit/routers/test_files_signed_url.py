@@ -244,6 +244,7 @@ class TestPresignedUrlGeneration:
             path=f"uploads/{ORG_A}/file.pdf",
             content_type="application/pdf",
             expires_in=600,
+            create_only=False,
         )
 
     @pytest.mark.asyncio
@@ -315,3 +316,20 @@ class TestSignedUrlAdapter:
         assert response.results[1].status_code == 403
         assert response.results[1].error == "forbidden"
         assert response.results[1].url is None
+
+    @pytest.mark.asyncio
+    async def test_batch_reports_unsupported_create_only_upload(self, monkeypatch):
+        async def _service(caller, **kwargs):
+            assert kwargs["create_only"] is True
+            raise FileServiceError(400, "Azure signed uploads do not support create-only")
+
+        monkeypatch.setattr("shared.sdk_files.sdk_signed_url", _service)
+        response = await get_signed_urls(
+            SignedUrlBatchRequest(requests=[SignedUrlRequest(path="new.txt", create_only=True)]),
+            _ctx(),
+            MagicMock(),
+            AsyncMock(),
+        )
+
+        assert response.results[0].status_code == 400
+        assert response.results[0].error == "Azure signed uploads do not support create-only"

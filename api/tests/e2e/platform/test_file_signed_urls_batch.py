@@ -273,3 +273,24 @@ async def test_signed_put_metadata_is_recorded_only_after_upload_complete(
     assert row.s3_key == s3_path
     assert row.size_bytes == 8
     assert row.sha256 == result["sha256"]
+
+
+@pytest.mark.e2e
+async def test_batch_signing_enforces_server_ttl_by_action(e2e_client, platform_admin, org1, db_session):
+    from urllib.parse import parse_qs, urlsplit
+
+    scope = str(org1["id"])
+    prefix = f"short-{uuid.uuid4().hex}"
+    rule = _policy("short reads", scope=scope, prefix=prefix, actions=["read"],
+                   when={"user": "is_platform_admin"})
+    await _replace_file_policies(db_session, [{**rule, "max_signed_url_ttl": 60}])
+    requests = [
+        {**_item(f"{prefix}/file", method=method, scope=scope), "expires_in": ttl}
+        for method, ttl in [("GET", 600), ("GET", 10), ("PUT", 600)]
+    ]
+    response = e2e_client.post("/api/files/signed-urls", headers=platform_admin.headers,
+                               json={"requests": requests})
+    assert response.status_code == 200
+    for item, expected in zip(response.json()["results"], [60, 10, 600], strict=True):
+        assert item["expires_in"] == expected
+        assert parse_qs(urlsplit(item["url"]).query)["X-Amz-Expires"] == [str(expected)]
