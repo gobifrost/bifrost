@@ -465,11 +465,7 @@
 | PUT | `/api/memory/settings` |
 | DELETE | `/api/memory/{memory_id}` |
 | GET | `/api/metrics` |
-| GET | `/api/metrics/executions/daily` |
 | GET | `/api/metrics/executions/timeseries` |
-| GET | `/api/metrics/organizations` |
-| GET | `/api/metrics/resources` |
-| GET | `/api/metrics/snapshot` |
 | GET | `/api/metrics/workflows` |
 | GET | `/api/model-catalog/names` |
 | GET | `/api/notifications` |

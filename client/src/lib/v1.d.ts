@@ -3980,26 +3980,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/metrics/snapshot": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get full platform metrics snapshot
-         * @description Get the complete pre-computed metrics snapshot. Platform admin only.
-         */
-        get: operations["get_metrics_snapshot_api_metrics_snapshot_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/metrics/executions/timeseries": {
         parameters: {
             query?: never;
@@ -4012,66 +3992,6 @@ export interface paths {
          * @description Get zero-filled hourly or daily execution outcomes for a dashboard chart window.
          */
         get: operations["get_dashboard_execution_time_series_api_metrics_executions_timeseries_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/metrics/executions/daily": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get daily execution metrics
-         * @description Get daily execution metrics for trends. Platform admin only.
-         */
-        get: operations["get_daily_metrics_api_metrics_executions_daily_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/metrics/organizations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get organization metrics breakdown
-         * @description Get execution metrics grouped by organization. Platform admin only.
-         */
-        get: operations["get_organization_metrics_api_metrics_organizations_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/metrics/resources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get resource usage trends
-         * @description Get memory and CPU usage trends. Platform admin only.
-         */
-        get: operations["get_resource_metrics_api_metrics_resources_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -18737,50 +18657,6 @@ export interface components {
             query?: components["schemas"]["ClaimQuery"] | null;
         };
         /**
-         * DailyMetricsEntry
-         * @description Single day's execution metrics.
-         */
-        DailyMetricsEntry: {
-            /** Date */
-            date: string;
-            /** Organization Id */
-            organization_id?: string | null;
-            /** Organization Name */
-            organization_name?: string | null;
-            /** Execution Count */
-            execution_count: number;
-            /** Success Count */
-            success_count: number;
-            /** Failed Count */
-            failed_count: number;
-            /** Timeout Count */
-            timeout_count: number;
-            /** Cancelled Count */
-            cancelled_count: number;
-            /** Avg Duration Ms */
-            avg_duration_ms: number;
-            /** Max Duration Ms */
-            max_duration_ms: number;
-            /** Peak Memory Bytes */
-            peak_memory_bytes: number;
-            /** Total Memory Bytes */
-            total_memory_bytes: number;
-            /** Peak Cpu Seconds */
-            peak_cpu_seconds: number;
-            /** Total Cpu Seconds */
-            total_cpu_seconds: number;
-        };
-        /**
-         * DailyMetricsResponse
-         * @description Response for daily execution metrics trends.
-         */
-        DailyMetricsResponse: {
-            /** Days */
-            days: components["schemas"]["DailyMetricsEntry"][];
-            /** Total Days */
-            total_days: number;
-        };
-        /**
          * DashboardMetricsResponse
          * @description Dashboard metrics response
          */
@@ -27868,40 +27744,6 @@ export interface components {
             created_at: string;
         };
         /**
-         * OrganizationMetricsResponse
-         * @description Response for organization metrics breakdown.
-         */
-        OrganizationMetricsResponse: {
-            /** Organizations */
-            organizations: components["schemas"]["OrganizationMetricsSummary"][];
-            /** Total Organizations */
-            total_organizations: number;
-        };
-        /**
-         * OrganizationMetricsSummary
-         * @description Summary metrics for a single organization.
-         */
-        OrganizationMetricsSummary: {
-            /** Organization Id */
-            organization_id: string;
-            /** Organization Name */
-            organization_name: string;
-            /** Total Executions */
-            total_executions: number;
-            /** Success Count */
-            success_count: number;
-            /** Failed Count */
-            failed_count: number;
-            /** Success Rate */
-            success_rate: number;
-            /** Total Memory Bytes */
-            total_memory_bytes: number;
-            /** Total Cpu Seconds */
-            total_cpu_seconds: number;
-            /** Avg Duration Ms */
-            avg_duration_ms: number;
-        };
-        /**
          * OrganizationPublic
          * @description Organization output for API responses.
          */
@@ -28757,53 +28599,6 @@ export interface components {
          * @enum {string}
          */
         PlatformJobStatus: "queued" | "running" | "waiting" | "cancel_requested" | "succeeded" | "failed" | "cancelled" | "requires_action";
-        /**
-         * PlatformMetricsResponse
-         * @description Platform metrics snapshot response.
-         *
-         *     Pre-computed metrics for instant dashboard loads.
-         *     Refreshed by scheduler every 1-5 minutes.
-         */
-        PlatformMetricsResponse: {
-            /** Workflow Count */
-            workflow_count: number;
-            /** Form Count */
-            form_count: number;
-            /** Data Provider Count */
-            data_provider_count: number;
-            /** Organization Count */
-            organization_count: number;
-            /** User Count */
-            user_count: number;
-            /** Total Executions */
-            total_executions: number;
-            /** Total Success */
-            total_success: number;
-            /** Total Failed */
-            total_failed: number;
-            /** Executions 24H */
-            executions_24h: number;
-            /** Success 24H */
-            success_24h: number;
-            /** Failed 24H */
-            failed_24h: number;
-            /** Running Count */
-            running_count: number;
-            /** Pending Count */
-            pending_count: number;
-            /** Avg Duration Ms 24H */
-            avg_duration_ms_24h: number;
-            /** Total Memory Bytes 24H */
-            total_memory_bytes_24h: number;
-            /** Total Cpu Seconds 24H */
-            total_cpu_seconds_24h: number;
-            /** Success Rate All Time */
-            success_rate_all_time: number;
-            /** Success Rate 24H */
-            success_rate_24h: number;
-            /** Refreshed At */
-            refreshed_at: string;
-        };
         /** Policy */
         Policy: {
             /** Name */
@@ -30197,38 +29992,6 @@ export interface components {
             resolutions: {
                 [key: string]: "ours" | "theirs";
             };
-        };
-        /**
-         * ResourceMetricsEntry
-         * @description Resource usage metrics for a time period.
-         */
-        ResourceMetricsEntry: {
-            /** Date */
-            date: string;
-            /** Peak Memory Bytes */
-            peak_memory_bytes: number;
-            /** Total Memory Bytes */
-            total_memory_bytes: number;
-            /** Avg Memory Bytes */
-            avg_memory_bytes: number;
-            /** Peak Cpu Seconds */
-            peak_cpu_seconds: number;
-            /** Total Cpu Seconds */
-            total_cpu_seconds: number;
-            /** Avg Cpu Seconds */
-            avg_cpu_seconds: number;
-            /** Execution Count */
-            execution_count: number;
-        };
-        /**
-         * ResourceMetricsResponse
-         * @description Response for resource usage trends.
-         */
-        ResourceMetricsResponse: {
-            /** Days */
-            days: components["schemas"]["ResourceMetricsEntry"][];
-            /** Total Days */
-            total_days: number;
         };
         /**
          * RetryDeliveryRequest
@@ -44395,26 +44158,6 @@ export interface operations {
             };
         };
     };
-    get_metrics_snapshot_api_metrics_snapshot_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlatformMetricsResponse"];
-                };
-            };
-        };
-    };
     get_dashboard_execution_time_series_api_metrics_executions_timeseries_get: {
         parameters: {
             query?: {
@@ -44438,106 +44181,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExecutionTimeSeriesResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_daily_metrics_api_metrics_executions_daily_get: {
-        parameters: {
-            query?: {
-                /** @description Number of days to include */
-                days?: number;
-                /** @description Filter by organization */
-                organization_id?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DailyMetricsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_organization_metrics_api_metrics_organizations_get: {
-        parameters: {
-            query?: {
-                /** @description Number of days to include */
-                days?: number;
-                /** @description Max organizations to return */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OrganizationMetricsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_resource_metrics_api_metrics_resources_get: {
-        parameters: {
-            query?: {
-                /** @description Number of days to include */
-                days?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResourceMetricsResponse"];
                 };
             };
             /** @description Validation Error */

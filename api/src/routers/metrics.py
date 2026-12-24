@@ -6,13 +6,12 @@ Provides overview of platform usage and system health.
 
 Endpoint Structure:
 - GET /api/metrics - Main dashboard metrics (uses pre-computed snapshot for instant loads)
-- GET /api/metrics/executions/daily - Daily execution trends (platform admin only)
-- GET /api/metrics/organizations - Organization breakdown (platform admin only)
-- GET /api/metrics/resources - Resource usage trends (platform admin only)
+- GET /api/metrics/executions/timeseries - Dashboard execution chart
+- GET /api/metrics/workflows - Workflow breakdown (platform admin only)
 """
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -25,19 +24,11 @@ from src.models import (
     ExecutionTimeSeriesResponse,
     RecentFailure,
     ROISnapshot,
-    PlatformMetricsResponse,
-    DailyMetricsEntry,
-    DailyMetricsResponse,
-    OrganizationMetricsSummary,
-    OrganizationMetricsResponse,
-    ResourceMetricsEntry,
-    ResourceMetricsResponse,
     WorkflowMetricsSummary,
     WorkflowMetricsResponse,
 )
 from src.core.auth import Context, CurrentActiveUser
 from src.models import Execution as ExecutionModel
-from src.models import ExecutionMetricsDaily, Organization
 from src.models.orm import PlatformMetricsSnapshot as PlatformMetricsSnapshotORM
 from src.models.enums import ExecutionStatus
 from src.services.roi_settings_service import ROISettingsService
@@ -80,8 +71,8 @@ async def get_metrics(
 
     Authorization note: this is the universal landing dashboard and is
     deliberately available to any active user (CurrentActiveUser), unlike the
-    admin-only detail/snapshot siblings below (RequirePlatformAdmin). The
-    exposed aggregates are intentionally non-sensitive platform-wide counts.
+    admin-only workflow breakdown below. The exposed aggregates are
+    intentionally non-sensitive platform-wide counts.
 
     Returns:
         Dashboard metrics including workflow/form counts, execution stats, etc.
@@ -152,70 +143,6 @@ async def get_metrics(
 
 
 @router.get(
-    "/snapshot",
-    response_model=PlatformMetricsResponse,
-    summary="Get full platform metrics snapshot",
-    description="Get the complete pre-computed metrics snapshot. Platform admin only.",
-)
-async def get_metrics_snapshot(
-    ctx: Context,
-    user: CurrentActiveUser,
-) -> PlatformMetricsResponse:
-    """
-    Get the full platform metrics snapshot.
-
-    Returns all pre-computed metrics including organization counts,
-    24h stats, resource usage, etc.
-
-    Platform admin only.
-    """
-    await authorize_operation(ctx.db, user, "GET /api/metrics/snapshot", GLOBAL)
-    try:
-        snapshot_query = select(PlatformMetricsSnapshotORM).where(
-            PlatformMetricsSnapshotORM.id == 1
-        )
-        snapshot_result = await ctx.db.execute(snapshot_query)
-        snapshot = snapshot_result.scalar_one_or_none()
-
-        if not snapshot:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Metrics snapshot not available",
-            )
-
-        return PlatformMetricsResponse(
-            workflow_count=snapshot.workflow_count,
-            form_count=snapshot.form_count,
-            data_provider_count=snapshot.data_provider_count,
-            organization_count=snapshot.organization_count,
-            user_count=snapshot.user_count,
-            total_executions=snapshot.total_executions,
-            total_success=snapshot.total_success,
-            total_failed=snapshot.total_failed,
-            executions_24h=snapshot.executions_24h,
-            success_24h=snapshot.success_24h,
-            failed_24h=snapshot.failed_24h,
-            running_count=snapshot.running_count,
-            pending_count=snapshot.pending_count,
-            avg_duration_ms_24h=snapshot.avg_duration_ms_24h,
-            total_memory_bytes_24h=snapshot.total_memory_bytes_24h,
-            total_cpu_seconds_24h=snapshot.total_cpu_seconds_24h,
-            success_rate_all_time=snapshot.success_rate_all_time,
-            success_rate_24h=snapshot.success_rate_24h,
-            refreshed_at=snapshot.refreshed_at.isoformat(),
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception(f"Error getting metrics snapshot: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get metrics snapshot",
-        )
-
-
-@router.get(
     "/executions/timeseries",
     response_model=ExecutionTimeSeriesResponse,
     summary="Get dashboard execution time series",
@@ -279,235 +206,6 @@ async def get_dashboard_execution_time_series(
         total_count=series.total_count,
         success_rate=series.success_rate,
     )
-
-
-@router.get(
-    "/executions/daily",
-    response_model=DailyMetricsResponse,
-    summary="Get daily execution metrics",
-    description="Get daily execution metrics for trends. Platform admin only.",
-)
-async def get_daily_metrics(
-    ctx: Context,
-    user: CurrentActiveUser,
-    days: int = Query(default=30, ge=1, le=365, description="Number of days to include"),
-    organization_id: str | None = Query(default=None, description="Filter by organization"),
-) -> DailyMetricsResponse:
-    """
-    Get daily execution metrics for trends and charts.
-
-    Platform admin only.
-
-    Args:
-        days: Number of days to include (default 30, max 365)
-        organization_id: Optional filter by organization
-
-    Returns:
-        Daily metrics entries for the requested period
-    """
-    await authorize_operation(ctx.db, user, "GET /api/metrics/executions/daily", GLOBAL)
-    try:
-        start_date = date.today() - timedelta(days=days)
-
-        query = (
-            select(ExecutionMetricsDaily)
-            .where(ExecutionMetricsDaily.date >= start_date)
-            .order_by(ExecutionMetricsDaily.date.desc())
-        )
-
-        if organization_id:
-            # Parse org ID
-            from uuid import UUID
-            org_uuid = UUID(organization_id.replace("ORG:", ""))
-            query = query.where(ExecutionMetricsDaily.organization_id == org_uuid)
-        else:
-            # Get global metrics only (org_id is NULL)
-            query = query.where(ExecutionMetricsDaily.organization_id.is_(None))
-
-        result = await ctx.db.execute(query)
-        rows = result.scalars().all()
-
-        entries = [
-            DailyMetricsEntry(
-                date=row.date.isoformat(),
-                organization_id=f"ORG:{row.organization_id}" if row.organization_id else None,
-                execution_count=row.execution_count,
-                success_count=row.success_count,
-                failed_count=row.failed_count,
-                timeout_count=row.timeout_count,
-                cancelled_count=row.cancelled_count,
-                avg_duration_ms=row.avg_duration_ms,
-                max_duration_ms=row.max_duration_ms,
-                peak_memory_bytes=row.peak_memory_bytes,
-                total_memory_bytes=row.total_memory_bytes,
-                peak_cpu_seconds=row.peak_cpu_seconds,
-                total_cpu_seconds=row.total_cpu_seconds,
-            )
-            for row in rows
-        ]
-
-        return DailyMetricsResponse(
-            days=entries,
-            total_days=len(entries),
-        )
-
-    except Exception as e:
-        logger.exception(f"Error getting daily metrics: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get daily metrics",
-        )
-
-
-@router.get(
-    "/organizations",
-    response_model=OrganizationMetricsResponse,
-    summary="Get organization metrics breakdown",
-    description="Get execution metrics grouped by organization. Platform admin only.",
-)
-async def get_organization_metrics(
-    ctx: Context,
-    user: CurrentActiveUser,
-    days: int = Query(default=30, ge=1, le=365, description="Number of days to include"),
-    limit: int = Query(default=20, ge=1, le=100, description="Max organizations to return"),
-) -> OrganizationMetricsResponse:
-    """
-    Get execution metrics breakdown by organization.
-
-    Platform admin only.
-
-    Args:
-        days: Number of days to aggregate (default 30)
-        limit: Max organizations to return (default 20)
-
-    Returns:
-        Organization metrics sorted by total executions (descending)
-    """
-    await authorize_operation(ctx.db, user, "GET /api/metrics/organizations", GLOBAL)
-    try:
-        start_date = date.today() - timedelta(days=days)
-
-        # Aggregate metrics per organization
-        query = (
-            select(
-                ExecutionMetricsDaily.organization_id,
-                Organization.name.label("org_name"),
-                func.sum(ExecutionMetricsDaily.execution_count).label("total_executions"),
-                func.sum(ExecutionMetricsDaily.success_count).label("success_count"),
-                func.sum(ExecutionMetricsDaily.failed_count).label("failed_count"),
-                func.sum(ExecutionMetricsDaily.total_memory_bytes).label("total_memory"),
-                func.sum(ExecutionMetricsDaily.total_cpu_seconds).label("total_cpu"),
-                func.sum(ExecutionMetricsDaily.total_duration_ms).label("total_duration"),
-            )
-            .join(Organization, ExecutionMetricsDaily.organization_id == Organization.id)
-            .where(ExecutionMetricsDaily.date >= start_date)
-            .where(ExecutionMetricsDaily.organization_id.isnot(None))
-            .group_by(ExecutionMetricsDaily.organization_id, Organization.name)
-            .order_by(func.sum(ExecutionMetricsDaily.execution_count).desc())
-            .limit(limit)
-        )
-
-        result = await ctx.db.execute(query)
-        rows = result.all()
-
-        organizations = []
-        for row in rows:
-            total = row.total_executions or 0
-            success = row.success_count or 0
-            success_rate = (success / total * 100) if total > 0 else 0.0
-            avg_duration = int(row.total_duration / total) if total > 0 else 0
-
-            organizations.append(
-                OrganizationMetricsSummary(
-                    organization_id=f"ORG:{row.organization_id}",
-                    organization_name=row.org_name or "Unknown",
-                    total_executions=total,
-                    success_count=success,
-                    failed_count=row.failed_count or 0,
-                    success_rate=round(success_rate, 2),
-                    total_memory_bytes=row.total_memory or 0,
-                    total_cpu_seconds=float(row.total_cpu or 0),
-                    avg_duration_ms=avg_duration,
-                )
-            )
-
-        return OrganizationMetricsResponse(
-            organizations=organizations,
-            total_organizations=len(organizations),
-        )
-
-    except Exception as e:
-        logger.exception(f"Error getting organization metrics: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get organization metrics",
-        )
-
-
-@router.get(
-    "/resources",
-    response_model=ResourceMetricsResponse,
-    summary="Get resource usage trends",
-    description="Get memory and CPU usage trends. Platform admin only.",
-)
-async def get_resource_metrics(
-    ctx: Context,
-    user: CurrentActiveUser,
-    days: int = Query(default=30, ge=1, le=365, description="Number of days to include"),
-) -> ResourceMetricsResponse:
-    """
-    Get resource usage trends (memory, CPU).
-
-    Platform admin only.
-
-    Args:
-        days: Number of days to include (default 30)
-
-    Returns:
-        Daily resource metrics for the requested period
-    """
-    await authorize_operation(ctx.db, user, "GET /api/metrics/resources", GLOBAL)
-    try:
-        start_date = date.today() - timedelta(days=days)
-
-        # Get global metrics (org_id is NULL)
-        query = (
-            select(ExecutionMetricsDaily)
-            .where(ExecutionMetricsDaily.date >= start_date)
-            .where(ExecutionMetricsDaily.organization_id.is_(None))
-            .order_by(ExecutionMetricsDaily.date.desc())
-        )
-
-        result = await ctx.db.execute(query)
-        rows = result.scalars().all()
-
-        entries = []
-        for row in rows:
-            exec_count = row.execution_count or 1  # Avoid division by zero
-            entries.append(
-                ResourceMetricsEntry(
-                    date=row.date.isoformat(),
-                    peak_memory_bytes=row.peak_memory_bytes,
-                    total_memory_bytes=row.total_memory_bytes,
-                    avg_memory_bytes=int(row.total_memory_bytes / exec_count),
-                    peak_cpu_seconds=row.peak_cpu_seconds,
-                    total_cpu_seconds=row.total_cpu_seconds,
-                    avg_cpu_seconds=round(row.total_cpu_seconds / exec_count, 3),
-                    execution_count=row.execution_count,
-                )
-            )
-
-        return ResourceMetricsResponse(
-            days=entries,
-            total_days=len(entries),
-        )
-
-    except Exception as e:
-        logger.exception(f"Error getting resource metrics: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get resource metrics",
-        )
 
 
 @router.get(
