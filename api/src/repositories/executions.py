@@ -146,8 +146,6 @@ def _run_metadata(
 
 def _make_json_safe(value: Any) -> Any:
     """Return a workflow result normalized for PostgreSQL JSONB."""
-    if isinstance(value, EncodedWorkflowResult):
-        return value.value
     return encode_workflow_result(value).value
 
 
