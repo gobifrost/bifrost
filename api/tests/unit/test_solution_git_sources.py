@@ -231,7 +231,7 @@ async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled
         row,
         SimpleNamespace(category="github", organization_id=scope),
     ]
-    db.execute.return_value = result
+    db.execute.side_effect = [result, []]
     monkeypatch.setattr(sources, "_payload", lambda _: payload)
     monkeypatch.setattr(sources, "_workspace_payload", lambda _: {"app": app})
     inventory = await sources.list_connections(db, scope)
@@ -319,3 +319,21 @@ async def test_separate_solution_token_cannot_be_reused_for_other_repositories_o
     verify.return_value = {**repo, "id": 99}
     with pytest.raises(HTTPException, match="replaced"):
         await creds.verify()
+
+
+@pytest.mark.asyncio
+async def test_connection_bindings_are_distinct_from_approved_repositories(connection):
+    row, payload = connection
+    source = sources._public(row, payload)
+    binding = dict(id=uuid4(), name="Service Catalog", git_source_id=row.id,
+                   git_repo_url="https://github.com/acme/private-solution")
+    db = AsyncMock()
+    db.execute.return_value = [
+        SimpleNamespace(**binding, organization_id=row.organization_id),
+        SimpleNamespace(**binding, organization_id=uuid4()),
+    ]
+    await sources._with_bindings(db, [source])
+    assert [(b.id, b.name, b.repository) for b in source.solution_bindings] == [
+        (binding["id"], "Service Catalog", "acme/private-solution")
+    ]
+    assert not source.workspace_bound

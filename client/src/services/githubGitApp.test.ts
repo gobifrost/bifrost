@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	saveGitAppConnection,
 	saveSolutionToken,
 	configureGitAppWebhook,
 	listGitHubConnections,
@@ -115,6 +116,7 @@ describe("GitHub App setup service", () => {
 				);
 			});
 		submitGitAppManifest({
+			allow_workspace_write: true,
 			purpose: "workspace",
 			setup_id: "id",
 			stage: "registration",
@@ -132,6 +134,7 @@ describe("GitHub App setup service", () => {
 	it("rejects external registration and authorization destinations", () => {
 		expect(() =>
 			submitGitAppManifest({
+				allow_workspace_write: true,
 				purpose: "workspace",
 				setup_id: "id",
 				stage: "registration",
@@ -231,4 +234,19 @@ it("keeps Solution credentials in scoped request bodies", async () => {
 			},
 		],
 	]);
+});
+
+it("saves only an explicit setup, installation and Bifrost scope", async () => {
+	vi.mocked(authFetch).mockResolvedValue(new Response("{}"));
+	const body = {
+		setup_id: "draft",
+		installation_id: 7,
+		organization_id: null,
+		allow_workspace_write: false,
+	};
+	await saveGitAppConnection(body);
+	expect(authFetch).toHaveBeenCalledWith(
+		"/api/github/connections/app",
+		expect.objectContaining({ method: "POST", body: JSON.stringify(body) }),
+	);
 });

@@ -4384,6 +4384,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/connections/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save App Connection
+         * @description Save an authorized installation without granting any repository or starting Sync.
+         */
+        post: operations["save_app_connection_api_github_connections_app_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/connections/token": {
         parameters: {
             query?: never;
@@ -22696,6 +22716,25 @@ export interface components {
             /** State */
             state: string;
         };
+        /** GitAppConnectionRequest */
+        GitAppConnectionRequest: {
+            /**
+             * Setup Id
+             * Format: uuid
+             */
+            setup_id: string;
+            /** Installation Id */
+            installation_id: number;
+            /** Organization Id */
+            organization_id: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Allow Workspace Write
+             * @default false
+             */
+            allow_workspace_write: boolean;
+        };
         /** GitAppExistingRequest */
         GitAppExistingRequest: {
             /**
@@ -22810,6 +22849,11 @@ export interface components {
             app_name?: string | null;
             /** Install Url */
             install_url?: string | null;
+            /**
+             * Allow Workspace Write
+             * @default false
+             */
+            allow_workspace_write: boolean;
             /** Installations */
             installations: components["schemas"]["GitAppInstallation"][];
             /** Repositories */
@@ -22892,6 +22936,11 @@ export interface components {
             app_name?: string | null;
             /** Install Url */
             install_url?: string | null;
+            /**
+             * Allow Workspace Write
+             * @default false
+             */
+            allow_workspace_write: boolean;
             /** Installations */
             installations: components["schemas"]["GitAppInstallation"][];
             /** Repositories */
@@ -23120,6 +23169,18 @@ export interface components {
             repositories: components["schemas"]["GitHubRepoInfo"][];
             /** @description Auto-detected existing repository */
             detected_repo?: components["schemas"]["DetectedRepoInfo"] | null;
+        };
+        /** GitHubSolutionBinding */
+        GitHubSolutionBinding: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Repository */
+            repository: string;
         };
         /** GitHubWorkspaceConnectionRequest */
         GitHubWorkspaceConnectionRequest: {
@@ -33271,6 +33332,12 @@ export interface components {
              * @default false
              */
             can_write: boolean;
+            /** Installation Account */
+            installation_account?: string | null;
+            /** Solution Bindings */
+            solution_bindings?: components["schemas"]["GitHubSolutionBinding"][];
+            /** Workspace Repository */
+            workspace_repository?: string | null;
             /**
              * Workspace Bound
              * @default false
@@ -44790,6 +44857,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitAppWebhookSetupResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_app_connection_api_github_connections_app_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitAppConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SolutionGitSource"];
                 };
             };
             /** @description Validation Error */

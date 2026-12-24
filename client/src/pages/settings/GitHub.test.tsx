@@ -10,7 +10,8 @@ vi.mock("@/contexts/AuthContext", () => ({
 	useAuth: () => ({ user: { organizationId: null } }),
 }));
 vi.mock("./GitHubConnections", () => ({
-	GitHubConnections: () => null,
+	GitHubConnections: ({ children }: { children: React.ReactNode }) =>
+		children,
 	useGitHubConnections: () => ({
 		data: { connections: [] },
 		refetch: vi.fn(),

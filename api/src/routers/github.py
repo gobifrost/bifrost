@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request, HTTPException, Query, Response,
 from shared import github_git_app
 from shared.solution_git_sources import authorize_source_scope, query_scope
 from shared.models import (
-    GitAppAuthorizeResponse, GitAppCallbackRequest, GitAppExistingRequest, GitAppInstallationRequest,
+    GitAppAuthorizeResponse, GitAppCallbackRequest, GitAppConnectionRequest, GitAppExistingRequest, GitAppInstallationRequest,
     GitAppManifestRequest, GitAppManifestResponse, GitAppRepositoryRequest,
     GitAppSetupRequest, GitAppSetupResponse,
     GitAppReuseRequest, GitAppWebhookSetupRequest, GitAppWebhookSetupResponse,
@@ -193,6 +193,15 @@ async def configure_app_webhook(
         db, body.source_id, scope, body.webhook_secret.get_secret_value()
     )
     return GitAppWebhookSetupResponse(source=source, webhook_url=webhook_url)
+
+
+@router.post("/connections/app", response_model=SolutionGitSource)
+async def save_app_connection(
+    body: GitAppConnectionRequest, user: CurrentActiveUser, ctx: Context, db: DbSession,
+) -> SolutionGitSource:
+    """Save an authorized installation without granting any repository or starting Sync."""
+    await authorize_source_scope(db, user, body.organization_id)
+    return await github_git_app.save_installation(db, body, str(user.user_id), ctx.org_id, user.email)
 
 
 @router.post("/connections/token", response_model=SolutionGitSource)

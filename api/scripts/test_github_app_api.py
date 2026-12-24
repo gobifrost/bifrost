@@ -71,6 +71,9 @@ def _provider(request: httpx.Request) -> httpx.Response:
         assert token in {"fixture-solution-personal-token", USER_TOKEN, INSTALLATION_TOKEN, INCOMPLETE_INSTALLATION_TOKEN} or token in _issued_tokens
     if path == "/app":
         return httpx.Response(200, json={"id": APP_ID, "slug": "fixture-git-app", "name": "Bifrost Fixture App", "permissions": {"contents": "write"}})
+    if path == "/app/installations":
+        return httpx.Response(200, json=[{"id": INSTALLATION_ID, "app_id": APP_ID,
+                                          "account": {"login": "thin-git-app"}}])
     if path == "/user/installations":
         if token == INCOMPLETE_INSTALLATION_TOKEN:
             return httpx.Response(200, json={"installations": [{"id": INSTALLATION_ID, "app_id": APP_ID, "account": {}}]})

@@ -53,6 +53,7 @@ export function useGitHubConnections(scope?: string | null) {
 }
 
 export function GitHubConnections({
+	children,
 	callbackSetup,
 	requestedScope,
 	open,
@@ -61,6 +62,7 @@ export function GitHubConnections({
 	initialAuth,
 	onClose,
 }: {
+	children?: React.ReactNode;
 	callbackSetup?: GitAppSetup;
 	requestedScope?: string | null;
 	open: boolean;
@@ -138,7 +140,7 @@ export function GitHubConnections({
 	return (
 		<Card>
 			<CardHeader>
-				<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex min-w-0 flex-col gap-3 @sm/card-header:flex-row @sm/card-header:items-center @sm/card-header:justify-between">
 					<div className="flex items-center gap-2">
 						<Plug
 							className="size-5 text-primary"
@@ -153,6 +155,8 @@ export function GitHubConnections({
 						</GitHubHelp>
 					</div>
 					<Button
+						aria-expanded={open}
+						className="w-full @sm/card-header:w-auto"
 						variant={open ? "outline" : "default"}
 						size="sm"
 						disabled={pending}
@@ -179,8 +183,8 @@ export function GitHubConnections({
 					</Button>
 				</div>
 				<CardDescription>
-					Use a GitHub App for Workspace Sync or private Solutions.
-					Public Solutions need no connection.
+					Save a GitHub App, then grant repositories to Solutions or
+					Workspace Sync. Public Solutions need no connection.
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-4">
@@ -207,9 +211,9 @@ export function GitHubConnections({
 					{sources.data?.connections.map((c) => (
 						<div
 							key={c.id}
-							className="flex flex-wrap items-center justify-between gap-3 py-3"
+							className="flex flex-wrap items-start justify-between gap-3 py-3"
 						>
-							<div className="min-w-0 space-y-1">
+							<div className="min-w-0 space-y-2">
 								<div className="flex flex-wrap items-center gap-2">
 									<strong className="break-all text-sm">
 										{c.name ?? c.app_name}
@@ -252,11 +256,59 @@ export function GitHubConnections({
 										)}
 										{orgName(c.organization_id)}
 									</span>
-									<span className="break-all">
-										{c.repositories
-											.map((r) => r.full_name)
-											.join(", ")}
-									</span>
+									{c.auth_kind !== "pat" && (
+										<span className="break-all">
+											{c.installation_account ??
+												c.app_name}{" "}
+											· Installation #{c.installation_id}
+										</span>
+									)}
+								</div>
+								<div className="space-y-1 text-sm text-muted-foreground">
+									{c.repositories.length ? (
+										<div className="space-y-1">
+											<p className="text-xs font-medium">
+												Approved Repositories
+											</p>
+											<ul className="max-h-40 space-y-1 overflow-auto">
+												{c.repositories.map((repo) => (
+													<li
+														key={repo.id}
+														className="[overflow-wrap:anywhere]"
+													>
+														{repo.full_name}
+													</li>
+												))}
+											</ul>
+										</div>
+									) : (
+										<p>No repositories approved</p>
+									)}
+									{c.workspace_repository && (
+										<p className="break-all">
+											Workspace Sync ·{" "}
+											{c.workspace_repository}
+										</p>
+									)}
+									{c.solution_bindings?.map((binding) => (
+										<p
+											key={binding.id}
+											className="[overflow-wrap:anywhere]"
+										>
+											<a
+												className="text-primary underline underline-offset-4"
+												href={
+													"/solutions/" + binding.id
+												}
+											>
+												{binding.name}
+											</a>{" "}
+											· {binding.repository}
+										</p>
+									))}
+									{!c.workspace_bound &&
+										!c.solution_bindings?.length &&
+										c.enabled && <p>No active bindings</p>}
 								</div>
 							</div>
 							{editing === c.id ? (
@@ -436,6 +488,18 @@ export function GitHubConnections({
 						</div>
 					))}
 				</div>
+				{children}
+				{!open && (
+					<GitHubAppSetup
+						purpose="solution"
+						hideRegistration
+						homeScope={home}
+						connectedWithApp={false}
+						onConnectionSaved={refresh}
+						onReady={() => undefined}
+						onMigrated={refresh}
+					/>
+				)}
 				{webhookSource && (
 					<form
 						className="space-y-3 rounded-md border bg-muted/20 p-4"
@@ -519,10 +583,14 @@ export function GitHubConnections({
 				{open && (
 					<div className="space-y-3 border-t pt-4">
 						<h4 className="font-medium">
-							{draft ? "Manage Repositories" : "Add Connection"}
+							{draft?.source_id
+								? "Manage Repositories"
+								: "Add Connection"}
 						</h4>
 						<div className="space-y-2">
-							<Label htmlFor="connection-org">Available To</Label>
+							<Label htmlFor="connection-org">
+								Bifrost Organization
+							</Label>
 							<OrganizationSelect
 								id="connection-org"
 								showGlobal
@@ -536,8 +604,8 @@ export function GitHubConnections({
 							/>
 							<p className="text-xs text-muted-foreground">
 								{scope === null
-									? "Only global Solution installs can use this connection."
-									: "Only Solutions installed in this organization can use this connection."}
+									? "Global connections are available only to global Solution installs."
+									: "Only Solutions in this Bifrost organization can use the connection. Choose the GitHub account separately."}
 							</p>
 						</div>
 						{!draft && (
@@ -560,6 +628,11 @@ export function GitHubConnections({
 								key={String(scope) + draft?.setup_id}
 								purpose="solution"
 								sourceOrganizationId={scope}
+								homeScope={home}
+								onConnectionSaved={() => {
+									close();
+									void refresh();
+								}}
 								initialSetup={draft}
 								resumeSourceScope={scope}
 								connectedWithApp={false}

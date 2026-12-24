@@ -98,7 +98,11 @@ export function GitHub() {
 	const [preparing, setPreparing] = useState(false);
 	const writable =
 		connections.data?.connections.filter(
-			(c) => c.enabled && c.can_write && !c.workspace_bound,
+			(c) =>
+				c.enabled &&
+				c.can_write &&
+				!c.workspace_bound &&
+				c.repositories.length > 0,
 		) ?? [];
 	const [addingConnection, setAddingConnection] = useState(
 		requestedPurpose === "solution",
@@ -574,7 +578,55 @@ export function GitHub() {
 					if (resumedAppSetup?.purpose === "solution")
 						setResumedAppSetup(undefined);
 				}}
-			/>
+			>
+				<GitHubAppSetup
+					onPurposeDetected={resumeAppSetup}
+					homeScope={user?.organizationId ?? null}
+					onConnectionSaved={() => {
+						setResumedAppSetup(undefined);
+						setConnectionId(null);
+						setAppSetupId(null);
+						void refreshConnections();
+						toast.success(
+							"Connection saved. Manage repositories to grant access.",
+						);
+					}}
+					hideRegistration={
+						!!connections.data?.connections.length &&
+						(connectionId === null || !!chosen) &&
+						!config?.configured
+					}
+					initialSetup={
+						resumedAppSetup?.purpose === "workspace"
+							? resumedAppSetup
+							: undefined
+					}
+					connectedWithApp={connectedWithApp}
+					hidden={addingConnection || usingToken || !!connectionJob}
+					migratingRepository={
+						config?.configured ? config.repo_url : undefined
+					}
+					onMigrated={() => {
+						setAppSetupId(null);
+						void refetchConfig();
+					}}
+					onRepositoryReset={() => {
+						setAppSetupId(null);
+						void handleRepoSelection("");
+					}}
+					onReady={(setupId, repository) => {
+						setConnectionId("");
+						setUsePersonalToken(false);
+						setAppSetupId(setupId);
+
+						void handleRepoSelection(
+							repository.full_name,
+							repository.default_branch,
+							setupId,
+						);
+					}}
+				/>
+			</GitHubConnections>
 			<Card hidden={addingConnection}>
 				<CardHeader>
 					<div className="flex items-center gap-2">
@@ -596,8 +648,11 @@ export function GitHub() {
 						</GitHubHelp>
 					</div>
 					<CardDescription>
-						Select a connection with write access, then review your
-						repository and branch before syncing.
+						{config?.configured
+							? "This repository and branch are connected to the workspace."
+							: !writable.length
+								? "Sync is off. Approve a repository on a writable connection above, then review its branch before syncing."
+								: "Select a connection with write access, then review your repository and branch before syncing."}
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-5">
@@ -714,42 +769,11 @@ export function GitHub() {
 								}}
 							>
 								A GitHub App is the default for Workspace Sync.
-								Use a personal token if your team already manages
-								one for the workspace repository. Validating a
-								token saves it in Bifrost.
+								Use a personal token if your team already
+								manages one for the workspace repository.
+								Validating a token saves it in Bifrost.
 							</GitHubTokenSwitch>
 						)}
-					<GitHubAppSetup
-						onPurposeDetected={resumeAppSetup}
-						initialSetup={
-							resumedAppSetup?.purpose === "workspace"
-								? resumedAppSetup
-								: undefined
-						}
-						connectedWithApp={connectedWithApp}
-						hidden={!!chosen || usingToken || !!connectionJob}
-						migratingRepository={
-							config?.configured ? config.repo_url : undefined
-						}
-						onMigrated={() => {
-							setAppSetupId(null);
-							void refetchConfig();
-						}}
-						onRepositoryReset={() => {
-							setAppSetupId(null);
-							void handleRepoSelection("");
-						}}
-						onReady={(setupId, repository) => {
-							setUsePersonalToken(false);
-							setAppSetupId(setupId);
-
-							void handleRepoSelection(
-								repository.full_name,
-								repository.default_branch,
-								setupId,
-							);
-						}}
-					/>
 					{connectionJob && !config?.configured && (
 						<p
 							role="status"

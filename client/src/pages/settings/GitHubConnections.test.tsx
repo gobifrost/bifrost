@@ -48,7 +48,10 @@ vi.mock("@/components/forms/OrganizationSelect", () => ({
 		</select>
 	),
 }));
-vi.mock("./GitHubAppSetup", () => ({ GitHubAppSetup: () => <p>Setup</p> }));
+vi.mock("./GitHubAppSetup", () => ({
+	GitHubAppSetup: ({ hideRegistration }: { hideRegistration?: boolean }) =>
+		hideRegistration ? null : <p>Setup</p>,
+}));
 vi.mock("@/services/githubGitApp", () => ({
 	listGitHubConnections: vi.fn(),
 	renameGitHubConnection: vi.fn(),

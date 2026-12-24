@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.models import GitAppManifestRequest, GitAppSetupResponse, SolutionGitSource
+from shared.models import GitAppConnectionRequest, GitAppManifestRequest, GitAppSetupResponse, SolutionGitSource
 from src.config import get_settings
 from src.core.cache.redis_client import get_shared_redis
 from src.models.orm.config import SystemConfig
@@ -72,12 +72,14 @@ def fail(message: str, status: int = 400) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
 
 
-def _json(response: httpx.Response) -> dict:
+def _json(response: httpx.Response, *, installations: bool = False) -> dict:
     try:
         result = response.json()
     except ValueError as exc:
         raise fail("GitHub returned an invalid response. Resume setup after checking GitHub.", 502) from exc
-    if not isinstance(result, dict):
+    if installations and isinstance(result, list):
+        return {"installations": result}
+    if not isinstance(result, dict) or installations:
         raise fail("GitHub returned an invalid response.", 502)
     return result
 
@@ -110,7 +112,7 @@ async def _request(method: str, path: str, token: str, *, data: dict | None = No
     """Only fixed App endpoints and numeric installation IDs reach this transport."""
     if method not in {"GET", "POST"}:
         raise fail("Invalid GitHub App operation.")
-    pattern = (r"/(?:app|user/installations|installation/repositories|app/installations/[1-9][0-9]*|user/installations/[1-9][0-9]*/repositories)"
+    pattern = (r"/(?:app|user/installations|installation/repositories|app/installations|app/installations/[1-9][0-9]*|user/installations/[1-9][0-9]*/repositories)"
                if method == "GET" else r"/app/installations/[1-9][0-9]*/access_tokens")
     if not re.fullmatch(pattern, path):
         raise fail("Invalid GitHub App operation.")
@@ -135,14 +137,15 @@ async def _request(method: str, path: str, token: str, *, data: dict | None = No
         raise fail("GitHub App access was denied. Check installation, repository access and permissions.", 403)
     if not response.is_success:
         raise fail("GitHub App request failed.", 502)
-    return _json(response)
+    return _json(response, installations=path == "/app/installations")
 
 
-async def _row(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None, *, expired_ok: bool = False) -> tuple[SystemConfig, dict]:
-    row = (await db.execute(select(SystemConfig).where(
+async def _row(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None, *, expired_ok: bool = False, for_update: bool = False) -> tuple[SystemConfig, dict]:
+    query = select(SystemConfig).where(
         SystemConfig.category == "github_setup", SystemConfig.key == str(setup_id),
         SystemConfig.organization_id == scope,
-    ).execution_options(populate_existing=True))).scalar_one_or_none()
+    ).execution_options(populate_existing=True)
+    row = (await db.execute(query.with_for_update() if for_update else query)).scalar_one_or_none()
     if row is None or row.created_by != str(user_id):
         raise fail("GitHub setup was not found.", 404)
     payload = json.loads(_get_fernet().decrypt(row.value_bytes or b""))
@@ -362,10 +365,10 @@ async def scrub_expired_setups(
             logger.warning("Unreadable GitHub setup row skipped: %s", row.id)
             continue
         expires_at = _expires_at(payload)
-        if payload.get("stage") == "connected" or expires_at is None or expires_at > current:
+        if (payload.get("stage") == "connected" and not payload.get("saved_installation")) or expires_at is None or expires_at > current:
             continue
         setup_id = UUID(row.key)
-        if expires_at <= current - SETUP_DELETE_GRACE:
+        if payload.get("saved_installation") or expires_at <= current - SETUP_DELETE_GRACE:
             await db.delete(row)
             deleted += 1
         elif payload.get("stage") != "ready" or expires_at <= current - SETUP_READY_SECRET_GRACE:
@@ -421,6 +424,7 @@ def setup_response(setup_id: UUID, payload: dict) -> GitAppSetupResponse:
     return GitAppSetupResponse(
         purpose=payload.get("purpose", "workspace"), source_id=payload.get("source_id"), source_organization_id=payload.get("source_scope"),
         setup_id=setup_id, stage=payload["stage"], expires_at=payload["expires_at"],
+        allow_workspace_write=bool(payload.get("allow_workspace_write", payload.get("purpose", "workspace") == "workspace")),
         app_name=app.get("name"), install_url=f"https://github.com/apps/{slug}/installations/new" if slug else None,
         installations=payload.get("installations", []), repositories=payload.get("repositories", []),
     )
@@ -506,7 +510,7 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         except KeyError as exc:
             raise fail(unconfirmed, 502) from exc
         app_jwt(app)
-        payload.update(app=app, stage="authorization")
+        payload.update(app=app, stage="authorization", registered_here=True)
         await _save(db, row, payload)
         return setup_response(setup_id, payload)
 
@@ -530,7 +534,7 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
 
 
 async def authorize_setup(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> str:
-    row, payload = await _row(db, setup_id, user_id, scope)
+    row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
     if not payload.get("app"):
         raise fail("Finish App registration or use an existing App first.", 409)
     if payload["stage"] == "connected":
@@ -541,6 +545,7 @@ async def authorize_setup(db: AsyncSession, setup_id: UUID, user_id: str, scope:
     redis = await get_shared_redis()
     await redis.delete(f"github:setup-user-token:{setup_id}")
     payload.pop("repositories", None)
+    payload.pop("installations", None)
     await _save(db, row, payload)
     return "https://github.com/login/oauth/authorize?" + urlencode({
         "client_id": payload["app"]["client_id"], "redirect_uri": external_origin() + "/settings/github",
@@ -553,7 +558,9 @@ async def complete_authorization(db: AsyncSession, code: str, state: str, user_i
     if not await consume_nonce(claims["nonce"], audience=STATE_AUDIENCE):
         raise fail("Authorization callback has already been used.", 409)
     setup_id = UUID(claims["setup_id"])
-    row, payload = await _row(db, setup_id, user_id, scope)
+    row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
+    if payload["stage"] != "authorization":
+        raise fail("GitHub setup changed. Refresh before continuing.", 409)
     async with http_client() as client:
         try:
             response = await client.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"}, data={
@@ -595,36 +602,104 @@ async def _user_token(setup_id: UUID) -> str:
     return _get_fernet().decrypt(encrypted.encode()).decode()
 
 
-async def refresh_installations(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
-    row, payload = await _row(db, setup_id, user_id, scope)
+async def _visible_installations(setup_id: UUID, payload: dict) -> list[dict]:
     result = await _pages("/user/installations", await _user_token(setup_id), "installations")
-    app_id = payload["app"]["id"]
+    return _installation_accounts(result, payload["app"]["id"])
+
+
+def _installation_accounts(result: list[dict], app_id: int) -> list[dict]:
     try:
-        payload["installations"] = [
+        return [
             {"id": item["id"], "account": item["account"]["login"]}
             for item in result
             if item["app_id"] == app_id and not item.get("suspended_at")
         ]
     except (KeyError, TypeError) as exc:
         raise fail("GitHub returned incomplete installation details. Refresh installations to resume.", 502) from exc
+
+
+async def refresh_installations(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
+    row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
+    if payload["stage"] == "connected":
+        raise fail("This installation has already been saved.", 409)
+    if payload["stage"] == "authorization":
+        # Only a registration created by this caller may enumerate App-level
+        # metadata. Reusing a scoped source never exposes other installations.
+        if payload.get("registered_here"):
+            entries = await _pages("/app/installations", app_jwt(payload["app"]), "installations")
+            payload["installations"] = _installation_accounts(entries, payload["app"]["id"])
+        return setup_response(setup_id, payload)
+    payload["installations"] = await _visible_installations(setup_id, payload)
+    payload.pop("repositories", None)
     payload["stage"] = "repository" if payload["installations"] else "installation"
     await _save(db, row, payload)
     return setup_response(setup_id, payload)
 
 
-async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: int, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
-    await refresh_installations(db, setup_id, user_id, scope)
-    row, payload = await _row(db, setup_id, user_id, scope)
+async def _verify_installation(payload: dict, installation_id: int, requires_write: bool) -> bool:
     if installation_id not in {item["id"] for item in payload["installations"]}:
         raise fail("This installation is not accessible to the authorizing user.", 403)
     installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
     contents = installation["permissions"].get("contents")
-    requires_write = payload.get("purpose", "workspace") == "workspace" or bool(payload.get("allow_workspace_write"))
     allowed = {"write"} if requires_write else {"read", "write"}
     if installation.get("suspended_at") or contents not in allowed:
         raise fail("The installation does not grant the required Contents access.", 403)
+    return contents == "write"
+
+
+async def save_installation(
+    db: AsyncSession, body: GitAppConnectionRequest, user_id: str, scope: UUID | None, updated_by: str,
+) -> SolutionGitSource:
+    """Consume a live, user-owned draft. Never promote its cached repository list."""
+    from shared.solution_git_sources import _public, load_source, save_installation_source
+
+    row, payload = await _row(db, body.setup_id, user_id, scope, for_update=True)
+    if payload.get("stage") == "connected" and payload.get("saved_installation"):
+        if payload.get("installation_id") != body.installation_id or payload.get("source_scope") != (
+            str(body.organization_id) if body.organization_id else None
+        ):
+            raise fail("This setup already saved a different connection.", 409)
+        source_row, source = await load_source(db, UUID(payload["source_id"]), body.organization_id)
+        return _public(source_row, source)
+    if payload.get("stage") != "repository" or payload.get("connection_source_id"):
+        raise fail("Authorize the App and choose an installation before saving.", 409)
+    if body.allow_workspace_write and body.organization_id != scope:
+        raise fail("Workspace Sync requires a connection in the current organization.", 403)
+    if payload.get("purpose", "workspace") == "solution":
+        if payload.get("source_scope") != (str(body.organization_id) if body.organization_id else None):
+            raise fail("Choose the organization used for this setup.", 403)
+        if body.allow_workspace_write and not payload.get("allow_workspace_write"):
+            raise fail("Workspace write access was not approved for this setup.", 403)
+    if not all(payload.get("app", {}).get(key) for key in ("id", "name", "private_key", "client_id", "client_secret")):
+        raise fail("This App setup is incomplete. Resume registration before saving.", 409)
+    payload["installations"] = await _visible_installations(body.setup_id, payload)
+    await _verify_installation(payload, body.installation_id, body.allow_workspace_write)
+    if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
+        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
+    payload.update(installation_id=body.installation_id, connection_name=body.name,
+                   allow_workspace_write=body.allow_workspace_write)
+    source = await save_installation_source(db, payload, body.organization_id, updated_by)
+    # Commit a non-secret receipt with the new connection. A repeated submit
+    # can return its ID but cannot provision another scope or installation.
+    await _save(db, row, {
+        "stage": "connected", "saved_installation": True, "purpose": payload.get("purpose", "workspace"),
+        "expires_at": payload["expires_at"], "source_id": str(source.id),
+        "source_scope": str(body.organization_id) if body.organization_id else None,
+        "installation_id": body.installation_id,
+    })
+    await _clear_user_token(body.setup_id)
+    return source
+
+
+async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: int, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
+    await refresh_installations(db, setup_id, user_id, scope)
+    row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
+    if payload["stage"] != "repository":
+        raise fail("GitHub setup changed. Refresh before continuing.", 409)
+    requires_write = payload.get("purpose", "workspace") == "workspace" or bool(payload.get("allow_workspace_write"))
+    can_write = await _verify_installation(payload, installation_id, requires_write)
     repos = await _pages(f"/user/installations/{installation_id}/repositories", await _user_token(setup_id), "repositories")
-    payload.update(installation_id=installation_id, can_write=contents == "write",
+    payload.update(installation_id=installation_id, can_write=can_write,
                    repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])
     await _save(db, row, payload)
     return setup_response(setup_id, payload)
@@ -632,7 +707,9 @@ async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: 
 
 async def selected_config(db: AsyncSession, setup_id: UUID, installation_id: int, repository_id: int, user_id: str, scope: UUID | None) -> GitHubConfig:
     await setup_repositories(db, setup_id, installation_id, user_id, scope)
-    row, payload = await _row(db, setup_id, user_id, scope)
+    row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
+    if payload["stage"] != "repository":
+        raise fail("GitHub setup changed. Refresh before continuing.", 409)
     repository = next((repo for repo in payload["repositories"] if repo["id"] == repository_id), None)
     if repository is None:
         raise fail("This repository is not accessible to the authorizing user.", 403)
@@ -674,6 +751,8 @@ def _check_connected_repository(current: GitHubConfig | None, repository_url: st
 
 async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: int, repository_id: int, user_id: str, scope: UUID | None, updated_by: str, name: str | None = None) -> GitAppSetupResponse:
     _, previous = await _row(db, setup_id, user_id, scope)
+    if previous.get("saved_installation"):
+        raise fail("This installation has already been saved. Manage repositories on the connection.", 409)
     if previous.get("purpose") == "solution" and previous["stage"] == "connected":
         if previous["installation_id"] != installation_id or previous["repository"]["id"] != repository_id:
             raise fail("This setup has already saved a different Solution repository.", 409)

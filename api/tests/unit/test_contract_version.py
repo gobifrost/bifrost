@@ -463,7 +463,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
     # The signed embed run-page opt-in adds an optional form setting.
     # Instance drain adds a new operator response without changing existing DTOs.
-    "dce8afc120b87c6ce58061931a451cd0b9651ebe5a9afd98f12b183043423ff1"
+    # Additive App installation save request and optional connection inventory metadata.
+    "5d7a2b14eb98ea317155c2935761fc9969d0e9888c05aabb9db8347ab34ba8fc"
 )
 
 

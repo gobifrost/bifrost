@@ -483,3 +483,35 @@ async def test_expired_setup_credentials_require_admitted_execution_and_unchange
             await app.pending_config(db, setup_id, "actor", None, executing=executing)
         assert error.value.status_code == (409 if executing else 410)
         provider.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reused_registration_never_enumerates_unrelated_installs_before_consent(monkeypatch):
+    setup_id = uuid4()
+    payload = {"stage": "authorization", "purpose": "solution", "app": {"id": 42, "name": "App"},
+               "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat()}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, payload)))
+    pages = AsyncMock()
+    monkeypatch.setattr(app, "_pages", pages)
+    result = await app.refresh_installations(AsyncMock(), setup_id, "operator", None)
+    assert result.installations == [] and result.stage == "authorization"
+    pages.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["registration", "authorization", "ready", "connected"])
+async def test_only_authorized_unbound_drafts_can_be_saved(monkeypatch, stage):
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, {"stage": stage})))
+    body = app.GitAppConnectionRequest(setup_id=uuid4(), installation_id=7, organization_id=None)
+    with pytest.raises(HTTPException) as error:
+        await app.save_installation(AsyncMock(), body, "operator", None, "operator@example.com")
+    assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_consumed_installation_is_not_a_repository_selection(monkeypatch):
+    receipt = {"stage": "connected", "purpose": "solution", "saved_installation": True, "installation_id": 7}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, receipt)))
+    with pytest.raises(HTTPException) as error:
+        await app.select_repository(AsyncMock(), uuid4(), 7, 91, "actor", None, "operator")
+    assert error.value.status_code == 409

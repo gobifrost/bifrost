@@ -67,7 +67,10 @@ test("registers and authorizes an App for connection review", async ({
 			.getByRole("button", { name: "Authorize With GitHub" })
 			.click();
 		await setup
-			.getByRole("combobox", { name: "Installation", exact: true })
+			.getByRole("radio", { name: "Set Up Workspace Sync" })
+			.click();
+		await setup
+			.getByRole("combobox", { name: "GitHub Account", exact: true })
 			.click();
 		await page
 			.getByRole("option", { name: "thin-git-app", exact: true })
@@ -150,4 +153,80 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 			.getByRole("region", { name: "GitHub App Setup" })
 			.getByRole("status"),
 	).toHaveCount(0);
+});
+
+test("saves a pending installation without a Workspace binding", async ({
+	page,
+}) => {
+	const account = { id: 2198, account: "northwind" };
+	const draft = {
+		setup_id: "pending",
+		purpose: "workspace",
+		stage: "repository",
+		app_name: "Northwind Git Sync",
+		expires_at: new Date(Date.now() + 1800000).toISOString(),
+		installations: [account, { id: 2275, account: "northwind-labs" }],
+		repositories: [],
+		allow_workspace_write: true,
+	};
+	let saved = false;
+	await page.route("**/api/github/**", async (route) => {
+		const request = route.request();
+		switch (new URL(request.url()).pathname) {
+			case "/api/github/config":
+				return route.fulfill({
+					json: { configured: false, token_saved: false },
+				});
+			case "/api/github/app/setup":
+			case "/api/github/app/installations":
+				return route.fulfill({ json: saved ? null : draft });
+			case "/api/github/connections/app":
+				expect(request.postDataJSON()).toEqual({
+					setup_id: draft.setup_id,
+					installation_id: account.id,
+					organization_id: expect.any(String),
+					name: "Engineering",
+					allow_workspace_write: false,
+				});
+				saved = true;
+				return route.fulfill({ json: {} });
+			case "/api/github/connections":
+				return route.fulfill({
+					json: {
+						connections: saved
+							? [
+									{
+										id: "saved",
+										name: "Engineering",
+										installation_account: account.account,
+										installation_id: account.id,
+										enabled: true,
+										auth_kind: "app",
+										can_write: false,
+										repositories: [],
+										solution_bindings: [],
+									},
+								]
+							: [],
+					},
+				});
+			default:
+				throw new Error("Unexpected GitHub operation during save");
+		}
+	});
+	await page.goto("/settings/github");
+	await expect(
+		page.getByText("northwind-labs", { exact: true }),
+	).toBeVisible();
+	await page.getByRole("combobox", { name: "GitHub Account" }).click();
+	await page
+		.getByRole("option", { name: account.account, exact: true })
+		.click();
+	await page.getByLabel("Connection Name").fill("Engineering");
+	await page
+		.getByRole("button", { name: "Save Connection", exact: true })
+		.click();
+	await expect(page.getByText("No repositories approved")).toBeVisible();
+	await expect(page.getByText("No active bindings")).toBeVisible();
+	await expect(page.getByText(/Sync is off/)).toBeVisible();
 });

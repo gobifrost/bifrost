@@ -80,6 +80,12 @@ class GitAppInstallationRequest(GitAppSetupRequest):
     installation_id: int = Field(gt=0)
 
 
+class GitAppConnectionRequest(GitAppInstallationRequest):
+    organization_id: UUID | None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    allow_workspace_write: bool = False
+
+
 class GitAppRepositoryRequest(GitAppInstallationRequest):
     repository_id: int = Field(gt=0)
     name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -106,6 +112,7 @@ class GitAppSetupResponse(BaseModel):
     expires_at: datetime
     app_name: str | None = None
     install_url: str | None = None
+    allow_workspace_write: bool = False
     installations: list[GitAppInstallation]
     repositories: list[GitAppRepository]
 
@@ -137,6 +144,12 @@ class SolutionTokenRequest(BaseModel):
     organization_id: UUID | None = None
 
 
+class GitHubSolutionBinding(BaseModel):
+    id: UUID
+    name: str
+    repository: str
+
+
 class SolutionGitSource(BaseModel):
     id: UUID
     app_name: str
@@ -148,6 +161,9 @@ class SolutionGitSource(BaseModel):
     # readable without a data migration.
     name: str | None = None
     can_write: bool = False
+    installation_account: str | None = None
+    solution_bindings: list[GitHubSolutionBinding] = Field(default_factory=list)
+    workspace_repository: str | None = None
     workspace_bound: bool = False
     webhook_enabled: bool = False
     auth_kind: Literal["app", "pat"] = "app"

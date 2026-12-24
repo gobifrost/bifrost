@@ -305,6 +305,7 @@
 | POST | `/api/github/connect` |
 | POST | `/api/github/connect/preview` |
 | GET | `/api/github/connections` |
+| POST | `/api/github/connections/app` |
 | POST | `/api/github/connections/token` |
 | PATCH | `/api/github/connections/{source_id}` |
 | POST | `/api/github/connections/{source_id}/workspace` |

@@ -219,6 +219,12 @@ export function listGitHubRefs(
 	>("/api/solutions/git-references?" + query);
 }
 
+export function saveGitAppConnection(
+	body: components["schemas"]["GitAppConnectionRequest"],
+) {
+	return request<SolutionGitSource>("/api/github/connections/app", body);
+}
+
 export function saveSolutionToken(
 	scope: string | null,
 	name: string,

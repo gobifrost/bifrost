@@ -1797,7 +1797,8 @@ Commands:
   create        Connect an existing workspace or Solution to a repository.
   delete        Disconnect Git from Workspace Sync or a Solution install.
   list          List Workspace Sync and visible Solution Git connections.
-  saved         List saved GitHub connections available in the current...
+  save-app      Save an authorized App installation without approving...
+  saved         List saved GitHub connections across authorized...
   setup         Open GitHub setup in Bifrost.
   setup-status  Show the latest GitHub App setup for the signed-in...
 ```
@@ -1855,12 +1856,29 @@ Options:
   --help                         Show this message and exit.
 ```
 
+### `git connections save-app`
+
+```
+Usage: git connections save-app [OPTIONS] SETUP_ID INSTALLATION_ID
+
+  Save an authorized App installation without approving repositories or
+  starting Sync.
+
+Options:
+  --org TEXT               Bifrost organization ID or name.
+  --global                 Use Global scope.
+  --name TEXT              Connection name.
+  --allow-workspace-write  Allow a future reviewed Workspace binding.
+  --json                   Emit JSON instead of human-readable output.
+  --help                   Show this message and exit.
+```
+
 ### `git connections saved`
 
 ```
 Usage: git connections saved [OPTIONS]
 
-  List saved GitHub connections available in the current workspace.
+  List saved GitHub connections across authorized organizations.
 
 Options:
   --json  Emit JSON instead of human-readable output.
