@@ -362,7 +362,7 @@ export function GitHubAppSetup({
 			let current: GitAppSetup | null | undefined;
 			if (purpose === "workspace") {
 				try {
-					const callback = takeGitAppCallback();
+					const callback = await takeGitAppCallback();
 					if (callback) {
 						current = await completeGitAppCallback(callback);
 						// Only a verified, explicitly selected installation can be added.

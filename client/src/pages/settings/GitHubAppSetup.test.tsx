@@ -54,11 +54,11 @@ beforeEach(() => {
 	vi.mocked(service.refreshGitAppInstallations).mockImplementation(
 		async () => (await service.getGitAppSetup())!,
 	);
-	vi.mocked(service.takeGitAppCallback).mockReturnValue(null);
+	vi.mocked(service.takeGitAppCallback).mockResolvedValue(null);
 });
 
 it("routes a Solution callback even when workspace Git is already connected", async () => {
-	vi.mocked(service.takeGitAppCallback).mockReturnValue({
+	vi.mocked(service.takeGitAppCallback).mockResolvedValue({
 		code: "late",
 		state: "manifest.state",
 	});
@@ -729,7 +729,7 @@ it("offers one installation and authorization action for a new registration with
 it.each([10, 99])(
 	"only connects a returned account verified by GitHub (%i)",
 	async (installation) => {
-		vi.mocked(service.takeGitAppCallback).mockReturnValue({
+		vi.mocked(service.takeGitAppCallback).mockResolvedValue({
 			code: "code",
 			state: "oauth.signed",
 			installation,

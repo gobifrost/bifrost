@@ -22728,6 +22728,8 @@ export interface components {
              * Format: uuid
              */
             setup_id: string;
+            /** Installation State */
+            installation_state?: string | null;
             replacement?: components["schemas"]["GitAppReplacementCredentials"] | null;
         };
         /** GitAppAuthorizeResponse */

@@ -140,12 +140,12 @@ export async function gitAppInstallationUrl(setup: GitAppSetup) {
 	install.searchParams.set("state", state);
 	sessionStorage.setItem(
 		pendingInstall,
-		new URLSearchParams({ state, authorization_url }).toString(),
+		new URLSearchParams({ state, setup_id: setup.setup_id }).toString(),
 	);
 	return install.href;
 }
 
-export function takeGitAppCallback() {
+export async function takeGitAppCallback() {
 	const url = new URL(window.location.href);
 	const code = url.searchParams.get("code");
 	const state = url.searchParams.get("state");
@@ -175,13 +175,9 @@ export function takeGitAppCallback() {
 			"GitHub authorization was cancelled. Your current connection is unchanged.",
 		);
 	if (!installing) return code && state ? { code, state } : null;
-	const authorization = pending.get("authorization_url");
-	if (!code && installation && authorization) {
-		sessionStorage.setItem(
-			pendingInstall,
-			new URLSearchParams({ state, installation }).toString(),
-		);
-		openGitAppAuthorization(authorization);
+	const setupId = pending.get("setup_id");
+	if (!code && installation && setupId) {
+		await continueGitAppInstallation(setupId, state, installation);
 		return null;
 	}
 	if (!code) return null;
@@ -189,6 +185,29 @@ export function takeGitAppCallback() {
 	return selected
 		? { code, state, installation: Number(selected) }
 		: { code, state };
+}
+
+async function continueGitAppInstallation(
+	setupId: string,
+	state: string,
+	installation: string,
+) {
+	const body: components["schemas"]["GitAppAuthorizeRequest"] = {
+		setup_id: setupId,
+		installation_state: state,
+	};
+	const { authorization_url } = await request<AuthorizeResponse>(
+		"/api/github/app/authorize",
+		body,
+	);
+	const fresh = new URL(authorization_url).searchParams.get("state");
+	if (!fresh?.startsWith("oauth.") || fresh === state)
+		throw new Error("GitHub did not return a fresh authorization.");
+	sessionStorage.setItem(
+		pendingInstall,
+		new URLSearchParams({ state: fresh, installation }).toString(),
+	);
+	openGitAppAuthorization(authorization_url);
 }
 
 export function completeGitAppCallback(callback: {

@@ -628,3 +628,26 @@ async def test_scoped_registration_survives_expired_consent_for_reconnect(e2e_cl
     assert removed.status_code == 204
     after_removal = e2e_client.post("/api/github/app/authorize", headers=headers, json=body)
     assert after_removal.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_installation_continuation_requires_matching_one_use_state(e2e_client, platform_admin, preserve_git_configuration):
+    headers = platform_admin.headers
+    setup, _ = register(e2e_client, platform_admin)
+    other, _ = register(e2e_client, platform_admin)
+    path = "/api/github/app/authorize"
+    start_response = e2e_client.post(path, headers=headers, json={"setup_id": setup["setup_id"]})
+    state = parse_qs(urlsplit(start_response.json()["authorization_url"]).query)["state"][0]
+    body = {"setup_id": setup["setup_id"], "installation_state": state}
+    for invalid in ({"setup_id": other["setup_id"]}, {"installation_state": "oauth.invalid"}):
+        rejected = e2e_client.post(path, headers=headers, json={**body, **invalid})
+        assert rejected.status_code == 403
+    continued = e2e_client.post(path, headers=headers, json=body)
+    assert continued.status_code == 200
+    fresh = parse_qs(urlsplit(continued.json()["authorization_url"]).query)["state"][0]
+    assert fresh != state
+    replay = e2e_client.post(path, headers=headers, json=body)
+    assert replay.status_code == 409
+    complete = e2e_client.post(path + "/complete", headers=headers, json={"state": fresh, "code": "fixture-oauth-code"})
+    assert complete.status_code == 200
+    assert complete.json()["setup_id"] == setup["setup_id"]

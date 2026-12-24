@@ -339,22 +339,40 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 		await manage.click();
 		await page.route(
 			"https://github.com/apps/fixture-git-app/installations/new?*",
-			(route) =>
-				route.fulfill({
+			(route) => {
+				// Older Apps return an installation hint before issuing a code.
+				// The fixture user has no access to the hinted installation.
+				const state = new URL(route.request().url()).searchParams.get(
+					"state",
+				);
+				const target = new URL("/settings/github", page.url());
+				target.searchParams.set("state", state ?? "");
+				target.searchParams.set("installation_id", "9999");
+				return route.fulfill({
 					status: 302,
-					headers: {
-						location: new URL("/settings/github", page.url()).href,
-					},
-				}),
+					headers: { location: target.href },
+				});
+			},
 		);
 		const installRequest = page.waitForRequest(
 			"https://github.com/apps/fixture-git-app/installations/new?*",
 		);
+		const consentRequest = page.waitForRequest(
+			"https://github.com/login/oauth/authorize?*",
+		);
 		await page.getByRole("menuitem", { name: "Add Installation" }).click();
-		await installRequest;
+		const initial = new URL((await installRequest).url()).searchParams.get(
+			"state",
+		);
+		const fresh = new URL((await consentRequest).url()).searchParams.get(
+			"state",
+		);
+		expect(fresh).toMatch(/^oauth[.]/);
+		expect(fresh).not.toBe(initial);
 		await expect(
-			page.getByRole("button", { name: "Authorize With GitHub" }),
+			page.getByRole("button", { name: "Repositories for thin-git-app" }),
 		).toBeVisible();
+		await expect(app).toContainText("1 Installation");
 		await app.click();
 		await page
 			.getByRole("button", { name: "Manage access for thin-git-app" })

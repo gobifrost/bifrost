@@ -590,11 +590,25 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
 async def authorize_setup(
     db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None, *,
     replacement: GitAppReplacementCredentials | None = None,
+    installation_state: str | None = None,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
 ) -> str:
     row, payload = await _row(db, setup_id, user_id, scope, expired_ok=True, for_update=True)
     now = datetime.now(timezone.utc)
     expired = datetime.fromisoformat(payload["expires_at"]) <= now
+    if installation_state is not None:
+        # Older registrations return to the setup URL before GitHub consent.
+        # Rotate the original nonce without extending or resetting the setup.
+        claims = _decode_state(installation_state, user_id, scope, "oauth")
+        if replacement is not None or claims["setup_id"] != str(setup_id) or payload["stage"] != "authorization" or expired:
+            raise fail("GitHub installation does not match an active authorization.", 403)
+        if payload.get("purpose") == "solution":
+            if authorize_connection_scope is None:
+                raise fail("Check connection permissions before continuing.", 403)
+            await authorize_connection_scope(_connection_intent_scope(payload))
+        if not await consume_nonce(claims["nonce"], audience=STATE_AUDIENCE):
+            raise fail("Authorization callback has already been used.", 409)
+        return await _authorization_url(payload, setup_id, user_id, scope)
     if expired or replacement is not None:
         if payload["stage"] == "connected" or payload.get("connection_source_id"):
             raise fail("Use the saved GitHub connection.", 409)
@@ -627,6 +641,10 @@ async def authorize_setup(
     redis = await get_shared_redis()
     await redis.delete(f"github:setup-user-token:{setup_id}")
     await _save(db, row, payload)
+    return await _authorization_url(payload, setup_id, user_id, scope)
+
+
+async def _authorization_url(payload: dict, setup_id: UUID, user_id: str, scope: UUID | None) -> str:
     return "https://github.com/login/oauth/authorize?" + urlencode({
         "client_id": payload["app"]["client_id"], "redirect_uri": external_origin() + "/settings/github",
         "state": await _state(setup_id, user_id, scope, "oauth"),

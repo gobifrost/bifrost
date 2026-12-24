@@ -72,27 +72,27 @@ describe("GitHub App setup service", () => {
 		).toEqual({ setup_id: "setup", installation_id: 10 });
 	});
 
-	it("clears callback secrets before passing them to the API", () => {
+	it("clears callback secrets before passing them to the API", async () => {
 		window.history.replaceState(
 			{},
 			"",
 			"/settings/github?code=one-use&state=manifest.state&installation_id=9",
 		);
-		expect(takeGitAppCallback()).toEqual({
+		expect(await takeGitAppCallback()).toEqual({
 			code: "one-use",
 			state: "manifest.state",
 		});
 		expect(window.location.search).toBe("");
-		expect(takeGitAppCallback()).toBeNull();
+		expect(await takeGitAppCallback()).toBeNull();
 	});
 
-	it("reports denial after removing the callback query", () => {
+	it("reports denial after removing the callback query", async () => {
 		window.history.replaceState(
 			{},
 			"",
 			"/settings/github?error=access_denied&state=oauth.state",
 		);
-		expect(() => takeGitAppCallback()).toThrow("cancelled");
+		await expect(takeGitAppCallback()).rejects.toThrow("cancelled");
 		expect(window.location.search).toBe("");
 	});
 
@@ -307,13 +307,13 @@ it("binds the installation return to this tab's signed OAuth state and consumes 
 		);
 		return takeGitAppCallback();
 	};
-	expect(callback("oauth.other")).not.toHaveProperty("installation");
-	expect(callback("oauth.signed")).toEqual({
+	expect(await callback("oauth.other")).not.toHaveProperty("installation");
+	expect(await callback("oauth.signed")).toEqual({
 		code: "one",
 		state: "oauth.signed",
 		installation: 22,
 	});
-	expect(callback("oauth.signed")).not.toHaveProperty("installation");
+	expect(await callback("oauth.signed")).not.toHaveProperty("installation");
 });
 
 it("continues an older installation through GitHub consent and keeps the selected account", async () => {
@@ -333,6 +333,10 @@ it("continues an older installation through GitHub consent and keeps the selecte
 		installations: [],
 		install_url: "https://github.com/apps/example/installations/new",
 	});
+	const fresh = "https://github.com/login/oauth/authorize?state=oauth.fresh";
+	vi.mocked(authFetch).mockResolvedValueOnce(
+		Response.json({ authorization_url: fresh }),
+	);
 	const assign = vi.fn();
 	const href = new URL(
 		"/settings/github?state=oauth.older&installation_id=34",
@@ -340,19 +344,63 @@ it("continues an older installation through GitHub consent and keeps the selecte
 	).href;
 	vi.stubGlobal("location", { href, assign });
 	try {
-		expect(takeGitAppCallback()).toBeNull();
-		expect(assign).toHaveBeenCalledWith(authorization_url);
+		expect(await takeGitAppCallback()).toBeNull();
+		expect(assign).toHaveBeenCalledWith(fresh);
+		expect(authFetch).toHaveBeenLastCalledWith(
+			"/api/github/app/authorize",
+			expect.objectContaining({
+				body: JSON.stringify({
+					setup_id: "old",
+					installation_state: "oauth.older",
+				}),
+			}),
+		);
 	} finally {
 		vi.unstubAllGlobals();
 	}
 	window.history.replaceState(
 		{},
 		"",
-		"/settings/github?state=oauth.older&code=one",
+		"/settings/github?state=oauth.fresh&code=one",
 	);
-	expect(takeGitAppCallback()).toEqual({
-		state: "oauth.older",
+	expect(await takeGitAppCallback()).toEqual({
+		state: "oauth.fresh",
 		code: "one",
 		installation: 34,
 	});
+});
+
+it("does not redirect or reuse the installation after the API rejects the callback", async () => {
+	const authorization_url =
+		"https://github.com/login/oauth/authorize?state=oauth.expired";
+	vi.mocked(authFetch)
+		.mockResolvedValueOnce(Response.json({ authorization_url }))
+		.mockResolvedValueOnce(
+			Response.json({ detail: "Expired callback" }, { status: 403 }),
+		);
+	await gitAppInstallationUrl({
+		setup_id: "old",
+		purpose: "solution",
+		registration_saved: false,
+		allow_workspace_write: false,
+		stage: "authorization",
+		expires_at: "later",
+		repositories: [],
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	});
+	const assign = vi.fn();
+	const href = new URL(
+		"/settings/github?state=oauth.expired&installation_id=34",
+		window.location.href,
+	).href;
+	vi.stubGlobal("location", { href, assign });
+	try {
+		await expect(takeGitAppCallback()).rejects.toThrow("Expired callback");
+		expect(await takeGitAppCallback()).toBeNull();
+		expect(assign).not.toHaveBeenCalled();
+		expect(authFetch).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

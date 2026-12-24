@@ -99,6 +99,7 @@ class GitAppReplacementCredentials(BaseModel):
 
 
 class GitAppAuthorizeRequest(GitAppSetupRequest):
+    installation_state: str | None = Field(default=None, min_length=1, max_length=4096, repr=False)
     replacement: GitAppReplacementCredentials | None = None
 
 
