@@ -897,15 +897,20 @@ async def refresh_installations(
     return setup_response(setup_id, payload)
 
 
-async def _verify_installation(payload: dict, installation_id: int, requires_write: bool) -> bool:
-    if installation_id not in {item["id"] for item in payload["installations"]}:
+async def _verify_installation(payload: dict, requested_id: int, requires_write: bool) -> tuple[int, bool]:
+    """Use the request only to select an ID from GitHub's visible installations."""
+    installation_id = next(
+        (_positive_int(item["id"]) for item in payload["installations"] if item["id"] == requested_id),
+        None,
+    )
+    if installation_id is None:
         raise fail("This installation is not accessible to the authorizing user.", 403)
     installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
     contents = installation["permissions"].get("contents")
     allowed = {"write"} if requires_write else {"read", "write"}
     if installation.get("suspended_at") or contents not in allowed:
         raise fail("The installation does not grant the required Contents access.", 403)
-    return contents == "write"
+    return installation_id, contents == "write"
 
 
 async def save_installation(
@@ -934,10 +939,10 @@ async def save_installation(
     if not all(payload.get("app", {}).get(key) for key in ("id", "name", "private_key", "client_id", "client_secret")):
         raise fail("This App setup is incomplete. Resume registration before saving.", 409)
     payload["installations"] = await _visible_installations(body.setup_id, payload)
-    await _verify_installation(payload, body.installation_id, body.allow_workspace_write)
+    installation_id, _ = await _verify_installation(payload, body.installation_id, body.allow_workspace_write)
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
         raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
-    payload.update(installation_id=body.installation_id, connection_name=body.name,
+    payload.update(installation_id=installation_id, connection_name=body.name,
                    allow_workspace_write=body.allow_workspace_write)
     source = await save_installation_source(db, payload, body.organization_id, updated_by)
     # Commit a non-secret receipt with the new connection. A repeated submit
@@ -946,7 +951,7 @@ async def save_installation(
         "stage": "connected", "saved_installation": True, "purpose": payload.get("purpose", "workspace"),
         "expires_at": payload["expires_at"], "source_id": str(source.id),
         "source_scope": str(body.organization_id) if body.organization_id else None,
-        "installation_id": body.installation_id,
+        "installation_id": installation_id,
     })
     await _clear_user_token(body.setup_id)
     return source
@@ -958,7 +963,7 @@ async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: 
     if payload["stage"] != "repository":
         raise fail("GitHub setup changed. Refresh before continuing.", 409)
     requires_write = payload.get("purpose", "workspace") == "workspace" or bool(payload.get("allow_workspace_write"))
-    can_write = await _verify_installation(payload, installation_id, requires_write)
+    installation_id, can_write = await _verify_installation(payload, installation_id, requires_write)
     repos = await _pages(f"/user/installations/{installation_id}/repositories", await _user_token(setup_id), "repositories")
     payload.update(installation_id=installation_id, can_write=can_write,
                    repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])

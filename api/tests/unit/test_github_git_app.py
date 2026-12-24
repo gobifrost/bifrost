@@ -739,3 +739,18 @@ def test_webhook_repair_requires_an_explicit_operation():
         GitAppWebhookSetupRequest(source_id=source_id, repair=True, webhook_secret="fixture-signing-secret")
     explicit = GitAppWebhookSetupRequest(source_id=source_id, repair=True)
     assert explicit.webhook_secret is None
+
+
+@pytest.mark.asyncio
+async def test_installation_selection_uses_only_visible_github_ids(monkeypatch):
+    request = AsyncMock(return_value={"permissions": {"contents": "write"}})
+    monkeypatch.setattr(app, "_request", request)
+    monkeypatch.setattr(app, "app_jwt", lambda _: "test")
+    payload = {"app": {}, "installations": [{"id": 7}, {"id": 8}]}
+    with pytest.raises(HTTPException) as denied:
+        await app._verify_installation(payload, 9, False)
+    assert denied.value.status_code == 403
+    request.assert_not_awaited()
+    selected = await app._verify_installation(payload, 8, True)
+    assert selected == (8, True)
+    request.assert_awaited_once_with("GET", "/app/installations/8", "test")
