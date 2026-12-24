@@ -942,6 +942,34 @@ it.each(["success", "failure"])(
 	},
 );
 
+it("keeps a choice list open while another part of the form updates", async () => {
+	mockGetOptions.mockResolvedValue([{ value: "a", label: "Avery" }]);
+	const { user } = renderWithProviders(
+		<FormRenderer
+			form={makeForm([
+				{
+					name: "owner",
+					label: "Owner",
+					type: "select",
+					has_dynamic_options: true,
+				},
+				{ name: "note", label: "Note", type: "text" },
+			])}
+		/>,
+	);
+	const owner = await screen.findByRole("combobox");
+	await waitFor(() => expect(owner).toBeEnabled());
+	await user.click(owner);
+	expect(screen.getByRole("option", { name: "Avery" })).toBeVisible();
+
+	fireEvent.change(screen.getByLabelText(/Note/), {
+		target: { value: "typed" },
+	});
+
+	expect(screen.getByRole("option", { name: "Avery" })).toBeVisible();
+	expect(owner).toBeInTheDocument();
+});
+
 it("starts independent choices while another field's request is pending", async () => {
 	let finishSlow!: (value: unknown) => void;
 	mockGetOptions.mockImplementation((_form, field) =>
