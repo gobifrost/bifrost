@@ -30,6 +30,7 @@ from sqlalchemy import (
     cast,
     false,
     func,
+    insert,
     literal_column,
     select,
     text,
@@ -334,6 +335,9 @@ def _string_lookup(
     return _StringLookup(strings, _count_hint(table_id, digest))
 
 
+_INSERT_DOCUMENT = insert(Document).returning(Document)
+
+
 class DocumentRepository:
     """Repository for document operations within a table."""
 
@@ -358,22 +362,20 @@ class DocumentRepository:
         than the creator (used by the engine when a workflow inserts on
         behalf of a triggering user).
         """
-        kwargs: dict[str, Any] = {
+        values: dict[str, Any] = {
             "table_id": self.table.id,
             "data": data,
             "created_by": created_by,
             "updated_by": updated_by if updated_by is not None else created_by,
         }
         if doc_id is not None:
-            kwargs["id"] = doc_id
+            values["id"] = doc_id
         if write_time is not None:
-            kwargs["created_at"] = write_time
-            kwargs["updated_at"] = write_time
-        doc = Document(**kwargs)
-        self.session.add(doc)
-        await self.session.flush()
-        await self.session.refresh(doc)
-        return doc
+            values["created_at"] = write_time
+            values["updated_at"] = write_time
+        # The stored row comes back with the INSERT, so ``data`` is what
+        # PostgreSQL normalized it to.
+        return (await self.session.execute(_INSERT_DOCUMENT, values)).scalar_one()
 
     async def get(self, doc_id: str) -> Document | None:
         """Get document by ID."""
