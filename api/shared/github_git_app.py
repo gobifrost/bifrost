@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.github_http import github_request, rate_limited, retry_delay
 from shared.models import GitAppReplacementCredentials, GitAppSetupHistory, GitAppConnectionRequest, GitAppManifestRequest, GitAppSetupResponse, SolutionGitSource
 from src.config import get_settings
 from src.core.cache.redis_client import get_shared_redis
@@ -111,29 +113,26 @@ def github_webhook_url() -> str:
 
 async def _request(method: str, path: str, token: str, *, data: dict | None = None, params: dict | None = None) -> dict:
     """Only fixed App endpoints and numeric installation IDs reach this transport."""
-    if method not in {"GET", "POST"}:
+    if method not in {"GET", "POST", "PATCH"}:
         raise fail("Invalid GitHub App operation.")
     pattern = (r"/(?:app|user/installations|installation/repositories|app/installations|app/installations/[1-9][0-9]*|user/installations/[1-9][0-9]*/repositories)"
                if method == "GET" else r"/app/installations/[1-9][0-9]*/access_tokens")
-    if not re.fullmatch(pattern, path):
+    if method == "PATCH" or path == "/app/hook/config":
+        if path != "/app/hook/config" or method not in {"GET", "PATCH"}:
+            raise fail("Invalid GitHub App operation.")
+    elif not re.fullmatch(pattern, path):
         raise fail("Invalid GitHub App operation.")
-    # Keep the endpoint allowlist, then encode input before URL construction.
-    url = "https://api.github.com" + quote(path, safe="/")
     async with http_client() as client:
         try:
-            response = await client.request(method, url, headers={
+            response = await github_request(client, method, path, headers={
                 "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             }, json=data, params=params)
         except httpx.HTTPError as exc:
             raise fail("GitHub could not be reached. Resume setup after checking GitHub.", 502) from exc
-    if response.status_code == 429 or (response.status_code == 403 and (response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers)):
-        retry_after = response.headers.get("Retry-After", "")
-        reset_at = response.headers.get("X-RateLimit-Reset", "")
-        seconds = int(retry_after) if retry_after.isascii() and retry_after.isdecimal() else (
-            int(reset_at) - int(time.time()) if reset_at.isascii() and reset_at.isdecimal() else 60
-        )
-        raise HTTPException(429, "GitHub rate limit reached. Wait before retrying.", headers={"Retry-After": str(min(3600, max(1, seconds)))})
+    if rate_limited(response):
+        raise HTTPException(429, "GitHub rate limit reached. Wait before retrying.",
+                            headers={"Retry-After": str(max(1, retry_delay(response) or 1))})
     if response.status_code in {401, 403, 404, 422}:
         raise fail("GitHub App access was denied. Check installation, repository access and permissions.", 403)
     if not response.is_success:
@@ -284,18 +283,52 @@ async def verify_github_webhook(
     )
 
 
+async def _repair_app_webhook(db: AsyncSession, app: dict, scope: UUID | None) -> None:
+    """Only an explicit administrator request may repair the App-wide signing key."""
+    from shared.solution_git_sources import CATEGORY, _payload
+
+    app_id = int(app["id"])
+    rows = (await db.execute(select(SystemConfig).where(
+        SystemConfig.category == CATEGORY, SystemConfig.key.like(f"{app_id}:%"),
+    ).order_by(SystemConfig.id).with_for_update().execution_options(populate_existing=True))).scalars().all()
+    if not rows or any(row.organization_id != scope for row in rows):
+        raise fail("This App spans multiple scopes. Review webhook settings before replacing its secret.", 409)
+    records = [(row, _payload(row)) for row in rows]
+    if any(value["app"]["id"] != app_id for _, value in records):
+        raise fail("The saved GitHub App identity changed.", 409)
+    known = {value["app"]["webhook_secret"] for _, value in records if value["app"].get("webhook_secret")}
+    if len(known) > 1:
+        raise fail("Saved webhook credentials disagree. Review the App settings.", 409)
+    token = app_jwt(app)
+    config = await _request("GET", "/app/hook/config", token)
+    if config.get("url") != github_webhook_url():
+        raise fail("The GitHub App webhook points elsewhere. Its settings were left unchanged.", 409)
+    secret = next(iter(known)) if known else secrets.token_urlsafe(32)
+    for row, value in records:
+        if value["app"].get("webhook_secret") != secret:
+            value["app"]["webhook_secret"] = secret
+            row.value_bytes = _get_fernet().encrypt(json.dumps(value).encode())
+    await db.flush()
+    if not known or not config.get("secret"):
+        await _request("PATCH", "/app/hook/config", token, data={"secret": secret})
+
+
 async def configure_source_webhook(
-    db: AsyncSession, source_id: UUID, scope: UUID | None, webhook_secret: str
+    db: AsyncSession, source_id: UUID, scope: UUID | None, webhook_secret: str | None
 ) -> tuple[SolutionGitSource, str]:
-    """Store an explicitly supplied App webhook secret without changing GitHub."""
-    from shared.solution_git_sources import _public, load_source
+    """Restore signing for the App or save an explicitly supplied secret."""
+    from shared.solution_git_sources import _payload, _public, load_source
 
     callback_url = github_webhook_url()
     row, payload = await load_source(db, source_id, scope)
     if payload.get("auth_kind", "app") != "app" or not isinstance(payload.get("app"), dict):
         raise fail("Webhooks require a GitHub App connection.", 409)
-    payload["app"]["webhook_secret"] = webhook_secret
-    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    if webhook_secret is None:
+        await _repair_app_webhook(db, payload["app"], scope)
+        payload = _payload(row)
+    else:
+        payload["app"]["webhook_secret"] = webhook_secret
+        row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
     await db.commit()
     return _public(row, payload), callback_url
 
@@ -864,15 +897,20 @@ async def refresh_installations(
     return setup_response(setup_id, payload)
 
 
-async def _verify_installation(payload: dict, installation_id: int, requires_write: bool) -> bool:
-    if installation_id not in {item["id"] for item in payload["installations"]}:
+async def _verify_installation(payload: dict, requested_id: int, requires_write: bool) -> tuple[int, bool]:
+    """Use the request only to select an ID from GitHub's visible installations."""
+    installation_id = next(
+        (_positive_int(item["id"]) for item in payload["installations"] if item["id"] == requested_id),
+        None,
+    )
+    if installation_id is None:
         raise fail("This installation is not accessible to the authorizing user.", 403)
     installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
     contents = installation["permissions"].get("contents")
     allowed = {"write"} if requires_write else {"read", "write"}
     if installation.get("suspended_at") or contents not in allowed:
         raise fail("The installation does not grant the required Contents access.", 403)
-    return contents == "write"
+    return installation_id, contents == "write"
 
 
 async def save_installation(
@@ -901,10 +939,10 @@ async def save_installation(
     if not all(payload.get("app", {}).get(key) for key in ("id", "name", "private_key", "client_id", "client_secret")):
         raise fail("This App setup is incomplete. Resume registration before saving.", 409)
     payload["installations"] = await _visible_installations(body.setup_id, payload)
-    await _verify_installation(payload, body.installation_id, body.allow_workspace_write)
+    installation_id, _ = await _verify_installation(payload, body.installation_id, body.allow_workspace_write)
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
         raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
-    payload.update(installation_id=body.installation_id, connection_name=body.name,
+    payload.update(installation_id=installation_id, connection_name=body.name,
                    allow_workspace_write=body.allow_workspace_write)
     source = await save_installation_source(db, payload, body.organization_id, updated_by)
     # Commit a non-secret receipt with the new connection. A repeated submit
@@ -913,7 +951,7 @@ async def save_installation(
         "stage": "connected", "saved_installation": True, "purpose": payload.get("purpose", "workspace"),
         "expires_at": payload["expires_at"], "source_id": str(source.id),
         "source_scope": str(body.organization_id) if body.organization_id else None,
-        "installation_id": body.installation_id,
+        "installation_id": installation_id,
     })
     await _clear_user_token(body.setup_id)
     return source
@@ -925,7 +963,7 @@ async def setup_repositories(db: AsyncSession, setup_id: UUID, installation_id: 
     if payload["stage"] != "repository":
         raise fail("GitHub setup changed. Refresh before continuing.", 409)
     requires_write = payload.get("purpose", "workspace") == "workspace" or bool(payload.get("allow_workspace_write"))
-    can_write = await _verify_installation(payload, installation_id, requires_write)
+    installation_id, can_write = await _verify_installation(payload, installation_id, requires_write)
     repos = await _pages(f"/user/installations/{installation_id}/repositories", await _user_token(setup_id), "repositories")
     payload.update(installation_id=installation_id, can_write=can_write,
                    repositories=[{key: repo[key] for key in ("id", "full_name", "private", "default_branch")} for repo in repos])

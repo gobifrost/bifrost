@@ -152,27 +152,32 @@ it("reconnects a selected registration without identifiers or secret entry", asy
 	expect(screen.queryByLabelText("New Client Secret")).toBeNull();
 });
 
-it("uses the saved registration in the same scope before offering credential recovery", async () => {
-	const user = userEvent.setup();
-	vi.mocked(service.getGitAppSetup).mockResolvedValue({
+it("keeps saved Apps out of pending history without hiding a different scope", async () => {
+	const stale = {
 		...ready,
 		app_id: 42,
-		expires_at: "2020-01-01",
-		recovery: "replace_credentials",
+		stage: "authorization" as const,
+		purpose: "solution" as const,
+		source_organization_id: "home",
+	};
+	const customer = {
+		...stale,
+		setup_id: "customer",
+		source_organization_id: "other",
+	};
+	vi.mocked(service.getGitAppSetup).mockResolvedValue({
+		...stale,
+		other_setups: [{ ...stale, setup_id: "duplicate" }, customer],
 	});
-	vi.mocked(service.reuseSolutionGitApp).mockResolvedValue({
-		...ready,
-		setup_id: "fresh",
-	});
-	vi.mocked(service.authorizeGitApp).mockResolvedValue({
-		authorization_url: "https://github.com/login/oauth/authorize",
-	});
-	render(
-		<GitHubAppSetup
-			homeScope="home"
-			connections={["other", "home"].map((organization_id) => ({
-				organization_id,
-				id: organization_id,
+	vi.mocked(service.refreshGitAppInstallations).mockResolvedValue(customer);
+	const props = {
+		purpose: "solution" as const,
+		hideRegistration: true,
+		homeScope: "home",
+		connections: [
+			{
+				organization_id: "home",
+				id: "saved",
 				app_id: 42,
 				enabled: true,
 				app_name: "App",
@@ -182,16 +187,18 @@ it("uses the saved registration in the same scope before offering credential rec
 				can_write: false,
 				workspace_bound: false,
 				webhook_enabled: true,
-			}))}
-		/>,
+			},
+		],
+	};
+	const view = render(<GitHubAppSetup {...props} inventoryPending />);
+	expect(service.getGitAppSetup).not.toHaveBeenCalled();
+	view.rerender(<GitHubAppSetup {...props} />);
+	await screen.findByRole("button", { name: "Authorize With GitHub" });
+	expect(service.refreshGitAppInstallations).toHaveBeenCalledExactlyOnceWith(
+		"customer",
 	);
-	await user.click(await screen.findByRole("button", { name: "Reconnect" }));
-	expect(service.reuseSolutionGitApp).toHaveBeenCalledWith("home", "home");
-	expect(service.authorizeGitApp).toHaveBeenCalledWith(
-		"fresh",
-		undefined,
-		true,
-	);
+	expect(screen.queryByText("Pending Connections")).toBeNull();
+	expect(screen.queryByText("Continue")).toBeNull();
 });
 
 it("removes an expired setup instead of offering unusable actions", async () => {

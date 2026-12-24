@@ -267,3 +267,19 @@ def test_setup_status_distinguishes_saved_registration_from_expired_session(clie
     })
     assert cli.handle_git(["connections", "setup-status", "--source", "solution"]) == 0
     assert "Bifrost Git Sync  Authorization Required" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status,label", [("unverified", "Access unverified"), ("revoked", "Access revoked"),
+                                         ("verified", "Solutions only")])
+def test_saved_connections_show_reconciled_status_and_account(client, capsys, status, label):
+    client.get.return_value = httpx.Response(200, json={
+        "connections": [{"id": SOURCE_ID, "enabled": True, "can_write": False, "name": "Engineering",
+                         "installation_id": 7, "installation_account": "old"}],
+        "access": {SOURCE_ID: {"status": status, "account": "current", "contents": "write"}},
+    })
+    result = cli.handle_git(["connections", "saved"])
+    assert result == 0
+    text = capsys.readouterr().out
+    assert f"Engineering  {label}" in text and "Installation 7  current" in text
+    client.get.assert_awaited_once_with("/api/github/connections", params={"all_scopes": "true"})
+    client.post.assert_not_awaited()

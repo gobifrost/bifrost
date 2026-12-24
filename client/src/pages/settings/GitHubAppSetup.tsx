@@ -1,6 +1,13 @@
 import { Github } from "@/components/icons/GithubIcon";
 import { ArrowUpRight, Building2, Settings2 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+	useLayoutEffect,
+	useEffect,
+	useEffectEvent,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Input } from "@/components/ui/input";
@@ -19,7 +26,6 @@ import {
 	saveGitAppConnection,
 	deleteGitAppSetup,
 	createGitApp,
-	reuseSolutionGitApp,
 	authorizeGitApp,
 	refreshGitAppInstallations,
 	takeGitAppCallback,
@@ -51,7 +57,8 @@ export function GitHubAppSetup({
 	hidden = false,
 	purpose = "workspace",
 	sourceOrganizationId = null,
-	resumeSourceScope,
+	inventoryPending = false,
+	onLoadingChange,
 	initialSetup,
 	onPurposeDetected,
 	onCallbackSettled,
@@ -64,7 +71,8 @@ export function GitHubAppSetup({
 	hidden?: boolean;
 	purpose?: "workspace" | "solution";
 	sourceOrganizationId?: string | null;
-	resumeSourceScope?: string | null;
+	inventoryPending?: boolean;
+	onLoadingChange?: (busy: boolean) => void;
 	initialSetup?: GitAppSetup | null;
 	onCallbackSettled?: () => void;
 	onPurposeDetected?: (
@@ -111,6 +119,21 @@ export function GitHubAppSetup({
 	const [refreshFailed, setRefreshFailed] = useState(false);
 	const returningFromGitHub = useRef(false);
 	const [returnPending, setReturnPending] = useState(false);
+	useLayoutEffect(() => {
+		onLoadingChange?.(
+			!hidden &&
+				!inventoryPending &&
+				(pending || refreshing || returnPending),
+		);
+		return () => onLoadingChange?.(false);
+	}, [
+		hidden,
+		inventoryPending,
+		pending,
+		refreshing,
+		returnPending,
+		onLoadingChange,
+	]);
 	const [saved, setSaved] = useState(false);
 
 	function acceptAccess(result: GitAppSetup) {
@@ -306,6 +329,7 @@ export function GitHubAppSetup({
 	useEffect(() => {
 		if (
 			!returnPending ||
+			inventoryPending ||
 			pending ||
 			hidden ||
 			confirmingRemove ||
@@ -314,8 +338,31 @@ export function GitHubAppSetup({
 			return;
 		const frame = window.requestAnimationFrame(refreshOnReturn);
 		return () => window.cancelAnimationFrame(frame);
-	}, [returnPending, pending, hidden, confirmingRemove, refreshing]);
+	}, [
+		returnPending,
+		pending,
+		hidden,
+		confirmingRemove,
+		refreshing,
+		inventoryPending,
+	]);
 
+	function alreadyConnected(item: GitAppSetup) {
+		const scope =
+			item.purpose === "solution"
+				? (item.source_organization_id ?? null)
+				: (homeScope ?? null);
+		return (
+			!!item.app_id &&
+			connections?.some(
+				(c) =>
+					c.auth_kind === "app" &&
+					c.enabled &&
+					c.app_id === item.app_id &&
+					c.organization_id === scope,
+			)
+		);
+	}
 	function loadSetup() {
 		void perform(async () => {
 			setSetupReadFailed(false);
@@ -370,13 +417,24 @@ export function GitHubAppSetup({
 					if (initialSetup !== undefined) current = initialSetup;
 					else {
 						const latest = await getGitAppSetup(purpose);
+						const seen = new Set<string>();
 						const rows = latest
 							? [latest, ...(latest.other_setups ?? [])].filter(
-									(item) =>
-										item.stage !== "connected" &&
-										(resumeSourceScope === undefined ||
-											(item.source_organization_id ??
-												null) === resumeSourceScope),
+									(item) => {
+										if (
+											item.stage === "connected" ||
+											alreadyConnected(item)
+										)
+											return false;
+										if (!item.app_id) return true;
+										const key = JSON.stringify([
+											item.app_id,
+											item.source_organization_id ?? null,
+										]);
+										if (seen.has(key)) return false;
+										seen.add(key);
+										return true;
+									},
 								)
 							: [];
 						setAttempts(rows);
@@ -414,12 +472,12 @@ export function GitHubAppSetup({
 	}
 
 	useEffect(() => {
-		if (initialized.current) return;
+		if (initialized.current || inventoryPending) return;
 		initialized.current = true;
 		loadSetup();
 		// This component owns one setup attempt; parent keys start another.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	}, [inventoryPending]);
 
 	const activeSetup = setup?.stage !== "connected" ? setup : null;
 	const rows = activeSetup
@@ -429,7 +487,15 @@ export function GitHubAppSetup({
 				)
 			: [activeSetup]
 		: [];
-	if (hidden || (!activeSetup && !error && (hideRegistration || saved)))
+	if (
+		hidden ||
+		(inventoryPending && !error) ||
+		(hideRegistration &&
+			activeSetup &&
+			alreadyConnected(activeSetup) &&
+			!error) ||
+		(!activeSetup && !error && (hideRegistration || saved))
+	)
 		return null;
 	const canChooseMethod =
 		!expired &&
@@ -508,21 +574,7 @@ export function GitHubAppSetup({
 				const selected = activeSetup?.setup_id === next.setup_id;
 				const ended = Date.parse(next.expires_at) <= (loadedAt ?? 0);
 				if (selected && !ended) return null;
-				const scope =
-					next.purpose === "solution"
-						? (next.source_organization_id ?? null)
-						: (homeScope ?? null);
-				const savedApp =
-					!next.registration_saved && next.app_id
-						? connections?.find(
-								(source) =>
-									source.app_id === next.app_id &&
-									source.enabled &&
-									source.organization_id === scope,
-							)
-						: undefined;
 				const reconnect =
-					!!savedApp ||
 					next.recovery === "reauthorize" ||
 					(next.registration_saved && next.stage !== "ready");
 				const label = next.app_name ?? "App Registration";
@@ -591,17 +643,8 @@ export function GitHubAppSetup({
 										disabled={pending}
 										onClick={() =>
 											void perform(async () => {
-												const current = savedApp
-													? await reuseSolutionGitApp(
-															scope,
-															savedApp.workspace_bound &&
-																!savedApp.workspace_repository
-																? undefined
-																: savedApp.id,
-														)
-													: next;
 												await authorize(
-													current.setup_id,
+													next.setup_id,
 													true,
 												);
 											})

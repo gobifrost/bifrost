@@ -1,10 +1,11 @@
+import { toast } from "sonner";
 import type { components } from "@/lib/v1";
 import {
 	Collapsible,
 	CollapsibleTrigger,
 	CollapsibleContent,
 } from "@/components/ui/collapsible";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	DropdownMenu,
@@ -33,6 +34,16 @@ import { useOrganizations } from "@/hooks/useOrganizations";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { useAuth } from "@/contexts/AuthContext";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
+import {
+	AlertDialog,
+	AlertDialogContent,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogCancel,
+	AlertDialogAction,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -84,6 +95,7 @@ function focusSetup(heading: HTMLHeadingElement | null) {
 }
 export function GitHubConnections({
 	children,
+	onLoadingChange,
 	callbackPending = false,
 	connectedSourceId,
 	callbackSetup,
@@ -95,6 +107,7 @@ export function GitHubConnections({
 	onClose,
 }: {
 	children?: React.ReactNode;
+	onLoadingChange?: (busy: boolean) => void;
 	callbackPending?: boolean;
 	connectedSourceId?: string | null;
 	callbackSetup?: GitAppSetup;
@@ -118,7 +131,27 @@ export function GitHubConnections({
 	const checking = callbackPending || sources.isFetching || sources.isPending;
 	const inventory = checking || sources.isError ? undefined : sources.data;
 	const [expanded, setExpanded] = useState<string[] | null>(null);
-	const { data: organizations } = useOrganizations();
+	const [returnGroup, setReturnGroup] = useState<string | null>(null);
+	useEffect(() => {
+		if (!returnGroup || !inventory || !document.hasFocus()) return;
+		const frame = requestAnimationFrame(() => {
+			if (document.activeElement === document.body) {
+				document
+					.querySelector<HTMLButtonElement>(
+						`[data-app-group="${CSS.escape(returnGroup)}"]`,
+					)
+					?.focus();
+			}
+			setReturnGroup(null);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [returnGroup, inventory]);
+	const { data: organizations, isFetching: orgsLoading } = useOrganizations();
+	const [historyLoading, setHistoryLoading] = useState(false);
+	useLayoutEffect(() => {
+		onLoadingChange?.(!!orgsLoading || historyLoading);
+		return () => onLoadingChange?.(false);
+	}, [orgsLoading, historyLoading, onLoadingChange]);
 	const orgName = useOrganizationName(organizations);
 	const cache = useQueryClient();
 	const access = inventory?.access;
@@ -205,14 +238,68 @@ export function GitHubConnections({
 	const openGroups =
 		expanded ??
 		connectionGroups
-			.filter((group) =>
-				group.connections.some((c) => c.id === connectedSourceId),
+			.filter(
+				(group) =>
+					group.connections.some((c) => c.id === connectedSourceId) ||
+					(!!inventory?.installations?.[
+						String(group.connections[0].app_id)
+					] &&
+						group.connections.some(
+							(c) => c.enabled && !c.webhook_enabled,
+						)) ||
+					inventory?.installations?.[
+						String(group.connections[0].app_id)
+					]?.some(
+						(a) =>
+							!group.connections.some(
+								(c) => c.installation_id === a.id,
+							),
+					),
 			)
 			.map((group) => group.key);
 
-	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
-		callbackSetup,
+	const [repairSource, setRepairSource] = useState<SolutionGitSource | null>(
+		null,
 	);
+	const [draft, setDraft] = useState<GitAppSetup | null>(
+		callbackSetup ?? null,
+	);
+	const matchingRegistration = draft?.app_id
+		? inventory?.connections.find(
+				(c) =>
+					c.enabled &&
+					c.auth_kind === "app" &&
+					c.app_id === draft.app_id &&
+					c.organization_id ===
+						(draft.source_organization_id ?? null),
+			)
+		: undefined;
+	// For a scoped installation callback without an installation ID, only the
+	// user can resolve which newly visible account belongs to that scope.
+	const scopedChoices =
+		matchingRegistration &&
+		draft?.stage === "repository" &&
+		!Object.hasOwn(inventory?.installations ?? {}, String(draft.app_id))
+			? draft.installations.filter(
+					(item) =>
+						!inventory?.connections.some(
+							(c) =>
+								c.app_id === draft.app_id &&
+								c.organization_id ===
+									matchingRegistration.organization_id &&
+								c.installation_id === item.id,
+						),
+				)
+			: [];
+	const existingDraftSource = scopedChoices.length
+		? undefined
+		: matchingRegistration;
+	useEffect(() => {
+		if (open && existingDraftSource) {
+			setOpen(false);
+			onClose();
+		}
+	}, [open, existingDraftSource, setOpen, onClose]);
 	const [usingToken, setUsingToken] = useState(
 		!callbackSetup && initialAuth === "token",
 	);
@@ -275,8 +362,9 @@ export function GitHubConnections({
 						<GitHubHelp label="About Connection Access">
 							A connection can only be used by Solutions in its
 							organization. Global connections are for global
-							installs only. Workspace Sync uses your current
-							organization.
+							installs only. GitHub controls repository access.
+							Newly discovered accounts are available to Solutions
+							without enabling Workspace writes.
 						</GitHubHelp>
 					</div>
 					<Button
@@ -317,16 +405,9 @@ export function GitHubConnections({
 						{sources.error.message}
 					</p>
 				)}
-				{checking && <p role="status">Checking GitHub access…</p>}
-				{!checking &&
-					!sources.isError &&
-					!connectionGroups.length &&
-					!tokenRepo &&
-					!open && (
-						<p className="text-sm text-muted-foreground">
-							No saved connections.
-						</p>
-					)}
+				{checking && !onLoadingChange && (
+					<p role="status">Checking GitHub access…</p>
+				)}
 				{!checking && tokenRepo && (
 					<div className="flex flex-wrap items-center gap-2 text-sm">
 						<strong>Personal Access Token</strong>
@@ -349,6 +430,44 @@ export function GitHubConnections({
 							group.connections.find(
 								(c) => c.auth_kind === "app" && c.enabled,
 							);
+						const installed =
+							registration &&
+							inventory?.installations?.[
+								String(registration.app_id)
+							];
+						const additional =
+							installed?.filter(
+								(a) =>
+									!group.connections.some(
+										(c) => c.installation_id === a.id,
+									),
+							) ?? [];
+						const count =
+							installed?.length ??
+							group.connections.filter(
+								(c) =>
+									c.enabled &&
+									access?.[c.id]?.status !== "revoked",
+							).length;
+						const issues = group.connections
+							.map(accessIssue)
+							.filter(Boolean);
+						const affected = issues.length + additional.length;
+						const issueSummary =
+							installed === null || !affected
+								? null
+								: affected === group.connections.length &&
+									  !additional.length &&
+									  new Set(issues).size === 1
+									? issues[0]
+									: affected === 1
+										? "1 Account Needs Attention"
+										: affected + " Accounts Need Attention";
+						const missingHook =
+							!!installed &&
+							group.connections.some(
+								(c) => c.enabled && !c.webhook_enabled,
+							);
 						return (
 							<Collapsible
 								key={group.key}
@@ -367,7 +486,10 @@ export function GitHubConnections({
 								className="min-w-0"
 							>
 								<div className="flex items-center gap-1">
-									<CollapsibleTrigger className="group/app flex min-w-0 flex-1 items-center gap-3 rounded-md py-2 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring">
+									<CollapsibleTrigger
+										data-app-group={group.key}
+										className="group/app flex min-w-0 flex-1 items-center gap-3 rounded-md py-2 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring"
+									>
 										<span className="shrink-0 rounded-md bg-primary/10 p-2 text-primary">
 											<Github
 												className="size-5"
@@ -377,23 +499,14 @@ export function GitHubConnections({
 										<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
 											<span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
 												{group.name}
-												{Array.from(
-													new Set(
-														group.connections.map(
-															accessIssue,
-														),
-													),
-												).map(
-													(issue) =>
-														issue && (
-															<Badge
-																key={issue}
-																variant="warning"
-															>
-																{issue}
-															</Badge>
-														),
-												)}
+												{!openGroups.includes(
+													group.key,
+												) &&
+													issueSummary && (
+														<Badge variant="warning">
+															{issueSummary}
+														</Badge>
+													)}
 												{group.connections.every(
 													(c) => !c.enabled,
 												) && (
@@ -423,12 +536,25 @@ export function GitHubConnections({
 												{group.connections[0]
 													.auth_kind !== "pat" && (
 													<span className="inline-flex items-center gap-1 text-info">
-														{group.connections
-															.length === 1
-															? "1 Installation"
-															: group.connections
-																	.length +
-																" Installations"}
+														{installed === null
+															? "Installations Unverified"
+															: group.connections.some(
+																		(c) =>
+																			access?.[
+																				c
+																					.id
+																			]
+																				?.status ===
+																			"revoked",
+																  )
+																? count === 1
+																	? "1 Active Installation"
+																	: count +
+																		" Active Installations"
+																: count === 1
+																	? "1 Installation"
+																	: count +
+																		" Installations"}
 														<ChevronDown
 															aria-hidden="true"
 															className="size-3.5 shrink-0 transition-transform motion-reduce:transition-none group-data-[state=open]/app:rotate-180"
@@ -479,29 +605,47 @@ export function GitHubConnections({
 												align="end"
 												className="w-60"
 											>
-												<DropdownMenuItem
-													onSelect={() =>
-														void perform(
-															async () => {
-																const setup =
-																	await reuseSolutionGitApp(
-																		group.scope,
-																		registration.workspace_bound
-																			? undefined
-																			: registration.id,
+												{registration.installation_slug ? (
+													<DropdownMenuItem asChild>
+														<a
+															onClick={() =>
+																setReturnGroup(
+																	group.key,
+																)
+															}
+															href={`https://github.com/apps/${encodeURIComponent(registration.installation_slug)}/installations/new`}
+															target="_blank"
+															rel="noopener noreferrer"
+														>
+															<Plus />
+															Add Installation
+														</a>
+													</DropdownMenuItem>
+												) : (
+													<DropdownMenuItem
+														onSelect={() =>
+															void perform(
+																async () => {
+																	const setup =
+																		await reuseSolutionGitApp(
+																			group.scope,
+																			registration.workspace_bound
+																				? undefined
+																				: registration.id,
+																		);
+																	window.location.assign(
+																		await gitAppInstallationUrl(
+																			setup,
+																		),
 																	);
-																window.location.assign(
-																	await gitAppInstallationUrl(
-																		setup,
-																	),
-																);
-															},
-														)
-													}
-												>
-													<Plus />
-													Add Installation
-												</DropdownMenuItem>
+																},
+															)
+														}
+													>
+														<Plus />
+														Add Installation
+													</DropdownMenuItem>
+												)}
 												<DropdownMenuSeparator />
 												<DropdownMenuItem asChild>
 													<a
@@ -519,6 +663,27 @@ export function GitHubConnections({
 								</div>
 								<CollapsibleContent>
 									<div className="space-y-1 pl-2 sm:pl-12">
+										{installed === null && (
+											<p className="py-1 text-sm text-muted-foreground">
+												GitHub couldn’t confirm the
+												installation list. Bifrost
+												checks again when you return to
+												this page.
+											</p>
+										)}
+										{additional.map((a) => (
+											<div
+												key={a.id}
+												className="flex min-h-9 items-center justify-between gap-2 pr-9 text-sm"
+											>
+												<strong className="[overflow-wrap:anywhere]">
+													{a.account}
+												</strong>
+												<Badge variant="warning">
+													Access Unverified
+												</Badge>
+											</div>
+										))}
 										{group.connections.map((c) => (
 											<div
 												key={c.id}
@@ -706,6 +871,8 @@ export function GitHubConnections({
 																			</DropdownMenuItem>
 																			{c.auth_kind !==
 																				"pat" &&
+																				(!installed ||
+																					c.webhook_enabled) &&
 																				c.enabled && (
 																					<DropdownMenuItem
 																						onSelect={() => {
@@ -806,22 +973,98 @@ export function GitHubConnections({
 												</div>
 											</div>
 										))}
+										{registration && missingHook && (
+											<div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-sm">
+												<span className="text-muted-foreground">
+													Webhook signing needs
+													repair.
+												</span>
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={pending}
+													onClick={() =>
+														setRepairSource(
+															registration,
+														)
+													}
+												>
+													Repair Webhook
+												</Button>
+											</div>
+										)}
 									</div>
 								</CollapsibleContent>
 							</Collapsible>
 						);
 					})}
 				</div>
-				{children}
-				{!open && !callbackPending && (
-					<GitHubAppSetup
-						purpose="solution"
-						hideRegistration
-						homeScope={home}
-						onConnectionSaved={refresh}
-						connections={inventory?.connections}
-					/>
-				)}
+				<AlertDialog
+					open={!!repairSource}
+					onOpenChange={(v) => {
+						if (!v) setRepairSource(null);
+					}}
+				>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>
+								Repair Webhook Signing?
+							</AlertDialogTitle>
+							<AlertDialogDescription>
+								Restore signing for all installations of{" "}
+								{repairSource?.app_name} in{" "}
+								{orgName(repairSource?.organization_id ?? null)}
+								. If no key is saved, Bifrost will replace the
+								webhook secret on GitHub. This can interrupt
+								other receivers.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						<AlertDialogFooter>
+							<AlertDialogCancel>Cancel</AlertDialogCancel>
+							<AlertDialogAction
+								onClick={() => {
+									if (!repairSource) return;
+									void perform(async () => {
+										await configureGitAppWebhook(
+											repairSource.id,
+											repairSource.organization_id,
+											null,
+										);
+										await refresh();
+										toast.success(
+											"Webhook signing restored.",
+										);
+									});
+								}}
+							>
+								Restore Signing
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
+				<div className="contents">
+					{!checking &&
+						!sources.isError &&
+						!connectionGroups.length &&
+						!tokenRepo &&
+						!open && (
+							<p className="hidden text-sm text-muted-foreground only:block">
+								No saved connections.
+							</p>
+						)}
+					{children}
+					{!open && !callbackPending && (
+						<GitHubAppSetup
+							purpose="solution"
+							hideRegistration
+							onLoadingChange={setHistoryLoading}
+							inventoryPending={!inventory}
+							homeScope={home}
+							onConnectionSaved={refresh}
+							connections={inventory?.connections}
+						/>
+					)}
+				</div>
 				{webhookSource && (
 					<form
 						className="space-y-3 rounded-md border bg-muted/20 p-4"
@@ -907,7 +1150,7 @@ export function GitHubConnections({
 						)}
 					</form>
 				)}
-				{open && (
+				{open && !existingDraftSource && (!draft || !!inventory) && (
 					<div className="space-y-3">
 						<h4
 							className={draft ? "sr-only" : "font-medium"}
@@ -972,8 +1215,15 @@ export function GitHubConnections({
 									void refresh();
 								}}
 								onSetupRemoved={close}
-								initialSetup={draft}
-								resumeSourceScope={scope}
+								initialSetup={
+									draft && scopedChoices.length
+										? {
+												...draft,
+												installations: scopedChoices,
+											}
+										: draft
+								}
+								onLoadingChange={setHistoryLoading}
 								connections={inventory?.connections}
 							/>
 						) : (
@@ -1152,7 +1402,11 @@ function AccountDetails({
 					{!c.enabled
 						? "Disconnected"
 						: (issue ??
-							(c.can_write ? "Read and Write" : "Read Only"))}
+							(live?.contents === "write" && !c.can_write
+								? "Solutions Only"
+								: c.can_write
+									? "Read and Write"
+									: "Read Only"))}
 				</Badge>
 			</div>
 			{verified && repos.length > 0 && (

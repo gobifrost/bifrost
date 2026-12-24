@@ -370,7 +370,11 @@ async def test_pending_workspace_authorization_saves_only_the_selected_installat
         e2e_client.delete("/api/github/app/setup/" + reuse.json()["setup_id"], headers=headers)
     finally:
         await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
+        await db_session.execute(delete(SystemConfig).where(
+            SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"],
+        ))
         await db_session.commit()
+
 
 @pytest.mark.asyncio
 async def test_existing_connection_uses_live_grant_without_conversion_or_binding(
@@ -386,6 +390,7 @@ async def test_existing_connection_uses_live_grant_without_conversion_or_binding
     response = e2e_client.get("/api/github/connections?all_scopes=true", headers=headers)
     assert response.status_code == 200
     current = next(c for c in response.json()["connections"] if c["id"] == source["source_id"])
+    assert str(current["app_id"]) not in response.json()["installations"]
     assert {repo["id"] for repo in current["repositories"]} == {1618, 1619}
     assert current["organization_id"] == org1["id"] and not current["can_write"]
     assert not current["workspace_bound"] and not current["solution_bindings"]
@@ -395,3 +400,54 @@ async def test_existing_connection_uses_live_grant_without_conversion_or_binding
     assert denied.status_code == 403
     await db_session.refresh(row)
     assert row.value_bytes == before
+
+
+@pytest.mark.asyncio
+async def test_provider_inventory_recovers_live_installation_without_oauth_or_binding(
+    e2e_client, platform_admin, org1, db_session,
+):
+    from src.core.constants import PROVIDER_ORG_ID
+
+    headers = platform_admin.headers
+    setup = setup_source(e2e_client, platform_admin, str(PROVIDER_ORG_ID))
+    old_id = UUID(setup["source_id"])
+    row = await db_session.get(SystemConfig, old_id)
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    # Preserve the App registration but simulate an old, now removed installation.
+    payload.update(installation_id=2717, installation_account="former", can_write=True)
+    row.key = f"{payload['app']['id']}:2717"
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    await db_session.commit()
+    try:
+        current_id = None
+        for _ in range(2):
+            response = e2e_client.get("/api/github/connections?all_scopes=true", headers=headers)
+            assert response.status_code == 200
+            assert "private_key" not in response.text and "client_secret" not in response.text
+            result = response.json()
+            assert result["access"][str(old_id)]["status"] == "revoked"
+            current, = [c for c in result["connections"] if c["installation_id"] == 2718]
+            assert result["access"][current["id"]]["status"] == "verified"
+            assert current["installation_slug"] == "fixture-git-app"
+            assert {repo["id"] for repo in current["repositories"]} == {1618, 1619}
+            assert current["organization_id"] == str(PROVIDER_ORG_ID)
+            assert not current["workspace_bound"] and not current["solution_bindings"] and not current["can_write"]
+            if current_id:
+                assert current_id == current["id"]
+            current_id = current["id"]
+        listed = e2e_client.get("/api/solutions/git-sources", headers=headers,
+                                params={"organization_id": str(PROVIDER_ORG_ID)})
+        assert current_id in {item["id"] for item in listed.json()["sources"]}
+        foreign = e2e_client.get("/api/solutions/git-references", headers=headers, params={
+            "organization_id": org1["id"], "source_id": current_id,
+            "repository_url": "https://github.com/thin-git-app/solutions"})
+        assert foreign.status_code == 404
+    finally:
+        await db_session.execute(delete(SystemConfig).where(
+            SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"],
+        ))
+        await db_session.execute(delete(SystemConfig).where(
+            SystemConfig.category == "github_solution_source", SystemConfig.organization_id == PROVIDER_ORG_ID,
+            SystemConfig.key.in_(["314159:2717", "314159:2718"]),
+        ))
+        await db_session.commit()

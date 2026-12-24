@@ -304,14 +304,16 @@ export function saveSolutionToken(
 export function configureGitAppWebhook(
 	sourceId: string,
 	scope: string | null,
-	webhookSecret: string,
+	webhookSecret: string | null,
 ) {
 	return request<components["schemas"]["GitAppWebhookSetupResponse"]>(
 		"/api/github/app/webhook",
 		{
 			source_id: sourceId,
 			organization_id: scope,
-			webhook_secret: webhookSecret,
+			...(webhookSecret === null
+				? { repair: true }
+				: { repair: false, webhook_secret: webhookSecret }),
 		} satisfies components["schemas"]["GitAppWebhookSetupRequest"],
 	);
 }

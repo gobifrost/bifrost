@@ -692,3 +692,65 @@ async def test_reconnecting_is_limited_to_the_selected_installation(monkeypatch)
     save.assert_awaited_once()
     assert save.await_args.args[1]["installation_id"] == 8
     assert save.await_args.args[2] == scope
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["missing", "shared", "foreign_url", "foreign_scope"])
+async def test_webhook_recovery_is_app_wide_and_destination_bound(monkeypatch, scenario):
+    scope = uuid4()
+    rows = []
+    for index in range(2):
+        identity = {"id": 42}
+        if scenario == "shared" and index == 0:
+            identity["webhook_secret"] = "existing"
+        rows.append(SimpleNamespace(
+            organization_id=uuid4() if scenario == "foreign_scope" and index else scope,
+            value_bytes=_get_fernet().encrypt(json.dumps({"app": identity}).encode()),
+        ))
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: rows))), flush=AsyncMock())
+    monkeypatch.setattr(app, "app_jwt", lambda _: "jwt")
+    monkeypatch.setattr(app, "github_webhook_url", lambda: "https://local.test/api/github/webhook")
+    request = AsyncMock(return_value={"url": "https://other.test" if scenario == "foreign_url" else app.github_webhook_url(),
+                                     "secret": "********"})
+    monkeypatch.setattr(app, "_request", request)
+    if scenario.startswith("foreign"):
+        with pytest.raises(HTTPException):
+            await app._repair_app_webhook(db, {"id": 42}, scope)
+        assert all(call.args[0] != "PATCH" for call in request.await_args_list)
+        return
+    await app._repair_app_webhook(db, {"id": 42}, scope)
+    secrets = {json.loads(_get_fernet().decrypt(row.value_bytes))["app"]["webhook_secret"] for row in rows}
+    assert len(secrets) == 1
+    if scenario == "shared":
+        assert secrets == {"existing"} and request.await_count == 1
+    else:
+        assert request.await_args.args == ("PATCH", "/app/hook/config", "jwt")
+        assert request.await_args.kwargs["data"] == {"secret": next(iter(secrets))}
+
+
+def test_webhook_repair_requires_an_explicit_operation():
+    from shared.models import GitAppWebhookSetupRequest
+
+    source_id = uuid4()
+    with pytest.raises(ValidationError):
+        GitAppWebhookSetupRequest(source_id=source_id)
+    with pytest.raises(ValidationError):
+        GitAppWebhookSetupRequest(source_id=source_id, repair=True, webhook_secret="fixture-signing-secret")
+    explicit = GitAppWebhookSetupRequest(source_id=source_id, repair=True)
+    assert explicit.webhook_secret is None
+
+
+@pytest.mark.asyncio
+async def test_installation_selection_uses_only_visible_github_ids(monkeypatch):
+    request = AsyncMock(return_value={"permissions": {"contents": "write"}})
+    monkeypatch.setattr(app, "_request", request)
+    monkeypatch.setattr(app, "app_jwt", lambda _: "test")
+    payload = {"app": {}, "installations": [{"id": 7}, {"id": 8}]}
+    with pytest.raises(HTTPException) as denied:
+        await app._verify_installation(payload, 9, False)
+    assert denied.value.status_code == 403
+    request.assert_not_awaited()
+    selected = await app._verify_installation(payload, 8, True)
+    assert selected == (8, True)
+    request.assert_awaited_once_with("GET", "/app/installations/8", "test")

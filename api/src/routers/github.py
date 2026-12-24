@@ -206,8 +206,12 @@ async def configure_app_webhook(
 ) -> GitAppWebhookSetupResponse:
     scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
     await authorize_source_scope(db, user, scope)
+    if body.repair:
+        caller = await load_caller(db, user)
+        if not caller.is_platform_admin or caller.is_execution_credential:
+            raise HTTPException(403, "Only a platform administrator can repair App webhook signing.")
     source, webhook_url = await github_git_app.configure_source_webhook(
-        db, body.source_id, scope, body.webhook_secret.get_secret_value()
+        db, body.source_id, scope, body.webhook_secret.get_secret_value() if body.webhook_secret else None
     )
     return GitAppWebhookSetupResponse(source=source, webhook_url=webhook_url)
 
@@ -255,6 +259,7 @@ async def get_connections(
     from shared.solution_git_sources import (
         list_connections,
         list_connections_in_authorized_scopes,
+        discover_installations,
         reconcile_connection_access,
     )
     if all_scopes:
@@ -265,9 +270,13 @@ async def get_connections(
             user_reach(caller),
             ctx.org_id,
         )
+        access = await reconcile_connection_access(db, connections)
+        # A scoped Solution permission alone cannot expose other tenants' installations.
+        installations = await discover_installations(db, connections, access, user.email) if (
+            caller.is_platform_admin and not caller.is_execution_credential
+        ) else {}
         return GitHubConnections(
-            connections=connections,
-            access=await reconcile_connection_access(db, connections),
+            connections=connections, access=access, installations=installations,
         )
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)

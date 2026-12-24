@@ -89,6 +89,8 @@ export function GitHub() {
 				({ id }) => id === connectionJob?.notification_id,
 			)?.status,
 	);
+	const [workspaceLoading, setWorkspaceLoading] = useState(false);
+	const [accountsLoading, setAccountsLoading] = useState(false);
 	const [appSetupId, setAppSetupId] = useState<string | null>(null);
 	const { user } = useAuth();
 	const [callbackPending, setCallbackPending] = useState(() =>
@@ -593,6 +595,7 @@ export function GitHub() {
 
 	const appSetup = (
 		<GitHubAppSetup
+			onLoadingChange={setWorkspaceLoading}
 			onPurposeDetected={resumeAppSetup}
 			onCallbackSettled={() => setCallbackPending(false)}
 			homeScope={user?.organizationId ?? null}
@@ -602,6 +605,7 @@ export function GitHub() {
 				toast.success("GitHub account connected.");
 			}}
 			hideRegistration
+			inventoryPending={!inventory && !callbackPending}
 			connections={inventory?.connections}
 			initialSetup={
 				resumedAppSetup?.purpose === "workspace"
@@ -612,8 +616,15 @@ export function GitHub() {
 			onSetupRemoved={() => setResumedAppSetup(undefined)}
 		/>
 	);
-	return (
-		<div className="space-y-5">
+	const busy = !!(
+		checking ||
+		configFetching ||
+		reposFetching ||
+		workspaceLoading ||
+		accountsLoading
+	);
+	const content = (
+		<div className="space-y-5" hidden={busy}>
 			{readError}
 			<header className="space-y-1">
 				<h2 className="flex items-center gap-2 text-xl font-semibold">
@@ -626,6 +637,7 @@ export function GitHub() {
 			</header>
 			<GitHubConnections
 				key={resumedAppSetup?.setup_id ?? "initial"}
+				onLoadingChange={setAccountsLoading}
 				callbackPending={callbackPending}
 				connectedSourceId={
 					resumedAppSetup?.stage === "connected"
@@ -1376,5 +1388,19 @@ export function GitHub() {
 				}}
 			/>
 		</div>
+	);
+	return (
+		<>
+			{busy && (
+				<div
+					role="status"
+					className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground"
+				>
+					<Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+					Checking GitHub access…
+				</div>
+			)}
+			{content}
+		</>
 	);
 }

@@ -1995,6 +1995,10 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.routers.files._test_principal": (2, "actor_facts"),
     "src.routers.forms.execute_startup_workflow": (3, "internal_authorized_resource"),
     "src.routers.forms.submit_form": (5, "internal_authorized_resource"),
+    # Only interactive Platform Admins may repair App-wide signing or discover
+    # new installations. Scoped access to existing connections is checked separately.
+    "src.routers.github.configure_app_webhook": (1, "route"),
+    "src.routers.github.get_connections": (1, "route"),
     "src.routers.integrations.test_integration_connection": (2, "actor_facts"),
     "src.routers.mcp.get_mcp_asgi_app": (1, "internal_authorized_resource"),
     "src.routers.policy_rules.list_policy_rules": (1, "internal_authorized_resource"),

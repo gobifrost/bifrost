@@ -89,28 +89,36 @@ test("registers and authorizes an App from Connections", async ({
 		if (latest.ok()) {
 			const existing = (await latest.json()) as {
 				setup_id?: string;
+				stage?: string;
 			} | null;
-			if (existing?.setup_id)
+			if (existing?.setup_id && existing.stage !== "connected")
 				await api.delete(`/api/github/app/setup/${existing.setup_id}`);
 		}
 		const connections = await api.get(
 			"/api/github/connections?all_scopes=true",
 		);
-		if (connections.ok()) {
-			const { connections: rows } = (await connections.json()) as {
-				connections: Array<{
-					id: string;
-					app_name?: string;
-					organization_id: string | null;
-				}>;
+		expect(connections.ok()).toBeTruthy();
+		const { connections: rows } = (await connections.json()) as {
+			connections: Array<{
+				id: string;
+				app_name?: string;
+				organization_id: string | null;
+			}>;
+		};
+		const source = rows.find(
+			(row) => row.app_name === "Bifrost Fixture App",
+		);
+		if (source) {
+			const path = `/api/github/app/solution-sources/${source.id}`;
+			const params = {
+				organization_id: source.organization_id ?? "GLOBAL",
 			};
-			const source = rows.find(
-				(row) => row.app_name === "Bifrost Fixture App",
-			);
-			if (source)
-				await api.delete(
-					`/api/github/app/solution-sources/${source.id}/credentials?organization_id=${source.organization_id ?? "GLOBAL"}`,
-				);
+			const disconnected = await api.delete(path, { params });
+			expect(disconnected.status()).toBe(204);
+			const removed = await api.delete(`${path}/credentials`, {
+				params,
+			});
+			expect(removed.status()).toBe(204);
 		}
 	}
 });
@@ -317,14 +325,17 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		auth_kind: "app",
 		repositories: [repository],
 	};
-	const installations = accounts.map(({ id, account }) => ({
-		...source,
-		id: String(id),
-		installation_id: id,
-		installation_account: account,
-		name: account,
-		repositories: id === 23 ? [repository] : [],
-	}));
+	const installations = () =>
+		liveAccounts.map(({ id, account }) => ({
+			...source,
+			id: String(id),
+			installation_id: id,
+			installation_account: account,
+			name: account,
+			repositories: id === 23 ? [repository] : [],
+		}));
+	let holdInventory = Promise.resolve();
+	let liveAccounts = accounts;
 	let saved = false;
 	await page.route("**/api/github/**", async (route) => {
 		const request = route.request();
@@ -334,12 +345,14 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 					json: { configured: false, token_saved: false },
 				});
 			case "/api/github/connections":
+				await holdInventory;
 				return route.fulfill({
 					json: {
-						connections: saved ? installations : [],
+						installations: { "77": liveAccounts },
+						connections: saved ? installations() : [],
 						access: saved
 							? Object.fromEntries(
-									installations.map((c) => [
+									installations().map((c) => [
 										c.id,
 										{
 											status: "verified",
@@ -366,7 +379,19 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 					},
 				});
 			case "/api/github/app/setup":
-				return route.fulfill({ json: null });
+				return route.fulfill({
+					json:
+						new URL(request.url()).searchParams.get("purpose") ===
+						"solution"
+							? {
+									...draft,
+									stage: "authorization",
+									other_setups: [
+										{ ...draft, setup_id: "older" },
+									],
+								}
+							: null,
+				});
 			default:
 				throw new Error(
 					"Unexpected GitHub operation during recovery: " +
@@ -396,6 +421,51 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 	await expect(
 		page.getByText(repository.full_name, { exact: true }),
 	).toBeVisible();
+	await page.reload();
+	await expect(app).toBeVisible();
+	await page.getByRole("button", { name: "Add Connection" }).click();
+	await expect(
+		page.getByLabel("GitHub Owner", { exact: true }),
+	).toBeVisible();
+	await expect(page.getByText("Authorization Required")).toHaveCount(0);
+	await expect(page.getByText("Pending Connections")).toHaveCount(0);
+	await page.getByRole("button", { name: "Close Setup" }).click();
+	await app.click();
+	for (const { account } of accounts)
+		await expect(page.getByText(account, { exact: true })).toHaveCount(1);
+	let release!: () => void;
+	holdInventory = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	liveAccounts = [...accounts, { id: 25, account: "new-installation" }];
+	await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	try {
+		await expect(page.getByText("Checking GitHub access…")).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Add Connection" }),
+		).toBeHidden();
+		await expect(
+			page.getByRole("heading", { name: "Workspace Sync" }),
+		).toBeHidden();
+	} finally {
+		release();
+	}
+	await expect(
+		page.getByRole("button", { name: /4 Installations/ }),
+	).toBeVisible();
+	await expect(
+		page.getByText("new-installation", { exact: true }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", {
+			name: /Authorize Accounts|Sync Installed Accounts|^Connect$/,
+		}),
+	).toHaveCount(0);
+	await page.reload();
+	await expect(
+		page.getByRole("button", { name: /4 Installations/ }),
+	).toHaveCount(1);
+	await expect(page.getByText("Authorization Required")).toHaveCount(0);
 });
 
 test("reconnects an earlier registered App without re-entering its IDs", async ({

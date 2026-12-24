@@ -162,7 +162,7 @@ async def test_all_scopes_endpoint_adds_live_access_to_the_authorized_inventory(
         "contents": "read",
         "settings_url": None,
     }}
-    monkeypatch.setattr(github, "load_caller", AsyncMock(return_value=object()))
+    monkeypatch.setattr(github, "load_caller", AsyncMock(return_value=SimpleNamespace(is_platform_admin=False)))
     monkeypatch.setattr(github, "permitted_organizations", lambda caller, permission: object())
     monkeypatch.setattr(github, "user_reach", lambda caller: object())
     monkeypatch.setattr(
@@ -231,3 +231,121 @@ async def test_installation_metadata_paginates_and_rejects_duplicates(monkeypatc
     assert request.await_args_list[2].kwargs["params"] == {"page": 2, "per_page": 1}
     with pytest.raises(HTTPException, match="inconsistent"):
         await sources._installation_repositories(payload)
+
+
+@pytest.mark.asyncio
+async def test_discovery_reports_new_and_lost_accounts_without_granting_access(monkeypatch):
+    source = _app_connection()
+    source.organization_id = sources.PROVIDER_ORG_ID
+    monkeypatch.setattr(sources, "_reconcile_app_connection", AsyncMock(side_effect=HTTPException(502)))
+    lost = source.model_copy(update={"id": uuid4(), "installation_id": 99})
+    inventory = [source, lost]
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={source.id: {"app": {"id": 42}}}))
+    monkeypatch.setattr(sources, "app_jwt", lambda app: "jwt")
+    pages = AsyncMock(return_value=[{"id": i, "app_id": 42, "account": {"login": f"account-{i}"}} for i in (15, 16, 17)])
+    monkeypatch.setattr(sources, "_pages", pages)
+    access = {str(source.id): sources.GitHubConnectionAccess(status="verified"),
+              str(lost.id): sources.GitHubConnectionAccess(status="unverified")}
+    result = await sources.discover_installations(object(), inventory, access, "admin")
+    pages.assert_awaited_once_with("/app/installations", "jwt", "installations")
+    assert [a.id for a in result[str(source.app_id)] or []] == [15, 16, 17]
+    assert access[str(lost.id)].status == "revoked"
+    assert len(inventory) == 2 and not lost.repositories
+
+
+@pytest.mark.asyncio
+async def test_failed_discovery_does_not_prove_removal(monkeypatch):
+    source = _app_connection()
+    source.organization_id = sources.PROVIDER_ORG_ID
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={source.id: {"app": {"id": 42}}}))
+    monkeypatch.setattr(sources, "app_jwt", lambda app: "jwt")
+    monkeypatch.setattr(sources, "_pages", AsyncMock(side_effect=HTTPException(429)))
+    access = {str(source.id): sources.GitHubConnectionAccess(status="unverified")}
+    result = await sources.discover_installations(object(), [source], access, "admin")
+    assert result[str(source.app_id)] is None
+    assert access[str(source.id)].status == "unverified"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_customer_registration_never_enumerates_other_installations(monkeypatch, mixed):
+    inventory = [_app_connection()]
+    if mixed:
+        inventory.append(_app_connection().model_copy(update={"organization_id": sources.PROVIDER_ORG_ID}))
+    pages = AsyncMock()
+    monkeypatch.setattr(sources, "_pages", pages)
+    result = await sources.discover_installations(object(), inventory, {}, "admin")
+    assert result == {}
+    pages.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_provider_cache_verifies_live_grants_once_and_preserves_disconnected_accounts(monkeypatch):
+    source = _app_connection()
+    source.organization_id = sources.PROVIDER_ORG_ID
+    source.can_write = True
+    inventory = [source, source.model_copy(update={"id": uuid4(), "installation_id": 16, "enabled": False})]
+    payload = {"app": {"id": 42}, "generation": "v1"}
+    db = AsyncMock()
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={source.id: payload}))
+    monkeypatch.setattr(sources, "load_source", AsyncMock(return_value=(source, payload)))
+    monkeypatch.setattr(sources, "app_jwt", lambda app: "jwt")
+    monkeypatch.setattr(sources, "_pages", AsyncMock(return_value=[
+        {"id": i, "app_id": 42, "account": {"login": f"account-{i}"}} for i in (15, 16, 17)
+    ]))
+    request = AsyncMock(side_effect=[
+        {"id": 17, "app_id": 42, "permissions": {"contents": "write"}, "account": {"login": "account-17"}},
+        {"token": "fixture"}, {"total_count": 1, "repositories": [
+            {"id": 3, "full_name": "account-17/new", "private": True, "default_branch": "main"}]},
+    ])
+    monkeypatch.setattr(sources, "_request", request)
+    saved = source.model_copy(update={"id": uuid4(), "installation_id": 17, "can_write": False})
+    save = AsyncMock(return_value=saved)
+    monkeypatch.setattr(sources, "save_installation_source", save)
+    access = {str(source.id): sources.GitHubConnectionAccess(status="verified")}
+    for _ in range(2):
+        await sources.discover_installations(db, inventory, access, "admin")
+    save.assert_awaited_once()
+    assert save.await_args.args[2] == sources.PROVIDER_ORG_ID
+    assert not save.await_args.args[1].get("allow_workspace_write")
+    assert [c.installation_id for c in inventory] == [15, 16, 17]
+    assert not inventory[1].enabled and not saved.workspace_bound and not saved.solution_bindings
+    assert access[str(saved.id)].status == "verified" and saved.repositories[0].id == 3
+    assert request.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("admin,execution", [(False, False), (True, True)])
+async def test_app_discovery_and_webhook_repair_require_interactive_admin(monkeypatch, admin, execution):
+    from shared.models import GitAppWebhookSetupRequest
+
+    caller = SimpleNamespace(is_platform_admin=admin, is_execution_credential=execution)
+    monkeypatch.setattr(github, "load_caller", AsyncMock(return_value=caller))
+    monkeypatch.setattr(github, "permitted_organizations", lambda *_: object())
+    monkeypatch.setattr(github, "user_reach", lambda *_: object())
+    monkeypatch.setattr(github, "authorize_source_scope", AsyncMock())
+    monkeypatch.setattr(sources, "list_connections_in_authorized_scopes", AsyncMock(return_value=[]))
+    discover = AsyncMock()
+    monkeypatch.setattr(sources, "discover_installations", discover)
+    ctx = SimpleNamespace(org_id=sources.PROVIDER_ORG_ID)
+    result = await github.get_connections(user=object(), db=object(), ctx=ctx, all_scopes=True)
+    assert result.installations == {}
+    discover.assert_not_called()
+    with pytest.raises(HTTPException) as caught:
+        await github.configure_app_webhook(
+            GitAppWebhookSetupRequest(source_id=uuid4(), repair=True), object(), ctx, object(),
+        )
+    assert caught.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inventory_deadline_leaves_unchecked_accounts_unverified(monkeypatch):
+    inventory = [_app_connection() for _ in range(10)]
+    monkeypatch.setattr(sources, "INVENTORY_CHECK_SECONDS", 0)
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={}))
+    check = AsyncMock()
+    monkeypatch.setattr(sources, "_reconcile_app_connection", check)
+    result = await sources.reconcile_connection_access(object(), inventory)
+    check.assert_not_called()
+    assert len(result) == 10 and all(value.status == "unverified" for value in result.values())
+    assert all(not source.repositories for source in inventory)
