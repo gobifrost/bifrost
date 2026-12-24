@@ -309,6 +309,12 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 		await page
 			.getByRole("button", { name: "Manage access for thin-git-app" })
 			.click();
+		await expect(
+			page.getByRole("menuitem", { name: "Manage on GitHub" }),
+		).toBeVisible();
+		await expect(
+			page.getByRole("menuitem", { name: "Webhook Settings" }),
+		).toBeVisible();
 		await page
 			.getByRole("menuitem", { name: "Authorize Repositories" })
 			.click();

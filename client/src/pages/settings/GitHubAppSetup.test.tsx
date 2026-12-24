@@ -314,7 +314,7 @@ it("refreshes once on return from GitHub and drops the previous account", async 
 		screen.getByRole("button", { name: "Manage GitHub Access" }),
 	);
 	const install = screen.getByRole("link", {
-		name: "Organization Settings",
+		name: "Install on Another Account",
 	});
 	install.addEventListener("click", (event) => event.preventDefault(), {
 		once: true,

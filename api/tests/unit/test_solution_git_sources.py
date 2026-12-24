@@ -352,3 +352,30 @@ async def test_connection_bindings_are_distinct_from_approved_repositories(conne
         (binding["id"], "Service Catalog", "acme/private-solution")
     ]
     assert not source.workspace_bound
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url,valid", [
+    ("https://github.com/settings/installations/15", True),
+    ("https://github.com/organizations/acme/settings/installations/15", True),
+    ("https://github.com/settings/installations/16", False),
+    ("https://other.example/settings/installations/15", False),
+    (None, False),
+])
+async def test_installation_settings_use_the_stored_installation(monkeypatch, connection, url, valid):
+    row, payload = connection
+    db = AsyncMock()
+    db.execute.return_value = Mock()
+    db.execute.return_value.scalar_one_or_none.return_value = row
+    monkeypatch.setattr(sources, "_payload", lambda _: payload)
+    monkeypatch.setattr(sources, "app_jwt", lambda _: "fixture")
+    request = AsyncMock(return_value={"id": 15, "html_url": url})
+    monkeypatch.setattr(sources, "_request", request)
+    lookup = sources.installation_settings_url(db, row.id, row.organization_id, None)
+    if valid:
+        assert await lookup == url
+    else:
+        with pytest.raises(HTTPException) as error:
+            await lookup
+        assert error.value.status_code == 502
+    request.assert_awaited_once_with("GET", "/app/installations/15", "fixture")

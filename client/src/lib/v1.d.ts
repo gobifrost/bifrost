@@ -13741,6 +13741,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/github/connections/{source_id}/installation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connection Installation Settings */
+        get: operations["connection_installation_settings_api_github_connections__source_id__installation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/": {
         parameters: {
             query?: never;
@@ -23135,6 +23152,11 @@ export interface components {
         GitHubConnections: {
             /** Connections */
             connections: components["schemas"]["SolutionGitSource"][];
+        };
+        /** GitHubInstallationSettings */
+        GitHubInstallationSettings: {
+            /** Url */
+            url: string;
         };
         /**
          * GitHubRepoInfo
@@ -62570,6 +62592,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductUpdatesReceiptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connection_installation_settings_api_github_connections__source_id__installation_get: {
+        parameters: {
+            query?: {
+                organization_id?: string | null;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubInstallationSettings"];
                 };
             };
             /** @description Validation Error */

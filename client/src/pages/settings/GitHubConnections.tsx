@@ -10,7 +10,6 @@ import {
 	DropdownMenuTrigger,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
 	DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -20,7 +19,6 @@ import {
 	Ellipsis,
 	Pencil,
 	Unplug,
-	UserRound,
 	ShieldOff,
 	Globe,
 	Plug,
@@ -45,6 +43,7 @@ import { GitHubAppSetup } from "./GitHubAppSetup";
 import { Github } from "@/components/icons/GithubIcon";
 import {
 	configureGitAppWebhook,
+	getInstallationSettings,
 	disconnectSolutionGitSource,
 	listGitHubConnections,
 	renameGitHubConnection,
@@ -403,36 +402,6 @@ export function GitHubConnections({
 													Add Installation
 												</DropdownMenuItem>
 												<DropdownMenuSeparator />
-												<DropdownMenuLabel className="flex items-center gap-1.5">
-													On GitHub{" "}
-													<ExternalLink
-														aria-hidden="true"
-														className="size-3"
-													/>
-													<span className="sr-only">
-														Links open in a new tab
-													</span>
-												</DropdownMenuLabel>
-												<DropdownMenuItem asChild>
-													<a
-														target="_blank"
-														rel="noreferrer"
-														href="https://github.com/settings/installations"
-													>
-														<UserRound />
-														Personal Installations
-													</a>
-												</DropdownMenuItem>
-												<DropdownMenuItem asChild>
-													<a
-														target="_blank"
-														rel="noreferrer"
-														href="https://github.com/settings/organizations"
-													>
-														<Building2 />
-														Organization Settings
-													</a>
-												</DropdownMenuItem>
 												<DropdownMenuItem asChild>
 													<a
 														target="_blank"
@@ -456,8 +425,8 @@ export function GitHubConnections({
 											>
 												<div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
 													<div className="contents">
-														<div className="flex flex-wrap items-center gap-2">
-															<strong className="text-sm [overflow-wrap:anywhere]">
+														<div className="grid min-w-0 items-center justify-items-start gap-1 sm:grid-cols-[minmax(0,1fr)_9rem] sm:gap-3">
+															<strong className="min-w-0 text-sm [overflow-wrap:anywhere]">
 																{c.auth_kind ===
 																"pat"
 																	? (c.name ??
@@ -648,6 +617,31 @@ export function GitHubConnections({
 																	{c.auth_kind !==
 																		"pat" && (
 																		<>
+																			{c.enabled && (
+																				<DropdownMenuItem
+																					onSelect={() =>
+																						void perform(
+																							async () => {
+																								const {
+																									url,
+																								} =
+																									await getInstallationSettings(
+																										c.id,
+																										c.organization_id,
+																									);
+																								window.location.assign(
+																									url,
+																								);
+																							},
+																						)
+																					}
+																				>
+																					<ExternalLink />
+																					Manage
+																					on
+																					GitHub
+																				</DropdownMenuItem>
+																			)}
 																			<DropdownMenuItem
 																				onSelect={() =>
 																					void perform(
@@ -716,8 +710,8 @@ export function GitHubConnections({
 																					>
 																						<Webhook />
 																						{c.webhook_enabled
-																							? "Update Webhook"
-																							: "Set Up Webhook"}
+																							? "Webhook Settings"
+																							: "Restore Webhook"}
 																					</DropdownMenuItem>
 																				)}
 																			{c.enabled && (
@@ -844,8 +838,9 @@ export function GitHubConnections({
 							{orgName(webhookSource.organization_id)})
 						</h4>
 						<p className="text-sm text-muted-foreground">
-							Use the same secret of at least 20 characters here
-							and in your GitHub App settings.
+							{webhookSource.webhook_enabled
+								? "A webhook secret is saved. Replace it only when rotating the secret in GitHub."
+								: "Bifrost normally configures webhooks during App registration. For this connection, enter the matching secret from your GitHub App settings (at least 20 characters)."}
 						</p>
 						<div className="max-w-lg space-y-2">
 							<Label htmlFor="github-webhook-secret">

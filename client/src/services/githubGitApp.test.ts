@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	getInstallationSettings,
 	saveGitAppConnection,
 	saveSolutionToken,
 	configureGitAppWebhook,
@@ -250,5 +251,18 @@ it("saves only an explicit setup, installation and Bifrost scope", async () => {
 	expect(authFetch).toHaveBeenCalledWith(
 		"/api/github/connections/app",
 		expect.objectContaining({ method: "POST", body: JSON.stringify(body) }),
+	);
+});
+
+it("looks up the installation for the selected connection and scope", async () => {
+	const url =
+		"https://github.com/organizations/team/settings/installations/42";
+	vi.mocked(authFetch).mockResolvedValue(
+		new Response(JSON.stringify({ url })),
+	);
+	expect(await getInstallationSettings("source", "org")).toEqual({ url });
+	expect(authFetch).toHaveBeenCalledWith(
+		"/api/github/connections/source/installation?organization_id=org",
+		undefined,
 	);
 });

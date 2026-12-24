@@ -10,6 +10,7 @@ import {
 	removeSolutionGitSource,
 	configureGitAppWebhook,
 	reuseSolutionGitApp,
+	getInstallationSettings,
 	authorizeGitApp,
 	openGitAppAuthorization,
 } from "@/services/githubGitApp";
@@ -69,6 +70,7 @@ vi.mock("@/services/githubGitApp", () => ({
 	disconnectSolutionGitSource: vi.fn(),
 	removeSolutionGitSource: vi.fn(),
 	reuseSolutionGitApp: vi.fn(),
+	getInstallationSettings: vi.fn(),
 	authorizeGitApp: vi.fn(),
 	openGitAppAuthorization: vi.fn(),
 	configureGitAppWebhook: vi.fn(),
@@ -311,7 +313,7 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
 	await user.click(
-		await screen.findByRole("menuitem", { name: "Set Up Webhook" }),
+		await screen.findByRole("menuitem", { name: "Restore Webhook" }),
 	);
 	await user.type(
 		screen.getByLabelText("Webhook Secret"),
@@ -439,4 +441,33 @@ it("reuses the scoped App and refuses an unexpected installation destination", a
 		"installation link",
 	);
 	expect(authorizeGitApp).not.toHaveBeenCalled();
+});
+
+it("opens settings for the exact account and keeps managed webhooks out of recovery", async () => {
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [{ ...source, webhook_enabled: true }],
+	});
+	vi.mocked(getInstallationSettings).mockRejectedValue(
+		new Error("Installation unavailable"),
+	);
+	const user = userEvent.setup();
+	renderWithProviders(<ManagedConnections />);
+	await user.click(await screen.findByRole("button", { name: /^App.*Home/ }));
+	await user.click(
+		screen.getByRole("button", { name: "Manage access for Team" }),
+	);
+	expect(
+		screen.getByRole("menuitem", { name: "Webhook Settings" }),
+	).toBeVisible();
+	expect(screen.queryByText("Restore Webhook")).toBeNull();
+	await user.click(
+		screen.getByRole("menuitem", { name: "Manage on GitHub" }),
+	);
+	expect(getInstallationSettings).toHaveBeenCalledWith("source", "home");
+	expect(await screen.findByRole("alert")).toHaveTextContent(
+		"Installation unavailable",
+	);
 });

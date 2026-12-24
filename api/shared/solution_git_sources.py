@@ -348,6 +348,31 @@ async def workspace_setup_from_source(
     )
 
 
+async def installation_settings_url(
+    db: AsyncSession, source_id: UUID, scope: UUID | None, home: UUID | None,
+) -> str:
+    """Resolve the exact installation on demand, including legacy workspace rows."""
+    categories = [CATEGORY]
+    if scope == home:
+        categories.append("github")
+    row = (await db.execute(select(SystemConfig).where(
+        SystemConfig.id == source_id, SystemConfig.organization_id == scope,
+        SystemConfig.category.in_(categories),
+    ))).scalar_one_or_none()
+    if row is None or (row.category == "github" and row.key != "integration"):
+        raise fail("GitHub connection not found.", 404)
+    payload = _workspace_payload(row) if row.category == "github" else _payload(row)
+    if not payload or not payload.get("enabled") or payload.get("auth_kind") == "pat":
+        raise fail("Select a connected GitHub App installation.", 409)
+    installation_id = payload["installation_id"]
+    installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
+    url = installation.get("html_url")
+    if (installation.get("id") != installation_id or not isinstance(url, str)
+            or not re.fullmatch(rf"https://github[.]com/(?:organizations/[a-zA-Z0-9_-]+/)?settings/installations/{installation_id}", url)):
+        raise fail("GitHub did not return a valid settings link for this installation.", 502)
+    return url
+
+
 async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None) -> GitAppSetupResponse:
     if source_id:
         _, payload = await load_source(db, source_id, target_scope, allow_disabled=True)

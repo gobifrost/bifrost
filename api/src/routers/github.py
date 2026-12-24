@@ -22,6 +22,7 @@ from shared.models import (
     SolutionGitSource, SolutionGitSources,
 )
 
+from src.models.contracts.github import GitHubInstallationSettings
 from src.core.auth import Context, CurrentActiveUser
 from src.services.authorization.enforce import (
     authorize_operation,
@@ -267,6 +268,17 @@ async def rename_connection(source_id: uuid.UUID, body: GitHubConnectionUpdate, 
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)
     return await rename_source(db, source_id, scope, body.name, user.email)
+
+
+@router.get("/connections/{source_id}/installation", response_model=GitHubInstallationSettings)
+async def connection_installation_settings(
+    source_id: uuid.UUID, user: CurrentActiveUser, ctx: Context, db: DbSession, organization_id: str | None = None,
+) -> GitHubInstallationSettings:
+    from shared.solution_git_sources import installation_settings_url
+
+    scope = query_scope(organization_id, ctx.org_id)
+    await authorize_source_scope(db, user, scope)
+    return GitHubInstallationSettings(url=await installation_settings_url(db, source_id, scope, ctx.org_id))
 
 
 @router.post("/connections/{source_id}/workspace", response_model=GitAppSetupResponse)

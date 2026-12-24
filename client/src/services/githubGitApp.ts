@@ -183,6 +183,13 @@ export function openGitAppAuthorization(url: string) {
 	window.location.assign(target.href);
 }
 
+export const getInstallationSettings = (id: string, scope: string | null) =>
+	request<components["schemas"]["GitHubInstallationSettings"]>(
+		"/api/github/connections/" +
+			encodeURIComponent(id) +
+			"/installation?organization_id=" +
+			encodeURIComponent(scope ?? "GLOBAL"),
+	);
 export const listGitHubConnections = () =>
 	request<components["schemas"]["GitHubConnections"]>(
 		"/api/github/connections?all_scopes=true",

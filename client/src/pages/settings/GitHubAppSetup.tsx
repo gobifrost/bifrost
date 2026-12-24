@@ -645,24 +645,6 @@ export function GitHubAppSetup({
 						<div className="flex flex-wrap items-center gap-3 border-t p-4 text-sm">
 							<a
 								className="text-primary underline"
-								href="https://github.com/settings/installations"
-								target="_blank"
-								rel="noreferrer"
-								onClick={markExternalVisit}
-							>
-								Personal Installations
-							</a>
-							<a
-								className="text-primary underline"
-								href="https://github.com/settings/organizations"
-								target="_blank"
-								rel="noreferrer"
-								onClick={markExternalVisit}
-							>
-								Organization Settings
-							</a>
-							<a
-								className="text-primary underline"
 								href="https://github.com/settings/apps/authorizations"
 								target="_blank"
 								rel="noreferrer"

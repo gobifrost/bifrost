@@ -190,6 +190,12 @@ async def test_explicit_solution_connection_intent_saves_new_app_installations_a
         payload = json.loads(_get_fernet().decrypt(source.value_bytes))
         assert payload["repositories"] == []
         assert payload["can_write"] is False
+        assert payload["app"].get("webhook_secret")
+        path = f"/api/github/connections/{source_id}/installation"
+        link = e2e_client.get(path, headers=platform_admin.headers, params={"organization_id": org1["id"]})
+        assert link.status_code == 200, link.text
+        assert link.json() == {"url": "https://github.com/organizations/thin-git-app/settings/installations/2718"}
+        assert e2e_client.get(path, headers=platform_admin.headers, params={"organization_id": "GLOBAL"}).status_code == 404
         assert b"PRIVATE KEY" not in source.value_bytes
     finally:
         if source_id is not None:
