@@ -336,3 +336,16 @@ async def test_app_discovery_and_webhook_repair_require_interactive_admin(monkey
             GitAppWebhookSetupRequest(source_id=uuid4(), repair=True), object(), ctx, object(),
         )
     assert caught.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inventory_deadline_leaves_unchecked_accounts_unverified(monkeypatch):
+    inventory = [_app_connection() for _ in range(10)]
+    monkeypatch.setattr(sources, "INVENTORY_CHECK_SECONDS", 0)
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={}))
+    check = AsyncMock()
+    monkeypatch.setattr(sources, "_reconcile_app_connection", check)
+    result = await sources.reconcile_connection_access(object(), inventory)
+    check.assert_not_called()
+    assert len(result) == 10 and all(value.status == "unverified" for value in result.values())
+    assert all(not source.repositories for source in inventory)

@@ -12,9 +12,12 @@ async def test_transient_errors_recover_with_bounded_jitter(monkeypatch, method,
     sleep = AsyncMock()
     monkeypatch.setattr(http.asyncio, "sleep", sleep)
     client = AsyncMock()
-    client.request.side_effect = [httpx.ReadTimeout("timeout"), httpx.Response(503), httpx.Response(200)]
+    client.request.side_effect = (
+        [httpx.ReadTimeout("timeout"), httpx.Response(503), httpx.Response(200)] if method == "GET" else
+        [httpx.ConnectTimeout("timeout"), httpx.Response(429, headers={"Retry-After": "0"}), httpx.Response(201)]
+    )
     result = await http.github_request(client, method, "https://api.github.com" + path)
-    assert result.status_code == 200 and client.request.await_count == 3
+    assert result.is_success and client.request.await_count == 3
     first, second = [call.args[0] for call in sleep.await_args_list]
     assert 0.1 <= first <= 0.25 and 0.2 <= second <= 0.5
 
@@ -43,3 +46,11 @@ async def test_retry_after_http_date_and_exhaustion(monkeypatch):
     result = await http.github_request(client, "GET", "https://api.github.com/app")
     assert result.status_code == 429 and client.request.await_count == 3
     assert all(call.args[0] >= 1 for call in sleep.await_args_list)
+
+@pytest.mark.asyncio
+async def test_ambiguous_token_mint_is_not_replayed():
+    client = AsyncMock()
+    client.request.side_effect = httpx.ReadTimeout("response lost")
+    with pytest.raises(httpx.ReadTimeout):
+        await http.github_request(client, "POST", "https://api.github.com/app/installations/17/access_tokens")
+    client.request.assert_awaited_once()

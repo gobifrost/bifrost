@@ -6,10 +6,10 @@ import copy
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, or_, select, text
@@ -35,6 +35,22 @@ from src.services.github_config import GitHubConfig, _get_fernet, get_github_con
 
 CATEGORY = "github_solution_source"
 REPOSITORY_PAGE_SIZE = 100
+INVENTORY_CHECK_SECONDS = 10
+_Entry = TypeVar("_Entry")
+
+
+async def _check_inventory(
+    entries: Sequence[_Entry], check: Callable[[_Entry], Awaitable[None]], deadline: float,
+) -> None:
+    """Keep GitHub I/O request-scoped. Callers default unfinished checks to unknown."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            for start in range(0, len(entries), 4):
+                if asyncio.get_running_loop().time() >= deadline:
+                    return
+                await asyncio.gather(*(check(item) for item in entries[start:start + 4]))
+    except TimeoutError:
+        return
 
 
 def query_scope(value: str | None, home_scope: UUID | None) -> UUID | None:
@@ -398,8 +414,9 @@ async def discover_installations(
                 access[key] = GitHubConnectionAccess(status="revoked")
                 item.repositories = []
 
-    for start in range(0, len(representatives), 4):
-        await asyncio.gather(*(check(s) for s in representatives[start:start + 4]))
+    deadline = asyncio.get_running_loop().time() + INVENTORY_CHECK_SECONDS
+    result.update({str(source.app_id): None for source in representatives})
+    await _check_inventory(representatives, check, deadline)
     for source in representatives:
         live = result.get(str(source.app_id))
         if not live:
@@ -413,15 +430,18 @@ async def discover_installations(
         # Confirm repository access before caching a stable ID for Solution references.
         # Never inherit Workspace eligibility, bindings or user OAuth credentials.
         app = payload["app"]
-        verified = []
-        for item in sorted(missing, key=lambda entry: entry.id):
+        verified: list[tuple[GitAppInstallation, list[GitAppRepository], GitHubConnectionAccess]] = []
+
+        async def verify(item: GitAppInstallation) -> None:
             candidate = source.model_copy(update={"installation_id": item.id, "repositories": []})
             try:
                 state = await _reconcile_app_connection(candidate, {"app": app, "installation_id": item.id})
             except Exception:
-                continue
+                return
             if state.status == "verified" and state.account == item.account:
                 verified.append((item, candidate.repositories, state))
+
+        await _check_inventory(missing, verify, deadline)
         if not verified:
             continue
         # Recheck the registration under lock after network I/O. A concurrent
@@ -429,7 +449,7 @@ async def discover_installations(
         row, current = await load_source(db, source.id, PROVIDER_ORG_ID, for_update=True)
         if current["app"] != app or current["generation"] != payload["generation"]:
             raise fail("The GitHub connection changed while checking access.", 409)
-        for item, repositories, state in verified:
+        for item, repositories, state in sorted(verified, key=lambda entry: entry[0].id):
             saved = await save_installation_source(db, {
                 "app": app, "installation_id": item.id, "connection_name": item.account,
                 "installations": [item.model_dump()],
@@ -450,17 +470,18 @@ async def reconcile_connection_access(
     access: dict[str, GitHubConnectionAccess] = {}
 
     async def check(source: SolutionGitSource) -> None:
-        source.repositories = []
         try:
             access[str(source.id)] = await _reconcile_app_connection(source, payloads[source.id])
         except Exception:
             # A failed provider check never confirms revocation.
-            access[str(source.id)] = GitHubConnectionAccess(status="unverified")
+            return
 
     # No database work runs concurrently. Keep provider fan-out bounded per request.
     enabled = [source for source in inventory if source.enabled and source.auth_kind == "app"]
-    for start in range(0, len(enabled), 4):
-        await asyncio.gather(*(check(source) for source in enabled[start:start + 4]))
+    for source in enabled:
+        source.repositories = []
+        access[str(source.id)] = GitHubConnectionAccess(status="unverified")
+    await _check_inventory(enabled, check, asyncio.get_running_loop().time() + INVENTORY_CHECK_SECONDS)
     return access
 
 

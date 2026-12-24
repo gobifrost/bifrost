@@ -36,19 +36,25 @@ def retry_delay(response: httpx.Response) -> int | None:
 
 async def github_request(client: httpx.AsyncClient, method: str, url: str, **kwargs) -> httpx.Response:
     """Retry reads and installation token minting only. Leave long waits to the caller."""
-    safe = method in {"GET", "HEAD"} or (
-        method == "POST" and re.fullmatch(r"https://api[.]github[.]com/app/installations/[1-9][0-9]*/access_tokens", url)
-    )
-    attempts = 3 if safe else 1
+    mint = method == "POST" and bool(re.fullmatch(
+        r"https://api[.]github[.]com/app/installations/[1-9][0-9]*/access_tokens", url,
+    ))
+    attempts = 3 if method in {"GET", "HEAD"} or mint else 1
     deadline = time.monotonic() + 8
     for attempt in range(attempts):
         delay = random.uniform(0.1, 0.25) * 2**attempt
         try:
             response = await client.request(method=method, url=url, **kwargs)
-        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            # A lost response can mean GitHub already issued a token. Only
+            # retry minting when the request could not have been sent.
+            if mint and not isinstance(exc, (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout)):
+                raise
             if attempt + 1 == attempts or time.monotonic() + delay > deadline:
                 raise
         else:
+            if mint and not rate_limited(response):
+                return response
             if attempt + 1 == attempts or (
                 response.status_code not in {408, 500, 502, 503, 504} and not rate_limited(response)
             ):
