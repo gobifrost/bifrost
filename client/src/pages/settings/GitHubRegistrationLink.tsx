@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { GitAppSetup } from "@/services/githubGitApp";
 
-const help =
+const settingsHelp =
+	"https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#navigating-to-your-github-app-settings";
+const deletionHelp =
 	"https://docs.github.com/en/apps/maintaining-github-apps/deleting-a-github-app";
 
 // Legacy registrations only kept the public slug and numeric identity. Never
@@ -68,7 +70,7 @@ export function GitHubRegistrationLink({
 		(result?.id === setup.setup_id ? result.url : undefined);
 	if (url === undefined)
 		return <span role="status">Finding App settings…</span>;
-	if (!url && !removal) return null;
+	const help = removal ? deletionHelp : settingsHelp;
 	return (
 		<a
 			className="inline-flex items-center gap-1 text-primary underline underline-offset-4"
@@ -76,7 +78,11 @@ export function GitHubRegistrationLink({
 			target="_blank"
 			rel="noreferrer"
 		>
-			{url ? "Open App Settings on GitHub" : "How to Delete a GitHub App"}
+			{url
+				? "Open App Settings on GitHub"
+				: removal
+					? "How to Delete a GitHub App"
+					: "How to Find App Settings on GitHub"}
 			<ArrowUpRight className="size-4" aria-hidden="true" />
 		</a>
 	);

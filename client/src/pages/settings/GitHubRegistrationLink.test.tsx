@@ -17,15 +17,13 @@ const setup = {
 afterEach(() => vi.unstubAllGlobals());
 
 it("opens the registration owner's settings, independent of installation accounts", async () => {
-	const lookup = vi
-		.fn()
-		.mockResolvedValue(
-			Response.json({
-				id: 7,
-				slug: "example-app",
-				owner: { type: "Organization", login: "owner-org" },
-			}),
-		);
+	const lookup = vi.fn().mockResolvedValue(
+		Response.json({
+			id: 7,
+			slug: "example-app",
+			owner: { type: "Organization", login: "owner-org" },
+		}),
+	);
 	vi.stubGlobal("fetch", lookup);
 	render(<GitHubRegistrationLink setup={setup} removal />);
 	expect(await screen.findByRole("link")).toHaveAttribute(
@@ -43,15 +41,13 @@ it("opens the registration owner's settings, independent of installation account
 it("does not direct deletion to a different registration reusing the slug", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi
-			.fn()
-			.mockResolvedValue(
-				Response.json({
-					id: 8,
-					slug: "example-app",
-					owner: { type: "User" },
-				}),
-			),
+		vi.fn().mockResolvedValue(
+			Response.json({
+				id: 8,
+				slug: "example-app",
+				owner: { type: "User" },
+			}),
+		),
 	);
 	render(<GitHubRegistrationLink setup={setup} removal />);
 	expect(await screen.findByRole("link")).toHaveAttribute(
@@ -68,4 +64,20 @@ it("uses the recorded registration link without contacting GitHub", () => {
 	);
 	expect(screen.getByRole("link")).toHaveAttribute("href", url);
 	expect(lookup).not.toHaveBeenCalled();
+});
+
+it("links to GitHub’s settings guide when a legacy App owner cannot be verified", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+	);
+	render(<GitHubRegistrationLink setup={setup} />);
+	expect(
+		await screen.findByRole("link", {
+			name: "How to Find App Settings on GitHub",
+		}),
+	).toHaveAttribute(
+		"href",
+		"https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#navigating-to-your-github-app-settings",
+	);
 });
