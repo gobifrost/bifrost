@@ -111,7 +111,6 @@
 | GET | `/api/applications/{app_id}/logo` |
 | POST | `/api/applications/{app_id}/logo` |
 | POST | `/api/applications/{app_id}/publish` |
-| GET | `/api/applications/{app_id}/render` |
 | POST | `/api/applications/{app_id}/replace` |
 | POST | `/api/applications/{app_id}/sdk/update` |
 | GET | `/api/applications/{app_id}/source` |

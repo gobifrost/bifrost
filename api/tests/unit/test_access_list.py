@@ -2168,7 +2168,6 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "src.repositories.organizations.OrganizationRepository._get_from_cache": (1, "cutover"),
     "src.routers.auth.exchange_device_token": (1, "cutover"),
     "src.routers.oauth_sso.oauth_callback": (1, "cutover"),
-    "src.services.app_storage.AppStorageService.get_render_cache": (1, "cutover"),
     "src.services.execution.agent_run_service.wait_for_agent_run_result": (1, "cutover"),
     "src.services.execution.solution_invocation._get_grant": (1, "cutover"),  # Signed, call-bound grant with live principal revalidation.
     "src.services.github_sync.GitHubSyncService.load_connect_preview": (1, "cutover"),
@@ -2524,10 +2523,6 @@ class TestEveryPowerIsNoted:
 
         by_key = {entry.key: entry for entry in ACCESS_LIST}
         app_routes = {
-            ("GET", "/api/applications/{app_id}/render"): (
-                app_code_files.render_app,
-                "apps.readbasic",
-            ),
             ("GET", "/api/applications/{app_id}/bundle-manifest"): (
                 app_code_files.get_bundle_manifest,
                 "apps.readbasic",

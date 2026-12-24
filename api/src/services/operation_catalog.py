@@ -695,7 +695,6 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         audit_event="app.dependencies.update",
         side_effects=(
             "replace dependency metadata",
-            "invalidate the Application render cache",
             "write manifest change through RepoSyncWriter",
         ),
         exclusions={"sdk": _APP_SDK_EXCLUSION},

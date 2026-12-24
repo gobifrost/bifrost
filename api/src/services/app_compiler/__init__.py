@@ -222,23 +222,6 @@ class AppTailwindService:
         return sorted(candidates)
 
     @staticmethod
-    async def generate_css(sources: list[str]) -> str | None:
-        """Extract candidates from sources and generate Tailwind CSS.
-
-        Returns the generated CSS string, or None on failure.
-
-        Candidates-only mode: produces utility CSS for the class names
-        found in `sources`. Does NOT process user CSS files — see
-        `generate_css_pipeline` for the pipeline mode that supports
-        @apply / @layer / per-app tailwind.config.
-        """
-        candidates = AppTailwindService.extract_candidates(sources)
-        if not candidates:
-            return None
-
-        return await AppTailwindService._invoke({"candidates": candidates})
-
-    @staticmethod
     async def generate_css_pipeline(
         code_sources: list[str],
         user_css: list[tuple[str, str]],

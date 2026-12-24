@@ -191,16 +191,16 @@ class TestEmbedAppBinding:
         )
         assert resp.json()["id"] == app["id"]
 
-    def test_embed_token_renders_its_bound_app(self, e2e_client, embed_session):
-        # The render endpoint (app_code_files.get_application_or_404 path) must
+    def test_embed_token_reads_its_bound_app_by_id(self, e2e_client, embed_session):
+        # The by-id helper (app_code_files.get_application_or_404 path) must
         # also stay open for the bound app under is_external=True.
         app = embed_session["app"]
         resp = e2e_client.get(
-            f"/api/applications/{app['id']}/render",
+            f"/api/applications/{app['id']}/dependencies",
             headers={"Authorization": f"Bearer {embed_session['token']}"},
         )
         assert resp.status_code == 200, (
-            f"embed token must render its own app: {resp.status_code} {resp.text}"
+            f"embed token must read its own app by id: {resp.status_code} {resp.text}"
         )
 
     def test_embed_token_cannot_load_other_apps(
@@ -215,7 +215,7 @@ class TestEmbedAppBinding:
         other = r.json()
         try:
             # Neither the slug helper (applications.py) nor the by-id helper
-            # (app_code_files.py /render) may resolve an unbound app.
+            # (app_code_files.py /dependencies) may resolve an unbound app.
             resp = e2e_client.get(
                 f"/api/applications/{other['slug']}",
                 headers={"Authorization": f"Bearer {embed_session['token']}"},
@@ -225,11 +225,11 @@ class TestEmbedAppBinding:
                 f"{resp.status_code} {resp.text}"
             )
             resp = e2e_client.get(
-                f"/api/applications/{other['id']}/render",
+                f"/api/applications/{other['id']}/dependencies",
                 headers={"Authorization": f"Bearer {embed_session['token']}"},
             )
             assert resp.status_code == 404, (
-                f"embed token must NOT render an app it is not bound to: "
+                f"embed token must NOT read an app it is not bound to by id: "
                 f"{resp.status_code} {resp.text}"
             )
         finally:

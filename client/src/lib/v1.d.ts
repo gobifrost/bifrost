@@ -12136,31 +12136,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/applications/{app_id}/render": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get all compiled files for rendering
-         * @description Return all files as compiled JS, ready for client-side execution.
-         *
-         *     Reads entirely from S3 (_apps/{app_id}/{mode}/). Compilation happens on
-         *     write in file_ops; this endpoint only serves what's there.
-         *
-         *     Unlike /files, this returns only `path` + `code` (no source).
-         */
-        get: operations["render_app_api_applications__app_id__render_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/applications/{app_id}/bundle-manifest": {
         parameters: {
             query?: never;
@@ -15181,30 +15156,6 @@ export interface components {
         AppFrameSigninSettings: {
             /** Allowed Origins */
             allowed_origins?: string[];
-        };
-        /**
-         * AppRenderResponse
-         * @description All compiled files needed to render an application.
-         */
-        AppRenderResponse: {
-            /** Files */
-            files: components["schemas"]["RenderFileResponse"][];
-            /** Total */
-            total: number;
-            /**
-             * Dependencies
-             * @description npm dependencies {name: version} for esm.sh loading
-             */
-            dependencies?: {
-                [key: string]: string;
-            };
-            /**
-             * Styles
-             * @description CSS files {path: content} for style injection
-             */
-            styles?: {
-                [key: string]: string;
-            };
         };
         /**
          * AppSdkUpgradeSettings
@@ -29385,22 +29336,6 @@ export interface components {
             updated?: {
                 [key: string]: number;
             };
-        };
-        /**
-         * RenderFileResponse
-         * @description Single compiled file for rendering (no source).
-         */
-        RenderFileResponse: {
-            /**
-             * Path
-             * @description Relative file path within the app
-             */
-            path: string;
-            /**
-             * Code
-             * @description Compiled JavaScript ready for execution
-             */
-            code: string;
         };
         /**
          * ReplaceWorkflowRequest
@@ -59159,40 +59094,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SimpleFileResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    render_app_api_applications__app_id__render_get: {
-        parameters: {
-            query?: {
-                mode?: components["schemas"]["FileMode"];
-            };
-            header?: never;
-            path: {
-                /** @description Application UUID */
-                app_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppRenderResponse"];
                 };
             };
             /** @description Validation Error */
