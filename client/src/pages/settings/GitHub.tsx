@@ -101,11 +101,7 @@ export function GitHub() {
 	const [preparing, setPreparing] = useState(false);
 	const writable =
 		connections.data?.connections.filter(
-			(c) =>
-				c.enabled &&
-				c.can_write &&
-				!c.workspace_bound &&
-				c.repositories.length > 0,
+			(c) => c.enabled && c.can_write && !c.workspace_bound,
 		) ?? [];
 	const [addingConnection, setAddingConnection] = useState(
 		requestedPurpose === "solution",
@@ -115,9 +111,9 @@ export function GitHub() {
 		connectionId === null &&
 		requestedPurpose !== "workspace" &&
 		!usePersonalToken &&
-		!resumedAppSetup &&
+		resumedAppSetup?.purpose !== "workspace" &&
 		!config?.configured
-			? writable[0]
+			? (writable.find((c) => c.repositories.length > 0) ?? writable[0])
 			: writable.find((c) => c.id === connectionId);
 	function resumeAppSetup(
 		purpose: "workspace" | "solution",
@@ -126,12 +122,14 @@ export function GitHub() {
 		setResumedAppSetup(setup);
 		if (purpose === "solution" && setup.stage === "connected") {
 			setAddingConnection(false);
+			setConnectionId(null);
+			setWorkspaceMode(false);
 			void refreshConnections();
 			toast.success("GitHub connected.");
 			return;
 		}
 		setAddingConnection(purpose === "solution");
-		setWorkspaceMode(false);
+		setWorkspaceMode(purpose === "workspace");
 		if (purpose === "workspace") {
 			setConnectionId("");
 			setUsePersonalToken(false);
@@ -538,6 +536,7 @@ export function GitHub() {
 	const showRepositoryFields =
 		!!appSetupId || (usingToken && (tokenValid || config?.token_saved));
 
+	const showPicker = !workspaceMode && !usingToken && !appSetupId;
 	const branchOptions = branches.map((branch) => ({
 		value: branch.name,
 		detail: branch.protected ? "Protected" : undefined,
@@ -579,6 +578,11 @@ export function GitHub() {
 			onMigrated={() => {
 				setAppSetupId(null);
 				void refetchConfig();
+			}}
+			onSetupRemoved={() => {
+				setResumedAppSetup(undefined);
+				setWorkspaceMode(false);
+				setConnectionId(null);
 			}}
 			onRepositoryReset={() => {
 				setAppSetupId(null);
@@ -662,8 +666,8 @@ export function GitHub() {
 						{config?.configured
 							? "This repository and branch are connected to the workspace."
 							: !writable.length
-								? "Sync is off. Choose a repository with write access to get started."
-								: "Select a connection with write access, then review your repository and branch before syncing."}
+								? "Sync is off. Workspace Sync requires a connection with write access in this organization."
+								: "Choose a repository and branch to review before syncing."}
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-5">
@@ -678,130 +682,117 @@ export function GitHub() {
 							}}
 						/>
 					)}
-					{!config?.configured &&
-						!connectionJob &&
-						writable.length > 0 && (
-							<div className="space-y-2">
-								<Label htmlFor="workspace-connection">
-									<GitPullRequest
-										className="size-4 text-info"
-										aria-hidden="true"
-									/>
-									Connection
-								</Label>
-								<GitHubResourceSelect
-									id="workspace-connection"
-									placeholder="Select a Connection"
-									value={chosen?.id ?? "new"}
-									disabled={
-										saving || preparing || testingToken
-									}
-									options={[
-										...writable.map((c) => ({
-											value: c.id,
-											label: c.name ?? c.app_name,
-										})),
-										{
-											value: "new",
-											label: "Set Up New Access",
-										},
-									]}
-									onChange={(v) => {
-										setConnectionId(v === "new" ? "" : v);
-										setWorkspaceMode(v === "new");
-										setUsePersonalToken(false);
-										setAppSetupId(null);
-										void handleRepoSelection("");
-									}}
-								/>
-							</div>
-						)}
-					{!config?.configured && !connectionJob && chosen && (
+					{!config?.configured && !connectionJob && !usingToken && (
 						<div className="space-y-2">
-							<Label htmlFor="workspace-repo">
-								<FolderGit2
-									className="size-4 text-primary"
+							<Label htmlFor="workspace-connection">
+								<GitPullRequest
+									className="size-4 text-info"
 									aria-hidden="true"
 								/>
-								Repository
+								Connection
 							</Label>
 							<GitHubResourceSelect
-								id="workspace-repo"
-								placeholder="Select a Repository"
-								value={selectedRepo}
-								disabled={saving || preparing}
-								options={chosen.repositories.map((r) => ({
-									value: r.full_name,
-								}))}
-								onChange={async (value) => {
-									const repo = chosen.repositories.find(
-										(r) => r.full_name === value,
-									);
-									if (!repo) return;
-									setConnectionId(chosen.id);
-									setPreparing(true);
+								id="workspace-connection"
+								placeholder="Select a Connection"
+								value={
+									chosen?.id ??
+									(workspaceMode || appSetupId ? "new" : "")
+								}
+								disabled={saving || preparing || testingToken}
+								options={[
+									...writable.map((c) => ({
+										value: c.id,
+										label: c.name ?? c.app_name,
+									})),
+									{
+										value: "new",
+										label: "GitHub App",
+										detail: "Register or resume workspace access",
+									},
+								]}
+								onChange={(v) => {
+									setConnectionId(v === "new" ? "" : v);
+									setWorkspaceMode(v === "new");
+									setUsePersonalToken(false);
 									setAppSetupId(null);
 									void handleRepoSelection("");
-									try {
-										const setup =
-											await prepareWorkspaceConnection(
-												chosen.id,
-												value,
-											);
-										setAppSetupId(setup.setup_id);
-										await handleRepoSelection(
-											value,
-											repo.default_branch,
-											setup.setup_id,
-										);
-									} catch (error) {
-										toast.error(
-											getErrorMessage(
-												error,
-												"Could not verify workspace access.",
-											),
-										);
-									} finally {
-										setPreparing(false);
-									}
 								}}
 							/>
 						</div>
 					)}
 					{!config?.configured &&
 						!connectionJob &&
-						!appSetupId &&
-						!usingToken &&
-						!writable.length && (
-							<Button
-								variant="outline"
-								onClick={() => {
-									setWorkspaceMode(!workspaceMode);
-									setConnectionId("");
-								}}
-							>
-								{workspaceMode
-									? "Cancel Workspace Setup"
-									: "Set Up Workspace Sync"}
-							</Button>
+						(chosen || showPicker) && (
+							<div className="space-y-2">
+								<Label htmlFor="workspace-repo">
+									<FolderGit2
+										className="size-4 text-primary"
+										aria-hidden="true"
+									/>
+									Repository
+								</Label>
+								<GitHubResourceSelect
+									id="workspace-repo"
+									placeholder={
+										chosen && !chosen.repositories.length
+											? "No Approved Repositories"
+											: "Select a Repository"
+									}
+									value={selectedRepo}
+									disabled={
+										saving ||
+										preparing ||
+										!chosen?.repositories.length
+									}
+									options={(chosen?.repositories ?? []).map(
+										(r) => ({
+											value: r.full_name,
+										}),
+									)}
+									onChange={async (value) => {
+										if (!chosen) return;
+										const repo = chosen.repositories.find(
+											(r) => r.full_name === value,
+										);
+										if (!repo) return;
+										setConnectionId(chosen.id);
+										setPreparing(true);
+										setAppSetupId(null);
+										void handleRepoSelection("");
+										try {
+											const setup =
+												await prepareWorkspaceConnection(
+													chosen.id,
+													value,
+												);
+											setAppSetupId(setup.setup_id);
+											await handleRepoSelection(
+												value,
+												repo.default_branch,
+												setup.setup_id,
+											);
+										} catch (error) {
+											toast.error(
+												getErrorMessage(
+													error,
+													"Could not verify workspace access.",
+												),
+											);
+										} finally {
+											setPreparing(false);
+										}
+									}}
+								/>
+							</div>
 						)}
-					{!chosen &&
-						!config?.configured &&
-						!appSetupId &&
+					{chosen &&
+						!chosen.repositories.length &&
 						!connectionJob && (
-							<GitHubTokenSwitch
-								checked={usingToken}
-								disabled={saving || testingToken}
-								onCheckedChange={(checked) => {
-									setUsePersonalToken(checked);
-									void handleRepoSelection("");
-								}}
-							>
-								A GitHub App is the default for Workspace Sync.
-								Use a personal token if your team already
-								manages one for the workspace repository.
-								Validating a token saves it in Bifrost.
-							</GitHubTokenSwitch>
+							<p className="text-sm text-muted-foreground">
+								Open {chosen.app_name} in Connections and choose
+								Authorize Repositories for{" "}
+								{chosen.installation_account ?? chosen.name}.
+							</p>
 						)}
 					{workspaceMode && !config?.configured && appSetup}
 					{connectionJob && !config?.configured && (
@@ -909,8 +900,7 @@ export function GitHub() {
 								</div>
 							)}
 
-							{/* Branch Selection - always show if repo selected */}
-							{showRepositoryFields && (
+							{(showRepositoryFields || showPicker) && (
 								<div className="space-y-2">
 									<Label htmlFor="branch">
 										<GitBranch
@@ -921,7 +911,9 @@ export function GitHub() {
 									</Label>
 									<GitHubResourceSelect
 										id="branch"
-										value={selectedBranch}
+										value={
+											selectedRepo ? selectedBranch : ""
+										}
 										onChange={(branch) => {
 											setSelectedBranch(branch);
 											setConnectionPreview(null);
@@ -1241,6 +1233,25 @@ export function GitHub() {
 								</section>
 							)}
 
+							{!chosen &&
+								!config?.configured &&
+								!appSetupId &&
+								!connectionJob && (
+									<GitHubTokenSwitch
+										checked={usingToken}
+										disabled={saving || testingToken}
+										onCheckedChange={(checked) => {
+											setUsePersonalToken(checked);
+											void handleRepoSelection("");
+										}}
+									>
+										A GitHub App is the default for
+										Workspace Sync. Use a personal token if
+										your team already manages one for the
+										workspace repository. Validating a token
+										saves it in Bifrost.
+									</GitHubTokenSwitch>
+								)}
 							{showRepositoryFields && !connectionPreview && (
 								<div className="flex justify-end">
 									<Button

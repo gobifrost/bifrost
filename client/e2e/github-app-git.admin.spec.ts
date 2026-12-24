@@ -58,8 +58,9 @@ test("registers and authorizes an App for connection review", async ({
 	await mockGitHubConsent(page, "write");
 	try {
 		await page
-			.getByRole("button", { name: "Set Up Workspace Sync" })
+			.getByRole("combobox", { name: "Connection", exact: true })
 			.click();
+		await page.getByRole("option", { name: /GitHub App/ }).click();
 		const setup = page.getByRole("region", { name: "GitHub App Setup" });
 		await setup
 			.getByLabel("GitHub Owner", { exact: true })
@@ -77,9 +78,6 @@ test("registers and authorizes an App for connection review", async ({
 		await expect(
 			setup.getByText("Authorized", { exact: true }),
 		).toBeVisible();
-		await page
-			.getByRole("button", { name: "Set Up Workspace Sync" })
-			.click();
 		await setup
 			.getByRole("button", { name: "Repositories for thin-git-app" })
 			.click();
@@ -137,7 +135,10 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 			});
 		},
 	);
-	await page.getByRole("button", { name: "Set Up Workspace Sync" }).click();
+	await page
+		.getByRole("combobox", { name: "Connection", exact: true })
+		.click();
+	await page.getByRole("option", { name: /GitHub App/ }).click();
 	const setup = page.getByRole("region", { name: "GitHub App Setup" });
 	await setup
 		.getByLabel("GitHub Owner", { exact: true })

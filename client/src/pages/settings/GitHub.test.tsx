@@ -146,6 +146,20 @@ beforeEach(() => {
 });
 
 describe("GitHub settings", () => {
+	it("shows the binding fields before write access is available", () => {
+		renderWithProviders(<GitHub />);
+		expect(
+			screen.getByRole("combobox", { name: "Connection" }),
+		).toBeEnabled();
+		expect(
+			screen.getByRole("combobox", { name: "Repository" }),
+		).toBeDisabled();
+		expect(screen.getByRole("combobox", { name: "Branch" })).toBeDisabled();
+		expect(
+			screen.queryByRole("button", { name: "Set Up Workspace Sync" }),
+		).toBeNull();
+		expect(mockListGitHubBranches).not.toHaveBeenCalled();
+	});
 	it("shows GitHub's status and reason instead of calling a rate-limited token invalid", async () => {
 		const detail =
 			"GitHub token validation failed (HTTP 403): GitHub rate limit exceeded. Resets at: 1793126584";

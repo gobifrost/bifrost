@@ -15,6 +15,7 @@ import {
 	Plus,
 	Settings2,
 	Webhook,
+	X,
 } from "lucide-react";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
@@ -181,7 +182,7 @@ export function GitHubConnections({
 	return (
 		<Card>
 			<CardHeader>
-				<div className="flex min-w-0 flex-col gap-3 @sm/card-header:flex-row @sm/card-header:items-center @sm/card-header:justify-between">
+				<div className="flex min-w-0 items-center justify-between gap-2">
 					<div className="flex items-center gap-2">
 						<Plug
 							className="size-5 text-primary"
@@ -197,8 +198,10 @@ export function GitHubConnections({
 					</div>
 					<Button
 						aria-expanded={open}
-						className="w-full @sm/card-header:w-auto"
-						variant={open ? "outline" : "default"}
+						className="shrink-0"
+						aria-label={open ? "Close Setup" : "Add Connection"}
+						title={open ? "Close Setup" : "Add Connection"}
+						variant="outline"
 						size="sm"
 						disabled={pending}
 						onClick={() => {
@@ -213,14 +216,10 @@ export function GitHubConnections({
 							}
 						}}
 					>
-						{open ? (
-							"Close Setup"
-						) : (
-							<>
-								<Plus />
-								Add Connection
-							</>
-						)}
+						{open ? <X /> : <Plus />}
+						<span className="hidden @sm/card-header:inline">
+							{open ? "Close Setup" : "Add Connection"}
+						</span>
 					</Button>
 				</div>
 			</CardHeader>

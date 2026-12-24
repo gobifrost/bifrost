@@ -45,6 +45,7 @@ export function GitHubAppSetup({
 	onReady,
 	onMigrated,
 	onRepositoryReset,
+	onSetupRemoved,
 	connectedWithApp,
 	hidden = false,
 	migratingRepository,
@@ -63,6 +64,7 @@ export function GitHubAppSetup({
 	onReady: (setupId: string, repository: GitAppRepository) => void;
 	onMigrated: () => void;
 	onRepositoryReset?: () => void;
+	onSetupRemoved?: () => void;
 	connectedWithApp: boolean;
 	hidden?: boolean;
 	migratingRepository?: string | null;
@@ -186,6 +188,7 @@ export function GitHubAppSetup({
 			setRefreshFailed(false);
 			returningFromGitHub.current = false;
 			resetSelection();
+			onSetupRemoved?.();
 		});
 	}
 
