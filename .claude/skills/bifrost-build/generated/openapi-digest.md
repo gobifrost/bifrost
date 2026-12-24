@@ -97,8 +97,6 @@
 | PUT | `/api/applications/{app_id}/dependencies` |
 | POST | `/api/applications/{app_id}/deploy` |
 | GET | `/api/applications/{app_id}/dist/{path}` |
-| GET | `/api/applications/{app_id}/draft` |
-| PUT | `/api/applications/{app_id}/draft` |
 | GET | `/api/applications/{app_id}/embed-secrets` |
 | POST | `/api/applications/{app_id}/embed-secrets` |
 | DELETE | `/api/applications/{app_id}/embed-secrets/{secret_id}` |
@@ -115,7 +113,6 @@
 | POST | `/api/applications/{app_id}/publish` |
 | GET | `/api/applications/{app_id}/render` |
 | POST | `/api/applications/{app_id}/replace` |
-| POST | `/api/applications/{app_id}/rollback` |
 | POST | `/api/applications/{app_id}/sdk/update` |
 | GET | `/api/applications/{app_id}/source` |
 | POST | `/api/applications/{app_id}/validate` |

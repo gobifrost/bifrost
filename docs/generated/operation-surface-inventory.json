@@ -13905,20 +13905,6 @@
       {
         "method": "GET",
         "operation_id": "",
-        "path": "/api/applications/{app_id}/draft",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "PUT",
-        "operation_id": "",
-        "path": "/api/applications/{app_id}/draft",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
         "path": "/api/applications/{app_id}/embed-secrets",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -14011,13 +13997,6 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/applications/{app_id}/render",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
-        "path": "/api/applications/{app_id}/rollback",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

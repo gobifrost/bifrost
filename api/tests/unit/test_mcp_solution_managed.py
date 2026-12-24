@@ -419,7 +419,7 @@ async def test_mcp_delete_table_refuses_managed(monkeypatch):
 
 # ── Apps: thin REST wrappers forward REST's Solution-managed refusal ─────────
 # The guard lives in the REST handlers (e2e: tests/e2e/platform/
-# test_solution_readonly_full.py covers update/publish/replace/rollback/files/
+# test_solution_readonly_full.py covers update/publish/replace/files/
 # dependencies). Multi-install slug resolution for GET /api/applications/{slug}
 # is ApplicationRepository.get in Caller mode (_get_by_slug_for_caller).
 

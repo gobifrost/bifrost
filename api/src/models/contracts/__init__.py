@@ -122,12 +122,9 @@ if TYPE_CHECKING:
     from src.models.contracts.applications import (  # noqa: F401
         AppFileUpdate,
         ApplicationCreate,
-        ApplicationDefinition,
-        ApplicationDraftSave,
         ApplicationListResponse,
         ApplicationPublic,
         ApplicationPublishRequest,
-        ApplicationRollbackRequest,
         ApplicationUpdate,
     )
     from src.models.contracts.platform_jobs import (  # noqa: F401

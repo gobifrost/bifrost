@@ -804,14 +804,3 @@ export default function RootLayout() {
                 content=source.encode("utf-8"),
                 updated_by="system",
             )
-
-    async def rollback_to_version(
-        self,
-        application: Application,
-        version_id: UUID,  # noqa: ARG002
-    ) -> None:
-        """
-        Rollback is no longer supported with the unified file storage model.
-        Published snapshots are immutable point-in-time captures.
-        """
-        raise ValueError("Version rollback is not supported. Use published snapshots instead.")

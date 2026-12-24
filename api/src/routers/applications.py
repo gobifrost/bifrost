@@ -30,13 +30,10 @@ from sqlalchemy.exc import IntegrityError
 from src.core.auth import Context, CurrentUser
 from src.core.log_safety import log_safe
 from src.core.org_filter import OrgFilterType
-from src.core.pubsub import publish_app_draft_update
 from src.models.contracts.applications import (
     ApplicationCreate,
     ApplicationConnectionRequirementsResponse,
     ApplicationConnectionRequirementStatus,
-    ApplicationDefinition,
-    ApplicationDraftSave,
     ApplicationListResponse,
     ApplicationPublic,
     ApplicationSdkUpdateAccepted,
@@ -45,7 +42,6 @@ from src.models.contracts.applications import (
     ApplicationSdkUpdateSkipped,
     ApplicationPublishRequest,
     ApplicationReplaceRequest,
-    ApplicationRollbackRequest,
     ApplicationSwapSlugsRequest,
     ApplicationUpdate,
 )
@@ -802,15 +798,6 @@ async def update_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Application '{app_id}' not found",
         )
-    # Emit event for real-time updates
-    await publish_app_draft_update(
-        app_id=str(application.id),
-        user_id=str(user.user_id),
-        user_name=user.name or user.email or "Unknown",
-        entity_type="app",
-        entity_id=str(application.id),
-    )
-
     await emit_audit(
         ctx.db,
         "app.update",
@@ -880,80 +867,6 @@ async def delete_application(
                 active_deployment_id,
                 exc_info=True,
             )
-
-
-# =============================================================================
-# Draft Endpoints
-# =============================================================================
-
-
-@router.get(
-    "/{app_id}/draft",
-    response_model=ApplicationDefinition,
-    summary="Get draft definition",
-)
-async def get_draft(
-    app_id: UUID,
-    ctx: Context,
-    user: CurrentUser,
-) -> ApplicationDefinition:
-    """
-    Get the current draft definition.
-
-    Returns the draft files serialized as JSON.
-    """
-    caller = await load_caller(ctx.db, user)
-    repo = await _application_repository(ctx, caller)
-    app = await get_application_by_id_or_404(ctx, app_id, permission="apps.read")
-    if app.repo_path is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This App's source is local. Use `bifrost app deploy`.",
-        )
-    export_data = await repo.export_application(app)
-    return ApplicationDefinition(
-        definition=export_data,
-        version=0,  # Legacy field - deprecated
-        is_live=False,
-    )
-
-
-@router.put(
-    "/{app_id}/draft",
-    response_model=ApplicationDefinition,
-    summary="Save draft definition",
-)
-async def save_draft(
-    app_id: UUID,
-    data: ApplicationDraftSave,
-    ctx: Context,
-    user: CurrentUser,
-) -> ApplicationDefinition:
-    """
-    Save a new draft definition.
-
-    Replaces all existing draft files with the provided definition.
-    """
-    await assert_entity_id_not_solution_managed(ctx.db, Application, app_id)
-    caller = await load_caller(ctx.db, user)
-    repo = await _application_repository(ctx, caller, permission="apps.readwrite")
-    app = await get_application_for_write_or_404(ctx, app_id)
-    if app.repo_path is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This App has no server-side draft or editor.",
-        )
-
-    # Extract files from definition and update
-    files_data = data.definition.get("files", [])
-    await repo.update_draft_files(app, files_data)
-    await ctx.db.flush()
-    await ctx.db.refresh(app)
-    return ApplicationDefinition(
-        definition=data.definition,
-        version=0,  # Legacy field - deprecated
-        is_live=False,
-    )
 
 
 # =============================================================================
@@ -1618,55 +1531,6 @@ async def export_application(
     )
 
     return ApplicationPublic.model_validate(export_data)
-
-
-# =============================================================================
-# Rollback Endpoint
-# =============================================================================
-
-
-@router.post(
-    "/{app_id}/rollback",
-    response_model=ApplicationPublic,
-    summary="Rollback to a previous version",
-)
-async def rollback_application(
-    app_id: UUID,
-    data: ApplicationRollbackRequest,
-    ctx: Context,
-    user: CurrentUser,
-) -> ApplicationPublic:
-    """
-    Rollback the application's active (live) version to a previous version.
-
-    Sets the specified version as the new active version.
-    The draft version remains unchanged.
-    """
-    # Version rollback of a solution-managed app is a deploy-owned action.
-    await assert_entity_id_not_solution_managed(ctx.db, Application, app_id)
-    caller = await load_caller(ctx.db, user)
-    repo = await _application_repository(ctx, caller, permission="apps.readwrite")
-    application = await get_application_for_write_or_404(ctx, app_id)
-
-    try:
-        await repo.rollback_to_version(application, data.version_id)
-        await ctx.db.flush()
-        await ctx.db.refresh(application)
-        logger.info(
-            f"Rolled back application {log_safe(app_id)} to version {log_safe(data.version_id)}"
-        )
-        current_sdk = await load_current_sdk_metadata()
-        return await application_to_public(
-            application,
-            repo,
-            current_sdk=current_sdk,
-            include_repo_path=_can_view_application_repo_path(caller, application),
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
 
 
 # =============================================================================
