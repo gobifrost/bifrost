@@ -193,7 +193,7 @@ async def test_process_failure_forwards_reported_metrics() -> None:
                 new_callable=AsyncMock,
             ),
             patch(
-                "bifrost._logging.recover_terminal_execution_logs",
+                "bifrost._logging.flush_logs_to_postgres",
                 new_callable=AsyncMock,
             ),
             patch(

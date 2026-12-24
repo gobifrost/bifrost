@@ -1423,6 +1423,83 @@ async def test_claimed_setup_cannot_rewrite_another_workers_or_a_terminal_row(db
         assert execution.status == ExecutionStatus.FAILED
 
 
+async def test_a_claimed_run_is_prepared_and_completed_with_one_statement_each(db) -> None:
+    from src.repositories.executions import create_execution, update_execution
+    from tests.helpers.statements import recorded_statements
+
+    worker = await _static_executor("owner")
+    execution_id = await _accept_pool_run()
+    assert await _claim(worker) is not None
+    async with db.sessions() as session:
+        await session.execute(
+            update(Execution).where(Execution.id == UUID(execution_id)).values(status=ExecutionStatus.CANCELLING)
+        )
+        await session.commit()
+    person, agent, operator, impersonation = uuid4(), uuid4(), uuid4(), uuid4()
+    user = UUID("00000000-0000-0000-0000-000000000001")
+
+    async with db.sessions() as session:
+        with recorded_statements() as statements:
+            assert await create_execution(
+                execution_id=execution_id, workflow_name="prepared", parameters={"count": 2}, org_id=None,
+                user_id=str(user), user_name="Dev", execution_model="process", session=session,
+                lineage={"run_user_id": str(user), "started_by_user_id": str(user), "root_execution_id": str(person)},
+                impersonation_provenance={
+                    "impersonated_by_user_id": str(operator), "impersonation_session_id": str(impersonation),
+                },
+                execution_origin="agent", agent_id=str(agent), credential_version=2, owner_worker_id=worker,
+            )
+        assert len(statements) == 1
+        await session.commit()
+
+    async with db.sessions() as session:
+        prepared = await session.get(Execution, UUID(execution_id))
+    assert prepared.status == ExecutionStatus.CANCELLING  # not the caller's to change
+    assert (prepared.workflow_name, prepared.parameters, prepared.executed_by) == ("prepared", {"count": 2}, user)
+    assert (prepared.run_user_id, prepared.root_execution_id) == (user, person)
+    assert (prepared.impersonated_by_user_id, prepared.impersonation_session_id) == (operator, impersonation)
+    assert (prepared.execution_origin, prepared.agent_id, prepared.credential_version) == ("agent", agent, 2)
+    assert prepared.started_at is not None
+
+    async with db.sessions() as session:
+        with recorded_statements() as statements:
+            assert await update_execution(
+                execution_id, ExecutionStatus.SUCCESS, duration_ms=5,
+                # PostgreSQL would refuse the NUL that the later duplicate key replaces.
+                result={"text": "é😀", "size": 1.5, None: "a\x00b", "null": "kept"},
+                metrics={"peak_memory_bytes": 7}, session=session, owner_worker_id=worker,
+            )
+        assert len(statements) == 1
+        await session.commit()
+        completed = await session.get(Execution, UUID(execution_id))
+    assert (completed.status, completed.duration_ms) == (ExecutionStatus.SUCCESS, 5)
+    assert (completed.result, completed.result_type) == ({"text": "é😀", "size": 1.5, "null": "kept"}, "json")
+    assert completed.peak_memory_bytes == 7
+    assert completed.completed_at is not None
+
+
+async def test_a_run_prepared_without_lineage_keeps_what_its_row_recorded(db) -> None:
+    from src.repositories.executions import create_execution
+
+    worker = await _static_executor("owner")
+    execution_id = await _accept_pool_run()
+    assert await _claim(worker) is not None
+    user = UUID("00000000-0000-0000-0000-000000000001")
+    async with db.sessions() as session:
+        await session.execute(
+            update(Execution).where(Execution.id == UUID(execution_id)).values(run_user_id=user)
+        )
+        await session.commit()
+
+    assert await create_execution(
+        execution_id=execution_id, workflow_name="prepared", parameters={}, org_id=None,
+        user_id=str(user), user_name="Dev", lineage=None, owner_worker_id=worker,
+    )
+
+    async with db.sessions() as session:
+        assert (await session.get(Execution, UUID(execution_id))).run_user_id == user
+
+
 async def test_stale_remote_owner_cannot_commit_a_workflow_result(db) -> None:
     from src.repositories.executions import update_execution
     from src.services.execution.workflow_dispatch import claim_workflow_dispatch

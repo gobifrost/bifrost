@@ -343,7 +343,9 @@ async def test_credentials_are_minted_for_the_route_chosen_first(
         ) as mint,
     ):
         consumer = _consumer(route)
-        await consumer.process_message(MESSAGE, _claimed())  # type: ignore[arg-type]
+        await consumer.process_message(  # type: ignore[arg-type]
+            MESSAGE, _claimed(execution_origin="agent", agent_id="00000000-0000-0000-0000-0000000000bb")
+        )
 
     assert create.await_args.kwargs["credential_version"] == credential_version
     assert mint.await_args.kwargs["protocol"] == route.protocol
@@ -366,18 +368,13 @@ def current_runtime_authority():
     async def database():
         yield AsyncMock()
 
-    from shared.execution_provenance import ExecutionProvenance
-
     authority = SimpleNamespace(
-        execution_origin="agent",
-        agent_id=UUID("00000000-0000-0000-0000-0000000000bb"),
         run_user=SimpleNamespace(user_id=RUN_USER_ID, is_platform_admin=False),
     )
     load = AsyncMock(return_value=authority)
     with (
         patch(f"{MODULE}.get_db_context", database),
         patch("src.services.authorization.runtime.load_runtime_authority", new=load),
-        patch("src.services.authorization.runtime.load_execution_provenance", new=AsyncMock(return_value=ExecutionProvenance("agent", authority.agent_id))),
     ):
         yield authority, load
 
@@ -458,7 +455,7 @@ async def test_routed_context_carries_the_dispatch_trace_context_only_when_traci
         ("topic", {"event": {}}, "topic"),
         (None, {"event": {}}, "event"),
         (None, {"form_id": RUN_USER_ID}, "form"),
-        (None, {"agent_id": RUN_USER_ID}, "agent"),
+        (None, {"agent_id": RUN_USER_ID, "execution_origin": "agent"}, "agent"),
         (None, {"api_key_id": RUN_USER_ID}, "api_key"),
         (None, {}, "direct"),
     ],

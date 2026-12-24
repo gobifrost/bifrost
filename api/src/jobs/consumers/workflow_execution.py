@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.constants import SYSTEM_USER_ID
@@ -53,6 +53,10 @@ if TYPE_CHECKING:
     from src.services.execution.process_pool import ProcessPoolManager
 
 logger = logging.getLogger(__name__)
+
+_COMPLETION_TIMING = select(Execution.started_at, Execution.completed_at).where(
+    Execution.id == bindparam("execution")
+)
 
 # Sync callers are already awake when derived terminal work begins. A short
 # grace lets sibling authoritative result commits finish before shared daily
@@ -329,11 +333,7 @@ class WorkflowExecutionConsumer:
     ) -> tuple[datetime | None, datetime | None]:
         """Read timing written by the authoritative terminal-status update."""
         started_at, completed_at = (
-            await session.execute(
-                select(Execution.started_at, Execution.completed_at).where(
-                    Execution.id == UUID(execution_id)
-                )
-            )
+            await session.execute(_COMPLETION_TIMING, {"execution": UUID(execution_id)})
         ).one()
         return started_at, completed_at
 
@@ -510,13 +510,11 @@ class WorkflowExecutionConsumer:
             await asyncio.sleep(_SYNC_DERIVED_WORK_GRACE_SECONDS)
 
         if log_receipt is not None:
-            from bifrost._logging import acknowledge_staged_logs, recover_terminal_execution_logs
+            from bifrost._logging import acknowledge_staged_logs, flush_logs_to_postgres
 
             await acknowledge_staged_logs(log_receipt)
-            try:
-                await recover_terminal_execution_logs([execution_id], limit=1)
-            except Exception as e:
-                logger.warning(f"Failed terminal log recovery for {execution_id[:8]}...: {e}")
+            # The terminal status is committed: store what was logged since.
+            await flush_logs_to_postgres(execution_id)
 
         # This is deliberately after the authoritative execution commit and
         # sync wakeup, before unrelated fan-out. Built-in event emission is
@@ -736,13 +734,11 @@ class WorkflowExecutionConsumer:
             await asyncio.sleep(_SYNC_DERIVED_WORK_GRACE_SECONDS)
 
         if log_receipt is not None:
-            from bifrost._logging import acknowledge_staged_logs, recover_terminal_execution_logs
+            from bifrost._logging import acknowledge_staged_logs, flush_logs_to_postgres
 
             await acknowledge_staged_logs(log_receipt)
-            try:
-                await recover_terminal_execution_logs([execution_id], limit=1)
-            except Exception as e:
-                logger.warning(f"Failed terminal log recovery for {execution_id[:8]}...: {e}")
+            # The terminal status is committed: store what was logged since.
+            await flush_logs_to_postgres(execution_id)
 
         failure_metrics = result.get("metrics") or {}
         await self._record_completion_metrics(
@@ -1070,11 +1066,8 @@ class WorkflowExecutionConsumer:
                 legacy_lifetime_seconds=legacy_engine_token_lifetime(timeout_seconds),
             )
 
-            from src.services.authorization.runtime import (
-                RuntimeIdentityError,
-                load_execution_provenance,
-                load_runtime_authority,
-            )
+            from shared.execution_provenance import execution_provenance
+            from src.services.authorization.runtime import RuntimeIdentityError, load_runtime_authority
 
             origin = "unknown"
             origin_agent_id = None
@@ -1084,10 +1077,11 @@ class WorkflowExecutionConsumer:
             # snapshot; reuse it. A legacy token is signed without reading it.
             authority = credentials.authority
             try:
-                async with get_db_context() as db:
-                    if authority is None:
+                if authority is None:
+                    async with get_db_context() as db:
                         authority = await load_runtime_authority(db, "workflow_execution", UUID(execution_id))
-                    provenance = await load_execution_provenance(db, authority)
+                # What create_execution just recorded on the run.
+                provenance = execution_provenance(execution_origin, agent_id)
                 origin = provenance.origin
                 origin_agent_id = None if provenance.agent_id is None else str(provenance.agent_id)
                 original_user_id = str(authority.run_user.user_id)
