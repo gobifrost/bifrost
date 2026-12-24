@@ -219,8 +219,20 @@ class SolutionGitSources(BaseModel):
     sources: list[SolutionGitSource]
 
 
+class GitHubConnectionAccess(BaseModel):
+    """Live, non-persistent GitHub access state for a saved App connection."""
+
+    status: Literal["verified", "unverified", "revoked"]
+    account: str | None = None
+    selection: Literal["all", "selected"] | None = None
+    contents: Literal["read", "write"] | None = None
+    unavailable_repository_ids: list[int] = Field(default_factory=list)
+    settings_url: str | None = None
+
+
 class GitHubConnections(BaseModel):
     connections: list[SolutionGitSource]
+    access: dict[str, GitHubConnectionAccess] = Field(default_factory=dict)
 
 
 class GitHubConnectionUpdate(BaseModel):

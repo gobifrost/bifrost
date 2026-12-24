@@ -9,6 +9,7 @@ import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, or_, select, text
@@ -18,6 +19,7 @@ from cryptography.fernet import InvalidToken
 from shared.github_git_app import GitAppCredentials, SETUP_TTL, _pages, _request, app_jwt, existing_app, fail
 from shared.models import (
     GitAppSetupResponse,
+    GitHubConnectionAccess,
     GitHubSolutionBinding,
     SolutionTokenRequest,
     SolutionGitReference,
@@ -29,6 +31,7 @@ from src.services.authorization.reach import OrgReach
 from src.services.github_config import GitHubConfig, _get_fernet, get_github_config, lock_github_config
 
 CATEGORY = "github_solution_source"
+MAX_RECONCILED_REPOSITORIES = 100
 
 
 def query_scope(value: str | None, home_scope: UUID | None) -> UUID | None:
@@ -189,6 +192,157 @@ async def list_connections_in_authorized_scopes(
     )).scalars().all()
 
     return await _with_bindings(db, _connection_inventory(rows, workspace_scope))
+
+
+async def _inventory_payloads(
+    db: AsyncSession, inventory: Sequence[SolutionGitSource],
+) -> dict[UUID, dict]:
+    """Load credentials only for the already-authorized inventory rows."""
+    source_ids = [
+        source.id for source in inventory
+        if source.enabled and source.auth_kind == "app"
+    ]
+    if not source_ids:
+        return {}
+    rows = (await db.execute(select(SystemConfig).where(
+        SystemConfig.id.in_(source_ids),
+        or_(
+            SystemConfig.category == CATEGORY,
+            and_(SystemConfig.category == "github", SystemConfig.key == "integration"),
+        ),
+    ))).scalars().all()
+    payloads: dict[UUID, dict] = {}
+    for row in rows:
+        payload = _workspace_payload(row) if row.category == "github" else _payload(row)
+        if payload is not None:
+            payloads[row.id] = payload
+    return payloads
+
+
+def _live_installation_fields(
+    installation: dict, installation_id: int,
+) -> tuple[str | None, Literal["all", "selected"] | None, Literal["read", "write"] | None, str | None]:
+    """Accept only an exact installation response and safe public fields."""
+    if installation.get("id") != installation_id:
+        raise ValueError("GitHub returned a different installation")
+    account = installation.get("account")
+    account_name = account.get("login") if isinstance(account, dict) else None
+    if not isinstance(account_name, str):
+        account_name = None
+    selection = installation.get("repository_selection")
+    if selection not in {"all", "selected", None}:
+        raise ValueError("GitHub returned an invalid repository selection")
+    contents = installation.get("permissions", {}).get("contents")
+    if contents not in {"read", "write", "none", None}:
+        raise ValueError("GitHub returned an invalid contents permission")
+    settings_url = installation.get("html_url")
+    if not isinstance(settings_url, str) or not re.fullmatch(
+        rf"https://github[.]com/(?:organizations/[a-zA-Z0-9_-]+/)?settings/installations/{installation_id}",
+        settings_url,
+    ):
+        settings_url = None
+    return account_name, selection, contents if contents in {"read", "write"} else None, settings_url
+
+
+async def _reconcile_app_connection(
+    source: SolutionGitSource, payload: dict,
+) -> GitHubConnectionAccess:
+    """Check one historical App approval without requesting wider repository access."""
+    app = payload.get("app")
+    if not isinstance(app, dict) or payload.get("installation_id") != source.installation_id:
+        raise ValueError("saved App connection does not match its inventory entry")
+    installation = await _request(
+        "GET", f"/app/installations/{source.installation_id}", app_jwt(app)
+    )
+    account, selection, contents, settings_url = _live_installation_fields(
+        installation, source.installation_id,
+    )
+    access = GitHubConnectionAccess(
+        status="verified",
+        account=account,
+        selection=selection,
+        contents=contents,
+        settings_url=settings_url,
+    )
+    if installation.get("suspended_at") or installation.get("permissions", {}).get("contents") == "none":
+        access.status = "revoked"
+        return access
+    if contents is None:
+        raise ValueError("GitHub did not confirm Contents access")
+
+    approved_repository_ids = list(dict.fromkeys(repository.id for repository in source.repositories))
+    if len(approved_repository_ids) > MAX_RECONCILED_REPOSITORIES:
+        raise ValueError("saved repository approval exceeds the bounded inventory check")
+    if not approved_repository_ids:
+        return access
+
+    token = await _request(
+        "POST", f"/app/installations/{source.installation_id}/access_tokens", app_jwt(app),
+        data={
+            "repository_ids": approved_repository_ids,
+            "permissions": {"contents": "read"},
+        },
+    )
+    installation_token = token.get("token")
+    if not isinstance(installation_token, str) or not installation_token:
+        raise ValueError("GitHub returned no installation token")
+    repository_page = await _request(
+        "GET", "/installation/repositories", installation_token,
+        params={"page": 1, "per_page": MAX_RECONCILED_REPOSITORIES},
+    )
+    repositories = repository_page.get("repositories")
+    total_count = repository_page.get("total_count")
+    if (
+        not isinstance(repositories, list)
+        or not isinstance(total_count, int)
+        or total_count < 0
+        or total_count != len(repositories)
+    ):
+        raise ValueError("GitHub returned an invalid repository page")
+    approved_repositories = {
+        repository.id: repository.full_name.casefold()
+        for repository in source.repositories
+    }
+    seen_ids: set[int] = set()
+    available_ids: set[int] = set()
+    for repository in repositories:
+        if not isinstance(repository, dict):
+            raise ValueError("GitHub returned an invalid repository entry")
+        repository_id = repository.get("id")
+        repository_name = repository.get("full_name")
+        if not isinstance(repository_id, int) or not isinstance(repository_name, str):
+            raise ValueError("GitHub returned an incomplete repository entry")
+        if repository_id not in approved_repositories:
+            raise ValueError("GitHub returned a repository outside the approved scope")
+        if repository_id in seen_ids:
+            raise ValueError("GitHub returned duplicate repositories")
+        seen_ids.add(repository_id)
+        if repository_name.casefold() == approved_repositories[repository_id]:
+            available_ids.add(repository_id)
+    access.unavailable_repository_ids = [
+        repository_id for repository_id in approved_repository_ids
+        if repository_id not in available_ids
+    ]
+    return access
+
+
+async def reconcile_connection_access(
+    db: AsyncSession, inventory: Sequence[SolutionGitSource],
+) -> dict[str, GitHubConnectionAccess]:
+    """Return live status for enabled App rows, leaving saved approvals untouched."""
+    payloads = await _inventory_payloads(db, inventory)
+    access: dict[str, GitHubConnectionAccess] = {}
+    for source in inventory:
+        if not source.enabled or source.auth_kind != "app":
+            continue
+        try:
+            payload = payloads[source.id]
+            access[str(source.id)] = await _reconcile_app_connection(source, payload)
+        except Exception:
+            # Inventory is diagnostic. A provider failure never removes a saved
+            # approval or gets interpreted as confirmation that it was revoked.
+            access[str(source.id)] = GitHubConnectionAccess(status="unverified")
+    return access
 
 
 async def _with_bindings(db: AsyncSession, inventory: list[SolutionGitSource]) -> list[SolutionGitSource]:
