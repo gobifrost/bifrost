@@ -564,10 +564,14 @@ class PoolWorker:
     def _remember_started(self, *keys: str) -> None:
         now = time.monotonic()
         window = UNSTARTED_CLAIM_WINDOW.total_seconds()
-        for key, at in list(self._started.items()):
-            if now - at > window:
-                del self._started[key]
+        # Oldest first, so only the expired entries are visited.
+        while self._started:
+            oldest = next(iter(self._started))
+            if now - self._started[oldest] <= window:
+                break
+            del self._started[oldest]
         for key in keys:
+            self._started.pop(key, None)
             self._started[key] = now
 
     async def _release_unstarted_claims(self) -> None:

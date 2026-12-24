@@ -414,12 +414,43 @@ async def test_claim_reserves_memory_before_its_assignment_commits(db) -> None:
 
 
 async def test_a_draining_worker_never_claims(db) -> None:
+    from src.models.orm.execution_workers import ExecutionWorkerClaim
+
     worker = await _job_worker(db.sessions, state="ready")
     assert await claims.begin_drain(worker.id, "idle")
-    await _accept_pool_run()
+    run_id = UUID(await _accept_pool_run())
 
     assert await _claim(worker.id) is None
     assert not await claims.begin_drain(worker.id, "idle")  # once only
+    async with db.sessions() as session:
+        # The run is untouched and still waits for another worker.
+        execution = await session.get(Execution, run_id)
+        dispatch = await session.scalar(select(WorkDispatch).where(WorkDispatch.subject_id == run_id))
+        claimed = await session.scalar(
+            select(ExecutionWorkerClaim).where(ExecutionWorkerClaim.subject_id == run_id)
+        )
+    assert execution.status == ExecutionStatus.PENDING
+    assert dispatch is not None and dispatch.assigned_worker_id is None
+    assert claimed is None
+    assert await _claim(await _static_executor("other")) is not None
+
+
+async def test_a_claim_costs_a_fixed_number_of_statements(db) -> None:
+    from tests.helpers.statements import recorded_statements
+
+    worker_id = await _static_executor("static-1")
+    for _ in range(3):
+        await _accept_pool_run()
+
+    counts = []
+    for _ in range(3):
+        with recorded_statements() as statements:
+            assert await _claim(worker_id) is not None
+        counts.append(len(statements))
+
+    # Drain check (2), candidate, head of line, the run's own claim (2),
+    # claim record, worker.
+    assert counts == [8, 8, 8]
 
 
 async def test_chat_routine_waits_for_worker_that_rechecks_authorization(db) -> None:
