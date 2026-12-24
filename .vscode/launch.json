@@ -2,7 +2,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Attach to Docker Functions",
+            "name": "Attach to API",
             "type": "debugpy",
             "request": "attach",
             "connect": {
@@ -11,47 +11,11 @@
             },
             "pathMappings": [
                 {
-                    "localRoot": "${workspaceFolder}/workflows",
-                    "remoteRoot": "/home/site/wwwroot"
-                }
-            ],
-            "justMyCode": false,
-            "preLaunchTask": "Start Docker"
-        },
-        {
-            "name": "Attach to Docker Functions (Manual)",
-            "type": "debugpy",
-            "request": "attach",
-            "connect": {
-                "host": "localhost",
-                "port": 5678
-            },
-            "pathMappings": [
-                {
-                    "localRoot": "${workspaceFolder}/workflows",
-                    "remoteRoot": "/home/site/wwwroot"
+                    "localRoot": "${workspaceFolder}/api",
+                    "remoteRoot": "/app"
                 }
             ],
             "justMyCode": false
-        },
-        {
-            "name": "Attach to Python Functions",
-            "type": "debugpy",
-            "request": "attach",
-            "connect": {
-                "host": "localhost",
-                "port": 9091
-            },
-            "preLaunchTask": "func: host start"
-        },
-        {
-            "name": "Attach to Python Tests",
-            "type": "debugpy",
-            "request": "attach",
-            "connect": {
-                "host": "localhost",
-                "port": 9091
-            }
         }
     ]
 }
