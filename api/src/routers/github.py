@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request, HTTPException, Query, Response,
 from shared import github_git_app
 from shared.solution_git_sources import authorize_source_scope, query_scope
 from shared.models import (
-    GitAppAuthorizeResponse, GitAppCallbackRequest, GitAppExistingRequest, GitAppInstallationRequest,
+    GitAppAuthorizeResponse, GitAppCallbackRequest, GitAppConnectionRequest, GitAppExistingRequest, GitAppInstallationRequest,
     GitAppManifestRequest, GitAppManifestResponse, GitAppRepositoryRequest,
     GitAppSetupRequest, GitAppSetupResponse,
     GitAppReuseRequest, GitAppWebhookSetupRequest, GitAppWebhookSetupResponse,
@@ -22,6 +22,7 @@ from shared.models import (
     SolutionGitSource, SolutionGitSources,
 )
 
+from src.models.contracts.github import GitHubInstallationSettings
 from src.core.auth import Context, CurrentActiveUser
 from src.services.authorization.enforce import (
     authorize_operation,
@@ -32,6 +33,8 @@ from src.services.authorization.enforce import (
 from src.services.authorization.evaluator import GLOBAL
 from src.core.database import get_db_context
 from src.core.db_deps import DbSession
+from src.core.rate_limit import rate_limit
+from src.services import github_webhook
 from src.models import (
     CommitHistoryResponse,
     CommitInfo,
@@ -124,6 +127,8 @@ async def start_app_manifest(body: GitAppManifestRequest, user: CurrentActiveUse
     if body.purpose == "solution":
         target_scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
         await authorize_source_scope(db, user, target_scope)
+        if body.connect_installations and body.allow_workspace_write and target_scope != ctx.org_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workspace Sync requires a connection in the current organization.")
     return await github_git_app.start_manifest(db, body, str(user.user_id), ctx.org_id)
 
 
@@ -132,9 +137,11 @@ async def configure_existing_app(body: GitAppExistingRequest, user: CurrentActiv
     target_scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
     if body.purpose == "solution":
         await authorize_source_scope(db, user, target_scope)
+        if body.connect_installations and body.allow_workspace_write and target_scope != ctx.org_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workspace Sync requires a connection in the current organization.")
     return await github_git_app.existing_app(db, {"id": body.app_id, "client_id": body.client_id,
         "private_key": body.private_key.get_secret_value(), "client_secret": body.client_secret.get_secret_value()}, str(user.user_id), ctx.org_id, body.purpose, source_scope=target_scope,
-        allow_workspace_write=body.allow_workspace_write)
+        allow_workspace_write=body.allow_workspace_write, connect_installations=body.connect_installations)
 
 
 @router.post("/app/manifest/complete", response_model=GitAppSetupResponse)
@@ -149,12 +156,20 @@ async def authorize_app(body: GitAppSetupRequest, user: CurrentActiveUser, ctx: 
 
 @router.post("/app/authorize/complete", response_model=GitAppSetupResponse)
 async def finish_app_authorization(body: GitAppCallbackRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    return await github_git_app.complete_authorization(db, body.code, body.state, str(user.user_id), ctx.org_id)
+    return await github_git_app.complete_authorization(
+        db, body.code, body.state, str(user.user_id), ctx.org_id,
+        authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
+        updated_by=user.email,
+    )
 
 
 @router.post("/app/installations", response_model=GitAppSetupResponse)
 async def refresh_app_installations(body: GitAppSetupRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    return await github_git_app.refresh_installations(db, body.setup_id, str(user.user_id), ctx.org_id)
+    return await github_git_app.refresh_installations(
+        db, body.setup_id, str(user.user_id), ctx.org_id,
+        authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
+        updated_by=user.email,
+    )
 
 
 @router.post("/app/repositories", response_model=GitAppSetupResponse)
@@ -191,6 +206,15 @@ async def configure_app_webhook(
         db, body.source_id, scope, body.webhook_secret.get_secret_value()
     )
     return GitAppWebhookSetupResponse(source=source, webhook_url=webhook_url)
+
+
+@router.post("/connections/app", response_model=SolutionGitSource)
+async def save_app_connection(
+    body: GitAppConnectionRequest, user: CurrentActiveUser, ctx: Context, db: DbSession,
+) -> SolutionGitSource:
+    """Save an authorized installation without granting any repository or starting Sync."""
+    await authorize_source_scope(db, user, body.organization_id)
+    return await github_git_app.save_installation(db, body, str(user.user_id), ctx.org_id, user.email)
 
 
 @router.post("/connections/token", response_model=SolutionGitSource)
@@ -246,6 +270,17 @@ async def rename_connection(source_id: uuid.UUID, body: GitHubConnectionUpdate, 
     return await rename_source(db, source_id, scope, body.name, user.email)
 
 
+@router.get("/connections/{source_id}/installation", response_model=GitHubInstallationSettings)
+async def connection_installation_settings(
+    source_id: uuid.UUID, user: CurrentActiveUser, ctx: Context, db: DbSession, organization_id: str | None = None,
+) -> GitHubInstallationSettings:
+    from shared.solution_git_sources import installation_settings_url
+
+    scope = query_scope(organization_id, ctx.org_id)
+    await authorize_source_scope(db, user, scope)
+    return GitHubInstallationSettings(url=await installation_settings_url(db, source_id, scope, ctx.org_id))
+
+
 @router.post("/connections/{source_id}/workspace", response_model=GitAppSetupResponse)
 async def workspace_setup_from_connection(
     source_id: uuid.UUID,
@@ -281,31 +316,13 @@ async def remove_solution_source_credentials(source_id: uuid.UUID, user: Current
     await remove_source(db, source_id, scope)
 
 
-@webhook_router.post("/webhook", status_code=status.HTTP_202_ACCEPTED)
+@webhook_router.post(
+    "/webhook", status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(rate_limit("github-webhook", max_requests=1200))],
+)
 async def receive_github_webhook(request: Request, db: DbSession) -> Response:
     """Authenticate supported GitHub App deliveries before Solution automation."""
-    raw_body = await request.body()
-    event = request.headers.get("X-GitHub-Event")
-    delivery = await github_git_app.verify_github_webhook(
-        db,
-        raw_body,
-        request.headers.get("X-Hub-Signature-256"),
-        require_repository=event in {"push", "release"},
-    )
-    if event in {"push", "release"}:
-        from src.services.solutions.automation import handle_github_event
-
-        assert delivery.installation_id is not None
-        assert delivery.repository_id is not None
-        await handle_github_event(
-            db,
-            app_id=delivery.app_id,
-            installation_id=delivery.installation_id,
-            repository_id=delivery.repository_id,
-            event=event,
-            payload=delivery.payload,
-            allowed_source_ids=delivery.allowed_source_ids,
-        )
+    await github_webhook.receive(request, db)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 

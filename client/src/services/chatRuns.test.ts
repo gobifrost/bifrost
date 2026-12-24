@@ -1,17 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { apiClient } from "@/lib/api-client";
 import {
 	cancelChatRun,
 	createChatRun,
 	getChatRunState,
 } from "./chatRuns";
 
-vi.mock("@/lib/api-client", () => ({
-	apiClient: {
-		GET: vi.fn(),
-		POST: vi.fn(),
-	},
-}));
+const apiClient = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
+vi.mock("@/lib/api-client", () => ({ apiClient }));
 
 describe("chatRuns service", () => {
 	beforeEach(() => {
@@ -19,11 +14,11 @@ describe("chatRuns service", () => {
 	});
 
 	it("creates a durable run through the generated API contract", async () => {
-		vi.mocked(apiClient.POST).mockResolvedValue({
+		apiClient.POST.mockResolvedValue({
 			data: { run_id: "run-1" },
 			error: undefined,
 			response: new Response(),
-		} as never);
+		});
 		const body = {
 			conversation_id: "conversation-1",
 			content: "hello",
@@ -39,11 +34,11 @@ describe("chatRuns service", () => {
 	});
 
 	it("loads the durable conversation state", async () => {
-		vi.mocked(apiClient.GET).mockResolvedValue({
+		apiClient.GET.mockResolvedValue({
 			data: { latest_sequence: 0 },
 			error: undefined,
 			response: new Response(),
-		} as never);
+		});
 
 		await getChatRunState("conversation-1");
 
@@ -54,11 +49,11 @@ describe("chatRuns service", () => {
 	});
 
 	it("cancels a durable run", async () => {
-		vi.mocked(apiClient.POST).mockResolvedValue({
+		apiClient.POST.mockResolvedValue({
 			data: { run_id: "run-1", status: "cancelled" },
 			error: undefined,
 			response: new Response(),
-		} as never);
+		});
 
 		await cancelChatRun("run-1");
 

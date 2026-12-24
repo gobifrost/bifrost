@@ -55,6 +55,17 @@ class GitAppManifestRequest(BaseModel):
     public: bool = False
     workflows: bool = False
     allow_workspace_write: bool = False
+    connect_installations: bool = False
+
+    @model_validator(mode="after")
+    def validate_connection_intent(self) -> "GitAppManifestRequest":
+        if self.connect_installations and (
+            self.purpose != "solution" or "organization_id" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "Connecting installations requires a Solution target organization or explicit Global scope."
+            )
+        return self
 
 
 class GitAppExistingRequest(BaseModel):
@@ -65,6 +76,17 @@ class GitAppExistingRequest(BaseModel):
     private_key: SecretStr
     client_secret: SecretStr
     allow_workspace_write: bool = False
+    connect_installations: bool = False
+
+    @model_validator(mode="after")
+    def validate_connection_intent(self) -> "GitAppExistingRequest":
+        if self.connect_installations and (
+            self.purpose != "solution" or "organization_id" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "Connecting installations requires a Solution target organization or explicit Global scope."
+            )
+        return self
 
 
 class GitAppSetupRequest(BaseModel):
@@ -78,6 +100,12 @@ class GitAppCallbackRequest(BaseModel):
 
 class GitAppInstallationRequest(GitAppSetupRequest):
     installation_id: int = Field(gt=0)
+
+
+class GitAppConnectionRequest(GitAppInstallationRequest):
+    organization_id: UUID | None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    allow_workspace_write: bool = False
 
 
 class GitAppRepositoryRequest(GitAppInstallationRequest):
@@ -106,6 +134,7 @@ class GitAppSetupResponse(BaseModel):
     expires_at: datetime
     app_name: str | None = None
     install_url: str | None = None
+    allow_workspace_write: bool = False
     installations: list[GitAppInstallation]
     repositories: list[GitAppRepository]
 
@@ -137,9 +166,16 @@ class SolutionTokenRequest(BaseModel):
     organization_id: UUID | None = None
 
 
+class GitHubSolutionBinding(BaseModel):
+    id: UUID
+    name: str
+    repository: str
+
+
 class SolutionGitSource(BaseModel):
     id: UUID
     app_name: str
+    app_id: int | None = None
     installation_id: int
     organization_id: UUID | None
     enabled: bool
@@ -148,6 +184,9 @@ class SolutionGitSource(BaseModel):
     # readable without a data migration.
     name: str | None = None
     can_write: bool = False
+    installation_account: str | None = None
+    solution_bindings: list[GitHubSolutionBinding] = Field(default_factory=list)
+    workspace_repository: str | None = None
     workspace_bound: bool = False
     webhook_enabled: bool = False
     auth_kind: Literal["app", "pat"] = "app"

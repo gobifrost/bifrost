@@ -183,6 +183,13 @@ export function openGitAppAuthorization(url: string) {
 	window.location.assign(target.href);
 }
 
+export const getInstallationSettings = (id: string, scope: string | null) =>
+	request<components["schemas"]["GitHubInstallationSettings"]>(
+		"/api/github/connections/" +
+			encodeURIComponent(id) +
+			"/installation?organization_id=" +
+			encodeURIComponent(scope ?? "GLOBAL"),
+	);
 export const listGitHubConnections = () =>
 	request<components["schemas"]["GitHubConnections"]>(
 		"/api/github/connections?all_scopes=true",
@@ -217,6 +224,12 @@ export function listGitHubRefs(
 	return request<
 		paths["/api/solutions/git-references"]["get"]["responses"][200]["content"]["application/json"]
 	>("/api/solutions/git-references?" + query);
+}
+
+export function saveGitAppConnection(
+	body: components["schemas"]["GitAppConnectionRequest"],
+) {
+	return request<SolutionGitSource>("/api/github/connections/app", body);
 }
 
 export function saveSolutionToken(

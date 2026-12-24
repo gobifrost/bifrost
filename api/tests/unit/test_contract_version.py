@@ -463,7 +463,12 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
     # The signed embed run-page opt-in adds an optional form setting.
     # Instance drain adds a new operator response without changing existing DTOs.
-    "dce8afc120b87c6ce58061931a451cd0b9651ebe5a9afd98f12b183043423ff1"
+    # Additive App installation save request and optional connection inventory metadata.
+    # Solution Git sources expose an optional GitHub App id for UI grouping;
+    # personal-access-token sources return null, and older CLIs ignore it.
+    # GitHub App setup requests gained optional connect_installations. Existing
+    # CLI setup flows omit it and retain their explicit selection behavior.
+    "f42924e99366f72cf6f6d628577399d76cb7ecbc068df9628cbc678277ea3012"
 )
 
 

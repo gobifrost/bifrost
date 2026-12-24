@@ -13,6 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # ==================== GIT & GITHUB MODELS ====================
 
 
+class GitHubInstallationSettings(BaseModel):
+    url: str
+
+
 class GitFileStatus(str, Enum):
     """Git file status"""
     MODIFIED = "M"      # Modified file

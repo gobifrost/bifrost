@@ -28,8 +28,11 @@ test.describe("GitHub settings acceptance (admin)", () => {
 	}, testInfo) => {
 		await page.addInitScript(() => localStorage.setItem("theme", "light"));
 		const config = unconfiguredConfig();
-		await page.route("**/api/github/app/setup", (route) =>
+		await page.route("**/api/github/app/setup**", (route) =>
 			route.fulfill({ json: null }),
+		);
+		await page.route("**/api/github/connections?**", (route) =>
+			route.fulfill({ json: { connections: [] } }),
 		);
 		let validateCalls = 0;
 		let previewPayload: unknown;
@@ -122,6 +125,11 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		});
 
 		await page.goto("/settings/github");
+		await expect(page.getByLabel("GitHub Owner")).toHaveCount(0);
+		await page
+			.getByRole("combobox", { name: "Connection", exact: true })
+			.click();
+		await page.getByRole("option", { name: /GitHub App/ }).click();
 		await expect(page.getByLabel("GitHub Owner")).toBeVisible();
 		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
 			await page.setViewportSize({ width: 1440, height: 1150 });
@@ -219,7 +227,7 @@ test("selects a saved write connection and repository for Workspace Sync", async
 	await page.route("**/api/github/config", (route) =>
 		route.fulfill({ json: unconfiguredConfig() }),
 	);
-	await page.route("**/api/github/app/setup", (route) =>
+	await page.route("**/api/github/app/setup**", (route) =>
 		route.fulfill({ json: null }),
 	);
 	const repo = {
@@ -293,6 +301,10 @@ test("selects a saved write connection and repository for Workspace Sync", async
 		exact: true,
 	});
 	await expect(page.getByText("Northwind", { exact: true })).toBeVisible();
+	await expect(picker).toContainText("Engineering");
+	await expect(
+		page.getByRole("combobox", { name: "Branch", exact: true }),
+	).toBeDisabled();
 	await picker.click();
 	await expect(
 		page.getByRole("option", { name: "Solution Catalog" }),

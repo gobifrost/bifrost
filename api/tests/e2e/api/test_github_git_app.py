@@ -141,6 +141,89 @@ def test_authorization_callback_is_single_use_and_repository_binding_is_verified
     assert forged.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_explicit_solution_connection_intent_saves_new_app_installations_after_consent(
+    e2e_client, platform_admin, org1, db_session,
+):
+    """The explicit Add Connection flow creates a repository-free source receipt."""
+    source_id = None
+    try:
+        response = e2e_client.post(
+            "/api/github/app/manifest",
+            headers=platform_admin.headers,
+            json={
+                "owner": "thin-git-app",
+                "name": "Intent Connection App",
+                "purpose": "solution",
+                "organization_id": org1["id"],
+                "connect_installations": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        setup = response.json()
+        registration_state = parse_qs(urlsplit(setup["registration_url"]).query)["state"][0]
+        registered = e2e_client.post(
+            "/api/github/app/manifest/complete",
+            headers=platform_admin.headers,
+            json={"code": "fixture-manifest-" + setup["setup_id"], "state": registration_state},
+        )
+        assert registered.status_code == 200, registered.text
+        authorization = e2e_client.post(
+            "/api/github/app/authorize",
+            headers=platform_admin.headers,
+            json={"setup_id": setup["setup_id"]},
+        )
+        authorization_state = parse_qs(urlsplit(authorization.json()["authorization_url"]).query)["state"][0]
+        connected = e2e_client.post(
+            "/api/github/app/authorize/complete",
+            headers=platform_admin.headers,
+            json={"code": "fixture-oauth-code", "state": authorization_state},
+        )
+        assert connected.status_code == 200, connected.text
+        result = connected.json()
+        assert result["stage"] == "connected"
+        assert result["source_organization_id"] == org1["id"]
+        source_id = UUID(result["source_id"])
+
+        source = await db_session.get(SystemConfig, source_id)
+        assert source is not None and source.organization_id == UUID(org1["id"])
+        payload = json.loads(_get_fernet().decrypt(source.value_bytes))
+        assert payload["repositories"] == []
+        assert payload["can_write"] is False
+        assert payload["app"].get("webhook_secret")
+        path = f"/api/github/connections/{source_id}/installation"
+        link = e2e_client.get(path, headers=platform_admin.headers, params={"organization_id": org1["id"]})
+        assert link.status_code == 200, link.text
+        assert link.json() == {"url": "https://github.com/organizations/thin-git-app/settings/installations/2718"}
+        assert e2e_client.get(path, headers=platform_admin.headers, params={"organization_id": "GLOBAL"}).status_code == 404
+        assert b"PRIVATE KEY" not in source.value_bytes
+    finally:
+        if source_id is not None:
+            await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
+            await db_session.commit()
+
+
+def test_explicit_solution_connection_intent_cannot_grant_workspace_write_outside_home_scope(
+    e2e_client, platform_admin, org1,
+):
+    response = e2e_client.post(
+        "/api/github/app/manifest",
+        headers=platform_admin.headers,
+        json={
+            "owner": "thin-git-app",
+            "name": "Off-home Write App",
+            "purpose": "solution",
+            "organization_id": org1["id"],
+            "connect_installations": True,
+            "allow_workspace_write": True,
+        },
+    )
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Workspace Sync requires a connection in the current organization."
+    }
+
+
 def test_saved_app_connection_can_create_a_generation_fenced_workspace_setup(
     e2e_client, platform_admin, preserve_git_configuration, empty_app_remote, isolated_git_workspace,
 ):

@@ -1,17 +1,20 @@
-import { ArrowUpRight, Clock3, RefreshCw } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Github } from "@/components/icons/GithubIcon";
+import { ArrowUpRight, Clock3, Building2, Settings2 } from "lucide-react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+
 import { Switch } from "@/components/ui/switch";
 import { GitHubCredentialRemoval } from "./GitHubCredentialRemoval";
 import { GitHubHelp } from "./GitHubHelp";
 import { GitHubResourceSelect } from "./GitHubResourceSelect";
 import {
 	getGitAppSetup,
+	saveGitAppConnection,
 	deleteGitAppSetup,
 	createGitApp,
 	configureExistingGitApp,
@@ -25,6 +28,7 @@ import {
 	openGitAppAuthorization,
 	type GitAppSetup,
 	type GitAppRepository,
+	type SolutionGitSource,
 } from "@/services/githubGitApp";
 
 const setupLabels: Record<GitAppSetup["stage"], string> = {
@@ -41,6 +45,7 @@ export function GitHubAppSetup({
 	onReady,
 	onMigrated,
 	onRepositoryReset,
+	onSetupRemoved,
 	connectedWithApp,
 	hidden = false,
 	migratingRepository,
@@ -50,10 +55,16 @@ export function GitHubAppSetup({
 	initialSetup,
 	onPurposeDetected,
 	onSourceScopeDetected,
+	homeScope,
+	connections,
+	workspaceMode,
+	onConnectionSaved,
+	hideRegistration,
 }: {
 	onReady: (setupId: string, repository: GitAppRepository) => void;
 	onMigrated: () => void;
 	onRepositoryReset?: () => void;
+	onSetupRemoved?: () => void;
 	connectedWithApp: boolean;
 	hidden?: boolean;
 	migratingRepository?: string | null;
@@ -65,6 +76,11 @@ export function GitHubAppSetup({
 		purpose: "workspace" | "solution",
 		setup: GitAppSetup,
 	) => void;
+	homeScope?: string | null;
+	connections?: SolutionGitSource[];
+	workspaceMode?: boolean;
+	onConnectionSaved?: () => void;
+	hideRegistration?: boolean;
 	onSourceScopeDetected?: (organizationId: string | null) => void;
 }) {
 	const initialized = useRef<boolean | null>(null);
@@ -75,7 +91,7 @@ export function GitHubAppSetup({
 	const [pending, setPending] = useState(true);
 	const [setupReadFailed, setSetupReadFailed] = useState(false);
 	const [allowWrite, setAllowWrite] = useState(false);
-	const [connectionName, setConnectionName] = useState("");
+	const [manage, setManage] = useState(false);
 	const [showMigration, setShowMigration] = useState<boolean | null>(null);
 	const [confirmingRemove, setConfirmingRemove] = useState(false);
 	const [loadedAt, setLoadedAt] = useState<number | null>(null);
@@ -94,6 +110,52 @@ export function GitHubAppSetup({
 	const [installation, setInstallation] = useState("");
 	const [repository, setRepository] = useState("");
 	const [verifiedRepository, setVerifiedRepository] = useState("");
+	const [workspaceScope, setConnectionScope] = useState(homeScope ?? null);
+	const connectionScope =
+		purpose === "solution"
+			? setup && setup.stage !== "connected"
+				? (setup.source_organization_id ?? null)
+				: sourceOrganizationId
+			: workspaceScope;
+	const [refreshing, setRefreshing] = useState(false);
+	const [loadingRepositories, setLoadingRepositories] = useState(false);
+	const [refreshFailed, setRefreshFailed] = useState(false);
+	const returningFromGitHub = useRef(false);
+	const [returnPending, setReturnPending] = useState(false);
+	const [saved, setSaved] = useState(false);
+
+	function resetSelection() {
+		setInstallation("");
+		setRepository("");
+		setVerifiedRepository("");
+		onRepositoryReset?.();
+	}
+
+	function acceptAccess(result: GitAppSetup) {
+		if (result.stage === "connected") {
+			setSaved(true);
+			showSetup(null);
+			onConnectionSaved?.();
+		} else showSetup(result);
+	}
+	function refreshAccess() {
+		if (!setup || pending) return;
+		returningFromGitHub.current = false;
+		resetSelection();
+		setRefreshing(true);
+		void perform(async () => {
+			try {
+				acceptAccess(await refreshGitAppInstallations(setup.setup_id));
+				setRefreshFailed(false);
+			} catch (error) {
+				setLoadedAt(Date.now());
+				setRefreshFailed(true);
+				throw error;
+			} finally {
+				setRefreshing(false);
+			}
+		});
+	}
 
 	async function perform(action: () => Promise<void>) {
 		setPending(true);
@@ -122,15 +184,17 @@ export function GitHubAppSetup({
 		await perform(async () => {
 			await deleteGitAppSetup(setup.setup_id);
 			showSetup(null);
-			setInstallation("");
-			setRepository("");
-			setVerifiedRepository("");
-			onRepositoryReset?.();
+			setManage(false);
+			setRefreshFailed(false);
+			returningFromGitHub.current = false;
+			resetSelection();
+			onSetupRemoved?.();
 		});
 	}
 
 	async function authorize(setupId: string) {
 		const { authorization_url } = await authorizeGitApp(setupId);
+		resetSelection();
 		openGitAppAuthorization(authorization_url);
 	}
 
@@ -143,9 +207,10 @@ export function GitHubAppSetup({
 				client_secret: clientSecret,
 				purpose,
 				allow_workspace_write: purpose === "workspace" || allowWrite,
+				connect_installations: purpose === "solution",
 				...(purpose === "solution"
 					? {
-							organization_id: sourceOrganizationId,
+							organization_id: connectionScope,
 						}
 					: {}),
 			});
@@ -168,9 +233,10 @@ export function GitHubAppSetup({
 					purpose,
 					allow_workspace_write:
 						purpose === "workspace" || allowWrite,
+					connect_installations: purpose === "solution",
 					...(purpose === "solution"
 						? {
-								organization_id: sourceOrganizationId,
+								organization_id: connectionScope,
 							}
 						: {}),
 				}),
@@ -183,6 +249,50 @@ export function GitHubAppSetup({
 		loadedAt !== null &&
 		setup.stage !== "connected" &&
 		new Date(setup.expires_at).getTime() <= loadedAt;
+
+	const onReturn = useEffectEvent(() => {
+		if (!setup || refreshing) return;
+		if (document.visibilityState !== "visible") {
+			if (setup.stage === "repository")
+				returningFromGitHub.current = true;
+			return;
+		}
+		setLoadedAt(Date.now());
+		if (
+			returningFromGitHub.current ||
+			setup.stage === "installation" ||
+			(setup.stage === "repository" && !repository && !installation) ||
+			setup.stage === "authorization"
+		) {
+			returningFromGitHub.current = false;
+			setReturnPending(true);
+		}
+	});
+	useEffect(() => {
+		window.addEventListener("focus", onReturn);
+		document.addEventListener("visibilitychange", onReturn);
+		return () => {
+			window.removeEventListener("focus", onReturn);
+			document.removeEventListener("visibilitychange", onReturn);
+		};
+	}, []);
+	const refreshOnReturn = useEffectEvent(() => {
+		setReturnPending(false);
+		if (
+			!expired &&
+			!connectedWithApp &&
+			setup &&
+			["installation", "repository", "ready", "authorization"].includes(
+				setup.stage,
+			)
+		)
+			refreshAccess();
+	});
+	useEffect(() => {
+		if (!returnPending || pending || hidden || confirmingRemove) return;
+		const frame = window.requestAnimationFrame(refreshOnReturn);
+		return () => window.cancelAnimationFrame(frame);
+	}, [returnPending, pending, hidden, confirmingRemove]);
 
 	function loadSetup() {
 		void perform(async () => {
@@ -233,6 +343,22 @@ export function GitHubAppSetup({
 			if (current?.purpose === "solution")
 				onSourceScopeDetected?.(current.source_organization_id ?? null);
 			showSetup(current ?? null);
+			if (
+				(current?.stage === "authorization" ||
+					(current?.stage === "installation" &&
+						!initialSetup &&
+						purpose === "solution")) &&
+				Date.parse(current.expires_at) > Date.now()
+			) {
+				try {
+					acceptAccess(
+						await refreshGitAppInstallations(current.setup_id),
+					);
+				} catch (caught) {
+					setRefreshFailed(true);
+					throw caught;
+				}
+			}
 		});
 	}
 
@@ -245,7 +371,12 @@ export function GitHubAppSetup({
 	}, [connectedWithApp]);
 
 	const activeSetup = setup?.stage !== "connected" ? setup : null;
-	if (hidden || (connectedWithApp && !error)) return null;
+	if (
+		hidden ||
+		(connectedWithApp && !error) ||
+		(!activeSetup && !error && (hideRegistration || saved))
+	)
+		return null;
 	const migrationExpanded = showMigration ?? Boolean(activeSetup || error);
 	const migrationButton = migratingRepository && (
 		<Button
@@ -271,9 +402,58 @@ export function GitHubAppSetup({
 		activeSetup?.stage === "registration_needs_review";
 	const authorizationRequired = activeSetup?.stage === "authorization";
 	const installationRequired = activeSetup?.stage === "installation";
+	function statusLabel(current: GitAppSetup) {
+		if (expired) return "Setup Expired";
+		if (refreshing) return "Checking Access";
+		if (refreshFailed) return "Access Unverified";
+		if (loadingRepositories) return "Loading Repositories…";
+		if (canPickRepository && !selectedRepository) return "Authorized";
+		return setupLabels[current.stage];
+	}
+	function markExternalVisit() {
+		returningFromGitHub.current = true;
+	}
+	const directWorkspace =
+		purpose === "workspace" &&
+		(workspaceMode ||
+			migratingRepository ||
+			!onConnectionSaved ||
+			setup?.stage === "ready");
+	const connectWithWrite =
+		purpose === "solution" &&
+		!!setup?.allow_workspace_write &&
+		connectionScope === homeScope;
+	function connectAccount(current: GitAppSetup, id: number, account: string) {
+		void perform(async () => {
+			await saveGitAppConnection({
+				setup_id: current.setup_id,
+				installation_id: id,
+				organization_id: connectionScope,
+				name: account,
+				allow_workspace_write: connectWithWrite,
+			});
+			setSaved(true);
+			showSetup(null);
+			resetSelection();
+			onConnectionSaved?.();
+		});
+	}
+	function chooseAccount(current: GitAppSetup, id: number) {
+		resetSelection();
+		setLoadingRepositories(true);
+		void perform(async () => {
+			const result = await listGitAppRepositories(current.setup_id, id);
+			showSetup(result);
+			setInstallation(String(id));
+		}).finally(() => setLoadingRepositories(false));
+	}
 
 	return (
-		<section aria-label="GitHub App Setup" className="@container space-y-4">
+		<section
+			aria-label="GitHub App Setup"
+			className="@container min-w-0 space-y-4 border-t pt-4"
+			aria-busy={pending}
+		>
 			{migrationButton}
 			{migrationExpanded && migratingRepository && (
 				<p className="text-sm text-muted-foreground">
@@ -302,26 +482,197 @@ export function GitHubAppSetup({
 				</p>
 			)}
 			{activeSetup && (
-				<div className="space-y-2 rounded-md border bg-muted/25 px-4 py-3">
-					<div
-						role="status"
-						className="flex flex-wrap items-center gap-x-3 gap-y-2"
-					>
-						<span className="font-medium [overflow-wrap:anywhere]">
-							{activeSetup.app_name ?? "App Registration"}
-						</span>
-						<Badge variant={expired ? "warning" : "secondary"}>
-							{expired && <Clock3 aria-hidden="true" />}
-							{expired
-								? "Setup Expired"
-								: setupLabels[activeSetup.stage]}
-						</Badge>
+				<div className="min-w-0 rounded-lg border bg-muted/20">
+					<div className="flex items-center gap-3 p-4">
+						<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+							<Github aria-hidden="true" className="size-5" />
+						</div>
+						<div
+							role="status"
+							className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+						>
+							<span className="font-medium [overflow-wrap:anywhere]">
+								{activeSetup.app_name ?? "App Registration"}
+							</span>
+							<Badge
+								variant={
+									expired ||
+									refreshFailed ||
+									authorizationRequired
+										? "warning"
+										: canPickRepository
+											? "success"
+											: "secondary"
+								}
+							>
+								{expired && <Clock3 aria-hidden="true" />}
+								{statusLabel(activeSetup)}
+							</Badge>
+						</div>
+						{!expired && (
+							<Button
+								size="icon-sm"
+								variant="ghost"
+								aria-label="Manage GitHub Access"
+								aria-expanded={manage}
+								onClick={() => setManage(!manage)}
+							>
+								<Settings2 />
+							</Button>
+						)}
 					</div>
+					{!expired &&
+						purpose === "workspace" &&
+						canPickRepository &&
+						!directWorkspace && (
+							<div className="space-y-1 px-4 pb-3">
+								<Label htmlFor={fieldsId + "-scope"}>
+									Bifrost Organization
+								</Label>
+								<OrganizationSelect
+									aria-label="Bifrost Organization"
+									id={fieldsId + "-scope"}
+									value={connectionScope}
+									showGlobal
+									disabled={pending}
+									onChange={(v) => {
+										setConnectionScope(v ?? null);
+										resetSelection();
+									}}
+								/>
+							</div>
+						)}
+					{purpose === "solution" && hideRegistration && (
+						<div className="space-y-1 px-4 pb-3">
+							<Label htmlFor={fieldsId + "-saved-scope"}>
+								Bifrost Organization
+							</Label>
+							<OrganizationSelect
+								aria-label="Bifrost Organization"
+								id={fieldsId + "-saved-scope"}
+								value={connectionScope}
+								showGlobal
+								disabled
+								onChange={() => undefined}
+							/>
+						</div>
+					)}
+					{!expired &&
+						!refreshFailed &&
+						!refreshing &&
+						activeSetup.installations.length > 0 && (
+							<div className="space-y-1 border-t px-4 py-3">
+								<p className="text-xs font-medium text-muted-foreground">
+									Installed On
+								</p>
+								{connectWithWrite && (
+									<p className="text-sm text-muted-foreground">
+										Connecting allows read and write access
+										to repositories you approve.
+									</p>
+								)}
+								<ul className="max-h-72 divide-y overflow-auto">
+									{activeSetup.installations.map((item) => {
+										const existing = connections?.find(
+											(c) =>
+												c.auth_kind !== "pat" &&
+												c.organization_id ===
+													connectionScope &&
+												c.installation_id === item.id,
+										);
+										const pick =
+											directWorkspace ||
+											existing ||
+											!onConnectionSaved;
+										return (
+											<li
+												key={item.id}
+												className="flex flex-wrap items-center justify-between gap-2 py-2"
+											>
+												<span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium [overflow-wrap:anywhere]">
+													<Building2
+														className="size-4 shrink-0 text-info"
+														aria-hidden="true"
+													/>
+													{item.account}
+												</span>
+												{canPickRepository && (
+													<Button
+														size="sm"
+														variant={
+															pick
+																? "outline"
+																: "default"
+														}
+														disabled={pending}
+														aria-label={
+															(pick
+																? "Repositories for "
+																: "Connect ") +
+															item.account
+														}
+														onClick={() =>
+															pick
+																? chooseAccount(
+																		activeSetup,
+																		item.id,
+																	)
+																: connectAccount(
+																		activeSetup,
+																		item.id,
+																		item.account,
+																	)
+														}
+													>
+														{pick
+															? "Repositories"
+															: "Connect"}
+													</Button>
+												)}
+											</li>
+										);
+									})}
+								</ul>
+							</div>
+						)}
 					{expired && (
-						<p className="text-sm text-muted-foreground">
-							Remove the expired draft to start again. You can
-							reuse the App if GitHub already registered it.
+						<p className="px-4 pb-4 text-sm text-muted-foreground">
+							Remove this draft to start again. Saved connections
+							and installations on GitHub are unchanged.
 						</p>
+					)}
+					{!expired && (manage || refreshFailed) && (
+						<div className="flex flex-wrap items-center gap-3 border-t p-4 text-sm">
+							<a
+								className="text-primary underline"
+								href="https://github.com/settings/apps/authorizations"
+								target="_blank"
+								rel="noreferrer"
+								onClick={markExternalVisit}
+							>
+								Revoke Authorization
+							</a>
+							{!authorizationRequired && (
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={pending}
+									onClick={() =>
+										void perform(() =>
+											authorize(activeSetup.setup_id),
+										)
+									}
+								>
+									Reauthorize Account <ArrowUpRight />
+								</Button>
+							)}
+							<p className="basis-full text-xs text-muted-foreground">
+								Setup expires{" "}
+								{new Date(
+									activeSetup.expires_at,
+								).toLocaleString()}
+							</p>
+						</div>
 					)}
 				</div>
 			)}
@@ -330,25 +681,6 @@ export function GitHubAppSetup({
 				!connectedWithApp &&
 				(!pending || !!activeSetup) && (
 					<div className="space-y-4">
-						{purpose === "solution" && (
-							<div className="space-y-1">
-								<div className="flex items-center gap-2">
-									<Switch
-										id={fieldsId + "-write"}
-										checked={allowWrite}
-										onCheckedChange={setAllowWrite}
-										disabled={pending}
-									/>
-									<Label htmlFor={fieldsId + "-write"}>
-										Allow Workspace Sync
-									</Label>
-								</div>
-								<p className="text-sm text-muted-foreground">
-									Workspace Sync needs write access. Solutions
-									only read the repositories you select.
-								</p>
-							</div>
-						)}
 						{registrationReview && (
 							<div className="space-y-2 text-sm">
 								<p>
@@ -360,7 +692,9 @@ export function GitHubAppSetup({
 							</div>
 						)}
 						<div className="space-y-2">
-							<Label htmlFor={methodId}>Setup Method</Label>
+							<Label htmlFor={methodId}>
+								GitHub App Registration
+							</Label>
 							<GitHubResourceSelect
 								id={methodId}
 								value={
@@ -372,9 +706,11 @@ export function GitHubAppSetup({
 								}
 								placeholder="Select a Setup Method"
 								disabled={pending}
-								onChange={(value) =>
-									setManual(value === "existing")
-								}
+								onChange={(value) => {
+									setManual(value === "existing");
+									setAllowWrite(false);
+									setWorkflows(false);
+								}}
 								options={[
 									...(registrationReview
 										? []
@@ -386,13 +722,32 @@ export function GitHubAppSetup({
 											]),
 									{
 										value: "existing",
-										label: "Use Existing App",
+										label: "Import an Unmanaged App",
 									},
 								]}
 							/>
 						</div>
+						{!registrationReview && (
+							<p className="text-sm text-muted-foreground">
+								{manual
+									? "For a connected App, open its account settings. Only import credentials for an unmanaged App."
+									: "Register the App with its owner on GitHub."}
+							</p>
+						)}
+						{purpose === "solution" && !registrationReview && (
+							<p className="text-sm text-muted-foreground">
+								{manual
+									? "After authorization, a single installation connects automatically. If several are available, choose one."
+									: "Authorizing connects every installation of this new App visible to your GitHub account."}{" "}
+								Repository approvals and Workspace Sync stay
+								unchanged.
+							</p>
+						)}
 						{manual ? (
-							<fieldset disabled={pending} className="space-y-4">
+							<fieldset
+								disabled={pending}
+								className="min-w-0 space-y-4"
+							>
 								<RegistrationLinks />
 								<div className="grid gap-4 @lg:grid-cols-2">
 									<div className="space-y-2">
@@ -471,7 +826,7 @@ export function GitHubAppSetup({
 							!registrationReview && (
 								<fieldset
 									disabled={pending}
-									className="space-y-4"
+									className="min-w-0 space-y-4"
 								>
 									<div className="grid gap-4 @lg:grid-cols-2">
 										<div className="space-y-2">
@@ -553,22 +908,58 @@ export function GitHubAppSetup({
 										<summary className="cursor-pointer text-sm font-medium">
 											Advanced Permissions
 										</summary>
-										<div className="mt-3 space-y-2">
-											<div className="flex items-center gap-2.5">
-												<Checkbox
+										<div className="mt-3 space-y-3">
+											{purpose === "solution" &&
+												connectionScope ===
+													homeScope && (
+													<div className="space-y-1">
+														<div className="flex items-center gap-2">
+															<Switch
+																id={
+																	fieldsId +
+																	"-write"
+																}
+																checked={
+																	allowWrite
+																}
+																onCheckedChange={
+																	setAllowWrite
+																}
+																disabled={
+																	pending
+																}
+															/>
+															<Label
+																htmlFor={
+																	fieldsId +
+																	"-write"
+																}
+															>
+																Request
+																Repository Write
+																Access
+															</Label>
+														</div>
+														<p className="text-sm text-muted-foreground">
+															Required for
+															Workspace Sync.
+															Solutions only need
+															read access.
+														</p>
+													</div>
+												)}
+
+											<div className="grid grid-cols-[auto_1fr_auto] items-center gap-2.5">
+												<Switch
 													id={`${fieldsId}-public`}
 													checked={isPublic}
-													onCheckedChange={(value) =>
-														setPublic(
-															value === true,
-														)
-													}
+													onCheckedChange={setPublic}
 												/>
 												<Label
 													htmlFor={`${fieldsId}-public`}
 												>
 													Allow Installation on Other
-													GitHub Accounts
+													GitHub Accounts (Public App)
 												</Label>
 												<GitHubHelp label="About App Visibility">
 													Enable this only if you need
@@ -583,16 +974,12 @@ export function GitHubAppSetup({
 											</div>
 											{(purpose === "workspace" ||
 												allowWrite) && (
-												<div className="flex items-center gap-2.5">
-													<Checkbox
+												<div className="grid grid-cols-[auto_1fr_auto] items-center gap-2.5">
+													<Switch
 														id={`${fieldsId}-workflows`}
 														checked={workflows}
-														onCheckedChange={(
-															value,
-														) =>
-															setWorkflows(
-																value === true,
-															)
+														onCheckedChange={
+															setWorkflows
 														}
 													/>
 													<Label
@@ -611,7 +998,7 @@ export function GitHubAppSetup({
 											)}
 										</div>
 									</details>
-									<div className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+									<div className="flex flex-wrap items-center justify-end gap-3 border-t pt-4 [&>button]:w-full @sm:[&>button]:w-auto">
 										<Button
 											disabled={
 												pending ||
@@ -629,23 +1016,37 @@ export function GitHubAppSetup({
 						)}
 					</div>
 				)}
-			{activeSetup?.app_name && !expired && (
-				<div className="space-y-3">
-					{authorizationRequired ? (
+			{activeSetup && !expired && (
+				<>
+					{refreshFailed && (
+						<Button
+							disabled={pending}
+							variant="outline"
+							onClick={refreshAccess}
+						>
+							Try Again
+						</Button>
+					)}
+					{authorizationRequired && (
+						<Button
+							disabled={pending}
+							onClick={() =>
+								void perform(() =>
+									authorize(activeSetup.setup_id),
+								)
+							}
+						>
+							Authorize With GitHub <ArrowUpRight />
+						</Button>
+					)}
+					{installationRequired && !refreshFailed && (
 						<p className="text-sm text-muted-foreground">
-							Authorize with your GitHub account so Bifrost can
-							verify which installations and repositories you can
-							access.
+							No installations are visible to your account.
 						</p>
-					) : installationRequired ? (
-						<p className="text-sm text-muted-foreground">
-							In GitHub, install the App and grant access to the
-							repositories you want to use. Return here and
-							refresh the installations.
-						</p>
-					) : null}
-					<div className="flex flex-wrap items-center gap-2">
-						{!authorizationRequired && activeSetup.install_url && (
+					)}
+					{activeSetup.install_url &&
+						(installationRequired ||
+							(manage && !authorizationRequired)) && (
 							<Button
 								asChild
 								variant={
@@ -656,97 +1057,33 @@ export function GitHubAppSetup({
 									href={activeSetup.install_url}
 									target="_blank"
 									rel="noreferrer"
+									onClick={markExternalVisit}
 								>
-									{installationRequired
-										? "Install App on GitHub"
-										: "Manage Access on GitHub"}
-									<ArrowUpRight aria-hidden="true" />
+									{activeSetup.installations.length
+										? "Install on Another Account"
+										: "Install App on GitHub"}{" "}
+									<ArrowUpRight />
 								</a>
 							</Button>
 						)}
-						{!authorizationRequired && (
-							<Button
-								variant="outline"
-								disabled={pending}
-								onClick={() =>
-									void perform(async () => {
-										const current =
-											await refreshGitAppInstallations(
-												activeSetup.setup_id,
-											);
-										setInstallation("");
-										setRepository("");
-										setVerifiedRepository("");
-										onRepositoryReset?.();
-										showSetup(current);
-									})
-								}
-							>
-								<RefreshCw aria-hidden="true" /> Refresh
-								Installations
-							</Button>
-						)}
-						<Button
-							variant={
-								authorizationRequired ? "default" : "ghost"
-							}
-							disabled={pending}
-							onClick={() =>
-								void perform(() =>
-									authorize(activeSetup.setup_id),
-								)
-							}
-						>
-							{authorizationRequired
-								? "Authorize With GitHub"
-								: "Authorize Again"}
-							<ArrowUpRight aria-hidden="true" />
-						</Button>
-					</div>
-				</div>
+				</>
 			)}
-			{!expired && canPickRepository && setup && (
-				<div className="space-y-3">
-					<div className="grid gap-4 @lg:grid-cols-2">
+			{!expired &&
+				canPickRepository &&
+				setup &&
+				!refreshFailed &&
+				!refreshing &&
+				installation && (
+					<div className="space-y-3">
 						<div className="space-y-2">
-							<Label htmlFor={`${fieldsId}-installation`}>
-								Installation
-							</Label>
-							<GitHubResourceSelect
-								id={`${fieldsId}-installation`}
-								value={installation}
-								placeholder="Select an Installation"
-								disabled={pending}
-								options={setup.installations.map((item) => ({
-									value: String(item.id),
-									label: item.account,
-								}))}
-								onChange={(value) => {
-									setInstallation("");
-									setRepository("");
-									setVerifiedRepository("");
-									onRepositoryReset?.();
-									void perform(async () => {
-										showSetup(
-											await listGitAppRepositories(
-												setup.setup_id,
-												Number(value),
-											),
-										);
-										setInstallation(value);
-									});
-								}}
-							/>
-						</div>
-						<div className="space-y-2">
-							<Label htmlFor={`${fieldsId}-repository`}>
+							<Label htmlFor={fieldsId + "-repository"}>
 								Repository
 							</Label>
 							<GitHubResourceSelect
-								id={`${fieldsId}-repository`}
+								id={fieldsId + "-repository"}
 								value={repository}
 								placeholder="Select a Repository"
-								disabled={pending || !installation}
+								disabled={pending || !setup.repositories.length}
 								options={setup.repositories.map((item) => ({
 									value: String(item.id),
 									label: item.full_name,
@@ -761,82 +1098,61 @@ export function GitHubAppSetup({
 								}}
 							/>
 						</div>
-					</div>
-					{installation && !setup.repositories.length && (
-						<p className="text-sm text-muted-foreground">
-							Give the App access to a repository on GitHub, then
-							refresh installations and choose the account again.
-						</p>
-					)}
-					{purpose === "solution" && (
-						<div className="space-y-2">
-							<Label htmlFor={fieldsId + "-connection"}>
-								Connection Name
-							</Label>
-							<Input
-								id={fieldsId + "-connection"}
-								value={connectionName}
-								maxLength={100}
-								disabled={pending}
-								placeholder={setup.app_name ?? "GitHub"}
-								onChange={(event) =>
-									setConnectionName(event.target.value)
-								}
-							/>
-						</div>
-					)}
-					{!selectedRepository && (
-						<div className="flex justify-end">
-							<Button
-								disabled={
-									pending || !installation || !repository
-								}
-								onClick={() =>
-									void perform(async () => {
-										const current =
-											await selectGitAppRepository(
-												setup.setup_id,
-												Number(installation),
-												Number(repository),
-												purpose === "solution"
-													? connectionName.trim() ||
-															undefined
-													: undefined,
-											);
-										showSetup(current);
-										if (current.stage === "connected")
-											onMigrated();
-										else {
-											const selected =
-												current.repositories.find(
-													(item) =>
-														item.id ===
-														Number(repository),
+						{!setup.repositories.length && (
+							<p className="text-sm text-muted-foreground">
+								No repositories are available. Check access on
+								GitHub or choose another account.
+							</p>
+						)}
+						{!selectedRepository && (
+							<div className="flex justify-end [&>button]:w-full @sm:[&>button]:w-auto">
+								<Button
+									disabled={
+										pending || !installation || !repository
+									}
+									onClick={() =>
+										void perform(async () => {
+											const current =
+												await selectGitAppRepository(
+													setup.setup_id,
+													Number(installation),
+													Number(repository),
+													undefined,
 												);
-											if (selected) {
-												setVerifiedRepository(
-													repository,
-												);
-												onReady(
-													current.setup_id,
-													selected,
-												);
+											showSetup(current);
+											if (current.stage === "connected")
+												onMigrated();
+											else {
+												const selected =
+													current.repositories.find(
+														(item) =>
+															item.id ===
+															Number(repository),
+													);
+												if (selected) {
+													setVerifiedRepository(
+														repository,
+													);
+													onReady(
+														current.setup_id,
+														selected,
+													);
+												}
 											}
-										}
-									})
-								}
-							>
-								{purpose === "solution"
-									? "Save Connection"
-									: migratingRepository
-										? "Switch to GitHub App"
-										: "Use Selected Repository"}
-							</Button>
-						</div>
-					)}
-				</div>
-			)}
-			{activeSetup && (
+										})
+									}
+								>
+									{purpose === "solution"
+										? "Approve Repository"
+										: migratingRepository
+											? "Switch to GitHub App"
+											: "Use Selected Repository"}
+								</Button>
+							</div>
+						)}
+					</div>
+				)}
+			{activeSetup && (expired || manage || registrationReview) && (
 				<div className="flex justify-end border-t pt-3">
 					<GitHubCredentialRemoval
 						appName={activeSetup.app_name ?? "this App"}

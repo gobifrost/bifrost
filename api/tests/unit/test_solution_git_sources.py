@@ -220,6 +220,21 @@ def test_source_public_shape_has_a_safe_name_and_never_implies_workspace_write(c
     assert result.can_write is False
 
 
+def test_source_public_shape_exposes_the_github_app_id_only_for_app_sources(connection):
+    row, payload = connection
+
+    app_source = sources._public(row, payload)
+    pat_source = sources._public(row, {
+        "auth_kind": "pat",
+        "installation_id": 0,
+        "repositories": payload["repositories"],
+        "enabled": True,
+    })
+
+    assert app_source.app_id == 42
+    assert pat_source.app_id is None
+
+
 @pytest.mark.asyncio
 async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled(monkeypatch, connection):
     row, payload = connection
@@ -231,7 +246,7 @@ async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled
         row,
         SimpleNamespace(category="github", organization_id=scope),
     ]
-    db.execute.return_value = result
+    db.execute.side_effect = [result, []]
     monkeypatch.setattr(sources, "_payload", lambda _: payload)
     monkeypatch.setattr(sources, "_workspace_payload", lambda _: {"app": app})
     inventory = await sources.list_connections(db, scope)
@@ -319,3 +334,48 @@ async def test_separate_solution_token_cannot_be_reused_for_other_repositories_o
     verify.return_value = {**repo, "id": 99}
     with pytest.raises(HTTPException, match="replaced"):
         await creds.verify()
+
+
+@pytest.mark.asyncio
+async def test_connection_bindings_are_distinct_from_approved_repositories(connection):
+    row, payload = connection
+    source = sources._public(row, payload)
+    binding = dict(id=uuid4(), name="Service Catalog", git_source_id=row.id,
+                   git_repo_url="https://github.com/acme/private-solution")
+    db = AsyncMock()
+    db.execute.return_value = [
+        SimpleNamespace(**binding, organization_id=row.organization_id),
+        SimpleNamespace(**binding, organization_id=uuid4()),
+    ]
+    await sources._with_bindings(db, [source])
+    assert [(b.id, b.name, b.repository) for b in source.solution_bindings] == [
+        (binding["id"], "Service Catalog", "acme/private-solution")
+    ]
+    assert not source.workspace_bound
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url,valid", [
+    ("https://github.com/settings/installations/15", True),
+    ("https://github.com/organizations/acme/settings/installations/15", True),
+    ("https://github.com/settings/installations/16", False),
+    ("https://other.example/settings/installations/15", False),
+    (None, False),
+])
+async def test_installation_settings_use_the_stored_installation(monkeypatch, connection, url, valid):
+    row, payload = connection
+    db = AsyncMock()
+    db.execute.return_value = Mock()
+    db.execute.return_value.scalar_one_or_none.return_value = row
+    monkeypatch.setattr(sources, "_payload", lambda _: payload)
+    monkeypatch.setattr(sources, "app_jwt", lambda _: "fixture")
+    request = AsyncMock(return_value={"id": 15, "html_url": url})
+    monkeypatch.setattr(sources, "_request", request)
+    lookup = sources.installation_settings_url(db, row.id, row.organization_id, None)
+    if valid:
+        assert await lookup == url
+    else:
+        with pytest.raises(HTTPException) as error:
+            await lookup
+        assert error.value.status_code == 502
+    request.assert_awaited_once_with("GET", "/app/installations/15", "fixture")

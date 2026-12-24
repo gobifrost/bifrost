@@ -29,23 +29,33 @@ from tests.e2e.platform.thin_live_helpers import wait_for_job
 pytestmark = pytest.mark.e2e
 
 
-def setup_source(client, admin, scope, repository_id=1619):
+def authorize_app(client, admin, scope, purpose="solution"):
     result = client.post('/api/github/app/manifest', headers=admin.headers, json={
         'owner': 'thin-git-app', 'name': 'Solution Fixture App',
-        'purpose': 'solution', 'organization_id': scope,
+        'purpose': purpose, 'organization_id': scope,
     })
     assert result.status_code == 200, result.text
     setup = result.json()
-    assert setup['manifest']['default_permissions'] == {'contents': 'read'}
+    assert setup['manifest']['default_permissions'] == {'contents': 'write' if purpose == 'workspace' else 'read'}
     state = parse_qs(urlsplit(setup['registration_url']).query)['state'][0]
     response = client.post('/api/github/app/manifest/complete', headers=admin.headers,
         json={'code': 'fixture-manifest-' + setup['setup_id'], 'state': state})
     assert response.status_code == 200, response.text
+    if purpose == "workspace":
+        installed = client.post("/api/github/app/installations", headers=admin.headers, json={"setup_id": setup["setup_id"]})
+        assert installed.json()["stage"] == "authorization"
+        assert installed.json()["installations"] == [{"id": 2718, "account": "thin-git-app"}]
+        assert installed.json()["repositories"] == []
     response = client.post('/api/github/app/authorize', headers=admin.headers, json={'setup_id': setup['setup_id']})
     state = parse_qs(urlsplit(response.json()['authorization_url']).query)['state'][0]
     response = client.post('/api/github/app/authorize/complete', headers=admin.headers,
         json={'code': 'fixture-oauth-code', 'state': state})
     assert response.status_code == 200, response.text
+    return response.json()
+
+
+def setup_source(client, admin, scope, repository_id=1619):
+    setup = authorize_app(client, admin, scope)
     response = client.post('/api/github/app/select', headers=admin.headers,
         json={'setup_id': setup['setup_id'], 'installation_id': 2718, 'repository_id': repository_id})
     assert response.status_code == 200, response.text
@@ -184,6 +194,14 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         invalid = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
         assert invalid.status_code == 401
         headers["X-Hub-Signature-256"] = "sha256=" + hmac.new(webhook_key.encode(), delivery, hashlib.sha256).hexdigest()
+        for field in ("installation", "repository"):
+            unknown = json.loads(delivery)
+            unknown[field]["id"] = 999999
+            raw = json.dumps(unknown).encode()
+            signed = "sha256=" + hmac.new(webhook_key.encode(), raw, hashlib.sha256).hexdigest()
+            rejected = e2e_client.post("/api/github/webhook",
+                headers={**headers, "X-Hub-Signature-256": signed}, content=raw)
+            assert rejected.status_code == 401
         queued = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
         assert queued.status_code == 202, queued.text
         job_query = select(PlatformJob.id).where(PlatformJob.job_type == "solution.git_sync",
@@ -301,6 +319,56 @@ async def test_solution_pat_is_encrypted_scoped_and_schedule_only(e2e_client, pl
             "source_id": str(source_id), "organization_id": org1["id"], "repository_url": body["repo_url"]})
         assert refs.status_code == 200, refs.text
         assert refs.json()["latest_release"] == "v1.0.0"
+    finally:
+        await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_pending_workspace_authorization_saves_only_the_selected_installation(
+    e2e_client, platform_admin, org1, org2, org1_user, db_session,
+):
+    headers = platform_admin.headers
+    setup = authorize_app(e2e_client, platform_admin, None, "workspace")
+    assert setup["stage"] == "repository" and setup["repositories"] == []
+    assert not e2e_client.get("/api/github/config", headers=headers).json()["configured"]
+    body = {"setup_id": setup["setup_id"], "installation_id": 2718,
+            "organization_id": org1["id"], "name": "Northwind"}
+    path = "/api/github/connections/app"
+    assert e2e_client.post(path, headers=org1_user.headers, json=body).status_code == 403
+    assert e2e_client.post(path, headers=headers, json={**body, "installation_id": 9999}).status_code == 403
+    assert e2e_client.post(path, headers=headers,
+        json={k: v for k, v in body.items() if k != "organization_id"}).status_code == 422
+    saved = e2e_client.post(path, headers=headers, json=body)
+    assert saved.status_code == 200, saved.text
+    connection = saved.json()
+    source_id = UUID(connection["id"])
+    try:
+        assert connection["installation_account"] == "thin-git-app"
+        assert connection["repositories"] == [] and not connection["can_write"]
+        assert connection["organization_id"] == org1["id"] and not connection["workspace_bound"]
+        assert "private_key" not in saved.text and "client_secret" not in saved.text
+        row = await db_session.get(SystemConfig, source_id)
+        assert row.value_json is None and b"PRIVATE KEY" not in row.value_bytes
+        assert not e2e_client.get("/api/github/config", headers=headers).json()["configured"]
+        refresh = e2e_client.post("/api/github/app/installations", headers=headers, json={"setup_id": setup["setup_id"]})
+        assert refresh.status_code == 409
+        repeated = e2e_client.post(path, headers=headers, json=body)
+        assert repeated.status_code == 200 and repeated.json()["id"] == str(source_id)
+        assert e2e_client.post(path, headers=headers, json={**body, "organization_id": org2["id"]}).status_code == 409
+        receipt = (await db_session.execute(select(SystemConfig).where(
+            SystemConfig.category == "github_setup", SystemConfig.key == setup["setup_id"]))).scalar_one()
+        assert "app" not in json.loads(_get_fernet().decrypt(receipt.value_bytes))
+        assert e2e_client.post("/api/github/app/reuse", headers=headers,
+            json={"source_id": str(source_id), "organization_id": org2["id"]}).status_code == 404
+        denied = e2e_client.post("/api/solutions/install/preview-repo", headers=headers, json={
+            "repo_url": "https://github.com/thin-git-app/solutions", "git_source_id": str(source_id),
+            "organization_id": org1["id"]})
+        assert denied.status_code == 403
+        reuse = e2e_client.post("/api/github/app/reuse", headers=headers,
+            json={"source_id": str(source_id), "organization_id": org1["id"]})
+        assert reuse.status_code == 200 and reuse.json()["stage"] == "authorization"
+        e2e_client.delete("/api/github/app/setup/" + reuse.json()["setup_id"], headers=headers)
     finally:
         await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
         await db_session.commit()
