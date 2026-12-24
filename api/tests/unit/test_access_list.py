@@ -2262,10 +2262,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     "src.services.access_check_writer._Writer.settle": (
         1, "Checks marker ownership before retaining or releasing a diagnostic deduplication marker.",
     ),
-    "src.services.access_check_writer._Writer._write_once": (
-        1,
-        "Audit-write marker: whether a report-only row is committed or still being inserted.",
-    ),
     "src.services.run_retention.deleter.reclaim_orphaned_execution_log_streams": (
         1, "Bounded retention scan for execution-log streams without a durable row.",
     ),

@@ -27,7 +27,7 @@ from functools import cache
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import Select, bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.access_checks import Collector, Note
@@ -192,19 +192,19 @@ _DONE = "done"
 # may be taken over. The hash gets one fixed one-day window on first use; all
 # of a run's markers expire together, so an active user cannot retain markers
 # forever. Redis TIME keeps replicas with skewed clocks on one deadline.
-# ARGV: field, token, in_flight_seconds, done, dedupe_seconds. Returns the
-# stored claim value when acquired, or nil when another holder owns the field.
+# ARGV: field, token, in_flight_seconds, done, dedupe_seconds. Returns whether
+# the claim was acquired, and the field's value: ours, or what refused us.
 _CLAIM_SCRIPT = """
 local now = redis.call('time')
 local now_ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
 local existing = redis.call('hget', KEYS[1], ARGV[1])
 if existing then
     if existing == ARGV[4] then
-        return nil
+        return {0, existing}
     end
     local deadline = tonumber(string.match(existing, ':(%d+)$'))
     if (not deadline) or deadline > now_ms then
-        return nil
+        return {0, existing}
     end
 end
 local value = ARGV[2] .. ':' .. string.format('%.0f', now_ms + tonumber(ARGV[3]) * 1000)
@@ -212,7 +212,7 @@ redis.call('hset', KEYS[1], ARGV[1], value)
 if redis.call('ttl', KEYS[1]) < 0 then
     redis.call('expire', KEYS[1], ARGV[5])
 end
-return value
+return {1, value}
 """
 
 # Settle a claim only while it is still ours: a claim that expired and was
@@ -277,10 +277,10 @@ class _Writer:
             ).encode()
         ).hexdigest()[:16]
 
-    async def _claim(self, field: str) -> Claim | None:
+    async def _claim(self, field: str) -> tuple[Claim | None, bool]:
         """Hold ``field`` briefly, unless someone holds it or it was kept for
-        the day."""
-        value = await self.redis.eval(
+        the day; the claim if we hold it, and whether it was kept."""
+        acquired, value = await self.redis.eval(
             _CLAIM_SCRIPT,
             1,
             self.marker_key,
@@ -290,9 +290,9 @@ class _Writer:
             _DONE,
             _DEDUPE_SECONDS,
         )
-        if value is None:
-            return None
-        return Claim(self.marker_key, field, value)
+        if not acquired:
+            return None, value == _DONE
+        return Claim(self.marker_key, field, value), False
 
     async def settle(self, claim: Claim, *, done: bool) -> None:
         """Keep a claim for the day when its work is done, release it when
@@ -327,10 +327,9 @@ class _Writer:
         settle failure after commit is contained by ``flush``; the claim stays
         in flight for up to 300 seconds and a later retry may write the row
         again."""
-        field = self._field(*parts)
-        claim = await self._claim(field)
+        claim, written = await self._claim(self._field(*parts))
         if claim is None:
-            return await self.redis.hget(self.marker_key, field) == _DONE
+            return written
         try:
             await self._insert(**row)
         except Exception:
@@ -347,7 +346,8 @@ class _Writer:
     async def reserve(self, note: Note) -> Claim | None:
         """Claim judging ``note`` unless it was judged for this run or person
         today, or is being judged now."""
-        return await self._claim(self._field("judged", *self._decision(note)))
+        claim, _judged = await self._claim(self._field("judged", *self._decision(note)))
+        return claim
 
     async def gap(self, kind: str, reason: str, user_id: UUID | None = None) -> bool:
         return await self._write_once(["gap", kind, self.operation, reason], **self._gap_row(kind, reason, user_id))
@@ -452,6 +452,16 @@ def _uses_captured_authority(note: Note) -> bool:
     )
 
 
+def _writes_nothing(note: Note, collector: Collector) -> bool:
+    """Whether ``note`` is a captured decision that no row is kept for, as
+    most permission successes are."""
+    if not _uses_captured_authority(note):
+        return False
+    assert note.decision is not None
+    run_user, trace = note.decision
+    return not _written(note, trace, run_user, direct=collector.direct)
+
+
 async def _audit_run_user_id(db: AsyncSession, run_user_id: UUID | None) -> UUID | None:
     """Return a live audit FK without rebuilding the user's authority.
 
@@ -461,7 +471,12 @@ async def _audit_run_user_id(db: AsyncSession, run_user_id: UUID | None) -> UUID
     """
     if run_user_id is None:
         return None
-    return (await db.execute(select(User.id).where(User.id == run_user_id))).scalar_one_or_none()
+    return (await db.execute(_live_user_statement(), {"user_id": run_user_id})).scalar_one_or_none()
+
+
+@cache
+def _live_user_statement() -> Select[tuple[UUID]]:
+    return select(User.id).where(User.id == bindparam("user_id"))
 
 
 async def _write(db: AsyncSession, collector: Collector, *, operation: str, route: tuple[str, str] | None) -> None:
@@ -564,9 +579,9 @@ async def flush(
 
 async def flush_detached(collector: Collector, *, operation: str, route: tuple[str, str] | None) -> None:
     """``flush`` in a session of its own, after a response or between a
-    connection's messages; never raises. Nothing noted (most requests) opens
-    no session."""
-    if not collector.notes:
+    connection's messages; never raises. Nothing to write (most requests)
+    opens no session."""
+    if all(_writes_nothing(note, collector) for note in collector.notes):
         collector.closed = True
         return
     try:
