@@ -18,6 +18,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from src.core.app_wiring import _record_workflow_operation_usage
 from src.core.principal import UserPrincipal
 from tests.helpers.runtime_tokens import legacy_engine_token
 from src.models.contracts.workflow_permissions import WorkflowPermissionMode
@@ -27,14 +28,14 @@ from src.services.authorization.runtime import RuntimeAuthority
 from src.services.execution.worker_sdk_http import build_worker_sdk_app
 
 
-def _fake_redis_pipe():
-    fake_pipe = MagicMock()
-    fake_pipe.execute = AsyncMock()
+def _fake_redis(count: int = 1):
+    """A client whose counter answers ``count`` after the increment."""
     fake_conn = MagicMock()
-    fake_conn.pipeline = MagicMock(return_value=fake_pipe)
+    fake_conn.hincrby = AsyncMock(return_value=count)
+    fake_conn.expire = AsyncMock()
     fake_redis_client = MagicMock()
     fake_redis_client._get_redis = AsyncMock(return_value=fake_conn)
-    return fake_redis_client, fake_pipe
+    return fake_redis_client, fake_conn
 
 
 class _Session:
@@ -110,7 +111,7 @@ class TestWorkflowOperationUsageMiddleware:
         token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
         _install_runtime_principal(monkeypatch, execution_id, workflow_id)
 
-        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        fake_redis_client, fake_conn = _fake_redis()
         transport = httpx.ASGITransport(app=app)
         with patch(
             "src.core.redis_client.get_redis_client", return_value=fake_redis_client
@@ -124,13 +125,12 @@ class TestWorkflowOperationUsageMiddleware:
                 )
         assert response.status_code == 200, response.text
 
-        fake_pipe.hincrby.assert_called_once()
-        (key, field, amount), _ = fake_pipe.hincrby.call_args
+        fake_conn.hincrby.assert_called_once()
+        (key, field, amount), _ = fake_conn.hincrby.call_args
         assert key.startswith("bifrost:wf_usage:")
         assert field == f"{workflow_id}|__test__.wf_usage_catalogued"
         assert amount == 1
-        fake_pipe.expire.assert_called_once()
-        fake_pipe.execute.assert_awaited_once()
+        fake_conn.expire.assert_awaited_once_with(key, 60 * 60 * 24 * 3)
 
     @pytest.mark.asyncio
     async def test_uncatalogued_route_uses_method_and_path_template(
@@ -147,7 +147,7 @@ class TestWorkflowOperationUsageMiddleware:
         token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
         _install_runtime_principal(monkeypatch, execution_id, workflow_id)
 
-        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        fake_redis_client, fake_conn = _fake_redis()
         transport = httpx.ASGITransport(app=app)
         with patch(
             "src.core.redis_client.get_redis_client", return_value=fake_redis_client
@@ -161,8 +161,18 @@ class TestWorkflowOperationUsageMiddleware:
                 )
         assert response.status_code == 200, response.text
 
-        (_key, field, _amount), _ = fake_pipe.hincrby.call_args
+        (_key, field, _amount), _ = fake_conn.hincrby.call_args
         assert field == f"{workflow_id}|GET /__test__/wf-usage-uncatalogued/{{item_id}}"
+
+    @pytest.mark.asyncio
+    async def test_only_a_newly_counted_operation_sets_the_keys_lifetime(self):
+        """The flush drains whole keys, so a new key always starts with a new
+        field; every later request costs one Redis command."""
+        fake_redis_client, fake_conn = _fake_redis(count=2)
+        with patch("src.core.redis_client.get_redis_client", return_value=fake_redis_client):
+            await _record_workflow_operation_usage(str(uuid4()), "sdk.get_config")
+        fake_conn.hincrby.assert_awaited_once()
+        fake_conn.expire.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_no_engine_workflow_id_skips_increment_entirely(self):
@@ -224,7 +234,7 @@ class TestWorkflowOperationUsageMiddleware:
         token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
         _install_runtime_principal(monkeypatch, execution_id, uuid4())
 
-        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        fake_redis_client, fake_conn = _fake_redis()
         transport = httpx.ASGITransport(app=app)
         with patch(
             "src.core.redis_client.get_redis_client", return_value=fake_redis_client
@@ -237,7 +247,7 @@ class TestWorkflowOperationUsageMiddleware:
                     headers={"Authorization": f"Bearer {token}"},
                 )
         assert response.status_code == 401, response.text
-        fake_pipe.hincrby.assert_not_called()
+        fake_conn.hincrby.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_response_that_fails_after_starting_is_still_counted(
@@ -259,7 +269,7 @@ class TestWorkflowOperationUsageMiddleware:
         token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
         _install_runtime_principal(monkeypatch, execution_id, uuid4())
 
-        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        fake_redis_client, fake_conn = _fake_redis()
         transport = httpx.ASGITransport(app=app)
         with patch(
             "src.core.redis_client.get_redis_client", return_value=fake_redis_client
@@ -272,4 +282,4 @@ class TestWorkflowOperationUsageMiddleware:
                         "/__test__/wf-usage-broken-stream",
                         headers={"Authorization": f"Bearer {token}"},
                     )
-        fake_pipe.hincrby.assert_called_once()
+        fake_conn.hincrby.assert_called_once()

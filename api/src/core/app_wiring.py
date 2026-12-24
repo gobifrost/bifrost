@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from typing import cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -318,13 +319,13 @@ def install_request_context_middleware(app: FastAPI) -> None:
                     # Claims (``ver: 1``): attribution only, with no database
                     # session. The auth dependency validates the token before
                     # any handler runs, and a refused token never reaches one.
-                    from src.services.authorization.tokens import attribution_principal, parse_runtime_claims
                     # It starts from the claims parsed here.
+                    from src.services.authorization.tokens import attribution_principal, parse_runtime_claims
 
                     claims = parse_runtime_claims(payload)
-                    runtime_principal = None if claims is None else attribution_principal(claims)
                     request.state.runtime_claims_token = token
                     request.state.runtime_claims = claims
+                    runtime_principal = None if claims is None else attribution_principal(claims)
             # ``RequestUser`` is installed from the actor below. In
             # particular, modern human credentials keep identity under the
             # signed compressed ``usr`` claim rather than top-level fields.
@@ -463,10 +464,10 @@ async def _record_workflow_operation_usage(workflow_id: str, operation_key: str)
         key = f"bifrost:wf_usage:{day}"
         field = f"{workflow_id}|{operation_key}"
         redis_conn = await get_redis_client()._get_redis()
-        pipe = redis_conn.pipeline(transaction=False)
-        pipe.hincrby(key, field, 1)
-        pipe.expire(key, 60 * 60 * 24 * 3)
-        await pipe.execute()
+        # Each flush drains the whole key, so a key without a lifetime always
+        # starts with a field counted for the first time.
+        if await cast(Awaitable[int], redis_conn.hincrby(key, field, 1)) == 1:
+            await redis_conn.expire(key, 60 * 60 * 24 * 3)
     except Exception as exc:
         # Attribution counter only — a Redis outage must never fail or slow
         # the request that would otherwise just be tagged.
