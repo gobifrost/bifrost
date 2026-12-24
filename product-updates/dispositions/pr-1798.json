@@ -1,0 +1,10 @@
+{
+  "key": "pr:1798",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Contributor scripts and check messages only; nothing changes for an installed instance.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1798"]
+  }
+}
