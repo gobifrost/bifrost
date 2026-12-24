@@ -613,14 +613,16 @@ async def test_scoped_registration_survives_expired_consent_for_reconnect(e2e_cl
     assert current["registration_saved"] and not current["installations"] and not current["repositories"]
     assert current["recovery"] == "reauthorize"
     assert current["app_settings_url"] == "https://github.com/organizations/thin-git-app/settings/apps/fixture-git-app"
-    assert e2e_client.post("/api/github/app/installations", headers=headers,
-                           json={"setup_id": setup["setup_id"]}).status_code == 410
-    response = e2e_client.post("/api/github/app/authorize", headers=headers, json={"setup_id": setup["setup_id"]})
+    body = {"setup_id": setup["setup_id"]}
+    expired = e2e_client.post("/api/github/app/installations", headers=headers, json=body)
+    assert expired.status_code == 410
+    response = e2e_client.post("/api/github/app/authorize", headers=headers, json=body)
     assert response.status_code == 200, response.text
     assert "authorization_url" in response.json()
 
     await db_session.refresh(row)
     assert not row.value_json.get("awaiting_authorization")
-    assert e2e_client.delete(f"/api/github/app/setup/{setup['setup_id']}", headers=headers).status_code == 204
-    assert e2e_client.post("/api/github/app/authorize", headers=headers,
-                           json={"setup_id": setup["setup_id"]}).status_code == 404
+    removed = e2e_client.delete(f"/api/github/app/setup/{setup['setup_id']}", headers=headers)
+    assert removed.status_code == 204
+    after_removal = e2e_client.post("/api/github/app/authorize", headers=headers, json=body)
+    assert after_removal.status_code == 404
