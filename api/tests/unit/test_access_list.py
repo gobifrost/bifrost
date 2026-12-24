@@ -2205,9 +2205,8 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         "Worker-reported installed import roots for permission-scan diagnostics; never grants access or loads code.",
     ),
     "src.core.cache.data_provider_cache.get_cached_result": (1, "Cached data-provider options for a form field."),
-    "src.core.cache.keys._current_global_version": (1, "Cache version counter."),
     "src.core.cache.keys.config_hash_key_versioned": (
-        1, "Organization cache invalidation generation; does not grant access or select a principal.",
+        2, "Global and organization cache invalidation generations; does not grant access or select a principal.",
     ),
     "src.core.locks.DistributedLockService.get_lock_info": (1, "Lock diagnostics."),
     "src.core.module_cache.clear_module_cache": (1, "Lists cached module keys to delete them."),

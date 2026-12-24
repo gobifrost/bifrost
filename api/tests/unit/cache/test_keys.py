@@ -6,8 +6,11 @@ Tests the Redis key generation functions to ensure consistent patterns.
 
 from unittest.mock import AsyncMock
 
+import pytest
+
 from src.core.cache.keys import (
     CONFIG_CACHE_COMPLETE_FIELD,
+    CONFIG_GLOBAL_VERSION_KEY,
     TTL_CONFIG,
     TTL_EXECUTION_LOGS,
     TTL_FORMS,
@@ -67,10 +70,19 @@ class TestConfigKeys:
 
     async def test_versioned_config_keys_include_global_and_org_generations(self):
         redis = AsyncMock()
-        redis.get = AsyncMock(side_effect=[b"4", b"7"])
+        redis.mget = AsyncMock(return_value=[b"4", b"7"])
         assert await config_hash_key_versioned(redis, "org-123") == (
             "bifrost:org:org-123:config:g4:o7:v2"
         )
+        # Every SDK config read starts here: one round trip, not two.
+        redis.mget.assert_awaited_once_with(CONFIG_GLOBAL_VERSION_KEY, config_scope_version_key("org-123"))
+        redis.get.assert_not_awaited()
+
+    @pytest.mark.parametrize("stored", [None, b"", "junk"])
+    async def test_an_unwritten_or_unreadable_generation_is_zero(self, stored):
+        redis = AsyncMock()
+        redis.mget = AsyncMock(return_value=[stored, stored])
+        assert await config_hash_key_versioned(redis, "org-123") == "bifrost:org:org-123:config:g0:o0:v2"
 
     async def test_global_versioned_config_key_uses_global_generation(self):
         redis = AsyncMock()

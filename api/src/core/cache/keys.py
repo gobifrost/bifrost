@@ -87,13 +87,8 @@ def config_cache_field(key: str) -> str:
     return json.dumps(key)
 
 
-async def _current_global_version(redis_client) -> int:  # type: ignore[no-untyped-def]
-    """Return the current global-config version, initializing to 0 if absent.
-
-    The version is incremented on every global config write to invalidate
-    every org's merged cache in O(1) without enumerating keys.
-    """
-    raw = await redis_client.get(CONFIG_GLOBAL_VERSION_KEY)
+def _config_version(raw: str | bytes | None) -> int:
+    """A stored config version counter, 0 while no write has advanced it."""
     if raw is None:
         return 0
     if isinstance(raw, bytes):
@@ -118,21 +113,16 @@ async def config_hash_key_versioned(
 
     Reader and writer must use this helper so a global write naturally
     causes every org read to see a fresh cache key (and thus a DB
-    re-merge on next read).
+    re-merge on next read). An org view reads both generations at once: this
+    precedes every SDK ``config.get``.
     """
     base = config_hash_key(org_id)
-    global_version = await _current_global_version(redis_client)
     if org_id is None or org_id == "GLOBAL":
+        global_version = _config_version(await redis_client.get(CONFIG_GLOBAL_VERSION_KEY))
         return f"{base}:v{global_version}:v2"
 
-    raw_org_version = await redis_client.get(config_scope_version_key(org_id))
-    if isinstance(raw_org_version, bytes):
-        raw_org_version = raw_org_version.decode()
-    try:
-        org_version = int(raw_org_version) if raw_org_version is not None else 0
-    except (TypeError, ValueError):
-        org_version = 0
-    return f"{base}:g{global_version}:o{org_version}:v2"
+    raw_global, raw_org = await redis_client.mget(CONFIG_GLOBAL_VERSION_KEY, config_scope_version_key(org_id))
+    return f"{base}:g{_config_version(raw_global)}:o{_config_version(raw_org)}:v2"
 
 
 # =============================================================================
