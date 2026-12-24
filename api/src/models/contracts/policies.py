@@ -10,6 +10,7 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -384,15 +385,16 @@ class Policy(BaseModel):
     actions: list[Action] = Field(min_length=1)
     when: Expr | None = None
 
-    @model_validator(mode="after")
-    def _check_lookup(self):
-        if self.when is not None:
-            for spec in lookup_specs(self.when.root):
-                if self.actions != ["read"]:
+    @field_validator("when")
+    @classmethod
+    def _check_lookup(cls, when: Expr | None, info: ValidationInfo) -> Expr | None:
+        if when is not None:
+            for spec in lookup_specs(when.root):
+                if info.data.get("actions") != ["read"]:
                     raise ValueError("Table lookups require a read-only policy")
                 if not any(term["eq"][0]["row"] == "id" for term in spec["where"]["and"]):
                     raise ValueError("Table lookups must match the target document id")
-        return self
+        return when
 
     @model_validator(mode="before")
     @classmethod
