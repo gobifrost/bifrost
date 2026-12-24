@@ -1,6 +1,13 @@
 import { Github } from "@/components/icons/GithubIcon";
 import { ArrowUpRight, Building2, Settings2 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+	useLayoutEffect,
+	useEffect,
+	useEffectEvent,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Input } from "@/components/ui/input";
@@ -51,6 +58,7 @@ export function GitHubAppSetup({
 	purpose = "workspace",
 	sourceOrganizationId = null,
 	inventoryPending = false,
+	onLoadingChange,
 	initialSetup,
 	onPurposeDetected,
 	onCallbackSettled,
@@ -64,6 +72,7 @@ export function GitHubAppSetup({
 	purpose?: "workspace" | "solution";
 	sourceOrganizationId?: string | null;
 	inventoryPending?: boolean;
+	onLoadingChange?: (busy: boolean) => void;
 	initialSetup?: GitAppSetup | null;
 	onCallbackSettled?: () => void;
 	onPurposeDetected?: (
@@ -110,6 +119,21 @@ export function GitHubAppSetup({
 	const [refreshFailed, setRefreshFailed] = useState(false);
 	const returningFromGitHub = useRef(false);
 	const [returnPending, setReturnPending] = useState(false);
+	useLayoutEffect(() => {
+		onLoadingChange?.(
+			!hidden &&
+				!inventoryPending &&
+				(pending || refreshing || returnPending),
+		);
+		return () => onLoadingChange?.(false);
+	}, [
+		hidden,
+		inventoryPending,
+		pending,
+		refreshing,
+		returnPending,
+		onLoadingChange,
+	]);
 	const [saved, setSaved] = useState(false);
 
 	function acceptAccess(result: GitAppSetup) {

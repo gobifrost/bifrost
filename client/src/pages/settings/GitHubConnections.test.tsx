@@ -598,14 +598,32 @@ it("confirms the scope before authorizing all installed accounts", async () => {
 	vi.mocked(authorizeGitApp).mockResolvedValue({
 		authorization_url: "https://github.com/login/oauth/authorize",
 	});
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [{ ...source, app_id: 77 }],
+		installations: {
+			"77": [
+				{ id: 1, account: "Team" },
+				{ id: 2, account: "Second" },
+				{ id: 3, account: "Third" },
+			],
+		},
+	});
 	renderWithProviders(<ManagedConnections />);
+	expect(
+		await screen.findByRole("button", { name: /3 Installations/ }),
+	).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByText("Second")).toBeVisible();
+	expect(screen.getByText("Third")).toBeVisible();
+	expect(screen.queryByText("Sync Installed Accounts")).toBeNull();
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
 	await user.click(
-		await screen.findByRole("button", {
-			name: "Manage connection for App · Home",
-		}),
+		screen.getByRole("button", { name: "Authorize Accounts" }),
 	);
-	await user.click(
-		screen.getByRole("menuitem", { name: "Sync Installed Accounts" }),
+	expect(screen.getByRole("alertdialog")).toHaveTextContent(
+		"webhook signing",
 	);
 	expect(screen.getByRole("alertdialog")).toHaveTextContent(
 		"Solutions in Home",
@@ -614,7 +632,12 @@ it("confirms the scope before authorizing all installed accounts", async () => {
 	await user.click(
 		screen.getByRole("button", { name: "Authorize on GitHub" }),
 	);
-	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "source", true);
+	expect(reuseSolutionGitApp).toHaveBeenCalledWith(
+		"home",
+		"source",
+		true,
+		true,
+	);
 	expect(authorizeGitApp).toHaveBeenCalledWith("sync");
 });
 
@@ -648,7 +671,7 @@ it("offers the existing connection's account action instead of repeating setup a
 		/>,
 	);
 	expect(
-		await screen.findByRole("button", { name: "Sync Installed Accounts" }),
+		await screen.findByRole("button", { name: "Authorize Accounts" }),
 	).toBeVisible();
 	expect(screen.queryByText("Setup")).toBeNull();
 	expect(screen.queryByRole("switch")).toBeNull();

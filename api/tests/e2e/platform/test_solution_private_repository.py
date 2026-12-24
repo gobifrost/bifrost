@@ -399,6 +399,7 @@ async def test_existing_connection_uses_live_grant_without_conversion_or_binding
     response = e2e_client.get("/api/github/connections?all_scopes=true", headers=headers)
     assert response.status_code == 200
     current = next(c for c in response.json()["connections"] if c["id"] == source["source_id"])
+    assert response.json()["installations"][str(current["app_id"])] == [{"id": 2718, "account": "thin-git-app"}]
     assert {repo["id"] for repo in current["repositories"]} == {1618, 1619}
     assert current["organization_id"] == org1["id"] and not current["can_write"]
     assert not current["workspace_bound"] and not current["solution_bindings"]

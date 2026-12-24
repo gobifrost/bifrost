@@ -715,3 +715,38 @@ async def test_sync_installed_accounts_verifies_each_account_in_the_selected_sco
     assert receipt and receipt.stage == "connected"
     assert [c.args[1:] for c in verify.await_args_list] == [(7, False), (8, False), (9, False)]
     assert [(c.args[1]["installation_id"], c.args[2]) for c in save.await_args_list] == [(i, scope) for i in (7, 8, 9)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["missing", "shared", "foreign_url", "foreign_scope"])
+async def test_webhook_recovery_is_app_wide_and_destination_bound(monkeypatch, scenario):
+    scope = uuid4()
+    rows = []
+    for index in range(2):
+        identity = {"id": 42}
+        if scenario == "shared" and index == 0:
+            identity["webhook_secret"] = "existing"
+        rows.append(SimpleNamespace(
+            organization_id=uuid4() if scenario == "foreign_scope" and index else scope,
+            value_bytes=_get_fernet().encrypt(json.dumps({"app": identity}).encode()),
+        ))
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: rows))), flush=AsyncMock())
+    monkeypatch.setattr(app, "app_jwt", lambda _: "jwt")
+    monkeypatch.setattr(app, "github_webhook_url", lambda: "https://local.test/api/github/webhook")
+    request = AsyncMock(return_value={"url": "https://other.test" if scenario == "foreign_url" else app.github_webhook_url(),
+                                     "secret": "********"})
+    monkeypatch.setattr(app, "_request", request)
+    if scenario.startswith("foreign"):
+        with pytest.raises(HTTPException):
+            await app._repair_app_webhook(db, {"id": 42}, scope)
+        assert all(call.args[0] != "PATCH" for call in request.await_args_list)
+        return
+    await app._repair_app_webhook(db, {"id": 42}, scope)
+    secrets = {json.loads(_get_fernet().decrypt(row.value_bytes))["app"]["webhook_secret"] for row in rows}
+    assert len(secrets) == 1
+    if scenario == "shared":
+        assert secrets == {"existing"} and request.await_count == 1
+    else:
+        assert request.await_args.args == ("PATCH", "/app/hook/config", "jwt")
+        assert request.await_args.kwargs["data"] == {"secret": next(iter(secrets))}

@@ -325,6 +325,8 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		name: account,
 		repositories: id === 23 ? [repository] : [],
 	}));
+	let holdInventory = Promise.resolve();
+	let liveAccounts = accounts;
 	let saved = false;
 	await page.route("**/api/github/**", async (route) => {
 		const request = route.request();
@@ -334,8 +336,10 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 					json: { configured: false, token_saved: false },
 				});
 			case "/api/github/connections":
+				await holdInventory;
 				return route.fulfill({
 					json: {
+						installations: { "77": liveAccounts },
 						connections: saved ? installations : [],
 						access: saved
 							? Object.fromEntries(
@@ -420,6 +424,32 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 	await app.click();
 	for (const { account } of accounts)
 		await expect(page.getByText(account, { exact: true })).toHaveCount(1);
+	let release!: () => void;
+	holdInventory = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	liveAccounts = [...accounts, { id: 25, account: "new-installation" }];
+	await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	try {
+		await expect(page.getByText("Checking GitHub access…")).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Add Connection" }),
+		).toBeHidden();
+		await expect(
+			page.getByRole("heading", { name: "Workspace Sync" }),
+		).toBeHidden();
+	} finally {
+		release();
+	}
+	await expect(
+		page.getByRole("button", { name: /4 Installations/ }),
+	).toBeVisible();
+	await expect(
+		page.getByText("new-installation", { exact: true }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Authorize Accounts" }),
+	).toBeVisible();
 });
 
 test("reconnects an earlier registered App without re-entering its IDs", async ({

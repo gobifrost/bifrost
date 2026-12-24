@@ -465,3 +465,16 @@ it("hides stale Workspace configuration after a failed refresh", () => {
 	);
 	expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
 });
+
+it("hides the entire GitHub page while a configuration refresh is in flight", () => {
+	mockUseGitHubConfig.mockReturnValue({
+		...mockUseGitHubConfig(),
+		isFetching: true,
+	});
+	renderWithProviders(<GitHub />);
+	expect(screen.getByText("Checking GitHub access…")).toBeVisible();
+	expect(screen.queryByRole("heading", { name: "GitHub" })).toBeNull();
+	expect(
+		screen.queryByRole("heading", { name: "Workspace Sync" }),
+	).toBeNull();
+});

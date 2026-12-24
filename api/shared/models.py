@@ -169,6 +169,7 @@ class GitAppAuthorizeResponse(BaseModel):
 
 class GitAppReuseRequest(BaseModel):
     sync_installed_accounts: bool = False
+    repair_webhook: bool = False
     source_id: UUID | None = None
     organization_id: UUID | None = None
 
@@ -232,6 +233,8 @@ class GitHubConnectionAccess(BaseModel):
 
 
 class GitHubConnections(BaseModel):
+    # Keyed by GitHub App ID. Null means GitHub could not verify the list.
+    installations: dict[str, list[GitAppInstallation] | None] = Field(default_factory=dict)
     connections: list[SolutionGitSource]
     access: dict[str, GitHubConnectionAccess] = Field(default_factory=dict)
 

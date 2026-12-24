@@ -22969,6 +22969,11 @@ export interface components {
              * @default false
              */
             sync_installed_accounts: boolean;
+            /**
+             * Repair Webhook
+             * @default false
+             */
+            repair_webhook: boolean;
             /** Source Id */
             source_id?: string | null;
             /** Organization Id */
@@ -23289,6 +23294,10 @@ export interface components {
         };
         /** GitHubConnections */
         GitHubConnections: {
+            /** Installations */
+            installations?: {
+                [key: string]: components["schemas"]["GitAppInstallation"][] | null;
+            };
             /** Connections */
             connections: components["schemas"]["SolutionGitSource"][];
             /** Access */

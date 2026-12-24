@@ -4,7 +4,7 @@ import {
 	CollapsibleTrigger,
 	CollapsibleContent,
 } from "@/components/ui/collapsible";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	DropdownMenu,
@@ -94,6 +94,7 @@ function focusSetup(heading: HTMLHeadingElement | null) {
 }
 export function GitHubConnections({
 	children,
+	onLoadingChange,
 	callbackPending = false,
 	connectedSourceId,
 	callbackSetup,
@@ -105,6 +106,7 @@ export function GitHubConnections({
 	onClose,
 }: {
 	children?: React.ReactNode;
+	onLoadingChange?: (busy: boolean) => void;
 	callbackPending?: boolean;
 	connectedSourceId?: string | null;
 	callbackSetup?: GitAppSetup;
@@ -128,7 +130,12 @@ export function GitHubConnections({
 	const checking = callbackPending || sources.isFetching || sources.isPending;
 	const inventory = checking || sources.isError ? undefined : sources.data;
 	const [expanded, setExpanded] = useState<string[] | null>(null);
-	const { data: organizations } = useOrganizations();
+	const { data: organizations, isFetching: orgsLoading } = useOrganizations();
+	const [historyLoading, setHistoryLoading] = useState(false);
+	useLayoutEffect(() => {
+		onLoadingChange?.(!!orgsLoading || historyLoading);
+		return () => onLoadingChange?.(false);
+	}, [orgsLoading, historyLoading, onLoadingChange]);
 	const orgName = useOrganizationName(organizations);
 	const cache = useQueryClient();
 	const access = inventory?.access;
@@ -215,8 +222,17 @@ export function GitHubConnections({
 	const openGroups =
 		expanded ??
 		connectionGroups
-			.filter((group) =>
-				group.connections.some((c) => c.id === connectedSourceId),
+			.filter(
+				(group) =>
+					group.connections.some((c) => c.id === connectedSourceId) ||
+					inventory?.installations?.[
+						String(group.connections[0].app_id)
+					]?.some(
+						(a) =>
+							!group.connections.some(
+								(c) => c.installation_id === a.id,
+							),
+					),
 			)
 			.map((group) => group.key);
 
@@ -236,6 +252,16 @@ export function GitHubConnections({
 						(draft.source_organization_id ?? null),
 			)
 		: undefined;
+	const needsRepair =
+		!!syncSource &&
+		!!inventory?.installations?.[String(syncSource.app_id)] &&
+		inventory.connections.some(
+			(c) =>
+				c.app_id === syncSource.app_id &&
+				c.organization_id === syncSource.organization_id &&
+				c.enabled &&
+				!c.webhook_enabled,
+		);
 	const [usingToken, setUsingToken] = useState(
 		!callbackSetup && initialAuth === "token",
 	);
@@ -340,7 +366,9 @@ export function GitHubConnections({
 						{sources.error.message}
 					</p>
 				)}
-				{checking && <p role="status">Checking GitHub access…</p>}
+				{checking && !onLoadingChange && (
+					<p role="status">Checking GitHub access…</p>
+				)}
 				{!checking &&
 					!sources.isError &&
 					!connectionGroups.length &&
@@ -371,6 +399,25 @@ export function GitHubConnections({
 							) ??
 							group.connections.find(
 								(c) => c.auth_kind === "app" && c.enabled,
+							);
+						const installed =
+							registration &&
+							inventory?.installations?.[
+								String(registration.app_id)
+							];
+						const additional =
+							installed?.filter(
+								(a) =>
+									!group.connections.some(
+										(c) => c.installation_id === a.id,
+									),
+							) ?? [];
+						const count =
+							installed?.length ?? group.connections.length;
+						const missingHook =
+							!!installed &&
+							group.connections.some(
+								(c) => c.enabled && !c.webhook_enabled,
 							);
 						return (
 							<Collapsible
@@ -446,12 +493,12 @@ export function GitHubConnections({
 												{group.connections[0]
 													.auth_kind !== "pat" && (
 													<span className="inline-flex items-center gap-1 text-info">
-														{group.connections
-															.length === 1
-															? "1 Installation"
-															: group.connections
-																	.length +
-																" Installations"}
+														{installed === null
+															? "Installations Unverified"
+															: count === 1
+																? "1 Installation"
+																: count +
+																	" Installations"}
 														<ChevronDown
 															aria-hidden="true"
 															className="size-3.5 shrink-0 transition-transform motion-reduce:transition-none group-data-[state=open]/app:rotate-180"
@@ -504,16 +551,6 @@ export function GitHubConnections({
 											>
 												<DropdownMenuItem
 													onSelect={() =>
-														setSyncSource(
-															registration,
-														)
-													}
-												>
-													<Github /> Sync Installed
-													Accounts
-												</DropdownMenuItem>
-												<DropdownMenuItem
-													onSelect={() =>
 														void perform(
 															async () => {
 																const setup =
@@ -552,6 +589,17 @@ export function GitHubConnections({
 								</div>
 								<CollapsibleContent>
 									<div className="space-y-1 pl-2 sm:pl-12">
+										{additional.map((a) => (
+											<div
+												key={a.id}
+												className="flex min-h-9 items-center justify-between gap-2 pr-10 text-sm"
+											>
+												<strong>{a.account}</strong>
+												<Badge variant="outline">
+													Authorization Required
+												</Badge>
+											</div>
+										))}
 										{group.connections.map((c) => (
 											<div
 												key={c.id}
@@ -739,6 +787,8 @@ export function GitHubConnections({
 																			</DropdownMenuItem>
 																			{c.auth_kind !==
 																				"pat" &&
+																				(!installed ||
+																					c.webhook_enabled) &&
 																				c.enabled && (
 																					<DropdownMenuItem
 																						onSelect={() => {
@@ -839,6 +889,30 @@ export function GitHubConnections({
 												</div>
 											</div>
 										))}
+										{registration &&
+											(additional.length > 0 ||
+												missingHook) && (
+												<div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-sm">
+													<span className="text-muted-foreground">
+														{additional.length
+															? "Authorize GitHub to use the remaining accounts."
+															: "Webhook signing needs repair."}
+													</span>
+													<Button
+														size="sm"
+														variant="outline"
+														onClick={() =>
+															setSyncSource(
+																registration,
+															)
+														}
+													>
+														{additional.length
+															? "Authorize Accounts"
+															: "Repair Webhook"}
+													</Button>
+												</div>
+											)}
 									</div>
 								</CollapsibleContent>
 							</Collapsible>
@@ -854,7 +928,7 @@ export function GitHubConnections({
 					<AlertDialogContent>
 						<AlertDialogHeader>
 							<AlertDialogTitle>
-								Sync Installed Accounts?
+								Authorize GitHub Access?
 							</AlertDialogTitle>
 							<AlertDialogDescription>
 								After you authorize {syncSource?.app_name} on
@@ -862,7 +936,9 @@ export function GitHubConnections({
 								{orgName(syncSource?.organization_id ?? null)}{" "}
 								can read repositories granted to every
 								installation available to your GitHub account.
-								Workspace Sync stays unchanged.
+								Workspace Sync stays unchanged.{" "}
+								{needsRepair &&
+									"Bifrost will also restore webhook signing for this App. If no saved key remains, it will replace the signing secret on GitHub."}
 							</AlertDialogDescription>
 						</AlertDialogHeader>
 						<AlertDialogFooter>
@@ -878,6 +954,7 @@ export function GitHubConnections({
 												? undefined
 												: syncSource.id,
 											true,
+											needsRepair,
 										);
 										const { authorization_url } =
 											await authorizeGitApp(
@@ -899,6 +976,7 @@ export function GitHubConnections({
 					<GitHubAppSetup
 						purpose="solution"
 						hideRegistration
+						onLoadingChange={setHistoryLoading}
 						inventoryPending={!inventory}
 						homeScope={home}
 						onConnectionSaved={refresh}
@@ -1002,7 +1080,7 @@ export function GitHubConnections({
 							variant="outline"
 							onClick={() => setSyncSource(existingDraftSource)}
 						>
-							Sync Installed Accounts
+							Authorize Accounts
 						</Button>
 					</div>
 				)}

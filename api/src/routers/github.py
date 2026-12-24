@@ -160,8 +160,10 @@ async def authorize_app(body: GitAppAuthorizeRequest, user: CurrentActiveUser, c
 
 @router.post("/app/authorize/complete", response_model=GitAppSetupResponse)
 async def finish_app_authorization(body: GitAppCallbackRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
+    caller = await load_caller(db, user)
     return await github_git_app.complete_authorization(
         db, body.code, body.state, str(user.user_id), ctx.org_id,
+        can_repair_webhook=caller.is_platform_admin and not caller.is_execution_credential,
         authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
         updated_by=user.email,
     )
@@ -194,8 +196,12 @@ async def reuse_solution_app(body: GitAppReuseRequest, user: CurrentActiveUser, 
     from shared.solution_git_sources import reuse_app
     target_scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
     await authorize_source_scope(db, user, target_scope)
+    if body.repair_webhook:
+        caller = await load_caller(db, user)
+        if not body.sync_installed_accounts or not caller.is_platform_admin or caller.is_execution_credential:
+            raise HTTPException(403, "App webhook recovery requires administrator authorization.")
     return await reuse_app(db, body.source_id, str(user.user_id), ctx.org_id, target_scope,
-                           sync_installed_accounts=body.sync_installed_accounts)
+                           sync_installed_accounts=body.sync_installed_accounts, repair_webhook=body.repair_webhook)
 
 
 @router.post("/app/webhook", response_model=GitAppWebhookSetupResponse)
@@ -256,6 +262,7 @@ async def get_connections(
     from shared.solution_git_sources import (
         list_connections,
         list_connections_in_authorized_scopes,
+        discover_installations,
         reconcile_connection_access,
     )
     if all_scopes:
@@ -266,9 +273,13 @@ async def get_connections(
             user_reach(caller),
             ctx.org_id,
         )
+        access = await reconcile_connection_access(db, connections)
+        # A scoped Solution permission alone cannot expose other tenants' installations.
+        installations = await discover_installations(db, connections, access) if (
+            caller.is_platform_admin and not caller.is_execution_credential
+        ) else {}
         return GitHubConnections(
-            connections=connections,
-            access=await reconcile_connection_access(db, connections),
+            connections=connections, access=access, installations=installations,
         )
     scope = query_scope(organization_id, ctx.org_id)
     await authorize_source_scope(db, user, scope)

@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -111,11 +112,14 @@ def github_webhook_url() -> str:
 
 async def _request(method: str, path: str, token: str, *, data: dict | None = None, params: dict | None = None) -> dict:
     """Only fixed App endpoints and numeric installation IDs reach this transport."""
-    if method not in {"GET", "POST"}:
+    if method not in {"GET", "POST", "PATCH"}:
         raise fail("Invalid GitHub App operation.")
     pattern = (r"/(?:app|user/installations|installation/repositories|app/installations|app/installations/[1-9][0-9]*|user/installations/[1-9][0-9]*/repositories)"
                if method == "GET" else r"/app/installations/[1-9][0-9]*/access_tokens")
-    if not re.fullmatch(pattern, path):
+    if method == "PATCH" or path == "/app/hook/config":
+        if path != "/app/hook/config" or method not in {"GET", "PATCH"}:
+            raise fail("Invalid GitHub App operation.")
+    elif not re.fullmatch(pattern, path):
         raise fail("Invalid GitHub App operation.")
     # Keep the endpoint allowlist, then encode input before URL construction.
     url = "https://api.github.com" + quote(path, safe="/")
@@ -282,6 +286,36 @@ async def verify_github_webhook(
         allowed_source_ids={candidate[0] for candidate in signed},
         payload=payload,
     )
+
+
+async def _repair_app_webhook(db: AsyncSession, app: dict, scope: UUID | None) -> None:
+    """Only an explicit administrator callback may repair the App-wide signing key."""
+    from shared.solution_git_sources import CATEGORY, _payload
+
+    app_id = int(app["id"])
+    rows = (await db.execute(select(SystemConfig).where(
+        SystemConfig.category == CATEGORY, SystemConfig.key.like(f"{app_id}:%"),
+    ).order_by(SystemConfig.id).with_for_update().execution_options(populate_existing=True))).scalars().all()
+    if not rows or any(row.organization_id != scope for row in rows):
+        raise fail("This App spans multiple scopes. Review webhook settings before replacing its secret.", 409)
+    records = [(row, _payload(row)) for row in rows]
+    if any(value["app"]["id"] != app_id for _, value in records):
+        raise fail("The saved GitHub App identity changed.", 409)
+    known = {value["app"]["webhook_secret"] for _, value in records if value["app"].get("webhook_secret")}
+    if len(known) > 1:
+        raise fail("Saved webhook credentials disagree. Review the App settings.", 409)
+    token = app_jwt(app)
+    config = await _request("GET", "/app/hook/config", token)
+    if config.get("url") != github_webhook_url():
+        raise fail("The GitHub App webhook points elsewhere. Its settings were left unchanged.", 409)
+    secret = next(iter(known)) if known else secrets.token_urlsafe(32)
+    for row, value in records:
+        if value["app"].get("webhook_secret") != secret:
+            value["app"]["webhook_secret"] = secret
+            row.value_bytes = _get_fernet().encrypt(json.dumps(value).encode())
+    await db.flush()
+    if not known or not config.get("secret"):
+        await _request("PATCH", "/app/hook/config", token, data={"secret": secret})
 
 
 async def configure_source_webhook(
@@ -570,7 +604,7 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         return setup_response(setup_id, payload)
 
 
-async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False, reuse_installation_id: int | None = None, sync_installed_accounts: bool = False) -> GitAppSetupResponse:
+async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False, reuse_installation_id: int | None = None, sync_installed_accounts: bool = False, repair_webhook: bool = False) -> GitAppSetupResponse:
     identity = await _request("GET", "/app", app_jwt(app))
     if int(identity["id"]) != int(app["id"]):
         raise fail("The private key does not belong to this App.", 403)
@@ -582,7 +616,7 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
                "workflows": workspace_write and identity.get("permissions", {}).get("workflows") == "write",
                "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(), "prior_generation": config.generation if config else None}
     if sync_installed_accounts:
-        payload.update(sync_installed_accounts=True, connect_installations=True)
+        payload.update(sync_installed_accounts=True, connect_installations=True, repair_webhook=repair_webhook)
     elif reuse_installation_id is not None:
         payload["reuse_installation_id"] = reuse_installation_id
     if connect_installations:
@@ -681,6 +715,7 @@ async def complete_authorization(
     *,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
     updated_by: str | None = None,
+    can_repair_webhook: bool = False,
 ) -> GitAppSetupResponse:
     claims = _decode_state(state, user_id, scope, "oauth")
     if not await consume_nonce(claims["nonce"], audience=STATE_AUDIENCE):
@@ -721,7 +756,7 @@ async def complete_authorization(
     return await refresh_installations(
         db, setup_id, user_id, scope,
         authorize_connection_scope=authorize_connection_scope,
-        updated_by=updated_by,
+        updated_by=updated_by, can_repair_webhook=can_repair_webhook,
     )
 
 
@@ -776,6 +811,7 @@ async def _save_connection_intent_installations(
     *,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None,
     updated_by: str | None,
+    can_repair_webhook: bool = False,
 ) -> GitAppSetupResponse | None:
     """Save consented installation-only sources and replace the draft with a receipt."""
     if not payload.get("connect_installations"):
@@ -822,6 +858,10 @@ async def _save_connection_intent_installations(
     # Source writes and this non-secret receipt share the same database commit.
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
         raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
+    if payload.get("repair_webhook"):
+        if not can_repair_webhook or not payload.get("sync_installed_accounts"):
+            raise fail("Authorize webhook recovery again as a platform administrator.", 403)
+        await _repair_app_webhook(db, payload["app"], target_scope)
     primary = sources[0]
     receipt = {
         "stage": "connected", "saved_installation": True, "purpose": "solution",
@@ -842,6 +882,7 @@ async def refresh_installations(
     *,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
     updated_by: str | None = None,
+    can_repair_webhook: bool = False,
 ) -> GitAppSetupResponse:
     row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
     if payload["stage"] == "connected":
@@ -859,7 +900,7 @@ async def refresh_installations(
     connected = await _save_connection_intent_installations(
         db, row, setup_id, payload,
         authorize_connection_scope=authorize_connection_scope,
-        updated_by=updated_by,
+        updated_by=updated_by, can_repair_webhook=can_repair_webhook,
     )
     if connected is not None:
         return connected

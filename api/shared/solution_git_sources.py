@@ -18,6 +18,7 @@ from cryptography.fernet import InvalidToken
 
 from shared.github_git_app import GitAppCredentials, SETUP_TTL, _pages, _request, app_jwt, existing_app, fail
 from shared.models import (
+    GitAppInstallation,
     GitAppSetupResponse,
     GitAppRepository,
     GitHubConnectionAccess,
@@ -338,6 +339,56 @@ async def verify_installation_repository(
         raise fail("Repository is unavailable to this installation.", 403)
 
 
+async def discover_installations(
+    db: AsyncSession, inventory: Sequence[SolutionGitSource],
+    access: dict[str, GitHubConnectionAccess],
+) -> dict[str, list[GitAppInstallation] | None]:
+    """App-wide metadata for administrators only. Never create a scoped source on read."""
+    groups: dict[int, list[SolutionGitSource]] = {}
+    for source in inventory:
+        if source.auth_kind == "app" and source.enabled and source.app_id:
+            groups.setdefault(source.app_id, []).append(source)
+    result: dict[str, list[GitAppInstallation] | None] = {}
+    representatives = [
+        next((s for s in group if access[str(s.id)].status == "verified"), group[0])
+        for group in groups.values()
+    ]
+    payloads = await _inventory_payloads(db, representatives)
+
+    async def check(source: SolutionGitSource) -> None:
+        assert source.app_id is not None
+        group = groups[source.app_id]
+        try:
+            app = payloads[source.id]["app"]
+            if app["id"] != source.app_id:
+                raise ValueError("Unexpected GitHub App")
+            entries = await _pages("/app/installations", app_jwt(app), "installations")
+            live: dict[int, GitAppInstallation] = {}
+            for entry in entries:
+                if entry["app_id"] != source.app_id or entry["id"] in live or type(entry["id"]) is not int or entry["id"] <= 0:
+                    raise ValueError("Inconsistent installation list")
+                login = entry["account"]["login"]
+                if not isinstance(login, str) or not login:
+                    raise ValueError("Missing GitHub account")
+                if not entry.get("suspended_at"):
+                    live[entry["id"]] = GitAppInstallation(id=entry["id"], account=login)
+            if any(access[str(s.id)].status == "verified" and s.installation_id not in live for s in group):
+                raise ValueError("GitHub returned conflicting installation data")
+        except Exception:
+            result[str(source.app_id)] = None
+            return
+        result[str(source.app_id)] = list(live.values())
+        for item in group:
+            key = str(item.id)
+            if item.installation_id not in live:
+                access[key] = GitHubConnectionAccess(status="revoked")
+                item.repositories = []
+
+    for start in range(0, len(representatives), 4):
+        await asyncio.gather(*(check(s) for s in representatives[start:start + 4]))
+    return result
+
+
 async def reconcile_connection_access(
     db: AsyncSession, inventory: Sequence[SolutionGitSource],
 ) -> dict[str, GitHubConnectionAccess]:
@@ -540,7 +591,7 @@ async def installation_settings_url(
 
 
 async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None, *,
-                    sync_installed_accounts: bool = False) -> GitAppSetupResponse:
+                    sync_installed_accounts: bool = False, repair_webhook: bool = False) -> GitAppSetupResponse:
     if source_id:
         _, payload = await load_source(db, source_id, target_scope, allow_disabled=not sync_installed_accounts)
         if payload.get("auth_kind") == "pat":
@@ -562,7 +613,7 @@ async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scop
                                   if key in {"id", "client_id", "private_key", "client_secret", "webhook_secret"}}, user_id, scope,
                               purpose="solution", source_scope=target_scope,
                               reuse_installation_id=installation_id,
-                              sync_installed_accounts=sync_installed_accounts,
+                              sync_installed_accounts=sync_installed_accounts, repair_webhook=repair_webhook,
                               allow_workspace_write=allow_workspace_write and not sync_installed_accounts)
 
 

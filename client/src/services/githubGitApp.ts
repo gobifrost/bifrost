@@ -69,8 +69,10 @@ export const reuseSolutionGitApp = (
 	organizationId: string | null,
 	sourceId?: string,
 	syncInstalledAccounts = false,
+	repairWebhook = false,
 ) =>
 	request<GitAppSetup>("/api/github/app/reuse", {
+		...(repairWebhook ? { repair_webhook: true } : {}),
 		...(syncInstalledAccounts ? { sync_installed_accounts: true } : {}),
 		organization_id: organizationId,
 		source_id: sourceId ?? null,

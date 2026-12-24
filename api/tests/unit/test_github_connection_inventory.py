@@ -162,7 +162,7 @@ async def test_all_scopes_endpoint_adds_live_access_to_the_authorized_inventory(
         "contents": "read",
         "settings_url": None,
     }}
-    monkeypatch.setattr(github, "load_caller", AsyncMock(return_value=object()))
+    monkeypatch.setattr(github, "load_caller", AsyncMock(return_value=SimpleNamespace(is_platform_admin=False)))
     monkeypatch.setattr(github, "permitted_organizations", lambda caller, permission: object())
     monkeypatch.setattr(github, "user_reach", lambda caller: object())
     monkeypatch.setattr(
@@ -231,3 +231,33 @@ async def test_installation_metadata_paginates_and_rejects_duplicates(monkeypatc
     assert request.await_args_list[2].kwargs["params"] == {"page": 2, "per_page": 1}
     with pytest.raises(HTTPException, match="inconsistent"):
         await sources._installation_repositories(payload)
+
+
+@pytest.mark.asyncio
+async def test_discovery_reports_new_and_lost_accounts_without_granting_access(monkeypatch):
+    source = _app_connection()
+    lost = source.model_copy(update={"id": uuid4(), "installation_id": 99})
+    inventory = [source, lost]
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={source.id: {"app": {"id": 42}}}))
+    monkeypatch.setattr(sources, "app_jwt", lambda app: "jwt")
+    pages = AsyncMock(return_value=[{"id": i, "app_id": 42, "account": {"login": f"account-{i}"}} for i in (15, 16, 17)])
+    monkeypatch.setattr(sources, "_pages", pages)
+    access = {str(source.id): sources.GitHubConnectionAccess(status="verified"),
+              str(lost.id): sources.GitHubConnectionAccess(status="unverified")}
+    result = await sources.discover_installations(object(), inventory, access)
+    pages.assert_awaited_once_with("/app/installations", "jwt", "installations")
+    assert [a.id for a in result[str(source.app_id)] or []] == [15, 16, 17]
+    assert access[str(lost.id)].status == "revoked"
+    assert len(inventory) == 2 and not lost.repositories
+
+
+@pytest.mark.asyncio
+async def test_failed_discovery_does_not_prove_removal(monkeypatch):
+    source = _app_connection()
+    monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={source.id: {"app": {"id": 42}}}))
+    monkeypatch.setattr(sources, "app_jwt", lambda app: "jwt")
+    monkeypatch.setattr(sources, "_pages", AsyncMock(side_effect=HTTPException(429)))
+    access = {str(source.id): sources.GitHubConnectionAccess(status="unverified")}
+    result = await sources.discover_installations(object(), [source], access)
+    assert result[str(source.app_id)] is None
+    assert access[str(source.id)].status == "unverified"

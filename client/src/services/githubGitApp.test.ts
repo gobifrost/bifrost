@@ -402,12 +402,13 @@ it("does not redirect or reuse the installation after the API rejects the callba
 
 it("only requests all installed accounts on explicit sync", async () => {
 	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
-	await reuseSolutionGitApp("org", "source", true);
+	await reuseSolutionGitApp("org", "source", true, true);
 	expect(
 		JSON.parse(vi.mocked(authFetch).mock.calls[0][1]?.body as string),
 	).toEqual({
 		source_id: "source",
 		organization_id: "org",
 		sync_installed_accounts: true,
+		repair_webhook: true,
 	});
 });
