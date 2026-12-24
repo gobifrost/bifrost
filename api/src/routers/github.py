@@ -153,7 +153,7 @@ async def finish_app_manifest(body: GitAppCallbackRequest, user: CurrentActiveUs
 async def authorize_app(body: GitAppAuthorizeRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
     return GitAppAuthorizeResponse(authorization_url=await github_git_app.authorize_setup(
         db, body.setup_id, str(user.user_id), ctx.org_id, replacement=body.replacement,
-        installation_state=body.installation_state,
+        installation_state=body.installation_state, use_installation_access=body.use_installation_access,
         authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
     ))
 
@@ -216,7 +216,7 @@ async def configure_app_webhook(
 async def save_app_connection(
     body: GitAppConnectionRequest, user: CurrentActiveUser, ctx: Context, db: DbSession,
 ) -> SolutionGitSource:
-    """Save an authorized installation without granting any repository or starting Sync."""
+    """Save an authorized installation without binding a feature."""
     await authorize_source_scope(db, user, body.organization_id)
     return await github_git_app.save_installation(db, body, str(user.user_id), ctx.org_id, user.email)
 

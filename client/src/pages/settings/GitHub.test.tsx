@@ -176,8 +176,11 @@ describe("GitHub settings", () => {
 			"GitHub token validation failed (HTTP 403): GitHub rate limit exceeded. Resets at: 1793126584";
 		mockValidateGitHubToken.mockRejectedValueOnce(new Error(detail));
 		const { user } = renderWithProviders(<GitHub />);
+		await user.click(screen.getByRole("combobox", { name: "Connection" }));
 		await user.click(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			await screen.findByRole("option", {
+				name: /Personal Access Token/,
+			}),
 		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
@@ -206,8 +209,11 @@ describe("GitHub settings", () => {
 			.mockResolvedValue({ data: configQuery.data });
 		const { user } = renderWithProviders(<GitHub />);
 
+		await user.click(screen.getByRole("combobox", { name: "Connection" }));
 		await user.click(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			await screen.findByRole("option", {
+				name: /Personal Access Token/,
+			}),
 		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
@@ -331,8 +337,11 @@ describe("GitHub settings", () => {
 	it("creates a repository with the current dialog draft and selects the created repo", async () => {
 		const { user } = renderWithProviders(<GitHub />);
 
+		await user.click(screen.getByRole("combobox", { name: "Connection" }));
 		await user.click(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			await screen.findByRole("option", {
+				name: /Personal Access Token/,
+			}),
 		);
 		await user.type(
 			screen.getByLabelText("GitHub Personal Access Token"),
@@ -392,9 +401,7 @@ describe("GitHub settings", () => {
 		const { user } = renderWithProviders(<GitHub />);
 
 		expect(
-			screen.queryByRole("switch", {
-				name: "Use a Personal Access Token",
-			}),
+			screen.queryByRole("combobox", { name: "Connection" }),
 		).not.toBeInTheDocument();
 		const summary = screen.getByRole("region", {
 			name: "Connected GitHub repository",
@@ -416,7 +423,7 @@ describe("GitHub settings", () => {
 			expect(mockDisconnectMutateAsync).toHaveBeenCalledWith({}),
 		);
 		expect(
-			screen.getByRole("switch", { name: "Use a Personal Access Token" }),
+			screen.getByRole("combobox", { name: "Connection" }),
 		).toBeVisible();
 		expect(
 			screen.queryByLabelText("GitHub Personal Access Token"),

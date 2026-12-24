@@ -86,10 +86,15 @@ def _provider(request: httpx.Request) -> httpx.Response:
     if path == f"/user/installations/{INSTALLATION_ID}/repositories":
         return httpx.Response(200, json={"repositories": repositories})
     if path == "/installation/repositories":
+        if _issued_tokens.get(token) == 0:
+            return httpx.Response(200, json={"total_count": len(repositories), "repositories": repositories})
         repo_id = _issued_tokens.get(token, REPOSITORY_ID)
         return httpx.Response(200, json={"total_count": 1, "repositories": [repo for repo in repositories if repo["id"] == repo_id]})
     if path == f"/app/installations/{INSTALLATION_ID}/access_tokens":
         body = json.loads(request.content)
+        if body == {"permissions": {"metadata": "read"}}:
+            _issued_tokens["fixture-metadata"] = 0
+            return httpx.Response(201, json={"token": "fixture-metadata"})
         assert len(body["repository_ids"]) == 1 and body["repository_ids"][0] in {REPOSITORY_ID, 1619}
         repo_id = body["repository_ids"][0]
         assert body["permissions"]["contents"] in {"read", "write"}

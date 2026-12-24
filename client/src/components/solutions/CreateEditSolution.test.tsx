@@ -1679,6 +1679,7 @@ it("installs from an explicitly selected private source in Global scope", async 
 				app_name: "App",
 				installation_id: 7,
 				can_write: false,
+				uses_installation_access: false,
 				workspace_bound: false,
 				auth_kind: "app" as const,
 				webhook_enabled: false,

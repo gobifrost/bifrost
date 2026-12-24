@@ -22,7 +22,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { GitHubTokenSwitch } from "./GitHubTokenSwitch";
 
 import { GitHubHelp } from "./GitHubHelp";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -632,6 +631,11 @@ export function GitHub() {
 			<GitHubConnections
 				key={resumedAppSetup?.setup_id ?? "initial"}
 				callbackPending={callbackPending}
+				connectedSourceId={
+					resumedAppSetup?.stage === "connected"
+						? resumedAppSetup.source_id
+						: undefined
+				}
 				callbackSetup={
 					resumedAppSetup?.purpose === "solution" &&
 					resumedAppSetup.stage !== "connected"
@@ -692,9 +696,11 @@ export function GitHub() {
 					<CardDescription>
 						{config?.configured
 							? "This repository and branch are configured for the workspace."
-							: !writable.length
-								? "Sync is off. Workspace Sync requires a connection with write access in this organization."
-								: "Choose a repository and branch to review before syncing."}
+							: usingToken
+								? "Validating a personal access token saves it for this workspace."
+								: !writable.length
+									? "Sync is off. Workspace Sync requires a connection with write access in this organization."
+									: "Choose a repository and branch to review before syncing."}
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-5">
@@ -718,7 +724,7 @@ export function GitHub() {
 							}}
 						/>
 					)}
-					{!config?.configured && !connectionJob && !usingToken && (
+					{!config?.configured && !connectionJob && (
 						<div className="space-y-2">
 							<Label htmlFor="workspace-connection">
 								<GitPullRequest
@@ -730,19 +736,30 @@ export function GitHub() {
 							<GitHubResourceSelect
 								id="workspace-connection"
 								placeholder="Select a Connection"
-								value={apps.has(appKey) ? appKey : ""}
-								disabled={
-									saving ||
-									preparing ||
-									testingToken ||
-									!apps.size
+								value={
+									usingToken
+										? "pat"
+										: apps.has(appKey)
+											? appKey
+											: ""
 								}
-								options={Array.from(apps, ([value, label]) => ({
-									value,
-									label,
-								}))}
+								disabled={saving || preparing || testingToken}
+								options={[
+									...Array.from(apps, ([value, label]) => ({
+										value,
+										label,
+									})),
+									{
+										value: "pat",
+										label: "Personal Access Token",
+										detail: "Workspace Only",
+									},
+								]}
 								onChange={(v) => {
-									setAppKey(v);
+									setAppKey(v === "pat" ? "" : v);
+									setUsePersonalToken(v === "pat");
+									setToken("");
+									setTokenError(null);
 									const matches = writable.filter(
 										(c) => String(c.app_id ?? c.id) === v,
 									);
@@ -751,7 +768,7 @@ export function GitHub() {
 											? matches[0].id
 											: null,
 									);
-									setUsePersonalToken(false);
+
 									setAppSetupId(null);
 									void handleRepoSelection("");
 								}}
@@ -798,7 +815,7 @@ export function GitHub() {
 									id="workspace-repo"
 									placeholder={
 										chosen && !chosen.repositories.length
-											? "No Approved Repositories"
+											? "No Repositories Available"
 											: "Select a Repository"
 									}
 									value={selectedRepo}
@@ -852,8 +869,7 @@ export function GitHub() {
 						!chosen.repositories.length &&
 						!connectionJob && (
 							<p className="text-sm text-muted-foreground">
-								Open {chosen.app_name} in Connections and choose
-								Authorize Repositories for{" "}
+								Manage repository access on GitHub for{" "}
 								{chosen.installation_account ?? chosen.name}.
 							</p>
 						)}
@@ -1302,25 +1318,6 @@ export function GitHub() {
 								</section>
 							)}
 
-							{!chosen &&
-								!config?.configured &&
-								!appSetupId &&
-								!connectionJob && (
-									<GitHubTokenSwitch
-										checked={usingToken}
-										disabled={saving || testingToken}
-										onCheckedChange={(checked) => {
-											setUsePersonalToken(checked);
-											void handleRepoSelection("");
-										}}
-									>
-										A GitHub App is the default for
-										Workspace Sync. Use a personal token if
-										your team already manages one for the
-										workspace repository. Validating a token
-										saves it in Bifrost.
-									</GitHubTokenSwitch>
-								)}
 							{!blockTokenRepos &&
 								showRepositoryFields &&
 								!connectionPreview && (

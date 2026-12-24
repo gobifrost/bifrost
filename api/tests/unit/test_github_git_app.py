@@ -648,3 +648,46 @@ async def test_reconnect_rechecks_original_scope_before_authorizing(monkeypatch)
         await app.authorize_setup(AsyncMock(), uuid4(), "actor", uuid4(), authorize_connection_scope=check)
     assert exc.value.status_code == 403
     check.assert_awaited_once_with(target)
+
+
+@pytest.mark.asyncio
+async def test_managed_webhook_checks_live_repository_only_after_authentication(monkeypatch):
+    source = {"app": {"id": 42, "webhook_secret": "fixture"}, "enabled": True,
+              "installation_id": 7, "repositories": [], "use_installation_access": True}
+    row = SimpleNamespace(id=uuid4(), value_bytes=_get_fernet().encrypt(json.dumps(source).encode()))
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: [row]))))
+    body = b'{"installation":{"id":7},"repository":{"id":91,"full_name":"Acme/Repo"}}'
+    signature = "sha256=" + hmac.new(b"fixture", body, hashlib.sha256).hexdigest()
+    unavailable = AsyncMock(side_effect=[[91], []])
+    monkeypatch.setattr("shared.solution_git_sources._unavailable_repositories", unavailable)
+    with pytest.raises(HTTPException, match="signature"):
+        await app.verify_github_webhook(db, body, "sha256=" + "0" * 64, require_repository=True)
+    unavailable.assert_not_awaited()
+    with pytest.raises(HTTPException, match="unavailable"):
+        await app.verify_github_webhook(db, body, signature, require_repository=True)
+    unavailable.assert_awaited_once_with(source["app"], 7, {91: "acme/repo"})
+    result = await app.verify_github_webhook(db, body, signature, require_repository=True)
+    assert result.allowed_source_ids == {row.id}
+
+
+@pytest.mark.asyncio
+async def test_converting_legacy_access_is_limited_to_the_selected_installation(monkeypatch):
+    scope = uuid4()
+    payload = {"connect_installations": True, "use_installation_access": True, "reuse_installation_id": 8,
+               "purpose": "solution", "source_scope": str(scope), "allow_workspace_write": False,
+               "installations": [{"id": 7, "account": "other"}, {"id": 8, "account": "chosen"}],
+               "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat()}
+    save = AsyncMock(return_value=SimpleNamespace(id=uuid4(), installation_id=8))
+    monkeypatch.setattr("shared.solution_git_sources.save_installation_source", save)
+    monkeypatch.setattr(app, "_verify_installation", AsyncMock())
+    monkeypatch.setattr(app, "_save", AsyncMock())
+    monkeypatch.setattr(app, "_clear_user_token", AsyncMock())
+    authorize = AsyncMock()
+    await app._save_connection_intent_installations(
+        AsyncMock(), SimpleNamespace(), uuid4(), payload, authorize_connection_scope=authorize, updated_by="operator",
+    )
+    authorize.assert_awaited_once_with(scope)
+    save.assert_awaited_once()
+    assert save.await_args.args[1]["installation_id"] == 8
+    assert save.await_args.args[2] == scope

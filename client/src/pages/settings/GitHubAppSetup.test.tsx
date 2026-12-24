@@ -29,8 +29,6 @@ vi.mock("@/services/githubGitApp", () => ({
 	authorizeGitApp: vi.fn(),
 	openGitAppAuthorization: vi.fn(),
 	refreshGitAppInstallations: vi.fn(),
-	listGitAppRepositories: vi.fn(),
-	selectGitAppRepository: vi.fn(),
 }));
 const ready = {
 	registration_saved: false,
@@ -103,43 +101,6 @@ it("creates an App with least permissions and explicit visibility", async () => 
 	);
 });
 
-it("loads repositories for the chosen account and approves without binding", async () => {
-	const user = userEvent.setup();
-	const repository = {
-		id: 20,
-		full_name: "org/repo",
-		private: true,
-		default_branch: "main",
-	};
-	vi.mocked(service.getGitAppSetup).mockResolvedValue({
-		...ready,
-		purpose: "solution",
-	});
-	vi.mocked(service.listGitAppRepositories).mockResolvedValue({
-		...ready,
-		purpose: "solution",
-		repositories: [repository],
-	});
-	vi.mocked(service.selectGitAppRepository).mockResolvedValue({
-		...ready,
-		purpose: "solution",
-		stage: "connected",
-		repositories: [repository],
-	});
-	const onReady = vi.fn();
-	render(<GitHubAppSetup purpose="solution" onConnectionSaved={onReady} />);
-	await user.click(
-		await screen.findByRole("combobox", { name: "GitHub Account" }),
-	);
-	await user.click(screen.getByRole("option", { name: "org" }));
-	await user.click(screen.getByRole("combobox", { name: "Repository" }));
-	await user.click(screen.getByRole("option", { name: /org\/repo/ }));
-	await user.click(
-		screen.getByRole("button", { name: "Approve Repository" }),
-	);
-	await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
-});
-
 it("keeps an uncertain registration in recovery instead of offering another create", async () => {
 	vi.mocked(service.getGitAppSetup).mockResolvedValue({
 		...ready,
@@ -182,7 +143,11 @@ it("reconnects a selected registration without identifiers or secret entry", asy
 	await user.click(
 		within(earlier).getByRole("button", { name: "Reconnect" }),
 	);
-	expect(service.authorizeGitApp).toHaveBeenCalledWith("earlier");
+	expect(service.authorizeGitApp).toHaveBeenCalledWith(
+		"earlier",
+		undefined,
+		true,
+	);
 	expect(screen.queryByLabelText("App ID")).toBeNull();
 	expect(screen.queryByLabelText("New Client Secret")).toBeNull();
 });
@@ -215,6 +180,7 @@ it("uses the saved registration in the same scope before offering credential rec
 				repositories: [],
 				auth_kind: "app" as const,
 				can_write: false,
+				uses_installation_access: false,
 				workspace_bound: false,
 				webhook_enabled: true,
 			}))}
@@ -222,7 +188,11 @@ it("uses the saved registration in the same scope before offering credential rec
 	);
 	await user.click(await screen.findByRole("button", { name: "Reconnect" }));
 	expect(service.reuseSolutionGitApp).toHaveBeenCalledWith("home", "home");
-	expect(service.authorizeGitApp).toHaveBeenCalledWith("fresh");
+	expect(service.authorizeGitApp).toHaveBeenCalledWith(
+		"fresh",
+		undefined,
+		true,
+	);
 });
 
 it("removes an expired setup instead of offering unusable actions", async () => {
@@ -309,17 +279,6 @@ it("refreshes once on return from GitHub and drops the previous account", async 
 		install_url: "https://github.com/apps/example/installations/new",
 	};
 	vi.mocked(service.getGitAppSetup).mockResolvedValue(setup);
-	vi.mocked(service.listGitAppRepositories).mockResolvedValue({
-		...setup,
-		repositories: [
-			{
-				id: 20,
-				full_name: "org/repo",
-				private: true,
-				default_branch: "main",
-			},
-		],
-	});
 	vi.mocked(service.refreshGitAppInstallations)
 		.mockResolvedValueOnce(setup)
 		.mockResolvedValue({
@@ -329,16 +288,7 @@ it("refreshes once on return from GitHub and drops the previous account", async 
 		});
 
 	render(<GitHubAppSetup purpose="solution" />);
-	await user.click(
-		await screen.findByRole("combobox", { name: "GitHub Account" }),
-	);
-	await user.click(screen.getByRole("option", { name: "org" }));
-	await user.click(screen.getByRole("combobox", { name: "Repository" }));
-	await user.click(screen.getByRole("option", { name: /org\/repo/ }));
-	expect(
-		screen.getByRole("button", { name: "Approve Repository" }),
-	).toBeEnabled();
-
+	await screen.findByText("org");
 	vi.mocked(service.refreshGitAppInstallations).mockClear();
 	await user.click(
 		screen.getByRole("button", { name: "Manage GitHub Access" }),
@@ -420,7 +370,6 @@ it("lists installations before authorization without offering a binding", async 
 	expect(
 		screen.queryByRole("combobox", { name: "Repository" }),
 	).not.toBeInTheDocument();
-	expect(service.listGitAppRepositories).not.toHaveBeenCalled();
 });
 
 it("saves an authorized Workspace draft without picking or binding a repository", async () => {
@@ -441,12 +390,11 @@ it("saves an authorized Workspace draft without picking or binding a repository"
 	expect(service.saveGitAppConnection).toHaveBeenCalledWith({
 		setup_id: "id",
 		installation_id: 11,
+		use_installation_access: true,
 		organization_id: "home",
 		allow_workspace_write: false,
 		name: "other",
 	});
-	expect(service.listGitAppRepositories).not.toHaveBeenCalled();
-	expect(service.selectGitAppRepository).not.toHaveBeenCalled();
 
 	expect(saved).toHaveBeenCalledOnce();
 });
@@ -569,7 +517,6 @@ it("finishes automatically on return when installation follows authorization", a
 	fireEvent.focus(window);
 	await waitFor(() => expect(saved).toHaveBeenCalledOnce());
 	expect(service.saveGitAppConnection).not.toHaveBeenCalled();
-	expect(service.listGitAppRepositories).not.toHaveBeenCalled();
 	expect(
 		screen.queryByRole("region", { name: "GitHub App Setup" }),
 	).toBeNull();
@@ -642,6 +589,7 @@ it.each([10, 99])(
 			expect(service.saveGitAppConnection).toHaveBeenCalledWith({
 				setup_id: "id",
 				installation_id: 10,
+				use_installation_access: true,
 				organization_id: "selected",
 				name: "org",
 				allow_workspace_write: false,
@@ -657,37 +605,10 @@ it.each([10, 99])(
 	},
 );
 
-it("rechecks a selected account on focus and clears the old repository before reuse", async () => {
-	const user = userEvent.setup();
+it("shows the installations on an older draft without asking for repository approval", async () => {
 	const draft = { ...ready, purpose: "solution" as const };
-	const repo = {
-		id: 20,
-		full_name: "org/original",
-		private: true,
-		default_branch: "main",
-	};
 	vi.mocked(service.refreshGitAppInstallations).mockResolvedValue(draft);
-	vi.mocked(service.listGitAppRepositories)
-		.mockResolvedValueOnce({ ...draft, repositories: [repo] })
-		.mockResolvedValueOnce({
-			...draft,
-			repositories: [{ ...repo, id: 21, full_name: "org/new" }],
-		});
 	render(<GitHubAppSetup purpose="solution" initialSetup={draft} />);
-	await user.click(
-		await screen.findByRole("combobox", { name: "GitHub Account" }),
-	);
-	await user.click(screen.getByRole("option", { name: "org" }));
-	await user.click(screen.getByRole("combobox", { name: "Repository" }));
-	await user.click(screen.getByRole("option", { name: /org\/original/ }));
-	fireEvent.focus(window);
-	await waitFor(() =>
-		expect(service.listGitAppRepositories).toHaveBeenCalledTimes(2),
-	);
-	expect(screen.queryByText("org/original")).toBeNull();
-	await user.click(
-		await screen.findByRole("combobox", { name: "Repository" }),
-	);
-	expect(screen.getByRole("option", { name: /org\/new/ })).toBeVisible();
-	expect(service.selectGitAppRepository).not.toHaveBeenCalled();
+	expect(await screen.findByText("org")).toBeVisible();
+	expect(screen.queryByRole("combobox", { name: "Repository" })).toBeNull();
 });

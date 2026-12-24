@@ -75,7 +75,7 @@ test("registers and authorizes an App from Connections", async ({
 			.click();
 		const app = page
 			.getByRole("group", { name: /Bifrost Fixture App/ })
-			.getByRole("button", { name: /1 Saved Account/ });
+			.getByRole("button", { name: /1 Installation/ });
 		await expect(app).toBeVisible();
 		await expect(
 			page.getByRole("heading", { name: "Workspace Sync", exact: true }),
@@ -206,6 +206,7 @@ test("saves a pending installation without a Workspace binding", async ({
 				expect(request.postDataJSON()).toEqual({
 					setup_id: draft.setup_id,
 					installation_id: account.id,
+					use_installation_access: true,
 					organization_id: expect.any(String),
 					name: "northwind",
 					allow_workspace_write: false,
@@ -262,13 +263,11 @@ test("saves a pending installation without a Workspace binding", async ({
 		.click();
 	await page
 		.getByRole("group", { name: /Northwind Git Sync/ })
-		.getByRole("button", { name: /1 Saved Account/ })
+		.getByRole("button", { name: /1 Installation/ })
 		.click();
-	await expect(
-		page.getByText("No repositories approved in Bifrost"),
-	).toBeVisible();
+	await expect(page.getByText("No Repositories")).toBeVisible();
 	await expect(page.getByText(/Read Only/)).toBeVisible();
-	await expect(page.getByText("No active bindings")).toBeVisible();
+	await expect(page.getByText("No active bindings")).toHaveCount(0);
 	await expect(page.getByText(/Sync is off/)).toBeVisible();
 });
 
@@ -319,6 +318,15 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		auth_kind: "app",
 		repositories: [repository],
 	};
+	const installations = accounts.map(({ id, account }) => ({
+		...source,
+		id: String(id),
+		installation_id: id,
+		installation_account: account,
+		name: account,
+		uses_installation_access: true,
+		repositories: id === 23 ? [repository] : [],
+	}));
 	let saved = false;
 	await page.route("**/api/github/**", async (route) => {
 		const request = route.request();
@@ -330,17 +338,20 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 			case "/api/github/connections":
 				return route.fulfill({
 					json: {
-						connections: saved ? [source] : [],
+						connections: saved ? installations : [],
 						access: saved
-							? {
-									[source.id]: {
-										status: "verified",
-										selection: "all",
-										contents: "read",
-										unavailable_repository_ids: [],
-										account: source.installation_account,
-									},
-								}
+							? Object.fromEntries(
+									installations.map((c) => [
+										c.id,
+										{
+											status: "verified",
+											selection: "all",
+											contents: "read",
+											account: c.name,
+											unavailable_repository_ids: [],
+										},
+									]),
+								)
 							: {},
 					},
 				});
@@ -349,37 +360,12 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 					code: "recovered-code",
 					state: "oauth.recovered-legacy-app",
 				});
-				return route.fulfill({ json: draft });
-			case "/api/github/app/repositories":
-				expect(request.postDataJSON()).toEqual({
-					setup_id: draft.setup_id,
-					installation_id: 23,
-				});
-				return route.fulfill({
-					json: {
-						...draft,
-						repositories: [
-							repository,
-							{
-								...repository,
-								id: 43,
-								full_name: "northwind-services/catalog",
-							},
-						],
-					},
-				});
-			case "/api/github/app/select":
-				expect(request.postDataJSON()).toEqual({
-					setup_id: draft.setup_id,
-					installation_id: 23,
-					repository_id: repository.id,
-				});
 				saved = true;
 				return route.fulfill({
 					json: {
 						...draft,
 						stage: "connected",
-						source_id: source.id,
+						source_id: "23",
 					},
 				});
 			case "/api/github/app/setup":
@@ -396,31 +382,23 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 	);
 	await expect(
 		page.getByRole("heading", { name: "Workspace Sync", exact: true }),
-	).toBeHidden();
-	const account = page.getByRole("combobox", {
-		name: "GitHub Account",
-		exact: true,
-	});
-	await account.click();
-	await page.getByRole("option", { name: "northwind-services" }).click();
-	await page
-		.getByRole("combobox", { name: "Repository", exact: true })
-		.click();
-	await page
-		.getByRole("option", { name: /northwind-services\/automation/ })
-		.click();
-	await page.getByRole("button", { name: "Approve Repository" }).click();
+	).toBeVisible();
 	await expect(
 		page.getByRole("combobox", { name: "Connection", exact: true }),
 	).toContainText("Select a Connection");
 	const app = page
 		.getByRole("group", { name: /Northwind Git Sync/ })
-		.getByRole("button", { name: /1 Saved Account/ });
-	await app.click();
+		.getByRole("button", { name: /3 Installations/ });
+	await expect(app).toHaveAttribute("aria-expanded", "true");
+	for (const { account } of accounts)
+		await expect(page.getByText(account, { exact: true })).toBeVisible();
 	await expect(
-		page.getByText("northwind-services/automation", { exact: true }),
+		page.getByRole("button", { name: "Approve Repository" }),
+	).toHaveCount(0);
+	await page.getByText("All Repositories", { exact: true }).click();
+	await expect(
+		page.getByText(repository.full_name, { exact: true }),
 	).toBeVisible();
-	await expect(page.getByText(/Read Only/)).toBeVisible();
 });
 
 test("reconnects an earlier registered App without re-entering its IDs", async ({
@@ -471,6 +449,9 @@ test("reconnects an earlier registered App without re-entering its IDs", async (
 	).toBeVisible();
 	const request = page.waitForRequest("**/api/github/app/authorize");
 	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
-	expect((await request).postDataJSON()).toEqual({ setup_id: "earlier" });
+	expect((await request).postDataJSON()).toEqual({
+		setup_id: "earlier",
+		use_installation_access: true,
+	});
 	await expect(page).toHaveURL(destination);
 });

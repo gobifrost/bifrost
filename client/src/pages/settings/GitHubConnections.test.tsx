@@ -87,6 +87,7 @@ beforeEach(() => {
 			{
 				id: "source",
 				name: "Team",
+				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: false,
 				enabled: true,
@@ -128,6 +129,7 @@ it("groups App installations by App and scope, then manages the selected account
 				id: "acme-personal",
 				app_id: 77,
 				name: "Acme App",
+				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: true,
 				enabled: true,
@@ -157,6 +159,7 @@ it("groups App installations by App and scope, then manages the selected account
 				id: "acme-org",
 				app_id: 77,
 				name: "Acme App",
+				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: false,
 				enabled: true,
@@ -205,7 +208,7 @@ it("groups App installations by App and scope, then manages the selected account
 	).toBeVisible();
 	await user.keyboard("{Escape}");
 	const trigger = screen.getByRole("button", {
-		name: /Acme App.*2 Saved Accounts/,
+		name: /Acme App.*2 Installations/,
 	});
 	trigger.focus();
 	await user.keyboard("{Enter}");
@@ -213,7 +216,7 @@ it("groups App installations by App and scope, then manages the selected account
 	expect(card).toHaveAttribute("data-state", "open");
 	expect(screen.getByText("octo-personal")).toBeVisible();
 	expect(screen.getByText("octo-org")).toBeVisible();
-	expect(screen.getByText("octo-personal/private")).toBeVisible();
+	expect(screen.getByText(/octo-personal\/private/)).toBeVisible();
 	expect(screen.getByText("Private Solution")).toBeVisible();
 	expect(screen.queryByText(/Installation #/)).not.toBeInTheDocument();
 
@@ -227,7 +230,9 @@ it("groups App installations by App and scope, then manages the selected account
 		authorization_url: "https://github.com/login/oauth/authorize",
 	});
 	await user.click(
-		await screen.findByRole("menuitem", { name: "Authorize Repositories" }),
+		await screen.findByRole("menuitem", {
+			name: "Use GitHub Repository Access",
+		}),
 	);
 	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "acme-personal");
 	await waitFor(() =>
@@ -243,6 +248,7 @@ it("removes a disconnected source and its saved App credentials", async () => {
 			{
 				id: "source",
 				name: "Team",
+				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: false,
 				enabled: false,
@@ -297,6 +303,7 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 		source: {
 			id: "source",
 			name: "Team",
+			uses_installation_access: false,
 			workspace_bound: false,
 			can_write: false,
 			enabled: true,
@@ -514,7 +521,7 @@ it("hides cached data during focus reconciliation and preserves confirmed loss",
 	});
 	await screen.findByText("Repository Access Lost");
 	await userEvent.click(screen.getByRole("button", { name: /^App/ }));
-	expect(screen.getByText(/Unavailable on GitHub/)).toBeVisible();
+	expect(screen.getByText("No Repositories")).toBeVisible();
 	expect(query).toHaveBeenCalledTimes(2);
 	expect(getInstallationSettings).not.toHaveBeenCalled();
 });

@@ -22733,6 +22733,11 @@ export interface components {
              * Format: uuid
              */
             setup_id: string;
+            /**
+             * Use Installation Access
+             * @default false
+             */
+            use_installation_access: boolean;
             /** Installation State */
             installation_state?: string | null;
             replacement?: components["schemas"]["GitAppReplacementCredentials"] | null;
@@ -22758,6 +22763,11 @@ export interface components {
             setup_id: string;
             /** Installation Id */
             installation_id: number;
+            /**
+             * Use Installation Access
+             * @default false
+             */
+            use_installation_access: boolean;
             /** Organization Id */
             organization_id: string | null;
             /** Name */
@@ -33482,6 +33492,11 @@ export interface components {
         };
         /** SolutionGitSource */
         SolutionGitSource: {
+            /**
+             * Uses Installation Access
+             * @default false
+             */
+            uses_installation_access: boolean;
             /**
              * Id
              * Format: uuid
