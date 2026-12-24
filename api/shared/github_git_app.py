@@ -122,11 +122,9 @@ async def _request(method: str, path: str, token: str, *, data: dict | None = No
             raise fail("Invalid GitHub App operation.")
     elif not re.fullmatch(pattern, path):
         raise fail("Invalid GitHub App operation.")
-    # Keep the endpoint allowlist, then encode input before URL construction.
-    url = "https://api.github.com" + quote(path, safe="/")
     async with http_client() as client:
         try:
-            response = await github_request(client, method, url, headers={
+            response = await github_request(client, method, path, headers={
                 "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             }, json=data, params=params)

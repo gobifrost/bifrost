@@ -5,6 +5,7 @@ import random
 import re
 import time
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 
 import httpx
 
@@ -34,10 +35,19 @@ def retry_delay(response: httpx.Response) -> int | None:
     return 60 if rate_limited(response) else None
 
 
-async def github_request(client: httpx.AsyncClient, method: str, url: str, **kwargs) -> httpx.Response:
+async def github_request(client: httpx.AsyncClient, method: str, path: str, **kwargs) -> httpx.Response:
     """Retry reads and installation token minting only. Leave long waits to the caller."""
+    if (
+        not path.startswith("/")
+        or any(part in {"", ".", ".."} for part in path[1:].split("/"))
+        or re.search(r"[\\\x00-\x1f\x7f]", path)
+    ):
+        raise ValueError("Invalid GitHub API path")
+    # The caller supplies a path only. Encode delimiters in refs as data,
+    # and let httpx serialize query parameters separately.
+    url = "https://api.github.com" + quote(path, safe="/")
     mint = method == "POST" and bool(re.fullmatch(
-        r"https://api[.]github[.]com/app/installations/[1-9][0-9]*/access_tokens", url,
+        r"/app/installations/[1-9][0-9]*/access_tokens", path,
     ))
     attempts = 3 if method in {"GET", "HEAD"} or mint else 1
     deadline = time.monotonic() + 8

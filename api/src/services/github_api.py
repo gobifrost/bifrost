@@ -381,7 +381,6 @@ class GitHubAPIClient:
     - Reading/updating refs (branch pointers)
     """
 
-    BASE_URL = "https://api.github.com"
     API_VERSION = "2022-11-28"
     DEFAULT_TIMEOUT = 30.0
 
@@ -409,6 +408,8 @@ class GitHubAPIClient:
         method: str,
         endpoint: str,
         json_data: dict | None = None,
+        *,
+        params: dict[str, str | int] | None = None,
     ) -> dict:
         """
         Make an authenticated request to the GitHub API.
@@ -427,7 +428,6 @@ class GitHubAPIClient:
             GitHubNotFoundError: When resource is not found
             GitHubAuthError: When authentication fails
         """
-        url = f"{self.BASE_URL}{endpoint}"
         headers = self._headers.copy()
         if self.token_provider:
             headers["Authorization"] = f"Bearer {await self.token_provider()}"
@@ -436,7 +436,8 @@ class GitHubAPIClient:
             try:
                 response = await github_request(client,
                     method=method,
-                    url=url,
+                    path=endpoint,
+                    params=params,
                     headers=headers,
                     json=json_data,
                 )
@@ -523,12 +524,10 @@ class GitHubAPIClient:
         # a ref name (branch/tag) here; use the ref validator since its
         # char set is a superset of hex.
         endpoint = f"/repos/{_validate_repo(repo)}/git/trees/{_validate_ref(sha)}"
-        if recursive:
-            endpoint += "?recursive=1"
 
         logger.debug(f"Fetching tree: {log_safe(repo)} @ {log_safe(sha)} (recursive={recursive})")
 
-        data = await self._request("GET", endpoint)
+        data = await self._request("GET", endpoint, params={"recursive": 1} if recursive else None)
         tree = GitHubTree.model_validate(data)
 
         if tree.truncated:
@@ -851,23 +850,20 @@ class GitHubAPIClient:
             GitHubAPIError: On API errors
         """
         endpoint = f"/repos/{_validate_repo(repo)}/commits"
-        params = []
+        params: dict[str, str | int] = {}
 
         if sha:
             # `sha` here can be a branch name or a commit SHA; the ref
             # validator covers both shapes safely.
-            params.append(f"sha={_validate_ref(sha)}")
+            params["sha"] = _validate_ref(sha)
         if per_page != 30:
-            params.append(f"per_page={int(per_page)}")
+            params["per_page"] = int(per_page)
         if page != 1:
-            params.append(f"page={int(page)}")
-
-        if params:
-            endpoint += "?" + "&".join(params)
+            params["page"] = int(page)
 
         logger.debug(f"Listing commits: {repo} (sha={sha}, per_page={per_page}, page={page})")
 
-        data = await self._request("GET", endpoint)
+        data = await self._request("GET", endpoint, params=params)
 
         # The response is a list of commit objects
         return [GitHubCommitListItem.model_validate(item) for item in data]
@@ -896,9 +892,11 @@ class GitHubAPIClient:
         per_page = 100  # GitHub max
 
         while len(repos) < max_repos:
-            endpoint = (f"/installation/repositories?per_page={per_page}&page={page}" if self.installation_auth
-                        else f"/user/repos?per_page={per_page}&page={page}&sort=updated")
-            data = await self._request("GET", endpoint)
+            endpoint = "/installation/repositories" if self.installation_auth else "/user/repos"
+            params: dict[str, str | int] = {"per_page": per_page, "page": page}
+            if not self.installation_auth:
+                params["sort"] = "updated"
+            data = await self._request("GET", endpoint, params=params)
             if self.installation_auth:
                 data = data["repositories"]
 
@@ -947,8 +945,8 @@ class GitHubAPIClient:
         """
         logger.debug(f"Listing branches for {log_safe(repo)}")
 
-        endpoint = f"/repos/{_validate_repo(repo)}/branches?per_page=100"
-        data = await self._request("GET", endpoint)
+        endpoint = f"/repos/{_validate_repo(repo)}/branches"
+        data = await self._request("GET", endpoint, params={"per_page": 100})
 
         branches = []
         for branch in data:
@@ -973,7 +971,7 @@ class GitHubAPIClient:
         if tracking not in {"branch", "latest_release"} or not ref or ".." in ref or ref.startswith(("-", "/")):
             raise GitHubAPIError("Invalid Solution deployment reference.")
         kind = "heads" if tracking == "branch" else "tags"
-        commit = await self._request("GET", f"/repos/{_validate_repo(repo)}/commits/{kind}/{quote(ref, safe='/')}")
+        commit = await self._request("GET", f"/repos/{_validate_repo(repo)}/commits/{kind}/{ref}")
         sha = commit.get("sha")
         if not isinstance(sha, str) or not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", sha):
             raise GitHubAPIError("GitHub did not return a valid deployment commit.")
@@ -994,16 +992,16 @@ class GitHubAPIClient:
 
     async def list_tags(self, repo: str) -> list[dict]:
         """List the first page of repository tags without exposing provider data."""
-        endpoint = f"/repos/{_validate_repo(repo)}/tags?per_page=100"
-        data = await self._request("GET", endpoint)
+        endpoint = f"/repos/{_validate_repo(repo)}/tags"
+        data = await self._request("GET", endpoint, params={"per_page": 100})
         if not isinstance(data, list):
             raise GitHubAPIError("GitHub returned an invalid tags response.")
         return [{"name": item["name"]} for item in data if isinstance(item.get("name"), str)]
 
     async def list_releases(self, repo: str) -> list[dict]:
         """List published and draft releases, including their checkout tag."""
-        endpoint = f"/repos/{_validate_repo(repo)}/releases?per_page=100"
-        data = await self._request("GET", endpoint)
+        endpoint = f"/repos/{_validate_repo(repo)}/releases"
+        data = await self._request("GET", endpoint, params={"per_page": 100})
         if not isinstance(data, list):
             raise GitHubAPIError("GitHub returned an invalid releases response.")
         releases = []
