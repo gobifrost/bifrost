@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.core.cache.keys import active_execution_key
 from src.core.redis_client import ActiveExecution
 from src.worker.remote.remote_pool import ThinRemoteProcessPool
 from src.models.contracts.platform import ProcessInfo
@@ -31,6 +32,12 @@ class _Transport:
 
     def memory(self) -> tuple[int, int]:
         return (600, 1000)
+
+
+def _redis(outcomes: list) -> MagicMock:
+    redis = MagicMock()
+    redis.pipeline.return_value.execute = AsyncMock(return_value=outcomes)
+    return redis
 
 
 def _active(execution_id: str) -> ActiveExecution:
@@ -58,10 +65,7 @@ async def test_routes_remote_workflow_and_delivers_remote_resource_metrics(repor
         "timeout_seconds": 30,
         "engine_token": "secret-engine-token",
     }
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", context, _active("exec-1"))
 
     action, payload = transport.requests[-1]
@@ -116,10 +120,7 @@ async def test_routes_remote_workflow_and_delivers_remote_resource_metrics(repor
 async def test_heartbeat_uses_launcher_pid_while_the_local_handle_stays_pidless() -> None:
     transport = _Transport()
     pool = ThinRemoteProcessPool(transport)
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
 
     assert next(iter(pool.processes.values())).pid is None
@@ -152,8 +153,7 @@ async def test_result_arriving_before_dispatch_ack_is_completed_once() -> None:
 
     with (
         patch.object(transport, "request", side_effect=result_before_ack),
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
+        patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock),
     ):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
 
@@ -219,10 +219,7 @@ async def test_fenced_ownership_loss_detaches_without_failing_adoptable_routes()
     transport = _Transport()
     on_result = AsyncMock()
     pool = ThinRemoteProcessPool(transport, on_result=on_result)
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
 
     transport.connected = False
@@ -237,10 +234,7 @@ async def test_fenced_ownership_loss_detaches_without_failing_adoptable_routes()
 async def test_socket_loss_preserves_live_routes_for_reconnect() -> None:
     transport = _Transport()
     pool = ThinRemoteProcessPool(transport)
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
 
     transport.connected = False
@@ -254,10 +248,7 @@ async def test_late_result_from_an_old_retry_cannot_complete_the_new_route() -> 
     transport = _Transport()
     on_result = AsyncMock()
     pool = ThinRemoteProcessPool(transport, on_result=on_result)
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
         first_route = transport.requests[-1][1]["route_id"]
         await pool.handle_event(
@@ -287,18 +278,47 @@ async def test_late_result_from_an_old_retry_cannot_complete_the_new_route() -> 
 async def test_remote_dispatch_survives_an_active_lease_write_failure() -> None:
     transport = _Transport()
     pool = ThinRemoteProcessPool(transport)
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(
-            pool,
-            "_write_active_execution_lease",
-            new_callable=AsyncMock,
-            side_effect=ConnectionError("redis unavailable"),
-        ),
-    ):
+    redis = _redis([True, ConnectionError("redis unavailable")])
+    with patch.object(pool, "_get_redis", new=AsyncMock(return_value=redis)):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
 
     assert transport.requests[-1][0] == "workflow"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_stores_the_context_without_credentials_and_the_lease_in_one_round_trip() -> None:
+    transport = _Transport()
+    pool = ThinRemoteProcessPool(transport)
+    redis = _redis([True, True])
+    with patch.object(pool, "_get_redis", new=AsyncMock(return_value=redis)):
+        await pool.route_execution(
+            "exec-1", {"timeout_seconds": 30, "engine_token": "secret-engine-token"}, _active("exec-1")
+        )
+
+    pipeline = redis.pipeline.return_value
+    context, lease = (call.args for call in pipeline.setex.call_args_list)
+    assert context[0] == "bifrost:exec:exec-1:context"
+    assert json.loads(context[2]) == {"timeout_seconds": 30}
+    assert lease[0] == active_execution_key("exec-1")
+    assert json.loads(lease[2]) == _active("exec-1")
+    pipeline.execute.assert_awaited_once_with(raise_on_error=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_in_response", [True, False])
+async def test_a_run_whose_context_cannot_be_stored_is_not_launched(stored_in_response: bool) -> None:
+    transport = _Transport()
+    pool = ThinRemoteProcessPool(transport)
+    failure = ConnectionError("redis unavailable")
+    redis = _redis([failure, True])
+    if not stored_in_response:
+        redis.pipeline.return_value.execute.side_effect = failure
+    with patch.object(pool, "_get_redis", new=AsyncMock(return_value=redis)):
+        with pytest.raises(ConnectionError, match="redis unavailable"):
+            await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
+
+    assert transport.requests == []
+    assert pool._routes == {} and pool.processes == {}
 
 
 @pytest.mark.asyncio
@@ -325,10 +345,7 @@ async def test_launch_ack_loss_preserves_route_for_inventory_reconciliation() ->
     transport = _Transport()
     pool = ThinRemoteProcessPool(transport)
     transport.request = AsyncMock(side_effect=ConnectionError("ACK lost"))
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
     assert len(pool._routes) == 1
     payload = transport.request.await_args.args[1]
@@ -337,14 +354,55 @@ async def test_launch_ack_loss_preserves_route_for_inventory_reconciliation() ->
 
 
 @pytest.mark.asyncio
+async def test_a_result_reaches_its_callback_and_stays_retained_when_ownership_was_lost() -> None:
+    """The callback's own transaction fences the write; what is fenced here is
+    releasing the route, after which the launcher may forget the result."""
+    transport = _Transport()
+    callback = AsyncMock()
+    pool = ThinRemoteProcessPool(transport, on_result=callback)
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
+        await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
+    route = transport.requests[-1][1]["route_id"]
+    event = {"event": "result", "route_id": route,
+             "result": {"execution_id": "exec-1", "success": True}}
+
+    with patch.object(pool, "_owns_session", new=AsyncMock(return_value=False)) as fence:
+        with pytest.raises(ConnectionError, match="replaced before ACK"):
+            await pool.handle_event(event)
+    callback.assert_awaited_once()
+    fence.assert_awaited_once()
+    assert route in pool._routes and route in pool.processes
+
+
+@pytest.mark.asyncio
+async def test_a_service_result_is_fenced_before_its_callback() -> None:
+    transport = _Transport()
+    callback = AsyncMock()
+    pool = ThinRemoteProcessPool(transport, on_service_result=callback)
+    await pool.route_service(
+        service_id="00000000-0000-4000-8000-000000000001", attempt_id="attempt-1", lease_token="lease-1",
+        context={"execution_id": "attempt-1", "service": {
+            "service_id": "00000000-0000-4000-8000-000000000001", "attempt_id": "attempt-1",
+        }},
+    )
+    route = transport.requests[-1][1]["route_id"]
+
+    with patch.object(pool, "_owns_session", new=AsyncMock(return_value=False)):
+        with pytest.raises(ConnectionError, match="ownership was replaced"):
+            await pool.handle_event({
+                "event": "result", "route_id": route,
+                "result": {"type": "result", "attempt_id": "attempt-1", "success": True},
+            })
+    callback.assert_not_awaited()
+    assert route in pool.service_processes
+
+
+@pytest.mark.asyncio
 async def test_callback_failure_retains_route_until_durable_result_replay() -> None:
     transport = _Transport()
     callback = AsyncMock(side_effect=[ConnectionError("DB unavailable"), None])
     pool = ThinRemoteProcessPool(transport, on_result=callback)
-    with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
-    ):
+    with patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock):
         await pool.route_execution("exec-1", {"timeout_seconds": 30}, _active("exec-1"))
     route = transport.requests[-1][1]["route_id"]
     event = {"event": "result", "route_id": route,
