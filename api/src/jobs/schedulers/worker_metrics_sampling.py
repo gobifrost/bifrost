@@ -24,7 +24,7 @@ async def sample_worker_metrics() -> dict:
     """
     redis_client = get_redis_client()
     if not redis_client:
-        return {"workers_sampled": 0, "error": "Redis unavailable"}
+        raise RuntimeError("Redis unavailable")
 
     try:
         # Find all registered worker pools in Redis
@@ -79,4 +79,4 @@ async def sample_worker_metrics() -> dict:
 
     except Exception as e:
         logger.exception(f"Worker metrics sampling failed: {e}", exc_info=True)
-        return {"workers_sampled": 0, "error": str(e)}
+        raise
