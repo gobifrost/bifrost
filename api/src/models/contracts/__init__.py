@@ -411,13 +411,6 @@ if TYPE_CHECKING:
         IntegrationTestRequest,
         IntegrationTestResponse,
     )
-    from src.models.contracts.decorators import (  # noqa: F401
-        DecoratorInfo,
-        DecoratorPropertiesResponse,
-        DecoratorType,
-        UpdatePropertiesRequest,
-        UpdatePropertiesResponse,
-    )
     from src.models.contracts.maintenance import (  # noqa: F401
         CleanupOrphanedResponse,
         DocsIndexResponse,

@@ -8796,30 +8796,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/decorator-properties": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read decorator properties from a file
-         * @description Read all workflow/data_provider/tool decorator properties from a Python file
-         */
-        get: operations["get_decorator_properties_api_decorator_properties_get"];
-        /**
-         * Update decorator properties
-         * @description Update properties on a decorator in a Python file
-         */
-        put: operations["update_decorator_properties_api_decorator_properties_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/maintenance/app-sdk-upgrades/settings": {
         parameters: {
             query?: never;
@@ -18721,49 +18697,6 @@ export interface components {
              * @description Warning message if workflow is still referenced by other entities
              */
             warning?: string | null;
-        };
-        /**
-         * DecoratorInfo
-         * @description Information about a discovered decorator in a source file.
-         */
-        DecoratorInfo: {
-            /**
-             * Decorator Type
-             * @enum {string}
-             */
-            decorator_type: "workflow" | "data_provider" | "tool" | "service";
-            /** Function Name */
-            function_name: string;
-            /**
-             * Line Number
-             * @default 0
-             */
-            line_number: number;
-            /** Properties */
-            properties: {
-                [key: string]: unknown;
-            };
-            /**
-             * Has Parentheses
-             * @description True if decorator uses parentheses syntax: @workflow(...)
-             */
-            has_parentheses: boolean;
-        };
-        /**
-         * DecoratorPropertiesResponse
-         * @description Response containing all decorators found in a file.
-         */
-        DecoratorPropertiesResponse: {
-            /**
-             * Path
-             * @description File path
-             */
-            path: string;
-            /**
-             * Decorators
-             * @description List of discovered decorators
-             */
-            decorators: components["schemas"]["DecoratorInfo"][];
         };
         /**
          * DeleteWorkflowRequest
@@ -34488,55 +34421,6 @@ export interface components {
             tenant_id?: string | null;
             /** Assertion Source Id */
             assertion_source_id?: string | null;
-        };
-        /**
-         * UpdatePropertiesRequest
-         * @description Request to update properties on a decorator.
-         */
-        UpdatePropertiesRequest: {
-            /**
-             * Path
-             * @description File path
-             */
-            path: string;
-            /**
-             * Function Name
-             * @description Target function name
-             */
-            function_name: string;
-            /**
-             * Properties
-             * @description Properties to set/update
-             */
-            properties: {
-                [key: string]: unknown;
-            };
-            /**
-             * Expected Etag
-             * @description ETag for optimistic concurrency control with Monaco editor
-             */
-            expected_etag?: string | null;
-        };
-        /**
-         * UpdatePropertiesResponse
-         * @description Response after updating decorator properties.
-         */
-        UpdatePropertiesResponse: {
-            /**
-             * Modified
-             * @description Whether any changes were made
-             */
-            modified: boolean;
-            /**
-             * Changes
-             * @description Human-readable list of changes made
-             */
-            changes: string[];
-            /**
-             * New Etag
-             * @description New ETag after modification
-             */
-            new_etag: string;
         };
         /**
          * UploadLockInfo
@@ -52906,71 +52790,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GenerateSDKResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_decorator_properties_api_decorator_properties_get: {
-        parameters: {
-            query: {
-                /** @description File path relative to workspace root */
-                path: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DecoratorPropertiesResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_decorator_properties_api_decorator_properties_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdatePropertiesRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UpdatePropertiesResponse"];
                 };
             };
             /** @description Validation Error */

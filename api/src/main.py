@@ -41,7 +41,6 @@ from src.routers.claims import router as claims_router
 from src.routers.cli import install_router as cli_install_router
 from src.routers.cli import router as cli_router
 from src.routers.config import router as config_router
-from src.routers.decorator_properties import router as decorator_properties_router
 from src.routers.dependencies import router as dependencies_router
 from src.routers.docs import router as docs_router
 from src.routers.embed import router as embed_router
@@ -524,7 +523,6 @@ def create_app() -> FastAPI:
     app.include_router(ai_models_router)
     app.include_router(model_catalog_router)
     app.include_router(integrations_router)
-    app.include_router(decorator_properties_router)
     app.include_router(maintenance_router)
     app.include_router(run_retention_router)
     app.include_router(identities_router)
