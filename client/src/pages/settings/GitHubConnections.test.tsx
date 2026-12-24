@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { renderWithProviders, screen } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
 import {
@@ -8,8 +9,18 @@ import {
 	disconnectSolutionGitSource,
 	removeSolutionGitSource,
 	configureGitAppWebhook,
+	reuseSolutionGitApp,
+	authorizeGitApp,
+	openGitAppAuthorization,
 } from "@/services/githubGitApp";
 import { GitHubConnections } from "./GitHubConnections";
+
+function ManagedConnections() {
+	const [open, setOpen] = useState(false);
+	return (
+		<GitHubConnections onClose={vi.fn()} open={open} setOpen={setOpen} />
+	);
+}
 
 vi.mock("@/hooks/useOrganizations", () => ({
 	useOrganizations: () => ({
@@ -58,6 +69,8 @@ vi.mock("@/services/githubGitApp", () => ({
 	disconnectSolutionGitSource: vi.fn(),
 	removeSolutionGitSource: vi.fn(),
 	reuseSolutionGitApp: vi.fn(),
+	authorizeGitApp: vi.fn(),
+	openGitAppAuthorization: vi.fn(),
 	configureGitAppWebhook: vi.fn(),
 }));
 
@@ -90,17 +103,112 @@ beforeEach(() => {
 });
 
 it("disconnects a source without changing its installed Solution bindings", async () => {
-	renderWithProviders(
-		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
-	);
+	renderWithProviders(<ManagedConnections />);
 	const user = userEvent.setup();
 	await user.click(
-		await screen.findByRole("button", { name: "Actions for Team" }),
+		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
 	await user.click(
 		await screen.findByRole("menuitem", { name: "Disconnect" }),
 	);
 	expect(disconnectSolutionGitSource).toHaveBeenCalledWith("source", "home");
+});
+
+it("groups App installations by App and scope, then manages the selected account", async () => {
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [
+			{
+				id: "acme-personal",
+				app_id: 77,
+				name: "Acme App",
+				workspace_bound: false,
+				can_write: true,
+				enabled: true,
+				webhook_enabled: false,
+				auth_kind: "app",
+				organization_id: "home",
+				app_name: "Acme App",
+				installation_id: 1,
+				installation_account: "octo-personal",
+				repositories: [
+					{
+						id: 2,
+						full_name: "octo-personal/private",
+						private: true,
+						default_branch: "main",
+					},
+				],
+				solution_bindings: [
+					{
+						id: "solution-1",
+						name: "Private Solution",
+						repository: "octo-personal/private",
+					},
+				],
+			},
+			{
+				id: "acme-org",
+				app_id: 77,
+				name: "Acme App",
+				workspace_bound: false,
+				can_write: false,
+				enabled: true,
+				webhook_enabled: false,
+				auth_kind: "app",
+				organization_id: "home",
+				app_name: "Acme App",
+				installation_id: 2,
+				installation_account: "octo-org",
+				repositories: [],
+			},
+		],
+	});
+	vi.mocked(reuseSolutionGitApp).mockResolvedValue({
+		setup_id: "setup",
+		stage: "authorization",
+		purpose: "solution",
+		installations: [],
+		repositories: [],
+		expires_at: "2030-01-01",
+		allow_workspace_write: false,
+	});
+	const user = userEvent.setup();
+	renderWithProviders(<ManagedConnections />);
+
+	const card = await screen.findByRole("group", {
+		name: "Acme App · Home",
+	});
+	expect(card).not.toHaveAttribute("open");
+	expect(
+		screen.getAllByRole("group", { name: "Acme App · Home" }),
+	).toHaveLength(1);
+
+	await user.click(screen.getByText("Acme App"));
+	expect(card).toHaveAttribute("open");
+	expect(screen.getByText("octo-personal")).toBeVisible();
+	expect(screen.getByText("octo-org")).toBeVisible();
+	expect(screen.getByText("octo-personal/private")).toBeVisible();
+	expect(screen.getByText("Private Solution")).toBeVisible();
+	expect(screen.queryByText(/Installation #/)).not.toBeInTheDocument();
+
+	await user.click(
+		screen.getByRole("button", {
+			name: "Manage access for octo-personal",
+		}),
+	);
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
+	vi.mocked(authorizeGitApp).mockResolvedValue({
+		authorization_url: "https://github.com/login/oauth/authorize",
+	});
+	await user.click(
+		await screen.findByRole("menuitem", { name: "Authorize Repositories" }),
+	);
+	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "acme-personal");
+	await waitFor(() =>
+		expect(openGitAppAuthorization).toHaveBeenCalledWith(
+			"https://github.com/login/oauth/authorize",
+		),
+	);
 });
 
 it("removes a disconnected source and its saved App credentials", async () => {
@@ -142,7 +250,7 @@ it("renames an existing connection without changing its repository grants", asyn
 		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
 	);
 	await user.click(
-		await screen.findByRole("button", { name: "Actions for Team" }),
+		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
 	await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
 	const input = screen.getByLabelText("Connection Name");
@@ -178,7 +286,7 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 	);
 	const user = userEvent.setup();
 	await user.click(
-		await screen.findByRole("button", { name: "Actions for Team" }),
+		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
 	await user.click(
 		await screen.findByRole("menuitem", { name: "Set Up Webhook" }),
@@ -225,7 +333,9 @@ it("shows all authorized scopes together and acts on the selected connection's o
 	expect(screen.getByText("Home")).toBeVisible();
 	expect(screen.getByText("Global")).toBeVisible();
 	expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-	await user.click(screen.getByRole("button", { name: "Actions for Other" }));
+	await user.click(
+		screen.getByRole("button", { name: "Manage access for Other" }),
+	);
 	await user.click(screen.getByRole("menuitem", { name: "Disconnect" }));
 	expect(disconnectSolutionGitSource).toHaveBeenCalledWith("other", "second");
 });
@@ -241,7 +351,7 @@ it("assigns the organization only during connection setup", async () => {
 	expect(
 		screen.getByRole("combobox", { name: "Source Organization" }),
 	).toHaveValue("global");
-	expect(await screen.findByText("Team")).toBeVisible();
+	expect((await screen.findAllByText("Team"))[0]).toBeVisible();
 });
 
 it("defaults to App setup and clears the token when switching back", async () => {

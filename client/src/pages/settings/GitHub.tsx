@@ -95,6 +95,9 @@ export function GitHub() {
 	const connections = useGitHubConnections(user?.organizationId ?? null);
 	const refreshConnections = connections.refetch;
 	const [connectionId, setConnectionId] = useState<string | null>(null);
+	const [workspaceMode, setWorkspaceMode] = useState(
+		requestedPurpose === "workspace",
+	);
 	const [preparing, setPreparing] = useState(false);
 	const writable =
 		connections.data?.connections.filter(
@@ -122,6 +125,7 @@ export function GitHub() {
 	) {
 		setResumedAppSetup(setup);
 		setAddingConnection(purpose === "solution");
+		setWorkspaceMode(false);
 		if (purpose === "workspace") {
 			setConnectionId("");
 			setUsePersonalToken(false);
@@ -541,6 +545,52 @@ export function GitHub() {
 		branchOptions.push({ value: selectedBranch, detail: "New Branch" });
 	}
 
+	const appSetup = (
+		<GitHubAppSetup
+			onPurposeDetected={resumeAppSetup}
+			homeScope={user?.organizationId ?? null}
+			onConnectionSaved={() => {
+				setResumedAppSetup(undefined);
+				setConnectionId(null);
+				setAppSetupId(null);
+				setWorkspaceMode(false);
+				void refreshConnections();
+				toast.success("GitHub account connected.");
+			}}
+			hideRegistration={!workspaceMode && !config?.configured}
+			workspaceMode={workspaceMode}
+			connections={connections.data?.connections}
+			initialSetup={
+				resumedAppSetup?.purpose === "workspace"
+					? resumedAppSetup
+					: undefined
+			}
+			connectedWithApp={connectedWithApp}
+			hidden={addingConnection || usingToken || !!connectionJob}
+			migratingRepository={
+				config?.configured ? config.repo_url : undefined
+			}
+			onMigrated={() => {
+				setAppSetupId(null);
+				void refetchConfig();
+			}}
+			onRepositoryReset={() => {
+				setAppSetupId(null);
+				void handleRepoSelection("");
+			}}
+			onReady={(setupId, repository) => {
+				setConnectionId("");
+				setUsePersonalToken(false);
+				setAppSetupId(setupId);
+
+				void handleRepoSelection(
+					repository.full_name,
+					repository.default_branch,
+					setupId,
+				);
+			}}
+		/>
+	);
 	return (
 		<div className="space-y-5">
 			{readError}
@@ -550,7 +600,7 @@ export function GitHub() {
 					GitHub
 				</h2>
 				<p className="text-sm text-muted-foreground">
-					Manage GitHub accounts and choose a workspace repository.
+					Manage connected accounts and repository access.
 				</p>
 			</header>
 			<GitHubConnections
@@ -579,53 +629,7 @@ export function GitHub() {
 						setResumedAppSetup(undefined);
 				}}
 			>
-				<GitHubAppSetup
-					onPurposeDetected={resumeAppSetup}
-					homeScope={user?.organizationId ?? null}
-					onConnectionSaved={() => {
-						setResumedAppSetup(undefined);
-						setConnectionId(null);
-						setAppSetupId(null);
-						void refreshConnections();
-						toast.success(
-							"Connection saved. Manage repositories to grant access.",
-						);
-					}}
-					hideRegistration={
-						!!connections.data?.connections.length &&
-						(connectionId === null || !!chosen) &&
-						!config?.configured
-					}
-					initialSetup={
-						resumedAppSetup?.purpose === "workspace"
-							? resumedAppSetup
-							: undefined
-					}
-					connectedWithApp={connectedWithApp}
-					hidden={addingConnection || usingToken || !!connectionJob}
-					migratingRepository={
-						config?.configured ? config.repo_url : undefined
-					}
-					onMigrated={() => {
-						setAppSetupId(null);
-						void refetchConfig();
-					}}
-					onRepositoryReset={() => {
-						setAppSetupId(null);
-						void handleRepoSelection("");
-					}}
-					onReady={(setupId, repository) => {
-						setConnectionId("");
-						setUsePersonalToken(false);
-						setAppSetupId(setupId);
-
-						void handleRepoSelection(
-							repository.full_name,
-							repository.default_branch,
-							setupId,
-						);
-					}}
-				/>
+				{(!workspaceMode || config?.configured) && appSetup}
 			</GitHubConnections>
 			<Card hidden={addingConnection}>
 				<CardHeader>
@@ -651,7 +655,7 @@ export function GitHub() {
 						{config?.configured
 							? "This repository and branch are connected to the workspace."
 							: !writable.length
-								? "Sync is off. Approve a repository on a writable connection above, then review its branch before syncing."
+								? "Sync is off. Choose a repository with write access to get started."
 								: "Select a connection with write access, then review your repository and branch before syncing."}
 					</CardDescription>
 				</CardHeader>
@@ -697,6 +701,7 @@ export function GitHub() {
 									]}
 									onChange={(v) => {
 										setConnectionId(v === "new" ? "" : v);
+										setWorkspaceMode(v === "new");
 										setUsePersonalToken(false);
 										setAppSetupId(null);
 										void handleRepoSelection("");
@@ -756,6 +761,23 @@ export function GitHub() {
 							/>
 						</div>
 					)}
+					{!config?.configured &&
+						!connectionJob &&
+						!appSetupId &&
+						!usingToken &&
+						!writable.length && (
+							<Button
+								variant="outline"
+								onClick={() => {
+									setWorkspaceMode(!workspaceMode);
+									setConnectionId("");
+								}}
+							>
+								{workspaceMode
+									? "Cancel Workspace Setup"
+									: "Set Up Workspace Sync"}
+							</Button>
+						)}
 					{!chosen &&
 						!config?.configured &&
 						!appSetupId &&
@@ -774,6 +796,7 @@ export function GitHub() {
 								Validating a token saves it in Bifrost.
 							</GitHubTokenSwitch>
 						)}
+					{workspaceMode && !config?.configured && appSetup}
 					{connectionJob && !config?.configured && (
 						<p
 							role="status"

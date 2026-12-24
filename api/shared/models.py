@@ -153,6 +153,7 @@ class GitHubSolutionBinding(BaseModel):
 class SolutionGitSource(BaseModel):
     id: UUID
     app_name: str
+    app_id: int | None = None
     installation_id: int
     organization_id: UUID | None
     enabled: bool

@@ -122,6 +122,10 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		});
 
 		await page.goto("/settings/github");
+		await expect(page.getByLabel("GitHub Owner")).toHaveCount(0);
+		await page
+			.getByRole("button", { name: "Set Up Workspace Sync" })
+			.click();
 		await expect(page.getByLabel("GitHub Owner")).toBeVisible();
 		if (process.env.PLAYWRIGHT_SCREENSHOT_ALL === "1") {
 			await page.setViewportSize({ width: 1440, height: 1150 });

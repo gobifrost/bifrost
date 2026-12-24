@@ -220,6 +220,21 @@ def test_source_public_shape_has_a_safe_name_and_never_implies_workspace_write(c
     assert result.can_write is False
 
 
+def test_source_public_shape_exposes_the_github_app_id_only_for_app_sources(connection):
+    row, payload = connection
+
+    app_source = sources._public(row, payload)
+    pat_source = sources._public(row, {
+        "auth_kind": "pat",
+        "installation_id": 0,
+        "repositories": payload["repositories"],
+        "enabled": True,
+    })
+
+    assert app_source.app_id == 42
+    assert pat_source.app_id is None
+
+
 @pytest.mark.asyncio
 async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled(monkeypatch, connection):
     row, payload = connection

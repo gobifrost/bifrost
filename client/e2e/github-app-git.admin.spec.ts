@@ -52,6 +52,9 @@ test("registers and authorizes an App for connection review", async ({
 		},
 	);
 	try {
+		await page
+			.getByRole("button", { name: "Set Up Workspace Sync" })
+			.click();
 		const setup = page.getByRole("region", { name: "GitHub App Setup" });
 		await setup
 			.getByLabel("GitHub Owner", { exact: true })
@@ -66,14 +69,14 @@ test("registers and authorizes an App for connection review", async ({
 		await setup
 			.getByRole("button", { name: "Authorize With GitHub" })
 			.click();
-		await setup
-			.getByRole("radio", { name: "Set Up Workspace Sync" })
-			.click();
-		await setup
-			.getByRole("combobox", { name: "GitHub Account", exact: true })
-			.click();
+		await expect(
+			setup.getByText("Authorized", { exact: true }),
+		).toBeVisible();
 		await page
-			.getByRole("option", { name: "thin-git-app", exact: true })
+			.getByRole("button", { name: "Set Up Workspace Sync" })
+			.click();
+		await setup
+			.getByRole("button", { name: "Repositories for thin-git-app" })
 			.click();
 		await setup
 			.getByRole("combobox", { name: "Repository", exact: true })
@@ -129,6 +132,7 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 			});
 		},
 	);
+	await page.getByRole("button", { name: "Set Up Workspace Sync" }).click();
 	const setup = page.getByRole("region", { name: "GitHub App Setup" });
 	await setup
 		.getByLabel("GitHub Owner", { exact: true })
@@ -139,14 +143,13 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 	await expect(setup.getByRole("status")).toContainText(
 		"Authorization Required",
 	);
+	await setup.getByRole("button", { name: "Manage GitHub Access" }).click();
 	await setup.getByRole("button", { name: "Remove Setup" }).click();
 	await page
 		.getByRole("alertdialog", { name: "Remove GitHub App Setup?" })
 		.getByRole("button", { name: "Remove Permanently" })
 		.click();
-	await expect(
-		setup.getByRole("button", { name: "Create GitHub App", exact: true }),
-	).toBeVisible();
+	await expect(setup).toHaveCount(0);
 	await page.reload();
 	await expect(
 		page
@@ -185,7 +188,7 @@ test("saves a pending installation without a Workspace binding", async ({
 					setup_id: draft.setup_id,
 					installation_id: account.id,
 					organization_id: expect.any(String),
-					name: "Engineering",
+					name: "northwind",
 					allow_workspace_write: false,
 				});
 				saved = true;
@@ -197,7 +200,10 @@ test("saves a pending installation without a Workspace binding", async ({
 							? [
 									{
 										id: "saved",
-										name: "Engineering",
+										app_id: 77,
+										app_name: draft.app_name,
+										organization_id: null,
+										name: "northwind",
 										installation_account: account.account,
 										installation_id: account.id,
 										enabled: true,
@@ -218,13 +224,12 @@ test("saves a pending installation without a Workspace binding", async ({
 	await expect(
 		page.getByText("northwind-labs", { exact: true }),
 	).toBeVisible();
-	await page.getByRole("combobox", { name: "GitHub Account" }).click();
 	await page
-		.getByRole("option", { name: account.account, exact: true })
+		.getByRole("button", { name: "Connect northwind", exact: true })
 		.click();
-	await page.getByLabel("Connection Name").fill("Engineering");
 	await page
-		.getByRole("button", { name: "Save Connection", exact: true })
+		.getByRole("group", { name: /Northwind Git Sync/ })
+		.locator("summary")
 		.click();
 	await expect(page.getByText("No repositories approved")).toBeVisible();
 	await expect(page.getByText("No active bindings")).toBeVisible();

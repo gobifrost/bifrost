@@ -6,18 +6,22 @@ import {
 	DropdownMenuContent,
 	DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { Building2, Ellipsis, Globe, Plug, Plus, Webhook } from "lucide-react";
+import {
+	Building2,
+	ChevronDown,
+	ArrowUpRight,
+	Globe,
+	Plug,
+	Plus,
+	Settings2,
+	Webhook,
+} from "lucide-react";
 import { useOrganizations } from "@/hooks/useOrganizations";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { useAuth } from "@/contexts/AuthContext";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Button } from "@/components/ui/button";
-import {
-	Card,
-	CardHeader,
-	CardContent,
-	CardDescription,
-} from "@/components/ui/card";
+import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +29,7 @@ import { GitHubTokenSwitch } from "./GitHubTokenSwitch";
 import { GitHubHelp } from "./GitHubHelp";
 import { GitHubCredentialRemoval } from "./GitHubCredentialRemoval";
 import { GitHubAppSetup } from "./GitHubAppSetup";
+import { Github } from "@/components/icons/GithubIcon";
 import {
 	configureGitAppWebhook,
 	disconnectSolutionGitSource,
@@ -32,6 +37,8 @@ import {
 	renameGitHubConnection,
 	removeSolutionGitSource,
 	reuseSolutionGitApp,
+	authorizeGitApp,
+	openGitAppAuthorization,
 	saveSolutionToken,
 	type GitAppSetup,
 	type SolutionGitSource,
@@ -52,6 +59,9 @@ export function useGitHubConnections(scope?: string | null) {
 	});
 }
 
+function focusSetup(heading: HTMLHeadingElement | null) {
+	heading?.focus();
+}
 export function GitHubConnections({
 	children,
 	callbackSetup,
@@ -84,6 +94,37 @@ export function GitHubConnections({
 	const { data: organizations } = useOrganizations();
 	const orgName = useOrganizationName(organizations);
 	const cache = useQueryClient();
+	const groups = new Map<
+		string,
+		{
+			key: string;
+			name: string;
+			scope: string | null;
+			connections: SolutionGitSource[];
+		}
+	>();
+	for (const connection of sources.data?.connections ?? []) {
+		const appId = connection.app_id;
+		const key =
+			connection.auth_kind === "app" && appId != null
+				? `app:${appId}:scope:${connection.organization_id ?? "global"}`
+				: `source:${connection.id}`;
+		const group = groups.get(key);
+		if (group) {
+			group.connections.push(connection);
+			continue;
+		}
+		groups.set(key, {
+			key,
+			name:
+				connection.auth_kind === "pat"
+					? (connection.name ?? "Personal Access Token")
+					: connection.app_name,
+			scope: connection.organization_id,
+			connections: [connection],
+		});
+	}
+	const connectionGroups = Array.from(groups.values());
 
 	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
 		callbackSetup,
@@ -182,10 +223,6 @@ export function GitHubConnections({
 						)}
 					</Button>
 				</div>
-				<CardDescription>
-					Save a GitHub App, then grant repositories to Solutions or
-					Workspace Sync. Public Solutions need no connection.
-				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-4">
 				{error && !removing && (
@@ -204,288 +241,464 @@ export function GitHubConnections({
 						<strong>Personal Access Token</strong>
 						<Badge variant="outline">{orgName(home)}</Badge>
 						<Badge variant="secondary">Workspace Only</Badge>
-						<span className="break-all">{tokenRepo}</span>
+						<span className="[overflow-wrap:anywhere]">
+							{tokenRepo}
+						</span>
 					</div>
 				)}
-				<div className="divide-y empty:hidden">
-					{sources.data?.connections.map((c) => (
-						<div
-							key={c.id}
-							className="flex flex-wrap items-start justify-between gap-3 py-3"
+				<div className="space-y-3 empty:hidden">
+					{connectionGroups.map((group) => (
+						<details
+							key={group.key}
+							role="group"
+							aria-label={`${group.name} · ${orgName(group.scope)}`}
+							className="group/app rounded-md border bg-muted/20"
 						>
-							<div className="min-w-0 space-y-2">
-								<div className="flex flex-wrap items-center gap-2">
-									<strong className="break-all text-sm">
-										{c.name ?? c.app_name}
-									</strong>
-									<Badge
-										variant={
-											!c.enabled
-												? "outline"
-												: c.workspace_bound
-													? "success"
-													: c.can_write
-														? "power"
-														: "info"
-										}
-									>
-										{!c.enabled
-											? "Disconnected"
-											: c.workspace_bound
-												? "Workspace Sync"
-												: c.can_write
-													? "Read and Write"
-													: "Read Only"}
-									</Badge>
-								</div>
-								<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-									<span
-										className="inline-flex items-center gap-1"
-										data-pii
-									>
-										{c.organization_id ? (
-											<Building2
-												className="size-3.5"
-												aria-hidden="true"
-											/>
-										) : (
-											<Globe
-												className="size-3.5"
-												aria-hidden="true"
-											/>
+							<summary className="flex cursor-pointer list-none items-center gap-3 rounded-md p-3 marker:content-none hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring">
+								<span className="shrink-0 rounded-md bg-primary/10 p-2 text-primary">
+									<Github
+										className="size-5"
+										aria-hidden="true"
+									/>
+								</span>
+								<span className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+									<span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+										{group.name}
+										{group.connections.every(
+											(c) => !c.enabled,
+										) && (
+											<Badge variant="warning">
+												Disconnected
+											</Badge>
 										)}
-										{orgName(c.organization_id)}
 									</span>
-									{c.auth_kind !== "pat" && (
-										<span className="break-all">
-											{c.installation_account ??
-												c.app_name}{" "}
-											· Installation #{c.installation_id}
+									<span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+										<span
+											className="inline-flex items-center gap-1"
+											data-pii
+										>
+											{group.scope ? (
+												<Building2
+													className="size-3.5"
+													aria-hidden="true"
+												/>
+											) : (
+												<Globe
+													className="size-3.5"
+													aria-hidden="true"
+												/>
+											)}
+											{orgName(group.scope)}
+										</span>
+										{group.connections[0].auth_kind !==
+											"pat" && (
+											<span className="text-info">
+												{group.connections.length === 1
+													? "1 Installation"
+													: group.connections.length +
+														" Installations"}
+											</span>
+										)}
+									</span>
+									{group.connections.length === 1 &&
+										group.connections[0].name &&
+										group.connections[0].name !==
+											group.name &&
+										group.connections[0].name !==
+											group.connections[0]
+												.installation_account && (
+											<span className="block text-sm text-muted-foreground">
+												{group.connections[0].name}
+											</span>
+										)}
+									{group.connections.some(
+										(c) => c.installation_account,
+									) && (
+										<span className="block text-sm text-muted-foreground group-open/app:hidden">
+											Installed on{" "}
+											{group.connections
+												.map(
+													(c) =>
+														c.installation_account,
+												)
+												.filter(Boolean)
+												.slice(0, 2)
+												.join(", ")}
+											{group.connections.length > 2 &&
+												" +" +
+													(group.connections.length -
+														2)}
 										</span>
 									)}
-								</div>
-								<div className="space-y-1 text-sm text-muted-foreground">
-									{c.repositories.length ? (
-										<div className="space-y-1">
-											<p className="text-xs font-medium">
-												Approved Repositories
-											</p>
-											<ul className="max-h-40 space-y-1 overflow-auto">
-												{c.repositories.map((repo) => (
-													<li
-														key={repo.id}
-														className="[overflow-wrap:anywhere]"
-													>
-														{repo.full_name}
-													</li>
-												))}
-											</ul>
-										</div>
-									) : (
-										<p>No repositories approved</p>
-									)}
-									{c.workspace_repository && (
-										<p className="break-all">
-											Workspace Sync ·{" "}
-											{c.workspace_repository}
-										</p>
-									)}
-									{c.solution_bindings?.map((binding) => (
-										<p
-											key={binding.id}
-											className="[overflow-wrap:anywhere]"
-										>
-											<a
-												className="text-primary underline underline-offset-4"
-												href={
-													"/solutions/" + binding.id
-												}
-											>
-												{binding.name}
-											</a>{" "}
-											· {binding.repository}
-										</p>
-									))}
-									{!c.workspace_bound &&
-										!c.solution_bindings?.length &&
-										c.enabled && <p>No active bindings</p>}
-								</div>
-							</div>
-							{editing === c.id ? (
-								<form
-									className="flex flex-wrap gap-2"
-									onSubmit={(event) => {
-										event.preventDefault();
-										void perform(async () => {
-											await renameGitHubConnection(
-												c.id,
-												c.organization_id,
-												name.trim(),
-											);
-											setEditing(null);
-											await refresh();
-										});
-									}}
-								>
-									<Input
-										aria-label="Connection Name"
-										value={name}
-										maxLength={100}
-										onChange={(e) =>
-											setName(e.target.value)
-										}
-									/>
-									<Button
-										size="sm"
-										disabled={!name.trim() || pending}
-									>
-										Save Name
-									</Button>
-									<Button
-										type="button"
-										size="sm"
-										variant="ghost"
-										onClick={() => setEditing(null)}
-									>
-										Cancel
-									</Button>
-								</form>
-							) : (
-								<div className="flex flex-wrap gap-1">
-									{c.auth_kind !== "pat" && (
-										<Button
-											size="sm"
-											variant="outline"
-											disabled={pending}
-											onClick={() =>
-												void perform(async () => {
-													const setup =
-														await reuseSolutionGitApp(
-															c.organization_id,
-															c.workspace_bound
-																? undefined
-																: c.id,
-														);
-													setWebhookSource(null);
-													setWebhookSecret("");
-													setWebhookUrl(null);
-													setScope(c.organization_id);
-													setUsingToken(false);
-													setDraft(setup);
-													setOpen(true);
-												})
-											}
-										>
-											{c.enabled
-												? "Manage Repositories"
-												: "Reconnect"}
-										</Button>
-									)}
-									{!c.workspace_bound && (
-										<>
-											<DropdownMenu>
-												<DropdownMenuTrigger asChild>
-													<Button
-														size="icon-sm"
-														variant="ghost"
-														disabled={pending}
-														aria-label={`Actions for ${c.name ?? c.app_name}`}
-													>
-														<Ellipsis />
-													</Button>
-												</DropdownMenuTrigger>
-												<DropdownMenuContent align="end">
-													<DropdownMenuItem
-														onSelect={() => {
-															setEditing(c.id);
-															setName(
+								</span>
+								<ChevronDown
+									aria-hidden="true"
+									className="size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none group-open/app:rotate-180"
+								/>
+							</summary>
+							<div className="divide-y border-t">
+								{group.connections.map((c) => (
+									<div key={c.id} className="space-y-3 p-3">
+										<div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+											<div className="contents">
+												<div className="flex flex-wrap items-center gap-2">
+													<strong className="text-sm [overflow-wrap:anywhere]">
+														{c.auth_kind === "pat"
+															? (c.name ??
+																"Personal Access Token")
+															: (c.installation_account ??
 																c.name ??
-																	c.app_name,
-															);
-														}}
+																c.app_name)}
+													</strong>
+													<Badge
+														variant={
+															!c.enabled
+																? "outline"
+																: c.workspace_bound
+																	? "success"
+																	: c.can_write
+																		? "power"
+																		: "info"
+														}
 													>
-														Rename
-													</DropdownMenuItem>
-													{c.auth_kind !== "pat" &&
-														c.enabled && (
-															<DropdownMenuItem
-																onSelect={() => {
-																	setWebhookSource(
-																		c,
-																	);
-																	setWebhookSecret(
-																		"",
-																	);
-																	setWebhookUrl(
-																		null,
-																	);
-																	setOpen(
-																		false,
-																	);
-																}}
-															>
-																<Webhook />
-																{c.webhook_enabled
-																	? "Update Webhook"
-																	: "Set Up Webhook"}
-															</DropdownMenuItem>
-														)}
-													{c.enabled && (
-														<DropdownMenuItem
-															variant="destructive"
-															onSelect={() =>
-																void perform(
-																	async () => {
-																		await disconnectSolutionGitSource(
-																			c.id,
-																			c.organization_id,
-																		);
-																		await refresh();
-																	},
-																)
-															}
-														>
-															Disconnect
-														</DropdownMenuItem>
+														{!c.enabled
+															? "Disconnected"
+															: c.workspace_bound
+																? "Workspace Sync"
+																: c.can_write
+																	? "Read and Write"
+																	: "Read Only"}
+													</Badge>
+												</div>
+												<div className="col-span-full row-start-2 space-y-1 text-sm text-muted-foreground">
+													{c.repositories.length ? (
+														<div className="space-y-1">
+															<p className="text-xs font-medium">
+																Approved
+																Repositories
+															</p>
+															<ul className="max-h-40 space-y-1 overflow-auto">
+																{c.repositories.map(
+																	(repo) => (
+																		<li
+																			key={
+																				repo.id
+																			}
+																			className="[overflow-wrap:anywhere]"
+																		>
+																			{
+																				repo.full_name
+																			}
+																		</li>
+																	),
+																)}
+															</ul>
+														</div>
+													) : (
+														<p>
+															No repositories
+															approved
+														</p>
 													)}
-												</DropdownMenuContent>
-											</DropdownMenu>
-											{!c.enabled && (
-												<GitHubCredentialRemoval
-													target="source"
-													appName={
-														c.name ?? c.app_name
-													}
-													pending={pending}
-													error={error}
-													open={removing === c.id}
-													onOpenChange={(v) => {
-														setRemoving(
-															v ? c.id : null,
-														);
-														setError(null);
-													}}
-													onRemove={() =>
+													{c.workspace_repository && (
+														<p className="[overflow-wrap:anywhere]">
+															Workspace Sync ·{" "}
+															{
+																c.workspace_repository
+															}
+														</p>
+													)}
+													{c.solution_bindings?.map(
+														(binding) => (
+															<p
+																key={binding.id}
+																className="[overflow-wrap:anywhere]"
+															>
+																<a
+																	className="text-primary underline underline-offset-4"
+																	href={
+																		"/solutions/" +
+																		binding.id
+																	}
+																>
+																	{
+																		binding.name
+																	}
+																</a>{" "}
+																·{" "}
+																{
+																	binding.repository
+																}
+															</p>
+														),
+													)}
+													{!c.workspace_bound &&
+														!c.solution_bindings
+															?.length &&
+														c.enabled && (
+															<p>
+																No active
+																bindings
+															</p>
+														)}
+												</div>
+											</div>
+											{editing === c.id ? (
+												<form
+													className="col-span-full flex flex-wrap gap-2"
+													onSubmit={(event) => {
+														event.preventDefault();
 														void perform(
 															async () => {
-																await removeSolutionGitSource(
+																await renameGitHubConnection(
 																	c.id,
 																	c.organization_id,
+																	name.trim(),
 																);
-																setRemoving(
+																setEditing(
 																	null,
 																);
 																await refresh();
 															},
-														)
-													}
-												/>
+														);
+													}}
+												>
+													<Input
+														aria-label="Connection Name"
+														value={name}
+														maxLength={100}
+														onChange={(e) =>
+															setName(
+																e.target.value,
+															)
+														}
+													/>
+													<Button
+														size="sm"
+														disabled={
+															!name.trim() ||
+															pending
+														}
+													>
+														Save Name
+													</Button>
+													<Button
+														type="button"
+														size="sm"
+														variant="ghost"
+														onClick={() =>
+															setEditing(null)
+														}
+													>
+														Cancel
+													</Button>
+												</form>
+											) : (
+												<div className="col-start-2 row-start-1 flex gap-1">
+													<DropdownMenu>
+														<DropdownMenuTrigger
+															asChild
+														>
+															<Button
+																size="icon-sm"
+																variant="outline"
+																disabled={
+																	pending
+																}
+																title="Manage Access"
+																aria-label={`Manage access for ${c.installation_account ?? c.name ?? c.app_name}`}
+															>
+																<Settings2 />
+															</Button>
+														</DropdownMenuTrigger>
+														<DropdownMenuContent align="end">
+															{c.auth_kind !==
+																"pat" && (
+																<>
+																	<DropdownMenuItem
+																		onSelect={() =>
+																			void perform(
+																				async () => {
+																					const setup =
+																						await reuseSolutionGitApp(
+																							c.organization_id,
+																							c.workspace_bound
+																								? undefined
+																								: c.id,
+																						);
+																					const {
+																						authorization_url,
+																					} =
+																						await authorizeGitApp(
+																							setup.setup_id,
+																						);
+																					openGitAppAuthorization(
+																						authorization_url,
+																					);
+																				},
+																			)
+																		}
+																	>
+																		<Github />
+																		{c.enabled
+																			? "Authorize Repositories"
+																			: "Reconnect Account"}{" "}
+																		<ArrowUpRight />
+																	</DropdownMenuItem>
+																	<DropdownMenuItem
+																		asChild
+																	>
+																		<a
+																			target="_blank"
+																			rel="noreferrer"
+																			href="https://github.com/settings/installations"
+																		>
+																			Personal
+																			Installations{" "}
+																			<ArrowUpRight />
+																		</a>
+																	</DropdownMenuItem>
+																	<DropdownMenuItem
+																		asChild
+																	>
+																		<a
+																			target="_blank"
+																			rel="noreferrer"
+																			href="https://github.com/settings/organizations"
+																		>
+																			Organization
+																			Settings{" "}
+																			<ArrowUpRight />
+																		</a>
+																	</DropdownMenuItem>
+																	<DropdownMenuItem
+																		asChild
+																	>
+																		<a
+																			target="_blank"
+																			rel="noreferrer"
+																			href="https://github.com/settings/apps/authorizations"
+																		>
+																			Revoke
+																			Authorization{" "}
+																			<ArrowUpRight />
+																		</a>
+																	</DropdownMenuItem>
+																</>
+															)}
+															{!c.workspace_bound && (
+																<>
+																	<DropdownMenuItem
+																		onSelect={() => {
+																			setEditing(
+																				c.id,
+																			);
+																			setName(
+																				c.name ??
+																					c.app_name,
+																			);
+																		}}
+																	>
+																		Rename
+																	</DropdownMenuItem>
+																	{c.auth_kind !==
+																		"pat" &&
+																		c.enabled && (
+																			<DropdownMenuItem
+																				onSelect={() => {
+																					setWebhookSource(
+																						c,
+																					);
+																					setWebhookSecret(
+																						"",
+																					);
+																					setWebhookUrl(
+																						null,
+																					);
+																					setOpen(
+																						false,
+																					);
+																				}}
+																			>
+																				<Webhook />
+																				{c.webhook_enabled
+																					? "Update Webhook"
+																					: "Set Up Webhook"}
+																			</DropdownMenuItem>
+																		)}
+																	{c.enabled && (
+																		<DropdownMenuItem
+																			variant="destructive"
+																			onSelect={() =>
+																				void perform(
+																					async () => {
+																						await disconnectSolutionGitSource(
+																							c.id,
+																							c.organization_id,
+																						);
+																						await refresh();
+																					},
+																				)
+																			}
+																		>
+																			Disconnect
+																		</DropdownMenuItem>
+																	)}
+																</>
+															)}
+														</DropdownMenuContent>
+													</DropdownMenu>
+													{!c.workspace_bound &&
+														!c.enabled && (
+															<GitHubCredentialRemoval
+																target="source"
+																appName={
+																	c.name ??
+																	c.app_name
+																}
+																pending={
+																	pending
+																}
+																error={error}
+																open={
+																	removing ===
+																	c.id
+																}
+																onOpenChange={(
+																	v,
+																) => {
+																	setRemoving(
+																		v
+																			? c.id
+																			: null,
+																	);
+																	setError(
+																		null,
+																	);
+																}}
+																onRemove={() =>
+																	void perform(
+																		async () => {
+																			await removeSolutionGitSource(
+																				c.id,
+																				c.organization_id,
+																			);
+																			setRemoving(
+																				null,
+																			);
+																			await refresh();
+																		},
+																	)
+																}
+															/>
+														)}
+												</div>
 											)}
-										</>
-									)}
-								</div>
-							)}
-						</div>
+										</div>
+									</div>
+								))}
+							</div>
+						</details>
 					))}
 				</div>
 				{children}
@@ -498,6 +711,7 @@ export function GitHubConnections({
 						onConnectionSaved={refresh}
 						onReady={() => undefined}
 						onMigrated={refresh}
+						connections={sources.data?.connections}
 					/>
 				)}
 				{webhookSource && (
@@ -518,7 +732,11 @@ export function GitHubConnections({
 							});
 						}}
 					>
-						<h4 className="font-medium">
+						<h4
+							className="font-medium"
+							tabIndex={-1}
+							ref={focusSetup}
+						>
 							GitHub App Webhook ·{" "}
 							{webhookSource.name ?? webhookSource.app_name} (
 							{orgName(webhookSource.organization_id)})
@@ -582,32 +800,40 @@ export function GitHubConnections({
 				)}
 				{open && (
 					<div className="space-y-3 border-t pt-4">
-						<h4 className="font-medium">
-							{draft?.source_id
-								? "Manage Repositories"
-								: "Add Connection"}
+						<h4
+							className="font-medium"
+							tabIndex={-1}
+							ref={focusSetup}
+						>
+							{draft ? "Manage Access" : "Add Connection"}
 						</h4>
-						<div className="space-y-2">
-							<Label htmlFor="connection-org">
-								Bifrost Organization
-							</Label>
-							<OrganizationSelect
-								id="connection-org"
-								showGlobal
-								value={scope}
-								disabled={pending || !!draft}
-								onChange={(value) => {
-									setScope(value ?? null);
-									setSolutionToken("");
-									setError(null);
-								}}
-							/>
-							<p className="text-xs text-muted-foreground">
-								{scope === null
-									? "Global connections are available only to global Solution installs."
-									: "Only Solutions in this Bifrost organization can use the connection. Choose the GitHub account separately."}
+						{draft ? (
+							<p className="text-sm text-muted-foreground">
+								{orgName(scope)}
 							</p>
-						</div>
+						) : (
+							<div className="space-y-2">
+								<Label htmlFor="connection-org">
+									Bifrost Organization
+								</Label>
+								<OrganizationSelect
+									id="connection-org"
+									showGlobal
+									value={scope}
+									disabled={pending || !!draft}
+									onChange={(value) => {
+										setScope(value ?? null);
+										setSolutionToken("");
+										setError(null);
+									}}
+								/>
+								<p className="text-xs text-muted-foreground">
+									{scope === null
+										? "Global connections are available only to global Solution installs."
+										: "Only this organization can use the connection."}
+								</p>
+							</div>
+						)}
 						{!draft && (
 							<GitHubTokenSwitch
 								checked={usingToken}
@@ -641,6 +867,7 @@ export function GitHubConnections({
 									close();
 									void refresh();
 								}}
+								connections={sources.data?.connections}
 							/>
 						) : (
 							<form

@@ -464,7 +464,9 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # The signed embed run-page opt-in adds an optional form setting.
     # Instance drain adds a new operator response without changing existing DTOs.
     # Additive App installation save request and optional connection inventory metadata.
-    "5d7a2b14eb98ea317155c2935761fc9969d0e9888c05aabb9db8347ab34ba8fc"
+    # Solution Git sources expose an optional GitHub App id for UI grouping;
+    # personal-access-token sources return null, and older CLIs ignore it.
+    "55eb01407e1020abcb86884b685624ab7b3180f526c427d75885c40475a2c940"
 )
 
 

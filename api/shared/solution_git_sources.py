@@ -69,7 +69,7 @@ def _payload(row: SystemConfig) -> dict:
 def _public(row: SystemConfig, payload: dict) -> SolutionGitSource:
     app = payload.get("app", {})
     label = app.get("name") or "Personal Access Token"
-    return SolutionGitSource(id=row.id, app_name=label,
+    return SolutionGitSource(id=row.id, app_name=label, app_id=app.get("id"),
         auth_kind=payload.get("auth_kind", "app"), webhook_enabled=bool(app.get("webhook_secret")),
         installation_id=payload["installation_id"], organization_id=row.organization_id,
         installation_account=payload.get("installation_account"),

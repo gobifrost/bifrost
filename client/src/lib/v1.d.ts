@@ -33317,6 +33317,8 @@ export interface components {
             id: string;
             /** App Name */
             app_name: string;
+            /** App Id */
+            app_id?: number | null;
             /** Installation Id */
             installation_id: number;
             /** Organization Id */
