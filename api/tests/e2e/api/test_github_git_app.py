@@ -201,6 +201,11 @@ async def test_explicit_solution_connection_intent_saves_new_app_installations_a
         assert source is not None and source.organization_id == UUID(org1["id"])
         payload = json.loads(_get_fernet().decrypt(source.value_bytes))
         assert payload["repositories"] == []
+        listed = e2e_client.get("/api/solutions/git-sources", headers=platform_admin.headers,
+                                params={"organization_id": org1["id"]})
+        assert listed.status_code == 200
+        current = next(item for item in listed.json()["sources"] if item["id"] == str(source_id))
+        assert {repo["id"] for repo in current["repositories"]} == {1618, 1619}
         assert payload["can_write"] is False
         assert payload["app"].get("webhook_secret")
         path = f"/api/github/connections/{source_id}/installation"
@@ -241,6 +246,11 @@ def test_saved_app_connection_can_create_a_generation_fenced_workspace_setup(
 ):
     source = create_solution_source(e2e_client, platform_admin, allow_workspace_write=True)
     try:
+        inventory = e2e_client.get("/api/github/connections?all_scopes=true", headers=platform_admin.headers)
+        assert inventory.status_code == 200
+        live = inventory.json()["access"][source["source_id"]]
+        assert live["status"] == "verified" and live["selection"] == "all"
+        assert live["account"] == "thin-git-app"
         response = e2e_client.post(
             f"/api/github/connections/{source['source_id']}/workspace",
             headers=platform_admin.headers,
@@ -552,12 +562,15 @@ async def test_personal_token_setup_preserves_existing_workspace_connection(
 
 
 @pytest.mark.asyncio
-async def test_legacy_registration_recovers_by_setup_without_entering_ids(e2e_client, platform_admin, db_session):
+@pytest.mark.parametrize("managed", [False, True])
+async def test_legacy_registration_recovers_by_setup_without_entering_ids(e2e_client, platform_admin, db_session, managed):
     first, _ = register(e2e_client, platform_admin)
     row = (await db_session.execute(select(SystemConfig).where(
         SystemConfig.category == "github_setup", SystemConfig.key == first["setup_id"],
     ))).scalar_one()
     payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    home = str(row.organization_id) if row.organization_id else None
+    before = e2e_client.get("/api/github/config", headers=platform_admin.headers).json()
     replacement = {key: payload["app"].pop(key) for key in ("private_key", "client_secret")}
     payload["app"].pop("webhook_secret", None)
     payload.pop("registered_here", None)
@@ -573,12 +586,34 @@ async def test_legacy_registration_recovers_by_setup_without_entering_ids(e2e_cl
     assert attempt["recovery"] == "replace_credentials" and not attempt["installations"]
     assert "private_key" not in json.dumps(history) and "client_secret" not in json.dumps(history)
     response = e2e_client.post("/api/github/app/authorize", headers=platform_admin.headers,
-                               json={"setup_id": first["setup_id"], "replacement": replacement})
+                               json={"setup_id": first["setup_id"], "replacement": replacement, "connect_installations": managed})
     assert response.status_code == 200, response.text
     state = parse_qs(urlsplit(response.json()["authorization_url"]).query)["state"][0]
     result = e2e_client.post("/api/github/app/authorize/complete", headers=platform_admin.headers,
                              json={"code": "fixture-oauth-code", "state": state})
     assert result.status_code == 200, result.text
+    assert result.json()["purpose"] == "solution"
+    assert result.json()["source_organization_id"] == home
+    assert result.json()["allow_workspace_write"] is False
+    if managed:
+        assert result.json()["stage"] == "connected"
+        source_id = UUID(result.json()["source_id"])
+        try:
+            inventory = e2e_client.get("/api/github/connections?all_scopes=true", headers=platform_admin.headers).json()
+            recovered_source = next(item for item in inventory["connections"] if item["id"] == str(source_id))
+            assert not recovered_source["workspace_bound"] and not recovered_source["can_write"]
+            assert {repo["id"] for repo in recovered_source["repositories"]} == {1618, 1619}
+            current = e2e_client.get("/api/github/config", headers=platform_admin.headers).json()
+            assert before == current
+        finally:
+            await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
+            await db_session.commit()
+        return
+    assert not result.json()["source_id"]
+    recovered = e2e_client.get("/api/github/app/setup?purpose=solution", headers=platform_admin.headers).json()
+    assert recovered["setup_id"] == first["setup_id"]
+    after = e2e_client.get("/api/github/config", headers=platform_admin.headers).json()
+    assert before == after
     assert result.json()["registration_saved"]
     assert result.json()["setup_id"] == first["setup_id"]
     assert result.json()["installations"] == [{"id": 2718, "account": "thin-git-app"}]

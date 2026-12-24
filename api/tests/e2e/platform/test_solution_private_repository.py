@@ -201,7 +201,7 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
             signed = "sha256=" + hmac.new(webhook_key.encode(), raw, hashlib.sha256).hexdigest()
             rejected = e2e_client.post("/api/github/webhook",
                 headers={**headers, "X-Hub-Signature-256": signed}, content=raw)
-            assert rejected.status_code == 401
+            assert rejected.status_code == (401 if field == "installation" else 403)
         queued = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
         assert queued.status_code == 202, queued.text
         job_query = select(PlatformJob.id).where(PlatformJob.job_type == "solution.git_sync",
@@ -247,7 +247,7 @@ async def test_named_connection_preserves_grants_and_rejects_other_organizations
     saved = next(c for c in listed.json()['connections'] if c['id'] == connection_id)
     assert saved['name'] == 'Catalog'
     assert not saved['can_write']
-    assert [r['id'] for r in saved['repositories']] == [1619]
+    assert {r['id'] for r in saved['repositories']} == {1618, 1619}
     refused = e2e_client.get('/api/solutions/git-references', headers=platform_admin.headers,
         params={**params, 'source_id': connection_id, 'repository_url': 'https://github.com/acme/other'})
     assert refused.status_code == 403, refused.text
@@ -361,10 +361,9 @@ async def test_pending_workspace_authorization_saves_only_the_selected_installat
         assert "app" not in json.loads(_get_fernet().decrypt(receipt.value_bytes))
         assert e2e_client.post("/api/github/app/reuse", headers=headers,
             json={"source_id": str(source_id), "organization_id": org2["id"]}).status_code == 404
-        denied = e2e_client.post("/api/solutions/install/preview-repo", headers=headers, json={
-            "repo_url": "https://github.com/thin-git-app/solutions", "git_source_id": str(source_id),
-            "organization_id": org1["id"]})
-        assert denied.status_code == 403
+        listed = e2e_client.get("/api/solutions/git-sources", headers=headers, params={"organization_id": org1["id"]})
+        current = next(item for item in listed.json()["sources"] if item["id"] == str(source_id))
+        assert {repo["id"] for repo in current["repositories"]} == {1618, 1619}
         reuse = e2e_client.post("/api/github/app/reuse", headers=headers,
             json={"source_id": str(source_id), "organization_id": org1["id"]})
         assert reuse.status_code == 200 and reuse.json()["stage"] == "authorization"
@@ -372,3 +371,27 @@ async def test_pending_workspace_authorization_saves_only_the_selected_installat
     finally:
         await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
         await db_session.commit()
+
+@pytest.mark.asyncio
+async def test_existing_connection_uses_live_grant_without_conversion_or_binding(
+    e2e_client, platform_admin, org1, source, db_session,
+):
+    row = await db_session.get(SystemConfig, UUID(source["source_id"]))
+    payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    payload["repositories"] = [{"id": 42, "full_name": "thin-git-app/removed", "private": True, "default_branch": "main"}]
+    before = _get_fernet().encrypt(json.dumps(payload).encode())
+    row.value_bytes = before
+    await db_session.commit()
+    headers = platform_admin.headers
+    response = e2e_client.get("/api/github/connections?all_scopes=true", headers=headers)
+    assert response.status_code == 200
+    current = next(c for c in response.json()["connections"] if c["id"] == source["source_id"])
+    assert {repo["id"] for repo in current["repositories"]} == {1618, 1619}
+    assert current["organization_id"] == org1["id"] and not current["can_write"]
+    assert not current["workspace_bound"] and not current["solution_bindings"]
+    params = {"organization_id": org1["id"], "source_id": source["source_id"]}
+    denied = e2e_client.get("/api/solutions/git-references", headers=headers, params={
+        **params, "repository_url": "https://github.com/thin-git-app/removed"})
+    assert denied.status_code == 403
+    await db_session.refresh(row)
+    assert row.value_bytes == before

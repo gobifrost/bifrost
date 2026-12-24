@@ -90,34 +90,15 @@ export const createGitApp = (body: ManifestRequest) =>
 export const authorizeGitApp = (
 	setup_id: string,
 	replacement?: components["schemas"]["GitAppReplacementCredentials"],
+	connectInstallations = false,
 ) =>
 	request<AuthorizeResponse>("/api/github/app/authorize", {
 		setup_id,
 		replacement,
+		...(connectInstallations ? { connect_installations: true } : {}),
 	});
 export const refreshGitAppInstallations = (setup_id: string) =>
 	request<GitAppSetup>("/api/github/app/installations", { setup_id });
-export const listGitAppRepositories = (
-	setup_id: string,
-	installation_id: number,
-) =>
-	request<GitAppSetup>("/api/github/app/repositories", {
-		setup_id,
-		installation_id,
-	});
-export const selectGitAppRepository = (
-	setup_id: string,
-	installation_id: number,
-	repository_id: number,
-	name?: string,
-) =>
-	request<GitAppSetup>("/api/github/app/select", {
-		setup_id,
-		installation_id,
-		repository_id,
-		...(name ? { name } : {}),
-	});
-
 // GitHub returns an OAuth code directly for new Apps. Older Apps may
 // return to their setup URL first. Continue only the flow started in this tab.
 const pendingInstall = "github.pending-install";
@@ -195,6 +176,7 @@ async function continueGitAppInstallation(
 	const body: components["schemas"]["GitAppAuthorizeRequest"] = {
 		setup_id: setupId,
 		installation_state: state,
+		connect_installations: false,
 	};
 	const { authorization_url } = await request<AuthorizeResponse>(
 		"/api/github/app/authorize",

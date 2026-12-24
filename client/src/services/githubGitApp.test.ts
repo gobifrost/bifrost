@@ -19,8 +19,6 @@ import {
 	createGitApp,
 	authorizeGitApp,
 	refreshGitAppInstallations,
-	listGitAppRepositories,
-	selectGitAppRepository,
 	completeGitAppCallback,
 	takeGitAppCallback,
 	submitGitAppManifest,
@@ -51,10 +49,8 @@ describe("GitHub App setup service", () => {
 			public: false,
 			workflows: false,
 		});
-		await authorizeGitApp("setup");
+		await authorizeGitApp("setup", undefined, true);
 		await refreshGitAppInstallations("setup");
-		await listGitAppRepositories("setup", 10);
-		await selectGitAppRepository("setup", 10, 20);
 		await completeGitAppCallback({ state: "manifest.state", code: "code" });
 		await completeGitAppCallback({ state: "oauth.state", code: "code" });
 		expect(vi.mocked(authFetch).mock.calls.map((call) => call[0])).toEqual([
@@ -62,14 +58,12 @@ describe("GitHub App setup service", () => {
 			"/api/github/app/manifest",
 			"/api/github/app/authorize",
 			"/api/github/app/installations",
-			"/api/github/app/repositories",
-			"/api/github/app/select",
 			"/api/github/app/manifest/complete",
 			"/api/github/app/authorize/complete",
 		]);
 		expect(
-			JSON.parse(vi.mocked(authFetch).mock.calls[4][1]?.body as string),
-		).toEqual({ setup_id: "setup", installation_id: 10 });
+			JSON.parse(vi.mocked(authFetch).mock.calls[2][1]?.body as string),
+		).toEqual({ setup_id: "setup", connect_installations: true });
 	});
 
 	it("clears callback secrets before passing them to the API", async () => {
@@ -352,6 +346,7 @@ it("continues an older installation through GitHub consent and keeps the selecte
 				body: JSON.stringify({
 					setup_id: "old",
 					installation_state: "oauth.older",
+					connect_installations: false,
 				}),
 			}),
 		);

@@ -1,10 +1,11 @@
+import type { components } from "@/lib/v1";
 import {
 	Collapsible,
 	CollapsibleTrigger,
 	CollapsibleContent,
 } from "@/components/ui/collapsible";
 import { useEffect, useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	DropdownMenu,
 	DropdownMenuTrigger,
@@ -17,6 +18,7 @@ import {
 	ChevronDown,
 	ExternalLink,
 	Ellipsis,
+	FolderGit2,
 	Pencil,
 	Unplug,
 	ShieldOff,
@@ -57,8 +59,10 @@ import {
 	type SolutionGitSource,
 } from "@/services/githubGitApp";
 
-export function useGitHubConnections(scope?: string | null) {
+export function useGitHubConnections(scope?: string | null, enabled = true) {
 	return useQuery({
+		enabled,
+		retry: false,
 		queryKey: ["github-connections"],
 		queryFn: () => listGitHubConnections(),
 		refetchOnMount: "always",
@@ -67,6 +71,7 @@ export function useGitHubConnections(scope?: string | null) {
 			scope === undefined
 				? data
 				: {
+						...data,
 						connections: data.connections.filter(
 							(c) => c.organization_id === scope,
 						),
@@ -79,6 +84,8 @@ function focusSetup(heading: HTMLHeadingElement | null) {
 }
 export function GitHubConnections({
 	children,
+	callbackPending = false,
+	connectedSourceId,
 	callbackSetup,
 	requestedScope,
 	open,
@@ -88,6 +95,8 @@ export function GitHubConnections({
 	onClose,
 }: {
 	children?: React.ReactNode;
+	callbackPending?: boolean;
+	connectedSourceId?: string | null;
 	callbackSetup?: GitAppSetup;
 	requestedScope?: string | null;
 	open: boolean;
@@ -105,26 +114,37 @@ export function GitHubConnections({
 				? null
 				: requestedScope || home,
 	);
-	const sources = useGitHubConnections();
+	const sources = useGitHubConnections(undefined, !callbackPending);
+	const checking = callbackPending || sources.isFetching || sources.isPending;
+	const inventory = checking || sources.isError ? undefined : sources.data;
+	const [expanded, setExpanded] = useState<string[] | null>(null);
 	const { data: organizations } = useOrganizations();
 	const orgName = useOrganizationName(organizations);
 	const cache = useQueryClient();
-	const installed =
-		sources.data?.connections.filter(
-			(c) => c.enabled && c.auth_kind === "app",
-		) ?? [];
-	const checks = useQueries({
-		queries: installed.map((c) => ({
-			queryKey: ["github-installation", c.organization_id, c.id],
-			queryFn: () => getInstallationSettings(c.id, c.organization_id),
-			retry: false,
-			refetchOnMount: "always" as const,
-			refetchOnWindowFocus: false,
-		})),
-	});
-	const unverified = new Set(
-		installed.filter((_, i) => checks[i].isError).map((c) => c.id),
-	);
+	const access = inventory?.access;
+	function accessIssue(c: SolutionGitSource) {
+		if (!c.enabled || c.auth_kind === "pat") return null;
+		const current = access?.[c.id];
+		if (!current || current.status === "unverified")
+			return "Access Unverified";
+		if (current.status === "revoked") return "Access Revoked";
+		if (
+			[
+				c.workspace_repository,
+				...(c.solution_bindings ?? []).map((b) => b.repository),
+			].some(
+				(name) =>
+					name &&
+					!c.repositories.some(
+						(r) => r.full_name.toLowerCase() === name.toLowerCase(),
+					),
+			)
+		)
+			return "Repository Access Lost";
+		if (c.can_write && current.contents !== "write")
+			return "Write Access Lost";
+		return null;
+	}
 	useEffect(() => {
 		let frame = 0;
 		function refreshOnReturn() {
@@ -133,7 +153,6 @@ export function GitHubConnections({
 				frame = 0;
 				for (const queryKey of [
 					["github-connections"],
-					["github-installation"],
 					["get", "/api/github/config"],
 					["get", "/api/github/repositories"],
 				]) {
@@ -161,7 +180,7 @@ export function GitHubConnections({
 			connections: SolutionGitSource[];
 		}
 	>();
-	for (const connection of sources.data?.connections ?? []) {
+	for (const connection of inventory?.connections ?? []) {
 		const appId = connection.app_id;
 		const key =
 			connection.auth_kind === "app" && appId != null
@@ -183,6 +202,13 @@ export function GitHubConnections({
 		});
 	}
 	const connectionGroups = Array.from(groups.values());
+	const openGroups =
+		expanded ??
+		connectionGroups
+			.filter((group) =>
+				group.connections.some((c) => c.id === connectedSourceId),
+			)
+			.map((group) => group.key);
 
 	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
 		callbackSetup,
@@ -286,13 +312,22 @@ export function GitHubConnections({
 						{error}
 					</p>
 				)}
-				{sources.error && (
+				{!checking && sources.error && (
 					<p role="alert" className="text-sm text-destructive">
 						{sources.error.message}
 					</p>
 				)}
-				{sources.isLoading && <p role="status">Loading connections…</p>}
-				{tokenRepo && (
+				{checking && <p role="status">Checking GitHub access…</p>}
+				{!checking &&
+					!sources.isError &&
+					!connectionGroups.length &&
+					!tokenRepo &&
+					!open && (
+						<p className="text-sm text-muted-foreground">
+							No saved connections.
+						</p>
+					)}
+				{!checking && tokenRepo && (
 					<div className="flex flex-wrap items-center gap-2 text-sm">
 						<strong>Personal Access Token</strong>
 						<Badge variant="outline">{orgName(home)}</Badge>
@@ -317,27 +352,47 @@ export function GitHubConnections({
 						return (
 							<Collapsible
 								key={group.key}
+								open={openGroups.includes(group.key)}
+								onOpenChange={(value) =>
+									setExpanded(
+										value
+											? [...openGroups, group.key]
+											: openGroups.filter(
+													(k) => k !== group.key,
+												),
+									)
+								}
 								role="group"
 								aria-label={`${group.name} · ${orgName(group.scope)}`}
-								className="rounded-md border bg-muted/20"
+								className="min-w-0"
 							>
-								<div className="flex items-center gap-1 pr-2">
-									<CollapsibleTrigger className="group/app flex min-w-0 flex-1 items-center gap-3 rounded-md p-3 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring">
+								<div className="flex items-center gap-1">
+									<CollapsibleTrigger className="group/app flex min-w-0 flex-1 items-center gap-3 rounded-md py-2 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring">
 										<span className="shrink-0 rounded-md bg-primary/10 p-2 text-primary">
 											<Github
 												className="size-5"
 												aria-hidden="true"
 											/>
 										</span>
-										<span className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+										<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
 											<span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
 												{group.name}
-												{group.connections.some((c) =>
-													unverified.has(c.id),
-												) && (
-													<Badge variant="warning">
-														Access Unverified
-													</Badge>
+												{Array.from(
+													new Set(
+														group.connections.map(
+															accessIssue,
+														),
+													),
+												).map(
+													(issue) =>
+														issue && (
+															<Badge
+																key={issue}
+																variant="warning"
+															>
+																{issue}
+															</Badge>
+														),
 												)}
 												{group.connections.every(
 													(c) => !c.enabled,
@@ -463,140 +518,18 @@ export function GitHubConnections({
 									)}
 								</div>
 								<CollapsibleContent>
-									<div className="divide-y border-t">
+									<div className="space-y-1 pl-2 sm:pl-12">
 										{group.connections.map((c) => (
 											<div
 												key={c.id}
-												className="space-y-3 p-3"
+												className="space-y-2 py-0.5"
 											>
 												<div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-													<div className="contents">
-														<div className="grid min-w-0 items-center justify-items-start gap-1 sm:grid-cols-[minmax(0,1fr)_9rem] sm:gap-3">
-															<strong className="min-w-0 text-sm [overflow-wrap:anywhere]">
-																{c.auth_kind ===
-																"pat"
-																	? (c.name ??
-																		"Personal Access Token")
-																	: (c.installation_account ??
-																		c.name ??
-																		c.app_name)}
-															</strong>
-															<Badge
-																variant={
-																	!c.enabled
-																		? "outline"
-																		: c.workspace_bound
-																			? "success"
-																			: c.can_write
-																				? "power"
-																				: "info"
-																}
-															>
-																{!c.enabled
-																	? "Disconnected"
-																	: c.workspace_bound
-																		? "Workspace Sync"
-																		: c.can_write
-																			? "Workspace Eligible"
-																			: "Solutions Only"}
-															</Badge>
-														</div>
-														<div className="col-span-full row-start-2 space-y-1 text-sm text-muted-foreground">
-															{unverified.has(
-																c.id,
-															) && (
-																<p role="status">
-																	Could not
-																	verify this
-																	installation
-																	on GitHub.
-																	Check its
-																	access in
-																	Manage on
-																	GitHub.
-																</p>
-															)}
-															{c.repositories
-																.length ? (
-																<div className="space-y-1">
-																	<p className="text-xs font-medium">
-																		Approved
-																		Repositories
-																	</p>
-																	<ul className="max-h-40 space-y-1 overflow-auto">
-																		{c.repositories.map(
-																			(
-																				repo,
-																			) => (
-																				<li
-																					key={
-																						repo.id
-																					}
-																					className="[overflow-wrap:anywhere]"
-																				>
-																					{
-																						repo.full_name
-																					}
-																				</li>
-																			),
-																		)}
-																	</ul>
-																</div>
-															) : (
-																<p>
-																	No
-																	repositories
-																	approved
-																</p>
-															)}
-															{c.workspace_repository && (
-																<p className="[overflow-wrap:anywhere]">
-																	Workspace
-																	Sync ·{" "}
-																	{
-																		c.workspace_repository
-																	}
-																</p>
-															)}
-															{c.solution_bindings?.map(
-																(binding) => (
-																	<p
-																		key={
-																			binding.id
-																		}
-																		className="[overflow-wrap:anywhere]"
-																	>
-																		<a
-																			className="text-primary underline underline-offset-4"
-																			href={
-																				"/solutions/" +
-																				binding.id
-																			}
-																		>
-																			{
-																				binding.name
-																			}
-																		</a>{" "}
-																		·{" "}
-																		{
-																			binding.repository
-																		}
-																	</p>
-																),
-															)}
-															{!c.workspace_bound &&
-																!c
-																	.solution_bindings
-																	?.length &&
-																c.enabled && (
-																	<p>
-																		No
-																		active
-																		bindings
-																	</p>
-																)}
-														</div>
-													</div>
+													<AccountDetails
+														c={c}
+														live={access?.[c.id]}
+														issue={accessIssue(c)}
+													/>
 													{editing === c.id ? (
 														<form
 															className="col-span-full flex flex-wrap gap-2"
@@ -621,6 +554,10 @@ export function GitHubConnections({
 														>
 															<Input
 																aria-label="Connection Name"
+																aria-describedby={
+																	"alias-" +
+																	c.id
+																}
 																value={name}
 																maxLength={100}
 																onChange={(e) =>
@@ -651,6 +588,20 @@ export function GitHubConnections({
 															>
 																Cancel
 															</Button>
+															<p
+																id={
+																	"alias-" +
+																	c.id
+																}
+																className="basis-full text-xs text-muted-foreground"
+															>
+																This name is
+																used in Bifrost
+																and the CLI. It
+																won’t rename the
+																GitHub App or
+																account.
+															</p>
 														</form>
 													) : (
 														<div className="col-start-2 row-start-1 flex gap-1">
@@ -702,35 +653,39 @@ export function GitHubConnections({
 																					GitHub
 																				</DropdownMenuItem>
 																			)}
-																			<DropdownMenuItem
-																				onSelect={() =>
-																					void perform(
-																						async () => {
-																							const setup =
-																								await reuseSolutionGitApp(
-																									c.organization_id,
-																									c.workspace_bound
-																										? undefined
-																										: c.id,
+																			{!c.enabled && (
+																				<DropdownMenuItem
+																					onSelect={() =>
+																						void perform(
+																							async () => {
+																								const setup =
+																									await reuseSolutionGitApp(
+																										c.organization_id,
+																										c.workspace_bound &&
+																											!c.workspace_repository
+																											? undefined
+																											: c.id,
+																									);
+																								const {
+																									authorization_url,
+																								} =
+																									await authorizeGitApp(
+																										setup.setup_id,
+																										undefined,
+																										true,
+																									);
+																								openGitAppAuthorization(
+																									authorization_url,
 																								);
-																							const {
-																								authorization_url,
-																							} =
-																								await authorizeGitApp(
-																									setup.setup_id,
-																								);
-																							openGitAppAuthorization(
-																								authorization_url,
-																							);
-																						},
-																					)
-																				}
-																			>
-																				<Github />
-																				{c.enabled
-																					? "Authorize Repositories"
-																					: "Reconnect Account"}
-																			</DropdownMenuItem>
+																							},
+																						)
+																					}
+																				>
+																					<Github />
+																					Reconnect
+																					Account
+																				</DropdownMenuItem>
+																			)}
 																		</>
 																	)}
 																	{!c.workspace_bound && (
@@ -858,16 +813,13 @@ export function GitHubConnections({
 					})}
 				</div>
 				{children}
-				{!open && (
+				{!open && !callbackPending && (
 					<GitHubAppSetup
 						purpose="solution"
 						hideRegistration
 						homeScope={home}
-						connectedWithApp={false}
 						onConnectionSaved={refresh}
-						onReady={() => undefined}
-						onMigrated={refresh}
-						connections={sources.data?.connections}
+						connections={inventory?.connections}
 					/>
 				)}
 				{webhookSource && (
@@ -889,7 +841,7 @@ export function GitHubConnections({
 						}}
 					>
 						<h4
-							className="font-medium"
+							className={draft ? "sr-only" : "font-medium"}
 							tabIndex={-1}
 							ref={focusSetup}
 						>
@@ -956,19 +908,21 @@ export function GitHubConnections({
 					</form>
 				)}
 				{open && (
-					<div className="space-y-3 border-t pt-4">
+					<div className="space-y-3">
 						<h4
-							className="font-medium"
+							className={draft ? "sr-only" : "font-medium"}
 							tabIndex={-1}
 							ref={focusSetup}
 						>
-							{draft ? "GitHub Access" : "Add Connection"}
+							{draft ? (
+								<span className="sr-only">
+									App Registration
+								</span>
+							) : (
+								"Add Connection"
+							)}
 						</h4>
-						{draft ? (
-							<p className="text-sm text-muted-foreground">
-								{orgName(scope)}
-							</p>
-						) : (
+						{!draft && (
 							<div className="space-y-2">
 								<Label htmlFor="connection-org">
 									Bifrost Organization
@@ -1017,15 +971,10 @@ export function GitHubConnections({
 									close();
 									void refresh();
 								}}
+								onSetupRemoved={close}
 								initialSetup={draft}
 								resumeSourceScope={scope}
-								connectedWithApp={false}
-								onReady={() => undefined}
-								onMigrated={() => {
-									close();
-									void refresh();
-								}}
-								connections={sources.data?.connections}
+								connections={inventory?.connections}
 							/>
 						) : (
 							<form
@@ -1108,5 +1057,151 @@ export function GitHubConnections({
 				)}
 			</CardContent>
 		</Card>
+	);
+}
+
+function AccountDetails({
+	c,
+	live,
+	issue,
+}: {
+	c: SolutionGitSource;
+	live?: components["schemas"]["GitHubConnectionAccess"];
+	issue: string | null;
+}) {
+	const [expanded, setExpanded] = useState(false);
+	const bindings = (c.solution_bindings ?? []).map((binding) => ({
+		id: binding.id,
+		repository: binding.repository,
+		label: (
+			<a
+				className="text-primary underline underline-offset-4"
+				href={"/solutions/" + binding.id}
+			>
+				{binding.name}
+			</a>
+		),
+	}));
+	if (c.workspace_repository)
+		bindings.unshift({
+			id: "workspace",
+			repository: c.workspace_repository,
+			label: <span>Workspace Sync</span>,
+		});
+	const verified =
+		c.enabled && (c.auth_kind === "pat" || live?.status === "verified");
+	const repos = c.repositories;
+	const label = !repos.length
+		? "No Repositories"
+		: live?.selection === "all"
+			? "All Repositories"
+			: repos.length === 1
+				? "1 Repository"
+				: repos.length + " Repositories";
+	const account =
+		c.auth_kind === "pat"
+			? (c.name ?? "Personal Access Token")
+			: (live?.account ?? c.installation_account ?? c.name ?? c.app_name);
+	const visibleRepos = new Set(
+		expanded && verified ? repos.map((r) => r.full_name.toLowerCase()) : [],
+	);
+	return (
+		<Collapsible
+			className="min-w-0"
+			open={expanded}
+			onOpenChange={setExpanded}
+		>
+			<div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+					<strong className="[overflow-wrap:anywhere]">
+						{account}
+					</strong>
+					{verified &&
+						(repos.length ? (
+							<CollapsibleTrigger asChild>
+								<button
+									type="button"
+									aria-label={label + " for " + account}
+									className="group/repos inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-sm text-xs text-info hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								>
+									{label}
+									<ChevronDown
+										aria-hidden="true"
+										className="size-3.5 transition-transform motion-reduce:transition-none group-data-[state=open]/repos:rotate-180"
+									/>
+								</button>
+							</CollapsibleTrigger>
+						) : (
+							<span className="text-xs text-muted-foreground">
+								{label}
+							</span>
+						))}
+				</div>
+				<Badge
+					className="ml-auto"
+					variant={
+						!c.enabled
+							? "outline"
+							: issue
+								? "warning"
+								: c.can_write
+									? "power"
+									: "info"
+					}
+				>
+					{!c.enabled
+						? "Disconnected"
+						: (issue ??
+							(c.can_write ? "Read and Write" : "Read Only"))}
+				</Badge>
+			</div>
+			{verified && repos.length > 0 && (
+				<CollapsibleContent>
+					<ul
+						aria-label={"Repositories for " + account}
+						className="max-h-40 overflow-auto py-1 text-sm text-muted-foreground"
+					>
+						{repos.map((repo) => (
+							<li
+								key={repo.id}
+								className="flex items-start gap-2 py-1"
+							>
+								<FolderGit2
+									aria-hidden="true"
+									className="mt-0.5 size-4 shrink-0"
+								/>
+								<div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+									<span>{repo.full_name}</span>
+									{bindings
+										.filter(
+											(b) =>
+												b.repository.toLowerCase() ===
+												repo.full_name.toLowerCase(),
+										)
+										.map((b) => (
+											<span
+												key={b.id}
+												className="text-xs"
+											>
+												{b.label}
+											</span>
+										))}
+								</div>
+							</li>
+						))}
+					</ul>
+				</CollapsibleContent>
+			)}
+			{bindings
+				.filter((b) => !visibleRepos.has(b.repository.toLowerCase()))
+				.map((b) => (
+					<p
+						key={b.id}
+						className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+					>
+						{b.label} · {b.repository}
+					</p>
+				))}
+		</Collapsible>
 	);
 }

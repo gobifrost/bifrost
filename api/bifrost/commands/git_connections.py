@@ -92,7 +92,7 @@ async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwa
             if row.get("installation_id"):
                 click.echo(f"  Installation {row['installation_id']}  {row.get('installation_account') or ''}")
             for repo in row.get("repositories", []):
-                click.echo(f"  Approved {repo['full_name']}")
+                click.echo(f"  Repository {repo['full_name']}")
             for binding in row.get("solution_bindings", []):
                 click.echo(f"  Solution {binding['name']}  {binding['id']}  {binding['repository']}")
 
@@ -114,7 +114,7 @@ async def save_app(
     ctx: click.Context, setup_id: UUID, installation_id: int, org: str | None, is_global: bool,
     name: str | None, allow_workspace_write: bool, *, client: BifrostClient, **_kwargs: Any,
 ) -> None:
-    """Save an authorized App installation without approving repositories or starting Sync."""
+    """Save an installation using its GitHub repository access without starting Sync."""
     if bool(org) == is_global:
         raise click.UsageError("Choose exactly one of --org or --global.", ctx)
     scope = await _resolve_install_org(client, org, is_global)
@@ -387,7 +387,7 @@ async def _solution_source_id(
         scope = solution.get("organization_id") or "Global"
         _wait_for_browser_setup(
             _setup_url(client, "solution", solution.get("organization_id") or "global"),
-            f"In GitHub Connections, authorize a GitHub App for {scope} and select {repository}",
+            f"In GitHub Connections, authorize a GitHub App for {scope} with access to {repository}",
         )
         match = await lookup()
     if match is None:
