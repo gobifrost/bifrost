@@ -135,6 +135,7 @@ class GitAppRepository(BaseModel):
 
 
 class GitAppSetupResponse(BaseModel):
+    registration_saved: bool = False
     app_settings_url: str | None = None
     app_id: int | None = None
     recovery: Literal["reauthorize", "replace_credentials"] | None = None

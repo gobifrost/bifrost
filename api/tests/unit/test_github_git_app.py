@@ -622,14 +622,16 @@ async def test_consumed_installation_is_not_a_repository_selection(monkeypatch):
     assert error.value.status_code == 409
 
 
-def test_reconnect_window_is_bounded_and_excludes_legacy_and_ready_setups():
-    now = datetime.now(timezone.utc)
-    payload = {"stage": "authorization", "registered_here": True, "connect_installations": True,
-               "registration_until": (now + timedelta(days=7)).isoformat()}
-    assert app._can_resume_registration(payload, now)
-    assert not app._can_resume_registration(payload, now + timedelta(days=7))
-    assert not app._can_resume_registration({**payload, "stage": "ready"}, now)
-    assert not app._can_resume_registration({**payload, "connect_installations": False}, now)
+@pytest.mark.parametrize("stage", ["authorization", "installation", "repository", "ready"])
+def test_only_owned_registrations_survive_authorization_expiry(stage):
+    payload = {"stage": stage, "registered_here": True,
+               "app": {"id": 1, "client_id": "id", "private_key": "key", "client_secret": "secret"},
+               "expires_at": (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()}
+    assert app.setup_response(uuid4(), payload).recovery == "reauthorize"
+    assert not app._registration_saved({**payload, "stage": "connected"})
+    assert not app._registration_saved({**payload, "connection_source_id": "copy"})
+    assert not app._registration_saved({**payload, "registered_here": False})
+    assert not app._registration_saved({**payload, "app": {"id": 1, "client_id": "id"}})
 
 
 @pytest.mark.asyncio
@@ -638,7 +640,7 @@ async def test_reconnect_rechecks_original_scope_before_authorizing(monkeypatch)
     target = uuid4()
     payload = {"purpose": "solution", "source_scope": str(target), "stage": "repository",
                "registered_here": True, "connect_installations": True,
-               "registration_until": (now + timedelta(days=1)).isoformat(),
+               "app": {"id": 1, "client_id": "id", "private_key": "key", "client_secret": "secret"},
                "expires_at": (now - timedelta(minutes=5)).isoformat()}
     monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, payload)))
     check = AsyncMock(side_effect=HTTPException(403, "denied"))

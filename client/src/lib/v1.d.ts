@@ -22856,6 +22856,11 @@ export interface components {
         };
         /** GitAppManifestResponse */
         GitAppManifestResponse: {
+            /**
+             * Registration Saved
+             * @default false
+             */
+            registration_saved: boolean;
             /** App Settings Url */
             app_settings_url?: string | null;
             /** App Id */
@@ -22954,6 +22959,11 @@ export interface components {
         };
         /** GitAppSetupHistory */
         GitAppSetupHistory: {
+            /**
+             * Registration Saved
+             * @default false
+             */
+            registration_saved: boolean;
             /** App Settings Url */
             app_settings_url?: string | null;
             /** App Id */
@@ -23011,6 +23021,11 @@ export interface components {
         };
         /** GitAppSetupResponse */
         GitAppSetupResponse: {
+            /**
+             * Registration Saved
+             * @default false
+             */
+            registration_saved: boolean;
             /** App Settings Url */
             app_settings_url?: string | null;
             /** App Id */

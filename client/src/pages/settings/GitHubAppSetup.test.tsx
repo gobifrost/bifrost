@@ -33,6 +33,7 @@ vi.mock("@/services/githubGitApp", () => ({
 	selectGitAppRepository: vi.fn(),
 }));
 const ready = {
+	registration_saved: false,
 	allow_workspace_write: true,
 	purpose: "workspace" as const,
 	setup_id: "id",
@@ -175,6 +176,7 @@ it("reconnects a selected registration without identifiers or secret entry", asy
 	const expired = {
 		...ready,
 		expires_at: "2020-01-01",
+		registration_saved: true,
 		recovery: "reauthorize" as const,
 	};
 	vi.mocked(service.getGitAppSetup).mockResolvedValue({
@@ -194,6 +196,11 @@ it("reconnects a selected registration without identifiers or secret entry", asy
 		/>,
 	);
 	const earlier = await screen.findByRole("group", { name: "Previous App" });
+	expect(within(earlier).getByText("Authorization Required")).toBeVisible();
+	expect(
+		within(earlier).getByRole("button", { name: "Remove Connection" }),
+	).toBeVisible();
+	expect(screen.queryByText("Setup Expired")).toBeNull();
 	await user.click(
 		within(earlier).getByRole("button", { name: "Reconnect" }),
 	);
@@ -671,7 +678,7 @@ it("recovers an erased registration without asking for GitHub IDs", async () => 
 		/>,
 	);
 	await user.click(
-		await screen.findByRole("button", { name: "Recover App" }),
+		await screen.findByRole("button", { name: "Replace Credentials" }),
 	);
 	expect(screen.queryByLabelText("App ID")).toBeNull();
 	expect(screen.queryByLabelText("Client ID")).toBeNull();

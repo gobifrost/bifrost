@@ -8,6 +8,7 @@ const setup = {
 	stage: "authorization" as const,
 	expires_at: "2020-01-01",
 	app_id: 7,
+	registration_saved: false,
 	allow_workspace_write: false,
 	install_url: "https://github.com/apps/example-app/installations/new",
 	repositories: [],

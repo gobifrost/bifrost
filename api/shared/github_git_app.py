@@ -151,7 +151,7 @@ async def _row(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | Non
         raise fail("GitHub setup was not found.", 404)
     payload = json.loads(_get_fernet().decrypt(row.value_bytes or b""))
     if not expired_ok and datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
-        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
+        raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
     return row, payload
 
 
@@ -313,27 +313,52 @@ async def _clear_user_token(setup_id: UUID) -> None:
         logger.warning("GitHub setup user token could not be cleared", exc_info=True)
 
 
-def _can_resume_registration(payload: dict, now: datetime) -> bool:
-    # Only new, explicitly scoped registrations opt in. Never extend the
-    # lifetime of a legacy draft or reuse an expired user authorization.
-    until = payload.get("registration_until")
-    return bool(until and payload.get("registered_here") and payload.get("connect_installations")
-                and payload.get("stage") in {"authorization", "installation", "repository"}
-                and datetime.fromisoformat(until) > now)
+def _registration_saved(payload: dict) -> bool:
+    """Only a completed manifest or verified restoration owns credentials here."""
+    app = payload.get("app") or {}
+    return bool(
+        (payload.get("registered_here") or payload.get("restored_registration"))
+        and not payload.get("connection_source_id")
+        and payload.get("stage") in {"authorization", "installation", "repository", "ready"}
+        and all(app.get(key) for key in ("id", "client_id", "private_key", "client_secret"))
+    )
+
+
+def _reset_authorization(payload: dict) -> None:
+    for key in ("installation_id", "repository", "repository_id", "source_id", "connection_name",
+                "repositories", "installations", "prior_generation"):
+        payload.pop(key, None)
+    payload["stage"] = "authorization"
+
+
+def _retire_session(row: SystemConfig, payload: dict, now: datetime) -> bool:
+    if _registration_saved(payload):
+        if (row.value_json or {}).get("awaiting_authorization"):
+            return False
+        _reset_authorization(payload)
+        # A fresh authorization resets this marker through _save.
+        row.value_json = {"stage": "authorization", "awaiting_authorization": True}
+    elif _strip_app_secrets(payload):
+        row.value_json = {"stage": payload["stage"]}
+    else:
+        return False
+    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    row.updated_at = now
+    return True
 
 
 async def _scrub_expired_setup(
     db: AsyncSession, row: SystemConfig, payload: dict, *, now: datetime | None = None
 ) -> dict:
-    """Erase setup secrets once expired, keeping the row for explicit removal."""
+    """Retire expired access without erasing a managed registration."""
     current = now or datetime.now(timezone.utc)
     expires_at = _expires_at(payload)
     if payload.get("stage") == "connected" or expires_at is None or expires_at > current:
         return payload
     if payload.get("stage") == "ready" and expires_at > current - SETUP_READY_SECRET_GRACE:
         return payload
-    if not _can_resume_registration(payload, current) and _strip_app_secrets(payload):
-        await _save(db, row, payload)
+    if _retire_session(row, payload, current):
+        await db.commit()
     await _clear_user_token(UUID(row.key))
     return payload
 
@@ -342,16 +367,11 @@ async def delete_setup(
     db: AsyncSession,
     setup_id: UUID,
     *,
+    user_id: str,
     scope: UUID | None,
 ) -> None:
     """Remove an unfinished setup and its cached user token."""
-    row = (await db.execute(select(SystemConfig).where(
-        SystemConfig.category == "github_setup", SystemConfig.key == str(setup_id),
-        SystemConfig.organization_id == scope,
-    ).execution_options(populate_existing=True))).scalar_one_or_none()
-    if row is None:
-        raise fail("GitHub setup was not found.", 404)
-    payload = json.loads(_get_fernet().decrypt(row.value_bytes or b""))
+    row, payload = await _row(db, setup_id, user_id, scope, expired_ok=True, for_update=True)
     if payload.get("stage") == "connected":
         raise fail("This setup is already connected. Disconnect the workspace instead.", 409)
     await db.delete(row)
@@ -362,11 +382,12 @@ async def delete_setup(
 async def scrub_expired_setups(
     db: AsyncSession, *, now: datetime | None = None
 ) -> dict[str, int]:
-    """Erase secrets from expired setups and delete rows past the grace period."""
+    """Retire expired sessions and delete temporary drafts past their grace period."""
     current = now or datetime.now(timezone.utc)
     rows = (await db.execute(select(SystemConfig).where(
         SystemConfig.category == "github_setup",
-    ).limit(1000))).scalars().all()
+        SystemConfig.value_json["awaiting_authorization"].as_boolean().is_not(True),
+    ).with_for_update(skip_locked=True).limit(1000))).scalars().all()
     scrubbed = deleted = 0
     for row in rows:
         try:
@@ -378,14 +399,11 @@ async def scrub_expired_setups(
         if (payload.get("stage") == "connected" and not payload.get("saved_installation")) or expires_at is None or expires_at > current:
             continue
         setup_id = UUID(row.key)
-        if payload.get("saved_installation") or expires_at <= current - SETUP_DELETE_GRACE:
+        if payload.get("saved_installation") or (expires_at <= current - SETUP_DELETE_GRACE and not _registration_saved(payload)):
             await db.delete(row)
             deleted += 1
         elif payload.get("stage") != "ready" or expires_at <= current - SETUP_READY_SECRET_GRACE:
-            if not _can_resume_registration(payload, current) and _strip_app_secrets(payload):
-                row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
-                row.value_json = {"stage": payload["stage"]}
-                row.updated_at = current
+            if _retire_session(row, payload, current):
                 scrubbed += 1
         else:
             continue
@@ -395,7 +413,7 @@ async def scrub_expired_setups(
 
 
 async def get_setup(db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None) -> GitAppSetupResponse:
-    row, payload = await _row(db, setup_id, user_id, scope, expired_ok=True)
+    row, payload = await _row(db, setup_id, user_id, scope, expired_ok=True, for_update=True)
     payload = await _scrub_expired_setup(db, row, payload)
     return setup_response(setup_id, payload)
 
@@ -404,7 +422,7 @@ async def latest_setup(db: AsyncSession, user_id: str, scope: UUID | None, purpo
     rows = (await db.execute(select(SystemConfig).where(
         SystemConfig.category == "github_setup", SystemConfig.organization_id == scope,
         SystemConfig.created_by == str(user_id),
-    ).order_by(SystemConfig.created_at.desc()).limit(50))).scalars().all()
+    ).order_by(SystemConfig.created_at.desc()))).scalars().all()
     attempts: list[GitAppSetupResponse] = []
     for row in rows:
         try:
@@ -443,7 +461,7 @@ def setup_response(setup_id: UUID, payload: dict) -> GitAppSetupResponse:
     if expired and app.get("id") and app.get("client_id") and not payload.get("connection_source_id") and (
         payload["stage"] != "ready" or datetime.fromisoformat(payload["expires_at"]) <= now - SETUP_READY_SECRET_GRACE
     ):
-        recovery = "reauthorize" if _can_resume_registration(payload, now) else "replace_credentials"
+        recovery = "reauthorize" if _registration_saved(payload) else "replace_credentials"
     owner = payload.get("registration_owner")
     settings_url = None
     if slug and slug not in {".", ".."} and owner:
@@ -452,7 +470,7 @@ def setup_response(setup_id: UUID, payload: dict) -> GitAppSetupResponse:
         elif re.fullmatch(r"org:[A-Za-z0-9][A-Za-z0-9-]{0,38}", owner):
             settings_url = f"https://github.com/organizations/{owner[4:]}/settings/apps/{slug}"
     return GitAppSetupResponse(
-        app_settings_url=settings_url, app_id=app.get("id"), recovery=recovery,
+        registration_saved=_registration_saved(payload), app_settings_url=settings_url, app_id=app.get("id"), recovery=recovery,
         purpose=payload.get("purpose", "workspace"), source_id=payload.get("source_id"), source_organization_id=payload.get("source_scope"),
         setup_id=setup_id, stage=payload["stage"], expires_at=payload["expires_at"],
         allow_workspace_write=bool(payload.get("allow_workspace_write", payload.get("purpose", "workspace") == "workspace")),
@@ -545,8 +563,6 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
             raise fail(unconfirmed, 502) from exc
         app_jwt(app)
         payload.update(app=app, stage="authorization", registered_here=True)
-        if payload.get("connect_installations"):
-            payload["registration_until"] = (datetime.now(timezone.utc) + SETUP_DELETE_GRACE).isoformat()
         await _save(db, row, payload)
         return setup_response(setup_id, payload)
 
@@ -598,21 +614,18 @@ async def authorize_setup(
                 raise fail("The key does not match this GitHub App.", 403)
             restored.update(name=identity["name"], slug=identity["slug"])
             payload.update(app=restored, replacing_credentials=True)
-        elif not _can_resume_registration(payload, now):
+        elif setup_response(setup_id, payload).recovery != "reauthorize":
             raise fail("This setup expired. Recover the existing App in GitHub settings.", 410)
-        for key in ("installation_id", "repository", "repository_id", "source_id", "connection_name"):
-            payload.pop(key, None)
     if not payload.get("app"):
         raise fail("Finish App registration or use an existing App first.", 409)
     if payload["stage"] == "connected":
         raise fail("This setup has already connected the App.", 409)
+    _reset_authorization(payload)
     current = await get_github_config(db, scope)
     payload["prior_generation"] = current.generation if current else None
     payload.update(stage="authorization", expires_at=(datetime.now(timezone.utc) + SETUP_TTL).isoformat())
     redis = await get_shared_redis()
     await redis.delete(f"github:setup-user-token:{setup_id}")
-    payload.pop("repositories", None)
-    payload.pop("installations", None)
     await _save(db, row, payload)
     return "https://github.com/login/oauth/authorize?" + urlencode({
         "client_id": payload["app"]["client_id"], "redirect_uri": external_origin() + "/settings/github",
@@ -651,10 +664,11 @@ async def complete_authorization(
     redis = await get_shared_redis()
     remaining = int((datetime.fromisoformat(payload["expires_at"]) - datetime.now(timezone.utc)).total_seconds())
     if remaining <= 0:
-        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
+        raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
     await redis.setex(f"github:setup-user-token:{setup_id}", remaining,
                      _get_fernet().encrypt(result["access_token"].encode()).decode())
-    payload.pop("replacing_credentials", None)
+    if payload.pop("replacing_credentials", None):
+        payload["restored_registration"] = True
     payload["stage"] = "installation"
     await _save(db, row, payload)
     return await refresh_installations(
@@ -755,7 +769,7 @@ async def _save_connection_intent_installations(
 
     # Source writes and this non-secret receipt share the same database commit.
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
-        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
+        raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
     primary = sources[0]
     receipt = {
         "stage": "connected", "saved_installation": True, "purpose": "solution",
@@ -840,7 +854,7 @@ async def save_installation(
     payload["installations"] = await _visible_installations(body.setup_id, payload)
     await _verify_installation(payload, body.installation_id, body.allow_workspace_write)
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
-        raise fail("GitHub setup expired. Remove it from Settings and start again.", 410)
+        raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
     payload.update(installation_id=body.installation_id, connection_name=body.name,
                    allow_workspace_write=body.allow_workspace_write)
     source = await save_installation_source(db, payload, body.organization_id, updated_by)
@@ -931,7 +945,7 @@ async def select_repository(db: AsyncSession, setup_id: UUID, installation_id: i
             payload["connection_name"] = name
         source = await save_verified_source(db, payload, target_scope, updated_by)
         payload.update(source_id=str(source.id), stage="connected")
-        payload["app"] = {key: value for key, value in payload["app"].items() if key not in {"private_key", "client_secret"}}
+        _strip_app_secrets(payload)
         await _save(db, row, payload)
         redis = await get_shared_redis()
         await redis.delete(f"github:setup-user-token:{setup_id}")
@@ -961,7 +975,7 @@ async def activate(db: AsyncSession, config: GitHubConfig, branch: str, updated_
     from src.services.github_config import save_app_github_config
     await save_app_github_config(db, config, branch, updated_by, commit=False)
     payload["stage"] = "connected"
-    payload["app"] = {key: value for key, value in payload["app"].items() if key not in {"private_key", "client_secret"}}
+    _strip_app_secrets(payload)
     await _save(db, row, payload)
     redis = await get_shared_redis()
     await redis.delete(f"github:setup-user-token:{config.setup_id}")

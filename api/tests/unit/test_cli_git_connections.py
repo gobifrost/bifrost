@@ -258,3 +258,12 @@ def test_save_pending_installation_has_explicit_scope_and_no_repository_or_brows
 def test_save_pending_installation_never_guesses_scope(client):
     assert cli.handle_git(["connections", "save-app", SETUP_ID, "2718"]) != 0
     client.post.assert_not_awaited()
+
+
+def test_setup_status_distinguishes_saved_registration_from_expired_session(client, capsys):
+    client.get.return_value = httpx.Response(200, json={
+        "stage": "authorization", "expires_at": "2020-01-01T00:00:00+00:00", "setup_id": SETUP_ID,
+        "app_name": "Bifrost Git Sync", "registration_saved": True, "recovery": "reauthorize",
+    })
+    assert cli.handle_git(["connections", "setup-status", "--source", "solution"]) == 0
+    assert "Bifrost Git Sync  Authorization Required" in capsys.readouterr().out

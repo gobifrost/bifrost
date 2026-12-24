@@ -173,6 +173,7 @@ it("groups App installations by App and scope, then manages the selected account
 		installations: [],
 		repositories: [],
 		expires_at: "2030-01-01",
+		registration_saved: false,
 		allow_workspace_write: false,
 	});
 	const user = userEvent.setup();
@@ -420,6 +421,7 @@ it("reuses the scoped App and refuses an unexpected installation destination", a
 		setup_id: "s",
 		stage: "authorization",
 		purpose: "solution",
+		registration_saved: false,
 		allow_workspace_write: false,
 		expires_at: "2030-01-01",
 		installations: [],

@@ -33,6 +33,8 @@ export function GitHubCredentialRemoval({
 	onRemove: () => void;
 }) {
 	const isSetup = target === "setup";
+	const registered = isSetup && setup?.registration_saved;
+	const action = registered ? "Remove Connection" : "Remove Setup";
 
 	return (
 		<AlertDialog
@@ -44,8 +46,8 @@ export function GitHubCredentialRemoval({
 					variant="ghost"
 					disabled={pending}
 					size={isSetup ? "icon-sm" : "default"}
-					aria-label={isSetup ? "Remove Setup" : undefined}
-					title={isSetup ? "Remove Setup" : undefined}
+					aria-label={isSetup ? action : undefined}
+					title={isSetup ? action : undefined}
 				>
 					<Trash2 className="text-destructive" aria-hidden="true" />
 					{!isSetup && "Remove from Bifrost"}
@@ -54,13 +56,20 @@ export function GitHubCredentialRemoval({
 			<AlertDialogContent>
 				<AlertDialogHeader>
 					<AlertDialogTitle>
-						{isSetup
-							? "Remove GitHub App Setup?"
-							: "Remove Repository Source?"}
+						{registered
+							? "Remove GitHub Connection?"
+							: isSetup
+								? "Remove GitHub App Setup?"
+								: "Remove Repository Source?"}
 					</AlertDialogTitle>
 					<AlertDialogDescription>
 						Bifrost will delete the{" "}
-						{isSetup ? "unfinished setup" : "saved source"} for{" "}
+						{registered
+							? "connection"
+							: isSetup
+								? "unfinished setup"
+								: "saved source"}{" "}
+						for{" "}
 						<strong className="font-medium text-foreground">
 							{appName}
 						</strong>{" "}
@@ -74,17 +83,12 @@ export function GitHubCredentialRemoval({
 							Delete the App on GitHub
 						</h4>
 						<p>
-							Only the owner can delete the registration. In
-							GitHub, choose{" "}
-							<strong>Advanced → Delete GitHub App</strong>. This
-							uninstalls the App from every account and stops all
+							The owner can choose{" "}
+							<strong>Advanced → Delete GitHub App</strong> to
+							uninstall it from every account and stop all
 							connections using it.
 						</p>
 						<GitHubRegistrationLink setup={setup} removal />
-						<p className="text-muted-foreground">
-							To start over, remove this setup in Bifrost, then
-							choose Add Connection.
-						</p>
 					</div>
 				)}
 				{error && (
@@ -109,9 +113,11 @@ export function GitHubCredentialRemoval({
 						)}
 						{pending
 							? "Removing…"
-							: isSetup
-								? "Remove Setup Only"
-								: "Remove Permanently"}
+							: registered
+								? action
+								: isSetup
+									? "Remove Setup Only"
+									: "Remove Permanently"}
 					</Button>
 				</AlertDialogFooter>
 			</AlertDialogContent>

@@ -42,6 +42,12 @@ const setupLabels: Record<GitAppSetup["stage"], string> = {
 	connected: "Connected",
 };
 
+function expiredStatus(setup: GitAppSetup, reconnect: boolean) {
+	if (reconnect) return "Authorization Required";
+	if (setup.recovery === "replace_credentials") return "Credentials Missing";
+	return setup.registration_saved ? "Authorization Paused" : "Setup Expired";
+}
+
 export function GitHubAppSetup({
 	onReady,
 	onMigrated,
@@ -444,7 +450,6 @@ export function GitHubAppSetup({
 	const authorizationRequired = activeSetup?.stage === "authorization";
 	const installationRequired = activeSetup?.stage === "installation";
 	function statusLabel(current: GitAppSetup) {
-		if (expired) return "Setup Expired";
 		if (refreshing) return "Checking Access";
 		if (refreshFailed) return "Access Unverified";
 		if (loadingRepositories) return "Loading Repositories…";
@@ -523,7 +528,7 @@ export function GitHubAppSetup({
 				</p>
 			)}
 			{rows.length > 1 && (
-				<h4 className="text-sm font-medium">Unfinished Setups</h4>
+				<h4 className="text-sm font-medium">Pending Connections</h4>
 			)}
 			{rows.map((next) => {
 				const selected = activeSetup?.setup_id === next.setup_id;
@@ -533,15 +538,19 @@ export function GitHubAppSetup({
 					next.purpose === "solution"
 						? (next.source_organization_id ?? null)
 						: (homeScope ?? null);
-				const savedApp = next.app_id
-					? connections?.find(
-							(source) =>
-								source.app_id === next.app_id &&
-								source.enabled &&
-								source.organization_id === scope,
-						)
-					: undefined;
-				const reconnect = !!savedApp || next.recovery === "reauthorize";
+				const savedApp =
+					!next.registration_saved && next.app_id
+						? connections?.find(
+								(source) =>
+									source.app_id === next.app_id &&
+									source.enabled &&
+									source.organization_id === scope,
+							)
+						: undefined;
+				const reconnect =
+					!!savedApp ||
+					next.recovery === "reauthorize" ||
+					(next.registration_saved && next.stage !== "ready");
 				const label = next.app_name ?? "App Registration";
 				return (
 					<div
@@ -561,13 +570,11 @@ export function GitHubAppSetup({
 										{label}
 									</div>
 									<div className="text-xs text-muted-foreground">
-										{next.purpose === "workspace"
-											? "Workspace Sync"
-											: "Connection"}{" "}
-										·{" "}
+										{next.purpose === "workspace" &&
+											"Workspace Sync · "}
 										<span>
 											{ended
-												? "Setup Expired"
+												? expiredStatus(next, reconnect)
 												: setupLabels[next.stage]}
 										</span>
 									</div>
@@ -643,7 +650,7 @@ export function GitHubAppSetup({
 											setRecovering(true);
 										}}
 									>
-										Recover App
+										Replace Credentials
 									</Button>
 								) : null}
 							</div>
@@ -669,7 +676,13 @@ export function GitHubAppSetup({
 							!reconnect &&
 							(!next.recovery || (selected && recovering)) && (
 								<div className="mt-3 space-y-3 text-sm">
-									{!next.recovery ? (
+									{next.registration_saved ? (
+										<p className="text-muted-foreground">
+											Your App is saved. A repository
+											operation may still be running.
+											Reconnect when it finishes.
+										</p>
+									) : !next.recovery ? (
 										<p className="text-muted-foreground">
 											Check the App owner’s Developer
 											Settings before starting again. This
@@ -989,9 +1002,9 @@ export function GitHubAppSetup({
 							<>
 								{purpose === "solution" && (
 									<p className="text-sm text-muted-foreground">
-										Bifrost keeps the encrypted registration
-										for up to seven days while you finish
-										setup. Authorizing connects the
+										Bifrost keeps the encrypted App
+										credentials until you remove the
+										connection. Authorizing connects the
 										installations you can access. Repository
 										approvals and Workspace Sync stay
 										unchanged.

@@ -150,7 +150,7 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 		"Authorization Required",
 	);
 	await setup.getByRole("button", { name: "Manage GitHub Access" }).click();
-	await setup.getByRole("button", { name: "Remove Setup" }).click();
+	await setup.getByRole("button", { name: "Remove Connection" }).click();
 	await expect(
 		page.getByRole("link", { name: "Open App Settings on GitHub" }),
 	).toHaveAttribute(
@@ -158,8 +158,8 @@ test("removes an unfinished App setup from Settings", async ({ page, api }) => {
 		"https://github.com/organizations/thin-git-app/settings/apps/fixture-git-app",
 	);
 	await page
-		.getByRole("alertdialog", { name: "Remove GitHub App Setup?" })
-		.getByRole("button", { name: "Remove Setup Only" })
+		.getByRole("alertdialog", { name: "Remove GitHub Connection?" })
+		.getByRole("button", { name: "Remove Connection" })
 		.click();
 	await expect(setup).toHaveCount(0);
 	await page.reload();
@@ -363,6 +363,7 @@ test("reconnects an earlier registered App without re-entering its IDs", async (
 									...attempt,
 									setup_id: "earlier",
 									app_name: "Northwind Support",
+									registration_saved: true,
 									recovery: "reauthorize",
 								},
 							],
@@ -380,6 +381,9 @@ test("reconnects an earlier registered App without re-entering its IDs", async (
 	);
 	await page.goto("/settings/github");
 	await expect(page.getByLabel("App ID", { exact: true })).toHaveCount(0);
+	await expect(
+		page.getByText("Authorization Required", { exact: true }),
+	).toBeVisible();
 	const request = page.waitForRequest("**/api/github/app/authorize");
 	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
 	expect((await request).postDataJSON()).toEqual({ setup_id: "earlier" });

@@ -119,7 +119,7 @@ async def get_app_setup(user: CurrentActiveUser, ctx: Context, db: DbSession, pu
 
 @router.delete("/app/setup/{setup_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_app_setup(setup_id: uuid.UUID, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    await github_git_app.delete_setup(db, setup_id, scope=ctx.org_id)
+    await github_git_app.delete_setup(db, setup_id, user_id=str(user.user_id), scope=ctx.org_id)
 
 
 @router.post("/app/manifest", response_model=GitAppManifestResponse)

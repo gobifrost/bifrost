@@ -108,6 +108,7 @@ describe("GitHub App setup service", () => {
 				);
 			});
 		submitGitAppManifest({
+			registration_saved: false,
 			allow_workspace_write: true,
 			purpose: "workspace",
 			setup_id: "id",
@@ -126,6 +127,7 @@ describe("GitHub App setup service", () => {
 	it("rejects external registration and authorization destinations", () => {
 		expect(() =>
 			submitGitAppManifest({
+				registration_saved: false,
 				allow_workspace_write: true,
 				purpose: "workspace",
 				setup_id: "id",

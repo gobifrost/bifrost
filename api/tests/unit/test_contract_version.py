@@ -218,6 +218,7 @@ CLI_ROUTES: tuple[str, ...] = ("/api/version",)
 # Optional integration workflow shortcuts are additive; existing CLI callers remain compatible.
 # Instance selectors/auth metadata are additive; named operations use new routes,
 # while omitted selectors preserve Default behavior. CLI minimum is unchanged.
+# GitHub setup registration status is additive. Older clients ignore it.
 EXPECTED_CONTRACT_FINGERPRINT = (
     # ApplicationCreate.app_model default flipped inline_v1 → standalone_v2
     # (2026-06-13). CONTRACT_VERSION bumped to 3: an old CLI would default a new
@@ -469,7 +470,7 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # GitHub App setup requests gained optional connect_installations. Existing
     # CLI setup flows omit it and retain their explicit selection behavior.
     # Optional setup history and replacement credentials preserve existing CLI requests.
-    "163d1569f815a8e81e07a1616456ae6962d32ffb7e460ad4ae0d226f67322d2e"
+    "68c7eb013d9c4b847a7d47109927cd54ddbb0f797ac1f80f990e083b46a76d53"
 )
 
 
