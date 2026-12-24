@@ -13,7 +13,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import Awaitable, cast
+from typing import Any, Awaitable, cast
 from uuid import uuid4
 
 from src.core.log_safety import log_safe
@@ -119,26 +119,36 @@ async def get_module(path: str) -> CachedModule | None:
     return module
 
 
-async def get_module_resolution_generation(cache_key: str) -> str:
-    """Capture a generation before probing storage; expired tokens never revive."""
-    redis_conn = await get_redis_client()._get_redis()
-    return await cast(Awaitable[str], redis_conn.eval(
+def _generation_call(cache_key: str) -> tuple[Any, ...]:
+    return (
         MODULE_RESOLUTION_GENERATION_SCRIPT, 2,
         module_resolution_generation_key(cache_key),
         MODULE_RESOLUTION_GENERATION_INDEX_KEY,
         uuid4().hex, MODULE_RESOLUTION_TTL, MODULE_RESOLUTION_MAX_ENTRIES,
-    ))
+    )
 
 
-async def get_module_resolution_cache(cache_key: str) -> dict | None:
-    """Read metadata only while its name generation is still current."""
+async def get_module_resolution_generation(cache_key: str) -> str:
+    """Capture a generation before probing storage; expired tokens never revive."""
     redis_conn = await get_redis_client()._get_redis()
-    data = await cast(Awaitable[str | None], redis_conn.eval(
-        MODULE_RESOLUTION_READ_SCRIPT, 2,
-        module_resolution_generation_key(cache_key),
-        f"{MODULE_RESOLUTION_KEY_PREFIX}{cache_key}",
-    ))
-    return json.loads(data) if data else None
+    return await cast(Awaitable[str], redis_conn.eval(*_generation_call(cache_key)))
+
+
+async def read_module_resolution(cache_key: str) -> tuple[str, dict | None]:
+    """The name's generation, then its metadata if that generation is still current.
+
+    Both reads go to Redis together, in this order: a run resolves every
+    import through here, and the generation of a miss guards the later write."""
+    redis_conn = await get_redis_client()._get_redis()
+    async with redis_conn.pipeline(transaction=False) as redis_pipeline:
+        redis_pipeline.eval(*_generation_call(cache_key))
+        redis_pipeline.eval(
+            MODULE_RESOLUTION_READ_SCRIPT, 2,
+            module_resolution_generation_key(cache_key),
+            f"{MODULE_RESOLUTION_KEY_PREFIX}{cache_key}",
+        )
+        generation, data = await redis_pipeline.execute()
+    return generation, json.loads(data) if data else None
 
 
 async def set_module_resolution_cache(
