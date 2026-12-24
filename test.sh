@@ -20,6 +20,9 @@
 #   ./test.sh quality api               Run API pyright + ruff inside Docker.
 #   ./test.sh quality repo              Run local repository CI hygiene checks.
 #
+# Generated files:
+#   ./test.sh generate                  Rebuild the committed files CI checks for freshness.
+#
 # Client tests:
 #   ./test.sh client unit               Vitest on the host (no stack).
 #   ./test.sh client e2e                Playwright in the stack's client container.
@@ -127,7 +130,7 @@ fi
 # =============================================================================
 
 print_project() {
-    echo "Worktree: $(git rev-parse --show-toplevel)"
+    echo "Worktree: $SCRIPT_DIR"
     echo "Project:  $COMPOSE_PROJECT_NAME"
 }
 
@@ -456,20 +459,39 @@ cmd_quality() {
     esac
 }
 
-quality_api() {
-    print_project
-
+build_test_runner() {
     if [ "${BIFROST_SKIP_BUILD:-0}" != "1" ]; then
         docker compose -f "$COMPOSE_FILE" build test-runner
     else
         echo "BIFROST_SKIP_BUILD=1 — using pre-built test-runner image from local docker."
     fi
+}
+
+quality_api() {
+    print_project
+    build_test_runner
 
     chmod 777 "$LOG_DIR" 2>/dev/null || true
     docker compose -f "$COMPOSE_FILE" --profile test run --rm --no-deps test-runner \
         sh /app/scripts/quality_api.sh \
         2>&1 | tee "$LOG_DIR/quality-api.log"
     return "${PIPESTATUS[0]}"
+}
+
+# Rebuild every committed file that CI compares with a fresh build. The
+# generators import the API, so they run in the test image. They write through a
+# second mount of the worktree because the runner's own mounts are read-only.
+cmd_generate() {
+    print_project
+    build_test_runner
+    docker compose -f "$COMPOSE_FILE" --profile test run --rm --no-deps \
+        --user "$(id -u):$(id -g)" --volume "$SCRIPT_DIR:/repo" --workdir /repo \
+        -e PYTHONDONTWRITEBYTECODE=1 test-runner sh -ec '
+            python api/scripts/skill-truth/generate.py
+            python api/scripts/operation_catalog/generate.py
+            python api/scripts/generate_access_list.py
+        '
+    bash scripts/sync-codex-skills.sh
 }
 
 cmd_client() {
@@ -490,6 +512,10 @@ cmd_client() {
 }
 
 client_unit() {
+    if [ ! -d client/node_modules ]; then
+        echo "ERROR: client/node_modules is missing. Install it first: (cd client && npm ci)" >&2
+        exit 1
+    fi
     echo "Running vitest on host..."
     (cd client && npm test "$@")
 }
@@ -580,9 +606,12 @@ client_e2e() {
     fi
     # Preserve the candidate identity in browser reports, including scoped runs.
     # Dirty runs are useful iteration evidence, never clean-release evidence.
+    # An exported source tree has no revision; its report says "unrecorded".
     local source_dirty=false
-    if [ -n "$(git status --porcelain)" ]; then source_dirty=true; fi
-    env_args+=(-e "TEST_SOURCE_REVISION=$(git rev-parse HEAD)" -e "TEST_SOURCE_DIRTY=$source_dirty")
+    if git rev-parse --git-dir >/dev/null 2>&1; then
+        if [ -n "$(git status --porcelain)" ]; then source_dirty=true; fi
+        env_args+=(-e "TEST_SOURCE_REVISION=$(git rev-parse HEAD)" -e "TEST_SOURCE_DIRTY=$source_dirty")
+    fi
 
     if [ ${#passthrough[@]} -gt 0 ]; then
         docker compose -f "$COMPOSE_FILE" --profile client run --rm --no-deps "${env_args[@]}" \
@@ -653,7 +682,8 @@ cmd_ci() {
 # its database, or two browser runs replacing each other's API containers.
 case "${1:-unit}:${2:-}" in
     help:*|-h:*|--help:*) ;;
-    unit:*|e2e:*|all:*|tests/*:*|--*:*|quality:api|client:e2e|client:smoke|client:nightly|client:docs|ci:*|stack:down)
+    unit:*|e2e:*|all:*|tests/*:*|--*:*|quality:api|generate:*|client:e2e|client:smoke|client:nightly|client:docs|ci:*|stack:down)
+        require_flock
         exec {test_command_lock_fd}>"$LOG_DIR/test-stack.lock"
         if ! flock -n "$test_command_lock_fd"; then
             echo "ERROR: another test command owns this worktree's test stack." >&2
@@ -686,10 +716,11 @@ case "$1" in
     e2e) shift; cmd_e2e "$@" ;;
     all) shift; cmd_all "$@" ;;
     quality) shift; cmd_quality "$@" ;;
+    generate) cmd_generate ;;
     client) shift; cmd_client "$@" ;;
     ci) cmd_ci ;;
     -h|--help|help)
-        sed -n '2,35p' "$0"
+        sed -n '2,38p' "$0"
         ;;
     # Legacy flags from the pre-refactor test.sh. Point the user at the new
     # verb before silent pytest "unrecognized argument" errors confuse them.

@@ -24,8 +24,13 @@ MAINTAINER_MIRROR="${REPO_ROOT}/.codex/skills"
 declare -A public_targets   # basename → 1
 
 for link in "${SKILLS_DIR}"/*; do
-    [[ -L "${link}" ]] || continue          # only symlinks
-    target="$(readlink "${link}")"          # e.g. ../.claude/skills/bifrost-build
+    if [[ -L "${link}" ]]; then
+        target="$(readlink "${link}")"      # e.g. ../.claude/skills/bifrost-build
+    elif [[ -f "${link}" ]]; then
+        target="$(<"${link}")"              # git writes this when core.symlinks is false
+    else
+        continue
+    fi
     basename_target="$(basename "${target}")"
     public_targets["${basename_target}"]=1
 done
@@ -43,7 +48,8 @@ for target_name in "${!public_targets[@]}"; do
         echo "  ERROR: skills/ symlink target missing: ${src}" >&2
         exit 1
     fi
-    rsync -a --delete "${src}/" "${dst}/"
+    rm -rf "${dst}"
+    cp -a "${src}" "${dst}"
     echo "  synced ${target_name}"
 done
 
@@ -68,7 +74,8 @@ for src in "${CANONICAL_DIR}"/*/; do
         continue    # public skill — belongs in plugins/bifrost/skills/, not here
     fi
     dst="${MAINTAINER_MIRROR}/${skill_name}"
-    rsync -a --delete "${src}/" "${dst}/"
+    rm -rf "${dst}"
+    cp -a "${src}" "${dst}"
     echo "  synced ${skill_name}"
 done
 

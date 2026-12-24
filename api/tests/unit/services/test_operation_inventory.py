@@ -158,12 +158,13 @@ def test_generated_operation_files_are_fresh() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
+    stale = "is stale — run ./test.sh generate and commit the result."
     assert (
         module.INVENTORY_PATH.read_text(encoding="utf-8") == module.render_inventory()
-    )
+    ), f"{module.INVENTORY_PATH.name} {stale}"
     assert (
         module.OPERATIONS_PATH.read_text(encoding="utf-8") == module.render_operations()
-    )
+    ), f"{module.OPERATIONS_PATH.name} {stale}"
 
 
 def test_operation_reference_marks_scopes_that_only_widen() -> None:

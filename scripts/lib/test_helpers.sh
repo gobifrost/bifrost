@@ -4,24 +4,28 @@
 
 # Derive a Docker Compose project name scoped to this worktree.
 # Two worktrees with the same repo name get distinct stacks because the
-# hash is taken over the absolute repo root path.
+# hash is taken over the absolute repo root path. Git is not needed, so an
+# exported source tree works as well as a checkout.
 #
 # Args:
-#   $1 (optional): path to compute name from (default: current dir)
+#   $1 (optional): repo root to compute name from (default: current dir)
 #
 # Env:
 #   BIFROST_PROJECT_PREFIX: prefix to use (default: "bifrost-test")
 #                           debug.sh sets this to "bifrost-debug"
 compute_project_name() {
-    local repo_root
-    repo_root="$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null)"
-    if [ -z "$repo_root" ]; then
-        echo "ERROR: compute_project_name must be called inside a git worktree" >&2
-        return 1
-    fi
-    local hash
+    local repo_root hash
+    repo_root="$(cd "${1:-.}" && pwd -P)" || return 1
     hash="$(printf '%s' "$repo_root" | sha256sum | cut -c1-8)"
     printf '%s-%s' "${BIFROST_PROJECT_PREFIX:-bifrost-test}" "$hash"
+}
+
+# test.sh and debug.sh lock the worktree's stack with flock. Without this check a
+# missing flock reads as "another command owns the stack".
+require_flock() {
+    command -v flock >/dev/null && return 0
+    echo "ERROR: flock is not installed. Install util-linux (macOS: brew install flock), or use a Linux Docker host." >&2
+    return 1
 }
 
 # Wait for a compose service to be healthy (or responding on a probe command).

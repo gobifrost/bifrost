@@ -71,7 +71,7 @@
    a required `intended_change`. A separate transitive scan of the whole
    call chain (not just one hop) also fails on an elevated check that no
    permission covers.
-6. Regenerate the JSON projection: `python api/scripts/generate_access_list.py`
+6. Regenerate the JSON projection: `./test.sh generate`
    (or let the freshness test tell you it's stale).
 
 ## Generation note

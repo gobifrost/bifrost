@@ -29,7 +29,7 @@ def test_appendices_are_fresh_and_present():
     # subprocess for no extra coverage.
     result = _run_generator()
     assert result.returncode == 0, (
-        f"generated/* is stale — run api/scripts/skill-truth/generate.py.\n"
+        f"generated/* is stale — run ./test.sh generate and commit the result.\n"
         f"{result.stdout}\n{result.stderr}"
     )
     for fname in EXPECTED_APPENDICES:

@@ -85,6 +85,7 @@ class StackLifecycleTests(unittest.TestCase):
         docker = self.root / "bin/docker"
         docker.write_text(DOCKER)
         docker.chmod(0o755)
+        (self.root / "client/node_modules").mkdir(parents=True)
         npm = self.root / "bin/npm"
         npm.write_text("#!/bin/sh\nexit 0\n")
         npm.chmod(0o755)
@@ -175,6 +176,46 @@ class StackLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(sum("down" in c for c in self.commands()), 1)
         self.assertFalse(any("up" in c for c in self.commands()))
+
+    def test_generate_writes_through_the_worktree_and_syncs_mirrors(self):
+        sync = self.root / "scripts/sync-codex-skills.sh"
+        sync.write_text("echo mirrors synced\n")
+        result = self.run_script("test.sh", "generate")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("mirrors synced", result.stdout)
+        run = next(c for c in self.commands() if "run" in c)
+        self.assertIn(f"{self.root}:/repo", run)
+        self.assertEqual(run[run.index("--user") + 1], f"{os.getuid()}:{os.getgid()}")
+        for generator in ("skill-truth/generate.py", "operation_catalog/generate.py", "generate_access_list.py"):
+            self.assertIn(f"python api/scripts/{generator}", run[-1])
+        self.assertFalse(any("up" in c for c in self.commands()))
+
+    def test_exported_source_tree_runs_without_git(self):
+        shutil.rmtree(self.root / ".git")
+        for args in (("tests/unit/example.py",), ("client", "e2e")):
+            with self.subTest(args=args):
+                result = self.run_script("test.sh", *args)
+                self.assertEqual(result.returncode, 0, result.stdout)
+        # The browser report must say "unrecorded", not claim a clean revision.
+        self.assertFalse(any("TEST_SOURCE" in part for c in self.commands() for part in c))
+
+    def test_missing_flock_is_named(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for tool in ("bash", "chmod", "cut", "dirname", "git", "mkdir", "sha256sum"):
+            (tools / tool).symlink_to(shutil.which(tool))
+        for args in (("test.sh", "unit"), ("debug.sh", "up")):
+            with self.subTest(args=args):
+                result = self.run_script(*args, PATH=str(tools))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("flock is not installed", result.stdout)
+                self.assertNotIn("owns this worktree", result.stdout)
+
+    def test_missing_client_dependencies_are_named(self):
+        (self.root / "client/node_modules").rmdir()
+        result = self.run_script("test.sh", "client", "unit")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("(cd client && npm ci)", result.stdout)
 
     def test_removed_manual_boot_does_not_create_resources(self):
         result = self.run_script("test.sh", "stack", "up")
