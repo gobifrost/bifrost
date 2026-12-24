@@ -1,3 +1,8 @@
+import {
+	Collapsible,
+	CollapsibleTrigger,
+	CollapsibleContent,
+} from "@/components/ui/collapsible";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -5,15 +10,22 @@ import {
 	DropdownMenuTrigger,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
 	Building2,
 	ChevronDown,
-	ArrowUpRight,
+	ExternalLink,
+	Ellipsis,
+	Pencil,
+	Unplug,
+	UserRound,
+	ShieldOff,
 	Globe,
 	Plug,
 	Plus,
-	Settings2,
+	Settings,
 	Webhook,
 	X,
 } from "lucide-react";
@@ -258,15 +270,14 @@ export function GitHubConnections({
 								(c) => c.auth_kind === "app" && c.enabled,
 							);
 						return (
-							<div key={group.key} className="relative">
-								<details
-									role="group"
-									aria-label={`${group.name} · ${orgName(group.scope)}`}
-									className="group/app rounded-md border bg-muted/20"
-								>
-									<summary
-										className={`flex cursor-pointer list-none items-center gap-3 rounded-md p-3 marker:content-none hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring ${registration ? "pr-14" : ""}`}
-									>
+							<Collapsible
+								key={group.key}
+								role="group"
+								aria-label={`${group.name} · ${orgName(group.scope)}`}
+								className="rounded-md border bg-muted/20"
+							>
+								<div className="flex items-center gap-1 pr-2">
+									<CollapsibleTrigger className="group/app flex min-w-0 flex-1 items-center gap-3 rounded-md p-3 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring">
 										<span className="shrink-0 rounded-md bg-primary/10 p-2 text-primary">
 											<Github
 												className="size-5"
@@ -304,13 +315,17 @@ export function GitHubConnections({
 												</span>
 												{group.connections[0]
 													.auth_kind !== "pat" && (
-													<span className="text-info">
+													<span className="inline-flex items-center gap-1 text-info">
 														{group.connections
 															.length === 1
 															? "1 Installation"
 															: group.connections
 																	.length +
 																" Installations"}
+														<ChevronDown
+															aria-hidden="true"
+															className="size-3.5 shrink-0 transition-transform motion-reduce:transition-none group-data-[state=open]/app:rotate-180"
+														/>
 													</span>
 												)}
 											</span>
@@ -329,11 +344,110 @@ export function GitHubConnections({
 													</span>
 												)}
 										</span>
-										<ChevronDown
-											aria-hidden="true"
-											className="size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none group-open/app:rotate-180"
-										/>
-									</summary>
+										{group.connections[0].auth_kind ===
+											"pat" && (
+											<ChevronDown
+												aria-hidden="true"
+												className="size-3.5 shrink-0 transition-transform motion-reduce:transition-none group-data-[state=open]/app:rotate-180"
+											/>
+										)}
+									</CollapsibleTrigger>
+
+									{registration && (
+										<DropdownMenu>
+											<DropdownMenuTrigger asChild>
+												<Button
+													size="icon-sm"
+													variant="ghost"
+													className="size-9 text-muted-foreground hover:text-foreground"
+													disabled={pending}
+													title="Manage Connection"
+													aria-label={`Manage connection for ${group.name} · ${orgName(group.scope)}`}
+												>
+													<Settings />
+												</Button>
+											</DropdownMenuTrigger>
+											<DropdownMenuContent
+												sideOffset={16}
+												align="end"
+												className="w-60"
+											>
+												<DropdownMenuItem
+													onSelect={() =>
+														void perform(
+															async () => {
+																const setup =
+																	await reuseSolutionGitApp(
+																		group.scope,
+																		registration.workspace_bound
+																			? undefined
+																			: registration.id,
+																	);
+																if (
+																	!setup.install_url ||
+																	!/^https:\/\/github\.com\/apps\/[A-Za-z0-9_-]+\/installations\/new$/.test(
+																		setup.install_url,
+																	)
+																)
+																	throw new Error(
+																		"GitHub did not return an installation link for this App.",
+																	);
+																window.location.assign(
+																	setup.install_url,
+																);
+															},
+														)
+													}
+												>
+													<Plus />
+													Add Installation
+												</DropdownMenuItem>
+												<DropdownMenuSeparator />
+												<DropdownMenuLabel className="flex items-center gap-1.5">
+													On GitHub{" "}
+													<ExternalLink
+														aria-hidden="true"
+														className="size-3"
+													/>
+													<span className="sr-only">
+														Links open in a new tab
+													</span>
+												</DropdownMenuLabel>
+												<DropdownMenuItem asChild>
+													<a
+														target="_blank"
+														rel="noreferrer"
+														href="https://github.com/settings/installations"
+													>
+														<UserRound />
+														Personal Installations
+													</a>
+												</DropdownMenuItem>
+												<DropdownMenuItem asChild>
+													<a
+														target="_blank"
+														rel="noreferrer"
+														href="https://github.com/settings/organizations"
+													>
+														<Building2 />
+														Organization Settings
+													</a>
+												</DropdownMenuItem>
+												<DropdownMenuItem asChild>
+													<a
+														target="_blank"
+														rel="noreferrer"
+														href="https://github.com/settings/apps/authorizations"
+													>
+														<ShieldOff />
+														Revoke Authorization
+													</a>
+												</DropdownMenuItem>
+											</DropdownMenuContent>
+										</DropdownMenu>
+									)}
+								</div>
+								<CollapsibleContent>
 									<div className="divide-y border-t">
 										{group.connections.map((c) => (
 											<div
@@ -517,17 +631,20 @@ export function GitHubConnections({
 																>
 																	<Button
 																		size="icon-sm"
-																		variant="outline"
+																		variant="ghost"
 																		disabled={
 																			pending
 																		}
 																		title="Manage Access"
 																		aria-label={`Manage access for ${c.installation_account ?? c.name ?? c.app_name}`}
 																	>
-																		<Settings2 />
+																		<Ellipsis />
 																	</Button>
 																</DropdownMenuTrigger>
-																<DropdownMenuContent align="end">
+																<DropdownMenuContent
+																	align="end"
+																	className="w-60"
+																>
 																	{c.auth_kind !==
 																		"pat" && (
 																		<>
@@ -558,8 +675,7 @@ export function GitHubConnections({
 																				<Github />
 																				{c.enabled
 																					? "Authorize Repositories"
-																					: "Reconnect Account"}{" "}
-																				<ArrowUpRight />
+																					: "Reconnect Account"}
 																			</DropdownMenuItem>
 																		</>
 																	)}
@@ -576,6 +692,7 @@ export function GitHubConnections({
 																					);
 																				}}
 																			>
+																				<Pencil />
 																				Rename
 																			</DropdownMenuItem>
 																			{c.auth_kind !==
@@ -604,22 +721,26 @@ export function GitHubConnections({
 																					</DropdownMenuItem>
 																				)}
 																			{c.enabled && (
-																				<DropdownMenuItem
-																					variant="destructive"
-																					onSelect={() =>
-																						void perform(
-																							async () => {
-																								await disconnectSolutionGitSource(
-																									c.id,
-																									c.organization_id,
-																								);
-																								await refresh();
-																							},
-																						)
-																					}
-																				>
-																					Disconnect
-																				</DropdownMenuItem>
+																				<>
+																					<DropdownMenuSeparator />
+																					<DropdownMenuItem
+																						variant="destructive"
+																						onSelect={() =>
+																							void perform(
+																								async () => {
+																									await disconnectSolutionGitSource(
+																										c.id,
+																										c.organization_id,
+																									);
+																									await refresh();
+																								},
+																							)
+																						}
+																					>
+																						<Unplug />
+																						Disconnect
+																					</DropdownMenuItem>
+																				</>
 																			)}
 																		</>
 																	)}
@@ -677,85 +798,8 @@ export function GitHubConnections({
 											</div>
 										))}
 									</div>
-								</details>
-								{registration && (
-									<DropdownMenu>
-										<DropdownMenuTrigger asChild>
-											<Button
-												size="icon-sm"
-												variant="ghost"
-												className="absolute right-3 top-3"
-												disabled={pending}
-												title="Manage Connection"
-												aria-label={`Manage connection for ${group.name} · ${orgName(group.scope)}`}
-											>
-												<Settings2 />
-											</Button>
-										</DropdownMenuTrigger>
-										<DropdownMenuContent align="end">
-											<DropdownMenuItem
-												onSelect={() =>
-													void perform(async () => {
-														const setup =
-															await reuseSolutionGitApp(
-																group.scope,
-																registration.workspace_bound
-																	? undefined
-																	: registration.id,
-															);
-														if (
-															!setup.install_url ||
-															!/^https:\/\/github\.com\/apps\/[A-Za-z0-9_-]+\/installations\/new$/.test(
-																setup.install_url,
-															)
-														)
-															throw new Error(
-																"GitHub did not return an installation link for this App.",
-															);
-														window.location.assign(
-															setup.install_url,
-														);
-													})
-												}
-											>
-												<Plus />
-												Add Installation{" "}
-												<ArrowUpRight />
-											</DropdownMenuItem>
-											<DropdownMenuItem asChild>
-												<a
-													target="_blank"
-													rel="noreferrer"
-													href="https://github.com/settings/installations"
-												>
-													Personal Installations{" "}
-													<ArrowUpRight />
-												</a>
-											</DropdownMenuItem>
-											<DropdownMenuItem asChild>
-												<a
-													target="_blank"
-													rel="noreferrer"
-													href="https://github.com/settings/organizations"
-												>
-													Organization Settings{" "}
-													<ArrowUpRight />
-												</a>
-											</DropdownMenuItem>
-											<DropdownMenuItem asChild>
-												<a
-													target="_blank"
-													rel="noreferrer"
-													href="https://github.com/settings/apps/authorizations"
-												>
-													Revoke Authorization{" "}
-													<ArrowUpRight />
-												</a>
-											</DropdownMenuItem>
-										</DropdownMenuContent>
-									</DropdownMenu>
-								)}
-							</div>
+								</CollapsibleContent>
+							</Collapsible>
 						);
 					})}
 				</div>

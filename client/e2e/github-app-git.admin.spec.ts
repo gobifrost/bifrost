@@ -235,7 +235,7 @@ test("saves a pending installation without a Workspace binding", async ({
 		.click();
 	await page
 		.getByRole("group", { name: /Northwind Git Sync/ })
-		.locator("summary")
+		.getByRole("button", { name: /1 Installation/ })
 		.click();
 	await expect(page.getByText("No repositories approved")).toBeVisible();
 	await expect(page.getByText("No active bindings")).toBeVisible();
@@ -260,7 +260,7 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 	await page.getByRole("button", { name: "Authorize With GitHub" }).click();
 	const app = page
 		.getByRole("group", { name: /Bifrost Fixture App/ })
-		.locator("summary");
+		.getByRole("button", { name: /1 Installation/ });
 	await expect(app).toContainText("1 Installation");
 	await expect(app).not.toContainText("Installed on");
 	const connections = await api.get(

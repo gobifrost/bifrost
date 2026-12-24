@@ -105,6 +105,7 @@ beforeEach(() => {
 it("disconnects a source without changing its installed Solution bindings", async () => {
 	renderWithProviders(<ManagedConnections />);
 	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: /^App.*Home/ }));
 	await user.click(
 		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
@@ -178,7 +179,7 @@ it("groups App installations by App and scope, then manages the selected account
 	const card = await screen.findByRole("group", {
 		name: "Acme App · Home",
 	});
-	expect(card).not.toHaveAttribute("open");
+	expect(card).toHaveAttribute("data-state", "closed");
 	expect(
 		screen.getAllByRole("group", { name: "Acme App · Home" }),
 	).toHaveLength(1);
@@ -196,8 +197,13 @@ it("groups App installations by App and scope, then manages the selected account
 		screen.getByRole("menuitem", { name: "Revoke Authorization" }),
 	).toBeVisible();
 	await user.keyboard("{Escape}");
-	await user.click(screen.getByText("Acme App"));
-	expect(card).toHaveAttribute("open");
+	const trigger = screen.getByRole("button", {
+		name: /Acme App.*2 Installations/,
+	});
+	trigger.focus();
+	await user.keyboard("{Enter}");
+	expect(trigger).toHaveAttribute("aria-expanded", "true");
+	expect(card).toHaveAttribute("data-state", "open");
 	expect(screen.getByText("octo-personal")).toBeVisible();
 	expect(screen.getByText("octo-org")).toBeVisible();
 	expect(screen.getByText("octo-personal/private")).toBeVisible();
@@ -247,6 +253,7 @@ it("removes a disconnected source and its saved App credentials", async () => {
 		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
 	);
 	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: /^App.*Home/ }));
 	await user.click(
 		await screen.findByRole("button", { name: "Remove from Bifrost" }),
 	);
@@ -262,6 +269,7 @@ it("renames an existing connection without changing its repository grants", asyn
 	const { user } = renderWithProviders(
 		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
 	);
+	await user.click(await screen.findByRole("button", { name: /^App.*Home/ }));
 	await user.click(
 		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
@@ -298,6 +306,7 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 		<GitHubConnections onClose={vi.fn()} open={false} setOpen={vi.fn()} />,
 	);
 	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: /^App.*Home/ }));
 	await user.click(
 		await screen.findByRole("button", { name: "Manage access for Team" }),
 	);
@@ -346,6 +355,9 @@ it("shows all authorized scopes together and acts on the selected connection's o
 	expect(screen.getByText("Home")).toBeVisible();
 	expect(screen.getByText("Global")).toBeVisible();
 	expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+	await user.click(
+		await screen.findByRole("button", { name: /^App.*Customer/ }),
+	);
 	await user.click(
 		screen.getByRole("button", { name: "Manage access for Other" }),
 	);
