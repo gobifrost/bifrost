@@ -12019,10 +12019,10 @@
     }
   ],
   "counts": {
-    "cli": 216,
+    "cli": 217,
     "manifest": 16,
     "mcp": 110,
-    "rest": 847,
+    "rest": 849,
     "sdk": 22
   },
   "schema_version": 1,
@@ -12295,6 +12295,16 @@
           "git",
           "connections",
           "list"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "git",
+          "connections",
+          "save-app"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -14970,6 +14980,13 @@
       {
         "method": "POST",
         "operation_id": "",
+        "path": "/api/github/connections/app",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
         "path": "/api/github/connections/token",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -14978,6 +14995,13 @@
         "method": "PATCH",
         "operation_id": "",
         "path": "/api/github/connections/{source_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/github/connections/{source_id}/installation",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
