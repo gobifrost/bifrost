@@ -342,12 +342,16 @@ async def _authenticate_runtime_payload(
 
     Claims minted by ``issue_access_token`` (``ver: 1``) are validated in one
     statement on this request's session; an epoch mismatch marks the request
-    so ``get_current_user`` answers with the refresh challenge. A legacy
+    so ``get_current_user`` answers with the refresh challenge. The request
+    middleware has normally parsed the same token's claims. A legacy
     token (no ``ver``) is bridged until token PR1c: validated exactly as
     before from the database, normally by the request middleware.
     """
     if not is_legacy_runtime_payload(payload):
-        claims = parse_runtime_claims(payload)
+        if getattr(request.state, "runtime_claims_token", None) == token:
+            claims = request.state.runtime_claims
+        else:
+            claims = parse_runtime_claims(payload)
         if claims is None:
             return None
         result = await authenticate_runtime_token(db, claims)

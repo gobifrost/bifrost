@@ -319,9 +319,12 @@ def install_request_context_middleware(app: FastAPI) -> None:
                     # session. The auth dependency validates the token before
                     # any handler runs, and a refused token never reaches one.
                     from src.services.authorization.tokens import attribution_principal, parse_runtime_claims
+                    # It starts from the claims parsed here.
 
                     claims = parse_runtime_claims(payload)
                     runtime_principal = None if claims is None else attribution_principal(claims)
+                    request.state.runtime_claims_token = token
+                    request.state.runtime_claims = claims
             # ``RequestUser`` is installed from the actor below. In
             # particular, modern human credentials keep identity under the
             # signed compressed ``usr`` claim rather than top-level fields.
