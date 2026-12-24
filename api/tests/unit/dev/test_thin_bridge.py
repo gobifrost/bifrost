@@ -182,18 +182,15 @@ async def test_terminal_delivery_cannot_borrow_a_reconnected_sessions_permission
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fence", [False, RuntimeError("database unavailable"), True])
-async def test_terminal_ack_requires_current_database_ownership(fence, ack_database):
+@pytest.mark.parametrize("lease_seconds", [None, 0.0, RuntimeError("database unavailable"), 20.0])
+async def test_terminal_ack_requires_current_database_ownership(lease_seconds, ack_database):
     from src.worker.remote.fencing import LeaseRef, remote_owner_context
 
     socket = Mock(send_text=AsyncMock())
     bridge = _bridge(socket)
-    check = AsyncMock(side_effect=fence) if isinstance(fence, Exception) else AsyncMock(return_value=fence)
-    with (
-        remote_owner_context(LeaseRef(LEASE)),
-        patch("src.worker.remote.host.fence_remote_owner", new=check),
-    ):
-        if fence is True:
+    ack_database.scalar = AsyncMock(side_effect=[lease_seconds])
+    with remote_owner_context(LeaseRef(LEASE)):
+        if lease_seconds == 20.0:
             await bridge.acknowledge("terminal")
             socket.send_text.assert_awaited_once()
         else:
@@ -210,14 +207,12 @@ async def test_ack_rechecks_socket_after_awaited_database_confirmation(ack_datab
     replacement = Mock(send_text=AsyncMock())
     bridge = _bridge(socket)
 
-    async def check(db):
+    async def check(*_args):
         bridge.replace_socket(replacement, replace(LEASE, session_generation=2))
-        return True
+        return 20.0
 
-    with (
-        remote_owner_context(LeaseRef(LEASE)),
-        patch("src.worker.remote.host.fence_remote_owner", new=check),
-    ):
+    ack_database.scalar = check
+    with remote_owner_context(LeaseRef(LEASE)):
         with pytest.raises(ConnectionError, match="replaced"):
             await bridge.acknowledge("terminal")
     socket.send_text.assert_not_awaited()
