@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Sequence
 from uuid import UUID
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import Select, bindparam, case, func, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.models.enums import (
@@ -32,6 +32,29 @@ from src.models.orm.events import (
 )
 from src.models.orm.solutions import Solution
 from src.repositories.base import BaseRepository
+
+
+# Every completed run looks for topic sources, so these are built once.
+_ACTIVE_TOPIC_SOURCE = select(EventSource).where(
+    EventSource.source_type == EventSourceType.TOPIC,
+    EventSource.event_type == bindparam("topic"),
+    EventSource.is_active.is_(True),
+)
+_WORKSPACE_TOPIC_SOURCE = _ACTIVE_TOPIC_SOURCE.where(EventSource.solution_id.is_(None))
+_ORGANIZATION = bindparam("organization", type_=EventSource.__table__.c.organization_id.type)
+_SOLUTION_PLATFORM_TOPIC_SOURCES = (
+    _ACTIVE_TOPIC_SOURCE.join(Solution, Solution.id == EventSource.solution_id)
+    .where(
+        EventSource.organization_id.is_not_distinct_from(_ORGANIZATION),
+        Solution.organization_id.is_not_distinct_from(_ORGANIZATION),
+        Solution.status == "active",
+        EventSource.subscriptions.any(
+            EventSubscription.platform_topic_authorized.is_(True)
+            & EventSubscription.is_active.is_(True)
+        ),
+    )
+    .order_by(EventSource.id)
+)
 
 
 class EventSourceRepository(BaseRepository[EventSource]):
@@ -185,47 +208,26 @@ class EventSourceRepository(BaseRepository[EventSource]):
         Solution callers resolve their own install first, then _repo sources.
         Loose callers must not accidentally select a solution-managed row.
         """
-        stmt = (
-            select(EventSource)
-            .where(EventSource.source_type == EventSourceType.TOPIC)
-            .where(EventSource.event_type == topic)
-            .where(EventSource.is_active.is_(True))
-        )
+        stmt = _WORKSPACE_TOPIC_SOURCE
         if solution_id is not None:
-            stmt = stmt.where(
+            stmt = _ACTIVE_TOPIC_SOURCE.where(
                 (EventSource.solution_id == solution_id)
                 | (EventSource.solution_id.is_(None))
             ).order_by(
                 case((EventSource.solution_id == solution_id, 0), else_=1)
             )
-        else:
-            stmt = stmt.where(EventSource.solution_id.is_(None))
 
-        result = await self.session.execute(stmt)
+        result = await self.session.execute(stmt, {"topic": topic})
         return result.unique().scalar_one_or_none()
 
     async def get_solution_platform_topic_sources(
         self, topic: str, *, organization_id: UUID | None
     ) -> list[EventSource]:
         """Find active, same-scope installs authorized to receive platform topics."""
-        stmt = (
-            select(EventSource)
-            .join(Solution, Solution.id == EventSource.solution_id)
-            .where(
-                EventSource.source_type == EventSourceType.TOPIC,
-                EventSource.event_type == topic,
-                EventSource.is_active.is_(True),
-                EventSource.organization_id.is_not_distinct_from(organization_id),
-                Solution.organization_id.is_not_distinct_from(organization_id),
-                Solution.status == "active",
-                EventSource.subscriptions.any(
-                    EventSubscription.platform_topic_authorized.is_(True)
-                    & EventSubscription.is_active.is_(True)
-                ),
-            )
-            .order_by(EventSource.id)
+        result = await self.session.execute(
+            _SOLUTION_PLATFORM_TOPIC_SOURCES, {"topic": topic, "organization": organization_id}
         )
-        return list((await self.session.execute(stmt)).unique().scalars().all())
+        return list(result.unique().scalars().all())
 
     async def get_distinct_topic_types(self) -> list[str]:
         """Return distinct event_type values for all active topic sources."""

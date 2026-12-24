@@ -40,7 +40,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_serializer, field_validator
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
@@ -783,6 +783,21 @@ async def redeem_run_refresh_token(payload: dict[str, Any]) -> IssuedAccessToken
     return await issue_access_token(RuntimeSubject(claims.credential_kind, claims.sub, claims.service_id))
 
 
+# Built once: every run's credentials read the run user and the acting user.
+_PEOPLE = (
+    select(
+        User.id,
+        User.email,
+        User.name,
+        User.organization_id,
+        User.is_external,
+        Organization.is_provider,
+    )
+    .outerjoin(Organization, Organization.id == User.organization_id)
+    .where(User.id.in_(bindparam("people", expanding=True)))
+)
+
+
 async def _snapshot_claims(
     db: AsyncSession, subject: RuntimeSubject
 ) -> tuple[AccessTokenClaims, RuntimeAuthority]:
@@ -797,20 +812,7 @@ async def _snapshot_claims(
     user_ids = {run_user.user_id, authority.acting_user_id}
     people = {
         row.id: row
-        for row in (
-            await db.execute(
-                select(
-                    User.id,
-                    User.email,
-                    User.name,
-                    User.organization_id,
-                    User.is_external,
-                    Organization.is_provider,
-                )
-                .outerjoin(Organization, Organization.id == User.organization_id)
-                .where(User.id.in_(user_ids))
-            )
-        ).all()
+        for row in (await db.execute(_PEOPLE, {"people": list(user_ids)})).all()
     }
     if user_ids - people.keys():
         raise TokenSubjectUnavailable("A run user or acting user no longer exists.")

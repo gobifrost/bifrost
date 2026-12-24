@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import bindparam, delete, event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_context
@@ -244,13 +244,17 @@ async def wake_pool_workers(family: str) -> None:
         logger.debug("Could not wake pool workers", exc_info=True)
 
 
+_dispatches = WorkDispatch.__table__.c
+_TAKE_PAYLOAD = (
+    delete(WorkDispatch.__table__)
+    .where(_dispatches.id == bindparam("dispatch", type_=_dispatches.id.type))
+    .returning(_dispatches.payload)
+)
+
+
 async def take_dispatch_payload(db: AsyncSession, dispatch_id: UUID) -> dict[str, Any] | None:
     """Delete a dispatch in the claimer's transaction and return its payload."""
-    return await db.scalar(
-        delete(WorkDispatch)
-        .where(WorkDispatch.id == dispatch_id)
-        .returning(WorkDispatch.payload)
-    )
+    return await db.scalar(_TAKE_PAYLOAD, {"dispatch": dispatch_id})
 
 
 async def _reconcile_one(

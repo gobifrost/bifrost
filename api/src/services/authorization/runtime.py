@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -113,39 +113,40 @@ async def load_previous_stable_workflow_authority(
     return await _load_workflow_execution(db, execution_id, recover_legacy_lineage=True)
 
 
+_WORKFLOW_AUTHORITY_COLUMNS = (Workflow.id, Workflow.solution_id, Workflow.permission_mode)
+
+# Every run's credentials read these, so they are built once. Column reads,
+# not entity loads: they never touch objects the caller's session holds.
+_EXECUTION_FACTS = select(
+    Execution.id,
+    Execution.status,
+    Execution.run_user_id,
+    Execution.started_by_user_id,
+    Execution.root_execution_id,
+    Execution.executed_by,
+    Execution.workflow_id,
+    Execution.organization_id,
+    Execution.impersonated_by_user_id,
+    Execution.impersonation_session_id,
+).where(Execution.id == bindparam("execution"))
+_WORKFLOW_FACTS = select(*_WORKFLOW_AUTHORITY_COLUMNS).where(Workflow.id == bindparam("workflow"))
+_SOLUTION_STATUS = select(Solution.status).where(Solution.id == bindparam("solution"))
+_EXECUTION_PROVENANCE = select(Execution.execution_origin, Execution.agent_id).where(
+    Execution.id == bindparam("execution")
+)
+
+
 async def _solution_active(db: AsyncSession, solution_id: UUID | None) -> bool | None:
     if solution_id is None:
         return None
-    status = (await db.execute(select(Solution.status).where(Solution.id == solution_id))).scalar_one_or_none()
+    status = (await db.execute(_SOLUTION_STATUS, {"solution": solution_id})).scalar_one_or_none()
     return status == "active"
-
-
-_WORKFLOW_AUTHORITY_COLUMNS = (Workflow.id, Workflow.solution_id, Workflow.permission_mode)
 
 
 async def _load_workflow_execution(
     db: AsyncSession, execution_id: UUID, *, recover_legacy_lineage: bool = False
 ) -> RuntimeAuthority:
-    execution = await db.get(
-        Execution,
-        execution_id,
-        options=[
-            load_only(
-                Execution.id,
-                Execution.status,
-                Execution.run_user_id,
-                Execution.started_by_user_id,
-                Execution.root_execution_id,
-                Execution.executed_by,
-                Execution.workflow_id,
-                Execution.organization_id,
-                Execution.impersonated_by_user_id,
-                Execution.impersonation_session_id,
-                raiseload=True,
-            )
-        ],
-        populate_existing=True,
-    )
+    execution = (await db.execute(_EXECUTION_FACTS, {"execution": execution_id})).one_or_none()
     if execution is None:
         raise RuntimeIdentityError(_EXECUTION_NOT_FOUND)
     if execution.status not in LIVE_EXECUTION_STATUSES:
@@ -216,12 +217,7 @@ async def _load_workflow_execution(
     powers = None
     solution_id = None
     if execution.workflow_id is not None:
-        workflow = await db.get(
-            Workflow,
-            execution.workflow_id,
-            options=[load_only(*_WORKFLOW_AUTHORITY_COLUMNS, raiseload=True)],
-            populate_existing=True,
-        )
+        workflow = (await db.execute(_WORKFLOW_FACTS, {"workflow": execution.workflow_id})).one_or_none()
         if workflow is None:
             raise RuntimeIdentityError(_WORKFLOW_MISSING)
         powers = await load_powers_for_workflow(db, workflow)
@@ -287,7 +283,7 @@ async def _load_service_attempt(
     if run_user is None:
         raise RuntimeIdentityError(_SERVICE_RUN_USER_MISSING)
     workflow = (
-        await db.execute(select(*_WORKFLOW_AUTHORITY_COLUMNS).where(Workflow.id == definition.workflow_id))
+        await db.execute(_WORKFLOW_FACTS, {"workflow": definition.workflow_id})
     ).one_or_none()
     if workflow is None:
         raise RuntimeIdentityError(_WORKFLOW_MISSING)
@@ -386,11 +382,7 @@ async def load_execution_provenance(db: AsyncSession, authority: RuntimeAuthorit
 
     if authority.kind == "workflow_execution":
         row = (
-            await db.execute(
-                select(Execution.execution_origin, Execution.agent_id).where(
-                    Execution.id == authority.credential_id
-                )
-            )
+            await db.execute(_EXECUTION_PROVENANCE, {"execution": authority.credential_id})
         ).one_or_none()
         return ExecutionProvenance("unknown") if row is None else durable_execution_provenance(*row)
     if authority.kind == "agent_run":
