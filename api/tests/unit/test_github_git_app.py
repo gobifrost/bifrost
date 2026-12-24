@@ -695,29 +695,6 @@ async def test_reconnecting_is_limited_to_the_selected_installation(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_sync_installed_accounts_verifies_each_account_in_the_selected_scope(monkeypatch):
-    scope = uuid4()
-    payload = {"connect_installations": True, "sync_installed_accounts": True,
-               "purpose": "solution", "source_scope": str(scope), "allow_workspace_write": False,
-               "installations": [{"id": i, "account": str(i)} for i in (7, 8, 9)],
-               "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat()}
-    save = AsyncMock(return_value=SimpleNamespace(id=uuid4(), installation_id=7))
-    verify = AsyncMock()
-    monkeypatch.setattr("shared.solution_git_sources.save_installation_source", save)
-    monkeypatch.setattr(app, "_verify_installation", verify)
-    monkeypatch.setattr(app, "_save", AsyncMock())
-    monkeypatch.setattr(app, "_clear_user_token", AsyncMock())
-    authorize = AsyncMock()
-    receipt = await app._save_connection_intent_installations(
-        AsyncMock(), SimpleNamespace(), uuid4(), payload, authorize_connection_scope=authorize, updated_by="operator",
-    )
-    authorize.assert_awaited_once_with(scope)
-    assert receipt and receipt.stage == "connected"
-    assert [c.args[1:] for c in verify.await_args_list] == [(7, False), (8, False), (9, False)]
-    assert [(c.args[1]["installation_id"], c.args[2]) for c in save.await_args_list] == [(i, scope) for i in (7, 8, 9)]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("scenario", ["missing", "shared", "foreign_url", "foreign_scope"])
 async def test_webhook_recovery_is_app_wide_and_destination_bound(monkeypatch, scenario):
     scope = uuid4()
@@ -750,3 +727,15 @@ async def test_webhook_recovery_is_app_wide_and_destination_bound(monkeypatch, s
     else:
         assert request.await_args.args == ("PATCH", "/app/hook/config", "jwt")
         assert request.await_args.kwargs["data"] == {"secret": next(iter(secrets))}
+
+
+def test_webhook_repair_requires_an_explicit_operation():
+    from shared.models import GitAppWebhookSetupRequest
+
+    source_id = uuid4()
+    with pytest.raises(ValidationError):
+        GitAppWebhookSetupRequest(source_id=source_id)
+    with pytest.raises(ValidationError):
+        GitAppWebhookSetupRequest(source_id=source_id, repair=True, webhook_secret="fixture-signing-secret")
+    explicit = GitAppWebhookSetupRequest(source_id=source_id, repair=True)
+    assert explicit.webhook_secret is None

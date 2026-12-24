@@ -25,6 +25,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.github_http import github_request, rate_limited, retry_delay
 from shared.models import GitAppReplacementCredentials, GitAppSetupHistory, GitAppConnectionRequest, GitAppManifestRequest, GitAppSetupResponse, SolutionGitSource
 from src.config import get_settings
 from src.core.cache.redis_client import get_shared_redis
@@ -125,19 +126,15 @@ async def _request(method: str, path: str, token: str, *, data: dict | None = No
     url = "https://api.github.com" + quote(path, safe="/")
     async with http_client() as client:
         try:
-            response = await client.request(method, url, headers={
+            response = await github_request(client, method, url, headers={
                 "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             }, json=data, params=params)
         except httpx.HTTPError as exc:
             raise fail("GitHub could not be reached. Resume setup after checking GitHub.", 502) from exc
-    if response.status_code == 429 or (response.status_code == 403 and (response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers)):
-        retry_after = response.headers.get("Retry-After", "")
-        reset_at = response.headers.get("X-RateLimit-Reset", "")
-        seconds = int(retry_after) if retry_after.isascii() and retry_after.isdecimal() else (
-            int(reset_at) - int(time.time()) if reset_at.isascii() and reset_at.isdecimal() else 60
-        )
-        raise HTTPException(429, "GitHub rate limit reached. Wait before retrying.", headers={"Retry-After": str(min(3600, max(1, seconds)))})
+    if rate_limited(response):
+        raise HTTPException(429, "GitHub rate limit reached. Wait before retrying.",
+                            headers={"Retry-After": str(max(1, retry_delay(response) or 1))})
     if response.status_code in {401, 403, 404, 422}:
         raise fail("GitHub App access was denied. Check installation, repository access and permissions.", 403)
     if not response.is_success:
@@ -289,7 +286,7 @@ async def verify_github_webhook(
 
 
 async def _repair_app_webhook(db: AsyncSession, app: dict, scope: UUID | None) -> None:
-    """Only an explicit administrator callback may repair the App-wide signing key."""
+    """Only an explicit administrator request may repair the App-wide signing key."""
     from shared.solution_git_sources import CATEGORY, _payload
 
     app_id = int(app["id"])
@@ -319,17 +316,21 @@ async def _repair_app_webhook(db: AsyncSession, app: dict, scope: UUID | None) -
 
 
 async def configure_source_webhook(
-    db: AsyncSession, source_id: UUID, scope: UUID | None, webhook_secret: str
+    db: AsyncSession, source_id: UUID, scope: UUID | None, webhook_secret: str | None
 ) -> tuple[SolutionGitSource, str]:
-    """Store an explicitly supplied App webhook secret without changing GitHub."""
-    from shared.solution_git_sources import _public, load_source
+    """Restore signing for the App or save an explicitly supplied secret."""
+    from shared.solution_git_sources import _payload, _public, load_source
 
     callback_url = github_webhook_url()
     row, payload = await load_source(db, source_id, scope)
     if payload.get("auth_kind", "app") != "app" or not isinstance(payload.get("app"), dict):
         raise fail("Webhooks require a GitHub App connection.", 409)
-    payload["app"]["webhook_secret"] = webhook_secret
-    row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
+    if webhook_secret is None:
+        await _repair_app_webhook(db, payload["app"], scope)
+        payload = _payload(row)
+    else:
+        payload["app"]["webhook_secret"] = webhook_secret
+        row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
     await db.commit()
     return _public(row, payload), callback_url
 
@@ -604,7 +605,7 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         return setup_response(setup_id, payload)
 
 
-async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False, reuse_installation_id: int | None = None, sync_installed_accounts: bool = False, repair_webhook: bool = False) -> GitAppSetupResponse:
+async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False, reuse_installation_id: int | None = None) -> GitAppSetupResponse:
     identity = await _request("GET", "/app", app_jwt(app))
     if int(identity["id"]) != int(app["id"]):
         raise fail("The private key does not belong to this App.", 403)
@@ -615,9 +616,7 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
     payload = {"app": app, "purpose": purpose, "stage": "authorization", "allow_workspace_write": workspace_write,
                "workflows": workspace_write and identity.get("permissions", {}).get("workflows") == "write",
                "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(), "prior_generation": config.generation if config else None}
-    if sync_installed_accounts:
-        payload.update(sync_installed_accounts=True, connect_installations=True, repair_webhook=repair_webhook)
-    elif reuse_installation_id is not None:
+    if reuse_installation_id is not None:
         payload["reuse_installation_id"] = reuse_installation_id
     if connect_installations:
         payload["connect_installations"] = True
@@ -715,7 +714,6 @@ async def complete_authorization(
     *,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
     updated_by: str | None = None,
-    can_repair_webhook: bool = False,
 ) -> GitAppSetupResponse:
     claims = _decode_state(state, user_id, scope, "oauth")
     if not await consume_nonce(claims["nonce"], audience=STATE_AUDIENCE):
@@ -756,7 +754,7 @@ async def complete_authorization(
     return await refresh_installations(
         db, setup_id, user_id, scope,
         authorize_connection_scope=authorize_connection_scope,
-        updated_by=updated_by, can_repair_webhook=can_repair_webhook,
+        updated_by=updated_by,
     )
 
 
@@ -811,7 +809,6 @@ async def _save_connection_intent_installations(
     *,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None,
     updated_by: str | None,
-    can_repair_webhook: bool = False,
 ) -> GitAppSetupResponse | None:
     """Save consented installation-only sources and replace the draft with a receipt."""
     if not payload.get("connect_installations"):
@@ -832,8 +829,7 @@ async def _save_connection_intent_installations(
         installations = [item for item in installations if item.get("id") == payload["reuse_installation_id"]]
         if len(installations) != 1:
             raise fail("GitHub did not authorize this installation. Check the account on GitHub.", 403)
-    elif not (payload.get("registered_here") or payload.get("restored_registration")
-              or payload.get("sync_installed_accounts")) and len(installations) != 1:
+    elif not (payload.get("registered_here") or payload.get("restored_registration")) and len(installations) != 1:
         # Imported registrations require one unambiguous installation choice.
         # Do not let a later refresh silently promote a different account.
         payload.pop("connect_installations", None)
@@ -858,10 +854,6 @@ async def _save_connection_intent_installations(
     # Source writes and this non-secret receipt share the same database commit.
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
         raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
-    if payload.get("repair_webhook"):
-        if not can_repair_webhook or not payload.get("sync_installed_accounts"):
-            raise fail("Authorize webhook recovery again as a platform administrator.", 403)
-        await _repair_app_webhook(db, payload["app"], target_scope)
     primary = sources[0]
     receipt = {
         "stage": "connected", "saved_installation": True, "purpose": "solution",
@@ -882,7 +874,6 @@ async def refresh_installations(
     *,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
     updated_by: str | None = None,
-    can_repair_webhook: bool = False,
 ) -> GitAppSetupResponse:
     row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
     if payload["stage"] == "connected":
@@ -900,7 +891,7 @@ async def refresh_installations(
     connected = await _save_connection_intent_installations(
         db, row, setup_id, payload,
         authorize_connection_scope=authorize_connection_scope,
-        updated_by=updated_by, can_repair_webhook=can_repair_webhook,
+        updated_by=updated_by,
     )
     if connected is not None:
         return connected

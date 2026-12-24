@@ -317,14 +317,15 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		auth_kind: "app",
 		repositories: [repository],
 	};
-	const installations = accounts.map(({ id, account }) => ({
-		...source,
-		id: String(id),
-		installation_id: id,
-		installation_account: account,
-		name: account,
-		repositories: id === 23 ? [repository] : [],
-	}));
+	const installations = () =>
+		liveAccounts.map(({ id, account }) => ({
+			...source,
+			id: String(id),
+			installation_id: id,
+			installation_account: account,
+			name: account,
+			repositories: id === 23 ? [repository] : [],
+		}));
 	let holdInventory = Promise.resolve();
 	let liveAccounts = accounts;
 	let saved = false;
@@ -340,10 +341,10 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 				return route.fulfill({
 					json: {
 						installations: { "77": liveAccounts },
-						connections: saved ? installations : [],
+						connections: saved ? installations() : [],
 						access: saved
 							? Object.fromEntries(
-									installations.map((c) => [
+									installations().map((c) => [
 										c.id,
 										{
 											status: "verified",
@@ -448,8 +449,15 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		page.getByText("new-installation", { exact: true }),
 	).toBeVisible();
 	await expect(
-		page.getByRole("button", { name: "Authorize Accounts" }),
-	).toBeVisible();
+		page.getByRole("button", {
+			name: /Authorize Accounts|Sync Installed Accounts|^Connect$/,
+		}),
+	).toHaveCount(0);
+	await page.reload();
+	await expect(
+		page.getByRole("button", { name: /4 Installations/ }),
+	).toHaveCount(1);
+	await expect(page.getByText("Authorization Required")).toHaveCount(0);
 });
 
 test("reconnects an earlier registered App without re-entering its IDs", async ({

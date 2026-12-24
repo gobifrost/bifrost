@@ -77,6 +77,15 @@ async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwa
     response = await client.get("/api/github/connections", params={"all_scopes": "true"})
     _check_response(response, "Could not read GitHub connections")
 
+    inventory = response.json()
+    rows = inventory["connections"]
+    for row in rows:
+        live = inventory.get("access", {}).get(str(row["id"]))
+        if live:
+            row["access"] = live
+            if live.get("account"):
+                row["installation_account"] = live["account"]
+
     def render(rows: list[dict[str, Any]]) -> None:
         if not rows:
             click.echo("No saved GitHub connections.")
@@ -84,8 +93,17 @@ async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwa
             access = "Read and write" if row["can_write"] else "Read only"
             if row.get("workspace_bound"):
                 access = "Workspace Sync"
+            live = row.get("access", {})
             if not row["enabled"]:
                 access = "Disconnected"
+            elif live.get("status") == "revoked":
+                access = "Access revoked"
+            elif live.get("status") == "unverified":
+                access = "Access unverified"
+            elif live.get("contents") == "read" and row["can_write"]:
+                access = "Write access lost"
+            elif live.get("contents") == "write" and not row["can_write"]:
+                access = "Solutions only"
             click.echo(f"{row['id']}  {row.get('name') or row['app_name']}  {access}")
 
             click.echo(f"  Scope {row.get('organization_id') or 'Global'}")
@@ -96,7 +114,7 @@ async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwa
             for binding in row.get("solution_bindings", []):
                 click.echo(f"  Solution {binding['name']}  {binding['id']}  {binding['repository']}")
 
-    output_result(response.json()["connections"], ctx=ctx, human=render)
+    output_result(rows, ctx=ctx, human=render)
 
 
 @connections_group.command("save-app")

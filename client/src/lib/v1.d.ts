@@ -22964,16 +22964,6 @@ export interface components {
         };
         /** GitAppReuseRequest */
         GitAppReuseRequest: {
-            /**
-             * Sync Installed Accounts
-             * @default false
-             */
-            sync_installed_accounts: boolean;
-            /**
-             * Repair Webhook
-             * @default false
-             */
-            repair_webhook: boolean;
             /** Source Id */
             source_id?: string | null;
             /** Organization Id */
@@ -23100,11 +23090,13 @@ export interface components {
              * Format: uuid
              */
             source_id: string;
+            /** Webhook Secret */
+            webhook_secret?: string | null;
             /**
-             * Webhook Secret
-             * Format: password
+             * Repair
+             * @default false
              */
-            webhook_secret: string;
+            repair: boolean;
             /** Organization Id */
             organization_id?: string | null;
         };
@@ -33499,6 +33491,8 @@ export interface components {
         };
         /** SolutionGitSource */
         SolutionGitSource: {
+            /** Installation Slug */
+            installation_slug?: string | null;
             /**
              * Id
              * Format: uuid

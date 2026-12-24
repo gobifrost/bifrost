@@ -168,16 +168,21 @@ class GitAppAuthorizeResponse(BaseModel):
 
 
 class GitAppReuseRequest(BaseModel):
-    sync_installed_accounts: bool = False
-    repair_webhook: bool = False
     source_id: UUID | None = None
     organization_id: UUID | None = None
 
 
 class GitAppWebhookSetupRequest(BaseModel):
     source_id: UUID
-    webhook_secret: SecretStr = Field(min_length=20, max_length=256)
+    webhook_secret: SecretStr | None = Field(default=None, min_length=20, max_length=256)
+    repair: bool = False
     organization_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def require_one_operation(self):
+        if self.repair == (self.webhook_secret is not None):
+            raise ValueError("Choose webhook repair or supply the existing secret.")
+        return self
 
 
 class SolutionTokenRequest(BaseModel):
@@ -194,6 +199,7 @@ class GitHubSolutionBinding(BaseModel):
 
 
 class SolutionGitSource(BaseModel):
+    installation_slug: str | None = None
     id: UUID
     app_name: str
     app_id: int | None = None

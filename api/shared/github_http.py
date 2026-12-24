@@ -1,0 +1,60 @@
+"""Retry policy shared by GitHub App and Git data requests."""
+import asyncio
+import math
+import random
+import re
+import time
+from email.utils import parsedate_to_datetime
+
+import httpx
+
+
+def rate_limited(response: httpx.Response) -> bool:
+    return response.status_code == 429 or (
+        response.status_code == 403 and (
+            response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers
+        )
+    )
+
+
+def retry_delay(response: httpx.Response) -> int | None:
+    """Honor the later applicable deadline. Never shorten a server-directed wait."""
+    waits = []
+    after = response.headers.get("Retry-After")
+    if isinstance(after, str):
+        try:
+            waits.append(int(after) if after.isdecimal() else math.ceil(parsedate_to_datetime(after).timestamp() - time.time()))
+        except (ValueError, TypeError, OverflowError, OSError):
+            waits.append(60)
+    reset = response.headers.get("X-RateLimit-Reset")
+    if rate_limited(response) and isinstance(reset, str) and reset.isdecimal() and len(reset) <= 12:
+        waits.append(math.ceil(int(reset) - time.time()))
+    if waits:
+        return max(0, *waits)
+    return 60 if rate_limited(response) else None
+
+
+async def github_request(client: httpx.AsyncClient, method: str, url: str, **kwargs) -> httpx.Response:
+    """Retry reads and installation token minting only. Leave long waits to the caller."""
+    safe = method in {"GET", "HEAD"} or (
+        method == "POST" and re.fullmatch(r"https://api[.]github[.]com/app/installations/[1-9][0-9]*/access_tokens", url)
+    )
+    attempts = 3 if safe else 1
+    deadline = time.monotonic() + 8
+    for attempt in range(attempts):
+        delay = random.uniform(0.1, 0.25) * 2**attempt
+        try:
+            response = await client.request(method=method, url=url, **kwargs)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            if attempt + 1 == attempts or time.monotonic() + delay > deadline:
+                raise
+        else:
+            if attempt + 1 == attempts or (
+                response.status_code not in {408, 500, 502, 503, 504} and not rate_limited(response)
+            ):
+                return response
+            delay += retry_delay(response) or 0
+            if delay > 2.5 or time.monotonic() + delay > deadline:
+                return response
+        await asyncio.sleep(delay)
+    raise AssertionError("Unreachable")

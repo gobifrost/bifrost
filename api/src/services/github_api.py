@@ -18,6 +18,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from shared.github_http import github_request, rate_limited
 from src.core.log_safety import log_safe
 
 logger = logging.getLogger(__name__)
@@ -433,7 +434,7 @@ class GitHubAPIClient:
 
         async with http_client(self.timeout) as client:
             try:
-                response = await client.request(
+                response = await github_request(client,
                     method=method,
                     url=url,
                     headers=headers,
@@ -447,15 +448,13 @@ class GitHubAPIClient:
                         status_code=401,
                     )
 
+                if rate_limited(response):
+                    reset_time = response.headers.get("X-RateLimit-Reset", "unknown")
+                    raise GitHubRateLimitError(
+                        f"GitHub rate limit exceeded. Resets at: {reset_time}",
+                        status_code=response.status_code,
+                    )
                 if response.status_code == 403:
-                    # Check if it's a rate limit error
-                    remaining = response.headers.get("X-RateLimit-Remaining", "unknown")
-                    if remaining == "0":
-                        reset_time = response.headers.get("X-RateLimit-Reset", "unknown")
-                        raise GitHubRateLimitError(
-                            f"GitHub rate limit exceeded. Resets at: {reset_time}",
-                            status_code=403,
-                        )
                     raise GitHubAuthError(
                         "Access forbidden. Check token permissions.",
                         status_code=403,

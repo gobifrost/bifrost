@@ -68,12 +68,8 @@ export const disconnectSolutionGitSource = (
 export const reuseSolutionGitApp = (
 	organizationId: string | null,
 	sourceId?: string,
-	syncInstalledAccounts = false,
-	repairWebhook = false,
 ) =>
 	request<GitAppSetup>("/api/github/app/reuse", {
-		...(repairWebhook ? { repair_webhook: true } : {}),
-		...(syncInstalledAccounts ? { sync_installed_accounts: true } : {}),
 		organization_id: organizationId,
 		source_id: sourceId ?? null,
 	});
@@ -308,14 +304,16 @@ export function saveSolutionToken(
 export function configureGitAppWebhook(
 	sourceId: string,
 	scope: string | null,
-	webhookSecret: string,
+	webhookSecret: string | null,
 ) {
 	return request<components["schemas"]["GitAppWebhookSetupResponse"]>(
 		"/api/github/app/webhook",
 		{
 			source_id: sourceId,
 			organization_id: scope,
-			webhook_secret: webhookSecret,
+			...(webhookSecret === null
+				? { repair: true }
+				: { repair: false, webhook_secret: webhookSecret }),
 		} satisfies components["schemas"]["GitAppWebhookSetupRequest"],
 	);
 }

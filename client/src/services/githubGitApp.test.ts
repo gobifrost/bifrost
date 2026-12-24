@@ -219,6 +219,7 @@ it("keeps Solution credentials in scoped request bodies", async () => {
 			{
 				source_id: "source",
 				organization_id: "org",
+				repair: false,
 				webhook_secret: "fixture-only",
 			},
 		],
@@ -400,15 +401,14 @@ it("does not redirect or reuse the installation after the API rejects the callba
 	}
 });
 
-it("only requests all installed accounts on explicit sync", async () => {
+it("only requests signing repair on explicit confirmation", async () => {
 	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
-	await reuseSolutionGitApp("org", "source", true, true);
+	await configureGitAppWebhook("source", "org", null);
 	expect(
 		JSON.parse(vi.mocked(authFetch).mock.calls[0][1]?.body as string),
 	).toEqual({
 		source_id: "source",
 		organization_id: "org",
-		sync_installed_accounts: true,
-		repair_webhook: true,
+		repair: true,
 	});
 });

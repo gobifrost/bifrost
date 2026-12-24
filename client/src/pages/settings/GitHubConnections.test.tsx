@@ -583,21 +583,37 @@ it("picks up GitHub repository additions on focus without reauthorizing a saved 
 	expect(authorizeGitApp).not.toHaveBeenCalled();
 });
 
-it("confirms the scope before authorizing all installed accounts", async () => {
+it("shows incomplete checks without requesting OAuth and confirms webhook repair separately", async () => {
 	const user = userEvent.setup();
-	vi.mocked(reuseSolutionGitApp).mockResolvedValue({
-		setup_id: "sync",
-		stage: "authorization",
-		purpose: "solution",
-		registration_saved: false,
-		allow_workspace_write: false,
-		expires_at: "2030-01-01",
-		installations: [],
-		repositories: [],
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [{ ...source, app_id: 77 }],
+		access: { source: { status: "verified", contents: "read" } },
+		installations: {
+			"77": [
+				{ id: 1, account: "Team" },
+				{ id: 2, account: "Second" },
+			],
+		},
 	});
-	vi.mocked(authorizeGitApp).mockResolvedValue({
-		authorization_url: "https://github.com/login/oauth/authorize",
-	});
+	renderWithProviders(<ManagedConnections />);
+	expect(await screen.findByText("Second")).toBeVisible();
+	expect(screen.getByText("Access Unverified")).toBeVisible();
+	expect(screen.queryByText("Authorize Accounts")).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Repair Webhook" }));
+	expect(screen.getByRole("alertdialog")).toHaveTextContent(
+		"replace the webhook secret",
+	);
+	expect(configureGitAppWebhook).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: "Restore Signing" }));
+	expect(configureGitAppWebhook).toHaveBeenCalledWith("source", "home", null);
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
+	expect(authorizeGitApp).not.toHaveBeenCalled();
+});
+
+it("closes duplicate setup after GitHub returns", async () => {
 	const {
 		connections: [source],
 	} = await listGitHubConnections();
@@ -606,56 +622,120 @@ it("confirms the scope before authorizing all installed accounts", async () => {
 		installations: {
 			"77": [
 				{ id: 1, account: "Team" },
-				{ id: 2, account: "Second" },
-				{ id: 3, account: "Third" },
+				{ id: 2, account: "Other" },
 			],
 		},
 	});
-	renderWithProviders(<ManagedConnections />);
+	function Returned() {
+		const [open, setOpen] = useState(true);
+		return (
+			<GitHubConnections
+				open={open}
+				setOpen={setOpen}
+				onClose={vi.fn()}
+				callbackSetup={{
+					app_id: 77,
+					setup_id: "pending",
+					purpose: "solution",
+					source_organization_id: "home",
+					stage: "repository",
+					registration_saved: false,
+					allow_workspace_write: false,
+					expires_at: "2030-01-01",
+					installations: [
+						{ id: 1, account: "Team" },
+						{ id: 2, account: "Other" },
+					],
+					repositories: [],
+				}}
+			/>
+		);
+	}
+	renderWithProviders(<Returned />);
 	expect(
-		await screen.findByRole("button", { name: /3 Installations/ }),
-	).toHaveAttribute("aria-expanded", "true");
-	expect(screen.getByText("Second")).toBeVisible();
-	expect(screen.getByText("Third")).toBeVisible();
-	expect(screen.queryByText("Sync Installed Accounts")).toBeNull();
-	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
-	await user.click(
-		screen.getByRole("button", { name: "Authorize Accounts" }),
-	);
-	expect(screen.getByRole("alertdialog")).toHaveTextContent(
-		"webhook signing",
-	);
-	expect(screen.getByRole("alertdialog")).toHaveTextContent(
-		"Solutions in Home",
-	);
-	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
-	await user.click(
-		screen.getByRole("button", { name: "Authorize on GitHub" }),
-	);
-	expect(reuseSolutionGitApp).toHaveBeenCalledWith(
-		"home",
-		"source",
-		true,
-		true,
-	);
-	expect(authorizeGitApp).toHaveBeenCalledWith("sync");
+		await screen.findByRole("button", { name: /2 Installations/ }),
+	).toBeVisible();
+	expect(screen.queryByText("Authorize Accounts")).toBeNull();
+	expect(screen.queryByText("Setup")).toBeNull();
+	expect(screen.queryByRole("switch")).toBeNull();
 });
 
-it("offers the existing connection's account action instead of repeating setup after GitHub returns", async () => {
+it("opens the managed App installation picker directly without creating another draft", async () => {
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [
+			{ ...source, app_id: 77, installation_slug: "northwind-sync" },
+		],
+		access: { source: { status: "verified", contents: "read" } },
+	});
+	renderWithProviders(<ManagedConnections />);
+	await userEvent.click(
+		await screen.findByRole("button", { name: /Manage connection for/ }),
+	);
+	const add = await screen.findByRole("menuitem", {
+		name: "Add Installation",
+	});
+	expect(add).toHaveAttribute(
+		"href",
+		"https://github.com/apps/northwind-sync/installations/new",
+	);
+	expect(add).toHaveAttribute("target", "_blank");
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
+	expect(authorizeGitApp).not.toHaveBeenCalled();
+});
+
+it("keeps a revoked account distinct from the remaining verified installation", async () => {
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [
+			{ ...source, app_id: 77, webhook_enabled: true },
+			{
+				...source,
+				app_id: 77,
+				webhook_enabled: true,
+				id: "lost",
+				installation_id: 2,
+				name: "Old",
+				repositories: [],
+			},
+		],
+		installations: { "77": [{ id: 1, account: "Team" }] },
+		access: {
+			source: { status: "verified", contents: "write" },
+			lost: { status: "revoked" },
+		},
+	});
+	renderWithProviders(<ManagedConnections />);
+	expect(await screen.findByText("1 Account Needs Attention")).toBeVisible();
+	expect(screen.queryByText("Access Revoked")).toBeNull();
+	await userEvent.click(
+		screen.getByRole("button", { name: /1 Active Installation/ }),
+	);
+	expect(screen.getByText("Access Revoked")).toBeVisible();
+	expect(screen.getByText("Solutions Only")).toBeVisible();
+});
+
+it("preserves the choice of an additional installation on a scoped callback", async () => {
 	const {
 		connections: [source],
 	} = await listGitHubConnections();
 	vi.mocked(listGitHubConnections).mockResolvedValue({
 		connections: [{ ...source, app_id: 77 }],
+		installations: {},
 	});
+	const setOpen = vi.fn();
 	renderWithProviders(
 		<GitHubConnections
 			open
-			setOpen={vi.fn()}
+			setOpen={setOpen}
 			onClose={vi.fn()}
 			callbackSetup={{
 				app_id: 77,
-				setup_id: "pending",
+				setup_id: "customer",
 				purpose: "solution",
 				source_organization_id: "home",
 				stage: "repository",
@@ -670,9 +750,7 @@ it("offers the existing connection's account action instead of repeating setup a
 			}}
 		/>,
 	);
-	expect(
-		await screen.findByRole("button", { name: "Authorize Accounts" }),
-	).toBeVisible();
-	expect(screen.queryByText("Setup")).toBeNull();
-	expect(screen.queryByRole("switch")).toBeNull();
+	expect(await screen.findByText("Setup")).toBeVisible();
+	expect(setOpen).not.toHaveBeenCalledWith(false);
+	expect(authorizeGitApp).not.toHaveBeenCalled();
 });

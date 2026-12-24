@@ -1,0 +1,45 @@
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from shared import github_http as http
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,path", [("GET", "/app"), ("POST", "/app/installations/17/access_tokens")])
+async def test_transient_errors_recover_with_bounded_jitter(monkeypatch, method, path):
+    sleep = AsyncMock()
+    monkeypatch.setattr(http.asyncio, "sleep", sleep)
+    client = AsyncMock()
+    client.request.side_effect = [httpx.ReadTimeout("timeout"), httpx.Response(503), httpx.Response(200)]
+    result = await http.github_request(client, method, "https://api.github.com" + path)
+    assert result.status_code == 200 and client.request.await_count == 3
+    first, second = [call.args[0] for call in sleep.await_args_list]
+    assert 0.1 <= first <= 0.25 and 0.2 <= second <= 0.5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,status,headers", [
+    ("PATCH", 503, {}), ("POST", 500, {}), ("GET", 403, {}), ("GET", 401, {}), ("GET", 404, {}),
+    ("GET", 429, {"Retry-After": "15"}), ("GET", 403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "150"}),
+])
+async def test_never_replay_writes_denials_or_long_waits(monkeypatch, method, status, headers):
+    monkeypatch.setattr(http.time, "time", lambda: 100)
+    client = AsyncMock()
+    client.request.return_value = httpx.Response(status, headers=headers)
+    result = await http.github_request(client, method, "https://api.github.com/app/hook/config")
+    assert result.status_code == status
+    client.request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_retry_after_http_date_and_exhaustion(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(http.asyncio, "sleep", sleep)
+    monkeypatch.setattr(http.time, "time", lambda: 100)
+    client = AsyncMock()
+    client.request.return_value = httpx.Response(429, headers={"Retry-After": "Thu, 01 Jan 1970 00:01:41 GMT"})
+    result = await http.github_request(client, "GET", "https://api.github.com/app")
+    assert result.status_code == 429 and client.request.await_count == 3
+    assert all(call.args[0] >= 1 for call in sleep.await_args_list)
