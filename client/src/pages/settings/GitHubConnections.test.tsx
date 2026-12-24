@@ -183,6 +183,19 @@ it("groups App installations by App and scope, then manages the selected account
 		screen.getAllByRole("group", { name: "Acme App · Home" }),
 	).toHaveLength(1);
 
+	expect(screen.queryByText(/Installed on/i)).toBeNull();
+	await user.click(
+		screen.getByRole("button", {
+			name: "Manage connection for Acme App · Home",
+		}),
+	);
+	expect(
+		screen.getByRole("menuitem", { name: "Add Installation" }),
+	).toBeVisible();
+	expect(
+		screen.getByRole("menuitem", { name: "Revoke Authorization" }),
+	).toBeVisible();
+	await user.keyboard("{Escape}");
 	await user.click(screen.getByText("Acme App"));
 	expect(card).toHaveAttribute("open");
 	expect(screen.getByText("octo-personal")).toBeVisible();
@@ -386,4 +399,32 @@ it("opens the token form directly from a Solution setup link", () => {
 		screen.getByRole("switch", { name: "Use a Personal Access Token" }),
 	).toBeChecked();
 	expect(screen.getByLabelText("Personal Access Token")).toBeVisible();
+});
+
+it("reuses the scoped App and refuses an unexpected installation destination", async () => {
+	vi.mocked(reuseSolutionGitApp).mockResolvedValue({
+		setup_id: "s",
+		stage: "authorization",
+		purpose: "solution",
+		allow_workspace_write: false,
+		expires_at: "2030-01-01",
+		installations: [],
+		repositories: [],
+		install_url: "https://other.example/apps/team/installations/new",
+	});
+	const user = userEvent.setup();
+	renderWithProviders(<ManagedConnections />);
+	await user.click(
+		await screen.findByRole("button", {
+			name: "Manage connection for App · Home",
+		}),
+	);
+	await user.click(
+		screen.getByRole("menuitem", { name: "Add Installation" }),
+	);
+	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "source");
+	expect(await screen.findByRole("alert")).toHaveTextContent(
+		"installation link",
+	);
+	expect(authorizeGitApp).not.toHaveBeenCalled();
 });

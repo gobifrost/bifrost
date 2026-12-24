@@ -261,7 +261,8 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 	const app = page
 		.getByRole("group", { name: /Bifrost Fixture App/ })
 		.locator("summary");
-	await expect(app).toContainText("Installed on thin-git-app");
+	await expect(app).toContainText("1 Installation");
+	await expect(app).not.toContainText("Installed on");
 	const connections = await api.get(
 		"/api/github/connections?all_scopes=true",
 	);
@@ -282,6 +283,28 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 		expect(
 			await (await api.get("/api/github/config")).json(),
 		).toMatchObject({ configured: false });
+		const manage = page.getByRole("button", {
+			name: /Manage connection for Bifrost Fixture App/,
+		});
+		await manage.click();
+		await page.route(
+			"https://github.com/apps/fixture-git-app/installations/new",
+			(route) =>
+				route.fulfill({
+					status: 302,
+					headers: {
+						location: new URL("/settings/github", page.url()).href,
+					},
+				}),
+		);
+		const installRequest = page.waitForRequest(
+			"https://github.com/apps/fixture-git-app/installations/new",
+		);
+		await page.getByRole("menuitem", { name: "Add Installation" }).click();
+		await installRequest;
+		await expect(
+			page.getByRole("button", { name: "Authorize With GitHub" }),
+		).toBeVisible();
 		await app.click();
 		await page
 			.getByRole("button", { name: "Manage access for thin-git-app" })
