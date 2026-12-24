@@ -64,6 +64,11 @@ def compile_to_sql(expr: Expr, user: Any) -> ColumnElement:
 def _compile_node(node: Any, user: Any) -> ColumnElement:
     if isinstance(node, dict):
         keys = set(node.keys())
+        if keys == {"exists"}:
+            # Only server-prepared predicates belonging to this exact AST are usable.
+            spec = node["exists"]
+            prepared = getattr(user, "_policy_lookups", {}).get(id(spec))
+            return prepared[1] if prepared is not None and prepared[0] is spec else sa_false()
         if keys == {"user"}:
             return _resolve_user_to_literal(user, node["user"])
         if keys == {"authority"}:

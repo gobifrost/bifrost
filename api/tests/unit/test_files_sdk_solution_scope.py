@@ -186,3 +186,10 @@ async def test_read_versioned_returns_content_and_version_from_one_read(monkeypa
     assert requests[0][2]["binary"] is False
     assert requests[0][2]["path"] == "state.json"
     assert requests[0][2]["location"] == "finance"
+
+
+@pytest.mark.asyncio
+async def test_create_only_refuses_unsigned_condition(capture_file_sdk_urls):
+    set_execution_context(_make_context(solution_id=None))
+    with pytest.raises(RuntimeError, match="create-only"):
+        await files_sdk.files.get_signed_url("x.txt", create_only=True)

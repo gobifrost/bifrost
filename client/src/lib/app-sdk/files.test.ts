@@ -283,6 +283,34 @@ describe("files web SDK", () => {
 		).toEqual([false]);
 	});
 
+	it("forwards signed create-only headers and never completes a rejected PUT", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(okJson({
+				url: "https://s3/upload",
+				headers: { "If-None-Match": "*" },
+				path: "_repo/new.txt",
+				expires_in: 60,
+			}))
+			.mockResolvedValueOnce(new Response(null, { status: 412 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(files.upload("new.txt", "hello", { createOnly: true }))
+			.rejects.toThrow("412");
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body).create_only).toBe(true);
+		expect(new Headers(fetchMock.mock.calls[1][1].headers).get("If-None-Match")).toBe("*");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("refuses an unconditional URL from an older server", async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(okJson({
+			url: "https://s3/upload", path: "_repo/new.txt", expires_in: 60,
+		}));
+		vi.stubGlobal("fetch", fetchMock);
+		await expect(files.upload("new.txt", "hello", { createOnly: true }))
+			.rejects.toThrow("create-only");
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
 	it("upload uses a signed PUT URL and does not call workflow endpoints", async () => {
 		const fetchMock = vi
 			.fn()

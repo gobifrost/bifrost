@@ -26,6 +26,8 @@ KNOWN_USER_FIELDS: Final[frozenset[str]] = frozenset({
     "is_platform_admin",
     "is_provider_org",
     "is_external",
+    "organization_created_at",
+    "organization_is_active",
     "role_ids",
     "role_names",
 })
@@ -51,6 +53,8 @@ def _validate_operand(
     depth: int = 0,
     path: str = "$",
     extra_ref_namespaces: Mapping[str, frozenset[str] | None] | None = None,
+    *,
+    allow_exists: bool = False,
 ) -> None:
     """Recursively validate that a node is a literal, reference, or expression."""
     if depth >= _DEPTH_LIMIT:
@@ -72,6 +76,11 @@ def _validate_operand(
         raise ValueError(f"{path}: unexpected operand type: {type(node).__name__}")
 
     keys = set(node.keys())
+    if keys == {"exists"}:
+        if not allow_exists:
+            raise ValueError(f"{path}: exists requires a positive and/or branch or root")
+        _validate_exists(node["exists"], path)
+        return
     if extra_ref_namespaces and len(keys) == 1:
         namespace = next(iter(keys))
         allowed_fields = extra_ref_namespaces.get(namespace)
@@ -128,7 +137,34 @@ def _validate_operand(
         depth=depth,
         path=path,
         extra_ref_namespaces=extra_ref_namespaces,
+        allow_exists=allow_exists,
     )
+
+
+def _validate_exists(spec: Any, path: str) -> None:
+    """Only match named target fields against the current file or row."""
+    if not isinstance(spec, dict) or spec.keys() - {"table", "where", "active_organization_field"}:
+        raise ValueError(f"{path}.exists: unexpected lookup fields")
+    for name in ("table", "active_organization_field"):
+        if name == "table" or name in spec:
+            if not isinstance(spec.get(name), str) or not spec[name].strip():
+                raise ValueError(f"{path}.exists: invalid {name}")
+    where = spec.get("where")
+    if not isinstance(where, dict) or set(where) != {"and"}:
+        raise ValueError(f"{path}.exists.where: expected an exact conjunction")
+    conditions = where["and"]
+    if not isinstance(conditions, list) or not 1 <= len(conditions) <= 16:
+        raise ValueError(f"{path}.exists.where: expected 1 to 16 field matches")
+    for term in conditions:
+        pair = term["eq"] if isinstance(term, dict) and set(term) == {"eq"} else None
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError(f"{path}.exists.where: expected eq with two operands")
+        for operand, namespace in zip(pair, ("row", "subject"), strict=True):
+            if not isinstance(operand, dict) or set(operand) != {namespace}:
+                raise ValueError(f"{path}.exists.where: expected a {namespace} reference")
+            field = operand[namespace]
+            if not isinstance(field, str) or not field.strip():
+                raise ValueError(f"{path}.exists.where: invalid {namespace} field")
 
 
 def _validate_op_node(
@@ -137,6 +173,8 @@ def _validate_op_node(
     depth: int,
     path: str,
     extra_ref_namespaces: Mapping[str, frozenset[str] | None] | None = None,
+    *,
+    allow_exists: bool,
 ) -> None:
     if op in _LOGIC_OPS - {"not"}:
         if not isinstance(value, list) or len(value) < 2:
@@ -147,6 +185,7 @@ def _validate_op_node(
                 depth + 1,
                 f"{path}.{op}[{i}]",
                 extra_ref_namespaces=extra_ref_namespaces,
+                allow_exists=allow_exists,
             )
         return
     if op == "not":
@@ -284,7 +323,7 @@ class Expr(RootModel[dict]):
 
     @model_validator(mode="after")
     def _validate(self):
-        _validate_operand(self.root, extra_ref_namespaces={"authority": _TABLE_AUTHORITIES})
+        _validate_operand(self.root, allow_exists=True, extra_ref_namespaces={"authority": _TABLE_AUTHORITIES})
         return self
 
 
@@ -304,8 +343,16 @@ class FileExpr(RootModel[dict]):
             self.root,
             depth=0,
             path="$",
+            allow_exists=True,
             extra_ref_namespaces={"file": None, "authority": _FILE_AUTHORITIES},
         )
+        for spec in lookup_specs(self.root):
+            pairs = [term["eq"] for term in spec["where"]["and"]]
+            if sorted(right["subject"] for _, right in pairs) != ["location", "path"]:
+                raise ValueError("File exists must match both location and path")
+            fields = {left["row"] for left, _ in pairs}
+            if len(fields) != 2 or any("." in name for name in fields):
+                raise ValueError("File exists requires two distinct top-level fields")
         return self
 
 
@@ -320,6 +367,15 @@ class PolicyRuleRef(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
 
+def lookup_specs(node: Any):
+    """Yield only positive policy lookups, never arbitrary literal data."""
+    if isinstance(node, dict):
+        if "exists" in node:
+            yield node["exists"]
+        for child in node.get("and", node.get("or", [])):
+            yield from lookup_specs(child)
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -327,6 +383,16 @@ class Policy(BaseModel):
     description: str | None = None
     actions: list[Action] = Field(min_length=1)
     when: Expr | None = None
+
+    @model_validator(mode="after")
+    def _check_lookup(self):
+        if self.when is not None:
+            for spec in lookup_specs(self.when.root):
+                if self.actions != ["read"]:
+                    raise ValueError("Table lookups require a read-only policy")
+                if not any(term["eq"][0]["row"] == "id" for term in spec["where"]["and"]):
+                    raise ValueError("Table lookups must match the target document id")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -354,6 +420,10 @@ class FilePolicyRule(BaseModel):
     description: str | None = None
     actions: list[FileAction] = Field(min_length=1)
     when: FileExpr | None = None
+    max_signed_url_ttl: int | None = Field(
+        default=None, ge=1, le=604800, strict=True, exclude_if=lambda value: value is None,
+        description="Maximum signed URL lifetime in seconds for the prefix and actions, across all rules.",
+    )
 
     @model_validator(mode="before")
     @classmethod

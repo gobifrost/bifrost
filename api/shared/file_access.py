@@ -192,6 +192,20 @@ async def _policy_organization_id(
         return _NO_POLICY_ORGANIZATION
 
 
+@dataclass
+class SigningLimits:
+    """Request-local ceiling. An additional allow rule cannot lift a prefix cap."""
+
+    expires_in: int
+
+    def restrict(self, policies: Any, action: str) -> None:
+        from src.models.contracts.policies import FilePolicyRule
+
+        for rule in policies.policies:
+            if isinstance(rule, FilePolicyRule) and action in rule.actions and rule.max_signed_url_ttl is not None:
+                self.expires_in = min(self.expires_in, rule.max_signed_url_ttl)
+
+
 async def authorize_file_policy(
     caller_or_ctx: Any,
     *,
@@ -203,6 +217,7 @@ async def authorize_file_policy(
     solution_id: UUID | None = None,
     organization_id: UUID | None | object = _USE_CONTEXT_SOLUTION_ID,
     policy_cache: Any = None,
+    signing_limits: SigningLimits | None = None,
 ) -> bool:
     """Evaluate file policy access (non-final per-tier probe, no audit)."""
     from src.services.file_policy_service import FilePolicyService
@@ -259,6 +274,8 @@ async def authorize_file_policy(
         principal=decision.principal,
         allowed=decision.allowed,
     )
+    if decision.allowed and signing_limits is not None:
+        signing_limits.restrict(decision.policies, policy_action)
     return decision.allowed
 
 
@@ -311,6 +328,7 @@ async def require_file_policy(
     solution_id: UUID | None = None,
     organization_id: UUID | None | object = _USE_CONTEXT_SOLUTION_ID,
     policy_cache: Any = None,
+    signing_limits: SigningLimits | None = None,
 ) -> None:
     allowed = await authorize_file_policy(
         caller_or_ctx,
@@ -321,6 +339,7 @@ async def require_file_policy(
         solution_id=solution_id,
         organization_id=organization_id,
         policy_cache=policy_cache,
+        signing_limits=signing_limits,
     )
     if not allowed:
         await deny_file_policy(

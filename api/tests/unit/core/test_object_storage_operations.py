@@ -136,11 +136,32 @@ async def test_signed_upload_binds_the_exact_content_length(length):
 
 
 @pytest.mark.asyncio
+async def test_signed_upload_can_require_a_new_object():
+    from urllib.parse import parse_qs, urlsplit
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as client:
+        signed = await S3ObjectStore("bucket", _transport(client)).signed_request(
+            "upload.txt", "PUT", create_only=True,
+        )
+
+    headers = parse_qs(urlsplit(signed.url).query)["X-Amz-SignedHeaders"][0].split(";")
+    assert "if-none-match" in headers
+    assert signed.headers["If-None-Match"] == "*"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("method,length", [("GET", 12), ("PUT", -1), ("PUT", True)])
 async def test_signed_content_length_rejects_invalid_options(method, length):
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as client:
         with pytest.raises(ValueError):
             await S3ObjectStore("bucket", _transport(client)).signed_request("key", method, content_length=length)
+
+
+@pytest.mark.asyncio
+async def test_signed_get_rejects_create_only():
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as client:
+        with pytest.raises(ValueError, match="Create-only"):
+            await S3ObjectStore("bucket", _transport(client)).signed_request("key", "GET", create_only=True)
 
 
 @pytest.mark.asyncio

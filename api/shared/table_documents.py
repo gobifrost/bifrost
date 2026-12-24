@@ -91,7 +91,15 @@ async def check_table_action_or_403(
         table.organization_id,
         table.solution_id,
     )
-    allowed = evaluate_action(action, policies, row, user)
+    if action == "read" and getattr(user, "_policy_lookups", None):
+        # Apply the same correlated read predicate as list and aggregate reads.
+        read_filter = compile_read_filter(policies, user)
+        allowed = read_filter is not None and bool(await db.scalar(
+            select(Document.id).where(Document.table_id == table.id, Document.id == row["id"],
+                                      Document.updated_at == datetime.fromisoformat(row["updated_at"]), read_filter)
+        ))
+    else:
+        allowed = evaluate_action(action, policies, row, user)
     await record_table_policy(db, table, policies, user, action=action, allowed=allowed)
     if allowed:
         return

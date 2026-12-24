@@ -21641,6 +21641,11 @@ export interface components {
             /** Actions */
             actions: ("read" | "write" | "delete" | "list")[];
             when?: components["schemas"]["FileExpr"] | null;
+            /**
+             * Max Signed Url Ttl
+             * @description Maximum signed URL lifetime in seconds for the prefix and actions, across all rules.
+             */
+            max_signed_url_ttl?: number | null;
         };
         /** FilePolicySetRequest */
         FilePolicySetRequest: {
@@ -32306,6 +32311,11 @@ export interface components {
              * @description Org scope. Required for non-workspace, non-uploads locations.
              */
             scope?: string | null;
+            /**
+             * Create Only
+             * @description Require a new object for this signed PUT
+             */
+            create_only?: boolean;
             /**
              * Expires In
              * @description URL expiration in seconds (maximum 7 days)
