@@ -620,3 +620,31 @@ async def test_consumed_installation_is_not_a_repository_selection(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await app.select_repository(AsyncMock(), uuid4(), 7, 91, "actor", None, "operator")
     assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize("stage", ["authorization", "installation", "repository", "ready"])
+def test_only_owned_registrations_survive_authorization_expiry(stage):
+    payload = {"stage": stage, "registered_here": True,
+               "app": {"id": 1, "client_id": "id", "private_key": "key", "client_secret": "secret"},
+               "expires_at": (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()}
+    assert app.setup_response(uuid4(), payload).recovery == "reauthorize"
+    assert not app._registration_saved({**payload, "stage": "connected"})
+    assert not app._registration_saved({**payload, "connection_source_id": "copy"})
+    assert not app._registration_saved({**payload, "registered_here": False})
+    assert not app._registration_saved({**payload, "app": {"id": 1, "client_id": "id"}})
+
+
+@pytest.mark.asyncio
+async def test_reconnect_rechecks_original_scope_before_authorizing(monkeypatch):
+    now = datetime.now(timezone.utc)
+    target = uuid4()
+    payload = {"purpose": "solution", "source_scope": str(target), "stage": "repository",
+               "registered_here": True, "connect_installations": True,
+               "app": {"id": 1, "client_id": "id", "private_key": "key", "client_secret": "secret"},
+               "expires_at": (now - timedelta(minutes=5)).isoformat()}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, payload)))
+    check = AsyncMock(side_effect=HTTPException(403, "denied"))
+    with pytest.raises(HTTPException) as exc:
+        await app.authorize_setup(AsyncMock(), uuid4(), "actor", uuid4(), authorize_connection_scope=check)
+    assert exc.value.status_code == 403
+    check.assert_awaited_once_with(target)

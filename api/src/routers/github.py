@@ -15,7 +15,7 @@ from shared.solution_git_sources import authorize_source_scope, query_scope
 from shared.models import (
     GitAppAuthorizeResponse, GitAppCallbackRequest, GitAppConnectionRequest, GitAppExistingRequest, GitAppInstallationRequest,
     GitAppManifestRequest, GitAppManifestResponse, GitAppRepositoryRequest,
-    GitAppSetupRequest, GitAppSetupResponse,
+    GitAppAuthorizeRequest, GitAppSetupHistory, GitAppSetupRequest, GitAppSetupResponse,
     GitAppReuseRequest, GitAppWebhookSetupRequest, GitAppWebhookSetupResponse,
     GitHubConnectionUpdate, GitHubConnections, GitHubWorkspaceConnectionRequest,
     SolutionTokenRequest,
@@ -112,14 +112,14 @@ def _github_client(db, config):
     return GitHubAPIClient(config.token, token_provider=_credential_provider(db, config), installation_auth=config.auth_kind == "app")
 
 
-@router.get("/app/setup", response_model=GitAppSetupResponse | None)
+@router.get("/app/setup", response_model=GitAppSetupHistory | None)
 async def get_app_setup(user: CurrentActiveUser, ctx: Context, db: DbSession, purpose: Literal["workspace", "solution"] = "workspace"):
     return await github_git_app.latest_setup(db, str(user.user_id), ctx.org_id, purpose)
 
 
 @router.delete("/app/setup/{setup_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_app_setup(setup_id: uuid.UUID, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    await github_git_app.delete_setup(db, setup_id, scope=ctx.org_id)
+    await github_git_app.delete_setup(db, setup_id, user_id=str(user.user_id), scope=ctx.org_id)
 
 
 @router.post("/app/manifest", response_model=GitAppManifestResponse)
@@ -150,8 +150,12 @@ async def finish_app_manifest(body: GitAppCallbackRequest, user: CurrentActiveUs
 
 
 @router.post("/app/authorize", response_model=GitAppAuthorizeResponse)
-async def authorize_app(body: GitAppSetupRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
-    return GitAppAuthorizeResponse(authorization_url=await github_git_app.authorize_setup(db, body.setup_id, str(user.user_id), ctx.org_id))
+async def authorize_app(body: GitAppAuthorizeRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
+    return GitAppAuthorizeResponse(authorization_url=await github_git_app.authorize_setup(
+        db, body.setup_id, str(user.user_id), ctx.org_id, replacement=body.replacement,
+        installation_state=body.installation_state,
+        authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
+    ))
 
 
 @router.post("/app/authorize/complete", response_model=GitAppSetupResponse)

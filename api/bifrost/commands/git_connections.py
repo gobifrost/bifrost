@@ -283,15 +283,20 @@ async def setup_status(
         "app_name": setup.get("app_name"),
         "expires_at": setup["expires_at"],
         "expired": expired,
+        "registration_saved": setup.get("registration_saved", False),
+        "recovery": setup.get("recovery"),
         "installations": [] if expired else setup.get("installations", []),
         "source_organization_id": setup.get("source_organization_id"),
         "source_id": setup.get("source_id"),
     }
+    status = setup["stage"].replace("_", " ").title()
+    if expired:
+        status = "Authorization Required" if result["registration_saved"] else "Setup Expired"
     output_result(
         result, ctx=ctx,
         human=lambda row: click.echo(
             f"{row['app_name'] or 'GitHub App'}  "
-            f"{'Setup Expired' if row['expired'] else row['stage'].replace('_', ' ').title()}  "
+            f"{status}  "
             f"{row['setup_id']}" + "".join(
                 f"\n  Installation {item['id']}  {item['account']}" for item in row["installations"]
             )

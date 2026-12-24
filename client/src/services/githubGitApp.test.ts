@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	gitAppInstallationUrl,
 	getInstallationSettings,
 	saveGitAppConnection,
 	saveSolutionToken,
@@ -17,7 +18,6 @@ import {
 	reuseSolutionGitApp,
 	createGitApp,
 	authorizeGitApp,
-	configureExistingGitApp,
 	refreshGitAppInstallations,
 	listGitAppRepositories,
 	selectGitAppRepository,
@@ -51,15 +51,6 @@ describe("GitHub App setup service", () => {
 			public: false,
 			workflows: false,
 		});
-		await configureExistingGitApp({
-			purpose: "workspace",
-			connect_installations: false,
-			allow_workspace_write: true,
-			app_id: 1,
-			client_id: "client",
-			private_key: "key",
-			client_secret: "secret",
-		});
 		await authorizeGitApp("setup");
 		await refreshGitAppInstallations("setup");
 		await listGitAppRepositories("setup", 10);
@@ -69,7 +60,6 @@ describe("GitHub App setup service", () => {
 		expect(vi.mocked(authFetch).mock.calls.map((call) => call[0])).toEqual([
 			"/api/github/app/setup",
 			"/api/github/app/manifest",
-			"/api/github/app/existing",
 			"/api/github/app/authorize",
 			"/api/github/app/installations",
 			"/api/github/app/repositories",
@@ -78,31 +68,31 @@ describe("GitHub App setup service", () => {
 			"/api/github/app/authorize/complete",
 		]);
 		expect(
-			JSON.parse(vi.mocked(authFetch).mock.calls[5][1]?.body as string),
+			JSON.parse(vi.mocked(authFetch).mock.calls[4][1]?.body as string),
 		).toEqual({ setup_id: "setup", installation_id: 10 });
 	});
 
-	it("clears callback secrets before passing them to the API", () => {
+	it("clears callback secrets before passing them to the API", async () => {
 		window.history.replaceState(
 			{},
 			"",
 			"/settings/github?code=one-use&state=manifest.state&installation_id=9",
 		);
-		expect(takeGitAppCallback()).toEqual({
+		expect(await takeGitAppCallback()).toEqual({
 			code: "one-use",
 			state: "manifest.state",
 		});
 		expect(window.location.search).toBe("");
-		expect(takeGitAppCallback()).toBeNull();
+		expect(await takeGitAppCallback()).toBeNull();
 	});
 
-	it("reports denial after removing the callback query", () => {
+	it("reports denial after removing the callback query", async () => {
 		window.history.replaceState(
 			{},
 			"",
 			"/settings/github?error=access_denied&state=oauth.state",
 		);
-		expect(() => takeGitAppCallback()).toThrow("cancelled");
+		await expect(takeGitAppCallback()).rejects.toThrow("cancelled");
 		expect(window.location.search).toBe("");
 	});
 
@@ -119,6 +109,7 @@ describe("GitHub App setup service", () => {
 				);
 			});
 		submitGitAppManifest({
+			registration_saved: false,
 			allow_workspace_write: true,
 			purpose: "workspace",
 			setup_id: "id",
@@ -137,6 +128,7 @@ describe("GitHub App setup service", () => {
 	it("rejects external registration and authorization destinations", () => {
 		expect(() =>
 			submitGitAppManifest({
+				registration_saved: false,
 				allow_workspace_write: true,
 				purpose: "workspace",
 				setup_id: "id",
@@ -265,4 +257,150 @@ it("looks up the installation for the selected connection and scope", async () =
 		"/api/github/connections/source/installation?organization_id=org",
 		undefined,
 	);
+});
+
+it("sends replacement credentials only in the authenticated authorization body", async () => {
+	vi.mocked(authFetch).mockResolvedValue(
+		new Response(
+			JSON.stringify({
+				authorization_url: "https://github.com/login/oauth/authorize",
+			}),
+		),
+	);
+	const replacement = { private_key: "fixture", client_secret: "fixture" };
+	await authorizeGitApp("legacy", replacement);
+	expect(authFetch).toHaveBeenCalledWith(
+		"/api/github/app/authorize",
+		expect.objectContaining({
+			method: "POST",
+			body: JSON.stringify({ setup_id: "legacy", replacement }),
+		}),
+	);
+});
+
+it("binds the installation return to this tab's signed OAuth state and consumes it once", async () => {
+	vi.mocked(authFetch).mockResolvedValueOnce(
+		Response.json({
+			authorization_url:
+				"https://github.com/login/oauth/authorize?state=oauth.signed",
+		}),
+	);
+	const link = await gitAppInstallationUrl({
+		setup_id: "setup",
+		purpose: "solution",
+		registration_saved: true,
+		allow_workspace_write: false,
+		stage: "authorization",
+		expires_at: "later",
+		repositories: [],
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	});
+	expect(link).toBe(
+		"https://github.com/apps/example/installations/new?state=oauth.signed",
+	);
+	const callback = (state: string) => {
+		window.history.replaceState(
+			{},
+			"",
+			"/settings/github?code=one&installation_id=22&state=" + state,
+		);
+		return takeGitAppCallback();
+	};
+	expect(await callback("oauth.other")).not.toHaveProperty("installation");
+	expect(await callback("oauth.signed")).toEqual({
+		code: "one",
+		state: "oauth.signed",
+		installation: 22,
+	});
+	expect(await callback("oauth.signed")).not.toHaveProperty("installation");
+});
+
+it("continues an older installation through GitHub consent and keeps the selected account", async () => {
+	const authorization_url =
+		"https://github.com/login/oauth/authorize?state=oauth.older";
+	vi.mocked(authFetch).mockResolvedValueOnce(
+		Response.json({ authorization_url }),
+	);
+	await gitAppInstallationUrl({
+		setup_id: "old",
+		purpose: "solution",
+		registration_saved: false,
+		allow_workspace_write: false,
+		stage: "authorization",
+		expires_at: "later",
+		repositories: [],
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	});
+	const fresh = "https://github.com/login/oauth/authorize?state=oauth.fresh";
+	vi.mocked(authFetch).mockResolvedValueOnce(
+		Response.json({ authorization_url: fresh }),
+	);
+	const assign = vi.fn();
+	const href = new URL(
+		"/settings/github?state=oauth.older&installation_id=34",
+		window.location.href,
+	).href;
+	vi.stubGlobal("location", { href, assign });
+	try {
+		expect(await takeGitAppCallback()).toBeNull();
+		expect(assign).toHaveBeenCalledWith(fresh);
+		expect(authFetch).toHaveBeenLastCalledWith(
+			"/api/github/app/authorize",
+			expect.objectContaining({
+				body: JSON.stringify({
+					setup_id: "old",
+					installation_state: "oauth.older",
+				}),
+			}),
+		);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+	window.history.replaceState(
+		{},
+		"",
+		"/settings/github?state=oauth.fresh&code=one",
+	);
+	expect(await takeGitAppCallback()).toEqual({
+		state: "oauth.fresh",
+		code: "one",
+		installation: 34,
+	});
+});
+
+it("does not redirect or reuse the installation after the API rejects the callback", async () => {
+	const authorization_url =
+		"https://github.com/login/oauth/authorize?state=oauth.expired";
+	vi.mocked(authFetch)
+		.mockResolvedValueOnce(Response.json({ authorization_url }))
+		.mockResolvedValueOnce(
+			Response.json({ detail: "Expired callback" }, { status: 403 }),
+		);
+	await gitAppInstallationUrl({
+		setup_id: "old",
+		purpose: "solution",
+		registration_saved: false,
+		allow_workspace_write: false,
+		stage: "authorization",
+		expires_at: "later",
+		repositories: [],
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	});
+	const assign = vi.fn();
+	const href = new URL(
+		"/settings/github?state=oauth.expired&installation_id=34",
+		window.location.href,
+	).href;
+	vi.stubGlobal("location", { href, assign });
+	try {
+		await expect(takeGitAppCallback()).rejects.toThrow("Expired callback");
+		expect(await takeGitAppCallback()).toBeNull();
+		expect(assign).not.toHaveBeenCalled();
+		expect(authFetch).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

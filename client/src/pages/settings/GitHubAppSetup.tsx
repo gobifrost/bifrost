@@ -1,23 +1,25 @@
 import { Github } from "@/components/icons/GithubIcon";
-import { ArrowUpRight, Clock3, Building2, Settings2 } from "lucide-react";
+import { ArrowUpRight, Building2, Settings2 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+
 import { Badge } from "@/components/ui/badge";
 
 import { Switch } from "@/components/ui/switch";
+import { GitHubRegistrationLink } from "./GitHubRegistrationLink";
 import { GitHubCredentialRemoval } from "./GitHubCredentialRemoval";
 import { GitHubHelp } from "./GitHubHelp";
 import { GitHubResourceSelect } from "./GitHubResourceSelect";
 import {
 	getGitAppSetup,
+	gitAppInstallationUrl,
 	saveGitAppConnection,
 	deleteGitAppSetup,
 	createGitApp,
-	configureExistingGitApp,
+	reuseSolutionGitApp,
 	authorizeGitApp,
 	refreshGitAppInstallations,
 	listGitAppRepositories,
@@ -40,6 +42,12 @@ const setupLabels: Record<GitAppSetup["stage"], string> = {
 	ready: "Ready to Connect",
 	connected: "Connected",
 };
+
+function expiredStatus(setup: GitAppSetup, reconnect: boolean) {
+	if (reconnect) return "Authorization Required";
+	if (setup.recovery === "replace_credentials") return "Credentials Missing";
+	return setup.registration_saved ? "Authorization Paused" : "Setup Expired";
+}
 
 export function GitHubAppSetup({
 	onReady,
@@ -85,7 +93,7 @@ export function GitHubAppSetup({
 }) {
 	const initialized = useRef<boolean | null>(null);
 	const fieldsId = useId();
-	const methodId = useId();
+	const [attempts, setAttempts] = useState<GitAppSetup[]>([]);
 	const [setup, setSetup] = useState<GitAppSetup | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(true);
@@ -93,7 +101,9 @@ export function GitHubAppSetup({
 	const [allowWrite, setAllowWrite] = useState(false);
 	const [manage, setManage] = useState(false);
 	const [showMigration, setShowMigration] = useState<boolean | null>(null);
-	const [confirmingRemove, setConfirmingRemove] = useState(false);
+	const [confirmingRemove, setConfirmingRemove] = useState<string | null>(
+		null,
+	);
 	const [loadedAt, setLoadedAt] = useState<number | null>(null);
 	const [owner, setOwner] = useState("");
 	const [ownerType, setOwnerType] = useState<"organization" | "user">(
@@ -102,10 +112,8 @@ export function GitHubAppSetup({
 	const [name, setName] = useState("Bifrost Git Sync");
 	const [isPublic, setPublic] = useState(false);
 	const [workflows, setWorkflows] = useState(false);
-	const [manual, setManual] = useState(false);
-	const [appId, setAppId] = useState("");
-	const [clientId, setClientId] = useState("");
-	const [privateKey, setPrivateKey] = useState("");
+	const [recovering, setRecovering] = useState(false);
+	const [privateKey, setPrivateKey] = useState<File | null>(null);
 	const [clientSecret, setClientSecret] = useState("");
 	const [installation, setInstallation] = useState("");
 	const [repository, setRepository] = useState("");
@@ -176,14 +184,21 @@ export function GitHubAppSetup({
 	function showSetup(next: GitAppSetup | null) {
 		setSetup(next);
 		setLoadedAt(Date.now());
-		setConfirmingRemove(false);
+		setConfirmingRemove(null);
 	}
 
 	async function removeSetup() {
-		if (!setup) return;
+		if (!setup || !confirmingRemove) return;
 		await perform(async () => {
-			await deleteGitAppSetup(setup.setup_id);
-			showSetup(null);
+			await deleteGitAppSetup(confirmingRemove);
+			const remaining = attempts.filter(
+				(item) => item.setup_id !== confirmingRemove,
+			);
+			setAttempts(remaining);
+			setConfirmingRemove(null);
+			if (confirmingRemove !== setup.setup_id) return;
+			showSetup(remaining[0] ?? null);
+			clearRecovery();
 			setManage(false);
 			setRefreshFailed(false);
 			returningFromGitHub.current = false;
@@ -198,25 +213,29 @@ export function GitHubAppSetup({
 		openGitAppAuthorization(authorization_url);
 	}
 
-	async function verifyApp() {
+	function clearRecovery() {
+		setRecovering(false);
+		setPrivateKey(null);
+		setClientSecret("");
+	}
+
+	async function replaceCredentials(current: GitAppSetup) {
+		if (!privateKey || !clientSecret) return;
+		if (privateKey.size > 32768) {
+			setError("Choose a private key file smaller than 32 KB.");
+			return;
+		}
 		await perform(async () => {
-			const current = await configureExistingGitApp({
-				app_id: Number(appId),
-				client_id: clientId,
-				private_key: privateKey,
-				client_secret: clientSecret,
-				purpose,
-				allow_workspace_write: purpose === "workspace" || allowWrite,
-				connect_installations: purpose === "solution",
-				...(purpose === "solution"
-					? {
-							organization_id: connectionScope,
-						}
-					: {}),
-			});
-			setPrivateKey("");
-			setClientSecret("");
-			showSetup(current);
+			const { authorization_url } = await authorizeGitApp(
+				current.setup_id,
+				{
+					private_key: await privateKey.text(),
+					client_secret: clientSecret,
+				},
+			);
+			clearRecovery();
+			resetSelection();
+			openGitAppAuthorization(authorization_url);
 		});
 	}
 
@@ -251,7 +270,16 @@ export function GitHubAppSetup({
 		new Date(setup.expires_at).getTime() <= loadedAt;
 
 	const onReturn = useEffectEvent(() => {
-		if (!setup || refreshing) return;
+		if (!setup) {
+			if (
+				document.visibilityState === "visible" &&
+				hideRegistration &&
+				!connectedWithApp &&
+				initialSetup === undefined
+			)
+				setReturnPending(true);
+			return;
+		}
 		if (document.visibilityState !== "visible") {
 			if (setup.stage === "repository")
 				returningFromGitHub.current = true;
@@ -261,7 +289,7 @@ export function GitHubAppSetup({
 		if (
 			returningFromGitHub.current ||
 			setup.stage === "installation" ||
-			(setup.stage === "repository" && !repository && !installation) ||
+			setup.stage === "repository" ||
 			setup.stage === "authorization"
 		) {
 			returningFromGitHub.current = false;
@@ -279,6 +307,33 @@ export function GitHubAppSetup({
 	const refreshOnReturn = useEffectEvent(() => {
 		setReturnPending(false);
 		if (
+			!setup &&
+			hideRegistration &&
+			!connectedWithApp &&
+			initialSetup === undefined
+		) {
+			loadSetup();
+			return;
+		}
+		if (
+			expired &&
+			setup &&
+			!setup.recovery &&
+			setup.app_id &&
+			!connectedWithApp
+		) {
+			void perform(async () => {
+				const latest = await getGitAppSetup(purpose);
+				const current =
+					latest &&
+					[latest, ...(latest.other_setups ?? [])].find(
+						(item) => item.setup_id === setup.setup_id,
+					);
+				if (current) showSetup(current);
+			});
+			return;
+		}
+		if (
 			!expired &&
 			!connectedWithApp &&
 			setup &&
@@ -289,10 +344,17 @@ export function GitHubAppSetup({
 			refreshAccess();
 	});
 	useEffect(() => {
-		if (!returnPending || pending || hidden || confirmingRemove) return;
+		if (
+			!returnPending ||
+			pending ||
+			hidden ||
+			confirmingRemove ||
+			refreshing
+		)
+			return;
 		const frame = window.requestAnimationFrame(refreshOnReturn);
 		return () => window.cancelAnimationFrame(frame);
-	}, [returnPending, pending, hidden, confirmingRemove]);
+	}, [returnPending, pending, hidden, confirmingRemove, refreshing]);
 
 	function loadSetup() {
 		void perform(async () => {
@@ -300,9 +362,32 @@ export function GitHubAppSetup({
 			let current: GitAppSetup | null | undefined;
 			if (purpose === "workspace") {
 				try {
-					const callback = takeGitAppCallback();
+					const callback = await takeGitAppCallback();
 					if (callback) {
 						current = await completeGitAppCallback(callback);
+						// Only a verified, explicitly selected installation can be added.
+						const added = current.installations.find(
+							(item) => item.id === callback.installation,
+						);
+						if (
+							added &&
+							current.purpose === "solution" &&
+							current.stage === "repository"
+						) {
+							const source = await saveGitAppConnection({
+								setup_id: current.setup_id,
+								installation_id: added.id,
+								organization_id:
+									current.source_organization_id ?? null,
+								name: added.account,
+								allow_workspace_write: false,
+							});
+							current = {
+								...current,
+								stage: "connected",
+								source_id: source.id,
+							};
+						}
 						onPurposeDetected?.(
 							current.purpose ?? "workspace",
 							current,
@@ -320,17 +405,21 @@ export function GitHubAppSetup({
 			}
 			if (current === undefined && !connectedWithApp) {
 				try {
-					current =
-						initialSetup !== undefined
-							? initialSetup
-							: await getGitAppSetup(purpose);
-					if (
-						current?.purpose === "solution" &&
-						resumeSourceScope !== undefined &&
-						(current.source_organization_id ?? null) !==
-							resumeSourceScope
-					)
-						current = null;
+					if (initialSetup !== undefined) current = initialSetup;
+					else {
+						const latest = await getGitAppSetup(purpose);
+						const rows = latest
+							? [latest, ...(latest.other_setups ?? [])].filter(
+									(item) =>
+										item.stage !== "connected" &&
+										(resumeSourceScope === undefined ||
+											(item.source_organization_id ??
+												null) === resumeSourceScope),
+								)
+							: [];
+						setAttempts(rows);
+						current = rows[0] ?? null;
+					}
 				} catch (caught) {
 					setSetupReadFailed(true);
 					throw caught;
@@ -342,23 +431,24 @@ export function GitHubAppSetup({
 			}
 			if (current?.purpose === "solution")
 				onSourceScopeDetected?.(current.source_organization_id ?? null);
-			showSetup(current ?? null);
 			if (
 				(current?.stage === "authorization" ||
-					(current?.stage === "installation" &&
-						!initialSetup &&
-						purpose === "solution")) &&
+					(!initialSetup &&
+						(current?.stage === "installation" ||
+							current?.stage === "repository"))) &&
 				Date.parse(current.expires_at) > Date.now()
 			) {
 				try {
 					acceptAccess(
 						await refreshGitAppInstallations(current.setup_id),
 					);
+					setRefreshFailed(false);
 				} catch (caught) {
+					showSetup(current);
 					setRefreshFailed(true);
 					throw caught;
 				}
-			}
+			} else showSetup(current ?? null);
 		});
 	}
 
@@ -371,6 +461,13 @@ export function GitHubAppSetup({
 	}, [connectedWithApp]);
 
 	const activeSetup = setup?.stage !== "connected" ? setup : null;
+	const rows = activeSetup
+		? attempts.length
+			? attempts.map((row) =>
+					row.setup_id === activeSetup.setup_id ? activeSetup : row,
+				)
+			: [activeSetup]
+		: [];
 	if (
 		hidden ||
 		(connectedWithApp && !error) ||
@@ -402,9 +499,15 @@ export function GitHubAppSetup({
 		activeSetup?.stage === "registration_needs_review";
 	const authorizationRequired = activeSetup?.stage === "authorization";
 	const installationRequired = activeSetup?.stage === "installation";
+	const needsInstall =
+		authorizationRequired &&
+		activeSetup.registration_saved &&
+		!!activeSetup.install_url &&
+		!activeSetup.installations.length &&
+		!refreshFailed;
 	function statusLabel(current: GitAppSetup) {
-		if (expired) return "Setup Expired";
 		if (refreshing) return "Checking Access";
+		if (needsInstall) return "Installation Required";
 		if (refreshFailed) return "Access Unverified";
 		if (loadingRepositories) return "Loading Repositories…";
 		if (canPickRepository && !selectedRepository) return "Authorized";
@@ -451,7 +554,7 @@ export function GitHubAppSetup({
 	return (
 		<section
 			aria-label="GitHub App Setup"
-			className="@container min-w-0 space-y-4 border-t pt-4"
+			className="@container min-w-0 space-y-3"
 			aria-busy={pending}
 		>
 			{migrationButton}
@@ -481,7 +584,259 @@ export function GitHubAppSetup({
 					Loading GitHub App setup…
 				</p>
 			)}
-			{activeSetup && (
+			{rows.length > 1 && (
+				<h4 className="text-sm font-medium">Pending Connections</h4>
+			)}
+			{rows.map((next) => {
+				const selected = activeSetup?.setup_id === next.setup_id;
+				const ended = Date.parse(next.expires_at) <= (loadedAt ?? 0);
+				if (selected && !ended) return null;
+				const scope =
+					next.purpose === "solution"
+						? (next.source_organization_id ?? null)
+						: (homeScope ?? null);
+				const savedApp =
+					!next.registration_saved && next.app_id
+						? connections?.find(
+								(source) =>
+									source.app_id === next.app_id &&
+									source.enabled &&
+									source.organization_id === scope,
+							)
+						: undefined;
+				const reconnect =
+					!!savedApp ||
+					next.recovery === "reauthorize" ||
+					(next.registration_saved && next.stage !== "ready");
+				const label = next.app_name ?? "App Registration";
+				return (
+					<div
+						key={next.setup_id}
+						role="group"
+						aria-label={label}
+						className="min-w-0 rounded-lg border bg-muted/20 p-3"
+					>
+						<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+							<div className="flex min-w-0 flex-1 items-center gap-2">
+								<Github
+									aria-hidden="true"
+									className="size-4 shrink-0 text-primary"
+								/>
+								<div className="min-w-0">
+									<div className="text-sm font-medium [overflow-wrap:anywhere]">
+										{label}
+									</div>
+									<div className="text-xs text-muted-foreground">
+										{next.purpose === "workspace" &&
+											"Workspace Sync · "}
+										<span>
+											{ended
+												? expiredStatus(next, reconnect)
+												: setupLabels[next.stage]}
+										</span>
+									</div>
+								</div>
+							</div>
+							<div className="col-start-1 row-start-2 pl-6 empty:hidden @sm:col-start-2 @sm:row-start-1 @sm:pl-0">
+								{!ended ? (
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={pending}
+										onClick={() => {
+											resetSelection();
+											clearRecovery();
+											setManage(false);
+											setRefreshFailed(false);
+											setError(null);
+											returningFromGitHub.current = false;
+											setReturnPending(false);
+											showSetup(next);
+											if (
+												next.stage ===
+													"authorization" &&
+												Date.parse(next.expires_at) >
+													Date.now()
+											) {
+												void perform(async () =>
+													acceptAccess(
+														await refreshGitAppInstallations(
+															next.setup_id,
+														),
+													),
+												);
+											}
+										}}
+									>
+										Continue
+									</Button>
+								) : reconnect ? (
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={pending}
+										onClick={() =>
+											void perform(async () => {
+												const current = savedApp
+													? await reuseSolutionGitApp(
+															scope,
+															savedApp.workspace_bound
+																? undefined
+																: savedApp.id,
+														)
+													: next;
+												await authorize(
+													current.setup_id,
+												);
+											})
+										}
+									>
+										Reconnect <ArrowUpRight />
+									</Button>
+								) : next.recovery === "replace_credentials" &&
+								  !(recovering && selected) ? (
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={pending}
+										onClick={() => {
+											clearRecovery();
+											resetSelection();
+											showSetup(next);
+											setError(null);
+											setRecovering(true);
+										}}
+									>
+										Replace Credentials
+									</Button>
+								) : null}
+							</div>
+							<div className="col-start-2 row-start-1 @sm:col-start-3">
+								<GitHubCredentialRemoval
+									setup={next}
+									appName={label}
+									target="setup"
+									open={confirmingRemove === next.setup_id}
+									pending={pending}
+									error={error}
+									onOpenChange={(open) => {
+										setError(null);
+										setConfirmingRemove(
+											open ? next.setup_id : null,
+										);
+									}}
+									onRemove={() => void removeSetup()}
+								/>
+							</div>
+						</div>
+						{ended &&
+							!reconnect &&
+							(!next.recovery || (selected && recovering)) && (
+								<div className="mt-3 space-y-3 text-sm">
+									{next.registration_saved ? (
+										<p className="text-muted-foreground">
+											Your App is saved. A repository
+											operation may still be running.
+											Reconnect when it finishes.
+										</p>
+									) : !next.recovery ? (
+										<p className="text-muted-foreground">
+											Check the App owner’s Developer
+											Settings before starting again. This
+											setup has no reusable registration.
+										</p>
+									) : (
+										<>
+											<p className="text-muted-foreground">
+												Bifrost no longer has this App’s
+												credentials. You can keep the
+												existing App and its
+												installations.
+											</p>
+											<fieldset
+												className="space-y-3"
+												disabled={pending}
+											>
+												<p>
+													In the App owner’s GitHub
+													Developer Settings, generate
+													a new private key and client
+													secret for this App. You’ll
+													authorize access on GitHub
+													next.
+												</p>
+
+												<GitHubRegistrationLink
+													setup={next}
+												/>
+												<Label
+													htmlFor={fieldsId + "-pem"}
+												>
+													New Private Key (.pem)
+												</Label>
+												<Input
+													id={fieldsId + "-pem"}
+													type="file"
+													accept=".pem"
+													onChange={(event) =>
+														setPrivateKey(
+															event.target
+																.files?.[0] ??
+																null,
+														)
+													}
+												/>
+												<Label
+													htmlFor={
+														fieldsId + "-secret"
+													}
+												>
+													New Client Secret
+												</Label>
+												<Input
+													id={fieldsId + "-secret"}
+													type="password"
+													autoComplete="off"
+													value={clientSecret}
+													onChange={(event) =>
+														setClientSecret(
+															event.target.value,
+														)
+													}
+												/>
+												<div className="flex flex-wrap gap-2">
+													<Button
+														size="sm"
+														disabled={
+															!privateKey ||
+															!clientSecret
+														}
+														onClick={() =>
+															void replaceCredentials(
+																next,
+															)
+														}
+													>
+														Continue to GitHub{" "}
+														<ArrowUpRight />
+													</Button>
+													<Button
+														size="sm"
+														variant="ghost"
+														onClick={clearRecovery}
+													>
+														Cancel
+													</Button>
+												</div>
+											</fieldset>
+										</>
+									)}
+								</div>
+							)}
+					</div>
+				);
+			})}
+			{activeSetup && !expired && (
 				<div className="min-w-0 rounded-lg border bg-muted/20">
 					<div className="flex items-center gap-3 p-4">
 						<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -505,10 +860,26 @@ export function GitHubAppSetup({
 											: "secondary"
 								}
 							>
-								{expired && <Clock3 aria-hidden="true" />}
 								{statusLabel(activeSetup)}
 							</Badge>
 						</div>
+						{(manage || registrationReview) && (
+							<GitHubCredentialRemoval
+								setup={activeSetup}
+								appName={activeSetup.app_name ?? "this App"}
+								target="setup"
+								open={confirmingRemove === activeSetup.setup_id}
+								pending={pending}
+								error={error}
+								onOpenChange={(open) => {
+									setError(null);
+									setConfirmingRemove(
+										open ? activeSetup.setup_id : null,
+									);
+								}}
+								onRemove={() => void removeSetup()}
+							/>
+						)}
 						{!expired && (
 							<Button
 								size="icon-sm"
@@ -542,7 +913,7 @@ export function GitHubAppSetup({
 								/>
 							</div>
 						)}
-					{purpose === "solution" && hideRegistration && (
+					{!expired && purpose === "solution" && hideRegistration && (
 						<div className="space-y-1 px-4 pb-3">
 							<Label htmlFor={fieldsId + "-saved-scope"}>
 								Bifrost Organization
@@ -635,12 +1006,6 @@ export function GitHubAppSetup({
 								</ul>
 							</div>
 						)}
-					{expired && (
-						<p className="px-4 pb-4 text-sm text-muted-foreground">
-							Remove this draft to start again. Saved connections
-							and installations on GitHub are unchanged.
-						</p>
-					)}
 					{!expired && (manage || refreshFailed) && (
 						<div className="flex flex-wrap items-center gap-3 border-t p-4 text-sm">
 							<a
@@ -652,7 +1017,7 @@ export function GitHubAppSetup({
 							>
 								Revoke Authorization
 							</a>
-							{!authorizationRequired && (
+							{refreshFailed && !authorizationRequired && (
 								<Button
 									variant="outline"
 									size="sm"
@@ -663,11 +1028,11 @@ export function GitHubAppSetup({
 										)
 									}
 								>
-									Reauthorize Account <ArrowUpRight />
+									Reconnect <ArrowUpRight />
 								</Button>
 							)}
 							<p className="basis-full text-xs text-muted-foreground">
-								Setup expires{" "}
+								Authorization session expires{" "}
 								{new Date(
 									activeSetup.expires_at,
 								).toLocaleString()}
@@ -681,149 +1046,27 @@ export function GitHubAppSetup({
 				!connectedWithApp &&
 				(!pending || !!activeSetup) && (
 					<div className="space-y-4">
-						{registrationReview && (
+						{registrationReview ? (
 							<div className="space-y-2 text-sm">
 								<p>
 									Registration may have completed. Check the
-									account you chose in GitHub. If the App
-									exists, use its credentials to resume.
+									App owner’s Developer Settings before
+									creating another App.
 								</p>
-								{!manual && <RegistrationLinks />}
-							</div>
-						)}
-						<div className="space-y-2">
-							<Label htmlFor={methodId}>
-								GitHub App Registration
-							</Label>
-							<GitHubResourceSelect
-								id={methodId}
-								value={
-									manual
-										? "existing"
-										: registrationReview
-											? ""
-											: "new"
-								}
-								placeholder="Select a Setup Method"
-								disabled={pending}
-								onChange={(value) => {
-									setManual(value === "existing");
-									setAllowWrite(false);
-									setWorkflows(false);
-								}}
-								options={[
-									...(registrationReview
-										? []
-										: [
-												{
-													value: "new",
-													label: "Create a New App",
-												},
-											]),
-									{
-										value: "existing",
-										label: "Import an Unmanaged App",
-									},
-								]}
-							/>
-						</div>
-						{!registrationReview && (
-							<p className="text-sm text-muted-foreground">
-								{manual
-									? "For a connected App, open its account settings. Only import credentials for an unmanaged App."
-									: "Register the App with its owner on GitHub."}
-							</p>
-						)}
-						{purpose === "solution" && !registrationReview && (
-							<p className="text-sm text-muted-foreground">
-								{manual
-									? "After authorization, a single installation connects automatically. If several are available, choose one."
-									: "Authorizing connects every installation of this new App visible to your GitHub account."}{" "}
-								Repository approvals and Workspace Sync stay
-								unchanged.
-							</p>
-						)}
-						{manual ? (
-							<fieldset
-								disabled={pending}
-								className="min-w-0 space-y-4"
-							>
 								<RegistrationLinks />
-								<div className="grid gap-4 @lg:grid-cols-2">
-									<div className="space-y-2">
-										<Label htmlFor={`${fieldsId}-id`}>
-											App ID
-										</Label>
-										<Input
-											id={`${fieldsId}-id`}
-											inputMode="numeric"
-											value={appId}
-											onChange={(event) =>
-												setAppId(event.target.value)
-											}
-										/>
-									</div>
-									<div className="space-y-2">
-										<Label
-											htmlFor={`${fieldsId}-client-id`}
-										>
-											Client ID
-										</Label>
-										<Input
-											id={`${fieldsId}-client-id`}
-											value={clientId}
-											onChange={(event) =>
-												setClientId(event.target.value)
-											}
-										/>
-									</div>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor={`${fieldsId}-key`}>
-										Private Key
-									</Label>
-									<Textarea
-										id={`${fieldsId}-key`}
-										className="min-h-24"
-										spellCheck={false}
-										autoComplete="off"
-										value={privateKey}
-										onChange={(event) =>
-											setPrivateKey(event.target.value)
-										}
-									/>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor={`${fieldsId}-secret`}>
-										Client Secret
-									</Label>
-									<Input
-										id={`${fieldsId}-secret`}
-										type="password"
-										autoComplete="off"
-										value={clientSecret}
-										onChange={(event) =>
-											setClientSecret(event.target.value)
-										}
-									/>
-								</div>
-								<div className="flex justify-end border-t pt-4">
-									<Button
-										disabled={
-											pending ||
-											!appId ||
-											!clientId ||
-											!privateKey ||
-											!clientSecret
-										}
-										onClick={() => void verifyApp()}
-									>
-										Verify Existing App
-									</Button>
-								</div>
-							</fieldset>
+							</div>
 						) : (
-							!registrationReview && (
+							<>
+								{purpose === "solution" && (
+									<p className="text-sm text-muted-foreground">
+										Bifrost keeps the encrypted App
+										credentials until you remove the
+										connection. Authorizing connects the
+										installations you can access. Repository
+										approvals and Workspace Sync stay
+										unchanged.
+									</p>
+								)}
 								<fieldset
 									disabled={pending}
 									className="min-w-0 space-y-4"
@@ -1012,7 +1255,7 @@ export function GitHubAppSetup({
 										</Button>
 									</div>
 								</fieldset>
-							)
+							</>
 						)}
 					</div>
 				)}
@@ -1031,12 +1274,21 @@ export function GitHubAppSetup({
 						<Button
 							disabled={pending}
 							onClick={() =>
-								void perform(() =>
-									authorize(activeSetup.setup_id),
-								)
+								void perform(async () => {
+									if (needsInstall)
+										window.location.assign(
+											await gitAppInstallationUrl(
+												activeSetup,
+											),
+										);
+									else await authorize(activeSetup.setup_id);
+								})
 							}
 						>
-							Authorize With GitHub <ArrowUpRight />
+							{needsInstall
+								? "Install & Authorize"
+								: "Authorize With GitHub"}{" "}
+							<ArrowUpRight />
 						</Button>
 					)}
 					{installationRequired && !refreshFailed && (
@@ -1152,22 +1404,6 @@ export function GitHubAppSetup({
 						)}
 					</div>
 				)}
-			{activeSetup && (expired || manage || registrationReview) && (
-				<div className="flex justify-end border-t pt-3">
-					<GitHubCredentialRemoval
-						appName={activeSetup.app_name ?? "this App"}
-						target="setup"
-						open={confirmingRemove}
-						pending={pending}
-						error={error}
-						onOpenChange={(open) => {
-							setError(null);
-							setConfirmingRemove(open);
-						}}
-						onRemove={() => void removeSetup()}
-					/>
-				</div>
-			)}
 		</section>
 	);
 }

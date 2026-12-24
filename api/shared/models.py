@@ -93,6 +93,16 @@ class GitAppSetupRequest(BaseModel):
     setup_id: UUID
 
 
+class GitAppReplacementCredentials(BaseModel):
+    private_key: SecretStr = Field(min_length=1, max_length=32768)
+    client_secret: SecretStr = Field(min_length=1, max_length=256)
+
+
+class GitAppAuthorizeRequest(GitAppSetupRequest):
+    installation_state: str | None = Field(default=None, min_length=1, max_length=4096, repr=False)
+    replacement: GitAppReplacementCredentials | None = None
+
+
 class GitAppCallbackRequest(BaseModel):
     code: str = Field(min_length=1, max_length=1024, repr=False)
     state: str = Field(min_length=1, max_length=4096, repr=False)
@@ -126,6 +136,10 @@ class GitAppRepository(BaseModel):
 
 
 class GitAppSetupResponse(BaseModel):
+    registration_saved: bool = False
+    app_settings_url: str | None = None
+    app_id: int | None = None
+    recovery: Literal["reauthorize", "replace_credentials"] | None = None
     purpose: Literal["workspace", "solution"] = "workspace"
     source_organization_id: UUID | None = None
     source_id: UUID | None = None
@@ -137,6 +151,10 @@ class GitAppSetupResponse(BaseModel):
     allow_workspace_write: bool = False
     installations: list[GitAppInstallation]
     repositories: list[GitAppRepository]
+
+
+class GitAppSetupHistory(GitAppSetupResponse):
+    other_setups: list[GitAppSetupResponse] = Field(default_factory=list)
 
 
 class GitAppManifestResponse(GitAppSetupResponse):
