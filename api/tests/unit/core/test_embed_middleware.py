@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.middleware.base import BaseHTTPMiddleware
 import pytest
 
 from src.core.embed_middleware import (
@@ -184,3 +185,21 @@ async def test_embed_session_execution_ownership_reads_exact_jti_mapping():
     redis.exists.assert_awaited_once_with(
         "bifrost:embed:exec:session-jti:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     )
+
+
+def test_the_middleware_is_plain_asgi():
+    """``BaseHTTPMiddleware`` costs every request a task and a response stream."""
+    assert not issubclass(EmbedScopeMiddleware, BaseHTTPMiddleware)
+
+
+async def test_a_websocket_scope_passes_through():
+    seen = []
+
+    async def downstream(scope, receive, send):
+        seen.append(scope["type"])
+
+    async def unused(*_args):
+        raise AssertionError("the middleware answered")
+
+    await EmbedScopeMiddleware(downstream)({"type": "websocket", "headers": []}, unused, unused)
+    assert seen == ["websocket"]

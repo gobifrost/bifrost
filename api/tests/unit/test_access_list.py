@@ -2775,7 +2775,7 @@ class TestScannerBlindSpots:
         from src.core.embed_middleware import EmbedScopeMiddleware
 
         roots = _middleware_roots([Middleware(EmbedScopeMiddleware)])
-        assert [_qualname(r) for r in roots] == ["src.core.embed_middleware.EmbedScopeMiddleware.dispatch"]
+        assert [_qualname(r) for r in roots] == ["src.core.embed_middleware.EmbedScopeMiddleware.__call__"]
         assert "promote_due_executions" in {f.__name__ for f in _scheduler_job_functions()}
         labels = set(_extra_entry_roots())
         for label in ("MCP WorkflowTool.run", "MOUNT /", "JOB application.deploy", "CONSUMER AgentRunConsumer",
