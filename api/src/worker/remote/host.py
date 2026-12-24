@@ -63,7 +63,7 @@ from src.worker.remote.protocol import (
     hello_credential_protocol,
     hello_execution_handlers,
     nonce_digest,
-    fragment,
+    frames,
     verify_hello,
 )
 
@@ -178,8 +178,8 @@ class Bridge:
                         payload={"id": request_id, "action": action, "payload": payload},
                     )
                     sent = 0
-                    for frame in fragment(message):
-                        await self.socket.send_text(frame.to_json())
+                    for frame in frames(message):
+                        await self.socket.send_text(frame)
                         sent += 1
                     self._sequence += sent
             except (WebSocketDisconnect, OSError, RuntimeError) as exc:
