@@ -12,7 +12,6 @@ import {
 	reuseSolutionGitApp,
 	getInstallationSettings,
 	authorizeGitApp,
-	openGitAppAuthorization,
 } from "@/services/githubGitApp";
 import { GitHubConnections } from "./GitHubConnections";
 
@@ -87,7 +86,6 @@ beforeEach(() => {
 			{
 				id: "source",
 				name: "Team",
-				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: false,
 				enabled: true,
@@ -129,7 +127,6 @@ it("groups App installations by App and scope, then manages the selected account
 				id: "acme-personal",
 				app_id: 77,
 				name: "Acme App",
-				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: true,
 				enabled: true,
@@ -159,7 +156,6 @@ it("groups App installations by App and scope, then manages the selected account
 				id: "acme-org",
 				app_id: 77,
 				name: "Acme App",
-				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: false,
 				enabled: true,
@@ -172,16 +168,6 @@ it("groups App installations by App and scope, then manages the selected account
 				repositories: [],
 			},
 		],
-	});
-	vi.mocked(reuseSolutionGitApp).mockResolvedValue({
-		setup_id: "setup",
-		stage: "authorization",
-		purpose: "solution",
-		installations: [],
-		repositories: [],
-		expires_at: "2030-01-01",
-		registration_saved: false,
-		allow_workspace_write: false,
 	});
 	const user = userEvent.setup();
 	renderWithProviders(<ManagedConnections />);
@@ -226,20 +212,16 @@ it("groups App installations by App and scope, then manages the selected account
 		}),
 	);
 	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
-	vi.mocked(authorizeGitApp).mockResolvedValue({
-		authorization_url: "https://github.com/login/oauth/authorize",
-	});
-	await user.click(
-		await screen.findByRole("menuitem", {
-			name: "Use GitHub Repository Access",
+	expect(
+		screen.getByRole("menuitem", { name: "Manage on GitHub" }),
+	).toBeVisible();
+	expect(
+		screen.queryByRole("menuitem", {
+			name: /Use GitHub Repository Access|Reconnect Account/,
 		}),
-	);
-	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "acme-personal");
-	await waitFor(() =>
-		expect(openGitAppAuthorization).toHaveBeenCalledWith(
-			"https://github.com/login/oauth/authorize",
-		),
-	);
+	).toBeNull();
+	expect(screen.queryByText(/original selection/)).toBeNull();
+	expect(authorizeGitApp).not.toHaveBeenCalled();
 });
 
 it("removes a disconnected source and its saved App credentials", async () => {
@@ -248,7 +230,6 @@ it("removes a disconnected source and its saved App credentials", async () => {
 			{
 				id: "source",
 				name: "Team",
-				uses_installation_access: false,
 				workspace_bound: false,
 				can_write: false,
 				enabled: false,
@@ -303,7 +284,6 @@ it("stores an App webhook secret and shows the public callback URL", async () =>
 		source: {
 			id: "source",
 			name: "Team",
-			uses_installation_access: false,
 			workspace_bound: false,
 			can_write: false,
 			enabled: true,
@@ -492,7 +472,7 @@ it("hides cached data during focus reconciliation and preserves confirmed loss",
 	query.mockResolvedValueOnce({
 		...fixture,
 		access: {
-			source: { status: "unverified", unavailable_repository_ids: [] },
+			source: { status: "unverified" },
 		},
 	});
 	let complete!: (result: typeof fixture) => void;
@@ -510,12 +490,20 @@ it("hides cached data during focus reconciliation and preserves confirmed loss",
 	expect(screen.queryByText("App")).toBeNull();
 	complete({
 		...fixture,
+		connections: [
+			{
+				...fixture.connections[0],
+				repositories: [],
+				solution_bindings: [
+					{ id: "1", name: "Inventory", repository: "acme/private" },
+				],
+			},
+		],
 		access: {
 			source: {
 				status: "verified",
 				selection: "selected",
 				contents: "read",
-				unavailable_repository_ids: [2],
 			},
 		},
 	});
@@ -524,4 +512,46 @@ it("hides cached data during focus reconciliation and preserves confirmed loss",
 	expect(screen.getByText("No Repositories")).toBeVisible();
 	expect(query).toHaveBeenCalledTimes(2);
 	expect(getInstallationSettings).not.toHaveBeenCalled();
+});
+
+it("picks up GitHub repository additions on focus without reauthorizing a saved App", async () => {
+	const fixture = await listGitHubConnections();
+	const source = fixture.connections[0];
+	const query = vi.mocked(listGitHubConnections);
+	const current = {
+		...fixture,
+		access: {
+			source: {
+				status: "verified" as const,
+				selection: "selected" as const,
+				contents: "read" as const,
+			},
+		},
+	};
+	query.mockResolvedValueOnce(current).mockResolvedValue({
+		...current,
+		connections: [
+			{
+				...source,
+				repositories: [
+					...source.repositories,
+					{
+						...source.repositories[0],
+						id: 3,
+						full_name: "acme/catalog",
+					},
+				],
+			},
+		],
+	});
+	const user = userEvent.setup();
+	renderWithProviders(<ManagedConnections />);
+	await user.click(await screen.findByRole("button", { name: /^App/ }));
+	expect(screen.getByText("1 Repository")).toBeVisible();
+	fireEvent.focus(window);
+	await user.click(await screen.findByText("2 Repositories"));
+	expect(screen.getByText("acme/catalog")).toBeVisible();
+	expect(screen.getByText("acme/private")).toBeVisible();
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
+	expect(authorizeGitApp).not.toHaveBeenCalled();
 });

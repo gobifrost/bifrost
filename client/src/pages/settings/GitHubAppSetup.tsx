@@ -335,7 +335,6 @@ export function GitHubAppSetup({
 							current.stage === "repository"
 						) {
 							const source = await saveGitAppConnection({
-								use_installation_access: true,
 								setup_id: current.setup_id,
 								installation_id: added.id,
 								organization_id:
@@ -466,7 +465,6 @@ export function GitHubAppSetup({
 	function connectAccount(current: GitAppSetup, id: number, account: string) {
 		void perform(async () => {
 			await saveGitAppConnection({
-				use_installation_access: true,
 				setup_id: current.setup_id,
 				installation_id: id,
 				organization_id: connectionScope,

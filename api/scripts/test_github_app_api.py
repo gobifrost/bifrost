@@ -93,9 +93,16 @@ def _provider(request: httpx.Request) -> httpx.Response:
     if path == f"/app/installations/{INSTALLATION_ID}/access_tokens":
         body = json.loads(request.content)
         if body == {"permissions": {"metadata": "read"}}:
-            _issued_tokens["fixture-metadata"] = 0
-            return httpx.Response(201, json={"token": "fixture-metadata"})
-        assert len(body["repository_ids"]) == 1 and body["repository_ids"][0] in {REPOSITORY_ID, 1619}
+            token = f"{INSTALLATION_TOKEN}-metadata"
+            _issued_tokens[token] = 0
+            return httpx.Response(201, json={"token": token})
+        assert len(body["repository_ids"]) == 1
+        if body["repository_ids"][0] not in {REPOSITORY_ID, 1619}:
+            return httpx.Response(422, json={"message": "Unknown repository"})
+        if body["permissions"] == {"metadata": "read"}:
+            token = f"{INSTALLATION_TOKEN}-metadata-{body['repository_ids'][0]}"
+            _issued_tokens[token] = body["repository_ids"][0]
+            return httpx.Response(201, json={"token": token})
         repo_id = body["repository_ids"][0]
         assert body["permissions"]["contents"] in {"read", "write"}
         if repo_id == 1619:

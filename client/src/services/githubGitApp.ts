@@ -90,12 +90,12 @@ export const createGitApp = (body: ManifestRequest) =>
 export const authorizeGitApp = (
 	setup_id: string,
 	replacement?: components["schemas"]["GitAppReplacementCredentials"],
-	useInstallationAccess = false,
+	connectInstallations = false,
 ) =>
 	request<AuthorizeResponse>("/api/github/app/authorize", {
 		setup_id,
 		replacement,
-		...(useInstallationAccess ? { use_installation_access: true } : {}),
+		...(connectInstallations ? { connect_installations: true } : {}),
 	});
 export const refreshGitAppInstallations = (setup_id: string) =>
 	request<GitAppSetup>("/api/github/app/installations", { setup_id });
@@ -176,7 +176,7 @@ async function continueGitAppInstallation(
 	const body: components["schemas"]["GitAppAuthorizeRequest"] = {
 		setup_id: setupId,
 		installation_state: state,
-		use_installation_access: false,
+		connect_installations: false,
 	};
 	const { authorization_url } = await request<AuthorizeResponse>(
 		"/api/github/app/authorize",

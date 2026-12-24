@@ -73,11 +73,11 @@ def _payload(row: SystemConfig) -> dict:
 def _public(row: SystemConfig, payload: dict) -> SolutionGitSource:
     app = payload.get("app", {})
     label = app.get("name") or "Personal Access Token"
-    return SolutionGitSource(uses_installation_access=bool(payload.get("use_installation_access")), id=row.id, app_name=label, app_id=app.get("id"),
+    return SolutionGitSource(id=row.id, app_name=label, app_id=app.get("id"),
         auth_kind=payload.get("auth_kind", "app"), webhook_enabled=bool(app.get("webhook_secret")),
         installation_id=payload["installation_id"], organization_id=row.organization_id,
         installation_account=payload.get("installation_account"),
-        enabled=payload["enabled"], repositories=payload["repositories"],
+        enabled=payload["enabled"], repositories=payload["repositories"] if payload.get("auth_kind") == "pat" else [],
         name=payload.get("name") or label,
         can_write=bool(payload.get("can_write")),
         workspace_bound=bool(payload.get("workspace_bound")))
@@ -124,7 +124,7 @@ async def list_sources(db: AsyncSession, scope: UUID | None) -> list[SolutionGit
         SystemConfig.category == CATEGORY, SystemConfig.organization_id == scope,
     ).order_by(SystemConfig.created_at))).scalars().all()
     sources = [_public(row, _payload(row)) for row in rows]
-    await reconcile_connection_access(db, [s for s in sources if s.uses_installation_access])
+    await reconcile_connection_access(db, sources)
     return sources
 
 
@@ -138,7 +138,7 @@ async def list_connections(db: AsyncSession, scope: UUID | None) -> list[Solutio
         SystemConfig.organization_id == scope,
     ).order_by(SystemConfig.created_at))).scalars().all()
     sources = await _with_bindings(db, _connection_inventory(rows, scope))
-    await reconcile_connection_access(db, [s for s in sources if s.uses_installation_access])
+    await reconcile_connection_access(db, sources)
     return sources
 
 
@@ -252,7 +252,7 @@ def _live_installation_fields(
 async def _reconcile_app_connection(
     source: SolutionGitSource, payload: dict,
 ) -> GitHubConnectionAccess:
-    """Check one historical App approval without requesting wider repository access."""
+    """Check the saved installation and retrieve its current GitHub grant."""
     app = payload.get("app")
     if not isinstance(app, dict) or payload.get("installation_id") != source.installation_id:
         raise ValueError("saved App connection does not match its inventory entry")
@@ -275,17 +275,7 @@ async def _reconcile_app_connection(
     if contents is None:
         raise ValueError("GitHub did not confirm Contents access")
 
-    if source.uses_installation_access:
-        source.repositories = await _installation_repositories(payload)
-        return access
-
-    approved = {repo.id: repo.full_name.casefold() for repo in source.repositories}
-    ids = list(approved)
-    for start in range(0, len(ids), REPOSITORY_PAGE_SIZE):
-        batch = {key: approved[key] for key in ids[start:start + REPOSITORY_PAGE_SIZE]}
-        access.unavailable_repository_ids.extend(
-            await _unavailable_repositories(app, source.installation_id, batch)
-        )
+    source.repositories = await _installation_repositories(payload)
     return access
 
 
@@ -323,72 +313,44 @@ async def _installation_repositories(payload: dict) -> list[GitAppRepository]:
 
 
 async def _repository_for_source(payload: dict, name: str) -> dict | None:
-    if payload.get("use_installation_access") and payload.get("auth_kind", "app") == "app":
+    if payload.get("auth_kind", "app") == "app":
         repos = await _installation_repositories(payload)
         return next((r.model_dump() for r in repos if r.full_name.casefold() == name.casefold()), None)
     return next((item for item in payload["repositories"] if item["full_name"].casefold() == name.casefold()), None)
 
 
-async def _unavailable_repositories(
-    app: dict, installation_id: int, approved_repositories: dict[int, str],
-) -> list[int]:
-    """Restrict each read-only token to one page of already approved repository IDs."""
-    token = await _request(
+async def verify_installation_repository(
+    app: dict, installation_id: int, repository_id: int, name: str,
+) -> None:
+    """Check one signed delivery against the current grant without listing unrelated repositories."""
+    result = await _request(
         "POST", f"/app/installations/{installation_id}/access_tokens", app_jwt(app),
-        data={
-            "repository_ids": list(approved_repositories),
-            "permissions": {"contents": "read"},
-        },
+        data={"repository_ids": [repository_id], "permissions": {"metadata": "read"}},
     )
-    installation_token = token.get("token")
-    if not isinstance(installation_token, str) or not installation_token:
-        raise ValueError("GitHub returned no installation token")
-    repository_page = await _request(
-        "GET", "/installation/repositories", installation_token,
-        params={"page": 1, "per_page": REPOSITORY_PAGE_SIZE},
-    )
-    repositories = repository_page.get("repositories")
-    total_count = repository_page.get("total_count")
-    if (
-        not isinstance(repositories, list)
-        or type(total_count) is not int
-        or total_count < 0
-        or total_count != len(repositories)
-    ):
-        raise ValueError("GitHub returned an invalid repository page")
-    seen_ids: set[int] = set()
-    available_ids: set[int] = set()
-    for repository in repositories:
-        if not isinstance(repository, dict):
-            raise ValueError("GitHub returned an invalid repository entry")
-        repository_id = repository.get("id")
-        repository_name = repository.get("full_name")
-        if type(repository_id) is not int or not isinstance(repository_name, str) or not repository_name:
-            raise ValueError("GitHub returned an incomplete repository entry")
-        if repository_id not in approved_repositories:
-            raise ValueError("GitHub returned a repository outside the approved scope")
-        if repository_id in seen_ids:
-            raise ValueError("GitHub returned duplicate repositories")
-        seen_ids.add(repository_id)
-        if repository_name.casefold() == approved_repositories[repository_id]:
-            available_ids.add(repository_id)
-    return [key for key in approved_repositories if key not in available_ids]
+    token = result.get("token")
+    if not isinstance(token, str) or not token:
+        raise fail("GitHub did not confirm repository access.", 502)
+    page = await _request("GET", "/installation/repositories", token, params={"page": 1, "per_page": 1})
+    items = page.get("repositories")
+    if (page.get("total_count") != 1 or not isinstance(items, list) or len(items) != 1
+            or not isinstance(items[0], dict) or items[0].get("id") != repository_id
+            or not isinstance(items[0].get("full_name"), str) or items[0]["full_name"].casefold() != name.casefold()):
+        raise fail("Repository is unavailable to this installation.", 403)
 
 
 async def reconcile_connection_access(
     db: AsyncSession, inventory: Sequence[SolutionGitSource],
 ) -> dict[str, GitHubConnectionAccess]:
-    """Return live status for enabled App rows, leaving saved approvals untouched."""
+    """Reconcile each enabled installation without writing to stored connections."""
     payloads = await _inventory_payloads(db, inventory)
     access: dict[str, GitHubConnectionAccess] = {}
 
     async def check(source: SolutionGitSource) -> None:
-        if source.uses_installation_access:
-            source.repositories = []
+        source.repositories = []
         try:
             access[str(source.id)] = await _reconcile_app_connection(source, payloads[source.id])
         except Exception:
-            # A failed provider check never removes an approval or confirms revocation.
+            # A failed provider check never confirms revocation.
             access[str(source.id)] = GitHubConnectionAccess(status="unverified")
 
     # No database work runs concurrently. Keep provider fan-out bounded per request.
@@ -442,29 +404,20 @@ async def _save_app_source(
         row = SystemConfig(id=uuid4(), category=CATEGORY, key=key, organization_id=scope, created_by=updated_by)
         db.add(row)
         existing_payload = {}
-        repositories = []
     else:
         existing_payload = _payload(row)
-        if repository is None and not (setup.get("use_installation_access")
-                                       and setup.get("reuse_installation_id") == setup["installation_id"]):
-            if setup.get("use_installation_access") and existing_payload.get("enabled"):
+        if repository is None and setup.get("reuse_installation_id") != setup["installation_id"]:
+            if existing_payload.get("enabled"):
                 return _public(row, existing_payload)
             raise fail("This installation is already saved here. Manage the existing connection instead.", 409)
-        repositories = existing_payload["repositories"]
-    managed = bool(existing_payload.get("use_installation_access") or setup.get("use_installation_access"))
-    if managed:
-        repositories = []
-    elif repository is not None:
-        repositories = [repo for repo in repositories if repo["id"] != repository["id"]]
-        repositories.append(repository)
     account = next((item["account"] for item in setup.get("installations", [])
                     if item["id"] == setup["installation_id"]), existing_payload.get("installation_account"))
     app = dict(setup["app"])
     # Adding another repository can reuse an older registration snapshot.
     if secret := existing_payload.get("app", {}).get("webhook_secret"):
         app["webhook_secret"] = secret
-    payload = {"app": app, "use_installation_access": managed, "installation_id": setup["installation_id"], "installation_account": account,
-               "repositories": repositories, "generation": str(uuid4()), "enabled": True,
+    payload = {"app": app, "installation_id": setup["installation_id"], "installation_account": account,
+               "repositories": [], "generation": str(uuid4()), "enabled": True,
                "name": existing_payload.get("name") or setup.get("connection_name") or setup["app"]["name"],
                "can_write": bool(existing_payload.get("can_write")) or bool(setup.get("allow_workspace_write")),
                "workflows": bool(existing_payload.get("workflows")) or bool(setup.get("allow_workspace_write") and setup.get("workflows"))}

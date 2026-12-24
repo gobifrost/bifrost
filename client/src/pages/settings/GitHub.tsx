@@ -124,10 +124,6 @@ export function GitHub() {
 			{
 				...c,
 				installation_account: live.account ?? c.installation_account,
-				repositories: c.repositories.filter(
-					(repo) =>
-						!live.unavailable_repository_ids?.includes(repo.id),
-				),
 			},
 		];
 	});
@@ -710,10 +706,7 @@ export function GitHub() {
 								connectedWithApp &&
 								(liveBound?.status !== "verified" ||
 									liveBound.contents !== "write" ||
-									!boundRepo ||
-									liveBound.unavailable_repository_ids?.includes(
-										boundRepo.id,
-									))
+									!boundRepo)
 							}
 							config={config}
 							pending={saving}

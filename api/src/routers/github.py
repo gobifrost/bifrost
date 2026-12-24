@@ -153,7 +153,7 @@ async def finish_app_manifest(body: GitAppCallbackRequest, user: CurrentActiveUs
 async def authorize_app(body: GitAppAuthorizeRequest, user: CurrentActiveUser, ctx: Context, db: DbSession):
     return GitAppAuthorizeResponse(authorization_url=await github_git_app.authorize_setup(
         db, body.setup_id, str(user.user_id), ctx.org_id, replacement=body.replacement,
-        installation_state=body.installation_state, use_installation_access=body.use_installation_access,
+        installation_state=body.installation_state, connect_installations=body.connect_installations,
         authorize_connection_scope=lambda scope: authorize_source_scope(db, user, scope),
     ))
 

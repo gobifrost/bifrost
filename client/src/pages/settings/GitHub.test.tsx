@@ -22,7 +22,6 @@ vi.mock("./GitHubConnections", () => ({
 				source: {
 					status: "verified",
 					contents: "write",
-					unavailable_repository_ids: grant.unavailable,
 				},
 			},
 			connections: [
@@ -34,13 +33,15 @@ vi.mock("./GitHubConnections", () => ({
 					enabled: true,
 					can_write: true,
 					auth_kind: "app",
-					repositories: [
-						{
-							id: 10,
-							full_name: "fixture-owner/app",
-							default_branch: "main",
-						},
-					],
+					repositories: grant.unavailable.includes(10)
+						? []
+						: [
+								{
+									id: 10,
+									full_name: "fixture-owner/app",
+									default_branch: "main",
+								},
+							],
 				},
 			],
 		},

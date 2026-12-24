@@ -128,20 +128,16 @@ export function GitHubConnections({
 			return "Access Unverified";
 		if (current.status === "revoked") return "Access Revoked";
 		if (
-			current.unavailable_repository_ids?.length ||
-			(c.uses_installation_access &&
-				[
-					c.workspace_repository,
-					...(c.solution_bindings ?? []).map((b) => b.repository),
-				].some(
-					(name) =>
-						name &&
-						!c.repositories.some(
-							(r) =>
-								r.full_name.toLowerCase() ===
-								name.toLowerCase(),
-						),
-				))
+			[
+				c.workspace_repository,
+				...(c.solution_bindings ?? []).map((b) => b.repository),
+			].some(
+				(name) =>
+					name &&
+					!c.repositories.some(
+						(r) => r.full_name.toLowerCase() === name.toLowerCase(),
+					),
+			)
 		)
 			return "Repository Access Lost";
 		if (c.can_write && current.contents !== "write")
@@ -656,8 +652,7 @@ export function GitHubConnections({
 																					GitHub
 																				</DropdownMenuItem>
 																			)}
-																			{(!c.enabled ||
-																				!c.uses_installation_access) && (
+																			{!c.enabled && (
 																				<DropdownMenuItem
 																					onSelect={() =>
 																						void perform(
@@ -686,9 +681,8 @@ export function GitHubConnections({
 																					}
 																				>
 																					<Github />
-																					{c.enabled
-																						? "Use GitHub Repository Access"
-																						: "Reconnect Account"}
+																					Reconnect
+																					Account
 																				</DropdownMenuItem>
 																			)}
 																		</>
@@ -1076,12 +1070,10 @@ function AccountDetails({
 }) {
 	const verified =
 		c.enabled && (c.auth_kind === "pat" || live?.status === "verified");
-	const repos = c.repositories.filter(
-		(repo) => !live?.unavailable_repository_ids?.includes(repo.id),
-	);
+	const repos = c.repositories;
 	const label = !repos.length
 		? "No Repositories"
-		: c.uses_installation_access && live?.selection === "all"
+		: live?.selection === "all"
 			? "All Repositories"
 			: repos.length === 1
 				? "1 Repository"
@@ -1136,14 +1128,6 @@ function AccountDetails({
 							(c.can_write ? "Read and Write" : "Read Only"))}
 				</Badge>
 			</div>
-			{verified &&
-				c.auth_kind === "app" &&
-				!c.uses_installation_access && (
-					<p className="text-xs text-muted-foreground">
-						Limited to the original selection. Use the menu to
-						switch to GitHub’s repository access.
-					</p>
-				)}
 			{c.workspace_repository && (
 				<p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
 					Workspace Sync · {c.workspace_repository}

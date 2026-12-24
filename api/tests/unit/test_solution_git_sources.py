@@ -43,6 +43,9 @@ async def test_selected_source_uses_exact_allowed_repository_and_read_permission
     row, payload = connection
     load = AsyncMock(return_value=connection)
     monkeypatch.setattr(sources, "load_source", load)
+    current = sources.GitAppRepository.model_validate(payload["repositories"][0])
+    payload["repositories"] = []
+    monkeypatch.setattr(sources, "_installation_repositories", AsyncMock(return_value=[current]))
     credentials = await sources.resolve_credentials(None, row.id, row.organization_id, url)
     load.assert_awaited_once_with(None, row.id, row.organization_id)
     assert credentials.contents == "read"
@@ -53,11 +56,12 @@ async def test_selected_source_uses_exact_allowed_repository_and_read_permission
 
 
 @pytest.mark.asyncio
-async def test_another_repository_cannot_borrow_a_source(monkeypatch, connection):
+async def test_removed_repository_cannot_use_a_historical_grant(monkeypatch, connection):
     row, _ = connection
     monkeypatch.setattr(sources, "load_source", AsyncMock(return_value=connection))
+    monkeypatch.setattr(sources, "_installation_repositories", AsyncMock(return_value=[]))
     with pytest.raises(HTTPException) as error:
-        await sources.resolve_credentials(None, row.id, row.organization_id, "https://github.com/acme/other")
+        await sources.resolve_credentials(None, row.id, row.organization_id, "https://github.com/acme/private-solution")
     assert error.value.status_code == 403
 
 
@@ -249,6 +253,7 @@ async def test_active_workspace_connection_is_listed_once_and_cannot_be_disabled
     db.execute.side_effect = [result, []]
     monkeypatch.setattr(sources, "_payload", lambda _: payload)
     monkeypatch.setattr(sources, "_workspace_payload", lambda _: {"app": app})
+    monkeypatch.setattr(sources, "reconcile_connection_access", AsyncMock())
     inventory = await sources.list_connections(db, scope)
     assert [(item.id, item.workspace_bound) for item in inventory] == [(row.id, True)]
 

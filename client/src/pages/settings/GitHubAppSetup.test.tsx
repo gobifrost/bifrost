@@ -180,7 +180,6 @@ it("uses the saved registration in the same scope before offering credential rec
 				repositories: [],
 				auth_kind: "app" as const,
 				can_write: false,
-				uses_installation_access: false,
 				workspace_bound: false,
 				webhook_enabled: true,
 			}))}
@@ -390,7 +389,6 @@ it("saves an authorized Workspace draft without picking or binding a repository"
 	expect(service.saveGitAppConnection).toHaveBeenCalledWith({
 		setup_id: "id",
 		installation_id: 11,
-		use_installation_access: true,
 		organization_id: "home",
 		allow_workspace_write: false,
 		name: "other",
@@ -589,7 +587,6 @@ it.each([10, 99])(
 			expect(service.saveGitAppConnection).toHaveBeenCalledWith({
 				setup_id: "id",
 				installation_id: 10,
-				use_installation_access: true,
 				organization_id: "selected",
 				name: "org",
 				allow_workspace_write: false,

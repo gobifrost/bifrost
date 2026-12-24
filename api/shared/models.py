@@ -99,7 +99,7 @@ class GitAppReplacementCredentials(BaseModel):
 
 
 class GitAppAuthorizeRequest(GitAppSetupRequest):
-    use_installation_access: bool = False
+    connect_installations: bool = False
     installation_state: str | None = Field(default=None, min_length=1, max_length=4096, repr=False)
     replacement: GitAppReplacementCredentials | None = None
 
@@ -114,7 +114,6 @@ class GitAppInstallationRequest(GitAppSetupRequest):
 
 
 class GitAppConnectionRequest(GitAppInstallationRequest):
-    use_installation_access: bool = False
     organization_id: UUID | None
     name: str | None = Field(default=None, min_length=1, max_length=100)
     allow_workspace_write: bool = False
@@ -193,7 +192,6 @@ class GitHubSolutionBinding(BaseModel):
 
 
 class SolutionGitSource(BaseModel):
-    uses_installation_access: bool = False
     id: UUID
     app_name: str
     app_id: int | None = None
@@ -229,7 +227,6 @@ class GitHubConnectionAccess(BaseModel):
     account: str | None = None
     selection: Literal["all", "selected"] | None = None
     contents: Literal["read", "write"] | None = None
-    unavailable_repository_ids: list[int] = Field(default_factory=list)
     settings_url: str | None = None
 
 

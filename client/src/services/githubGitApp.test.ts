@@ -63,7 +63,7 @@ describe("GitHub App setup service", () => {
 		]);
 		expect(
 			JSON.parse(vi.mocked(authFetch).mock.calls[2][1]?.body as string),
-		).toEqual({ setup_id: "setup", use_installation_access: true });
+		).toEqual({ setup_id: "setup", connect_installations: true });
 	});
 
 	it("clears callback secrets before passing them to the API", async () => {
@@ -229,7 +229,6 @@ it("saves only an explicit setup, installation and Bifrost scope", async () => {
 	vi.mocked(authFetch).mockResolvedValue(new Response("{}"));
 	const body = {
 		setup_id: "draft",
-		use_installation_access: true,
 		installation_id: 7,
 		organization_id: null,
 		allow_workspace_write: false,
@@ -347,7 +346,7 @@ it("continues an older installation through GitHub consent and keeps the selecte
 				body: JSON.stringify({
 					setup_id: "old",
 					installation_state: "oauth.older",
-					use_installation_access: false,
+					connect_installations: false,
 				}),
 			}),
 		);

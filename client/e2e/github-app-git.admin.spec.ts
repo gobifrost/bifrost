@@ -206,7 +206,7 @@ test("saves a pending installation without a Workspace binding", async ({
 				expect(request.postDataJSON()).toEqual({
 					setup_id: draft.setup_id,
 					installation_id: account.id,
-					use_installation_access: true,
+
 					organization_id: expect.any(String),
 					name: "northwind",
 					allow_workspace_write: false,
@@ -240,7 +240,6 @@ test("saves a pending installation without a Workspace binding", async ({
 										status: "verified",
 										selection: "all",
 										contents: "read",
-										unavailable_repository_ids: [],
 										account: account.account,
 									},
 								}
@@ -324,7 +323,6 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		installation_id: id,
 		installation_account: account,
 		name: account,
-		uses_installation_access: true,
 		repositories: id === 23 ? [repository] : [],
 	}));
 	let saved = false;
@@ -348,7 +346,6 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 											selection: "all",
 											contents: "read",
 											account: c.name,
-											unavailable_repository_ids: [],
 										},
 									]),
 								)
@@ -451,7 +448,7 @@ test("reconnects an earlier registered App without re-entering its IDs", async (
 	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
 	expect((await request).postDataJSON()).toEqual({
 		setup_id: "earlier",
-		use_installation_access: true,
+		connect_installations: true,
 	});
 	await expect(page).toHaveURL(destination);
 });

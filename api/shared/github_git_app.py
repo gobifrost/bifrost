@@ -177,7 +177,7 @@ def _positive_int(value: object) -> int | None:
 
 
 def matching_github_webhook_sources(
-    sources: list[tuple[UUID, dict]], *, installation_id: int | None, repository_id: int | None
+    sources: list[tuple[UUID, dict]], *, installation_id: int | None
 ) -> list[tuple[UUID, int, str]]:
     """Return active, installation-bound App credentials for one delivery."""
     matching: list[tuple[UUID, int, str]] = []
@@ -185,8 +185,7 @@ def matching_github_webhook_sources(
         if source.get("auth_kind", "app") != "app" or not source.get("enabled"):
             continue
         app = source.get("app")
-        repositories = source.get("repositories")
-        if not isinstance(app, dict) or not isinstance(repositories, list):
+        if not isinstance(app, dict):
             continue
         secret = app.get("webhook_secret")
         app_id = _positive_int(app.get("id"))
@@ -195,11 +194,6 @@ def matching_github_webhook_sources(
             or (installation_id is not None and _positive_int(source.get("installation_id")) != installation_id)
             or not isinstance(secret, str)
             or not secret
-            or (repository_id is not None and not source.get("use_installation_access") and not any(
-                isinstance(repository, dict)
-                and _positive_int(repository.get("id")) == repository_id
-                for repository in repositories
-            ))
         ):
             continue
         matching.append((source_id, app_id, secret))
@@ -263,7 +257,6 @@ async def verify_github_webhook(
     candidates = matching_github_webhook_sources(
         sources,
         installation_id=installation_id,
-        repository_id=repository_id,
     )
     signed = [
         candidate for candidate in candidates
@@ -272,22 +265,16 @@ async def verify_github_webhook(
     app_ids = {candidate[1] for candidate in signed}
     if len(app_ids) != 1:
         raise fail("Invalid GitHub webhook signature.", 401)
-    # Authenticate before any provider call. GitHub-managed installations have
-    # no static list, so verify the exact signed ID and full name live.
-    by_id = dict(sources)
+    # Authenticate before asking GitHub for a token limited to the signed repository.
     if repository_id is not None and installation_id is not None:
-        managed = [item for item in signed if by_id[item[0]].get("use_installation_access")]
-        if managed:
-            from shared.solution_git_sources import _unavailable_repositories
+        from shared.solution_git_sources import verify_installation_repository
 
-            name = payload["repository"].get("full_name")
-            if not isinstance(name, str) or not name:
-                raise fail("Invalid GitHub webhook repository.", 400)
-            missing = await _unavailable_repositories(
-                by_id[managed[0][0]]["app"], installation_id, {repository_id: name.casefold()},
-            )
-            if missing:
-                raise fail("Repository is unavailable to this installation.", 403)
+        name = payload["repository"].get("full_name")
+        if not isinstance(name, str) or not name:
+            raise fail("Invalid GitHub webhook repository.", 400)
+        await verify_installation_repository(
+            dict(sources)[signed[0][0]]["app"], installation_id, repository_id, name,
+        )
     return GitHubWebhookDelivery(
         app_id=app_ids.pop(),
         installation_id=installation_id,
@@ -526,7 +513,7 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
                "prior_generation": config.generation if config else None}
     payload["registration_owner"] = "personal" if request.owner_type == "user" else "org:" + request.owner
     if request.connect_installations:
-        payload.update(connect_installations=True, use_installation_access=True)
+        payload["connect_installations"] = True
     target_scope = request.organization_id if "organization_id" in request.model_fields_set else scope
     payload["source_scope"] = str(target_scope) if target_scope is not None else None
     row = SystemConfig(category="github_setup", key=str(setup_id), organization_id=scope, created_by=str(user_id))
@@ -608,7 +595,7 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
 async def authorize_setup(
     db: AsyncSession, setup_id: UUID, user_id: str, scope: UUID | None, *,
     replacement: GitAppReplacementCredentials | None = None,
-    use_installation_access: bool = False,
+    connect_installations: bool = False,
     installation_state: str | None = None,
     authorize_connection_scope: Callable[[UUID | None], Awaitable[None]] | None = None,
 ) -> str:
@@ -653,7 +640,7 @@ async def authorize_setup(
         raise fail("Finish App registration or use an existing App first.", 409)
     if payload["stage"] == "connected":
         raise fail("This setup has already connected the App.", 409)
-    if use_installation_access:
+    if connect_installations:
         if not (replacement or payload.get("reuse_installation_id") or _registration_saved(payload)):
             raise fail("Select a managed installation before authorizing access.", 409)
         if authorize_connection_scope is None:
@@ -665,7 +652,7 @@ async def authorize_setup(
         if payload.get("purpose", "workspace") == "workspace":
             payload.update(purpose="solution", source_scope=str(scope) if scope else None,
                            allow_workspace_write=False, workflows=False)
-        payload.update(connect_installations=True, use_installation_access=True)
+        payload["connect_installations"] = True
     _reset_authorization(payload)
     current = await get_github_config(db, scope)
     payload["prior_generation"] = current.generation if current else None
@@ -803,11 +790,11 @@ async def _save_connection_intent_installations(
         raise fail("GitHub returned invalid installation details. Refresh installations to resume.", 502)
     if not installations:
         return None
-    if payload.get("use_installation_access") and payload.get("reuse_installation_id"):
+    if payload.get("reuse_installation_id"):
         installations = [item for item in installations if item.get("id") == payload["reuse_installation_id"]]
         if len(installations) != 1:
             raise fail("GitHub did not authorize this installation. Check the account on GitHub.", 403)
-    elif not payload.get("registered_here") and not payload.get("use_installation_access") and len(installations) != 1:
+    elif not (payload.get("registered_here") or payload.get("restored_registration")) and len(installations) != 1:
         # Imported registrations require one unambiguous installation choice.
         # Do not let a later refresh silently promote a different account.
         payload.pop("connect_installations", None)
@@ -918,7 +905,6 @@ async def save_installation(
     if datetime.fromisoformat(payload["expires_at"]) <= datetime.now(timezone.utc):
         raise fail("GitHub authorization expired. Return to Settings to continue.", 410)
     payload.update(installation_id=body.installation_id, connection_name=body.name,
-                   use_installation_access=body.use_installation_access,
                    allow_workspace_write=body.allow_workspace_write)
     source = await save_installation_source(db, payload, body.organization_id, updated_by)
     # Commit a non-secret receipt with the new connection. A repeated submit
