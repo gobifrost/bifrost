@@ -194,6 +194,12 @@ test("saves a pending installation without a Workspace binding", async ({
 					json: { configured: false, token_saved: false },
 				});
 			case "/api/github/app/setup":
+				if (
+					new URL(request.url()).searchParams.get("purpose") ===
+					"solution"
+				)
+					return route.fulfill({ json: null });
+				return route.fulfill({ json: saved ? null : draft });
 			case "/api/github/app/installations":
 				return route.fulfill({ json: saved ? null : draft });
 			case "/api/github/connections/app":
@@ -206,16 +212,6 @@ test("saves a pending installation without a Workspace binding", async ({
 				});
 				saved = true;
 				return route.fulfill({ json: {} });
-			case "/api/github/connections/saved/installation":
-				expect(request.method()).toBe("GET");
-				expect(
-					new URL(request.url()).searchParams.get("organization_id"),
-				).toBe("GLOBAL");
-				return route.fulfill({
-					json: {
-						url: "https://github.com/organizations/northwind/settings/installations/2198",
-					},
-				});
 			case "/api/github/connections":
 				return route.fulfill({
 					json: {
@@ -300,7 +296,6 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		purpose: "solution",
 		source_organization_id: home,
 		registration_saved: true,
-		recovery: "replace_credentials",
 		stage: "repository",
 		app_name: "Northwind Git Sync",
 		expires_at: new Date(Date.now() + 1_200_000).toISOString(),
@@ -412,7 +407,7 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 		.getByRole("combobox", { name: "Repository", exact: true })
 		.click();
 	await page
-		.getByRole("option", { name: "northwind-services/automation" })
+		.getByRole("option", { name: /northwind-services\/automation/ })
 		.click();
 	await page.getByRole("button", { name: "Approve Repository" }).click();
 	await expect(

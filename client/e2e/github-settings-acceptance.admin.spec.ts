@@ -110,7 +110,6 @@ test.describe("GitHub settings acceptance (admin)", () => {
 			await route.fulfill({
 				json: {
 					token: "review-token",
-					app_setup_id: "engineering-workspace",
 					repository_url: `https://github.com/${REPO}`,
 					branch: BRANCH,
 					state: "requires_reconciliation",
@@ -160,6 +159,7 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		await page.getByRole("button", { name: "Review connection" }).click();
 
 		expect(previewPayload).toEqual({
+			app_setup_id: "engineering-workspace",
 			repository_url: REPO,
 			branch: BRANCH,
 		});
@@ -174,6 +174,7 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		await review.getByRole("button", { name: "Connect GitHub" }).click();
 
 		expect(connectPayload).toEqual({
+			app_setup_id: "engineering-workspace",
 			preview_token: "review-token",
 			strategy: "reconcile",
 			decisions: { "apps/shared.tsx": "local" },
@@ -291,7 +292,9 @@ test("selects an App account and repository for Workspace Sync", async ({
 	await page
 		.getByRole("combobox", { name: "GitHub Account", exact: true })
 		.click();
-	await page.getByRole("option", { name: "engineering" }).click();
+	await page
+		.getByRole("option", { name: "engineering", exact: true })
+		.click();
 	await page
 		.getByRole("combobox", { name: "Repository", exact: true })
 		.click();

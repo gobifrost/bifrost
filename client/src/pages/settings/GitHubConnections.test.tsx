@@ -205,7 +205,7 @@ it("groups App installations by App and scope, then manages the selected account
 	).toBeVisible();
 	await user.keyboard("{Escape}");
 	const trigger = screen.getByRole("button", {
-		name: /Acme App.*2 Installations/,
+		name: /Acme App.*2 Saved Accounts/,
 	});
 	trigger.focus();
 	await user.keyboard("{Enter}");
@@ -478,18 +478,43 @@ it("opens settings for the exact account and keeps managed webhooks out of recov
 	);
 });
 
-it("checks saved installations on mount and coalesces focus with visibility changes", async () => {
-	vi.mocked(getInstallationSettings).mockRejectedValueOnce(
-		new Error("Unavailable"),
+it("hides cached data during focus reconciliation and preserves confirmed loss", async () => {
+	const fixture = await listGitHubConnections();
+	const query = vi.mocked(listGitHubConnections);
+	query.mockClear();
+	query.mockResolvedValueOnce({
+		...fixture,
+		access: {
+			source: { status: "unverified", unavailable_repository_ids: [] },
+		},
+	});
+	let complete!: (result: typeof fixture) => void;
+	query.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				complete = resolve;
+			}),
 	);
 	renderWithProviders(<ManagedConnections />);
 	await screen.findByText("Access Unverified");
-	expect(getInstallationSettings).toHaveBeenCalledOnce();
 	fireEvent.focus(window);
 	fireEvent(document, new Event("visibilitychange"));
-	await waitFor(() =>
-		expect(screen.queryByText("Access Unverified")).toBeNull(),
-	);
-	expect(getInstallationSettings).toHaveBeenCalledTimes(2);
-	expect(listGitHubConnections).toHaveBeenCalledTimes(2);
+	await screen.findByText("Checking GitHub access…");
+	expect(screen.queryByText("App")).toBeNull();
+	complete({
+		...fixture,
+		access: {
+			source: {
+				status: "verified",
+				selection: "selected",
+				contents: "read",
+				unavailable_repository_ids: [2],
+			},
+		},
+	});
+	await screen.findByText("Repository Access Lost");
+	await userEvent.click(screen.getByRole("button", { name: /^App/ }));
+	expect(screen.getByText(/Unavailable on GitHub/)).toBeVisible();
+	expect(query).toHaveBeenCalledTimes(2);
+	expect(getInstallationSettings).not.toHaveBeenCalled();
 });
