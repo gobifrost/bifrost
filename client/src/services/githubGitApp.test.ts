@@ -399,3 +399,15 @@ it("does not redirect or reuse the installation after the API rejects the callba
 		vi.unstubAllGlobals();
 	}
 });
+
+it("only requests all installed accounts on explicit sync", async () => {
+	vi.mocked(authFetch).mockImplementation(async () => Response.json({}));
+	await reuseSolutionGitApp("org", "source", true);
+	expect(
+		JSON.parse(vi.mocked(authFetch).mock.calls[0][1]?.body as string),
+	).toEqual({
+		source_id: "source",
+		organization_id: "org",
+		sync_installed_accounts: true,
+	});
+});

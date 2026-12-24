@@ -570,7 +570,7 @@ async def complete_manifest(db: AsyncSession, code: str, state: str, user_id: st
         return setup_response(setup_id, payload)
 
 
-async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False, reuse_installation_id: int | None = None) -> GitAppSetupResponse:
+async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | None, purpose: str = "workspace", *, source_scope: UUID | None = None, allow_workspace_write: bool = False, connect_installations: bool = False, reuse_installation_id: int | None = None, sync_installed_accounts: bool = False) -> GitAppSetupResponse:
     identity = await _request("GET", "/app", app_jwt(app))
     if int(identity["id"]) != int(app["id"]):
         raise fail("The private key does not belong to this App.", 403)
@@ -581,7 +581,9 @@ async def existing_app(db: AsyncSession, app: dict, user_id: str, scope: UUID | 
     payload = {"app": app, "purpose": purpose, "stage": "authorization", "allow_workspace_write": workspace_write,
                "workflows": workspace_write and identity.get("permissions", {}).get("workflows") == "write",
                "expires_at": (datetime.now(timezone.utc) + SETUP_TTL).isoformat(), "prior_generation": config.generation if config else None}
-    if reuse_installation_id is not None:
+    if sync_installed_accounts:
+        payload.update(sync_installed_accounts=True, connect_installations=True)
+    elif reuse_installation_id is not None:
         payload["reuse_installation_id"] = reuse_installation_id
     if connect_installations:
         payload["connect_installations"] = True
@@ -794,7 +796,8 @@ async def _save_connection_intent_installations(
         installations = [item for item in installations if item.get("id") == payload["reuse_installation_id"]]
         if len(installations) != 1:
             raise fail("GitHub did not authorize this installation. Check the account on GitHub.", 403)
-    elif not (payload.get("registered_here") or payload.get("restored_registration")) and len(installations) != 1:
+    elif not (payload.get("registered_here") or payload.get("restored_registration")
+              or payload.get("sync_installed_accounts")) and len(installations) != 1:
         # Imported registrations require one unambiguous installation choice.
         # Do not let a later refresh silently promote a different account.
         payload.pop("connect_installations", None)

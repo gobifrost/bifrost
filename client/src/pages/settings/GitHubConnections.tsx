@@ -33,6 +33,16 @@ import { useOrganizations } from "@/hooks/useOrganizations";
 import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { useAuth } from "@/contexts/AuthContext";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
+import {
+	AlertDialog,
+	AlertDialogContent,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogCancel,
+	AlertDialogAction,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -210,9 +220,22 @@ export function GitHubConnections({
 			)
 			.map((group) => group.key);
 
-	const [draft, setDraft] = useState<GitAppSetup | undefined | null>(
-		callbackSetup,
+	const [syncSource, setSyncSource] = useState<SolutionGitSource | null>(
+		null,
 	);
+	const [draft, setDraft] = useState<GitAppSetup | null>(
+		callbackSetup ?? null,
+	);
+	const existingDraftSource = draft?.app_id
+		? inventory?.connections.find(
+				(c) =>
+					c.enabled &&
+					c.auth_kind === "app" &&
+					c.app_id === draft.app_id &&
+					c.organization_id ===
+						(draft.source_organization_id ?? null),
+			)
+		: undefined;
 	const [usingToken, setUsingToken] = useState(
 		!callbackSetup && initialAuth === "token",
 	);
@@ -479,6 +502,16 @@ export function GitHubConnections({
 												align="end"
 												className="w-60"
 											>
+												<DropdownMenuItem
+													onSelect={() =>
+														setSyncSource(
+															registration,
+														)
+													}
+												>
+													<Github /> Sync Installed
+													Accounts
+												</DropdownMenuItem>
 												<DropdownMenuItem
 													onSelect={() =>
 														void perform(
@@ -812,11 +845,61 @@ export function GitHubConnections({
 						);
 					})}
 				</div>
+				<AlertDialog
+					open={!!syncSource}
+					onOpenChange={(v) => {
+						if (!v) setSyncSource(null);
+					}}
+				>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>
+								Sync Installed Accounts?
+							</AlertDialogTitle>
+							<AlertDialogDescription>
+								After you authorize {syncSource?.app_name} on
+								GitHub, Solutions in{" "}
+								{orgName(syncSource?.organization_id ?? null)}{" "}
+								can read repositories granted to every
+								installation available to your GitHub account.
+								Workspace Sync stays unchanged.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						<AlertDialogFooter>
+							<AlertDialogCancel>Cancel</AlertDialogCancel>
+							<AlertDialogAction
+								onClick={() => {
+									if (!syncSource) return;
+									void perform(async () => {
+										const setup = await reuseSolutionGitApp(
+											syncSource.organization_id,
+											syncSource.workspace_bound &&
+												!syncSource.workspace_repository
+												? undefined
+												: syncSource.id,
+											true,
+										);
+										const { authorization_url } =
+											await authorizeGitApp(
+												setup.setup_id,
+											);
+										openGitAppAuthorization(
+											authorization_url,
+										);
+									});
+								}}
+							>
+								Authorize on GitHub
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
 				{children}
 				{!open && !callbackPending && (
 					<GitHubAppSetup
 						purpose="solution"
 						hideRegistration
+						inventoryPending={!inventory}
 						homeScope={home}
 						onConnectionSaved={refresh}
 						connections={inventory?.connections}
@@ -907,7 +990,23 @@ export function GitHubConnections({
 						)}
 					</form>
 				)}
-				{open && (
+				{open && existingDraftSource && (
+					<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+						<p>
+							This App is connected. To include other accounts
+							where it’s already installed, authorize them on
+							GitHub.
+						</p>
+						<Button
+							size="sm"
+							variant="outline"
+							onClick={() => setSyncSource(existingDraftSource)}
+						>
+							Sync Installed Accounts
+						</Button>
+					</div>
+				)}
+				{open && !existingDraftSource && (!draft || !!inventory) && (
 					<div className="space-y-3">
 						<h4
 							className={draft ? "sr-only" : "font-medium"}
@@ -973,7 +1072,7 @@ export function GitHubConnections({
 								}}
 								onSetupRemoved={close}
 								initialSetup={draft}
-								resumeSourceScope={scope}
+
 								connections={inventory?.connections}
 							/>
 						) : (

@@ -368,6 +368,19 @@ async def test_pending_workspace_authorization_saves_only_the_selected_installat
             json={"source_id": str(source_id), "organization_id": org1["id"]})
         assert reuse.status_code == 200 and reuse.json()["stage"] == "authorization"
         e2e_client.delete("/api/github/app/setup/" + reuse.json()["setup_id"], headers=headers)
+        sync = {"source_id": str(source_id), "organization_id": org1["id"], "sync_installed_accounts": True}
+        denied = e2e_client.post("/api/github/app/reuse", headers=org1_user.headers, json=sync)
+        assert denied.status_code == 403
+        resumed = e2e_client.post("/api/github/app/reuse", headers=headers, json=sync)
+        assert resumed.status_code == 200 and not resumed.json()["allow_workspace_write"]
+        auth = e2e_client.post("/api/github/app/authorize", headers=headers, json={"setup_id": resumed.json()["setup_id"]})
+        state = parse_qs(urlsplit(auth.json()["authorization_url"]).query)["state"][0]
+        completed = e2e_client.post("/api/github/app/authorize/complete", headers=headers,
+                                    json={"code": "fixture-oauth-code", "state": state})
+        assert completed.status_code == 200 and completed.json()["stage"] == "connected"
+        assert completed.json()["source_id"] == str(source_id)
+        config = e2e_client.get("/api/github/config", headers=headers)
+        assert not config.json()["configured"]
     finally:
         await db_session.execute(delete(SystemConfig).where(SystemConfig.id == source_id))
         await db_session.commit()

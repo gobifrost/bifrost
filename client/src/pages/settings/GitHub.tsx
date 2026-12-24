@@ -602,6 +602,7 @@ export function GitHub() {
 				toast.success("GitHub account connected.");
 			}}
 			hideRegistration
+			inventoryPending={!inventory && !callbackPending}
 			connections={inventory?.connections}
 			initialSetup={
 				resumedAppSetup?.purpose === "workspace"

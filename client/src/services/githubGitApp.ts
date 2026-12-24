@@ -68,8 +68,10 @@ export const disconnectSolutionGitSource = (
 export const reuseSolutionGitApp = (
 	organizationId: string | null,
 	sourceId?: string,
+	syncInstalledAccounts = false,
 ) =>
 	request<GitAppSetup>("/api/github/app/reuse", {
+		...(syncInstalledAccounts ? { sync_installed_accounts: true } : {}),
 		organization_id: organizationId,
 		source_id: sourceId ?? null,
 	});

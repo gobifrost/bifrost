@@ -194,7 +194,8 @@ async def reuse_solution_app(body: GitAppReuseRequest, user: CurrentActiveUser, 
     from shared.solution_git_sources import reuse_app
     target_scope = body.organization_id if "organization_id" in body.model_fields_set else ctx.org_id
     await authorize_source_scope(db, user, target_scope)
-    return await reuse_app(db, body.source_id, str(user.user_id), ctx.org_id, target_scope)
+    return await reuse_app(db, body.source_id, str(user.user_id), ctx.org_id, target_scope,
+                           sync_installed_accounts=body.sync_installed_accounts)
 
 
 @router.post("/app/webhook", response_model=GitAppWebhookSetupResponse)

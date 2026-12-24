@@ -22964,6 +22964,11 @@ export interface components {
         };
         /** GitAppReuseRequest */
         GitAppReuseRequest: {
+            /**
+             * Sync Installed Accounts
+             * @default false
+             */
+            sync_installed_accounts: boolean;
             /** Source Id */
             source_id?: string | null;
             /** Organization Id */

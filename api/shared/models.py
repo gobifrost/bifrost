@@ -168,6 +168,7 @@ class GitAppAuthorizeResponse(BaseModel):
 
 
 class GitAppReuseRequest(BaseModel):
+    sync_installed_accounts: bool = False
     source_id: UUID | None = None
     organization_id: UUID | None = None
 

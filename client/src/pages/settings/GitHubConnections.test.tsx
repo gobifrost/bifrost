@@ -582,3 +582,74 @@ it("picks up GitHub repository additions on focus without reauthorizing a saved 
 	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
 	expect(authorizeGitApp).not.toHaveBeenCalled();
 });
+
+it("confirms the scope before authorizing all installed accounts", async () => {
+	const user = userEvent.setup();
+	vi.mocked(reuseSolutionGitApp).mockResolvedValue({
+		setup_id: "sync",
+		stage: "authorization",
+		purpose: "solution",
+		registration_saved: false,
+		allow_workspace_write: false,
+		expires_at: "2030-01-01",
+		installations: [],
+		repositories: [],
+	});
+	vi.mocked(authorizeGitApp).mockResolvedValue({
+		authorization_url: "https://github.com/login/oauth/authorize",
+	});
+	renderWithProviders(<ManagedConnections />);
+	await user.click(
+		await screen.findByRole("button", {
+			name: "Manage connection for App · Home",
+		}),
+	);
+	await user.click(
+		screen.getByRole("menuitem", { name: "Sync Installed Accounts" }),
+	);
+	expect(screen.getByRole("alertdialog")).toHaveTextContent(
+		"Solutions in Home",
+	);
+	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
+	await user.click(
+		screen.getByRole("button", { name: "Authorize on GitHub" }),
+	);
+	expect(reuseSolutionGitApp).toHaveBeenCalledWith("home", "source", true);
+	expect(authorizeGitApp).toHaveBeenCalledWith("sync");
+});
+
+it("offers the existing connection's account action instead of repeating setup after GitHub returns", async () => {
+	const {
+		connections: [source],
+	} = await listGitHubConnections();
+	vi.mocked(listGitHubConnections).mockResolvedValue({
+		connections: [{ ...source, app_id: 77 }],
+	});
+	renderWithProviders(
+		<GitHubConnections
+			open
+			setOpen={vi.fn()}
+			onClose={vi.fn()}
+			callbackSetup={{
+				app_id: 77,
+				setup_id: "pending",
+				purpose: "solution",
+				source_organization_id: "home",
+				stage: "repository",
+				registration_saved: false,
+				allow_workspace_write: false,
+				expires_at: "2030-01-01",
+				installations: [
+					{ id: 1, account: "Team" },
+					{ id: 2, account: "Other" },
+				],
+				repositories: [],
+			}}
+		/>,
+	);
+	expect(
+		await screen.findByRole("button", { name: "Sync Installed Accounts" }),
+	).toBeVisible();
+	expect(screen.queryByText("Setup")).toBeNull();
+	expect(screen.queryByRole("switch")).toBeNull();
+});

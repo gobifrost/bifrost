@@ -539,9 +539,10 @@ async def installation_settings_url(
     return url
 
 
-async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None) -> GitAppSetupResponse:
+async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None, *,
+                    sync_installed_accounts: bool = False) -> GitAppSetupResponse:
     if source_id:
-        _, payload = await load_source(db, source_id, target_scope, allow_disabled=True)
+        _, payload = await load_source(db, source_id, target_scope, allow_disabled=not sync_installed_accounts)
         if payload.get("auth_kind") == "pat":
             raise fail("Select a GitHub App connection to manage repositories.", 409)
         app = payload["app"]
@@ -554,13 +555,15 @@ async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scop
         app = config.app
         installation_id = app["installation_id"]
         allow_workspace_write = target_scope == scope
-    # Reuse registration credentials, then require fresh GitHub user consent
-    # and repository selection. Never reuse the workspace repository binding.
+    if sync_installed_accounts and not source_id and target_scope != scope:
+        raise fail("Choose the Workspace connection's own organization.", 403)
+    # Additional accounts always start without Workspace write eligibility.
     return await existing_app(db, {key: value for key, value in copy.deepcopy(app).items()
                                   if key in {"id", "client_id", "private_key", "client_secret", "webhook_secret"}}, user_id, scope,
                               purpose="solution", source_scope=target_scope,
                               reuse_installation_id=installation_id,
-                              allow_workspace_write=allow_workspace_write)
+                              sync_installed_accounts=sync_installed_accounts,
+                              allow_workspace_write=allow_workspace_write and not sync_installed_accounts)
 
 
 class SolutionGitCredentials(GitAppCredentials):

@@ -366,7 +366,19 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 					},
 				});
 			case "/api/github/app/setup":
-				return route.fulfill({ json: null });
+				return route.fulfill({
+					json:
+						new URL(request.url()).searchParams.get("purpose") ===
+						"solution"
+							? {
+									...draft,
+									stage: "authorization",
+									other_setups: [
+										{ ...draft, setup_id: "older" },
+									],
+								}
+							: null,
+				});
 			default:
 				throw new Error(
 					"Unexpected GitHub operation during recovery: " +
@@ -396,6 +408,18 @@ test("recovers a legacy replacement callback as a read-only connection", async (
 	await expect(
 		page.getByText(repository.full_name, { exact: true }),
 	).toBeVisible();
+	await page.reload();
+	await expect(app).toBeVisible();
+	await page.getByRole("button", { name: "Add Connection" }).click();
+	await expect(
+		page.getByLabel("GitHub Owner", { exact: true }),
+	).toBeVisible();
+	await expect(page.getByText("Authorization Required")).toHaveCount(0);
+	await expect(page.getByText("Pending Connections")).toHaveCount(0);
+	await page.getByRole("button", { name: "Close Setup" }).click();
+	await app.click();
+	for (const { account } of accounts)
+		await expect(page.getByText(account, { exact: true })).toHaveCount(1);
 });
 
 test("reconnects an earlier registered App without re-entering its IDs", async ({

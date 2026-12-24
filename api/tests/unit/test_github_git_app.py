@@ -692,3 +692,26 @@ async def test_reconnecting_is_limited_to_the_selected_installation(monkeypatch)
     save.assert_awaited_once()
     assert save.await_args.args[1]["installation_id"] == 8
     assert save.await_args.args[2] == scope
+
+
+@pytest.mark.asyncio
+async def test_sync_installed_accounts_verifies_each_account_in_the_selected_scope(monkeypatch):
+    scope = uuid4()
+    payload = {"connect_installations": True, "sync_installed_accounts": True,
+               "purpose": "solution", "source_scope": str(scope), "allow_workspace_write": False,
+               "installations": [{"id": i, "account": str(i)} for i in (7, 8, 9)],
+               "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat()}
+    save = AsyncMock(return_value=SimpleNamespace(id=uuid4(), installation_id=7))
+    verify = AsyncMock()
+    monkeypatch.setattr("shared.solution_git_sources.save_installation_source", save)
+    monkeypatch.setattr(app, "_verify_installation", verify)
+    monkeypatch.setattr(app, "_save", AsyncMock())
+    monkeypatch.setattr(app, "_clear_user_token", AsyncMock())
+    authorize = AsyncMock()
+    receipt = await app._save_connection_intent_installations(
+        AsyncMock(), SimpleNamespace(), uuid4(), payload, authorize_connection_scope=authorize, updated_by="operator",
+    )
+    authorize.assert_awaited_once_with(scope)
+    assert receipt and receipt.stage == "connected"
+    assert [c.args[1:] for c in verify.await_args_list] == [(7, False), (8, False), (9, False)]
+    assert [(c.args[1]["installation_id"], c.args[2]) for c in save.await_args_list] == [(i, scope) for i in (7, 8, 9)]
