@@ -18,6 +18,7 @@ import {
 	ChevronDown,
 	ExternalLink,
 	Ellipsis,
+	FolderGit2,
 	Pencil,
 	Unplug,
 	ShieldOff,
@@ -1068,6 +1069,25 @@ function AccountDetails({
 	live?: components["schemas"]["GitHubConnectionAccess"];
 	issue: string | null;
 }) {
+	const [expanded, setExpanded] = useState(false);
+	const bindings = (c.solution_bindings ?? []).map((binding) => ({
+		id: binding.id,
+		repository: binding.repository,
+		label: (
+			<a
+				className="text-primary underline underline-offset-4"
+				href={"/solutions/" + binding.id}
+			>
+				{binding.name}
+			</a>
+		),
+	}));
+	if (c.workspace_repository)
+		bindings.unshift({
+			id: "workspace",
+			repository: c.workspace_repository,
+			label: <span>Workspace Sync</span>,
+		});
 	const verified =
 		c.enabled && (c.auth_kind === "pat" || live?.status === "verified");
 	const repos = c.repositories;
@@ -1078,40 +1098,47 @@ function AccountDetails({
 			: repos.length === 1
 				? "1 Repository"
 				: repos.length + " Repositories";
+	const account =
+		c.auth_kind === "pat"
+			? (c.name ?? "Personal Access Token")
+			: (live?.account ?? c.installation_account ?? c.name ?? c.app_name);
+	const visibleRepos = new Set(
+		expanded && verified ? repos.map((r) => r.full_name.toLowerCase()) : [],
+	);
 	return (
-		<div className="min-w-0 text-sm">
-			<div className="grid min-h-8 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_9rem]">
-				<strong className="py-1.5 [overflow-wrap:anywhere]">
-					{c.auth_kind === "pat"
-						? (c.name ?? "Personal Access Token")
-						: (live?.account ??
-							c.installation_account ??
-							c.name ??
-							c.app_name)}
-				</strong>
-				{verified && repos.length ? (
-					<details className="group/repo py-1.5">
-						<summary className="cursor-pointer text-info hover:underline">
-							{label}
-						</summary>
-						<ul className="mt-1 max-h-40 overflow-auto text-xs text-muted-foreground">
-							{repos.map((repo) => (
-								<li
-									key={repo.id}
-									className="py-1 [overflow-wrap:anywhere]"
+		<Collapsible
+			className="min-w-0"
+			open={expanded}
+			onOpenChange={setExpanded}
+		>
+			<div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+					<strong className="[overflow-wrap:anywhere]">
+						{account}
+					</strong>
+					{verified &&
+						(repos.length ? (
+							<CollapsibleTrigger asChild>
+								<button
+									type="button"
+									aria-label={label + " for " + account}
+									className="group/repos inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-sm text-xs text-info hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 								>
-									{repo.full_name}
-								</li>
-							))}
-						</ul>
-					</details>
-				) : (
-					<span className="py-1.5 text-muted-foreground">
-						{verified ? label : ""}
-					</span>
-				)}
+									{label}
+									<ChevronDown
+										aria-hidden="true"
+										className="size-3.5 transition-transform motion-reduce:transition-none group-data-[state=open]/repos:rotate-180"
+									/>
+								</button>
+							</CollapsibleTrigger>
+						) : (
+							<span className="text-xs text-muted-foreground">
+								{label}
+							</span>
+						))}
+				</div>
 				<Badge
-					className="mt-1.5 justify-self-start"
+					className="ml-auto"
 					variant={
 						!c.enabled
 							? "outline"
@@ -1128,25 +1155,53 @@ function AccountDetails({
 							(c.can_write ? "Read and Write" : "Read Only"))}
 				</Badge>
 			</div>
-			{c.workspace_repository && (
-				<p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-					Workspace Sync · {c.workspace_repository}
-				</p>
-			)}
-			{c.solution_bindings?.map((binding) => (
-				<p
-					key={binding.id}
-					className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
-				>
-					<a
-						className="text-primary underline underline-offset-4"
-						href={"/solutions/" + binding.id}
+			{verified && repos.length > 0 && (
+				<CollapsibleContent>
+					<ul
+						aria-label={"Repositories for " + account}
+						className="max-h-40 overflow-auto py-1 text-sm text-muted-foreground"
 					>
-						{binding.name}
-					</a>{" "}
-					· {binding.repository}
-				</p>
-			))}
-		</div>
+						{repos.map((repo) => (
+							<li
+								key={repo.id}
+								className="flex items-start gap-2 py-1"
+							>
+								<FolderGit2
+									aria-hidden="true"
+									className="mt-0.5 size-4 shrink-0"
+								/>
+								<div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+									<span>{repo.full_name}</span>
+									{bindings
+										.filter(
+											(b) =>
+												b.repository.toLowerCase() ===
+												repo.full_name.toLowerCase(),
+										)
+										.map((b) => (
+											<span
+												key={b.id}
+												className="text-xs"
+											>
+												{b.label}
+											</span>
+										))}
+								</div>
+							</li>
+						))}
+					</ul>
+				</CollapsibleContent>
+			)}
+			{bindings
+				.filter((b) => !visibleRepos.has(b.repository.toLowerCase()))
+				.map((b) => (
+					<p
+						key={b.id}
+						className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+					>
+						{b.label} · {b.repository}
+					</p>
+				))}
+		</Collapsible>
 	);
 }

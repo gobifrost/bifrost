@@ -533,6 +533,13 @@ it("picks up GitHub repository additions on focus without reauthorizing a saved 
 		connections: [
 			{
 				...source,
+				solution_bindings: [
+					{
+						id: "catalog",
+						name: "Inventory",
+						repository: "acme/catalog",
+					},
+				],
 				repositories: [
 					...source.repositories,
 					{
@@ -549,9 +556,29 @@ it("picks up GitHub repository additions on focus without reauthorizing a saved 
 	await user.click(await screen.findByRole("button", { name: /^App/ }));
 	expect(screen.getByText("1 Repository")).toBeVisible();
 	fireEvent.focus(window);
-	await user.click(await screen.findByText("2 Repositories"));
+	const trigger = await screen.findByRole("button", {
+		name: "2 Repositories for Team",
+	});
+	expect(trigger).toHaveAttribute("aria-expanded", "false");
+	trigger.focus();
+	await user.keyboard("{Enter}");
+	expect(trigger).toHaveAttribute("aria-expanded", "true");
+	expect(
+		screen.getByRole("list", { name: "Repositories for Team" }),
+	).toBeVisible();
+	expect(
+		screen.getByRole("link", { name: "Inventory" }).closest("li"),
+	).toHaveTextContent("acme/catalog");
+	expect(screen.getAllByText(/acme\/catalog/)).toHaveLength(1);
 	expect(screen.getByText("acme/catalog")).toBeVisible();
 	expect(screen.getByText("acme/private")).toBeVisible();
+	await user.keyboard("{Enter}");
+	expect(
+		screen.queryByRole("list", { name: "Repositories for Team" }),
+	).toBeNull();
+	expect(
+		screen.getByRole("link", { name: "Inventory" }).closest("p"),
+	).toHaveTextContent("acme/catalog");
 	expect(reuseSolutionGitApp).not.toHaveBeenCalled();
 	expect(authorizeGitApp).not.toHaveBeenCalled();
 });
