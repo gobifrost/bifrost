@@ -1,8 +1,11 @@
 """Database-backed role membership and permission resolution."""
 
-from collections.abc import Iterable
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import CompoundSelect, bindparam, func, literal_column, or_, select
@@ -145,6 +148,14 @@ class RoleMemberships:
     direct: dict[UUID, str] = field(default_factory=dict)
     inherited: dict[UUID, str] = field(default_factory=dict)
 
+    @classmethod
+    def from_rows(cls, rows: Iterable[Sequence[Any]]) -> RoleMemberships:
+        """The memberships in ``memberships_statement`` rows."""
+        memberships = cls()
+        for role_id, name, direct in rows:
+            (memberships.direct if direct else memberships.inherited)[role_id] = name
+        return memberships
+
     @property
     def all_role_ids(self) -> set[UUID]:
         return set(self.direct) | set(self.inherited)
@@ -157,7 +168,7 @@ class RoleMemberships:
 
 
 @cache
-def _memberships_statement() -> CompoundSelect:
+def memberships_statement() -> CompoundSelect:
     """One user's direct roles and transitive inclusions, for ``:user_id``."""
     edge = RoleInclusion
     user_id = bindparam("user_id")
@@ -172,7 +183,7 @@ def _memberships_statement() -> CompoundSelect:
         .join_from(inherited, edge, edge.role_id == inherited.c.role_id)
     )
     direct_query = (
-        select(Role.id, Role.name, literal_column("true"))
+        select(Role.id, Role.name, literal_column("true").label("direct"))
         .join_from(UserRole, Role, Role.id == UserRole.role_id)
         .where(UserRole.user_id == user_id)
     )
@@ -184,11 +195,8 @@ def _memberships_statement() -> CompoundSelect:
 
 async def load_role_memberships(db: AsyncSession, user_id: UUID) -> RoleMemberships:
     """Load direct and included role identities once for a user."""
-    rows = (await db.execute(_memberships_statement(), {"user_id": user_id})).all()
-    memberships = RoleMemberships()
-    for role_id, name, direct in rows:
-        (memberships.direct if direct else memberships.inherited)[role_id] = name
-    return memberships
+    rows = (await db.execute(memberships_statement(), {"user_id": user_id})).all()
+    return RoleMemberships.from_rows(rows)
 
 
 async def effective_role_memberships(

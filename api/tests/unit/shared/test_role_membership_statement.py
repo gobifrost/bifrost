@@ -6,8 +6,8 @@ from shared import role_membership
 
 
 def test_the_membership_statement_is_shared_and_parameterized_by_user() -> None:
-    statement = role_membership._memberships_statement()
-    assert role_membership._memberships_statement() is statement
+    statement = role_membership.memberships_statement()
+    assert role_membership.memberships_statement() is statement
 
     compiled = statement.compile(dialect=postgresql.dialect(paramstyle="named"))
     # The CTE seed and the direct-role query share the one user parameter.
