@@ -173,27 +173,6 @@ class QueueStatusResponse(BaseModel):
 
 
 # =============================================================================
-# Stuck History Models
-# =============================================================================
-
-
-class StuckWorkflowStats(BaseModel):
-    """Aggregated stuck execution statistics for a workflow."""
-
-    workflow_id: str
-    workflow_name: str
-    stuck_count: int
-    last_stuck_at: datetime
-
-
-class StuckHistoryResponse(BaseModel):
-    """Response for stuck history endpoint."""
-
-    hours: int
-    workflows: list[StuckWorkflowStats]
-
-
-# =============================================================================
 # Worker Metrics Models (Time-Series for Diagnostics Chart)
 # =============================================================================
 

@@ -12,13 +12,13 @@ only ever report two states in their heartbeat:
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import case, desc, func, select
+from sqlalchemy import case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.models import WorkerInstance, WorkerInstanceListQuery, WorkerInstancePage
@@ -27,7 +27,6 @@ from src.core.auth import CurrentActiveUser
 from src.core.database import get_db
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
-from src.models import Execution, Workflow
 from src.models.contracts.platform import (
     PoolDetail,
     PoolsListResponse,
@@ -40,8 +39,6 @@ from src.models.contracts.platform import (
     RecycleAllResponse,
     RecycleProcessRequest,
     RecycleProcessResponse,
-    StuckHistoryResponse,
-    StuckWorkflowStats,
     WorkerMetricPoint,
     WorkerMetricsResponse,
 )
@@ -64,7 +61,6 @@ WORKER_GET_OPERATION = "GET /api/platform/workers/{worker_id}"
 WORKER_PROCESS_RECYCLE_OPERATION = "POST /api/platform/workers/{worker_id}/processes/{pid}/recycle"
 WORKER_RECYCLE_ALL_OPERATION = "POST /api/platform/workers/{worker_id}/recycle-all"
 PLATFORM_QUEUE_OPERATION = "GET /api/platform/queue"
-PLATFORM_STUCK_HISTORY_OPERATION = "GET /api/platform/stuck-history"
 _PLATFORM_OPERATION_BY_ROUTE = {
     WORKER_METRICS_OPERATION: WORKER_METRICS_OPERATION,
     WORKER_STATS_OPERATION: WORKER_STATS_OPERATION,
@@ -75,7 +71,6 @@ _PLATFORM_OPERATION_BY_ROUTE = {
     WORKER_PROCESS_RECYCLE_OPERATION: WORKER_PROCESS_RECYCLE_OPERATION,
     WORKER_RECYCLE_ALL_OPERATION: WORKER_RECYCLE_ALL_OPERATION,
     PLATFORM_QUEUE_OPERATION: PLATFORM_QUEUE_OPERATION,
-    PLATFORM_STUCK_HISTORY_OPERATION: PLATFORM_STUCK_HISTORY_OPERATION,
 }
 
 
@@ -612,80 +607,3 @@ async def get_queue(
     ]
 
     return QueueStatusResponse(total=total, items=items)
-
-
-# =============================================================================
-# Stuck History Endpoints
-# =============================================================================
-
-
-stuck_router = APIRouter(
-    prefix="/api/platform/stuck-history",
-    tags=["Platform Admin - Stuck History"],
-    dependencies=[Depends(_authorize_platform_operation)],
-)
-
-
-@stuck_router.get(
-    "",
-    response_model=StuckHistoryResponse,
-    summary="Get stuck execution history",
-    description="Get aggregated stuck workflow statistics",
-)
-async def get_stuck_history(
-    _user: CurrentActiveUser,
-    hours: int = Query(24, ge=1, le=720, description="Time window in hours"),
-    db: AsyncSession = Depends(get_db, scope="function"),
-) -> StuckHistoryResponse:
-    """
-    Get aggregated stuck workflow statistics.
-
-    Returns workflows that have had stuck executions in the time window,
-    grouped by workflow with count and last occurrence.
-
-    Note: Stuck executions are identified by error_message containing
-    'stuck' or 'timeout' patterns, as there's no dedicated error_type field.
-    """
-    # Use naive datetime since the database stores naive datetimes
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-
-    # Query executions with stuck-like errors
-    # Since there's no error_type field, we match on error_message patterns
-    query = (
-        select(
-            Execution.workflow_name,
-            func.count(Execution.id).label("stuck_count"),
-            func.max(Execution.created_at).label("last_stuck_at"),
-        )
-        .where(
-            Execution.created_at >= cutoff,
-            Execution.error_message.ilike("%stuck%")
-            | Execution.error_message.ilike("%timeout%")
-            | Execution.error_message.ilike("%timed out%"),
-        )
-        .group_by(Execution.workflow_name)
-        .order_by(desc("stuck_count"))
-    )
-
-    result = await db.execute(query)
-    rows = result.all()
-
-    # Look up workflow IDs from names
-    workflow_stats: list[StuckWorkflowStats] = []
-
-    for row in rows:
-        # Try to find the workflow by name
-        wf_query = select(Workflow.id).where(Workflow.name == row.workflow_name).limit(1)
-        wf_result = await db.execute(wf_query)
-        wf_row = wf_result.scalar_one_or_none()
-
-        workflow_stats.append(
-            StuckWorkflowStats(
-                workflow_id=str(wf_row) if wf_row else "unknown",
-                workflow_name=row.workflow_name,
-                stuck_count=row.stuck_count,
-                last_stuck_at=row.last_stuck_at,
-            )
-        )
-
-    return StuckHistoryResponse(hours=hours, workflows=workflow_stats)

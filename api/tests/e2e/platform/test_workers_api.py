@@ -6,7 +6,6 @@ Tests the API behavior for:
 - Getting worker details
 - Triggering process recycle via Redis pub/sub
 - Queue status retrieval
-- Stuck execution history
 """
 
 import json
@@ -426,76 +425,6 @@ class TestQueueEndpoint:
 
         item = next(item for item in result.items if item.execution_id == str(execution.id))
         assert (item.position, item.queued_at) == (1, queued_at.isoformat())
-
-
-@pytest.mark.e2e
-@pytest.mark.asyncio
-class TestStuckHistoryEndpoint:
-    """Tests for GET /api/platform/stuck-history endpoint."""
-
-    async def test_get_stuck_history_empty(
-        self,
-        db_session: AsyncSession,
-        clean_test_data,
-    ):
-        """Stuck history returns empty list when no stuck executions."""
-        from src.core.principal import UserPrincipal
-
-        admin = UserPrincipal(
-            user_id=uuid4(),
-            email="admin@test.com",
-            organization_id=None,
-            is_superuser=True,
-        )
-
-        result = await workers.get_stuck_history(admin, hours=24, db=db_session)
-
-        assert result.hours == 24
-        assert isinstance(result.workflows, list)
-
-    async def test_get_stuck_history_aggregates(
-        self,
-        db_session: AsyncSession,
-        test_user,
-        clean_test_data,
-    ):
-        """Stuck history aggregates stuck executions by workflow."""
-        from src.core.principal import UserPrincipal
-
-        # Create executions with stuck error messages
-        now = datetime.now(timezone.utc)
-        for i in range(3):
-            execution = Execution(
-                id=uuid4(),
-                workflow_name="test_workflow_stuck",
-                status=ExecutionStatus.FAILED,
-                error_message="test_stuck: Execution stuck after timeout",
-                started_at=now - timedelta(hours=1),
-                completed_at=now,
-                executed_by=test_user.id,
-                executed_by_name=test_user.name,
-            )
-            db_session.add(execution)
-
-        await db_session.commit()
-
-        admin = UserPrincipal(
-            user_id=uuid4(),
-            email="admin@test.com",
-            organization_id=None,
-            is_superuser=True,
-        )
-
-        result = await workers.get_stuck_history(admin, hours=24, db=db_session)
-
-        # Find the test workflow in results
-        test_workflow = next(
-            (w for w in result.workflows if w.workflow_name == "test_workflow_stuck"),
-            None,
-        )
-
-        assert test_workflow is not None
-        assert test_workflow.stuck_count == 3
 
 
 @pytest.mark.e2e

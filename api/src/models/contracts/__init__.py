@@ -255,8 +255,6 @@ if TYPE_CHECKING:
         WorkflowIdConflict,
     )
     from src.models.contracts.files import (  # noqa: F401
-        FilePullRequest,
-        FilePullResponse,
         WatchSessionRequest,
     )
     from src.models.contracts.common import (  # noqa: F401
@@ -414,7 +412,6 @@ if TYPE_CHECKING:
     from src.models.contracts.maintenance import (  # noqa: F401
         CleanupOrphanedResponse,
         DocsIndexResponse,
-        MaintenanceStatus,
         OrphanedEntity,
         PreflightIssueResponse,
         PreflightResponse,
@@ -480,8 +477,6 @@ if TYPE_CHECKING:
         QueueStatusResponse,
         RecycleProcessRequest,
         RecycleProcessResponse,
-        StuckHistoryResponse,
-        StuckWorkflowStats,
     )
 
 __all__ = list(CONTRACT_ALL)

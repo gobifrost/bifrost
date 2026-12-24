@@ -1081,31 +1081,6 @@ async def get_integration(
     )
 
 
-@router.get(
-    "/by-name/{name}",
-    response_model=IntegrationResponse,
-    summary="Get integration by name",
-    description="Get a specific integration by name (Platform admin only)",
-)
-async def get_integration_by_name(
-    name: str,
-    ctx: Context,
-    user: CurrentActiveUser,
-) -> IntegrationResponse:
-    """Get a specific integration by name."""
-    await _catalog_reader(ctx, user, operation="GET /api/integrations/by-name/{name}")
-    repo = IntegrationsRepository(ctx.db)
-    integration = await repo.get_integration_by_name(name)
-
-    if not integration:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Integration not found",
-        )
-
-    return _integration_to_response(integration)
-
-
 @router.put(
     "/{integration_id}",
     response_model=IntegrationResponse,

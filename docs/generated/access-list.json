@@ -2970,20 +2970,6 @@
   },
   {
     "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "POST",
-    "operation_id": null,
-    "path": "/api/executions/cleanup/redis-orphans",
-    "permission": "executions.readwrite",
-    "reason": "Named execution permission at the actual target; list reads intersect permission reach with original-user reach."
-  },
-  {
-    "access_class": "permission",
     "boundary": "organization",
     "current_gate": "evaluator",
     "inline_checks": [],
@@ -3490,20 +3476,6 @@
     "path": "/api/files/policies/{policy_path}",
     "permission": "filepolicies.readwrite",
     "reason": "Mutates/tests a file-access policy definition."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "POST",
-    "operation_id": "workspace.files.pull",
-    "path": "/api/files/pull",
-    "permission": "repository.read",
-    "reason": "Current named permission at the actual resource scope, with original-user reach."
   },
   {
     "access_class": "table_policy",
@@ -5018,20 +4990,6 @@
     "reason": "Named operation permission at the resolved target; shared metadata reads use original-user permission reach."
   },
   {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/integrations/by-name/{name}",
-    "permission": "integrations.read",
-    "reason": "Named operation permission at the resolved target; shared metadata reads use original-user permission reach."
-  },
-  {
     "access_class": "personal",
     "boundary": null,
     "current_gate": "authenticated",
@@ -5953,20 +5911,6 @@
     "operation_id": null,
     "path": "/api/maintenance/scan-app-dependencies",
     "permission": "platform.readwrite",
-    "reason": "Current original-user permission and reach; resource sharing, parent-resource launch, and Solution boundaries remain independent."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/maintenance/status",
-    "permission": "platform.read",
     "reason": "Current original-user permission and reach; resource sharing, parent-resource launch, and Solution boundaries remain independent."
   },
   {
@@ -7186,20 +7130,6 @@
     "path": "/api/platform/scheduler/tasks/{task_id}/runs",
     "permission": "metrics.read",
     "reason": "Current original-user permission and reach; resource sharing, parent-resource launch, and Solution boundaries remain independent."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/platform/stuck-history",
-    "permission": "platform.read",
-    "reason": "Named permission at the Global target."
   },
   {
     "access_class": "permission",
@@ -11475,20 +11405,6 @@
     "method": "GET",
     "operation_id": null,
     "path": "/auth/oauth/init/{provider}",
-    "permission": null,
-    "reason": "Public/unauthenticated entry point (login, OAuth/device flow, health, CLI download, or inbound webhook)."
-  },
-  {
-    "access_class": "public",
-    "boundary": null,
-    "current_gate": "none",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/auth/oauth/providers",
     "permission": null,
     "reason": "Public/unauthenticated entry point (login, OAuth/device flow, health, CLI download, or inbound webhook)."
   },

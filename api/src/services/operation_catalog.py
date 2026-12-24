@@ -3796,25 +3796,6 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         },
     ),
     OperationDefinition(
-        operation_id="workspace.files.pull",
-        summary="Pull changed source workspace state and regenerated manifests",
-        target_kind=OperationTargetKind.WORKSPACE,
-        rest=RestOperationBinding(
-            method="POST",
-            path="/api/files/pull",
-            request_model="FilePullRequest",
-            response_model="FilePullResponse",
-        ),
-        action_scopes=("repository.read",),
-        authorization_resolver="repository.read at the explicit Platform boundary",
-        exclusions={
-            "cli": "Workspace pull is an internal watch/sync transport and has no standalone CLI command.",
-            "manifest": "Source-workspace pull is transport output, not portable manifest reconciliation.",
-            "mcp": "Source-workspace pull is a CLI transport helper, not an MCP tool.",
-            "native_builder": "Source-workspace pull is not a coding target.",
-        },
-    ),
-    OperationDefinition(
         operation_id="workspace.files.manifest",
         summary="Regenerate manifest files from database state",
         target_kind=OperationTargetKind.WORKSPACE,

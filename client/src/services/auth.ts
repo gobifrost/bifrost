@@ -11,7 +11,7 @@ import type { components } from "@/lib/v1";
 // Types - Auto-generated from OpenAPI spec
 // =============================================================================
 
-export type OAuthProvider = components["schemas"]["src__models__contracts__auth__OAuthProviderInfo"];
+export type OAuthProvider = components["schemas"]["OAuthProviderInfo"];
 export type AuthStatus = components["schemas"]["AuthStatusResponse"];
 export type OAuthInitResponse = components["schemas"]["OAuthInitResponse"];
 
