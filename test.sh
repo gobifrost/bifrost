@@ -619,7 +619,9 @@ client_e2e() {
     # Dirty runs are useful iteration evidence, never clean-release evidence.
     # An exported source tree has no revision; its report says "unrecorded".
     local source_dirty=false
-    if git rev-parse --git-dir >/dev/null 2>&1; then
+    local git_root
+    if git_root="$(git rev-parse --show-toplevel 2>/dev/null)" &&
+        [[ "$SCRIPT_DIR" -ef "$git_root" ]]; then
         if [ -n "$(git status --porcelain)" ]; then source_dirty=true; fi
         env_args+=(-e "TEST_SOURCE_REVISION=$(git rev-parse HEAD)" -e "TEST_SOURCE_DIRTY=$source_dirty")
     fi

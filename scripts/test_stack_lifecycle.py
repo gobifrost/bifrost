@@ -209,6 +209,18 @@ class StackLifecycleTests(unittest.TestCase):
         # The browser report must say "unrecorded", not claim a clean revision.
         self.assertFalse(any("TEST_SOURCE" in part for c in self.commands() for part in c))
 
+    def test_export_nested_in_git_does_not_report_parent_revision(self):
+        export = self.root / "export"
+        export.mkdir()
+        project_hash = hashlib.sha256(str(export).encode()).hexdigest()[:8]
+        self.addCleanup(shutil.rmtree, f"/tmp/bifrost-bifrost-test-{project_hash}", True)
+        shutil.copyfile(self.root / "test.sh", export / "test.sh")
+        shutil.copytree(self.root / "scripts", export / "scripts")
+        result = self.run_script("export/test.sh", "client", "e2e")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        run = next(c for c in self.commands() if "run" in c)
+        self.assertFalse(any(part.startswith("TEST_SOURCE_") for part in run), run)
+
     def test_missing_flock_is_named(self):
         tools = self.root / "tools"
         tools.mkdir()
