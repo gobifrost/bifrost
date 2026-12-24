@@ -89,28 +89,36 @@ test("registers and authorizes an App from Connections", async ({
 		if (latest.ok()) {
 			const existing = (await latest.json()) as {
 				setup_id?: string;
+				stage?: string;
 			} | null;
-			if (existing?.setup_id)
+			if (existing?.setup_id && existing.stage !== "connected")
 				await api.delete(`/api/github/app/setup/${existing.setup_id}`);
 		}
 		const connections = await api.get(
 			"/api/github/connections?all_scopes=true",
 		);
-		if (connections.ok()) {
-			const { connections: rows } = (await connections.json()) as {
-				connections: Array<{
-					id: string;
-					app_name?: string;
-					organization_id: string | null;
-				}>;
+		expect(connections.ok()).toBeTruthy();
+		const { connections: rows } = (await connections.json()) as {
+			connections: Array<{
+				id: string;
+				app_name?: string;
+				organization_id: string | null;
+			}>;
+		};
+		const source = rows.find(
+			(row) => row.app_name === "Bifrost Fixture App",
+		);
+		if (source) {
+			const path = `/api/github/app/solution-sources/${source.id}`;
+			const params = {
+				organization_id: source.organization_id ?? "GLOBAL",
 			};
-			const source = rows.find(
-				(row) => row.app_name === "Bifrost Fixture App",
-			);
-			if (source)
-				await api.delete(
-					`/api/github/app/solution-sources/${source.id}/credentials?organization_id=${source.organization_id ?? "GLOBAL"}`,
-				);
+			const disconnected = await api.delete(path, { params });
+			expect(disconnected.status()).toBe(204);
+			const removed = await api.delete(`${path}/credentials`, {
+				params,
+			});
+			expect(removed.status()).toBe(204);
 		}
 	}
 });
