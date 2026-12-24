@@ -2188,6 +2188,7 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
 # Redis reads whose value never reaches a principal, a token, an
 # authorization decision or code loading: (count, reason).
 _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
+    "src.services.github_webhook.receive": (1, "Replay marker checked after delivery authentication."),
     "bifrost._logging.recover_terminal_execution_logs": (
         1, "Bounded maintenance scan for terminal execution-log streams.",
     ),

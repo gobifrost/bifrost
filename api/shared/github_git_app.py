@@ -221,7 +221,7 @@ def verify_github_webhook_signature(
 def _github_webhook_payload(raw_body: bytes) -> tuple[dict[str, Any], int | None, int | None]:
     try:
         payload = json.loads(raw_body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise fail("Invalid GitHub webhook payload.", 400) from exc
     if not isinstance(payload, dict):
         raise fail("Invalid GitHub webhook payload.", 400)
@@ -236,6 +236,8 @@ async def verify_github_webhook(
     db: AsyncSession, raw_body: bytes, signature: str | None, *, require_repository: bool
 ) -> GitHubWebhookDelivery:
     """Authenticate a GitHub delivery against all matching stored App bindings."""
+    if not signature or not re.fullmatch(r"sha256=[0-9a-f]{64}", signature):
+        raise fail("Invalid GitHub webhook signature.", 401)
     payload, installation_id, repository_id = _github_webhook_payload(raw_body)
     if require_repository and (installation_id is None or repository_id is None):
         raise fail("Invalid GitHub webhook payload.", 400)

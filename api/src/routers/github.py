@@ -32,6 +32,8 @@ from src.services.authorization.enforce import (
 from src.services.authorization.evaluator import GLOBAL
 from src.core.database import get_db_context
 from src.core.db_deps import DbSession
+from src.core.rate_limit import rate_limit
+from src.services import github_webhook
 from src.models import (
     CommitHistoryResponse,
     CommitInfo,
@@ -281,31 +283,13 @@ async def remove_solution_source_credentials(source_id: uuid.UUID, user: Current
     await remove_source(db, source_id, scope)
 
 
-@webhook_router.post("/webhook", status_code=status.HTTP_202_ACCEPTED)
+@webhook_router.post(
+    "/webhook", status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(rate_limit("github-webhook", max_requests=1200))],
+)
 async def receive_github_webhook(request: Request, db: DbSession) -> Response:
     """Authenticate supported GitHub App deliveries before Solution automation."""
-    raw_body = await request.body()
-    event = request.headers.get("X-GitHub-Event")
-    delivery = await github_git_app.verify_github_webhook(
-        db,
-        raw_body,
-        request.headers.get("X-Hub-Signature-256"),
-        require_repository=event in {"push", "release"},
-    )
-    if event in {"push", "release"}:
-        from src.services.solutions.automation import handle_github_event
-
-        assert delivery.installation_id is not None
-        assert delivery.repository_id is not None
-        await handle_github_event(
-            db,
-            app_id=delivery.app_id,
-            installation_id=delivery.installation_id,
-            repository_id=delivery.repository_id,
-            event=event,
-            payload=delivery.payload,
-            allowed_source_ids=delivery.allowed_source_ids,
-        )
+    await github_webhook.receive(request, db)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 

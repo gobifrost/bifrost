@@ -184,6 +184,14 @@ async def test_private_solution_install_then_update_uses_fresh_runner_credential
         invalid = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
         assert invalid.status_code == 401
         headers["X-Hub-Signature-256"] = "sha256=" + hmac.new(webhook_key.encode(), delivery, hashlib.sha256).hexdigest()
+        for field in ("installation", "repository"):
+            unknown = json.loads(delivery)
+            unknown[field]["id"] = 999999
+            raw = json.dumps(unknown).encode()
+            signed = "sha256=" + hmac.new(webhook_key.encode(), raw, hashlib.sha256).hexdigest()
+            rejected = e2e_client.post("/api/github/webhook",
+                headers={**headers, "X-Hub-Signature-256": signed}, content=raw)
+            assert rejected.status_code == 401
         queued = e2e_client.post("/api/github/webhook", headers=headers, content=delivery)
         assert queued.status_code == 202, queued.text
         job_query = select(PlatformJob.id).where(PlatformJob.job_type == "solution.git_sync",
