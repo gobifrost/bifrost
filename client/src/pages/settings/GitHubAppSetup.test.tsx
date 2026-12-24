@@ -51,6 +51,9 @@ beforeEach(() => {
 		configurable: true,
 	});
 	vi.mocked(service.getGitAppSetup).mockResolvedValue(null);
+	vi.mocked(service.refreshGitAppInstallations).mockImplementation(
+		async () => (await service.getGitAppSetup())!,
+	);
 	vi.mocked(service.takeGitAppCallback).mockReturnValue(null);
 });
 
@@ -360,11 +363,13 @@ it("refreshes once on return from GitHub and drops the previous account", async 
 			},
 		],
 	});
-	vi.mocked(service.refreshGitAppInstallations).mockResolvedValue({
-		...setup,
-		stage: "installation",
-		installations: [],
-	});
+	vi.mocked(service.refreshGitAppInstallations)
+		.mockResolvedValueOnce(setup)
+		.mockResolvedValue({
+			...setup,
+			stage: "installation",
+			installations: [],
+		});
 	const reset = vi.fn();
 	render(
 		<GitHubAppSetup
@@ -383,8 +388,7 @@ it("refreshes once on return from GitHub and drops the previous account", async 
 		screen.getByRole("button", { name: "Use Selected Repository" }),
 	).toBeEnabled();
 	reset.mockClear();
-	fireEvent.focus(window);
-	expect(service.refreshGitAppInstallations).not.toHaveBeenCalled();
+	vi.mocked(service.refreshGitAppInstallations).mockClear();
 	await user.click(
 		screen.getByRole("button", { name: "Manage GitHub Access" }),
 	);
@@ -413,6 +417,7 @@ it("hides stale access after refresh fails and lets the user retry", async () =>
 	const user = userEvent.setup();
 	vi.mocked(service.getGitAppSetup).mockResolvedValue(ready);
 	vi.mocked(service.refreshGitAppInstallations)
+		.mockResolvedValueOnce(ready)
 		.mockRejectedValueOnce(new Error("GitHub unavailable"))
 		.mockResolvedValueOnce(ready);
 	render(
@@ -428,9 +433,7 @@ it("hides stale access after refresh fails and lets the user retry", async () =>
 		"GitHub unavailable",
 	);
 	expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-	expect(
-		screen.getByRole("button", { name: "Reauthorize Account" }),
-	).toBeVisible();
+	expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
 	await user.click(screen.getByRole("button", { name: "Try Again" }));
 	expect(
 		await screen.findByRole("button", { name: "Repositories for org" }),
@@ -526,11 +529,13 @@ it("saves an authorized Workspace draft without picking or binding a repository"
 
 it("refreshes a deferred return when the setup becomes visible", async () => {
 	vi.mocked(service.getGitAppSetup).mockResolvedValue(ready);
-	vi.mocked(service.refreshGitAppInstallations).mockResolvedValue({
-		...ready,
-		stage: "installation",
-		installations: [],
-	});
+	vi.mocked(service.refreshGitAppInstallations)
+		.mockResolvedValueOnce(ready)
+		.mockResolvedValue({
+			...ready,
+			stage: "installation",
+			installations: [],
+		});
 	const props = {
 		connectedWithApp: false,
 		onReady: vi.fn(),
@@ -538,6 +543,7 @@ it("refreshes a deferred return when the setup becomes visible", async () => {
 	};
 	const view = render(<GitHubAppSetup {...props} />);
 	await screen.findByText("org");
+	vi.mocked(service.refreshGitAppInstallations).mockClear();
 	view.rerender(<GitHubAppSetup {...props} hidden />);
 	fireEvent.focus(window);
 	expect(service.refreshGitAppInstallations).not.toHaveBeenCalled();
@@ -558,6 +564,7 @@ it("expires a setup while away without reusing stale grants", async () => {
 		/>,
 	);
 	await screen.findByText("org");
+	vi.mocked(service.refreshGitAppInstallations).mockClear();
 	const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-02"));
 	try {
 		fireEvent.focus(window);
@@ -694,3 +701,72 @@ it("recovers an erased registration without asking for GitHub IDs", async () => 
 		screen.getByRole("button", { name: "Continue to GitHub" }),
 	).toBeDisabled();
 });
+
+it("offers one installation and authorization action for a new registration with no accounts", async () => {
+	const draft = {
+		...ready,
+		stage: "authorization" as const,
+		registration_saved: true,
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	};
+	vi.mocked(service.getGitAppSetup).mockResolvedValue(draft);
+	render(
+		<GitHubAppSetup
+			connectedWithApp={false}
+			onReady={vi.fn()}
+			onMigrated={vi.fn()}
+		/>,
+	);
+	expect(
+		await screen.findByRole("button", { name: "Install & Authorize" }),
+	).toBeEnabled();
+	expect(
+		screen.queryByRole("button", { name: "Authorize With GitHub" }),
+	).toBeNull();
+});
+
+it.each([10, 99])(
+	"only connects a returned account verified by GitHub (%i)",
+	async (installation) => {
+		vi.mocked(service.takeGitAppCallback).mockReturnValue({
+			code: "code",
+			state: "oauth.signed",
+			installation,
+		});
+		vi.mocked(service.completeGitAppCallback).mockResolvedValue({
+			...ready,
+			purpose: "solution",
+			source_organization_id: "selected",
+		});
+		vi.mocked(service.saveGitAppConnection).mockResolvedValue({
+			id: "added",
+		} as Awaited<ReturnType<typeof service.saveGitAppConnection>>);
+		const resume = vi.fn();
+		render(
+			<GitHubAppSetup
+				onPurposeDetected={resume}
+				onReady={vi.fn()}
+				onMigrated={vi.fn()}
+				connectedWithApp={true}
+			/>,
+		);
+		await waitFor(() => expect(resume).toHaveBeenCalledOnce());
+		if (installation === 10) {
+			expect(service.saveGitAppConnection).toHaveBeenCalledWith({
+				setup_id: "id",
+				installation_id: 10,
+				organization_id: "selected",
+				name: "org",
+				allow_workspace_write: false,
+			});
+			expect(resume).toHaveBeenCalledWith(
+				"solution",
+				expect.objectContaining({
+					stage: "connected",
+					source_id: "added",
+				}),
+			);
+		} else expect(service.saveGitAppConnection).not.toHaveBeenCalled();
+	},
+);

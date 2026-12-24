@@ -14,6 +14,7 @@ async function mockGitHubConsent(page: Page, access: "read" | "write") {
 			);
 			expect(manifest.default_permissions).toEqual({ contents: access });
 			expect(manifest.public).toBe(false);
+			expect(manifest.request_oauth_on_install).toBe(true);
 			expect(manifest.hook_attributes.active).toBe(true);
 			expect(manifest.hook_attributes.url).toMatch(
 				/\/api\/github\/webhook$/,
@@ -254,6 +255,38 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 }) => {
 	await page.goto("/settings/github");
 	await mockGitHubConsent(page, "read");
+	// The fixture already has an account. Simulate the moment before the first install.
+	await page.route(
+		"**/api/github/app/installations",
+		async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({
+				response,
+				json: { ...(await response.json()), installations: [] },
+			});
+		},
+		{ times: 1 },
+	);
+	await page.route(
+		"https://github.com/apps/fixture-git-app/installations/new?*",
+		(route) => {
+			const state = new URL(route.request().url()).searchParams.get(
+				"state",
+			);
+			expect(state).toMatch(/^oauth[.]/);
+			return route.fulfill({
+				status: 302,
+				headers: {
+					location: new URL(
+						"/settings/github?installation_id=2718&code=fixture-oauth-code&state=" +
+							encodeURIComponent(state ?? ""),
+						page.url(),
+					).href,
+				},
+			});
+		},
+		{ times: 1 },
+	);
 	await page.getByRole("button", { name: "Add Connection" }).click();
 	await page.locator("#connection-org").click();
 	await page.getByRole("option", { name: /^Global/ }).click();
@@ -261,9 +294,7 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 	await page
 		.getByRole("button", { name: "Create GitHub App", exact: true })
 		.click();
-	await expect(page.getByText("Installed On", { exact: true })).toBeVisible();
-	await expect(page.getByText("thin-git-app", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Authorize With GitHub" }).click();
+	await page.getByRole("button", { name: "Install & Authorize" }).click();
 	const app = page
 		.getByRole("group", { name: /Bifrost Fixture App/ })
 		.getByRole("button", { name: /1 Installation/ });
@@ -294,7 +325,7 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 		});
 		await manage.click();
 		await page.route(
-			"https://github.com/apps/fixture-git-app/installations/new",
+			"https://github.com/apps/fixture-git-app/installations/new?*",
 			(route) =>
 				route.fulfill({
 					status: 302,
@@ -304,7 +335,7 @@ test("returns from GitHub with an unbound connection in the selected scope", asy
 				}),
 		);
 		const installRequest = page.waitForRequest(
-			"https://github.com/apps/fixture-git-app/installations/new",
+			"https://github.com/apps/fixture-git-app/installations/new?*",
 		);
 		await page.getByRole("menuitem", { name: "Add Installation" }).click();
 		await installRequest;

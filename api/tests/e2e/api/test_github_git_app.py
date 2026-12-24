@@ -106,6 +106,8 @@ def create_solution_source(client, admin, *, allow_workspace_write=False):
 @pytest.mark.asyncio
 async def test_manifest_callback_encrypts_credentials_and_replays_without_registration(e2e_client, platform_admin, db_session, preserve_git_configuration):
     started, state = start(e2e_client, platform_admin)
+    assert started["manifest"]["request_oauth_on_install"] is True
+    assert "setup_url" not in started["manifest"]
     body = {"code": "fixture-manifest-" + started["setup_id"], "state": state}
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda _: e2e_client.post("/api/github/app/manifest/complete", headers=platform_admin.headers, json=body), range(2)))

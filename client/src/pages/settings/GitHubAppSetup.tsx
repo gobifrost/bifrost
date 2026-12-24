@@ -15,6 +15,7 @@ import { GitHubHelp } from "./GitHubHelp";
 import { GitHubResourceSelect } from "./GitHubResourceSelect";
 import {
 	getGitAppSetup,
+	gitAppInstallationUrl,
 	saveGitAppConnection,
 	deleteGitAppSetup,
 	createGitApp,
@@ -269,7 +270,16 @@ export function GitHubAppSetup({
 		new Date(setup.expires_at).getTime() <= loadedAt;
 
 	const onReturn = useEffectEvent(() => {
-		if (!setup || refreshing) return;
+		if (!setup) {
+			if (
+				document.visibilityState === "visible" &&
+				hideRegistration &&
+				!connectedWithApp &&
+				initialSetup === undefined
+			)
+				setReturnPending(true);
+			return;
+		}
 		if (document.visibilityState !== "visible") {
 			if (setup.stage === "repository")
 				returningFromGitHub.current = true;
@@ -279,7 +289,7 @@ export function GitHubAppSetup({
 		if (
 			returningFromGitHub.current ||
 			setup.stage === "installation" ||
-			(setup.stage === "repository" && !repository && !installation) ||
+			setup.stage === "repository" ||
 			setup.stage === "authorization"
 		) {
 			returningFromGitHub.current = false;
@@ -296,6 +306,15 @@ export function GitHubAppSetup({
 	}, []);
 	const refreshOnReturn = useEffectEvent(() => {
 		setReturnPending(false);
+		if (
+			!setup &&
+			hideRegistration &&
+			!connectedWithApp &&
+			initialSetup === undefined
+		) {
+			loadSetup();
+			return;
+		}
 		if (
 			expired &&
 			setup &&
@@ -325,10 +344,17 @@ export function GitHubAppSetup({
 			refreshAccess();
 	});
 	useEffect(() => {
-		if (!returnPending || pending || hidden || confirmingRemove) return;
+		if (
+			!returnPending ||
+			pending ||
+			hidden ||
+			confirmingRemove ||
+			refreshing
+		)
+			return;
 		const frame = window.requestAnimationFrame(refreshOnReturn);
 		return () => window.cancelAnimationFrame(frame);
-	}, [returnPending, pending, hidden, confirmingRemove]);
+	}, [returnPending, pending, hidden, confirmingRemove, refreshing]);
 
 	function loadSetup() {
 		void perform(async () => {
@@ -339,6 +365,29 @@ export function GitHubAppSetup({
 					const callback = takeGitAppCallback();
 					if (callback) {
 						current = await completeGitAppCallback(callback);
+						// Only a verified, explicitly selected installation can be added.
+						const added = current.installations.find(
+							(item) => item.id === callback.installation,
+						);
+						if (
+							added &&
+							current.purpose === "solution" &&
+							current.stage === "repository"
+						) {
+							const source = await saveGitAppConnection({
+								setup_id: current.setup_id,
+								installation_id: added.id,
+								organization_id:
+									current.source_organization_id ?? null,
+								name: added.account,
+								allow_workspace_write: false,
+							});
+							current = {
+								...current,
+								stage: "connected",
+								source_id: source.id,
+							};
+						}
 						onPurposeDetected?.(
 							current.purpose ?? "workspace",
 							current,
@@ -382,23 +431,24 @@ export function GitHubAppSetup({
 			}
 			if (current?.purpose === "solution")
 				onSourceScopeDetected?.(current.source_organization_id ?? null);
-			showSetup(current ?? null);
 			if (
 				(current?.stage === "authorization" ||
-					(current?.stage === "installation" &&
-						!initialSetup &&
-						purpose === "solution")) &&
+					(!initialSetup &&
+						(current?.stage === "installation" ||
+							current?.stage === "repository"))) &&
 				Date.parse(current.expires_at) > Date.now()
 			) {
 				try {
 					acceptAccess(
 						await refreshGitAppInstallations(current.setup_id),
 					);
+					setRefreshFailed(false);
 				} catch (caught) {
+					showSetup(current);
 					setRefreshFailed(true);
 					throw caught;
 				}
-			}
+			} else showSetup(current ?? null);
 		});
 	}
 
@@ -449,8 +499,15 @@ export function GitHubAppSetup({
 		activeSetup?.stage === "registration_needs_review";
 	const authorizationRequired = activeSetup?.stage === "authorization";
 	const installationRequired = activeSetup?.stage === "installation";
+	const needsInstall =
+		authorizationRequired &&
+		activeSetup.registration_saved &&
+		!!activeSetup.install_url &&
+		!activeSetup.installations.length &&
+		!refreshFailed;
 	function statusLabel(current: GitAppSetup) {
 		if (refreshing) return "Checking Access";
+		if (needsInstall) return "Installation Required";
 		if (refreshFailed) return "Access Unverified";
 		if (loadingRepositories) return "Loading Repositories…";
 		if (canPickRepository && !selectedRepository) return "Authorized";
@@ -960,7 +1017,7 @@ export function GitHubAppSetup({
 							>
 								Revoke Authorization
 							</a>
-							{!authorizationRequired && (
+							{refreshFailed && !authorizationRequired && (
 								<Button
 									variant="outline"
 									size="sm"
@@ -971,11 +1028,11 @@ export function GitHubAppSetup({
 										)
 									}
 								>
-									Reauthorize Account <ArrowUpRight />
+									Reconnect <ArrowUpRight />
 								</Button>
 							)}
 							<p className="basis-full text-xs text-muted-foreground">
-								Setup expires{" "}
+								Authorization session expires{" "}
 								{new Date(
 									activeSetup.expires_at,
 								).toLocaleString()}
@@ -1217,12 +1274,21 @@ export function GitHubAppSetup({
 						<Button
 							disabled={pending}
 							onClick={() =>
-								void perform(() =>
-									authorize(activeSetup.setup_id),
-								)
+								void perform(async () => {
+									if (needsInstall)
+										window.location.assign(
+											await gitAppInstallationUrl(
+												activeSetup,
+											),
+										);
+									else await authorize(activeSetup.setup_id);
+								})
 							}
 						>
-							Authorize With GitHub <ArrowUpRight />
+							{needsInstall
+								? "Install & Authorize"
+								: "Authorize With GitHub"}{" "}
+							<ArrowUpRight />
 						</Button>
 					)}
 					{installationRequired && !refreshFailed && (

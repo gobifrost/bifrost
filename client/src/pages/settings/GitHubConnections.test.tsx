@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { renderWithProviders, screen } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
@@ -64,7 +64,8 @@ vi.mock("./GitHubAppSetup", () => ({
 	GitHubAppSetup: ({ hideRegistration }: { hideRegistration?: boolean }) =>
 		hideRegistration ? null : <p>Setup</p>,
 }));
-vi.mock("@/services/githubGitApp", () => ({
+vi.mock("@/services/githubGitApp", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/services/githubGitApp")>()),
 	listGitHubConnections: vi.fn(),
 	renameGitHubConnection: vi.fn(),
 	disconnectSolutionGitSource: vi.fn(),
@@ -78,6 +79,9 @@ vi.mock("@/services/githubGitApp", () => ({
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	vi.mocked(getInstallationSettings).mockResolvedValue({
+		url: "https://github.com/settings/installations/1",
+	});
 	vi.mocked(listGitHubConnections).mockResolvedValue({
 		connections: [
 			{
@@ -472,4 +476,20 @@ it("opens settings for the exact account and keeps managed webhooks out of recov
 	expect(await screen.findByRole("alert")).toHaveTextContent(
 		"Installation unavailable",
 	);
+});
+
+it("checks saved installations on mount and coalesces focus with visibility changes", async () => {
+	vi.mocked(getInstallationSettings).mockRejectedValueOnce(
+		new Error("Unavailable"),
+	);
+	renderWithProviders(<ManagedConnections />);
+	await screen.findByText("Access Unverified");
+	expect(getInstallationSettings).toHaveBeenCalledOnce();
+	fireEvent.focus(window);
+	fireEvent(document, new Event("visibilitychange"));
+	await waitFor(() =>
+		expect(screen.queryByText("Access Unverified")).toBeNull(),
+	);
+	expect(getInstallationSettings).toHaveBeenCalledTimes(2);
+	expect(listGitHubConnections).toHaveBeenCalledTimes(2);
 });

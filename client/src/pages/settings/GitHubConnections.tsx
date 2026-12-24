@@ -3,8 +3,8 @@ import {
 	CollapsibleTrigger,
 	CollapsibleContent,
 } from "@/components/ui/collapsible";
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	DropdownMenu,
 	DropdownMenuTrigger,
@@ -44,6 +44,7 @@ import { Github } from "@/components/icons/GithubIcon";
 import {
 	configureGitAppWebhook,
 	getInstallationSettings,
+	gitAppInstallationUrl,
 	disconnectSolutionGitSource,
 	listGitHubConnections,
 	renameGitHubConnection,
@@ -60,6 +61,8 @@ export function useGitHubConnections(scope?: string | null) {
 	return useQuery({
 		queryKey: ["github-connections"],
 		queryFn: () => listGitHubConnections(),
+		refetchOnMount: "always",
+		refetchOnWindowFocus: false,
 		select: (data) =>
 			scope === undefined
 				? data
@@ -106,6 +109,49 @@ export function GitHubConnections({
 	const { data: organizations } = useOrganizations();
 	const orgName = useOrganizationName(organizations);
 	const cache = useQueryClient();
+	const installed =
+		sources.data?.connections.filter(
+			(c) => c.enabled && c.auth_kind === "app",
+		) ?? [];
+	const checks = useQueries({
+		queries: installed.map((c) => ({
+			queryKey: ["github-installation", c.organization_id, c.id],
+			queryFn: () => getInstallationSettings(c.id, c.organization_id),
+			retry: false,
+			refetchOnMount: "always" as const,
+			refetchOnWindowFocus: false,
+		})),
+	});
+	const unverified = new Set(
+		installed.filter((_, i) => checks[i].isError).map((c) => c.id),
+	);
+	useEffect(() => {
+		let frame = 0;
+		function refreshOnReturn() {
+			if (document.visibilityState !== "visible" || frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				for (const queryKey of [
+					["github-connections"],
+					["github-installation"],
+					["get", "/api/github/config"],
+					["get", "/api/github/repositories"],
+				]) {
+					void cache.refetchQueries(
+						{ queryKey, type: "active" },
+						{ cancelRefetch: false },
+					);
+				}
+			});
+		}
+		window.addEventListener("focus", refreshOnReturn);
+		document.addEventListener("visibilitychange", refreshOnReturn);
+		return () => {
+			window.removeEventListener("focus", refreshOnReturn);
+			document.removeEventListener("visibilitychange", refreshOnReturn);
+			cancelAnimationFrame(frame);
+		};
+	}, [cache]);
 	const groups = new Map<
 		string,
 		{
@@ -286,6 +332,13 @@ export function GitHubConnections({
 										<span className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
 											<span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
 												{group.name}
+												{group.connections.some((c) =>
+													unverified.has(c.id),
+												) && (
+													<Badge variant="warning">
+														Access Unverified
+													</Badge>
+												)}
 												{group.connections.every(
 													(c) => !c.enabled,
 												) && (
@@ -382,17 +435,10 @@ export function GitHubConnections({
 																			? undefined
 																			: registration.id,
 																	);
-																if (
-																	!setup.install_url ||
-																	!/^https:\/\/github\.com\/apps\/[A-Za-z0-9_-]+\/installations\/new$/.test(
-																		setup.install_url,
-																	)
-																)
-																	throw new Error(
-																		"GitHub did not return an installation link for this App.",
-																	);
 																window.location.assign(
-																	setup.install_url,
+																	await gitAppInstallationUrl(
+																		setup,
+																	),
 																);
 															},
 														)
@@ -456,6 +502,20 @@ export function GitHubConnections({
 															</Badge>
 														</div>
 														<div className="col-span-full row-start-2 space-y-1 text-sm text-muted-foreground">
+															{unverified.has(
+																c.id,
+															) && (
+																<p role="status">
+																	Could not
+																	verify this
+																	installation
+																	on GitHub.
+																	Check its
+																	access in
+																	Manage on
+																	GitHub.
+																</p>
+															)}
 															{c.repositories
 																.length ? (
 																<div className="space-y-1">

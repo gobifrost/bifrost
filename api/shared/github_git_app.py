@@ -525,7 +525,7 @@ async def start_manifest(db: AsyncSession, request: GitAppManifestRequest, user_
             "registration_url": action + "?" + urlencode({"state": state}),
             "manifest": {"name": request.name, "url": origin, "public": request.public,
                          "redirect_url": origin + "/settings/github", "callback_urls": [origin + "/settings/github"],
-                         "setup_url": origin + "/settings/github", "request_oauth_on_install": False,
+                         "request_oauth_on_install": True,
                          "hook_attributes": {"active": True, "url": github_webhook_url()},
                          "default_events": ["push", "release"], "default_permissions": permissions}}
 

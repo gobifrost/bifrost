@@ -118,11 +118,44 @@ export const selectGitAppRepository = (
 		...(name ? { name } : {}),
 	});
 
-export function takeGitAppCallback(): { code: string; state: string } | null {
+// GitHub returns an OAuth code directly for new Apps. Older Apps may
+// return to their setup URL first. Continue only the flow started in this tab.
+const pendingInstall = "github.pending-install";
+
+export async function gitAppInstallationUrl(setup: GitAppSetup) {
+	if (
+		!setup.install_url ||
+		!/^https:\/\/github\.com\/apps\/[A-Za-z0-9_-]+\/installations\/new$/.test(
+			setup.install_url,
+		)
+	)
+		throw new Error(
+			"GitHub did not return an installation link for this App.",
+		);
+	const { authorization_url } = await authorizeGitApp(setup.setup_id);
+	const state = new URL(authorization_url).searchParams.get("state");
+	if (!state?.startsWith("oauth."))
+		throw new Error("GitHub authorization could not be started.");
+	const install = new URL(setup.install_url);
+	install.searchParams.set("state", state);
+	sessionStorage.setItem(
+		pendingInstall,
+		new URLSearchParams({ state, authorization_url }).toString(),
+	);
+	return install.href;
+}
+
+export function takeGitAppCallback() {
 	const url = new URL(window.location.href);
 	const code = url.searchParams.get("code");
 	const state = url.searchParams.get("state");
 	const error = url.searchParams.get("error");
+	const installation = url.searchParams.get("installation_id");
+	const pending = new URLSearchParams(
+		sessionStorage.getItem(pendingInstall) ?? "",
+	);
+	const installing = !!state && pending.get("state") === state;
+	if (installing) sessionStorage.removeItem(pendingInstall);
 	for (const key of [
 		"code",
 		"state",
@@ -141,17 +174,35 @@ export function takeGitAppCallback(): { code: string; state: string } | null {
 		throw new Error(
 			"GitHub authorization was cancelled. Your current connection is unchanged.",
 		);
-	return code && state ? { code, state } : null;
+	if (!installing) return code && state ? { code, state } : null;
+	const authorization = pending.get("authorization_url");
+	if (!code && installation && authorization) {
+		sessionStorage.setItem(
+			pendingInstall,
+			new URLSearchParams({ state, installation }).toString(),
+		);
+		openGitAppAuthorization(authorization);
+		return null;
+	}
+	if (!code) return null;
+	const selected = pending.get("installation") ?? installation;
+	return selected
+		? { code, state, installation: Number(selected) }
+		: { code, state };
 }
 
 export function completeGitAppCallback(callback: {
 	code: string;
 	state: string;
+	installation?: number;
 }) {
 	const path = callback.state.startsWith("manifest.")
 		? "/api/github/app/manifest/complete"
 		: "/api/github/app/authorize/complete";
-	return request<GitAppSetup>(path, callback);
+	return request<GitAppSetup>(path, {
+		code: callback.code,
+		state: callback.state,
+	});
 }
 
 export function submitGitAppManifest(result: ManifestResponse) {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authFetch } from "@/lib/api-client";
 import {
 	getGitAppSetup,
+	gitAppInstallationUrl,
 	getInstallationSettings,
 	saveGitAppConnection,
 	saveSolutionToken,
@@ -275,4 +276,83 @@ it("sends replacement credentials only in the authenticated authorization body",
 			body: JSON.stringify({ setup_id: "legacy", replacement }),
 		}),
 	);
+});
+
+it("binds the installation return to this tab's signed OAuth state and consumes it once", async () => {
+	vi.mocked(authFetch).mockResolvedValueOnce(
+		Response.json({
+			authorization_url:
+				"https://github.com/login/oauth/authorize?state=oauth.signed",
+		}),
+	);
+	const link = await gitAppInstallationUrl({
+		setup_id: "setup",
+		purpose: "solution",
+		registration_saved: true,
+		allow_workspace_write: false,
+		stage: "authorization",
+		expires_at: "later",
+		repositories: [],
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	});
+	expect(link).toBe(
+		"https://github.com/apps/example/installations/new?state=oauth.signed",
+	);
+	const callback = (state: string) => {
+		window.history.replaceState(
+			{},
+			"",
+			"/settings/github?code=one&installation_id=22&state=" + state,
+		);
+		return takeGitAppCallback();
+	};
+	expect(callback("oauth.other")).not.toHaveProperty("installation");
+	expect(callback("oauth.signed")).toEqual({
+		code: "one",
+		state: "oauth.signed",
+		installation: 22,
+	});
+	expect(callback("oauth.signed")).not.toHaveProperty("installation");
+});
+
+it("continues an older installation through GitHub consent and keeps the selected account", async () => {
+	const authorization_url =
+		"https://github.com/login/oauth/authorize?state=oauth.older";
+	vi.mocked(authFetch).mockResolvedValueOnce(
+		Response.json({ authorization_url }),
+	);
+	await gitAppInstallationUrl({
+		setup_id: "old",
+		purpose: "solution",
+		registration_saved: false,
+		allow_workspace_write: false,
+		stage: "authorization",
+		expires_at: "later",
+		repositories: [],
+		installations: [],
+		install_url: "https://github.com/apps/example/installations/new",
+	});
+	const assign = vi.fn();
+	const href = new URL(
+		"/settings/github?state=oauth.older&installation_id=34",
+		window.location.href,
+	).href;
+	vi.stubGlobal("location", { href, assign });
+	try {
+		expect(takeGitAppCallback()).toBeNull();
+		expect(assign).toHaveBeenCalledWith(authorization_url);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+	window.history.replaceState(
+		{},
+		"",
+		"/settings/github?state=oauth.older&code=one",
+	);
+	expect(takeGitAppCallback()).toEqual({
+		state: "oauth.older",
+		code: "one",
+		installation: 34,
+	});
 });
