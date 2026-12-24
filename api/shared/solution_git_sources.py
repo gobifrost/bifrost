@@ -31,7 +31,7 @@ from src.services.authorization.reach import OrgReach
 from src.services.github_config import GitHubConfig, _get_fernet, get_github_config, lock_github_config
 
 CATEGORY = "github_solution_source"
-MAX_RECONCILED_REPOSITORIES = 100
+REPOSITORY_PAGE_SIZE = 100
 
 
 def query_scope(value: str | None, home_scope: UUID | None) -> UUID | None:
@@ -270,16 +270,24 @@ async def _reconcile_app_connection(
     if contents is None:
         raise ValueError("GitHub did not confirm Contents access")
 
-    approved_repository_ids = list(dict.fromkeys(repository.id for repository in source.repositories))
-    if len(approved_repository_ids) > MAX_RECONCILED_REPOSITORIES:
-        raise ValueError("saved repository approval exceeds the bounded inventory check")
-    if not approved_repository_ids:
-        return access
+    approved = {repo.id: repo.full_name.casefold() for repo in source.repositories}
+    ids = list(approved)
+    for start in range(0, len(ids), REPOSITORY_PAGE_SIZE):
+        batch = {key: approved[key] for key in ids[start:start + REPOSITORY_PAGE_SIZE]}
+        access.unavailable_repository_ids.extend(
+            await _unavailable_repositories(app, source.installation_id, batch)
+        )
+    return access
 
+
+async def _unavailable_repositories(
+    app: dict, installation_id: int, approved_repositories: dict[int, str],
+) -> list[int]:
+    """Restrict each read-only token to one page of already approved repository IDs."""
     token = await _request(
-        "POST", f"/app/installations/{source.installation_id}/access_tokens", app_jwt(app),
+        "POST", f"/app/installations/{installation_id}/access_tokens", app_jwt(app),
         data={
-            "repository_ids": approved_repository_ids,
+            "repository_ids": list(approved_repositories),
             "permissions": {"contents": "read"},
         },
     )
@@ -288,21 +296,17 @@ async def _reconcile_app_connection(
         raise ValueError("GitHub returned no installation token")
     repository_page = await _request(
         "GET", "/installation/repositories", installation_token,
-        params={"page": 1, "per_page": MAX_RECONCILED_REPOSITORIES},
+        params={"page": 1, "per_page": REPOSITORY_PAGE_SIZE},
     )
     repositories = repository_page.get("repositories")
     total_count = repository_page.get("total_count")
     if (
         not isinstance(repositories, list)
-        or not isinstance(total_count, int)
+        or type(total_count) is not int
         or total_count < 0
         or total_count != len(repositories)
     ):
         raise ValueError("GitHub returned an invalid repository page")
-    approved_repositories = {
-        repository.id: repository.full_name.casefold()
-        for repository in source.repositories
-    }
     seen_ids: set[int] = set()
     available_ids: set[int] = set()
     for repository in repositories:
@@ -310,7 +314,7 @@ async def _reconcile_app_connection(
             raise ValueError("GitHub returned an invalid repository entry")
         repository_id = repository.get("id")
         repository_name = repository.get("full_name")
-        if not isinstance(repository_id, int) or not isinstance(repository_name, str):
+        if type(repository_id) is not int or not isinstance(repository_name, str) or not repository_name:
             raise ValueError("GitHub returned an incomplete repository entry")
         if repository_id not in approved_repositories:
             raise ValueError("GitHub returned a repository outside the approved scope")
@@ -319,11 +323,7 @@ async def _reconcile_app_connection(
         seen_ids.add(repository_id)
         if repository_name.casefold() == approved_repositories[repository_id]:
             available_ids.add(repository_id)
-    access.unavailable_repository_ids = [
-        repository_id for repository_id in approved_repository_ids
-        if repository_id not in available_ids
-    ]
-    return access
+    return [key for key in approved_repositories if key not in available_ids]
 
 
 async def reconcile_connection_access(
@@ -332,16 +332,18 @@ async def reconcile_connection_access(
     """Return live status for enabled App rows, leaving saved approvals untouched."""
     payloads = await _inventory_payloads(db, inventory)
     access: dict[str, GitHubConnectionAccess] = {}
-    for source in inventory:
-        if not source.enabled or source.auth_kind != "app":
-            continue
+
+    async def check(source: SolutionGitSource) -> None:
         try:
-            payload = payloads[source.id]
-            access[str(source.id)] = await _reconcile_app_connection(source, payload)
+            access[str(source.id)] = await _reconcile_app_connection(source, payloads[source.id])
         except Exception:
-            # Inventory is diagnostic. A provider failure never removes a saved
-            # approval or gets interpreted as confirmation that it was revoked.
+            # A failed provider check never removes an approval or confirms revocation.
             access[str(source.id)] = GitHubConnectionAccess(status="unverified")
+
+    # No database work runs concurrently. Keep provider fan-out bounded per request.
+    enabled = [source for source in inventory if source.enabled and source.auth_kind == "app"]
+    for start in range(0, len(enabled), 4):
+        await asyncio.gather(*(check(source) for source in enabled[start:start + 4]))
     return access
 
 

@@ -112,7 +112,8 @@ async def test_cross_scope_inventory_marks_failed_live_check_unverified(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_cross_scope_inventory_marks_a_malformed_repository_page_unverified(monkeypatch):
+@pytest.mark.parametrize("page", [{}, {"total_count": 1, "repositories": []}])
+async def test_cross_scope_inventory_marks_a_malformed_repository_page_unverified(monkeypatch, page):
     connection = _app_connection()
     monkeypatch.setattr(sources, "app_jwt", lambda app: "installation-jwt")
     monkeypatch.setattr(sources, "_inventory_payloads", AsyncMock(return_value={
@@ -121,7 +122,7 @@ async def test_cross_scope_inventory_marks_a_malformed_repository_page_unverifie
     monkeypatch.setattr(sources, "_request", AsyncMock(side_effect=[
         {"id": 15, "permissions": {"contents": "read"}},
         {"token": "scoped-installation-token"},
-        {},
+        page,
     ]))
 
     access = await sources.reconcile_connection_access(object(), [connection])
@@ -155,7 +156,7 @@ async def test_cross_scope_inventory_keeps_an_installation_verified_when_one_app
 
 
 @pytest.mark.asyncio
-async def test_all_scopes_endpoint_adds_live_access_but_scoped_inventory_stays_compatible(monkeypatch):
+async def test_all_scopes_endpoint_adds_live_access_to_the_authorized_inventory(monkeypatch):
     connection = _app_connection()
     expected_access = {str(connection.id): {
         "status": "verified",
@@ -186,3 +187,23 @@ async def test_all_scopes_endpoint_adds_live_access_but_scoped_inventory_stays_c
     assert result.connections == [connection]
     assert {key: value.model_dump() for key, value in result.access.items()} == expected_access
     sources.reconcile_connection_access.assert_awaited_once_with(db, [connection])
+
+@pytest.mark.asyncio
+async def test_inventory_checks_large_approval_lists_in_scoped_pages(monkeypatch):
+    connection = _app_connection()
+    connection.repositories = [
+        connection.repositories[0].model_copy(update={"id": i, "full_name": f"org/repo-{i}"})
+        for i in range(1, 102)
+    ]
+    monkeypatch.setattr(sources, "app_jwt", lambda app: "installation-jwt")
+    request = AsyncMock(side_effect=[
+        {"id": 15, "permissions": {"contents": "read"}},
+        {"token": "page-one"},
+        {"total_count": 100, "repositories": [repo.model_dump() for repo in connection.repositories[:100]]},
+        {"token": "page-two"},
+        {"total_count": 0, "repositories": []},
+    ])
+    monkeypatch.setattr(sources, "_request", request)
+    access = await sources._reconcile_app_connection(connection, {"app": {"id": 42}, "installation_id": 15})
+    assert access.unavailable_repository_ids == [101]
+    assert request.await_args_list[3].kwargs["data"]["repository_ids"] == [101]

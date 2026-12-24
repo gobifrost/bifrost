@@ -79,7 +79,7 @@ def _provider(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"installations": [{"id": INSTALLATION_ID, "app_id": APP_ID, "account": {}}]})
         return httpx.Response(200, json={"installations": [{"id": INSTALLATION_ID, "app_id": APP_ID, "account": {"login": "thin-git-app"}}]})
     if path == f"/app/installations/{INSTALLATION_ID}":
-        return httpx.Response(200, json={"id": INSTALLATION_ID, "html_url": f"https://github.com/organizations/thin-git-app/settings/installations/{INSTALLATION_ID}", "permissions": {"contents": "write"}})
+        return httpx.Response(200, json={"id": INSTALLATION_ID, "account": {"login": "thin-git-app"}, "repository_selection": "all", "html_url": f"https://github.com/organizations/thin-git-app/settings/installations/{INSTALLATION_ID}", "permissions": {"contents": "write"}})
     repositories = [{"id": repo_id, "name": name, "full_name": f"thin-git-app/{name}", "private": True,
                      "default_branch": "main", "html_url": f"https://github.com/thin-git-app/{name}"}
                     for repo_id, name in [(REPOSITORY_ID, "workspace"), (1619, "solutions")]]
@@ -87,7 +87,7 @@ def _provider(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"repositories": repositories})
     if path == "/installation/repositories":
         repo_id = _issued_tokens.get(token, REPOSITORY_ID)
-        return httpx.Response(200, json={"repositories": [repo for repo in repositories if repo["id"] == repo_id]})
+        return httpx.Response(200, json={"total_count": 1, "repositories": [repo for repo in repositories if repo["id"] == repo_id]})
     if path == f"/app/installations/{INSTALLATION_ID}/access_tokens":
         body = json.loads(request.content)
         assert len(body["repository_ids"]) == 1 and body["repository_ids"][0] in {REPOSITORY_ID, 1619}

@@ -668,6 +668,14 @@ async def complete_authorization(
     row, payload = await _row(db, setup_id, user_id, scope, for_update=True)
     if payload["stage"] != "authorization":
         raise fail("GitHub setup changed. Refresh before continuing.", 409)
+    if payload.get("replacing_credentials") and payload.get("purpose", "workspace") == "workspace":
+        # A legacy registration has no consent to bind Workspace or grant writes.
+        # Resume as an unbound draft in the setup owner's existing scope.
+        if authorize_connection_scope is None:
+            raise fail("GitHub connection authorization could not be confirmed.", 403)
+        await authorize_connection_scope(scope)
+        payload.update(purpose="solution", source_scope=str(scope) if scope else None,
+                       allow_workspace_write=False, connect_installations=False, workflows=False)
     async with http_client() as client:
         try:
             response = await client.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"}, data={

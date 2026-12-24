@@ -241,6 +241,11 @@ def test_saved_app_connection_can_create_a_generation_fenced_workspace_setup(
 ):
     source = create_solution_source(e2e_client, platform_admin, allow_workspace_write=True)
     try:
+        inventory = e2e_client.get("/api/github/connections?all_scopes=true", headers=platform_admin.headers)
+        assert inventory.status_code == 200
+        live = inventory.json()["access"][source["source_id"]]
+        assert live["status"] == "verified" and live["selection"] == "all"
+        assert live["account"] == "thin-git-app" and not live["unavailable_repository_ids"]
         response = e2e_client.post(
             f"/api/github/connections/{source['source_id']}/workspace",
             headers=platform_admin.headers,
@@ -558,6 +563,8 @@ async def test_legacy_registration_recovers_by_setup_without_entering_ids(e2e_cl
         SystemConfig.category == "github_setup", SystemConfig.key == first["setup_id"],
     ))).scalar_one()
     payload = json.loads(_get_fernet().decrypt(row.value_bytes))
+    home = str(row.organization_id) if row.organization_id else None
+    before = e2e_client.get("/api/github/config", headers=platform_admin.headers).json()
     replacement = {key: payload["app"].pop(key) for key in ("private_key", "client_secret")}
     payload["app"].pop("webhook_secret", None)
     payload.pop("registered_here", None)
@@ -579,6 +586,14 @@ async def test_legacy_registration_recovers_by_setup_without_entering_ids(e2e_cl
     result = e2e_client.post("/api/github/app/authorize/complete", headers=platform_admin.headers,
                              json={"code": "fixture-oauth-code", "state": state})
     assert result.status_code == 200, result.text
+    assert result.json()["purpose"] == "solution"
+    assert result.json()["source_organization_id"] == home
+    assert result.json()["allow_workspace_write"] is False
+    assert not result.json()["source_id"]
+    recovered = e2e_client.get("/api/github/app/setup?purpose=solution", headers=platform_admin.headers).json()
+    assert recovered["setup_id"] == first["setup_id"]
+    after = e2e_client.get("/api/github/config", headers=platform_admin.headers).json()
+    assert before == after
     assert result.json()["registration_saved"]
     assert result.json()["setup_id"] == first["setup_id"]
     assert result.json()["installations"] == [{"id": 2718, "account": "thin-git-app"}]

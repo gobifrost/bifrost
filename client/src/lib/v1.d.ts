@@ -23253,10 +23253,40 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * GitHubConnectionAccess
+         * @description Live, non-persistent GitHub access state for a saved App connection.
+         */
+        GitHubConnectionAccess: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "verified" | "unverified" | "revoked";
+            /** Account */
+            account?: string | null;
+            /** Selection */
+            selection?: ("all" | "selected") | null;
+            /** Contents */
+            contents?: ("read" | "write") | null;
+            /** Unavailable Repository Ids */
+            unavailable_repository_ids?: number[];
+            /** Settings Url */
+            settings_url?: string | null;
+        };
+        /** GitHubConnectionUpdate */
+        GitHubConnectionUpdate: {
+            /** Name */
+            name: string;
+        };
         /** GitHubConnections */
         GitHubConnections: {
             /** Connections */
             connections: components["schemas"]["SolutionGitSource"][];
+            /** Access */
+            access?: {
+                [key: string]: components["schemas"]["GitHubConnectionAccess"];
+            };
         };
         /** GitHubInstallationSettings */
         GitHubInstallationSettings: {

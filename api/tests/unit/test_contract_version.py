@@ -471,7 +471,7 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # GitHub App setup requests gained optional connect_installations. Existing
     # CLI setup flows omit it and retain their explicit selection behavior.
     # Optional setup history and replacement credentials preserve existing CLI requests.
-    "37876518bb5e45f630e20c1555690f100c54e4a46f99d758204423b0c2bb93f6"
+    "cf60d8263ba9ad1cbfd1b2b1ab78e15daac37801d1a472e2de5c3d7d5f118474"
 )
 
 
