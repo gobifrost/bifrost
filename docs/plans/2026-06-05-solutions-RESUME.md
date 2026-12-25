@@ -621,8 +621,7 @@ test template. For the debug stack: restart bifrost-init then api (see CLAUDE.md
   `~/.config/bifrost/debug.env` sets NETBIRD_SETUP_KEY; temporarily move it aside, `./debug.sh up`,
   then restore it. (It was restored at end of session; re-do if you need the browser.)
 - Scratch CLI: `/tmp/bifrost-cli-sol/.venv/bin/bifrost` (API-matched, logged in). Sample solution
-  workspace at `/tmp/bifrost-cli-sol/v2sol/`. Manual Playwright harnesses:
-  `cd client && TEST_BASE_URL=http://localhost:<port> npx playwright test -c playwright.manual.config.ts`
+  workspace at `/tmp/bifrost-cli-sol/v2sol/`. The one-off Playwright harness was retired after the shakeout.
 - Local git-connected testing pattern: a bare repo INSIDE the api container
   (`git init --bare /tmp/livegitrepo`), connected install `git_repo_url=file:///tmp/livegitrepo`,
   then `POST /api/solutions/{id}/sync`. Set `git config --system --add safe.directory '*'` in the

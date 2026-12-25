@@ -2,9 +2,9 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "Start Docker",
+            "label": "Start Debug Stack",
             "type": "shell",
-            "command": "./start.sh",
+            "command": "./debug.sh",
             "problemMatcher": [],
             "presentation": {
                 "reveal": "always",
@@ -14,9 +14,9 @@
             "promptOnClose": false
         },
         {
-            "label": "Stop Docker",
+            "label": "Remove Debug Stack and Volumes",
             "type": "shell",
-            "command": "./stop.sh",
+            "command": "./debug.sh down",
             "problemMatcher": [],
             "presentation": {
                 "reveal": "always",
@@ -24,49 +24,15 @@
             }
         },
         {
-            "label": "Restart Docker",
+            "label": "View Debug Stack Logs",
             "type": "shell",
-            "command": "./stop.sh && ./start.sh",
-            "problemMatcher": [],
-            "presentation": {
-                "reveal": "always",
-                "panel": "new"
-            },
-            "isBackground": true,
-            "promptOnClose": false
-        },
-        {
-            "label": "View Docker Logs",
-            "type": "shell",
-            "command": "docker compose -f docker-compose.dev.yml logs -f",
+            "command": "./debug.sh logs",
             "problemMatcher": [],
             "presentation": {
                 "reveal": "always",
                 "panel": "dedicated"
             },
             "isBackground": true
-        },
-        {
-            "type": "func",
-            "label": "func: host start",
-            "command": "host start",
-            "problemMatcher": "$func-python-watch",
-            "isBackground": true,
-            "dependsOn": "pip install (functions)"
-        },
-        {
-            "label": "pip install (functions)",
-            "type": "shell",
-            "osx": {
-                "command": "${config:azureFunctions.pythonVenv}/bin/python -m pip install -r requirements.txt"
-            },
-            "windows": {
-                "command": "${config:azureFunctions.pythonVenv}\\Scripts\\python -m pip install -r requirements.txt"
-            },
-            "linux": {
-                "command": "${config:azureFunctions.pythonVenv}/bin/python -m pip install -r requirements.txt"
-            },
-            "problemMatcher": []
         }
     ]
 }

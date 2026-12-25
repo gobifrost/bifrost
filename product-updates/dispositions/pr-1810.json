@@ -1,0 +1,12 @@
+{
+  "key": "pr:1810",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Retires one-time development tools and updates historical notes and editor tasks without changing product behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1810"
+    ]
+  }
+}

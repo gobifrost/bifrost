@@ -3,6 +3,9 @@
 Purpose: verify the table-access org gates are working end-to-end via a real
 app + real users + real WebSocket. Run before merging PR #178.
 
+PR #178 has merged. This is the record of that check; the one-off seed script it
+used, `scripts/seed-spot-check-users.sh`, has since been removed.
+
 ## Setup
 
 The dev stack must be running for this worktree (`./debug.sh`). The seed
