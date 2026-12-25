@@ -208,6 +208,7 @@ async def test_disconnected_caller_kills_the_export_and_finishes_the_grant(monke
         _template_lock=asyncio.Lock(),
         check_fork_pressure=Mock(),
         template=Mock(fork=Mock(return_value=(1234, work, result))),
+        module_code=SimpleNamespace(address=("/private/modules", 1)),
     )
     calls = SolutionCalls(launcher)
     calls.request = AsyncMock(return_value={"success": True})
@@ -222,6 +223,7 @@ async def test_disconnected_caller_kills_the_export_and_finishes_the_grant(monke
             await calls.run(reader, "eid", {"engine_token": "opaque"}, [], {})
         assert not calls.children
         kill.assert_called_once()
+        assert work.put.call_args.args[0][1]["module_code_socket"] == ("/private/modules", 1)
         assert calls.request.await_args.args == ("eid", "finish")
         assert calls.request.await_args.kwargs["outcome"] == "failure"
     finally:
