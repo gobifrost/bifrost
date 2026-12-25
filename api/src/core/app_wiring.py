@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -464,10 +463,11 @@ async def _record_workflow_operation_usage(workflow_id: str, operation_key: str)
         key = f"bifrost:wf_usage:{day}"
         field = f"{workflow_id}|{operation_key}"
         redis_conn = await get_redis_client()._get_redis()
-        # Each flush drains the whole key, so a key without a lifetime always
-        # starts with a field counted for the first time.
-        if await cast(Awaitable[int], redis_conn.hincrby(key, field, 1)) == 1:
-            await redis_conn.expire(key, 60 * 60 * 24 * 3)
+        # One round trip. A disconnect must never leave a new counter without a TTL.
+        pipe = redis_conn.pipeline(transaction=True)
+        pipe.hincrby(key, field, 1)
+        pipe.expire(key, 60 * 60 * 24 * 3)
+        await pipe.execute()
     except Exception as exc:
         # Attribution counter only — a Redis outage must never fail or slow
         # the request that would otherwise just be tagged.

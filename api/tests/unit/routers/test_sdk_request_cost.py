@@ -183,16 +183,16 @@ def _reads(sql: str) -> str:
 @pytest.mark.parametrize(
     ("name", "statements", "redis"),
     [
-        ("source", ["authz_versions"], ["GET", "HINCRBY"]),
-        ("resolve", ["authz_versions"], ["EVAL+EVAL", "GET", "HINCRBY"]),
-        ("config", ["authz_versions"], ["MGET", "HMGET", "HINCRBY"]),
-        ("log", ["authz_versions"], ["XADD+EXPIRE", "PUBLISH", "HINCRBY"]),
+        ("source", ["authz_versions"], ["GET", "HINCRBY+EXPIRE"]),
+        ("resolve", ["authz_versions"], ["EVAL+EVAL", "GET", "HINCRBY+EXPIRE"]),
+        ("config", ["authz_versions"], ["MGET", "HMGET", "HINCRBY+EXPIRE"]),
+        ("log", ["authz_versions"], ["XADD+EXPIRE", "PUBLISH", "HINCRBY+EXPIRE"]),
         (
             "query",
             ["authz_versions", "tables", "user_roles", "count documents", "documents"],
-            ["EVAL", "HINCRBY", "EVAL"],
+            ["EVAL", "HINCRBY+EXPIRE", "EVAL"],
         ),
-        ("insert", ["authz_versions", "tables", "user_roles", "documents"], ["EVAL", "PUBLISH", "HINCRBY", "EVAL"]),
+        ("insert", ["authz_versions", "tables", "user_roles", "documents"], ["EVAL", "PUBLISH", "HINCRBY+EXPIRE", "EVAL"]),
     ],
 )
 async def test_the_cost_of_a_warm_request(
