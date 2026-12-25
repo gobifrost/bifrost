@@ -15,7 +15,6 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import shared.module_code
 from shared.module_code import (
     GET,
     HIT,
@@ -48,7 +47,7 @@ OFFERED_BYTES = 16 * 1024 * 1024
 _COMPILER = (
     sys.executable, "-I", "-c",
     "import sys; sys.path.insert(0, sys.argv[1]); from shared.module_code import main; main()",
-    str(Path(shared.module_code.__file__).parents[1]),
+    str(Path(__file__).parents[3]),
 )
 
 
