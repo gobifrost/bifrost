@@ -785,6 +785,10 @@ def _run_forked_child(
                 from bifrost.solutions import _install_invocation_socket
 
                 _install_invocation_socket(invocation_socket)
+            if module_code_socket := context.pop("module_code_socket", None):
+                from shared.module_code import install_module_code_socket
+
+                install_module_code_socket(*module_code_socket)
             if context.get("sdk_export"):
                 from src.services.execution.solution_child import run_export
 

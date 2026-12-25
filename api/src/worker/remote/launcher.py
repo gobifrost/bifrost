@@ -28,6 +28,7 @@ from src.services.execution.memory_monitor import (
     memory_stop_growth_bytes,
 )
 from src.services.execution.template_process import TemplateProcess
+from src.worker.remote.module_code import ModuleCode
 from src.worker.remote.solution_calls import SolutionCalls
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
@@ -209,6 +210,7 @@ class Launcher:
         self.pending_terminal_inventory: dict[str, dict[str, Any]] = {}
         self.template = TemplateProcess()
         self.solution_calls = SolutionCalls(self)
+        self.module_code = ModuleCode(self)
         # Started with the launcher and kept, like the workflow template.
         self.agent_template = TemplateProcess(profile="agent")
         # Finished agent children by PID -> start time. If their template
@@ -319,6 +321,7 @@ class Launcher:
         current, limit = effective_memory_sample()
         self.baseline_bytes = current
         await self.solution_calls.start()
+        await self.module_code.start()
         self._monitor_task = self.task(self.monitor())
 
     async def hello(self, requirements: dict[str, Any]) -> None:
@@ -472,6 +475,8 @@ class Launcher:
                     self.track_child(child)
                     if action == "workflow" and self.solution_calls.path:
                         context["sdk_invocation_socket"] = self.solution_calls.path
+                    if self.module_code.address:
+                        context["module_code_socket"] = self.module_code.address
                     work.put_nowait((child.execution_id, context))
                 response["pid"] = pid
             elif action in ("agent_run", "agent_summary"):
@@ -849,6 +854,7 @@ class Launcher:
     async def stop(self) -> None:
         self.on_stop()
         await self.solution_calls.stop()
+        await self.module_code.stop()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

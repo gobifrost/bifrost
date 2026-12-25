@@ -30,6 +30,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from shared.module_code import compile_module
 from src.core.module_cache_sync import (
     ModuleResolutionError,
     resolve_module_sync,
@@ -300,7 +301,7 @@ class VirtualModuleLoader(Loader):
 
         # Compile and execute
         try:
-            code = compile(self.content, filename=self.path, mode="exec")
+            code = compile_module(self.content, self.path)
             exec(code, module.__dict__)
         except SyntaxError as e:
             logger.exception(f"Syntax error in virtual module {self.path}: {e}")

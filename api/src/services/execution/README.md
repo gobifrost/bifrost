@@ -239,6 +239,18 @@ Execution children are never reused. After a package install or manual recycle
 request, the pool lets active one-shot children drain and restarts the
 long-lived import template. The next execution forks from the new template.
 
+## Compiled Workspace Code
+
+A run is a new process, so it imports its workspace modules from source. The
+launcher keeps their compiled code in memory (`src/worker/remote/module_code.py`,
+at most 64 MiB) and serves it to runs on a private socket. The first run to use a
+module compiles it as before and offers the source. A separate process, which the
+launcher starts before any run, compiles that once more for the runs that follow.
+
+A run gets code only by a hash of the file name and source it already holds, can
+never supply code, and takes it only from the launcher's own process. See
+`shared/module_code.py`.
+
 ## Redis Keys
 
 | Key Pattern | Purpose | TTL |

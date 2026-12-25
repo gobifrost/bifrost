@@ -135,7 +135,12 @@ class SolutionCalls:
         token = context["engine_token"]
         outcome = "failure"
         try:
-            context.update(args=args, kwargs=kwargs, sdk_invocation_socket=self.path)
+            context.update(
+                args=args,
+                kwargs=kwargs,
+                sdk_invocation_socket=self.path,
+                module_code_socket=self.launcher.module_code.address,
+            )
             async with self.launcher._template_lock:
                 self.launcher.check_fork_pressure()
                 if reader.at_eof() or len(self.children) >= 32:

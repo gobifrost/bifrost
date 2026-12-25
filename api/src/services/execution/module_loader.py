@@ -22,6 +22,7 @@ from types import ModuleType
 from typing import Any, Callable, Literal
 
 from bifrost._context import collect_worker_secrets
+from shared.module_code import compile_module
 from src.core.secret_string import redact_stream_text
 
 logger = logging.getLogger(__name__)
@@ -283,7 +284,7 @@ def exec_from_db(
 
     # Compile with filename for meaningful stack traces
     try:
-        code_obj = compile(code, filename=file_path_for_traceback, mode='exec')
+        code_obj = compile_module(code, file_path_for_traceback)
     except SyntaxError as e:
         logger.exception(f"Syntax error in workflow code at {path}: {e}")
         raise
