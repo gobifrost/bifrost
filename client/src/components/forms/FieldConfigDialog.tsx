@@ -333,11 +333,12 @@ function FieldConfigDialogContent({
 		const parsedMaxSize = maxSizeMB.trim() ? parseInt(maxSizeMB) : null;
 
 		const newField: FormField = {
+			// Settings this dialog does not show, such as auto_fill, must survive.
+			...field,
 			name,
 			label,
 			type,
 			required,
-			validation: null,
 			data_provider_id: dataProvider ?? null,
 			default_value:
 				type === "checkbox"
