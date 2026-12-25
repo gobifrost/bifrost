@@ -29,11 +29,7 @@ from shared.module_code import (
     peer_pid,
     put_frame,
 )
-from shared.process_credentials import (
-    PROTECTION_READY,
-    PROTECTION_READY_TIMEOUT,
-    split_platform_credentials,
-)
+from shared.process_credentials import PROTECTION_READY, split_platform_credentials
 
 if TYPE_CHECKING:
     from src.worker.remote.launcher import Launcher
@@ -43,6 +39,8 @@ logger = logging.getLogger(__name__)
 STORED_BYTES = 64 * 1024 * 1024
 # Source waiting to be compiled, and the most one run may offer.
 OFFERED_BYTES = 16 * 1024 * 1024
+# No run can start while the launcher waits for the compiler.
+COMPILER_START_SECONDS = 10
 # Isolated: it runs the image's own code, whatever the environment says.
 _COMPILER = (
     sys.executable, "-I", "-c",
@@ -69,13 +67,23 @@ class ModuleCode:
         self._compiling: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        """Call before the first run: the compiler is not yet protected as it starts."""
+        """Call before the first run: the compiler is not yet protected as it starts.
+
+        Without a compiler there is no ``address``, and runs compile their own code.
+        """
+        try:
+            await self._start()
+        except (OSError, RuntimeError, asyncio.IncompleteReadError) as exc:
+            logger.warning("Runs on this worker compile their own workspace code: %r", exc)
+            await self.stop()
+
+    async def _start(self) -> None:
         self._compiler = await asyncio.create_subprocess_exec(
             *_COMPILER, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             env=split_platform_credentials(os.environ)[0],
         )
         assert self._compiler.stdout is not None
-        async with asyncio.timeout(PROTECTION_READY_TIMEOUT):
+        async with asyncio.timeout(COMPILER_START_SECONDS):
             if await self._compiler.stdout.readexactly(len(PROTECTION_READY)) != PROTECTION_READY:
                 raise RuntimeError("module compiler did not confirm process protection")
         self._directory = tempfile.TemporaryDirectory(prefix="bf-code-")

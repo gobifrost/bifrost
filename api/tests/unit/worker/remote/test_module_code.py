@@ -300,6 +300,22 @@ async def test_runs_are_not_asked_for_source_once_the_compiler_is_gone():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("compiler", [
+    ["/nonexistent/python"],
+    [sys.executable, "-c", "raise SystemExit(1)"],
+    [sys.executable, "-c", "print('not the greeting' * 4)"],
+    [sys.executable, "-c", "import time; time.sleep(600)"],
+], ids=["missing", "exits", "answers wrongly", "hangs"])
+async def test_a_launcher_starts_without_its_compiler(monkeypatch, caplog, compiler):
+    monkeypatch.setattr(launcher_side, "_COMPILER", tuple(compiler))
+    monkeypatch.setattr(launcher_side, "COMPILER_START_SECONDS", 1)
+    async with _serving(os.getpid()) as code:
+        assert code.address is None
+        assert code._compiler is None or code._compiler.returncode is not None
+    assert "compile their own" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_a_run_takes_no_code_from_another_process_at_the_socket_path(caplog):
     source = _source("mine")
     imposter = (

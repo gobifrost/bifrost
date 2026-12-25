@@ -246,6 +246,8 @@ launcher keeps their compiled code in memory (`src/worker/remote/module_code.py`
 at most 64 MiB) and serves it to runs on a private socket. The first run to use a
 module compiles it as before and offers the source. A separate process, which the
 launcher starts before any run, compiles that once more for the runs that follow.
+If that process does not start within 10 seconds, the worker serves runs without
+it, and each run compiles its own code until the worker restarts.
 
 A run gets code only by a hash of the file name and source it already holds, can
 never supply code, and takes it only from the launcher's own process. See
