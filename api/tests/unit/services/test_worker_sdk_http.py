@@ -134,6 +134,7 @@ def _no_cache():
     row committed after another test's read would be invisible without this.
     """
     redis = AsyncMock()
+    redis.mget = AsyncMock(return_value=[None, None])
     redis.hgetall = AsyncMock(return_value={})
     redis.hset = AsyncMock()
     redis.expire = AsyncMock()

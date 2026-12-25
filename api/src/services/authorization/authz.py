@@ -21,10 +21,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from functools import cache
+from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, false, select, text
+from sqlalchemy import ColumnElement, Select, and_, bindparam, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_context
@@ -147,9 +148,17 @@ def _global_epoch_row() -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     )
 
 
+@cache
+def _epoch_statement() -> Select[Any]:
+    epoch = AuthzVersion.__table__.c
+    return select(epoch.version).where(
+        epoch.subject_kind == GLOBAL_SUBJECT_KIND, epoch.subject_id == GLOBAL_SUBJECT_ID
+    )
+
+
 async def read_epoch(db: AsyncSession) -> int:
     """The current global epoch, read in the caller's transaction."""
-    epoch = (await db.execute(select(AuthzVersion.version).where(*_global_epoch_row()))).scalar_one_or_none()
+    epoch = (await db.execute(_epoch_statement())).scalar_one_or_none()
     if epoch is None:
         raise AuthorityStateMissing("The global authority epoch row is missing.")
     return epoch
@@ -164,6 +173,38 @@ class AuthorityState:
     live: bool
 
 
+@cache
+def _authority_statement(kind: RuntimeKind) -> Select[Any]:
+    """The epoch and whether run ``:credential_id`` of this kind is live.
+
+    Only the statement is kept; every request executes it. It runs on each
+    request a workflow makes, and building it costs more than running it. It
+    selects from the tables, not the ORM entities, and compares each live
+    status separately, because an ORM select and an ``IN`` list are expanded
+    again on every execution.
+    """
+    if kind == "workflow_execution":
+        run = Execution.__table__
+        live = or_(*(run.c.status == status for status in LIVE_EXECUTION_STATUSES))
+    elif kind == "agent_run":
+        run = AgentRun.__table__
+        live = or_(*(run.c.status == status for status in LIVE_AGENT_RUN_STATUSES))
+    elif kind == "service_attempt":
+        run = ServiceAttempt.__table__
+        live = and_(
+            or_(*(run.c.state == state for state in _SERVICE_LIVE_STATES)),
+            run.c.lease_expires_at > bindparam("now"),
+            run.c.service_id == bindparam("service_id"),
+        )
+    else:
+        raise ValueError(f"Unknown runtime kind: {kind!r}")
+    return (
+        _epoch_statement()
+        .add_columns(live.label("live"))
+        .select_from(AuthzVersion.__table__.outerjoin(run, run.c.id == bindparam("credential_id")))
+    )
+
+
 async def read_authority_state(
     db: AsyncSession,
     kind: RuntimeKind,
@@ -175,38 +216,13 @@ async def read_authority_state(
     """The epoch and the run's liveness in one statement.
 
     ``now`` is the validating host's clock, which the service lease is
-    compared against, as the database-backed path does today.
+    compared against, as the database-backed path does today. A service
+    attempt read without its ``service_id`` is not live.
     """
-    if kind == "workflow_execution":
-        run = Execution
-        live = Execution.status.in_(LIVE_EXECUTION_STATUSES)
-        join = Execution.id == credential_id
-    elif kind == "agent_run":
-        run = AgentRun
-        live = AgentRun.status.in_(LIVE_AGENT_RUN_STATUSES)
-        join = AgentRun.id == credential_id
-    elif kind == "service_attempt":
-        run = ServiceAttempt
-        live = (
-            false()
-            if service_id is None
-            else and_(
-                ServiceAttempt.state.in_(_SERVICE_LIVE_STATES),
-                ServiceAttempt.lease_expires_at > now,
-                ServiceAttempt.service_id == service_id,
-            )
-        )
-        join = ServiceAttempt.id == credential_id
-    else:
-        raise ValueError(f"Unknown runtime kind: {kind!r}")
-    row = (
-        await db.execute(
-            select(AuthzVersion.version, live.label("live"))
-            .select_from(AuthzVersion)
-            .outerjoin(run, join)
-            .where(*_global_epoch_row())
-        )
-    ).one_or_none()
+    parameters: dict[str, Any] = {"credential_id": credential_id}
+    if kind == "service_attempt":
+        parameters |= {"service_id": service_id, "now": now}
+    row = (await db.execute(_authority_statement(kind), parameters)).one_or_none()
     if row is None:
         return AuthorityState(epoch=None, live=False)
     return AuthorityState(epoch=row.version, live=row.live is True)

@@ -14,8 +14,9 @@ import uuid
 import pytest
 
 from src.models import Workflow
+from src.models.orm.organizations import Organization
 from src.models.orm.solutions import Solution
-from src.repositories.org_scoped import OrgScopedRepository
+from src.repositories.org_scoped import OrgScopedRepository, _lookup
 
 pytestmark = pytest.mark.e2e
 
@@ -138,3 +139,43 @@ async def test_admin_slug_resolves_cross_org_without_multipleresults(db_session)
     repo_b = ApplicationRepository(db, org_id=org_b.id, user_id=None, is_superuser=True)
     got_b = await repo_b.get_by_slug_global(slug)
     assert got_b is not None and got_b.id == app_b.id
+
+
+async def test_a_lookup_is_built_once_and_its_values_stay_apart(db_session):
+    """The statement is kept per set of matched columns; the values and the
+    scope are parameters, so one caller's lookup never answers another's."""
+    db = db_session
+    org = Organization(name=f"lookup-{uuid.uuid4().hex[:8]}", created_by="lookup-test")
+    db.add(org)
+    await db.flush()
+    first, second = f"first_{uuid.uuid4().hex[:8]}", f"second_{uuid.uuid4().hex[:8]}"
+    mine = _wf(first, org_id=org.id)
+    shared = _wf(first, org_id=None)
+    shared.path = f"workflows/shared_{first}.py"
+    other = _wf(second, org_id=None)
+    other.is_active = False
+    db.add_all([mine, shared, other])
+    await db.flush()
+
+    in_org = _WfRepo(session=db, org_id=org.id, user_id=None, is_superuser=True)
+    in_global = _WfRepo(session=db, org_id=None, user_id=None, is_superuser=True)
+
+    async def found(repo, **filters):
+        entity = await repo.get(**filters)
+        return None if entity is None else entity.id
+
+    # The org tier wins, then the global one.
+    assert await found(in_org, name=first) == mine.id
+    assert await found(in_global, name=first) == shared.id
+    built = _lookup.cache_info().misses
+    assert await found(in_org, name=second) == other.id
+    assert await found(in_global, name=second) == other.id
+    assert await found(in_org, name="absent") is None
+    assert _lookup.cache_info().misses == built
+
+    # None and booleans are part of the statement, not of its values.
+    assert await found(in_global, name=second, is_active=False) == other.id
+    assert await found(in_global, name=second, is_active=True) is None
+    assert await found(in_global, name=second, description=None) == other.id
+    # A filter on a column the model does not have is ignored.
+    assert await found(in_global, name=second, no_such_column="x") == other.id

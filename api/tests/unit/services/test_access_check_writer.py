@@ -985,17 +985,15 @@ async def test_an_enforced_decision_reuses_its_captured_authority_facts(db_sessi
     assert (row.outcome, row.details["enforced"]) == ("failure", True)
 
 
-async def test_a_captured_permission_success_without_a_row_skips_the_audit_fk_lookup(db_session: AsyncSession) -> None:
+async def _captured_success(db: AsyncSession, person: User, home: Organization) -> Collector:
+    """A request whose one check passed on the authority it was decided with."""
     from shared import access_checks
     from src.core.principal import UserPrincipal
-    from src.services import access_check_writer
     from src.services.authorization.enforce import load_caller, require_permission
 
-    home = await _org(db_session)
-    person = await _impersonator(db_session, home, home)
     token = access_checks.collect_person(person.id)
     try:
-        caller = await load_caller(db_session, UserPrincipal(
+        caller = await load_caller(db, UserPrincipal(
             user_id=person.id, email=person.email, organization_id=home.id,
         ))
         require_permission(caller, "users.impersonate", home.id)
@@ -1003,6 +1001,40 @@ async def test_a_captured_permission_success_without_a_row_skips_the_audit_fk_lo
     finally:
         access_checks.stop_collecting(token)
     assert collector is not None
+    assert [note.decision is not None for note in collector.notes] == [True]
+    return collector
+
+
+async def test_a_request_with_only_unwritten_successes_opens_no_session(db_session: AsyncSession) -> None:
+    home = await _org(db_session)
+    person = await _impersonator(db_session, home, home)
+    collector = await _captured_success(db_session, person, home)
+    opened: list[str] = []
+
+    class _Refused(Exception):
+        pass
+
+    def counted_session():
+        opened.append("session")
+        raise _Refused
+
+    with patch("src.services.access_check_writer.get_db_context", counted_session):
+        await flush_detached(collector, **ROUTE)
+        assert (opened, collector.closed) == ([], True)
+
+        # One note that has to be judged brings the session back.
+        unjudged = _person_collector(person.id, _power("apps.readbasic", home.id))
+        unjudged.notes.extend(collector.notes)
+        await flush_detached(unjudged, **ROUTE)
+        assert opened == ["session"]
+
+
+async def test_a_captured_permission_success_without_a_row_skips_the_audit_fk_lookup(db_session: AsyncSession) -> None:
+    from src.services import access_check_writer
+
+    home = await _org(db_session)
+    person = await _impersonator(db_session, home, home)
+    collector = await _captured_success(db_session, person, home)
 
     fk_lookups: list[UUID | None] = []
     real_lookup = access_check_writer._audit_run_user_id

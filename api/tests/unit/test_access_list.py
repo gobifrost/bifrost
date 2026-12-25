@@ -2018,7 +2018,7 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.routers.users.update_user": (2, "actor_facts"),
     "src.routers.websocket._load_policies_for_table": (1, "internal_authorized_resource"),
     "src.services.access_check_policies.load_policy_principal": (1, "actor_facts"),
-    "src.services.access_check_policies.load_policy_user_principal": (1, "actor_facts"),
+    "src.services.access_check_policies._load_policy_user": (1, "actor_facts"),
     "src.services.authorization.callers.load_human_caller": (2, "current_role_derivation"),
     "src.services.authorization.enforce.Caller.is_platform_admin": (1, "current_role_derivation"),
     "src.services.authorization.enforce.permitted_organizations": (1, "current_role_derivation"),
@@ -2154,8 +2154,8 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "src.core.locks.DistributedLockService.extend_lock": (1, "cutover"),
     "src.core.locks.DistributedLockService.release_lock": (1, "cutover"),
     "src.core.module_cache.get_module": (2, "cutover"),  # Source read and generation-fenced refill.
-    "src.core.module_cache.get_module_resolution_cache": (1, "cutover"),
     "src.core.module_cache.get_module_resolution_generation": (1, "cutover"),
+    "src.core.module_cache.read_module_resolution": (2, "cutover"),  # Generation, then the metadata it guards.
     "src.core.module_cache.refresh_modules_from_directory": (1, "cutover"),  # Executable-source index reconciliation.
     "src.core.module_cache.set_module_resolution_cache": (1, "cutover"),
     "src.core.module_cache_sync._get_cached_module_resolution": (2, "cutover"),
@@ -2205,9 +2205,8 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         "Worker-reported installed import roots for permission-scan diagnostics; never grants access or loads code.",
     ),
     "src.core.cache.data_provider_cache.get_cached_result": (1, "Cached data-provider options for a form field."),
-    "src.core.cache.keys._current_global_version": (1, "Cache version counter."),
     "src.core.cache.keys.config_hash_key_versioned": (
-        1, "Organization cache invalidation generation; does not grant access or select a principal.",
+        2, "Global and organization cache invalidation generations; does not grant access or select a principal.",
     ),
     "src.core.locks.DistributedLockService.get_lock_info": (1, "Lock diagnostics."),
     "src.core.module_cache.clear_module_cache": (1, "Lists cached module keys to delete them."),
@@ -2262,10 +2261,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     ),
     "src.services.access_check_writer._Writer.settle": (
         1, "Checks marker ownership before retaining or releasing a diagnostic deduplication marker.",
-    ),
-    "src.services.access_check_writer._Writer._write_once": (
-        1,
-        "Audit-write marker: whether a report-only row is committed or still being inserted.",
     ),
     "src.services.run_retention.deleter.reclaim_orphaned_execution_log_streams": (
         1, "Bounded retention scan for execution-log streams without a durable row.",
@@ -2775,7 +2770,7 @@ class TestScannerBlindSpots:
         from src.core.embed_middleware import EmbedScopeMiddleware
 
         roots = _middleware_roots([Middleware(EmbedScopeMiddleware)])
-        assert [_qualname(r) for r in roots] == ["src.core.embed_middleware.EmbedScopeMiddleware.dispatch"]
+        assert [_qualname(r) for r in roots] == ["src.core.embed_middleware.EmbedScopeMiddleware.__call__"]
         assert "promote_due_executions" in {f.__name__ for f in _scheduler_job_functions()}
         labels = set(_extra_entry_roots())
         for label in ("MCP WorkflowTool.run", "MOUNT /", "JOB application.deploy", "CONSUMER AgentRunConsumer",

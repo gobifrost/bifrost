@@ -12,11 +12,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 import shared.table_document_writes as writes
+from shared import table_documents
 from shared.table_batch_writes import (
     BatchWriteResult,
     BatchPolicyDenied,
@@ -822,3 +824,27 @@ async def test_router_batch_maps_neutral_forbidden_to_http_403(monkeypatch):
         )
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail == {"denied_row_indices": [0]}
+
+
+async def test_repository_insert_returns_the_stored_row(db_session):
+    """One INSERT answers with what PostgreSQL kept: JSONB's own key order
+    and the generated columns, on an object the session tracks."""
+    table = Table(name=f"insert_{uuid4().hex[:8]}", created_by="insert-test")
+    db_session.add(table)
+    repo = table_documents.DocumentRepository(db_session, table)
+    await db_session.flush()
+
+    generated = await repo.insert({"bb": 1, "a": {"n": None}}, created_by="author")
+
+    assert list(generated.data) == ["a", "bb"]
+    assert UUID(generated.id)
+    assert (generated.table_id, generated.created_by, generated.updated_by) == (table.id, "author", "author")
+    assert generated.created_at.tzinfo is not None and generated.updated_at.tzinfo is not None
+    assert generated in db_session
+
+    written = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    given = await repo.insert({}, created_by="author", doc_id="key", updated_by="editor", write_time=written)
+    assert (given.id, given.updated_by, given.created_at, given.updated_at) == ("key", "editor", written, written)
+
+    with pytest.raises(IntegrityError):
+        await repo.insert({}, created_by="author", doc_id="key")

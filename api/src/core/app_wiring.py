@@ -318,9 +318,12 @@ def install_request_context_middleware(app: FastAPI) -> None:
                     # Claims (``ver: 1``): attribution only, with no database
                     # session. The auth dependency validates the token before
                     # any handler runs, and a refused token never reaches one.
+                    # It starts from the claims parsed here.
                     from src.services.authorization.tokens import attribution_principal, parse_runtime_claims
 
                     claims = parse_runtime_claims(payload)
+                    request.state.runtime_claims_token = token
+                    request.state.runtime_claims = claims
                     runtime_principal = None if claims is None else attribution_principal(claims)
             # ``RequestUser`` is installed from the actor below. In
             # particular, modern human credentials keep identity under the
@@ -460,7 +463,8 @@ async def _record_workflow_operation_usage(workflow_id: str, operation_key: str)
         key = f"bifrost:wf_usage:{day}"
         field = f"{workflow_id}|{operation_key}"
         redis_conn = await get_redis_client()._get_redis()
-        pipe = redis_conn.pipeline(transaction=False)
+        # One round trip. A disconnect must never leave a new counter without a TTL.
+        pipe = redis_conn.pipeline(transaction=True)
         pipe.hincrby(key, field, 1)
         pipe.expire(key, 60 * 60 * 24 * 3)
         await pipe.execute()

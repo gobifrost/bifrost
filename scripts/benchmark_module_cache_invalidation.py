@@ -166,7 +166,7 @@ async def main():
                 with patch.object(module_cache, "get_redis_client", return_value=redis):
                     for key in resolver_keys:
                         cache_key = key.removeprefix(module_cache.MODULE_RESOLUTION_KEY_PREFIX)
-                        if await module_cache.get_module_resolution_cache(cache_key) is not None:
+                        if (await module_cache.read_module_resolution(cache_key))[1] is not None:
                             survivors.add(key)
                 assert survivors == expected_survivors
                 assert await redis.get(unrelated[0]) == "{}"
