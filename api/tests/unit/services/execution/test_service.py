@@ -30,7 +30,9 @@ class TestGetWorkflowForExecution:
 
         # Single execute: select(Workflow) -> returns workflow
         mock_wf_result = MagicMock()
-        mock_wf_result.one_or_none.return_value = (mock_workflow, True, "a" * 64)
+        mock_workflow.allow_outbound_access = True
+        mock_workflow.content_hash = "a" * 64
+        mock_wf_result.one_or_none.return_value = mock_workflow
         mock_session.execute = AsyncMock(return_value=mock_wf_result)
 
         result = await get_workflow_for_execution(workflow_id, db=mock_session)
@@ -58,7 +60,9 @@ class TestGetWorkflowForExecution:
 
         # Single execute: select(Workflow) -> returns workflow
         mock_wf_result = MagicMock()
-        mock_wf_result.one_or_none.return_value = (mock_workflow, True, "a" * 64)
+        mock_workflow.allow_outbound_access = True
+        mock_workflow.content_hash = "a" * 64
+        mock_wf_result.one_or_none.return_value = mock_workflow
 
         mock_session = AsyncMock()
         mock_session.execute = AsyncMock(return_value=mock_wf_result)
@@ -98,7 +102,9 @@ class TestGetWorkflowForExecution:
         mock_workflow.cache_ttl_seconds = 0
 
         mock_wf_result = MagicMock()
-        mock_wf_result.one_or_none.return_value = (mock_workflow, True, "a" * 64)
+        mock_workflow.allow_outbound_access = True
+        mock_workflow.content_hash = "a" * 64
+        mock_wf_result.one_or_none.return_value = mock_workflow
         mock_session.execute = AsyncMock(return_value=mock_wf_result)
 
         result = await get_workflow_for_execution(workflow_id, db=mock_session)
@@ -123,9 +129,9 @@ class TestGetWorkflowForExecution:
     async def test_workspace_without_source_digest_is_refused(self):
         from src.services.execution.service import WorkflowLoadError, get_workflow_for_execution
 
-        record = MagicMock(solution_id=None, path="workflows/missing.py")
+        record = MagicMock(solution_id=None, path="workflows/missing.py", content_hash=None)
         db = AsyncMock()
-        db.execute.return_value.one_or_none = MagicMock(return_value=(record, None, None))
+        db.execute.return_value.one_or_none = MagicMock(return_value=record)
 
         with pytest.raises(WorkflowLoadError, match="source digest is unavailable"):
             await get_workflow_for_execution(str(uuid4()), db=db)

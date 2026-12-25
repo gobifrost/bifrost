@@ -2,11 +2,13 @@
 
 import json
 from multiprocessing import Pipe
-from unittest.mock import AsyncMock, MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
 
+from src.core import workflow_result
 from src.core.redis_client import RedisClient
 from src.jobs.consumers import workflow_execution
 from src.jobs.consumers.workflow_execution import WorkflowExecutionConsumer
@@ -30,7 +32,7 @@ def completion(monkeypatch):
     monkeypatch.setattr(WorkflowExecutionConsumer, "_record_completion_metrics", AsyncMock())
     monkeypatch.setattr("bifrost._logging.stage_logs_to_postgres", AsyncMock(return_value=MagicMock(count=0)))
     monkeypatch.setattr("bifrost._logging.acknowledge_staged_logs", AsyncMock())
-    monkeypatch.setattr("bifrost._logging.recover_terminal_execution_logs", AsyncMock())
+    monkeypatch.setattr("bifrost._logging.flush_logs_to_postgres", AsyncMock())
     monkeypatch.setattr("src.core.cache.cleanup_execution_cache", AsyncMock())
     monkeypatch.setattr("src.services.events.builtins.emit_workflow_failure_events", AsyncMock())
     monkeypatch.setattr(workflow_execution, "publish_history_update", AsyncMock())
@@ -42,6 +44,15 @@ def completion(monkeypatch):
     redis._redis = wire
     monkeypatch.setattr(workflow_execution, "get_redis_client", lambda: redis)
     return WorkflowExecutionConsumer(pool=MagicMock()), session, wire, notification
+
+
+def _written(session) -> dict:
+    """The columns the completion's update wrote."""
+    _statement, parameters = session.execute.await_args.args
+    written = {name.removeprefix("new_"): value for name, value in parameters.items() if name.startswith("new_")}
+    if "result" in written:
+        written["result"] = json.loads(written["result"])
+    return written
 
 
 class NulResult:
@@ -116,7 +127,7 @@ async def test_unstorable_result_completes_as_failure(completion, value, problem
 
     session.execute.assert_awaited_once()
     session.commit.assert_awaited_once()
-    written = session.execute.await_args.args[0].compile().params
+    written = _written(session)
     assert written["status"] == ExecutionStatus.FAILED.value
     assert "result" not in written
     error = written["error_message"]
@@ -161,7 +172,7 @@ async def test_unstorable_completion_metadata_completes_as_failure(completion, f
     await consumer._handle_result(result)
 
     session.commit.assert_awaited_once()
-    written = session.execute.await_args.args[0].compile().params
+    written = _written(session)
     assert written["status"] == "Failed"
     assert field not in written
     reply = json.loads(wire.rpush.await_args.args[1])
@@ -190,7 +201,7 @@ async def test_result_is_stringified_once_for_storage_and_delivery(completion, t
     await consumer._handle_result(result)
 
     assert value.calls == 1
-    written = session.execute.await_args.args[0].compile().params
+    written = _written(session)
     assert written["status"] == "Success"
     assert written["result"] == "<first>"
     assert written["result_type"] == "json"
@@ -214,10 +225,50 @@ async def test_storable_unicode_result_completes_successfully(completion, value,
     )
 
     session.commit.assert_awaited_once()
-    written = session.execute.await_args.args[0].compile().params
+    written = _written(session)
     assert written["status"] == "Success"
     assert written["result"] == expected
     assert json.loads(wire.rpush.await_args.args[1])["result"] == expected
     notification.assert_awaited_once_with(
         execution_id, "Success", {"duration_ms": 0, "result": expected}
     )
+
+
+async def test_a_large_result_is_encoded_once_and_never_decoded(completion, monkeypatch):
+    consumer, session, wire, _notification = completion
+    counted = SimpleNamespace(dumps=Mock(wraps=json.dumps), loads=Mock(wraps=json.loads))
+    monkeypatch.setattr(workflow_result, "json", counted)
+    value = {"rows": ["é" * 100] * 2_000}
+
+    await consumer._handle_result({"execution_id": str(uuid4()), "success": True, "result": value, "sync": True})
+
+    assert [call.args[0] for call in counted.dumps.call_args_list] == [value]
+    counted.loads.assert_not_called()
+    assert _written(session)["result"] == value
+    assert json.loads(wire.rpush.await_args.args[1])["result"] == value
+
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_completion_can_be_replayed_after_its_owner_fence_refuses_the_write(
+    completion, monkeypatch, success
+):
+    consumer, session, wire, notification = completion
+    # The first completion saw an expired lease. A renewal visible to the
+    # subsequent ACK check must not turn a refused write into a successful delivery.
+    monkeypatch.setattr(
+        "src.worker.remote.fencing.fence_remote_owner",
+        AsyncMock(side_effect=[False, True]),
+    )
+    result = {"execution_id": str(uuid4()), "success": success, "result": "saved", "sync": True}
+
+    with pytest.raises(ConnectionError, match="lost before writing the workflow result"):
+        await consumer._handle_result(result)
+
+    session.commit.assert_not_awaited()
+    wire.rpush.assert_not_awaited()
+    notification.assert_not_awaited()
+
+    await consumer._handle_result(result)
+
+    session.commit.assert_awaited_once()
+    wire.rpush.assert_awaited_once()

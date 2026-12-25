@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, TimeoutError as SQLAlchemyTimeoutError
 from starlette.websockets import WebSocketState
 
@@ -36,7 +36,13 @@ from src.services.worker_pool.claims import (
 )
 from src.worker.pool_main import PoolWorker
 from src.worker.remote.agent_route import AgentRoute, RemoteAgentConsumer
-from src.worker.remote.fencing import LeaseRef, current_remote_lease_ref, fence_remote_owner, remote_owner_context
+from src.worker.remote.fencing import (
+    LeaseRef,
+    current_remote_lease_ref,
+    fence_owner_lease,
+    fence_remote_owner,
+    remote_owner_context,
+)
 from src.worker.remote.ownership import (
     DEFAULT_OWNER_LEASE_SECONDS,
     RemoteOwnerLease,
@@ -57,7 +63,7 @@ from src.worker.remote.protocol import (
     hello_credential_protocol,
     hello_execution_handlers,
     nonce_digest,
-    fragment,
+    frames,
     verify_hello,
 )
 
@@ -172,8 +178,8 @@ class Bridge:
                         payload={"id": request_id, "action": action, "payload": payload},
                     )
                     sent = 0
-                    for frame in fragment(message):
-                        await self.socket.send_text(frame.to_json())
+                    for frame in frames(message):
+                        await self.socket.send_text(frame)
                         sent += 1
                     self._sequence += sent
             except (WebSocketDisconnect, OSError, RuntimeError) as exc:
@@ -197,17 +203,14 @@ class Bridge:
                     raise ConnectionError("Remote session was replaced before ACK")
                 await stack.enter_async_context(asyncio.timeout(DEFAULT_OWNER_LEASE_SECONDS))
                 db = await stack.enter_async_context(get_db_context())
-                with remote_owner_context(LeaseRef(lease)):
-                    if not await fence_remote_owner(db):
-                        raise ConnectionError("Remote ownership was lost before ACK")
                 # Hold the ownership row lock through send, serializing ACK
                 # with cross-API takeover. Bound a slow transport by the DB's
                 # remaining lease, measured conservatively before the read.
                 reading_at = time.monotonic()
-                seconds = await db.scalar(select(func.extract(
-                    "epoch", ExecutionWorker.remote_owner_lease_expires_at - func.clock_timestamp()
-                )).where(ExecutionWorker.id == lease.worker_id))
-                remaining = float(seconds or 0) - (time.monotonic() - reading_at)
+                seconds = await fence_owner_lease(db, lease)
+                if seconds is None:
+                    raise ConnectionError("Remote ownership was lost before ACK")
+                remaining = seconds - (time.monotonic() - reading_at)
                 if remaining <= 0:
                     raise ConnectionError("Remote lease expired before ACK")
                 if self.lease != lease or self.socket is not socket:

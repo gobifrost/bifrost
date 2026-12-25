@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.access_checks import ALL_ORGS, NoteTarget
@@ -446,19 +446,19 @@ def check_secret(run_user: RunUser, powers: Powers | None, target: UUID | None, 
     return replace(trace, steps=(*trace.steps[:-1], secret))
 
 
+# Built once: minting any run's credentials reads its user.
+_RUN_USER_FACTS = select(
+    User.identity_kind,
+    User.is_active,
+    User.organization_id,
+    User.base_role_id,
+    User.is_external,
+).where(User.id == bindparam("user"))
+
+
 async def load_run_user(db: AsyncSession, user_id: UUID) -> RunUser | None:
     """The run user's authorization context; None when the user no longer exists."""
-    row = (
-        await db.execute(
-            select(
-                User.identity_kind,
-                User.is_active,
-                User.organization_id,
-                User.base_role_id,
-                User.is_external,
-            ).where(User.id == user_id)
-        )
-    ).one_or_none()
+    row = (await db.execute(_RUN_USER_FACTS, {"user": user_id})).one_or_none()
     if row is None:
         return None
     kind, is_active, home_organization_id, base_role_id, is_external = row

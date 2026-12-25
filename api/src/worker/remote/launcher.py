@@ -41,7 +41,7 @@ from src.worker.remote.protocol import (
     FragmentAssembler,
     Hello,
     PayloadSerializationError,
-    fragment,
+    frames,
     new_nonce,
     sign_hello,
 )
@@ -242,8 +242,7 @@ class Launcher:
                 payload=payload,
             )
             sent = 0
-            for frame in fragment(envelope):
-                raw = frame.to_json()
+            for raw in frames(envelope):
                 try:
                     await self.socket.send(raw)
                 except asyncio.CancelledError:
@@ -268,7 +267,7 @@ class Launcher:
         try:
             await self.send(event)
         except PayloadSerializationError:
-            # Encoding fails before fragment() yields any frames. This event
+            # Encoding fails before frames() yields any frames. This event
             # cannot be replayed; transport failures still retain it for ACK.
             self.pending_terminal.pop(event_id, None)
             self.pending_terminal_inventory.pop(event_id, None)

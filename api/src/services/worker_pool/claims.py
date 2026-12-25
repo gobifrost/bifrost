@@ -8,12 +8,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import exists, func, select, text, tuple_, update
+from sqlalchemy import bindparam, exists, func, insert, select, text, tuple_, update
+from sqlalchemy.sql.sqltypes import TupleType
 
 from src.core.database import get_db_context, get_liveness_db_context
 from src.models.orm.execution_workers import MANAGED_WORKER_FORMS, ExecutionWorker, ExecutionWorkerClaim
 from src.models.orm.work_dispatches import WorkDispatch
+from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY, addressed_turn_is_ready
+from src.services.execution.workflow_dispatch import HANDLER as WORKFLOW_HANDLER, claim_workflow_dispatch
 from src.services.kubernetes_execution import load_kubernetes_policy
+from src.services.maintenance import draining, synchronous
 from src.worker.remote.fencing import current_remote_lease_ref, fence_remote_owner
 from src.worker.remote.protocol import EXECUTION_HANDLERS
 
@@ -30,6 +34,97 @@ REMOTE_WORKER_HANDLERS = EXECUTION_HANDLERS
 # Capacity stores names once; claim eligibility still uses every negotiated version.
 REMOTE_WORKER_HANDLER_NAMES: tuple[str, ...] = tuple(
     dict.fromkeys(handler for handler, _version in REMOTE_WORKER_HANDLERS)
+)
+
+# --- The claim's statements ---
+# Built once, from Core columns, with parameters: every run passes through
+# them, and building them costs the API far more CPU than running them.
+_dispatches = WorkDispatch.__table__.c
+_workers = ExecutionWorker.__table__.c
+_WORKER_ID = bindparam("claiming_worker", type_=_workers.id.type)
+_FITS_BYTES = bindparam("fits_bytes", type_=_dispatches.memory_request_bytes.type)
+_IS_CLAIMING_WORKER = _workers.id == _WORKER_ID
+
+
+def _claimable_work(*, sync_only: bool) -> tuple[Any, ...]:
+    """Unassigned work of the worker's lane and offered handlers; only sync
+    runs while the instance drains."""
+    return (
+        _dispatches.assigned_worker_id.is_(None),
+        (_dispatches.family != AGENT_RUN_FAMILY) | addressed_turn_is_ready(_dispatches.subject_id),
+        _dispatches.execution_lane
+        == select(_workers.execution_lane).where(_IS_CLAIMING_WORKER).scalar_subquery(),
+        tuple_(_dispatches.handler, _dispatches.handler_version).in_(
+            bindparam(
+                "offered_handlers",
+                type_=TupleType(_dispatches.handler.type, _dispatches.handler_version.type),
+                expanding=True,
+            )
+        ),
+        *((synchronous(),) if sync_only else ()),
+    )
+
+
+def _candidate_statement(*, sync_only: bool):  # type: ignore[no-untyped-def]
+    reserved = _dispatches.id == (
+        select(_workers.reserved_for_dispatch_id).where(_IS_CLAIMING_WORKER).scalar_subquery()
+    )
+    return (
+        select(
+            _dispatches.id,
+            _dispatches.handler,
+            _dispatches.message,
+            _dispatches.family,
+            _dispatches.subject_id,
+            _dispatches.memory_request_bytes,
+            _dispatches.created_at,
+        )
+        .where(
+            *_claimable_work(sync_only=sync_only),
+            exists().where(
+                _IS_CLAIMING_WORKER, _workers.supported_handlers.op("?")(_dispatches.handler)
+            ),
+            (_dispatches.memory_request_bytes <= _FITS_BYTES)
+            | (reserved & (_dispatches.handler == WORKFLOW_HANDLER)),
+        )
+        .order_by(reserved.is_(True).desc(), _dispatches.created_at.asc())
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+
+
+def _blocked_statement(*, sync_only: bool):  # type: ignore[no-untyped-def]
+    created_at = _dispatches.created_at
+    return select(
+        exists().where(
+            *_claimable_work(sync_only=sync_only),
+            created_at < bindparam("candidate_created_at", type_=created_at.type),
+            created_at < bindparam("waiting_since", type_=created_at.type),
+            _dispatches.memory_request_bytes > _FITS_BYTES,
+            _dispatches.memory_request_bytes
+            <= bindparam("budget_bytes", type_=_dispatches.memory_request_bytes.type),
+        )
+    )
+
+
+# By whether the instance is draining.
+_CANDIDATE = {sync_only: _candidate_statement(sync_only=sync_only) for sync_only in (False, True)}
+_BLOCKED = {sync_only: _blocked_statement(sync_only=sync_only) for sync_only in (False, True)}
+_ASSIGN = (
+    update(WorkDispatch.__table__)
+    .where(_dispatches.id == bindparam("claimed_dispatch", type_=_dispatches.id.type))
+    .values(assigned_worker_id=_WORKER_ID)
+)
+_RECORD_CLAIM = insert(ExecutionWorkerClaim.__table__)
+# The worker must still be able to take work when its claim commits.
+_COUNT_CLAIM = (
+    update(ExecutionWorker.__table__)
+    .where(_IS_CLAIMING_WORKER, _workers.state == "ready")
+    .values(
+        last_claim_at=bindparam("claimed_at", type_=_workers.last_claim_at.type),
+        reserved_for_dispatch_id=None,
+    )
+    .returning(_workers.id)
 )
 
 
@@ -209,127 +304,70 @@ async def claim_next(
     transaction commits; ``release_reservation`` undoes that local hold if
     the transaction fails.
     """
-    from src.services.execution.agent_run_dispatch import FAMILY as AGENT_RUN_FAMILY, addressed_turn_is_ready
-
-    pairs = [pair for pair in handlers if pair in SUPPORTED_HANDLERS]
-    unassigned = (
-        WorkDispatch.assigned_worker_id.is_(None),
-        (WorkDispatch.family != AGENT_RUN_FAMILY) | addressed_turn_is_ready(WorkDispatch.subject_id),
-        WorkDispatch.execution_lane == select(ExecutionWorker.execution_lane)
-        .where(ExecutionWorker.id == incarnation_id).scalar_subquery(),
-        tuple_(WorkDispatch.handler, WorkDispatch.handler_version).in_(pairs),
-    )
-    reserved_for = (
-        select(ExecutionWorker.reserved_for_dispatch_id)
-        .where(ExecutionWorker.id == incarnation_id)
-        .scalar_subquery()
-    )
-    worker_supports_handler = exists().where(
-        ExecutionWorker.id == incarnation_id,
-        ExecutionWorker.supported_handlers.op("?")(WorkDispatch.handler),
-    )
-    candidate = (
-        select(WorkDispatch.id, WorkDispatch.created_at)
-        .where(
-            *unassigned,
-            worker_supports_handler,
-            (WorkDispatch.memory_request_bytes <= fits_bytes)
-            | (
-                (WorkDispatch.id == reserved_for)
-                & (WorkDispatch.handler == "workflow.execute")
-            ),
-        )
-        .order_by(
-            (WorkDispatch.id == reserved_for).is_(True).desc(),
-            WorkDispatch.created_at.asc(),
-        )
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
-    ready = exists().where(
-        ExecutionWorker.id == incarnation_id,
-        ExecutionWorker.state == "ready",
-        ExecutionWorker.supported_handlers.op("?")(WorkDispatch.handler),
-    )
     claim: PoolClaim | None = None
     reserved = False
     try:
         async with get_db_context() as db:
-            from src.services.maintenance import draining, synchronous
-
-            if await draining(db):
-                candidate = candidate.where(synchronous())
-                unassigned = (*unassigned, synchronous())
+            sync_only = await draining(db)
             if not await fence_remote_owner(db, for_update=True, claiming=True):
                 return None
-            picked = (await db.execute(candidate)).one_or_none()
+            worker = {"claiming_worker": incarnation_id}
+            offered = {
+                **worker,
+                "offered_handlers": [pair for pair in handlers if pair in SUPPORTED_HANDLERS],
+                "fits_bytes": fits_bytes,
+            }
+            # Its row lock is held until this transaction ends, so what it
+            # read here is what is claimed.
+            picked = (await db.execute(_CANDIDATE[sync_only], offered)).one_or_none()
             if picked is None:
                 return None
             blocked = await db.scalar(
-                select(
-                    exists().where(
-                        *unassigned,
-                        WorkDispatch.created_at < picked.created_at,
-                        WorkDispatch.created_at < _now() - HEAD_OF_LINE_WAIT,
-                        WorkDispatch.memory_request_bytes > fits_bytes,
-                        WorkDispatch.memory_request_bytes <= budget_bytes,
-                    )
-                )
+                _BLOCKED[sync_only],
+                {
+                    **offered,
+                    "budget_bytes": budget_bytes,
+                    "candidate_created_at": picked.created_at,
+                    "waiting_since": _now() - HEAD_OF_LINE_WAIT,
+                },
             )
             if blocked:
                 return None
-            row = (
-                await db.execute(
-                    update(WorkDispatch)
-                    .where(WorkDispatch.id == picked.id, ready)
-                    .values(assigned_worker_id=incarnation_id)
-                    .returning(
-                        WorkDispatch.id.label("dispatch_id"),
-                        WorkDispatch.handler.label("handler"),
-                        WorkDispatch.message.label("message"),
-                        WorkDispatch.family.label("dispatch_family"),
-                        WorkDispatch.subject_id.label("subject"),
-                        WorkDispatch.memory_request_bytes.label("memory_request_bytes"),
-                        WorkDispatch.created_at.label("queued_at"),
-                    )
-                )
-            ).one_or_none()
-            if row is None:
-                return None
-            claim_id = uuid4()
-            db.add(
-                ExecutionWorkerClaim(
-                    id=claim_id,
-                    worker_id=incarnation_id,
-                    family=row.dispatch_family,
-                    subject_id=row.subject,
-                )
-            )
             claimed = None
-            if row.handler == "workflow.execute":
-                from src.services.execution.workflow_dispatch import claim_workflow_dispatch
-
-                # One transaction for assignment and the run's own claim. A run
+            if picked.handler == WORKFLOW_HANDLER:
+                # One transaction for assignment and the run's own claim, which
+                # deletes the dispatch: it is never seen assigned. A run
                 # that moved on (cancelled) leaves claimed None: the consumer then
                 # finds nothing to claim and discards it, waking a sync caller.
                 claimed = await claim_workflow_dispatch(
-                    db, dispatch_id=row.dispatch_id, execution_id=row.subject
+                    db, dispatch_id=picked.id, execution_id=picked.subject_id
                 )
+            else:
+                await db.execute(_ASSIGN, {**worker, "claimed_dispatch": picked.id})
+            claim_id = uuid4()
             await db.execute(
-                update(ExecutionWorker)
-                .where(ExecutionWorker.id == incarnation_id)
-                .values(last_claim_at=_now(), reserved_for_dispatch_id=None)
-            )
-            claim = PoolClaim(
-                dispatch_id=row.dispatch_id,
-                handler=row.handler,
-                message={
-                    **row.message,
-                    **({"claim_id": str(claim_id)} if row.dispatch_family == "agent_summary" else {}),
+                _RECORD_CLAIM,
+                {
+                    "id": claim_id,
+                    "worker_id": incarnation_id,
+                    "family": picked.family,
+                    "subject_id": picked.subject_id,
                 },
-                subject_id=row.subject,
-                memory_request_bytes=row.memory_request_bytes,
-                queued_at=row.queued_at,
+            )
+            if await db.scalar(_COUNT_CLAIM, {**worker, "claimed_at": _now()}) is None:
+                # It stopped being ready meanwhile: leave the work for others.
+                await db.rollback()
+                return None
+            claim = PoolClaim(
+                dispatch_id=picked.id,
+                handler=picked.handler,
+                message={
+                    **picked.message,
+                    **({"claim_id": str(claim_id)} if picked.family == "agent_summary" else {}),
+                },
+                subject_id=picked.subject_id,
+                memory_request_bytes=picked.memory_request_bytes,
+                queued_at=picked.created_at,
                 claimed=dict(claimed) if claimed is not None else None,
             )
             if reserve_claim is not None:

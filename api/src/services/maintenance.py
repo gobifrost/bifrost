@@ -18,6 +18,12 @@ from src.models.orm.work_dispatches import WorkDispatch
 
 _STATE_ID = UUID("12ae6f0e-3375-49b3-afde-5b501c4c065f")
 _LOCK = func.hashtextextended("bifrost:instance-maintenance", 0)
+# Built once: every claim and synchronous call reads the state.
+_LOCK_STATE = {
+    exclusive: select((func.pg_advisory_xact_lock if exclusive else func.pg_advisory_xact_lock_shared)(_LOCK))
+    for exclusive in (False, True)
+}
+_READ_STATE = select(SystemConfig.__table__.c.value_json).where(SystemConfig.__table__.c.id == _STATE_ID)
 
 # HTTP request tokens span the final response send, including SDK result delivery.
 request_token: ContextVar[object | None] = ContextVar("maintenance_request", default=None)
@@ -26,10 +32,9 @@ active_agent: ContextVar[UUID | None] = ContextVar("maintenance_parent_agent", d
 
 
 async def state(db: AsyncSession, *, exclusive: bool = False) -> dict:
-    lock = func.pg_advisory_xact_lock if exclusive else func.pg_advisory_xact_lock_shared
-    await db.execute(select(lock(_LOCK)))
+    await db.execute(_LOCK_STATE[exclusive])
     # A separate READ COMMITTED statement sees a transition we waited behind.
-    return await db.scalar(select(SystemConfig.value_json).where(SystemConfig.id == _STATE_ID)) or {}
+    return await db.scalar(_READ_STATE) or {}
 
 
 async def draining(db: AsyncSession) -> bool:
