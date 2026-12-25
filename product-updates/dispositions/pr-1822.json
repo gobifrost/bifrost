@@ -1,0 +1,12 @@
+{
+  "key": "pr:1822",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: a form dropdown stays open while the form updates. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1822"
+    ]
+  }
+}
