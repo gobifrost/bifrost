@@ -1,0 +1,12 @@
+{
+  "key": "pr:1818",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: HTML results keep relative links. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1818"
+    ]
+  }
+}
