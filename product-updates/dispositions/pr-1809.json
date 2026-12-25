@@ -1,0 +1,12 @@
+{
+  "key": "pr:1809",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Compact GitHub repair controls preserve the existing recovery flows without introducing a new capability.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1809"
+    ]
+  }
+}
