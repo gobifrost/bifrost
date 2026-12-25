@@ -1,0 +1,12 @@
+{
+  "key": "pr:1808",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal performance change: compiled workspace modules are reused by later runs. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1808"
+    ]
+  }
+}
