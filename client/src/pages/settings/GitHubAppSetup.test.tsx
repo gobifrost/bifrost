@@ -535,9 +535,11 @@ it("recovers an erased registration without asking for GitHub IDs", async () => 
 		recovery: "replace_credentials",
 	});
 	render(<GitHubAppSetup />);
-	await user.click(
-		await screen.findByRole("button", { name: "Replace Credentials" }),
-	);
+	const repair = await screen.findByRole("button", {
+		name: "Replace Credentials",
+	});
+	expect(repair).toHaveTextContent(/^$/);
+	await user.click(repair);
 	expect(screen.queryByLabelText("App ID")).toBeNull();
 	expect(screen.queryByLabelText("Client ID")).toBeNull();
 	expect(screen.getByLabelText("New Client Secret")).toHaveAttribute(
