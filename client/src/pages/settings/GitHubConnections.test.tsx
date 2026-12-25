@@ -602,7 +602,18 @@ it("shows incomplete checks without requesting OAuth and confirms webhook repair
 	expect(await screen.findByText("Second")).toBeVisible();
 	expect(screen.getByText("Access Unverified")).toBeVisible();
 	expect(screen.queryByText("Authorize Accounts")).toBeNull();
-	await user.click(screen.getByRole("button", { name: "Repair Webhook" }));
+	const group = screen.getByRole("button", { name: /^App/ });
+	await user.click(group);
+	expect(group).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByText(/Webhook signing needs repair/i)).toBeNull();
+	const repair = screen.getByRole("button", { name: "Repair Webhook" });
+	expect(repair).toHaveTextContent(/^$/);
+	repair.focus();
+	expect(await screen.findByRole("tooltip")).toHaveTextContent(
+		"Repair Webhook",
+	);
+	await user.keyboard("{Enter}");
+	expect(group).toHaveAttribute("aria-expanded", "false");
 	expect(screen.getByRole("alertdialog")).toHaveTextContent(
 		"replace the webhook secret",
 	);
