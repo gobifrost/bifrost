@@ -246,3 +246,29 @@ async def test_a_large_result_is_encoded_once_and_never_decoded(completion, monk
     counted.loads.assert_not_called()
     assert _written(session)["result"] == value
     assert json.loads(wire.rpush.await_args.args[1])["result"] == value
+
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_completion_can_be_replayed_after_its_owner_fence_refuses_the_write(
+    completion, monkeypatch, success
+):
+    consumer, session, wire, notification = completion
+    # The first completion saw an expired lease. A renewal visible to the
+    # subsequent ACK check must not turn a refused write into a successful delivery.
+    monkeypatch.setattr(
+        "src.worker.remote.fencing.fence_remote_owner",
+        AsyncMock(side_effect=[False, True]),
+    )
+    result = {"execution_id": str(uuid4()), "success": success, "result": "saved", "sync": True}
+
+    with pytest.raises(ConnectionError, match="lost before writing the workflow result"):
+        await consumer._handle_result(result)
+
+    session.commit.assert_not_awaited()
+    wire.rpush.assert_not_awaited()
+    notification.assert_not_awaited()
+
+    await consumer._handle_result(result)
+
+    session.commit.assert_awaited_once()
+    wire.rpush.assert_awaited_once()

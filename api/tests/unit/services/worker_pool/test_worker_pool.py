@@ -435,6 +435,29 @@ async def test_a_draining_worker_never_claims(db) -> None:
     assert await _claim(await _static_executor("other")) is not None
 
 
+async def test_a_worker_drained_during_claim_leaves_the_run_pending(db, monkeypatch) -> None:
+    worker = await _job_worker(db.sessions, state="ready")
+    run_id = UUID(await _accept_pool_run())
+    claim_workflow_dispatch = claims.claim_workflow_dispatch
+
+    async def drain_before_workflow_claim(session, *, dispatch_id, execution_id):
+        assert await claims.begin_drain(worker.id, "idle")
+        return await claim_workflow_dispatch(
+            session, dispatch_id=dispatch_id, execution_id=execution_id
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(claims, "claim_workflow_dispatch", drain_before_workflow_claim)
+        assert await _claim(worker.id) is None
+
+    async with db.sessions() as session:
+        execution = await session.get(Execution, run_id)
+        assert execution.status == ExecutionStatus.PENDING
+
+    replacement = await _claim(await _static_executor("other"))
+    assert replacement is not None and replacement.subject_id == run_id
+
+
 async def test_a_claim_costs_a_fixed_number_of_statements(db) -> None:
     from tests.helpers.statements import recorded_statements
 

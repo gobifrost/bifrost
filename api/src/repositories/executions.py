@@ -291,6 +291,7 @@ class ExecutionRepository(BaseRepository[Execution]):
         owner_worker_id: UUID | None = None,
         *,
         error_details: dict[str, Any] | None = None,
+        raise_on_fence_loss: bool = False,
     ) -> bool:
         """
         Update an execution record with results.
@@ -299,7 +300,8 @@ class ExecutionRepository(BaseRepository[Execution]):
         is written only while the run is still running and that executor
         still holds its claim, so the late result of an executor declared
         lost never overwrites how the run ended. Returns whether the row
-        was written.
+        was written. Remote result delivery sets ``raise_on_fence_loss`` so
+        a refused owner fence stops acknowledgement and allows replay.
 
         Args:
             execution_id: Execution ID
@@ -327,6 +329,8 @@ class ExecutionRepository(BaseRepository[Execution]):
         from src.worker.remote.fencing import fence_remote_owner
 
         if not await fence_remote_owner(self.session):
+            if raise_on_fence_loss:
+                raise ConnectionError("Remote ownership was lost before writing the workflow result")
             return False
 
         # Build update values
@@ -901,6 +905,7 @@ async def update_execution(
     owner_worker_id: UUID | None = None,
     *,
     error_details: dict[str, Any] | None = None,
+    raise_on_fence_loss: bool = False,
 ) -> bool:
     """
     Update an execution record with results; whether it was written.
@@ -926,6 +931,7 @@ async def update_execution(
             error_message=error_message,
             error_type=error_type,
             error_details=error_details,
+            raise_on_fence_loss=raise_on_fence_loss,
             duration_ms=duration_ms,
             logs=logs,
             variables=variables,

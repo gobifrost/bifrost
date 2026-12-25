@@ -423,6 +423,7 @@ class WorkflowExecutionConsumer:
                 value=roi_value,
                 session=session,
                 owner_worker_id=self.owner_worker_id,
+                raise_on_fence_loss=True,
             )
             if not written:
                 await session.rollback()
@@ -658,6 +659,7 @@ class WorkflowExecutionConsumer:
                 metrics=failure_metrics,
                 session=session,
                 owner_worker_id=self.owner_worker_id,
+                raise_on_fence_loss=True,
             )
             if not written:
                 await session.rollback()
