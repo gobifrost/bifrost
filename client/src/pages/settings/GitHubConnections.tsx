@@ -1,3 +1,4 @@
+import { GitHubRepairButton } from "./GitHubRepairButton";
 import { toast } from "sonner";
 import type { components } from "@/lib/v1";
 import {
@@ -241,12 +242,6 @@ export function GitHubConnections({
 			.filter(
 				(group) =>
 					group.connections.some((c) => c.id === connectedSourceId) ||
-					(!!inventory?.installations?.[
-						String(group.connections[0].app_id)
-					] &&
-						group.connections.some(
-							(c) => c.enabled && !c.webhook_enabled,
-						)) ||
 					inventory?.installations?.[
 						String(group.connections[0].app_id)
 					]?.some(
@@ -585,6 +580,15 @@ export function GitHubConnections({
 											/>
 										)}
 									</CollapsibleTrigger>
+									{registration && missingHook && (
+										<GitHubRepairButton
+											label="Repair Webhook"
+											disabled={pending}
+											onClick={() =>
+												setRepairSource(registration)
+											}
+										/>
+									)}
 
 									{registration && (
 										<DropdownMenu>
@@ -973,26 +977,6 @@ export function GitHubConnections({
 												</div>
 											</div>
 										))}
-										{registration && missingHook && (
-											<div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-sm">
-												<span className="text-muted-foreground">
-													Webhook signing needs
-													repair.
-												</span>
-												<Button
-													size="sm"
-													variant="outline"
-													disabled={pending}
-													onClick={() =>
-														setRepairSource(
-															registration,
-														)
-													}
-												>
-													Repair Webhook
-												</Button>
-											</div>
-										)}
 									</div>
 								</CollapsibleContent>
 							</Collapsible>

@@ -1,3 +1,4 @@
+import { GitHubRepairButton } from "./GitHubRepairButton";
 import { Github } from "@/components/icons/GithubIcon";
 import { ArrowUpRight, Building2, Settings2 } from "lucide-react";
 import {
@@ -652,24 +653,24 @@ export function GitHubAppSetup({
 									>
 										Reconnect <ArrowUpRight />
 									</Button>
-								) : next.recovery === "replace_credentials" &&
-								  !(recovering && selected) ? (
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={pending}
-										onClick={() => {
-											clearRecovery();
-											showSetup(next);
-											setError(null);
-											setRecovering(true);
-										}}
-									>
-										Replace Credentials
-									</Button>
 								) : null}
 							</div>
-							<div className="col-start-2 row-start-1 @sm:col-start-3">
+							<div className="col-start-2 row-start-1 flex items-center gap-1 @sm:col-start-3">
+								{ended &&
+									!reconnect &&
+									next.recovery === "replace_credentials" &&
+									!(recovering && selected) && (
+										<GitHubRepairButton
+											label="Replace Credentials"
+											disabled={pending}
+											onClick={() => {
+												clearRecovery();
+												showSetup(next);
+												setError(null);
+												setRecovering(true);
+											}}
+										/>
+									)}
 								<GitHubCredentialRemoval
 									setup={next}
 									appName={label}
