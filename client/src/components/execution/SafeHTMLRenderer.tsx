@@ -26,7 +26,7 @@ export function SafeHTMLRenderer({
 		ADD_TAGS: ["script"],
 		ADD_ATTR: ["onclick", "onload", "onerror"],
 		ALLOWED_URI_REGEXP:
-			/^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|data|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+			/^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|data|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
 		KEEP_CONTENT: true,
 		WHOLE_DOCUMENT: true,
 		FORBID_ATTR: [
