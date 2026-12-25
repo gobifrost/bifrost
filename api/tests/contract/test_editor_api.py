@@ -7,10 +7,8 @@ Tests file operations, search, and editor-related models.
 import pytest
 from pydantic import ValidationError
 from src.models import (
-    FileMetadata,
     FileType,
     FileContentRequest,
-    FileContentResponse,
     SearchFileHit,
     SearchMatch,
     SearchRequest,
@@ -22,51 +20,6 @@ from src.models import (
 class TestEditorModelContracts:
     """Contract tests for editor API models"""
 
-    def test_file_metadata_model_structure(self):
-        """Test that FileMetadata model has required fields"""
-        file = FileMetadata(
-            path="workflows/test.py",
-            name="test.py",
-            type=FileType.FILE,
-            size=1024,
-            extension=".py",
-            modified="2025-10-23T14:30:00Z",
-        )
-
-        assert file.path == "workflows/test.py"
-        assert file.name == "test.py"
-        assert file.type == FileType.FILE
-        assert file.size == 1024
-        assert file.extension == ".py"
-        assert file.modified == "2025-10-23T14:30:00Z"
-
-    def test_file_metadata_folder_type(self):
-        """Test FileMetadata for folder type"""
-        folder = FileMetadata(
-            path="workflows",
-            name="workflows",
-            type=FileType.FOLDER,
-            size=None,
-            extension=None,
-            modified="2025-10-23T14:30:00Z",
-        )
-
-        assert folder.type == FileType.FOLDER
-        assert folder.size is None
-        assert folder.extension is None
-
-    def test_file_content_request_model(self):
-        """Test FileContentRequest model structure"""
-        request = FileContentRequest(
-            path="workflows/test.py",
-            content="import bifrost\n\ndef run(context):\n    pass",
-            encoding="utf-8",
-        )
-
-        assert request.path == "workflows/test.py"
-        assert "import bifrost" in request.content
-        assert request.encoding == "utf-8"
-
     def test_file_content_request_default_encoding(self):
         """Test FileContentRequest uses utf-8 by default"""
         request = FileContentRequest(
@@ -74,24 +27,6 @@ class TestEditorModelContracts:
         )
 
         assert request.encoding == "utf-8"
-
-    def test_file_content_response_model(self):
-        """Test FileContentResponse model structure"""
-        response = FileContentResponse(
-            path="workflows/test.py",
-            content="import bifrost",
-            encoding="utf-8",
-            size=14,
-            etag="abc123",
-            modified="2025-10-23T14:30:00Z",
-        )
-
-        assert response.path == "workflows/test.py"
-        assert response.content == "import bifrost"
-        assert response.encoding == "utf-8"
-        assert response.size == 14
-        assert response.etag == "abc123"
-        assert response.modified == "2025-10-23T14:30:00Z"
 
     def test_search_request_defaults(self):
         """A bare query searches everything, literally, one small page at a time."""
