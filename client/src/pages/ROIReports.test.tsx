@@ -238,6 +238,13 @@ describe("ROIReports read recovery", () => {
 		expect(workflowRefetch).toHaveBeenCalledTimes(1);
 	});
 
+	it("labels hours saved as hours", async () => {
+		await renderPage();
+
+		expect(screen.getByText("6.0 hrs")).toBeVisible();
+		expect(screen.getByText("Saved by automation")).toBeVisible();
+	});
+
 	it("retains cached workflow rows and exposes retry while the read is failing", async () => {
 		const workflowRefetch = vi.fn();
 

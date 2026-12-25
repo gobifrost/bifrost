@@ -715,8 +715,7 @@ export function ROIReports() {
 								</div>
 							)}
 							<p className="text-xs text-muted-foreground">
-								{summary?.time_saved_unit ?? "minutes"} saved by
-								automation
+								Saved by automation
 							</p>
 						</CardContent>
 					</Card>
