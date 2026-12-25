@@ -1,0 +1,12 @@
+{
+  "key": "pr:1812",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: system tools publish the parameter types they already declare. No new feature.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1812"
+    ]
+  }
+}

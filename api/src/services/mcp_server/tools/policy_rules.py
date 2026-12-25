@@ -51,7 +51,7 @@ async def bifrost_policy_rule_create(
     context: Any,
     name: str,
     domain: str,
-    body: dict,
+    body: dict[str, Any],
     description: str | None = None,
     organization_id: str | None = None,
 ) -> ToolResult:
@@ -123,7 +123,7 @@ async def bifrost_policy_rule_update(
     name: str,
     new_name: str | None = None,
     description: str | None = None,
-    body: dict | None = None,
+    body: dict[str, Any] | None = None,
     organization_id: str | None = None,
 ) -> ToolResult:
     """Update a policy rule — ``PUT /api/policy-rules/{domain}/{name}``.

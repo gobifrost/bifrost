@@ -9,7 +9,7 @@ from src.services.mcp_server.tools._http_bridge import call_rest
 async def bifrost_execute_code(
     context: Any,
     code: str,
-    input_data: Optional[dict] = None,
+    input_data: Optional[dict[str, Any]] = None,
     script_name: str = "inline_script",
     org_id: Optional[str] = None,
 ) -> ToolResult:
