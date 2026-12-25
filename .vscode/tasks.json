@@ -14,7 +14,7 @@
             "promptOnClose": false
         },
         {
-            "label": "Stop Debug Stack",
+            "label": "Remove Debug Stack and Volumes",
             "type": "shell",
             "command": "./debug.sh down",
             "problemMatcher": [],

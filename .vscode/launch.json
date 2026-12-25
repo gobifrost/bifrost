@@ -2,7 +2,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Attach to API",
+            "name": "Attach to API (docker-compose.dev.yml with debugpy)",
             "type": "debugpy",
             "request": "attach",
             "connect": {
