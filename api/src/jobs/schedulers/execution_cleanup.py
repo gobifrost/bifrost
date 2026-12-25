@@ -287,6 +287,9 @@ async def cleanup_stuck_executions() -> dict[str, Any]:
                 },
             )
 
+    failures = [*results["errors"], *results["agent_run_errors"]]
+    if failures:
+        raise RuntimeError(f"Execution cleanup had {len(failures)} error(s), first: {failures[0]}")
     return results
 
 
