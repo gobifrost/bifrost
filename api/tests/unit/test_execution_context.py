@@ -1,11 +1,18 @@
+import asyncio
 import dataclasses
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
+from bifrost import context
+from bifrost.cli import _run_direct
 from shared.execution_context import ExecutionContextError, validate_execution_context
-from src.sdk.context import ExecutionContext, Organization, ROIContext
+from src.models.enums import ExecutionStatus
+from src.sdk.context import Caller, ExecutionContext, Organization, ROIContext
+from src.services.execution.engine import ExecutionRequest, execute
 
 
 class TestToPublicDict:
@@ -158,238 +165,73 @@ class TestNoConfigField:
 
 
 class TestCLIPlatformParity:
-    """Verify that CLI and platform execution paths build equivalent contexts.
+    """A workflow sees the same identity, scope and authorization on both paths.
 
-    The CLI (_run_direct) builds ExecutionContext from /api/sdk/context response.
-    The platform engine (execute()) builds ExecutionContext from ExecutionRequest.
-    Both must produce contexts with the same identity, scope, and authorization.
+    `bifrost run` builds its context from the /api/sdk/context response, the
+    engine from the ExecutionRequest. Both run the same workflow here, which
+    records what it reads through the SDK's context proxy.
     """
 
-    def _build_cli_context(
-        self,
-        ctx_response: dict,
-        workflow_name: str = "test_workflow",
-    ) -> ExecutionContext:
-        """Simulate what _run_direct does with a /api/sdk/context response.
+    @pytest.mark.parametrize(
+        ("organization", "is_admin"),
+        [
+            pytest.param({"id": "org-123", "name": "Acme Corp", "is_provider": False}, True, id="org"),
+            pytest.param({"id": "org-prov", "name": "Provider", "is_provider": True}, False, id="provider"),
+            pytest.param(None, False, id="global"),
+        ],
+    )
+    async def test_workflow_sees_the_same_context(self, organization, is_admin):
+        org_data = {**organization, "is_active": True} if organization else None
+        seen: list[dict] = []
 
-        This mirrors api/bifrost/cli.py _run_direct lines 570-595.
-        """
-        import uuid
-
-        user_info = ctx_response["user"]
-        org_info = ctx_response.get("organization")
-
-        org = Organization(
-            id=org_info["id"],
-            name=org_info.get("name", ""),
-            is_active=org_info.get("is_active", True),
-            is_provider=org_info.get("is_provider", False),
-        ) if org_info else None
-        scope = org_info["id"] if org_info else "GLOBAL"
-
-        return ExecutionContext(
-            user_id=user_info.get("id", "cli-user"),
-            email=user_info.get("email", ""),
-            name=user_info.get("name", "CLI User"),
-            scope=scope,
-            organization=org,
-            is_platform_admin=user_info.get("is_superuser", False),
-            is_function_key=False,
-            execution_id=f"standalone-{uuid.uuid4()}",
-            workflow_name=workflow_name,
-        )
-
-    def _build_engine_context(
-        self,
-        user_id: str,
-        email: str,
-        name: str,
-        is_superuser: bool,
-        org: Organization | None,
-        workflow_name: str = "test_workflow",
-    ) -> ExecutionContext:
-        """Simulate what execute() does in engine.py lines 278-291."""
-        return ExecutionContext(
-            user_id=user_id,
-            email=email,
-            name=name,
-            scope=org.id if org else "GLOBAL",
-            organization=org,
-            is_platform_admin=is_superuser,
-            is_function_key=False,
-            execution_id="engine-exec-123",
-            workflow_name=workflow_name,
-            public_url="http://localhost:8000",
-        )
-
-    def test_org_scoped_parity(self):
-        """CLI and engine produce matching context for org-scoped execution."""
-        # Simulated /api/sdk/context response with org_id override
-        ctx_response = {
-            "user": {
-                "id": "user-abc",
-                "email": "admin@test.com",
-                "name": "Admin",
-                "is_superuser": True,
-            },
-            "organization": {
-                "id": "org-123",
-                "name": "Acme Corp",
-                "is_active": True,
-                "is_provider": False,
-            },
-            "default_parameters": {},
-            "track_executions": True,
-        }
-
-        org = Organization(
-            id="org-123", name="Acme Corp", is_active=True, is_provider=False,
-        )
-
-        cli_ctx = self._build_cli_context(ctx_response)
-        engine_ctx = self._build_engine_context(
-            user_id="user-abc",
-            email="admin@test.com",
-            name="Admin",
-            is_superuser=True,
-            org=org,
-        )
-
-        # Identity
-        assert cli_ctx.user_id == engine_ctx.user_id
-        assert cli_ctx.email == engine_ctx.email
-        assert cli_ctx.name == engine_ctx.name
-
-        # Scope
-        assert cli_ctx.scope == engine_ctx.scope == "org-123"
-        assert cli_ctx.org_id == engine_ctx.org_id == "org-123"
-
-        # Organization
-        assert cli_ctx.organization is not None
-        assert engine_ctx.organization is not None
-        assert cli_ctx.organization.id == engine_ctx.organization.id
-        assert cli_ctx.organization.name == engine_ctx.organization.name
-        assert cli_ctx.organization.is_active == engine_ctx.organization.is_active
-        assert cli_ctx.organization.is_provider == engine_ctx.organization.is_provider
-
-        # Authorization
-        assert cli_ctx.is_platform_admin == engine_ctx.is_platform_admin is True
-        assert cli_ctx.is_function_key == engine_ctx.is_function_key is False
-
-    def test_global_scope_parity(self):
-        """CLI and engine produce matching context for GLOBAL scope."""
-        ctx_response = {
-            "user": {
-                "id": "user-xyz",
-                "email": "dev@test.com",
-                "name": "Dev",
-                "is_superuser": False,
-            },
-            "organization": None,
-            "default_parameters": {},
-            "track_executions": True,
-        }
-
-        cli_ctx = self._build_cli_context(ctx_response)
-        engine_ctx = self._build_engine_context(
-            user_id="user-xyz",
-            email="dev@test.com",
-            name="Dev",
-            is_superuser=False,
-            org=None,
-        )
-
-        assert cli_ctx.scope == engine_ctx.scope == "GLOBAL"
-        assert cli_ctx.org_id is None
-        assert engine_ctx.org_id is None
-        assert cli_ctx.organization is None
-        assert engine_ctx.organization is None
-        assert cli_ctx.is_platform_admin == engine_ctx.is_platform_admin is False
-
-    def test_provider_org_parity(self):
-        """CLI and engine both propagate is_provider for scope override support."""
-        ctx_response = {
-            "user": {
-                "id": "user-prov",
-                "email": "provider@test.com",
-                "name": "Provider Admin",
-                "is_superuser": True,
-            },
-            "organization": {
-                "id": "org-prov",
-                "name": "Provider Corp",
-                "is_active": True,
-                "is_provider": True,
-            },
-            "default_parameters": {},
-            "track_executions": True,
-        }
-
-        org = Organization(
-            id="org-prov", name="Provider Corp", is_active=True, is_provider=True,
-        )
-
-        cli_ctx = self._build_cli_context(ctx_response)
-        engine_ctx = self._build_engine_context(
-            user_id="user-prov",
-            email="provider@test.com",
-            name="Provider Admin",
-            is_superuser=True,
-            org=org,
-        )
-
-        assert cli_ctx.organization is not None
-        assert engine_ctx.organization is not None
-        assert cli_ctx.organization.is_provider is True
-        assert engine_ctx.organization.is_provider is True
-
-        # Both should allow scope override via set_scope
-        cli_ctx.set_scope("other-org")
-        assert cli_ctx.org_id == "other-org"
-        engine_ctx.set_scope("other-org")
-        assert engine_ctx.org_id == "other-org"
-
-    def test_context_proxy_works_with_cli_context(self):
-        """The bifrost SDK context proxy works with CLI-built contexts."""
-        from bifrost._context import (
-            clear_execution_context,
-            context,
-            set_execution_context,
-        )
-
-        ctx_response = {
-            "user": {
-                "id": "user-cli",
-                "email": "cli@test.com",
-                "name": "CLI Dev",
-                "is_superuser": False,
-            },
-            "organization": {
-                "id": "org-cli",
-                "name": "CLI Org",
-                "is_active": True,
-                "is_provider": False,
-            },
-            "default_parameters": {},
-            "track_executions": True,
-        }
-
-        cli_ctx = self._build_cli_context(ctx_response, workflow_name="my_wf")
-        set_execution_context(cli_ctx)
-
-        try:
-            # These are the properties workflows actually use
-            assert context.user_id == "user-cli"
-            assert context.email == "cli@test.com"
-            assert context.org_id == "org-cli"
-            assert context.scope == "org-cli"
-            assert context.workflow_name == "my_wf"
-            assert context.is_platform_admin is False
+        async def workflow():
             org = context.organization
-            assert org is not None
-            assert org.name == "CLI Org"
-        finally:
-            clear_execution_context()
+            seen.append({
+                "user_id": context.user_id,
+                "email": context.email,
+                "name": context.name,
+                "scope": context.scope,
+                "org_id": context.org_id,
+                "organization": dataclasses.asdict(org) if org else None,
+                "is_platform_admin": context.is_platform_admin,
+                "is_function_key": context.is_function_key,
+                "workflow_name": context.workflow_name,
+            })
+
+        client = SimpleNamespace(
+            user={"id": "user-abc", "email": "dev@test.com", "name": "Dev", "is_superuser": is_admin},
+            organization=org_data,
+        )
+        with patch("bifrost.cli.BifrostClient.get_instance", return_value=client):
+            # A thread, because the CLI starts its own event loop. It also gets
+            # a copy of the context variables, so nothing leaks into this test.
+            exit_code = await asyncio.to_thread(_run_direct, "my_wf", {"my_wf": workflow}, {})
+        result = await execute(
+            ExecutionRequest(
+                execution_id="11111111-1111-4111-8111-111111111111",
+                caller=Caller(user_id="user-abc", email="dev@test.com", name="Dev"),
+                organization=Organization(**org_data) if org_data else None,
+                name="my_wf",
+                func=workflow,
+                is_platform_admin=is_admin,
+            )
+        )
+
+        assert exit_code == 0
+        assert result.status == ExecutionStatus.SUCCESS, result.error_message
+        org_id = organization["id"] if organization else None
+        expected = {
+            "user_id": "user-abc",
+            "email": "dev@test.com",
+            "name": "Dev",
+            "scope": org_id or "GLOBAL",
+            "org_id": org_id,
+            "organization": org_data,
+            "is_platform_admin": is_admin,
+            "is_function_key": False,
+            "workflow_name": "my_wf",
+        }
+        assert seen == [expected, expected], "first the CLI's view, then the engine's"
 
 
 class TestValidateExecutionContext:

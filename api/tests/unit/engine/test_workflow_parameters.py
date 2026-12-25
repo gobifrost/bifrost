@@ -40,30 +40,6 @@ def mock_context():
 class TestWorkflowParameterParsing:
     """Test parameter parsing from function signatures"""
 
-    def test_parameters_attached_to_metadata(self):
-        """Test that function signature creates parameters in workflow metadata"""
-        @workflow(name="test_workflow", description="Test")
-        async def test_func(name: str, age: int = 25):
-            return {"name": name, "age": age}
-
-        # Verify metadata attached
-        assert hasattr(test_func, '_executable_metadata')
-        metadata = test_func._executable_metadata
-
-        # Verify parameters were extracted from signature
-        assert len(metadata.parameters) == 2
-
-        name_param = metadata.parameters[0]
-        assert name_param.name == "name"
-        assert name_param.type == "string"
-        assert name_param.required is True
-
-        age_param = metadata.parameters[1]
-        assert age_param.name == "age"
-        assert age_param.type == "int"
-        assert age_param.required is False
-        assert age_param.default_value == 25
-
     def test_parameters_with_various_types(self):
         """Test parameters with different type annotations"""
         @workflow(name="test_workflow", description="Test")
@@ -388,16 +364,16 @@ class TestContextParameterDetection:
         assert result["value"] == 42
 
     @pytest.mark.asyncio
-    async def test_no_context_parameter(self, mock_context):
-        """Test workflow without context parameter"""
+    async def test_context_by_string_annotation(self, mock_context):
+        """A quoted (or postponed) annotation arrives as a string, not the class"""
         @workflow(name="test", description="Test")
-        async def workflow_func(value: int):
-            return {"value": value * 2}
+        async def workflow_func(ctx: "ExecutionContext", value: int):
+            return {"org": ctx.org_id, "value": value}
 
         result, _, _ = await _execute_workflow_with_trace(
             workflow_func,
             mock_context,
-            {"value": 21}
+            {"value": 42}
         )
 
-        assert result["value"] == 42
+        assert result == {"org": "test-org-456", "value": 42}

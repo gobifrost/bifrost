@@ -113,13 +113,8 @@ async def test_no_classes_no_output() -> None:
 
         added, _ = await bundler._generate_app_tailwind(src_dir, ["page.tsx"])
 
-    # If extraction happens to find candidates from the bare JSX (e.g.
-    # "default") and Tailwind classifies them as utilities, the CSS will
-    # still be tiny — but the file flag should reflect whatever happened.
-    if added:
-        css = (src_dir / TAILWIND_OUTPUT_CSS).read_text(encoding="utf-8")
-        # Even if extraction is over-broad, output must be small
-        assert len(css) < 5000, "no real classes → output should be near-empty"
+        assert added is False
+        assert not (src_dir / TAILWIND_OUTPUT_CSS).exists()
 
 
 @pytest.mark.asyncio

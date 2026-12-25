@@ -1,205 +1,100 @@
 """
-Integration tests for SDK scoping during workflow execution.
+Which organization a workflow execution runs in.
 
-Tests that the execution context scope is resolved correctly based on:
-- Org-scoped workflows: use workflow's organization_id
-- Global workflows: use caller's organization_id
+- Org-scoped workflows run in the workflow's organization
+- Global workflows run in the caller's organization
 """
+
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from src.sdk.context import Caller, ExecutionContext, Organization
+from src.jobs.consumers.workflow_execution import WorkflowExecutionConsumer
+from src.sdk.context import ExecutionContext, Organization
+from src.services.execution.process_pool import CredentialRoute
+
+CONSUMER = "src.jobs.consumers.workflow_execution"
+EXECUTION_ID = "00000000-0000-0000-0000-000000000001"
+WORKFLOW_ID = "00000000-0000-0000-0000-000000000002"
+WORKFLOW_ORG = "00000000-0000-0000-0000-00000000000a"
+CALLER_ORG = "00000000-0000-0000-0000-00000000000b"
 
 
-class TestScopeResolution:
-    """Test scope resolution rules for different workflow/caller combinations."""
+async def _run_through_consumer(
+    workflow_org: str | None, caller_org: str | None
+) -> tuple[dict, dict]:
+    """Return what the consumer writes to the execution row and sends to the worker."""
+    metadata = {
+        "name": "scoped", "function_name": "run", "path": "workflows/scoped.py",
+        "type": "workflow", "cache_ttl_seconds": 0, "timeout_seconds": 300,
+        "time_saved": 0, "value": 0, "organization_id": workflow_org, "solution_id": None,
+    }
+    claimed = {
+        "execution_id": EXECUTION_ID,
+        "workflow_id": WORKFLOW_ID,
+        "script_name": None,
+        "parameters": {},
+        "org_id": caller_org,
+        "user_id": "00000000-0000-0000-0000-0000000000aa",
+        "user_name": "Person",
+        "user_email": "p@example.com",
+        "lineage": None,
+    }
 
-    @pytest.fixture
-    def org_a(self):
-        """Organization A"""
-        return Organization(id="org-a-uuid", name="Organization A", is_active=True)
+    async def organization(_repository, org_id: str) -> Organization:
+        return Organization(id=org_id, name="Org", is_active=True)
 
-    @pytest.fixture
-    def org_b(self):
-        """Organization B"""
-        return Organization(id="org-b-uuid", name="Organization B", is_active=True)
-
-    @pytest.fixture
-    def caller_in_org_a(self):
-        """User in Organization A"""
-        return Caller(
-            user_id="user-a-uuid",
-            email="user@org-a.com",
-            name="User A"
+    consumer = WorkflowExecutionConsumer.__new__(WorkflowExecutionConsumer)
+    consumer._redis_client = AsyncMock()
+    consumer._pool = AsyncMock()
+    consumer._pool.credential_route = Mock(return_value=CredentialRoute(1))
+    with (
+        patch(f"{CONSUMER}.create_execution", new=AsyncMock()) as create,
+        patch(f"{CONSUMER}.publish_execution_update", new=AsyncMock()),
+        patch(f"{CONSUMER}.publish_history_update", new=AsyncMock()),
+        patch("src.services.execution.queue_tracker.request_queue_position_refresh", new=Mock()),
+        patch(
+            "src.repositories.organizations.OrganizationRepository.get_with_cache",
+            new=organization,
+        ),
+    ):
+        await consumer.process_message(
+            {
+                "execution_id": EXECUTION_ID,
+                "workflow_id": WORKFLOW_ID,
+                "dispatch_metadata": metadata,
+            },
+            claimed,  # type: ignore[arg-type]
         )
 
-    @pytest.fixture
-    def caller_in_org_b(self):
-        """User in Organization B"""
-        return Caller(
-            user_id="user-b-uuid",
-            email="user@org-b.com",
-            name="User B"
-        )
-
-    @pytest.fixture
-    def platform_admin(self):
-        """Platform admin (no org)"""
-        return Caller(
-            user_id="admin-uuid",
-            email="admin@platform.com",
-            name="Platform Admin"
-        )
-
-    def test_org_workflow_uses_workflow_org_same_caller(self, org_a, caller_in_org_a):
-        """Org-scoped workflow with caller from same org uses workflow's org."""
-        # Workflow belongs to Org A, caller is from Org A
-        context = ExecutionContext(
-            user_id=caller_in_org_a.user_id,
-            email=caller_in_org_a.email,
-            name=caller_in_org_a.name,
-            scope=org_a.id,  # Workflow's org (resolved by consumer)
-            organization=org_a,
-            is_platform_admin=False,
-            is_function_key=False,
-            execution_id="test-exec-1"
-        )
-
-        assert context.scope == "org-a-uuid"
-        assert context.org_id == "org-a-uuid"
-
-    def test_org_workflow_uses_workflow_org_different_caller(self, org_a, org_b, caller_in_org_b):
-        """Org-scoped workflow uses workflow's org even when caller is from different org."""
-        # Workflow belongs to Org A, but caller is from Org B
-        # Per new rules: org-scoped workflow always uses workflow's org
-        context = ExecutionContext(
-            user_id=caller_in_org_b.user_id,
-            email=caller_in_org_b.email,
-            name=caller_in_org_b.name,
-            scope=org_a.id,  # Workflow's org (resolved by consumer)
-            organization=org_a,
-            is_platform_admin=False,
-            is_function_key=False,
-            execution_id="test-exec-2"
-        )
-
-        # Should use workflow's org (org_a), not caller's org (org_b)
-        assert context.scope == org_a.id
-        assert context.org_id == org_a.id
-        assert context.scope != org_b.id  # Verify caller's org is NOT used
-
-    def test_org_workflow_with_platform_admin_uses_workflow_org(self, org_a, platform_admin):
-        """Org-scoped workflow uses workflow's org even when caller is platform admin."""
-        # Workflow belongs to Org A, caller is platform admin with no org
-        context = ExecutionContext(
-            user_id=platform_admin.user_id,
-            email=platform_admin.email,
-            name=platform_admin.name,
-            scope=org_a.id,  # Workflow's org (resolved by consumer)
-            organization=org_a,
-            is_platform_admin=True,
-            is_function_key=False,
-            execution_id="test-exec-3"
-        )
-
-        # Should use workflow's org
-        assert context.scope == "org-a-uuid"
-        assert context.org_id == "org-a-uuid"
-
-    def test_global_workflow_uses_caller_org(self, org_a, caller_in_org_a):
-        """Global workflow uses caller's org."""
-        # Workflow is global (no organization_id), caller is from Org A
-        context = ExecutionContext(
-            user_id=caller_in_org_a.user_id,
-            email=caller_in_org_a.email,
-            name=caller_in_org_a.name,
-            scope=org_a.id,  # Caller's org (resolved by consumer for global workflow)
-            organization=org_a,
-            is_platform_admin=False,
-            is_function_key=False,
-            execution_id="test-exec-4"
-        )
-
-        # Should use caller's org
-        assert context.scope == "org-a-uuid"
-        assert context.org_id == "org-a-uuid"
-
-    def test_global_workflow_with_org_b_caller(self, org_b, caller_in_org_b):
-        """Global workflow with Org B caller uses Org B."""
-        context = ExecutionContext(
-            user_id=caller_in_org_b.user_id,
-            email=caller_in_org_b.email,
-            name=caller_in_org_b.name,
-            scope=org_b.id,  # Caller's org
-            organization=org_b,
-            is_platform_admin=False,
-            is_function_key=False,
-            execution_id="test-exec-5"
-        )
-
-        assert context.scope == "org-b-uuid"
-        assert context.org_id == "org-b-uuid"
-
-    def test_global_workflow_with_platform_admin_no_org(self, platform_admin):
-        """Global workflow with platform admin (no org) uses GLOBAL scope."""
-        # Workflow is global, caller is platform admin with no org
-        context = ExecutionContext(
-            user_id=platform_admin.user_id,
-            email=platform_admin.email,
-            name=platform_admin.name,
-            scope="GLOBAL",  # No org = GLOBAL
-            organization=None,
-            is_platform_admin=True,
-            is_function_key=False,
-            execution_id="test-exec-6"
-        )
-
-        assert context.scope == "GLOBAL"
-        assert context.org_id is None
-        assert context.is_global_scope is True
+    consumer._pool.route_execution.assert_awaited_once()
+    return (
+        dict(create.await_args.kwargs),
+        consumer._pool.route_execution.await_args.kwargs["context"],
+    )
 
 
 class TestScopeResolutionInConsumer:
-    """Test the actual scope resolution logic from the consumer."""
+    """The execution row and the worker context agree on the resolved organization."""
 
-    def test_resolve_scope_org_workflow(self):
-        """Test scope resolution for org-scoped workflow."""
-        # Simulate what the consumer does
-        caller_org_id = "caller-org"
-        workflow_org_id = "workflow-org"
+    @pytest.mark.parametrize("caller_org", [CALLER_ORG, None])
+    async def test_org_workflow_runs_in_its_own_org(self, caller_org):
+        row, context = await _run_through_consumer(WORKFLOW_ORG, caller_org)
 
-        # New logic: if workflow has org_id, use it
-        if workflow_org_id:
-            resolved_org_id = workflow_org_id
-        else:
-            resolved_org_id = caller_org_id
+        assert row["org_id"] == WORKFLOW_ORG
+        assert context["organization"]["id"] == WORKFLOW_ORG
 
-        assert resolved_org_id == "workflow-org"
+    async def test_global_workflow_runs_in_the_callers_org(self):
+        row, context = await _run_through_consumer(None, CALLER_ORG)
 
-    def test_resolve_scope_global_workflow(self):
-        """Test scope resolution for global workflow."""
-        caller_org_id = "caller-org"
-        workflow_org_id = None  # Global workflow
+        assert row["org_id"] == CALLER_ORG
+        assert context["organization"]["id"] == CALLER_ORG
 
-        # New logic: if workflow has no org_id, use caller's
-        if workflow_org_id:
-            resolved_org_id = workflow_org_id
-        else:
-            resolved_org_id = caller_org_id
+    async def test_global_workflow_without_a_caller_org_runs_globally(self):
+        row, context = await _run_through_consumer(None, None)
 
-        assert resolved_org_id == "caller-org"
-
-    def test_resolve_scope_global_workflow_no_caller_org(self):
-        """Test scope resolution for global workflow when caller has no org."""
-        caller_org_id = None
-        workflow_org_id = None  # Global workflow
-
-        if workflow_org_id:
-            resolved_org_id = workflow_org_id
-        else:
-            resolved_org_id = caller_org_id
-
-        assert resolved_org_id is None  # GLOBAL scope
+        assert row["org_id"] is None
+        assert context["organization"] is None
 
 
 class TestContextPropertyAccessors:
@@ -269,82 +164,3 @@ class TestContextPropertyAccessors:
         )
 
         assert context.is_global_scope is False
-
-
-class TestScopeResolutionFunction:
-    """
-    Test a reusable scope resolution function that mirrors consumer logic.
-
-    This demonstrates the expected behavior for determining execution scope
-    based on workflow type and caller identity.
-    """
-
-    @staticmethod
-    def resolve_execution_scope(
-        workflow_org_id: str | None,
-        caller_org_id: str | None
-    ) -> str | None:
-        """
-        Resolve the execution scope based on workflow and caller.
-
-        Args:
-            workflow_org_id: The workflow's organization_id (None for global workflows)
-            caller_org_id: The caller's organization_id (None for platform admins)
-
-        Returns:
-            The resolved organization_id for execution, or None for GLOBAL scope
-        """
-        # Rule: Org-scoped workflow uses workflow's org
-        # Rule: Global workflow uses caller's org
-        if workflow_org_id is not None:
-            return workflow_org_id
-        return caller_org_id
-
-    def test_org_workflow_org_caller(self):
-        """Org workflow + org caller = workflow org."""
-        result = self.resolve_execution_scope(
-            workflow_org_id="workflow-org",
-            caller_org_id="caller-org"
-        )
-        assert result == "workflow-org"
-
-    def test_org_workflow_no_caller_org(self):
-        """Org workflow + platform admin = workflow org."""
-        result = self.resolve_execution_scope(
-            workflow_org_id="workflow-org",
-            caller_org_id=None
-        )
-        assert result == "workflow-org"
-
-    def test_global_workflow_org_caller(self):
-        """Global workflow + org caller = caller org."""
-        result = self.resolve_execution_scope(
-            workflow_org_id=None,
-            caller_org_id="caller-org"
-        )
-        assert result == "caller-org"
-
-    def test_global_workflow_no_caller_org(self):
-        """Global workflow + platform admin = GLOBAL (None)."""
-        result = self.resolve_execution_scope(
-            workflow_org_id=None,
-            caller_org_id=None
-        )
-        assert result is None
-
-    def test_workflow_org_takes_precedence(self):
-        """Workflow org always takes precedence when present."""
-        # Even if caller has different org, workflow org wins
-        result = self.resolve_execution_scope(
-            workflow_org_id="org-A",
-            caller_org_id="org-B"
-        )
-        assert result == "org-A"
-
-    def test_caller_org_only_when_workflow_global(self):
-        """Caller org only used when workflow is global."""
-        result = self.resolve_execution_scope(
-            workflow_org_id=None,
-            caller_org_id="org-B"
-        )
-        assert result == "org-B"
