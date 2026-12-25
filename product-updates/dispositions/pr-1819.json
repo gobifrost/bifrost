@@ -1,0 +1,12 @@
+{
+  "key": "pr:1819",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: a Git sync lists updated entities. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1819"
+    ]
+  }
+}
