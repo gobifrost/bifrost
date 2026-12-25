@@ -1,0 +1,12 @@
+{
+  "key": "pr:1817",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: an empty run retention window is refused instead of saved. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1817"
+    ]
+  }
+}
