@@ -1882,9 +1882,9 @@ class GitHubSyncService:
         )
 
         # Build entity change list from the diff
-        # Diff uses add/change/delete; EntityChange uses added/updated/removed
+        # Diff uses add/update/delete; EntityChange uses added/updated/removed
         _action_map: dict[str, "Literal['added', 'updated', 'removed']"] = {
-            "add": "added", "change": "updated", "delete": "removed",
+            "add": "added", "update": "updated", "delete": "removed",
         }
         entity_changes: list[EntityChange] = []
         for c in diff_changes:

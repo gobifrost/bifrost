@@ -619,6 +619,24 @@ async def test_repo_roundtrip_identity_entity(
     assert not reds, f"{model_name} _repo round-trip drops:\n" + "\n".join(reds)
 
 
+async def test_repo_import_reports_an_updated_entity(db_session: AsyncSession, tmp_path: Path):
+    """A pulled edit to an existing entity is listed as an update."""
+    from src.models.orm.users import Role
+    from tests.roundtrip.paths import repo_export, repo_import
+
+    name = f"rt_role_{uuid4().hex[:6]}"
+    role = Role(id=uuid4(), name=name, created_by="roundtrip@test.local")
+    db_session.add(role)
+    await db_session.commit()
+    await repo_export(db_session, tmp_path)
+    role.name = f"{name}_old"
+    await db_session.commit()
+
+    _count, changes = await repo_import(db_session, tmp_path)
+
+    assert ("updated", "roles", name) in [(c.action, c.entity_type, c.name) for c in changes]
+
+
 async def test_repo_roundtrip_mcp_server(db_session: AsyncSession, tmp_path: Path):
     """MCP server round-trips through the _repo manifest via the DIRECT resolver.
 
