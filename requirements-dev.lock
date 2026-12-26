@@ -1419,7 +1419,6 @@ idna==3.19 \
     #   email-validator
     #   httpx
     #   httpx2
-    #   pydantic-ai-slim
     #   requests
     #   yarl
 importlib-metadata==8.7.1 \
@@ -2602,13 +2601,13 @@ pydantic[email]==2.14.3 \
     #   pydantic-graph
     #   pydantic-settings
     #   scim2-models
-pydantic-ai-harness==0.82.0 \
-    --hash=sha256:5f6d157b5fa68e22214e40f77965c217d235efd05209ecd174a74cd51c0f08da \
-    --hash=sha256:e13acbb58d58815fcc78e3745f8864f703780e20a6428ef02026451ab4577944
+pydantic-ai-harness==0.81.0 \
+    --hash=sha256:00e5a1fff445a175524c8e6983e7ffd4813ea7b6e17c0953d5775f7c6a57565a \
+    --hash=sha256:900302acceb5e540fd045470c004449c0597df86546d9c25e456461fb3ec3abc
     # via bifrost-api (pyproject.toml)
-pydantic-ai-slim[anthropic,google,openai,retries]==2.82.0 \
-    --hash=sha256:7da52411bdeca2100e89c7e2fe2606c34157e3b96ff60eec320f998051b4d6c4 \
-    --hash=sha256:be9bc7c12e41fdd7c80e3f2fe97de7a6c808c6d9e8bb4550635f933d1e80a878
+pydantic-ai-slim[anthropic,google,openai,retries]==2.81.0 \
+    --hash=sha256:986c1049df24ea0a7719c7f8bd3c8c63b8e2e4fc9cfe4dfa1258e5c8e71b7a73 \
+    --hash=sha256:da82c6cf9692ca26893df0e2ac34bf6d78817a8c2c0c4d7ae8986d9acd94732e
     # via
     #   bifrost-api (pyproject.toml)
     #   pydantic-ai-harness
@@ -2754,9 +2753,9 @@ pydantic-core==2.50.4 \
     --hash=sha256:fc04affef30be98c1f36f0c422a4061ef618fdc1dde79f5ad5458dd496fecffa \
     --hash=sha256:ffb616d8d55965839670301dc3bae3abacff560a7e137a89056058a8a9da4d96
     # via pydantic
-pydantic-graph==2.82.0 \
-    --hash=sha256:43e3ce7ac122bce5e32448a28f4846a344a51d7cab9eba8cfa991db499712a7b \
-    --hash=sha256:6da1233719e07bb2c37f522a3602cc5524d6c7f88d9b4e451b769ece475a8204
+pydantic-graph==2.81.0 \
+    --hash=sha256:2e4381ff90de47d046d1796ff1a9affa596661a46358abf194f5227b928f38cd \
+    --hash=sha256:97c0ef8675180819065420d54cf9902788774da7da446f1652f615e43933e3e0
     # via pydantic-ai-slim
 pydantic-monty==1.7.0 \
     --hash=sha256:e74fb9dc4f0b28dc600816ffc39a5aae5e67275b5b71152cb9e21a1dfd6e0665 \
