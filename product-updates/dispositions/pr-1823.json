@@ -1,0 +1,12 @@
+{
+  "key": "pr:1823",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Tests only: replaces API tests that could not fail. No product change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1823"
+    ]
+  }
+}

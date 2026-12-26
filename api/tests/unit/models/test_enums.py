@@ -1,10 +1,17 @@
 from src.models.enums import ExecutionStatus
 
 
-def test_execution_status_has_scheduled():
-    assert ExecutionStatus.SCHEDULED.value == "Scheduled"
-
-
-def test_scheduled_is_distinct_from_pending():
-    assert ExecutionStatus.SCHEDULED is not ExecutionStatus.PENDING
-    assert ExecutionStatus.SCHEDULED.value != ExecutionStatus.PENDING.value
+def test_execution_status_wire_values():
+    """These strings are stored on execution rows and sent to clients."""
+    assert {status.name: status.value for status in ExecutionStatus} == {
+        "SCHEDULED": "Scheduled",
+        "PENDING": "Pending",
+        "RUNNING": "Running",
+        "SUCCESS": "Success",
+        "FAILED": "Failed",
+        "TIMEOUT": "Timeout",
+        "STUCK": "Stuck",
+        "COMPLETED_WITH_ERRORS": "CompletedWithErrors",
+        "CANCELLING": "Cancelling",
+        "CANCELLED": "Cancelled",
+    }

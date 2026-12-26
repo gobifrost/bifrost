@@ -10,6 +10,17 @@ def _future(seconds: int = 60) -> datetime:
     return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
 
+def test_omitted_input_data_has_fresh_default_and_sync_defaults_to_none():
+    first = WorkflowExecutionRequest(workflow_id="first")
+    second = WorkflowExecutionRequest(workflow_id="second")
+
+    assert first.input_data == {}
+    assert first.sync is None
+    first.input_data["only_first"] = True
+    assert second.input_data == {}
+    assert second.sync is None
+
+
 def test_accepts_scheduled_at_alone():
     req = WorkflowExecutionRequest(workflow_id="wf", scheduled_at=_future(120))
     assert req.scheduled_at is not None

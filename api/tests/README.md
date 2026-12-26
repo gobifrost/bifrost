@@ -4,11 +4,12 @@
 
 ```
 tests/
-├── unit/           # Fast tests, no Docker required
+├── unit/           # Fast tests of one module or boundary
 │   ├── engine/     # Execution engine unit tests
 │   ├── services/   # Service layer unit tests
-│   ├── handlers/   # HTTP handler unit tests
 │   └── ...
+├── contract/       # API contract tests, run with the unit tests
+├── integration/    # App bundler tests, run with the unit tests
 ├── e2e/            # Tests requiring Docker stack (DB, Redis, S3)
 │   ├── engine/     # Engine tests that need process execution
 │   ├── platform/   # Platform service tests with real DB
@@ -38,9 +39,9 @@ Each stateful test command boots its isolated stack and removes its containers, 
 
 ### Unit Tests (`tests/unit/`)
 - Test business logic in isolation
-- Mock all external dependencies (DB, Redis, S3)
-- No Docker required
-- Marker: `@pytest.mark.unit`
+- Mock external services; use `db_session` when the behavior is a real query
+- `./test.sh unit` also runs `tests/contract/` and `tests/integration/`, and
+  skips tests marked `slow`
 
 ### E2E Tests (`tests/e2e/`)
 - Test with real database, message queue, and services
@@ -50,10 +51,9 @@ Each stateful test command boots its isolated stack and removes its containers, 
 
 ## How test.sh Works
 
-`test.sh` runs in two phases:
-
-1. **Phase 1:** Unit tests (`tests/unit/`) - no Docker services needed beyond the test runner
-2. **Phase 2:** E2E tests (`tests/e2e/`) - starts API + worker, runs with full infrastructure
+- `./test.sh unit` runs everything under `tests/` except `tests/e2e/`
+- `./test.sh e2e` runs `tests/e2e/` against the running API and worker
+- `./test.sh all` runs both in one stack, including `slow` tests
 
 ## Key Fixtures
 
@@ -74,6 +74,6 @@ Each stateful test command boots its isolated stack and removes its containers, 
 
 1. Use `./test.sh` to run tests, never raw pytest
 2. Mark tests: `@pytest.mark.unit` or `@pytest.mark.e2e`
-3. Unit tests mock everything; e2e tests use real infrastructure
+3. Unit tests mock external services; e2e tests use real infrastructure
 4. Each test gets fresh state via `db_session` rollback
 5. Create data via fixtures, not direct SQL
