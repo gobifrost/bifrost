@@ -1,0 +1,12 @@
+{
+  "key": "pr:1825",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal merge queue source collection repair.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1825"
+    ]
+  }
+}
