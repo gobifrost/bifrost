@@ -170,6 +170,32 @@ describe("FieldConfigDialog — save flow", () => {
 		});
 	});
 
+	it("keeps settings the dialog does not show when a label is edited", async () => {
+		const field = {
+			name: "owner",
+			label: "Owner",
+			type: "select",
+			required: true,
+			validation: { pattern: "^[a-z]+$" },
+			data_provider_id: "provider-1",
+			auto_fill: { email: "contact.email" },
+		};
+		const { user, onSave } = renderDialog({ field });
+
+		const label = screen.getByLabelText(/^label \*/i);
+		await user.clear(label);
+		await user.type(label, "Account Owner");
+		await user.click(screen.getByRole("button", { name: /save|update/i }));
+
+		expect(onSave).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				label: "Account Owner",
+				validation: field.validation,
+				auto_fill: field.auto_fill,
+			}),
+		);
+	});
+
 	it("does not save when the visibility expression is invalid", async () => {
 		const { user, onSave } = renderDialog();
 
