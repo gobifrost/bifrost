@@ -8,6 +8,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { authFetch } from "@/lib/api-client";
 
 /**
  * Response type for workflow roles endpoint
@@ -51,9 +52,7 @@ export function useWorkflowRoles(
 		refetch: async () => {
 			if (!workflowId) return { data: undefined };
 			try {
-				const response = await fetch(`/api/workflows/${workflowId}/roles`, {
-					credentials: "include",
-				});
+				const response = await authFetch(`/api/workflows/${workflowId}/roles`);
 				if (!response.ok) {
 					throw new Error(`Failed to fetch workflow roles: ${response.status}`);
 				}
@@ -83,9 +82,7 @@ export async function fetchWorkflowRolesBatch(
 	await Promise.all(
 		workflowIds.map(async (workflowId) => {
 			try {
-				const response = await fetch(`/api/workflows/${workflowId}/roles`, {
-					credentials: "include",
-				});
+				const response = await authFetch(`/api/workflows/${workflowId}/roles`);
 				if (response.ok) {
 					const data = (await response.json()) as WorkflowRolesResponse;
 					roleMap.set(workflowId, data.role_ids);
@@ -115,12 +112,11 @@ export function useAssignRolesToWorkflow() {
 		): Promise<void> => {
 			if (!workflowId || roleIds.length === 0) return;
 
-			const response = await fetch(`/api/workflows/${workflowId}/roles`, {
+			const response = await authFetch(`/api/workflows/${workflowId}/roles`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 				},
-				credentials: "include",
 				body: JSON.stringify({ role_ids: roleIds } as AssignRolesToWorkflowRequest),
 			});
 
@@ -148,11 +144,10 @@ export function useRemoveRoleFromWorkflow() {
 
 	return {
 		mutateAsync: async (workflowId: string, roleId: string): Promise<void> => {
-			const response = await fetch(
+			const response = await authFetch(
 				`/api/workflows/${workflowId}/roles/${roleId}`,
 				{
 					method: "DELETE",
-					credentials: "include",
 				},
 			);
 
@@ -193,12 +188,11 @@ export async function bulkAssignRolesToWorkflows(
 	await Promise.all(
 		workflowIds.map(async (workflowId) => {
 			try {
-				const response = await fetch(`/api/workflows/${workflowId}/roles`, {
+				const response = await authFetch(`/api/workflows/${workflowId}/roles`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
 					},
-					credentials: "include",
 					body: JSON.stringify({ role_ids: roleIds }),
 				});
 
