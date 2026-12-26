@@ -1,0 +1,12 @@
+{
+  "key": "pr:1820",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: the commit list asks for the right repository. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1820"
+    ]
+  }
+}
