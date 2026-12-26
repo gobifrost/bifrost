@@ -8,11 +8,12 @@ import sys
 import tempfile
 import unittest
 from contextlib import chdir
+from unittest.mock import patch
 from pathlib import Path
 
 from scripts import product_updates
 from scripts.prepare_product_updates_image import prepare
-from scripts.product_updates_build_sources import _queue_author_matches, git
+from scripts.product_updates_build_sources import _queue_author_matches, collect, git
 
 
 BASE = "a" * 40
@@ -319,6 +320,43 @@ class ProductUpdatesTests(unittest.TestCase):
                 ValueError, "lack exact merge-commit associations"
             ):
                 prepare(self.root, second, sources=sources)
+
+    def test_queue_predecessor_lands_during_collection(self) -> None:
+        repo = "gobifrost/bifrost"
+        group = {
+            "head_sha": TARGET,
+            "base_ref": "refs/heads/main",
+            "landed_base_sha": BASE,
+            "pull_requests": [{"number": 11, "user": {"login": "dev"}}],
+        }
+        pr = {
+            "number": 11, "title": "Earlier fix", "html_url": "https://example.org/11",
+            "base": {"ref": "main", "repo": {"full_name": repo}},
+            "user": {"login": "dev", "type": "User"},
+            "state": "closed", "merged": True, "merge_commit_sha": COMMIT,
+        }
+        module = "scripts.product_updates_build_sources"
+        frozen = json.dumps({"target_ref": BASE, "repository": repo})
+        with (
+            patch(f"{module}.require_ancestor"),
+            patch(f"{module}.collect_inventory", return_value={"prs": []}),
+            patch(f"{module}.git") as git_read,
+            patch(f"{module}.subprocess.check_output") as api,
+        ):
+            git_read.side_effect = lambda *args: frozen if args[0] == "show" else f"{TARGET}\n{COMMIT}"
+            api.return_value = json.dumps(pr)
+            result = collect({"merge_group": group}, repo, TARGET)
+            git_read.assert_called_with("rev-list", "--first-parent", f"{BASE}..{TARGET}")
+            self.assertEqual([row["number"] for row in result["queued"]], [11])
+            self.assertEqual(result["landed"]["prs"], [])
+            for change in (
+                {"merged": False}, {"merge_commit_sha": BASE},
+                {"merge_commit_sha": "d" * 40}, {"merge_commit_sha": None},
+                {"user": {"login": "other", "type": "User"}},
+            ):
+                api.return_value = json.dumps(pr | change)
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "changed"):
+                    collect({"merge_group": group}, repo, TARGET)
 
     def test_queue_author_suffix_requires_a_matching_rest_bot(self) -> None:
         for author in (

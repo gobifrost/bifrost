@@ -148,6 +148,11 @@ def collect(event: dict, repository: str, target: str) -> dict:
     landed = collect_inventory(
         frozen["target_ref"], base, repository, landed_branch="main"
     )
+    # A predecessor can land while collect_inventory runs. Keep the original
+    # snapshot boundary and accept only merges on this candidate's chain.
+    candidate_commits = set(
+        git("rev-list", "--first-parent", f"{base}..{target}").splitlines()
+    )
     queued = []
     for row in group["pull_requests"]:
         source = f"repos/{repository}/pulls/{row['number']}"
@@ -157,7 +162,14 @@ def collect(event: dict, repository: str, target: str) -> dict:
             or pr["base"]["ref"] != "main"
             or pr["base"]["repo"]["full_name"] != repository
             or not _queue_author_matches(row["user"]["login"], pr["user"])
-            or pr["state"] != "open"
+            or not (
+                pr["state"] == "open"
+                or (
+                    pr["state"] == "closed"
+                    and pr.get("merged") is True
+                    and pr.get("merge_commit_sha") in candidate_commits
+                )
+            )
         ):
             raise ValueError(
                 f"Product Updates queue PR {row['number']} changed during collection"
