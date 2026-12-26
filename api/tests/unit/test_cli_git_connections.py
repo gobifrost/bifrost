@@ -242,3 +242,44 @@ def test_saved_lists_workspace_connections_by_name_and_permission(client, capsys
 def test_open_solution_token_setup_uses_separate_scoped_form(client, capsys):
     assert cli.handle_git(["connections", "setup", "--source", "solution", "--personal-token", "--global", "--no-browser"]) == 0
     assert capsys.readouterr().out.strip().endswith("/settings/github?setup=solution&scope=global&auth=token")
+
+
+def test_save_pending_installation_has_explicit_scope_and_no_repository_or_browser(client):
+    client.post.return_value = httpx.Response(200, json={"id": SOURCE_ID, "name": "Engineering"})
+    with patch.object(git_connections, "_open_setup_url") as browser:
+        assert cli.handle_git(["connections", "save-app", SETUP_ID, "2718", "--global", "--name", "Engineering"]) == 0
+    browser.assert_not_called()
+    client.post.assert_awaited_once_with("/api/github/connections/app", json={
+        "setup_id": SETUP_ID, "installation_id": 2718, "name": "Engineering",
+        "organization_id": None, "allow_workspace_write": False,
+    })
+
+
+def test_save_pending_installation_never_guesses_scope(client):
+    assert cli.handle_git(["connections", "save-app", SETUP_ID, "2718"]) != 0
+    client.post.assert_not_awaited()
+
+
+def test_setup_status_distinguishes_saved_registration_from_expired_session(client, capsys):
+    client.get.return_value = httpx.Response(200, json={
+        "stage": "authorization", "expires_at": "2020-01-01T00:00:00+00:00", "setup_id": SETUP_ID,
+        "app_name": "Bifrost Git Sync", "registration_saved": True, "recovery": "reauthorize",
+    })
+    assert cli.handle_git(["connections", "setup-status", "--source", "solution"]) == 0
+    assert "Bifrost Git Sync  Authorization Required" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status,label", [("unverified", "Access unverified"), ("revoked", "Access revoked"),
+                                         ("verified", "Solutions only")])
+def test_saved_connections_show_reconciled_status_and_account(client, capsys, status, label):
+    client.get.return_value = httpx.Response(200, json={
+        "connections": [{"id": SOURCE_ID, "enabled": True, "can_write": False, "name": "Engineering",
+                         "installation_id": 7, "installation_account": "old"}],
+        "access": {SOURCE_ID: {"status": status, "account": "current", "contents": "write"}},
+    })
+    result = cli.handle_git(["connections", "saved"])
+    assert result == 0
+    text = capsys.readouterr().out
+    assert f"Engineering  {label}" in text and "Installation 7  current" in text
+    client.get.assert_awaited_once_with("/api/github/connections", params={"all_scopes": "true"})
+    client.post.assert_not_awaited()

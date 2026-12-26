@@ -2222,6 +2222,7 @@ class TestInlineFormContent:
             id=form_id,
             name="Onboarding",
             description="Onboard a new client",
+            show_execution_after_signed_embed=True,
             confirmation_markdown="## Submitted\n\nWe will be in touch.",
             workflow_id=wf_id,
             launch_workflow_id=launch_id,
@@ -2240,6 +2241,7 @@ class TestInlineFormContent:
 
         round_tripped = parsed.forms[form_id]
         assert round_tripped.description == "Onboard a new client"
+        assert round_tripped.show_execution_after_signed_embed is True
         assert round_tripped.confirmation_markdown == "## Submitted\n\nWe will be in touch."
         assert round_tripped.workflow_id == wf_id
         assert round_tripped.launch_workflow_id == launch_id

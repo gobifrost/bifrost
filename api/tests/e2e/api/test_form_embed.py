@@ -278,6 +278,8 @@ class TestFormEmbed:
         )
         assert wrong_session.status_code == 422, wrong_session.text
 
+        assert created.json()["show_execution_after_signed_embed"] is False
+
         accepted = e2e_client.post(
             f"/api/forms/{form_id}/submissions",
             headers=first_headers,
@@ -285,6 +287,53 @@ class TestFormEmbed:
                 "form_data": {"trusted": "visitor"},
                 "startup_handle": startup_body["startup_handle"],
                 "submission_nonce": "nonce-startup-000003",
+            },
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json() == {
+            "mode": "confirmation",
+            "status": "accepted",
+            "confirmation_markdown": "## Form submitted\n\nThank you!",
+        }
+
+        def get_admin_history():
+            response = e2e_client.get(
+                "/api/executions",
+                headers=platform_admin.headers,
+                params={"workflowId": submit["id"]},
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["executions"] or None
+
+        history = poll_until(get_admin_history, max_wait=30.0, interval=0.2)
+        assert history and len(history) == 1
+        assert history[0]["form_id"] == form_id
+        confirmation_execution = e2e_client.get(
+            f"/api/executions/{history[0]['execution_id']}",
+            headers=first_headers,
+        )
+        assert confirmation_execution.status_code == 403, confirmation_execution.text
+
+        updated = e2e_client.patch(
+            f"/api/forms/{form_id}",
+            headers=platform_admin.headers,
+            json={"show_execution_after_signed_embed": True},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["show_execution_after_signed_embed"] is True
+
+        first_headers = mint_headers()
+        startup = e2e_client.post(
+            f"/api/forms/{form_id}/startup", headers=first_headers, json={}
+        )
+        assert startup.status_code == 200, startup.text
+        accepted = e2e_client.post(
+            f"/api/forms/{form_id}/submissions",
+            headers=first_headers,
+            json={
+                "form_data": {"trusted": "visitor"},
+                "startup_handle": startup.json()["startup_handle"],
+                "submission_nonce": "nonce-startup-000004",
             },
         )
         assert accepted.status_code == 200, accepted.text

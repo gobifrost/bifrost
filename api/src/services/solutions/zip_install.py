@@ -133,6 +133,8 @@ class PreviewResult:
     name: str | None = None
     scope: str | None = None
     version: str | None = None
+    module_name: str | None = None
+    sdk_export_paths: dict[str, str] = field(default_factory=dict)
     # Descriptor ``logo:`` path (workspace-relative); read by _build_bundle.
     logo: str | None = None
     workflows: list[dict[str, Any]] = field(default_factory=list)
@@ -313,6 +315,8 @@ def _parse_workspace(
     # Kept as a None preview field for response-shape stability.
     scope: str | None = None
     version: str | None = None
+    module_name: str | None = None
+    sdk_export_paths: dict[str, str] = {}
     logo: str | None = None
     definition = read_solution_definition(workspace)
     if validate_python:
@@ -322,6 +326,8 @@ def _parse_workspace(
         descriptor = definition.descriptor
         slug, name = descriptor.slug, descriptor.name
         version = descriptor.version
+        module_name = descriptor.module_name
+        sdk_export_paths = dict(descriptor.exports)
         logo = descriptor.logo
 
     _ws = os.path.realpath(workspace)
@@ -333,6 +339,8 @@ def _parse_workspace(
         name=name,
         scope=scope,
         version=version,
+        module_name=module_name,
+        sdk_export_paths=sdk_export_paths,
         logo=logo,
         workflows=_collect_workflows(
             workspace, definition=definition, include_source=include_workflow_source,
@@ -517,6 +525,8 @@ def _build_bundle(
         connection_schemas=preview.connection_schemas,
         events=preview.events,
         version=preview.version,
+        module_name=preview.module_name,
+        sdk_export_paths=dict(preview.sdk_export_paths),
         logo_b64=logo_b64,
         logo_content_type=logo_content_type,
         readme=preview.readme,
@@ -547,6 +557,7 @@ async def _resolve_or_create_solution(
     name: str,
     organization_id: UUID | None,
     reactivate: bool = False,
+    allow_sdk_access: bool = True,
 ) -> Solution:
     """Find the install for ``(slug, organization_id)`` or create a fresh one.
 
@@ -571,7 +582,12 @@ async def _resolve_or_create_solution(
             await db.flush()
         return existing
 
-    row = Solution(slug=slug, name=name, organization_id=organization_id)
+    row = Solution(
+        slug=slug,
+        name=name,
+        organization_id=organization_id,
+        allow_sdk_access=allow_sdk_access,
+    )
     db.add(row)
     await db.flush()
     return row
@@ -589,6 +605,7 @@ async def install_zip(
     replace_secrets: bool = False,
     replace_data: bool = False,
     reactivate: bool = False,
+    allow_sdk_access: bool = True,
 ) -> Solution:
     """Atomically install a Solution zip: deploy the bundle, then apply config
     VALUES — all under the per-install write lock.
@@ -626,6 +643,7 @@ async def install_zip(
             replace_secrets=replace_secrets,
             replace_data=replace_data,
             reactivate=reactivate,
+            allow_sdk_access=allow_sdk_access,
             payload_archive=payload_archive,
         )
 
@@ -642,6 +660,7 @@ async def install_zip_path(
     replace_secrets: bool = False,
     replace_data: bool = False,
     reactivate: bool = False,
+    allow_sdk_access: bool = True,
 ) -> Solution:
     """Install a Solution zip from disk without buffering the upload."""
     with (
@@ -662,6 +681,7 @@ async def install_zip_path(
             replace_secrets=replace_secrets,
             replace_data=replace_data,
             reactivate=reactivate,
+            allow_sdk_access=allow_sdk_access,
             payload_archive=payload_archive,
         )
 
@@ -734,6 +754,7 @@ async def _install_workspace(
     replace_secrets: bool,
     replace_data: bool,
     reactivate: bool,
+    allow_sdk_access: bool,
     payload_archive: zipfile.ZipFile | None = None,
 ) -> Solution:
     from bifrost.commands.solution import _collect_python_files
@@ -768,6 +789,7 @@ async def _install_workspace(
         name=preview.name,
         organization_id=organization_id,
         reactivate=reactivate,
+        allow_sdk_access=allow_sdk_access,
     )
 
     # One-writer invariant: a git-connected install is written ONLY by

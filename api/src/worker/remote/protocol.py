@@ -17,7 +17,7 @@ import secrets
 import tempfile
 import time
 from base64 import b64decode, b64encode
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields as dataclass_fields, is_dataclass
 from collections.abc import Iterator
 from typing import Any, Mapping
 from uuid import UUID
@@ -227,6 +227,13 @@ class SignedHello(Hello):
         return {key: str(value) if isinstance(value, UUID) else value for key, value in fields.items()}
 
 
+def _plain(value: Any) -> Any:
+    """A value JSON has no form for: a dataclass by its fields, the rest as text."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: getattr(value, item.name) for item in dataclass_fields(value)}
+    return str(value)
+
+
 @dataclass(frozen=True)
 class ControlEnvelope:
     session_generation: int
@@ -243,6 +250,12 @@ class ControlEnvelope:
     def _encode(self) -> str:
         # Payloads follow execution-result JSON semantics, including mixed keys.
         # Deterministic sorting is required only for signed Hello bytes.
+        fields = {
+            "session_generation": self.session_generation,
+            "sequence": self.sequence,
+            "kind": self.kind,
+            "payload": self.payload,
+        }
         completion = self.payload.get("result")
         has_workflow_output = (
             self.kind == "event" and self.payload.get("event") == "result"
@@ -250,25 +263,24 @@ class ControlEnvelope:
             and "service" not in completion and "result" in completion
         )
         try:
-            fields = asdict(self)
             if not has_workflow_output:
-                return json.dumps(fields, default=str, separators=(",", ":"))
+                return json.dumps(fields, default=_plain, separators=(",", ":"))
 
             # The API cannot detect non-finite keys once the wire encoder
             # turns them into strings. Encode the output strictly and place it
             # at the end of the completion, after permissively encoded metadata.
-            payload = fields["payload"]
-            completion = payload.pop("result")
+            metadata = {key: value for key, value in completion.items() if key != "result"}
+            payload = {key: value for key, value in self.payload.items() if key != "result"}
             output = json.dumps(
-                completion.pop("result"), default=str, separators=(",", ":"), allow_nan=False,
+                completion["result"], default=_plain, separators=(",", ":"), allow_nan=False,
             )
-            payload["result"] = completion
-            encoded = json.dumps(fields, default=str, separators=(",", ":"))
+            fields["payload"] = {**payload, "result": metadata}
+            encoded = json.dumps(fields, default=_plain, separators=(",", ":"))
             # The final three braces close the completion, payload, and envelope.
             return f'{encoded[:-3]},"result":{output}' + "}}}"
         except Exception as exc:
-            # Values may implement arbitrary __str__/deepcopy hooks. Never echo
-            # their exception text (which can contain secrets) onto the wire.
+            # Values may implement arbitrary __str__ hooks. Never echo their
+            # exception text (which can contain secrets) onto the wire.
             message = (
                 str(SerializationError.from_json_error(exc))
                 if has_workflow_output else "Control payload could not be serialized"
@@ -315,13 +327,14 @@ class ControlEnvelope:
             raise ProtocolError("invalid control envelope") from exc
 
 
-def fragment(envelope: ControlEnvelope) -> Iterator[ControlEnvelope]:
-    """Encode one logical envelope into bounded ordered transport frames."""
-    raw = envelope._encode().encode()
+def frames(envelope: ControlEnvelope) -> Iterator[str]:
+    """Encode one logical envelope, once, into bounded ordered wire frames."""
+    text = envelope._encode()
+    raw = text.encode()
     # A base64 fragment plus JSON envelope must fit in MAX_FRAME_BYTES.
     chunk_size = ((MAX_FRAME_BYTES - 1024) * 3) // 4
     if len(raw) <= chunk_size:
-        yield envelope
+        yield text
         return
     message_id = secrets.token_urlsafe(18)
     total = (len(raw) + chunk_size - 1) // chunk_size
@@ -336,7 +349,7 @@ def fragment(envelope: ControlEnvelope) -> Iterator[ControlEnvelope]:
                 "total": total,
                 "data": b64encode(raw[offset : offset + chunk_size]).decode(),
             },
-        )
+        ).to_json()
 
 
 class FragmentAssembler:

@@ -6,23 +6,33 @@ export function GitHubConnectionSummary({
 	config,
 	pending,
 	onDisconnect,
+	accessProblem,
 }: {
 	config: GitHubConfigResponse;
 	pending: boolean;
+	accessProblem?: boolean;
 	onDisconnect: () => void;
 }) {
 	return (
 		<section
-			aria-label="Connected GitHub repository"
+			aria-label={
+				accessProblem
+					? "Configured GitHub repository"
+					: "Connected GitHub repository"
+			}
 			className="min-w-0 space-y-4"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<p className="flex items-center gap-2 text-sm font-medium">
-					<CheckCircle2
-						aria-hidden="true"
-						className="size-4 shrink-0 text-[var(--bf-success)]"
-					/>
-					Connected
+					{!accessProblem && (
+						<CheckCircle2
+							aria-hidden="true"
+							className="size-4 shrink-0 text-[var(--bf-success)]"
+						/>
+					)}
+					{accessProblem
+						? "Configured · Check GitHub Access"
+						: "Connected"}
 				</p>
 				<Button
 					variant="outline"
@@ -65,10 +75,12 @@ export function GitHubConnectionSummary({
 					</dd>
 				</div>
 			</dl>
-			<p className="text-sm text-muted-foreground">
-				Use the <strong>Source Control</strong> panel in the Code Editor
-				to commit, push, and pull changes.
-			</p>
+			{!accessProblem && (
+				<p className="text-sm text-muted-foreground">
+					Use the <strong>Source Control</strong> panel in the Code
+					Editor to commit, push, and pull changes.
+				</p>
+			)}
 		</section>
 	);
 }

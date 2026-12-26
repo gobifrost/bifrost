@@ -1089,7 +1089,12 @@ def validate_event(
             )
             continue
         if not isinstance(item, dict):
-            errors.append(f"missing canonical disposition for pr:{number}")
+            errors.append(
+                f"missing canonical disposition for pr:{number}. Commit "
+                f"product-updates/dispositions/pr-{number}.json; "
+                "docs/product-updates-authoring.md shows the format, including `omit` "
+                "for a routine fix. A draft PR passes without it."
+            )
             continue
         if item.get("classification") not in {"highlight", "other", "omit"}:
             errors.append(f"pr:{number}: invalid canonical classification")

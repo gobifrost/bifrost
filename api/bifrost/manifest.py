@@ -281,6 +281,7 @@ class ManifestForm(EntityCodec, BaseModel):
     access_level: str | None = Field(default=None, description="role_based | authenticated | everyone | public", **classify(FieldClass.CONTENT, import_owner="restamp"))
     # -- Portable content (inline) --
     description: str | None = Field(default=None, description="Form description", **classify(FieldClass.CONTENT, import_owner="indexer"))
+    show_execution_after_signed_embed: bool = Field(default=False, description="Show the run page after a signed embed submission", **classify(FieldClass.CONTENT, import_owner="indexer"))
     confirmation_markdown: str | None = Field(default=None, description="Markdown shown after embedded submission", **classify(FieldClass.CONTENT, import_owner="indexer"))
     workflow_id: str | None = Field(default=None, description="Workflow UUID to execute on submit", **classify(FieldClass.REFERENCE, import_owner="indexer"))
     launch_workflow_id: str | None = Field(default=None, description="Workflow UUID to run on form load", **classify(FieldClass.REFERENCE, import_owner="indexer"))
@@ -320,6 +321,7 @@ class ManifestForm(EntityCodec, BaseModel):
             roles=roles or [],
             access_level=form.access_level.value if form.access_level else "role_based",
             description=form.description,
+            show_execution_after_signed_embed=getattr(form, "show_execution_after_signed_embed", False) is True,
             confirmation_markdown=confirmation_markdown,
             workflow_id=form.workflow_id,
             launch_workflow_id=form.launch_workflow_id,
@@ -342,6 +344,8 @@ class ManifestForm(EntityCodec, BaseModel):
         indexer: dict = {"id": self.id, "name": self.name or ""}
         if self.description is not None:
             indexer["description"] = self.description
+        if self.show_execution_after_signed_embed:
+            indexer["show_execution_after_signed_embed"] = True
         if self.confirmation_markdown is not None:
             indexer["confirmation_markdown"] = self.confirmation_markdown
         if self.workflow_id is not None:

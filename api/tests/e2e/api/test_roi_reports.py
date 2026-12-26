@@ -4,8 +4,19 @@ E2E tests for ROI Reports API.
 Tests ROI reporting endpoints for platform administrators.
 """
 
-import pytest
 from datetime import date, timedelta
+from uuid import UUID
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import delete
+
+from src.core.metrics import _upsert_daily_metrics
+from src.models import ExecutionMetricsDaily
+from src.models.enums import ExecutionStatus
+
+# Long before any other run, so only this file's rows fall inside the range.
+ROI_TEST_DATE = date(2001, 1, 1)
 
 
 @pytest.mark.e2e
@@ -441,3 +452,53 @@ class TestROISettings:
                 "value_unit": "USD",
             },
         )
+
+
+@pytest.mark.e2e
+class TestROITotals:
+    """Each run counts once, whichever organizations the report covers."""
+
+    @pytest_asyncio.fixture
+    async def recorded_runs(self, db_session, org1, org2):
+        """Two runs in org1, one in org2 and one outside every organization."""
+
+        async def clear():
+            await db_session.execute(
+                delete(ExecutionMetricsDaily).where(ExecutionMetricsDaily.date == ROI_TEST_DATE)
+            )
+            await db_session.commit()
+
+        await clear()
+        for org_id in (UUID(org1["id"]), UUID(org1["id"]), UUID(org2["id"]), None):
+            # A run is recorded for its organization and for the whole platform.
+            for row in {org_id, None}:
+                await _upsert_daily_metrics(
+                    db_session, ROI_TEST_DATE, row, ExecutionStatus.SUCCESS.value,
+                    duration_ms=1, peak_memory_bytes=1, cpu_total_seconds=0.1,
+                    time_saved=10, value=5.0,
+                )
+        await db_session.commit()
+        yield
+        await clear()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("scope", "runs"), [(None, 4), ("global", 1), ("org1", 2), ("org2", 1)])
+    async def test_each_run_counts_once(
+        self, e2e_client, platform_admin, org1, org2, recorded_runs, scope, runs
+    ):
+        params = {"start_date": ROI_TEST_DATE.isoformat(), "end_date": ROI_TEST_DATE.isoformat()}
+        if scope:
+            params["scope"] = {"org1": org1["id"], "org2": org2["id"]}.get(scope, scope)
+
+        summary = e2e_client.get(
+            "/api/reports/roi/summary", headers=platform_admin.headers, params=params
+        ).json()
+        trends = e2e_client.get(
+            "/api/reports/roi/trends", headers=platform_admin.headers, params=params
+        ).json()
+
+        assert summary["total_executions"] == runs
+        assert summary["total_time_saved"] == runs * 10
+        assert summary["total_value"] == runs * 5
+        assert [entry["execution_count"] for entry in trends["entries"]] == [runs]
+        assert [entry["value"] for entry in trends["entries"]] == [runs * 5]

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1805",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal performance change. It adds no feature and changes no published contract.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1805"
+    ]
+  }
+}

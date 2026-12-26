@@ -6,9 +6,10 @@ import copy
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal, TypeVar
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, or_, select, text
@@ -17,17 +18,39 @@ from cryptography.fernet import InvalidToken
 
 from shared.github_git_app import GitAppCredentials, SETUP_TTL, _pages, _request, app_jwt, existing_app, fail
 from shared.models import (
+    GitAppInstallation,
     GitAppSetupResponse,
+    GitAppRepository,
+    GitHubConnectionAccess,
+    GitHubSolutionBinding,
     SolutionTokenRequest,
     SolutionGitReference,
     SolutionGitReferences,
     SolutionGitSource,
 )
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.orm.config import SystemConfig
 from src.services.authorization.reach import OrgReach
 from src.services.github_config import GitHubConfig, _get_fernet, get_github_config, lock_github_config
 
 CATEGORY = "github_solution_source"
+REPOSITORY_PAGE_SIZE = 100
+INVENTORY_CHECK_SECONDS = 10
+_Entry = TypeVar("_Entry")
+
+
+async def _check_inventory(
+    entries: Sequence[_Entry], check: Callable[[_Entry], Awaitable[None]], deadline: float,
+) -> None:
+    """Keep GitHub I/O request-scoped. Callers default unfinished checks to unknown."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            for start in range(0, len(entries), 4):
+                if asyncio.get_running_loop().time() >= deadline:
+                    return
+                await asyncio.gather(*(check(item) for item in entries[start:start + 4]))
+    except TimeoutError:
+        return
 
 
 def query_scope(value: str | None, home_scope: UUID | None) -> UUID | None:
@@ -68,10 +91,11 @@ def _payload(row: SystemConfig) -> dict:
 def _public(row: SystemConfig, payload: dict) -> SolutionGitSource:
     app = payload.get("app", {})
     label = app.get("name") or "Personal Access Token"
-    return SolutionGitSource(id=row.id, app_name=label,
+    return SolutionGitSource(id=row.id, app_name=label, app_id=app.get("id"),
         auth_kind=payload.get("auth_kind", "app"), webhook_enabled=bool(app.get("webhook_secret")),
         installation_id=payload["installation_id"], organization_id=row.organization_id,
-        enabled=payload["enabled"], repositories=payload["repositories"],
+        installation_account=payload.get("installation_account"),
+        enabled=payload["enabled"], repositories=payload["repositories"] if payload.get("auth_kind") == "pat" else [],
         name=payload.get("name") or label,
         can_write=bool(payload.get("can_write")),
         workspace_bound=bool(payload.get("workspace_bound")))
@@ -100,11 +124,12 @@ def _workspace_payload(row: SystemConfig) -> dict | None:
     }
 
 
-async def load_source(db: AsyncSession, source_id: UUID, scope: UUID | None, *, allow_disabled: bool = False) -> tuple[SystemConfig, dict]:
-    row = (await db.execute(select(SystemConfig).where(
+async def load_source(db: AsyncSession, source_id: UUID, scope: UUID | None, *, allow_disabled: bool = False, for_update: bool = False) -> tuple[SystemConfig, dict]:
+    query = select(SystemConfig).where(
         SystemConfig.id == source_id, SystemConfig.category == CATEGORY,
         SystemConfig.organization_id == scope,
-    ).execution_options(populate_existing=True))).scalar_one_or_none()
+    ).execution_options(populate_existing=True)
+    row = (await db.execute(query.with_for_update() if for_update else query)).scalar_one_or_none()
     if row is None:
         raise fail("The Solution GitHub source is not available in this scope.", 404)
     payload = _payload(row)
@@ -117,7 +142,9 @@ async def list_sources(db: AsyncSession, scope: UUID | None) -> list[SolutionGit
     rows = (await db.execute(select(SystemConfig).where(
         SystemConfig.category == CATEGORY, SystemConfig.organization_id == scope,
     ).order_by(SystemConfig.created_at))).scalars().all()
-    return [_public(row, _payload(row)) for row in rows]
+    sources = [_public(row, _payload(row)) for row in rows]
+    await reconcile_connection_access(db, sources)
+    return sources
 
 
 async def list_connections(db: AsyncSession, scope: UUID | None) -> list[SolutionGitSource]:
@@ -129,7 +156,9 @@ async def list_connections(db: AsyncSession, scope: UUID | None) -> list[Solutio
         ),
         SystemConfig.organization_id == scope,
     ).order_by(SystemConfig.created_at))).scalars().all()
-    return _connection_inventory(rows, scope)
+    sources = await _with_bindings(db, _connection_inventory(rows, scope))
+    await reconcile_connection_access(db, sources)
+    return sources
 
 
 def _connection_inventory(
@@ -152,6 +181,8 @@ def _connection_inventory(
         bound_source = sources_by_id.get(bound_id)
         if bound_source is not None:
             bound_source.workspace_bound = True
+            if payload.get("repositories"):
+                bound_source.workspace_repository = payload["repositories"][0]["full_name"]
         else:
             sources.append(_public(row, payload))
     return sources
@@ -184,7 +215,292 @@ async def list_connections_in_authorized_scopes(
         select(SystemConfig).where(*filters).order_by(SystemConfig.created_at)
     )).scalars().all()
 
-    return _connection_inventory(rows, workspace_scope)
+    return await _with_bindings(db, _connection_inventory(rows, workspace_scope))
+
+
+async def _inventory_payloads(
+    db: AsyncSession, inventory: Sequence[SolutionGitSource],
+) -> dict[UUID, dict]:
+    """Load credentials only for the already-authorized inventory rows."""
+    source_ids = [
+        source.id for source in inventory
+        if source.enabled and source.auth_kind == "app"
+    ]
+    if not source_ids:
+        return {}
+    rows = (await db.execute(select(SystemConfig).where(
+        SystemConfig.id.in_(source_ids),
+        or_(
+            SystemConfig.category == CATEGORY,
+            and_(SystemConfig.category == "github", SystemConfig.key == "integration"),
+        ),
+    ))).scalars().all()
+    payloads: dict[UUID, dict] = {}
+    for row in rows:
+        payload = _workspace_payload(row) if row.category == "github" else _payload(row)
+        if payload is not None:
+            payloads[row.id] = payload
+    return payloads
+
+
+def _live_installation_fields(
+    installation: dict, installation_id: int,
+) -> tuple[str | None, Literal["all", "selected"] | None, Literal["read", "write"] | None, str | None]:
+    """Accept only an exact installation response and safe public fields."""
+    if installation.get("id") != installation_id:
+        raise ValueError("GitHub returned a different installation")
+    account = installation.get("account")
+    account_name = account.get("login") if isinstance(account, dict) else None
+    if not isinstance(account_name, str):
+        account_name = None
+    selection = installation.get("repository_selection")
+    if selection not in {"all", "selected", None}:
+        raise ValueError("GitHub returned an invalid repository selection")
+    contents = installation.get("permissions", {}).get("contents")
+    if contents not in {"read", "write", "none", None}:
+        raise ValueError("GitHub returned an invalid contents permission")
+    settings_url = installation.get("html_url")
+    if not isinstance(settings_url, str) or not re.fullmatch(
+        rf"https://github[.]com/(?:organizations/[a-zA-Z0-9_-]+/)?settings/installations/{installation_id}",
+        settings_url,
+    ):
+        settings_url = None
+    return account_name, selection, contents if contents in {"read", "write"} else None, settings_url
+
+
+async def _reconcile_app_connection(
+    source: SolutionGitSource, payload: dict,
+) -> GitHubConnectionAccess:
+    """Check the saved installation and retrieve its current GitHub grant."""
+    app = payload.get("app")
+    if not isinstance(app, dict) or payload.get("installation_id") != source.installation_id:
+        raise ValueError("saved App connection does not match its inventory entry")
+    installation = await _request(
+        "GET", f"/app/installations/{source.installation_id}", app_jwt(app)
+    )
+    if installation.get("app_id", app["id"]) != app["id"]:
+        raise ValueError("Unexpected installation owner")
+    account, selection, contents, settings_url = _live_installation_fields(
+        installation, source.installation_id,
+    )
+    access = GitHubConnectionAccess(
+        status="verified",
+        account=account,
+        selection=selection,
+        contents=contents,
+        settings_url=settings_url,
+    )
+    if installation.get("suspended_at") or installation.get("permissions", {}).get("contents") == "none":
+        access.status = "revoked"
+        return access
+    if contents is None:
+        raise ValueError("GitHub did not confirm Contents access")
+
+    source.repositories = await _installation_repositories(payload)
+    return access
+
+
+async def _installation_repositories(payload: dict) -> list[GitAppRepository]:
+    """List only the current installation's metadata. Content tokens stay repo-specific."""
+    installation_id = payload["installation_id"]
+    result = await _request(
+        "POST", f"/app/installations/{installation_id}/access_tokens", app_jwt(payload["app"]),
+        data={"permissions": {"metadata": "read"}},
+    )
+    token = result.get("token")
+    if not isinstance(token, str) or not token:
+        raise fail("GitHub did not confirm repository access.", 502)
+    repositories: list[GitAppRepository] = []
+    seen: set[int] = set()
+    total = None
+    while True:
+        page = await _request("GET", "/installation/repositories", token,
+                              params={"page": len(repositories) // REPOSITORY_PAGE_SIZE + 1,
+                                      "per_page": REPOSITORY_PAGE_SIZE})
+        items = page.get("repositories")
+        count = page.get("total_count")
+        if (type(count) is not int or count < 0 or (total is not None and count != total)
+                or not isinstance(items, list) or len(items) != min(REPOSITORY_PAGE_SIZE, count - len(repositories))):
+            raise fail("GitHub returned incomplete repository access.", 502)
+        total = count
+        for raw in items:
+            repo = GitAppRepository.model_validate(raw)
+            if repo.id in seen or repo.id <= 0:
+                raise fail("GitHub returned inconsistent repository access.", 502)
+            seen.add(repo.id)
+            repositories.append(repo)
+        if len(repositories) == total:
+            return repositories
+
+
+async def _repository_for_source(payload: dict, name: str) -> dict | None:
+    if payload.get("auth_kind", "app") == "app":
+        repos = await _installation_repositories(payload)
+        return next((r.model_dump() for r in repos if r.full_name.casefold() == name.casefold()), None)
+    return next((item for item in payload["repositories"] if item["full_name"].casefold() == name.casefold()), None)
+
+
+async def verify_installation_repository(
+    app: dict, installation_id: int, repository_id: int, name: str,
+) -> None:
+    """Check one signed delivery against the current grant without listing unrelated repositories."""
+    result = await _request(
+        "POST", f"/app/installations/{installation_id}/access_tokens", app_jwt(app),
+        data={"repository_ids": [repository_id], "permissions": {"metadata": "read"}},
+    )
+    token = result.get("token")
+    if not isinstance(token, str) or not token:
+        raise fail("GitHub did not confirm repository access.", 502)
+    page = await _request("GET", "/installation/repositories", token, params={"page": 1, "per_page": 1})
+    items = page.get("repositories")
+    if (page.get("total_count") != 1 or not isinstance(items, list) or len(items) != 1
+            or not isinstance(items[0], dict) or items[0].get("id") != repository_id
+            or not isinstance(items[0].get("full_name"), str) or items[0]["full_name"].casefold() != name.casefold()):
+        raise fail("Repository is unavailable to this installation.", 403)
+
+
+async def discover_installations(
+    db: AsyncSession, inventory: list[SolutionGitSource],
+    access: dict[str, GitHubConnectionAccess], updated_by: str,
+) -> dict[str, list[GitAppInstallation] | None]:
+    """Reconcile an administrator’s inventory. Only Provider registrations own App-wide access."""
+    groups: dict[int, list[SolutionGitSource]] = {}
+    for source in inventory:
+        if (source.auth_kind == "app" and source.enabled and source.app_id
+                and source.organization_id == PROVIDER_ORG_ID
+                and not (source.workspace_bound and not source.workspace_repository)):
+            groups.setdefault(source.app_id, []).append(source)
+    # An App shared across scopes has no unambiguous owner for new installations.
+    for item in inventory:
+        if item.app_id and item.organization_id != PROVIDER_ORG_ID:
+            groups.pop(item.app_id, None)
+    result: dict[str, list[GitAppInstallation] | None] = {}
+    representatives = [
+        next((s for s in group if access[str(s.id)].status == "verified"), group[0])
+        for group in groups.values()
+    ]
+    payloads = await _inventory_payloads(db, representatives)
+
+    async def check(source: SolutionGitSource) -> None:
+        assert source.app_id is not None
+        group = groups[source.app_id]
+        try:
+            app = payloads[source.id]["app"]
+            if app["id"] != source.app_id:
+                raise ValueError("Unexpected GitHub App")
+            entries = await _pages("/app/installations", app_jwt(app), "installations")
+            live: dict[int, GitAppInstallation] = {}
+            for entry in entries:
+                if entry["app_id"] != source.app_id or entry["id"] in live or type(entry["id"]) is not int or entry["id"] <= 0:
+                    raise ValueError("Inconsistent installation list")
+                login = entry["account"]["login"]
+                if not isinstance(login, str) or not login:
+                    raise ValueError("Missing GitHub account")
+                if not entry.get("suspended_at"):
+                    live[entry["id"]] = GitAppInstallation(id=entry["id"], account=login)
+            if any(access[str(s.id)].status == "verified" and s.installation_id not in live for s in group):
+                raise ValueError("GitHub returned conflicting installation data")
+        except Exception:
+            result[str(source.app_id)] = None
+            return
+        result[str(source.app_id)] = list(live.values())
+        slug = app.get("slug")
+        if isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9_-]+", slug):
+            for item in group:
+                item.installation_slug = slug
+        for item in group:
+            key = str(item.id)
+            if item.installation_id not in live:
+                access[key] = GitHubConnectionAccess(status="revoked")
+                item.repositories = []
+
+    deadline = asyncio.get_running_loop().time() + INVENTORY_CHECK_SECONDS
+    result.update({str(source.app_id): None for source in representatives})
+    await _check_inventory(representatives, check, deadline)
+    for source in representatives:
+        live = result.get(str(source.app_id))
+        if not live:
+            continue
+        siblings = [item for item in inventory if item.app_id == source.app_id]
+        payload = payloads[source.id]
+        existing = {item.installation_id for item in siblings}
+        missing = [item for item in live if item.id not in existing]
+        if not missing:
+            continue
+        # Confirm repository access before caching a stable ID for Solution references.
+        # Never inherit Workspace eligibility, bindings or user OAuth credentials.
+        app = payload["app"]
+        verified: list[tuple[GitAppInstallation, list[GitAppRepository], GitHubConnectionAccess]] = []
+
+        async def verify(item: GitAppInstallation) -> None:
+            candidate = source.model_copy(update={"installation_id": item.id, "repositories": []})
+            try:
+                state = await _reconcile_app_connection(candidate, {"app": app, "installation_id": item.id})
+            except Exception:
+                return
+            if state.status == "verified" and state.account == item.account:
+                verified.append((item, candidate.repositories, state))
+
+        await _check_inventory(missing, verify, deadline)
+        if not verified:
+            continue
+        # Recheck the registration under lock after network I/O. A concurrent
+        # disconnect or credential replacement must win over this snapshot.
+        row, current = await load_source(db, source.id, PROVIDER_ORG_ID, for_update=True)
+        if current["app"] != app or current["generation"] != payload["generation"]:
+            raise fail("The GitHub connection changed while checking access.", 409)
+        for item, repositories, state in sorted(verified, key=lambda entry: entry[0].id):
+            saved = await save_installation_source(db, {
+                "app": app, "installation_id": item.id, "connection_name": item.account,
+                "installations": [item.model_dump()],
+            }, row.organization_id, updated_by)
+            saved.installation_slug = source.installation_slug
+            saved.repositories = repositories
+            access[str(saved.id)] = state
+            inventory.append(saved)
+        await db.commit()
+    return result
+
+
+async def reconcile_connection_access(
+    db: AsyncSession, inventory: Sequence[SolutionGitSource],
+) -> dict[str, GitHubConnectionAccess]:
+    """Reconcile each enabled installation without writing to stored connections."""
+    payloads = await _inventory_payloads(db, inventory)
+    access: dict[str, GitHubConnectionAccess] = {}
+
+    async def check(source: SolutionGitSource) -> None:
+        try:
+            access[str(source.id)] = await _reconcile_app_connection(source, payloads[source.id])
+        except Exception:
+            # A failed provider check never confirms revocation.
+            return
+
+    # No database work runs concurrently. Keep provider fan-out bounded per request.
+    enabled = [source for source in inventory if source.enabled and source.auth_kind == "app"]
+    for source in enabled:
+        source.repositories = []
+        access[str(source.id)] = GitHubConnectionAccess(status="unverified")
+    await _check_inventory(enabled, check, asyncio.get_running_loop().time() + INVENTORY_CHECK_SECONDS)
+    return access
+
+
+async def _with_bindings(db: AsyncSession, inventory: list[SolutionGitSource]) -> list[SolutionGitSource]:
+    """Only include bindings in the source's own already-authorized scope."""
+    from src.models.orm.solutions import Solution
+
+    sources = {item.id: item for item in inventory}
+    if sources:
+        rows = await db.execute(select(
+            Solution.id, Solution.name, Solution.git_source_id, Solution.organization_id, Solution.git_repo_url,
+        ).where(Solution.git_source_id.in_(sources.keys()), Solution.git_connected.is_(True)).order_by(Solution.name))
+        for solution in rows:
+            source = sources[solution.git_source_id]
+            if solution.organization_id == source.organization_id and solution.git_repo_url:
+                source.solution_bindings.append(GitHubSolutionBinding(
+                    id=solution.id, name=solution.name, repository=repository_name(solution.git_repo_url),
+                ))
+    return inventory
 
 
 async def save_verified_source(db: AsyncSession, setup: dict, scope: UUID | None, updated_by: str) -> SolutionGitSource:
@@ -192,6 +508,17 @@ async def save_verified_source(db: AsyncSession, setup: dict, scope: UUID | None
     if setup.get("purpose") != "solution" or setup["stage"] != "ready":
         raise fail("Verify a Solution repository before saving a source.", 409)
     repository_name("https://github.com/" + setup["repository"]["full_name"])
+    return await _save_app_source(db, setup, scope, updated_by, repository=setup["repository"])
+
+
+async def save_installation_source(db: AsyncSession, setup: dict, scope: UUID | None, updated_by: str) -> SolutionGitSource:
+    """The installation owns its repository grant. Never persist a live repository snapshot."""
+    return await _save_app_source(db, setup, scope, updated_by, repository=None)
+
+
+async def _save_app_source(
+    db: AsyncSession, setup: dict, scope: UUID | None, updated_by: str, *, repository: dict | None,
+) -> SolutionGitSource:
     key = f"{setup['app']['id']}:{setup['installation_id']}"
     lock_id = int.from_bytes(hashlib.sha256(f"solution-github:{scope}:{key}".encode()).digest()[:8], signed=True)
     await db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": lock_id})
@@ -202,21 +529,23 @@ async def save_verified_source(db: AsyncSession, setup: dict, scope: UUID | None
         row = SystemConfig(id=uuid4(), category=CATEGORY, key=key, organization_id=scope, created_by=updated_by)
         db.add(row)
         existing_payload = {}
-        repositories = []
     else:
         existing_payload = _payload(row)
-        repositories = existing_payload["repositories"]
-    repositories = [repo for repo in repositories if repo["id"] != setup["repository"]["id"]]
-    repositories.append(setup["repository"])
+        if repository is None and setup.get("reuse_installation_id") != setup["installation_id"]:
+            if existing_payload.get("enabled"):
+                return _public(row, existing_payload)
+            raise fail("This installation is already saved here. Manage the existing connection instead.", 409)
+    account = next((item["account"] for item in setup.get("installations", [])
+                    if item["id"] == setup["installation_id"]), existing_payload.get("installation_account"))
     app = dict(setup["app"])
     # Adding another repository can reuse an older registration snapshot.
     if secret := existing_payload.get("app", {}).get("webhook_secret"):
         app["webhook_secret"] = secret
-    payload = {"app": app, "installation_id": setup["installation_id"],
-               "repositories": repositories, "generation": str(uuid4()), "enabled": True,
-               "name": setup.get("connection_name") or existing_payload.get("name") or setup["app"]["name"],
+    payload = {"app": app, "installation_id": setup["installation_id"], "installation_account": account,
+               "repositories": [], "generation": str(uuid4()), "enabled": True,
+               "name": existing_payload.get("name") or setup.get("connection_name") or setup["app"]["name"],
                "can_write": bool(existing_payload.get("can_write")) or bool(setup.get("allow_workspace_write")),
-               "workflows": bool(existing_payload.get("workflows")) or bool(setup.get("workflows"))}
+               "workflows": bool(existing_payload.get("workflows")) or bool(setup.get("allow_workspace_write") and setup.get("workflows"))}
     row.value_bytes = _get_fernet().encrypt(json.dumps(payload).encode())
     row.value_json = None
     row.updated_by = updated_by
@@ -270,7 +599,7 @@ async def workspace_setup_from_source(
     row, payload = await load_source(db, source_id, scope)
     if not payload.get("can_write"):
         raise fail("This GitHub connection was not approved for Workspace write access.", 409)
-    repository = next((item for item in payload["repositories"] if item["full_name"].casefold() == name.casefold()), None)
+    repository = await _repository_for_source(payload, name)
     if repository is None:
         raise fail("This repository is not authorized by the selected GitHub connection.", 403)
 
@@ -310,24 +639,52 @@ async def workspace_setup_from_source(
     )
 
 
+async def installation_settings_url(
+    db: AsyncSession, source_id: UUID, scope: UUID | None, home: UUID | None,
+) -> str:
+    """Resolve the exact installation on demand, including legacy workspace rows."""
+    categories = [CATEGORY]
+    if scope == home:
+        categories.append("github")
+    row = (await db.execute(select(SystemConfig).where(
+        SystemConfig.id == source_id, SystemConfig.organization_id == scope,
+        SystemConfig.category.in_(categories),
+    ))).scalar_one_or_none()
+    if row is None or (row.category == "github" and row.key != "integration"):
+        raise fail("GitHub connection not found.", 404)
+    payload = _workspace_payload(row) if row.category == "github" else _payload(row)
+    if not payload or not payload.get("enabled") or payload.get("auth_kind") == "pat":
+        raise fail("Select a connected GitHub App installation.", 409)
+    installation_id = payload["installation_id"]
+    installation = await _request("GET", f"/app/installations/{installation_id}", app_jwt(payload["app"]))
+    url = installation.get("html_url")
+    if (installation.get("id") != installation_id or not isinstance(url, str)
+            or not re.fullmatch(rf"https://github[.]com/(?:organizations/[a-zA-Z0-9_-]+/)?settings/installations/{installation_id}", url)):
+        raise fail("GitHub did not return a valid settings link for this installation.", 502)
+    return url
+
+
 async def reuse_app(db: AsyncSession, source_id: UUID | None, user_id: str, scope: UUID | None, target_scope: UUID | None) -> GitAppSetupResponse:
     if source_id:
         _, payload = await load_source(db, source_id, target_scope, allow_disabled=True)
         if payload.get("auth_kind") == "pat":
             raise fail("Select a GitHub App connection to manage repositories.", 409)
         app = payload["app"]
-        allow_workspace_write = bool(payload.get("can_write"))
+        installation_id = payload["installation_id"]
+        allow_workspace_write = bool(payload.get("can_write")) and target_scope == scope
     else:
         config = await get_github_config(db, scope)
         if config is None or config.scope != scope or config.auth_kind != "app":
             raise fail("No workspace App is configured in this scope.", 409)
         app = config.app
-        allow_workspace_write = True
+        installation_id = app["installation_id"]
+        allow_workspace_write = target_scope == scope
     # Reuse registration credentials, then require fresh GitHub user consent
     # and repository selection. Never reuse the workspace repository binding.
     return await existing_app(db, {key: value for key, value in copy.deepcopy(app).items()
                                   if key in {"id", "client_id", "private_key", "client_secret", "webhook_secret"}}, user_id, scope,
                               purpose="solution", source_scope=target_scope,
+                              reuse_installation_id=installation_id,
                               allow_workspace_write=allow_workspace_write)
 
 
@@ -411,7 +768,7 @@ async def save_token_source(db: AsyncSession, body: SolutionTokenRequest, scope:
 async def resolve_credentials(db: AsyncSession, source_id: UUID, scope: UUID | None, repo_url: str) -> SolutionGitCredentials | SolutionTokenCredentials:
     name = repository_name(repo_url)
     row, payload = await load_source(db, source_id, scope)
-    repository = next((repo for repo in payload["repositories"] if repo["full_name"].casefold() == name.casefold()), None)
+    repository = await _repository_for_source(payload, name)
     if repository is None:
         raise fail("This repository is not authorized by the selected Solution source.", 403)
     if payload.get("auth_kind") == "pat":

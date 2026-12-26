@@ -2508,6 +2508,8 @@ async def test_integration_connection(
             duration_ms=duration_ms,
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         import traceback
         logger.exception(

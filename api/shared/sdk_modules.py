@@ -36,9 +36,8 @@ from weakref import WeakValueDictionary
 from src.core.log_safety import log_safe
 from src.core.module_cache import (
     get_module,
-    get_module_resolution_cache,
-    get_module_resolution_generation,
     module_resolution_cache_key,
+    read_module_resolution,
     set_module_resolution_cache,
 )
 from src.services.repo_storage import RepoStorage
@@ -72,13 +71,19 @@ class ModuleSourceError(Exception):
 
 
 async def module_scope_for_principal(db, user, *, solution_id=None, global_repo_access=False) -> ModuleSourceScope:
-    """Derive runtime source scope from its durable workflow; authorize human diagnostics."""
-    from src.models.orm.workflows import Workflow
+    """Derive runtime source scope from its verified authority; authorize human diagnostics."""
     from src.services.authorization.enforce import allows_permission, load_caller, user_reach
     from src.services.solution_scope import get_active_solution
 
     runtime = user.runtime_authority
     caller = await load_caller(db, user)
+    if runtime is not None and getattr(runtime, "sdk_source_hashes", None) is not None:
+        # A worker-authenticated export has the parent's powers but its own
+        # install root. No caller-provided selector may override this root.
+        solution = await get_active_solution(db, runtime.solution_id)
+        if solution is None:
+            raise ModuleSourceError(403, "Solution source scope is unavailable")
+        return ModuleSourceScope(solution_id=str(runtime.solution_id), global_repo_access=solution.allow_outbound_access)
     if runtime is not None:
         if runtime.kind == "agent_run":
             raise ModuleSourceError(403, "A workflow source scope is required")
@@ -86,10 +91,10 @@ async def module_scope_for_principal(db, user, *, solution_id=None, global_repo_
             if not allows_permission(caller, "repository.read", None):
                 raise ModuleSourceError(403, "Workspace source access is required")
             return ModuleSourceScope(solution_id=None, global_repo_access=True)
-        workflow = await db.get(Workflow, runtime.workflow_id)
-        if workflow is None:
-            raise ModuleSourceError(403, "Workflow source scope is unavailable")
-        solution_id = workflow.solution_id
+        # The workflow's own install. Authentication verified it for this
+        # request: a change to ``workflows.solution_id``, or the workflow's
+        # deletion, moves the authority epoch and refuses the credential.
+        solution_id = runtime.solution_id
         global_repo_access = solution_id is None
     elif not allows_permission(caller, "repository.read", None):
         raise ModuleSourceError(403, "Workspace source access is required")
@@ -212,8 +217,7 @@ async def resolve_module_name(
     async with lock:
         generation: str | None = None
         if cache_key is not None:
-            generation = await get_module_resolution_generation(cache_key)
-            cached = await get_module_resolution_cache(cache_key)
+            generation, cached = await read_module_resolution(cache_key)
             if cached is not None:
                 hydrated = await hydrate_cached_resolution(cached)
                 if hydrated is not None:

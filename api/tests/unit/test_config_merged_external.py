@@ -66,8 +66,8 @@ class _CompleteViewRedis:
             ]
         )
 
-    async def get(self, key):
-        return None
+    async def mget(self, *keys):
+        return [None] * len(keys)
 
     def pipeline(self, *, transaction):
         assert transaction is True
@@ -87,7 +87,7 @@ def session():
 def _no_cache():
     """Patch redis so merged_for_sdk falls through to the DB query path."""
     redis = AsyncMock()
-    redis.get = AsyncMock(return_value=None)
+    redis.mget = AsyncMock(return_value=[None, None])
     redis.hgetall = AsyncMock(return_value={})
     pipe = MagicMock()
     pipe.delete = MagicMock()
@@ -160,7 +160,7 @@ class TestMergedForSdkExternal:
         """A non-external list checks the completion field before SQL."""
         org = uuid4()
         redis = AsyncMock()
-        redis.get = AsyncMock(return_value=None)
+        redis.mget = AsyncMock(return_value=[None, None])
         redis.hgetall = AsyncMock(return_value={})
         pipe = MagicMock()
         pipe.delete = MagicMock()

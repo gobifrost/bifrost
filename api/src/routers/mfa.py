@@ -178,7 +178,7 @@ async def setup_mfa(
     await db.commit()
 
     logger.info(
-        f"MFA setup initiated for user: {user.email}",
+        "MFA setup initiated",
         extra={"user_id": str(user.id)}
     )
 
@@ -225,7 +225,7 @@ async def verify_mfa(
         )
 
     logger.info(
-        f"MFA enrollment completed for user: {user.email}",
+        "MFA enrollment completed",
         extra={"user_id": str(user.id)}
     )
 
@@ -292,7 +292,7 @@ async def remove_mfa(
     await db.commit()
 
     logger.info(
-        f"MFA removed for user: {user.email}",
+        "MFA removed",
         extra={"user_id": str(user.id)}
     )
 
@@ -338,7 +338,7 @@ async def regenerate_recovery_codes(
     await db.commit()
 
     logger.info(
-        f"Recovery codes regenerated for user: {user.email}",
+        "Recovery codes regenerated",
         extra={"user_id": str(user.id)}
     )
 

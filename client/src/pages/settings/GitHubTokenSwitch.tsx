@@ -16,7 +16,7 @@ export function GitHubTokenSwitch({
 }) {
 	const id = useId();
 	return (
-		<div className="flex items-center gap-3 border-b pb-3">
+		<div className="flex items-center gap-3">
 			<Switch
 				id={id}
 				checked={checked}

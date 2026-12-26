@@ -1262,7 +1262,7 @@ async def trigger_refresh_all(
     caller = await load_caller(ctx.db, user)
     require_permission(caller, "platform.readwrite", None)
 
-    logger.info(f"User {ctx.user.email} manually triggering OAuth refresh job")
+    logger.info("Manually triggering OAuth refresh job", extra={"user_id": ctx.user.user_id})
 
     job, reused = await enqueue_platform_job(
         ctx.db,

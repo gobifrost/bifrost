@@ -76,6 +76,8 @@ function FormShareDialogSession({
 	const [publicAction, setPublicAction] = useState<PublicAction>(null);
 	const [isUpdating, setIsUpdating] = useState(false);
 	const [hmacBusy, setHmacBusy] = useState(false);
+	const [formSettings, setFormSettings] = useState<FormPublic | null>(null);
+	const [savingSignedEmbed, setSavingSignedEmbed] = useState(false);
 	const [sharingTab, setSharingTab] = useState("private");
 	const [restrictionRetryFocus, setRestrictionRetryFocus] = useState(0);
 	const [confirmationMarkdown, setConfirmationMarkdown] = useState(
@@ -96,6 +98,7 @@ function FormShareDialogSession({
 	const [restrictionsOpen, setRestrictionsOpen] = useState(false);
 	const publicationPending = useRef(false);
 	const publicationBusy = isUpdating || isSavingSpamProtection || restrictionSaveState === "saving";
+	const sharingBusy = hmacBusy || publicationBusy || isSavingConfirmation || savingSignedEmbed;
 	const [embedTheme, setEmbedTheme] = useState<EmbedTheme>("light");
 	const [embedHeaderVisible, setEmbedHeaderVisible] = useState(true);
 	const [embedTransparent, setEmbedTransparent] = useState(false);
@@ -155,6 +158,7 @@ function FormShareDialogSession({
 			);
 			setReview(await reviewResponse.json());
 			const formData: FormPublic = await formResponse.json();
+			setFormSettings(formData);
 			const nextConfirmation =
 				formData.confirmation_markdown || DEFAULT_CONFIRMATION_MARKDOWN;
 			// A refresh must not discard a draft or supersede a save completed after it started.
@@ -205,6 +209,23 @@ function FormShareDialogSession({
 		}
 	};
 
+	const saveSignedEmbed = async (showExecution: boolean) => {
+		setSavingSignedEmbed(true);
+		try {
+			const response = await authFetch(`/api/forms/${formId}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ show_execution_after_signed_embed: showExecution }),
+			});
+			if (!response.ok) throw new Error("Signed embed update failed");
+			setFormSettings(await response.json());
+		} catch {
+			toast.error("Could not save the signed embed setting.");
+		} finally {
+			setSavingSignedEmbed(false);
+		}
+	};
+
 	useEffect(() => {
 		if (!open) return;
 		void (async () => {
@@ -213,7 +234,7 @@ function FormShareDialogSession({
 	}, [fetchPublication, open]);
 
 	const handleOpenChange = (nextOpen: boolean) => {
-		if (!nextOpen && (hmacBusy || publicationBusy || isSavingConfirmation)) return;
+		if (!nextOpen && sharingBusy) return;
 		if (!nextOpen && publication?.status === "published" && allowedOrigins !== savedAllowedOrigins) {
 			const version = originEditVersion.current;
 			setRestrictionsOpen(true);
@@ -422,6 +443,21 @@ function FormShareDialogSession({
 	const isPublished = publication?.status === "published";
 	const needsReview = publication?.status === "needs_review";
 	const loaded = !isLoading && !loadError;
+	const confirmationEditor = loaded && (
+		<FormConfirmationEditor
+			value={confirmationMarkdown}
+			savedValue={savedConfirmationMarkdown}
+			view={confirmationView}
+			pending={isSavingConfirmation}
+			error={confirmationError}
+			onView={setConfirmationView}
+			onChange={(value) => {
+				setConfirmationMarkdown(value);
+				setConfirmationError(false);
+			}}
+			onSave={() => void saveConfirmation()}
+		/>
+	);
 
 	return (
 		<>
@@ -436,14 +472,14 @@ function FormShareDialogSession({
 					</DialogHeader>
 
 					<Tabs value={sharingTab} onValueChange={setSharingTab} className="min-w-0 gap-4">
-						<TabsList variant="line" className="w-full">
-							<TabsTrigger disabled={hmacBusy || publicationBusy || isSavingConfirmation} value="private" className="min-h-11 min-w-0 whitespace-normal px-2 text-center leading-5">
+						<TabsList aria-label="Form Sharing Methods" variant="line" className="w-full">
+							<TabsTrigger disabled={sharingBusy} value="private" className="min-h-11 min-w-0 whitespace-normal px-2 text-center leading-5">
 								Private Link
 							</TabsTrigger>
-							<TabsTrigger disabled={hmacBusy || publicationBusy || isSavingConfirmation} value="website" className="min-h-11 min-w-0 whitespace-normal px-2 text-center leading-5">
+							<TabsTrigger disabled={sharingBusy} value="website" className="min-h-11 min-w-0 whitespace-normal px-2 text-center leading-5">
 								Website Embed
 							</TabsTrigger>
-							<TabsTrigger disabled={hmacBusy || publicationBusy || isSavingConfirmation} value="hmac" className="min-h-11 min-w-0 whitespace-normal px-2 text-center leading-5">HMAC</TabsTrigger>
+							<TabsTrigger disabled={sharingBusy} value="hmac" className="min-h-11 min-w-0 whitespace-normal px-2 text-center leading-5">HMAC</TabsTrigger>
 						</TabsList>
 
 						<TabsContent value="private">
@@ -534,12 +570,28 @@ function FormShareDialogSession({
 								</>
 							) : null}
 
-							{loaded && (
-								<FormConfirmationEditor value={confirmationMarkdown} savedValue={savedConfirmationMarkdown} view={confirmationView} pending={isSavingConfirmation} error={confirmationError} onView={setConfirmationView} onChange={value => { setConfirmationMarkdown(value); setConfirmationError(false); }} onSave={() => void saveConfirmation()} />
-							)}
+							{confirmationEditor}
 						</TabsContent>
 
 						<TabsContent value="hmac" className="min-w-0">
+							{loaded && formSettings && (
+								<SettingsGroup>
+									<FormSharingToggle
+										title="Show Execution After Submission"
+										label="Show Execution After Submission"
+										description={formSettings.is_solution_managed
+											? "Manage this setting in the Solution."
+											: "Open the workflow run page after a signed submission. Otherwise, show the confirmation message."}
+										checked={formSettings.show_execution_after_signed_embed ?? false}
+										disabled={savingSignedEmbed || !!formSettings.is_solution_managed}
+										pendingText={savingSignedEmbed ? "Saving…" : undefined}
+										onChange={(checked) => void saveSignedEmbed(checked)}
+									/>
+								</SettingsGroup>
+							)}
+							{!formSettings?.is_solution_managed &&
+								!formSettings?.show_execution_after_signed_embed &&
+								confirmationEditor}
 							<FormEmbedSection formId={formId} onBusyChange={setHmacBusy} />
 						</TabsContent>
 					</Tabs>

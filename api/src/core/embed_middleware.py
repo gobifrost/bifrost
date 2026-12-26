@@ -2,12 +2,11 @@
 
 import logging
 import re
-from collections.abc import Callable
 from typing import Any
 
-from fastapi import Request
-from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi import Request, Response
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src.core.security import decode_token
 from shared.auth_cookies import read_access_cookie
@@ -135,13 +134,29 @@ async def embed_session_owns_execution(jti: str, execution_id: str) -> bool:
         return bool(await redis.exists(embed_execution_key(jti, execution_id)))
 
 
-class EmbedScopeMiddleware(BaseHTTPMiddleware):
-    """Apply the typed embed capability policy before router authorization."""
+class EmbedScopeMiddleware:
+    """Apply the typed embed capability policy before router authorization.
 
-    async def dispatch(self, request: Request, call_next: Callable):
+    Plain ASGI: ``BaseHTTPMiddleware`` would run every request in a second
+    task and copy its response through a memory stream.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            refusal = await self._refusal(Request(scope))
+            if refusal is not None:
+                await refusal(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+    async def _refusal(self, request: Request) -> Response | None:
+        """The response that refuses an embed session's request, if any."""
         payload = _get_embed_payload(request)
         if payload is None:
-            return await call_next(request)
+            return None
 
         if not embed_request_allowed(request.method, request.url.path, payload):
             logger.warning(
@@ -182,4 +197,4 @@ class EmbedScopeMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Access denied to this execution"},
                 )
 
-        return await call_next(request)
+        return None

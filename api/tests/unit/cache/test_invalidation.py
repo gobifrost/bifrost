@@ -4,7 +4,7 @@ Unit tests for cache invalidation functions.
 Tests the invalidation functions used by API routes after write operations.
 """
 
-from unittest.mock import AsyncMock, Mock, call, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 
@@ -313,57 +313,50 @@ class TestExecutionCleanup:
     """Tests for execution cache cleanup."""
 
     @pytest.fixture
-    def mock_redis(self):
-        """Create mock async Redis client."""
-        mock_r = AsyncMock()
-        mock_r.delete = AsyncMock()
-        return mock_r
+    def pipeline(self):
+        """The one pipeline a cleanup sends."""
+        pipeline = MagicMock()
+        pipeline.execute = AsyncMock(return_value=[1, 1])
+        redis = MagicMock()
+        redis.pipeline.return_value = pipeline
+        with patch("src.core.cache.invalidation.get_shared_redis", return_value=redis):
+            yield pipeline
+        redis.pipeline.assert_called_once_with(transaction=False)
 
     @pytest.mark.asyncio
-    async def test_cleanup_execution_cache(self, mock_redis):
-        """Cleanup preserves logs for the durable flush/retention lifecycle."""
-        with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
-            await cleanup_execution_cache("exec-123")
+    async def test_cleanup_execution_cache(self, pipeline):
+        """Logs are kept for their retention period and the lease is removed."""
+        await cleanup_execution_cache("exec-123")
 
-            mock_redis.delete.assert_awaited_once_with(
-                "bifrost:exec:exec-123:active",
-            )
-
-    @pytest.mark.asyncio
-    async def test_cleanup_execution_cache_bounds_preserved_logs(self, mock_redis):
-        """Preserved log streams retain a hard expiry after completion."""
-        with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
-            await cleanup_execution_cache("exec-123")
-
-            mock_redis.expire.assert_awaited_once_with(
-                "bifrost:logs:exec-123", TTL_EXECUTION_LOGS
-            )
-            mock_redis.delete.assert_awaited_once_with(
-                "bifrost:exec:exec-123:active",
-            )
+        pipeline.expire.assert_called_once_with("bifrost:logs:exec-123", TTL_EXECUTION_LOGS)
+        pipeline.delete.assert_called_once_with("bifrost:exec:exec-123:active")
+        pipeline.execute.assert_awaited_once_with(raise_on_error=False)
 
     @pytest.mark.asyncio
-    async def test_cleanup_execution_cache_deletes_state_when_log_expiry_fails(
-        self, mock_redis
+    @pytest.mark.parametrize(
+        ("replies", "warning"),
+        [
+            ([Exception("Redis error"), 1], "Failed to bound execution log retention"),
+            ([1, Exception("Redis error")], "Failed to cleanup execution cache"),
+        ],
+        ids=["expire", "delete"],
+    )
+    async def test_cleanup_execution_cache_reports_the_command_that_failed(
+        self, pipeline, caplog, replies, warning
     ):
-        """Expiry failure does not strand active execution state."""
-        mock_redis.expire.side_effect = Exception("Redis error")
+        """Both commands are sent whatever the first one answers."""
+        pipeline.execute.return_value = replies
 
-        with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
-            await cleanup_execution_cache("exec-123")
+        await cleanup_execution_cache("exec-123")
 
-            mock_redis.expire.assert_awaited_once_with(
-                "bifrost:logs:exec-123", TTL_EXECUTION_LOGS
-            )
-            mock_redis.delete.assert_awaited_once_with(
-                "bifrost:exec:exec-123:active",
-            )
+        assert [record.message for record in caplog.records if record.levelname == "WARNING"] == [
+            f"{warning}: Redis error"
+        ]
+        pipeline.delete.assert_called_once_with("bifrost:exec:exec-123:active")
 
     @pytest.mark.asyncio
-    async def test_cleanup_execution_cache_handles_error(self, mock_redis):
-        """cleanup_execution_cache handles errors gracefully."""
-        mock_redis.delete.side_effect = Exception("Redis error")
+    async def test_cleanup_execution_cache_handles_error(self, pipeline):
+        """An unreachable Redis never fails the completed run."""
+        pipeline.execute.side_effect = ConnectionError("Redis is down")
 
-        with patch("src.core.cache.invalidation.get_shared_redis", return_value=mock_redis):
-            # Should not raise
-            await cleanup_execution_cache("exec-456")
+        await cleanup_execution_cache("exec-456")

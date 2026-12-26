@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 
 from shared.execution_context import validate_execution_context
 from src.config import get_settings
-from src.core.cache.keys import active_execution_key
+from src.core.cache.keys import TTL_ACTIVE_EXECUTION, active_execution_key
 from src.core.redis_client import ActiveExecution
 from src.services.execution.process_pool import (
     DANGEROUS_MEMORY_RATIO,
@@ -31,6 +31,7 @@ from src.services.execution.process_pool import (
     ProcessPoolManager,
     ProcessState,
     ServiceInfo,
+    _diagnostic_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -515,7 +516,7 @@ class ThinRemoteProcessPool(ProcessPoolManager):
         that launcher session; they are never sent to a replacement session.
         """
         validate_execution_context(context)
-        await self._write_context_to_redis(execution_id, context)
+        diagnostic_context = json.dumps(_diagnostic_context(context), default=str)
         self._ensure_remote_capacity()
         route_id = self._workflow_route_id(execution_id)
         timeout = int(context.get("timeout_seconds", self.execution_timeout_seconds))
@@ -543,16 +544,9 @@ class ThinRemoteProcessPool(ProcessPoolManager):
                 started_at=started_at,
                 current_execution=execution,
             )
+            await self._write_dispatch_records(execution, diagnostic_context)
             self.processes[handle.id] = handle
             self._routes[route_id] = handle
-            try:
-                await self._write_active_execution_lease(execution)
-            except Exception as exc:  # noqa: BLE001 - dispatch keeps its durable context
-                logger.warning(
-                    "Could not write active execution lease for %s: %s",
-                    execution_id,
-                    exc,
-                )
             try:
                 response = await self.transport.request(
                     "workflow",
@@ -587,6 +581,29 @@ class ThinRemoteProcessPool(ProcessPoolManager):
                 except Exception:
                     logger.warning("Could not clean failed remote dispatch %s", execution_id)
                 raise
+
+    async def _write_dispatch_records(self, execution: ExecutionInfo, diagnostic_context: str) -> None:
+        """Retain the run's context and its active lease in one round trip.
+
+        The run needs its context stored; without a lease it is still
+        completed, from PostgreSQL.
+        """
+        pipeline = (await self._get_redis()).pipeline(transaction=False)
+        pipeline.setex(f"bifrost:exec:{execution.execution_id}:context", 3600, diagnostic_context)
+        pipeline.setex(
+            active_execution_key(execution.execution_id),
+            TTL_ACTIVE_EXECUTION,
+            json.dumps(execution.active_execution),
+        )
+        context_outcome, lease_outcome = await pipeline.execute(raise_on_error=False)
+        if isinstance(context_outcome, Exception):
+            raise context_outcome
+        if isinstance(lease_outcome, Exception):
+            logger.warning(
+                "Could not write active execution lease for %s: %s",
+                execution.execution_id,
+                lease_outcome,
+            )
 
     async def route_service(
         self,
@@ -848,15 +865,18 @@ class ThinRemoteProcessPool(ProcessPoolManager):
         async with self._result_locks.setdefault(handle.id, asyncio.Lock()):
             if handle.id not in self._routes:
                 return
-            if not await self._owns_session():
-                raise ConnectionError("Remote API ownership was replaced")
             if handle.service is not None:
+                if not await self._owns_session():
+                    raise ConnectionError("Remote API ownership was replaced")
                 if self.on_service_result is not None:
                     await self.on_service_result(self._service_envelope(handle, result))
             elif handle.current_execution is not None:
                 result = handle.current_execution.attach_transport_metadata(result)
                 self._attach_resource_peaks(handle, result)
                 if self.on_result is not None:
+                    # Fenced by the callback: its first write takes the owner
+                    # row's lock in the transaction that stores the result,
+                    # and a stale owner's result has no other effect.
                     await self.on_result(result)
             if not await self._owns_session():
                 raise ConnectionError("Remote API ownership was replaced before ACK")

@@ -218,6 +218,8 @@ CLI_ROUTES: tuple[str, ...] = ("/api/version",)
 # Optional integration workflow shortcuts are additive; existing CLI callers remain compatible.
 # Instance selectors/auth metadata are additive; named operations use new routes,
 # while omitted selectors preserve Default behavior. CLI minimum is unchanged.
+# GitHub setup registration status is additive. Older clients ignore it.
+# Optional GitHub installation continuation state is additive. Older clients ignore it.
 EXPECTED_CONTRACT_FINGERPRINT = (
     # ApplicationCreate.app_model default flipped inline_v1 → standalone_v2
     # (2026-06-13). CONTRACT_VERSION bumped to 3: an old CLI would default a new
@@ -461,7 +463,16 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Personal connections add optional fields and new commands.
     # Organization control for personal routines is optional.
     # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
-    "964d98dd5d25754614d6b5217dcb74d8588a873cea603342f7423b15d40a0443"
+    # The signed embed run-page opt-in adds an optional form setting.
+    # Instance drain adds a new operator response without changing existing DTOs.
+    # Additive App installation save request and optional connection inventory metadata.
+    # Solution Git sources expose an optional GitHub App id for UI grouping;
+    # personal-access-token sources return null, and older CLIs ignore it.
+    # GitHub App setup requests gained optional connect_installations. Existing
+    # CLI setup flows omit it and retain their explicit selection behavior.
+    # Optional setup history and replacement credentials preserve existing CLI requests.
+    # Provider discovery metadata and explicit webhook repair are additive.
+    "06228586424c0d8137d7f2489e535d5a4334996a44e140bad8f460d7492266fd"
 )
 
 

@@ -293,13 +293,13 @@ async def test_a_token_refreshed_while_the_workflow_loads_is_redacted(monkeypatc
         def __init__(self, *, base_url, timeout):
             assert base_url == api
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             return httpx.Response(
                 200,
                 json={"access_token": refreshed, "refresh_token": json["refresh_token"], "expires_in": 3600},
@@ -307,7 +307,7 @@ async def test_a_token_refreshed_while_the_workflow_loads_is_redacted(monkeypatc
             )
 
     with monkeypatch.context() as patched:
-        patched.setattr(client_mod.httpx, "AsyncClient", RefreshEndpoint)
+        patched.setattr(client_mod.httpx, "Client", RefreshEndpoint)
         # The cold module fetch refreshes synchronously, before execute()
         # creates the execution context.
         assert client_mod._refresh_connection_access_token_sync(api, _ENGINE_TOKEN) == refreshed

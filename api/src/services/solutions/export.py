@@ -137,6 +137,10 @@ def build_workspace_zip(bundle: "SolutionBundle", *, password: str | None = None
         # organization_id. The exported descriptor is pure definition.
         descriptor["allow_outbound_access"] = bool(solution.allow_outbound_access)
         descriptor["allow_inbound_access"] = bool(solution.allow_inbound_access)
+        if bundle.module_name is not None:
+            descriptor["module_name"] = bundle.module_name
+        if bundle.sdk_export_paths:
+            descriptor["exports"] = dict(sorted(bundle.sdk_export_paths.items()))
         if bundle.logo_b64 and bundle.logo_content_type in _LOGO_EXTENSIONS:
             logo_name = f"solution-logo{_LOGO_EXTENSIONS[bundle.logo_content_type]}"
             descriptor["logo"] = logo_name

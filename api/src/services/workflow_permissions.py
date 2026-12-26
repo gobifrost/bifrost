@@ -33,6 +33,11 @@ DEFAULT_WORKFLOW_PERMISSION_MODE = WorkflowPermissionMode.FULL
 
 WORKFLOW_PERMISSIONS_CONFIG_CATEGORY = "workflow_permissions"
 DEFAULT_MODE_CONFIG_KEY = "default_mode"
+_DEFAULT_MODE_CONFIG = select(SystemConfig).where(
+    SystemConfig.category == WORKFLOW_PERMISSIONS_CONFIG_CATEGORY,
+    SystemConfig.key == DEFAULT_MODE_CONFIG_KEY,
+    SystemConfig.organization_id.is_(None),
+)
 
 
 def permission_request_summary(
@@ -59,13 +64,7 @@ async def get_default_workflow_permission_mode(
     """The platform's "Default workflow permissions" setting."""
     config = (
         (
-            await db.execute(
-                select(SystemConfig).where(
-                    SystemConfig.category == WORKFLOW_PERMISSIONS_CONFIG_CATEGORY,
-                    SystemConfig.key == DEFAULT_MODE_CONFIG_KEY,
-                    SystemConfig.organization_id.is_(None),
-                )
-            )
+            await db.execute(_DEFAULT_MODE_CONFIG)
         )
         .scalars()
         .first()

@@ -20,7 +20,7 @@ from shared.file_policies import (
 )
 from shared.policy_rules import PolicyRuleDomainMismatch, PolicyRuleNotFound, resolve_policy_refs
 from shared.role_membership import RoleMemberships, load_role_memberships
-from src.models.contracts.policies import FileAction, FilePolicies
+from src.models.contracts.policies import FileAction, FilePolicies, lookup_specs
 from src.models.orm.file_metadata import FileMetadata, FilePolicy
 from src.repositories.policy_rule import PolicyRuleRepository
 
@@ -58,6 +58,8 @@ class FilePolicyEvalCache:
         tuple[UUID | None, UUID | None, UUID], tuple[FilePolicies, bool]
     ] = field(default_factory=dict)
     preresolved: set[tuple[int, UUID | None, UUID | None, UUID]] = field(default_factory=set)
+    lookup_paths: dict[tuple[Any, ...], set[str]] = field(default_factory=dict)
+    listing_paths: dict[tuple[Any, ...], list[str]] = field(default_factory=dict)
     metadata: dict[tuple[Any, ...], FileMetadata | None] = field(default_factory=dict)
 
 
@@ -216,6 +218,7 @@ class FilePolicyService:
                 )
             )
         ).scalars()
+        cache.listing_paths[solution_id, organization_id, location] = paths
         found = {row.path: row for row in rows}
         for path in paths:
             cache.metadata[(solution_id, organization_id, location, path)] = found.get(path)
@@ -579,8 +582,26 @@ class FilePolicyService:
             created_by=metadata.created_by if metadata is not None else None,
             created_at=metadata.created_at if metadata is not None else None,
         )
+        lookups: dict[int, bool] = {}
+        for rule in policies.policies:
+            if action not in rule.actions or rule.when is None:
+                continue
+            for spec in lookup_specs(rule.when.root):
+                from shared.policies.lookup import readable_paths
+
+                key = (*preresolve_key, id(spec))
+                batch = cache.listing_paths.get((solution_id, organization_id, location)) if cache else None
+                if cache and batch and key in cache.lookup_paths:
+                    visible = cache.lookup_paths[key]
+                else:
+                    visible = await readable_paths(
+                        spec, batch or [path], location, user, self.db, organization_id, solution_id,
+                    )
+                    if cache and batch:
+                        cache.lookup_paths[key] = visible
+                lookups[id(spec)] = path in visible
         return FilePolicyDecision(
-            evaluate_file_action(action, policies, context, user), user, policies
+            evaluate_file_action(action, policies, context, user, lookups=lookups), user, policies
         )
 
     async def _enforced_principal(

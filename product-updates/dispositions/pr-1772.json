@@ -1,0 +1,15 @@
+{
+  "key": "pr:1772",
+  "classification": "other",
+  "entry_ids": [],
+  "category": "fix",
+  "summary": "Signed form embeds now show the form’s confirmation message after submission. To open the workflow run page, turn on Show Execution After Submission under Share → HMAC.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/issues/1769",
+      "https://github.com/gobifrost/bifrost/pull/1772",
+      "Jack Musick approved the exact summary in the T3 Code handoff for #1769."
+    ]
+  }
+}

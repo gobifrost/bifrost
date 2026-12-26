@@ -316,6 +316,7 @@ def _agent_run_sweep_policy(run: AgentRun, agent: Agent | None) -> tuple[datetim
 async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
     """Terminalize stale queued/running/cancelling AgentRun rows without replaying them."""
     from src.models.enums import ADDRESSED_TRIGGER
+    from src.services.maintenance import state, synchronous
     from src.models.orm.work_dispatches import WorkDispatch
 
     session_factory = get_session_factory()
@@ -330,6 +331,9 @@ async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
 
     try:
         async with session_factory() as db:
+            maintenance = await state(db)
+            resumed = maintenance.get("resumed_at")
+            resumed_at = datetime.fromisoformat(resumed) if resumed else None
             query = (
                 select(AgentRun, Agent)
                 .outerjoin(Agent, AgentRun.agent_id == Agent.id)
@@ -351,6 +355,18 @@ async def _cleanup_stale_agent_runs(now: datetime) -> dict[str, Any]:
                 elapsed = (now - reference_time).total_seconds()
                 if elapsed <= threshold_seconds:
                     continue
+
+                if candidate.status == "queued" and (
+                    maintenance.get("generation")
+                    or (resumed_at and (now - resumed_at).total_seconds() <= threshold_seconds)
+                ):
+                    held = await db.scalar(select(WorkDispatch.id).where(
+                        WorkDispatch.subject_id == candidate.id,
+                        WorkDispatch.family == "agent_run",
+                        synchronous().is_not(True),
+                    ))
+                    if held is not None:
+                        continue
 
                 # Lock only the row already identified as stale. The status
                 # predicate is a compare-and-set guard against a worker that

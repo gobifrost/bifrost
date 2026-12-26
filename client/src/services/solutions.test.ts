@@ -394,7 +394,7 @@ describe("solutions service", () => {
 
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/solutions/install/preview-repo",
-			{ body },
+			{ body: { ...body, allow_sdk_access: true }, signal: undefined },
 		);
 		expect(out.slug).toBe("demo");
 	});
@@ -430,7 +430,7 @@ describe("solutions service", () => {
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/solutions/install/from-repo",
 			{
-				body,
+				body: { ...body, allow_sdk_access: true },
 				signal: undefined,
 			},
 		);
@@ -461,7 +461,7 @@ describe("solutions service", () => {
 
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/solutions/install/preview-repo",
-			{ body: { repo_url: "https://x" }, signal: controller.signal },
+			{ body: { repo_url: "https://x", allow_sdk_access: true }, signal: controller.signal },
 		);
 	});
 
@@ -542,6 +542,19 @@ describe("solutions service", () => {
 			JSON.stringify({ api_key: "secret" }),
 		);
 		expect(out.id).toBe("sol-2");
+	});
+
+	it("sends the explicit SDK access installer choice as multipart content", async () => {
+		mockInstallPoll("job-sdk", "sol-sdk");
+		await installSolution({
+			file: new File(["zip-bytes"], "demo.zip", {
+				type: "application/zip",
+			}),
+			allowSdkAccess: false,
+		});
+
+		const body = mockAuthFetch.mock.calls[0][1].body as FormData;
+		expect(body.get("allow_sdk_access")).toBe("false");
 	});
 
 	it("installs with ?force=true when force is set", async () => {

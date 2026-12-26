@@ -198,7 +198,7 @@ class TestSuccessfulExecutionCompletionOrder:
                     new=stage_logs,
                 ),
                 patch("bifrost._logging.acknowledge_staged_logs", new=acknowledge_logs),
-                patch("bifrost._logging.recover_terminal_execution_logs", new=recover_logs),
+                patch("bifrost._logging.flush_logs_to_postgres", new=recover_logs),
                 patch(
                     "src.core.metrics.update_daily_metrics",
                     new=AsyncMock(
@@ -337,7 +337,7 @@ class TestSuccessfulExecutionCompletionOrder:
                 ),
                 patch("bifrost._logging.stage_logs_to_postgres", new=stage_logs),
                 patch("bifrost._logging.acknowledge_staged_logs", new=acknowledge_logs),
-                patch("bifrost._logging.recover_terminal_execution_logs", new=recover_logs),
+                patch("bifrost._logging.flush_logs_to_postgres", new=recover_logs),
                 patch(
                     "src.core.metrics.update_daily_metrics",
                     new=AsyncMock(
@@ -620,7 +620,7 @@ class TestAsyncTerminalNotificationOrder:
                     new=AsyncMock(side_effect=block_acknowledgement),
                 ),
                 patch(
-                    "bifrost._logging.recover_terminal_execution_logs",
+                    "bifrost._logging.flush_logs_to_postgres",
                     new_callable=AsyncMock,
                 ),
                 patch(
@@ -726,7 +726,7 @@ class TestFailedExecutionCompletionOrder:
                     "bifrost._logging.stage_logs_to_postgres",
                     new=stage_logs,
                 ),
-                patch("bifrost._logging.recover_terminal_execution_logs", new=recover_logs),
+                patch("bifrost._logging.flush_logs_to_postgres", new=recover_logs),
                 patch(
                     "src.core.metrics.update_daily_metrics",
                     new=AsyncMock(
@@ -858,7 +858,7 @@ class TestFailedExecutionCompletionOrder:
                     "bifrost._logging.stage_logs_to_postgres",
                     new=stage_logs,
                 ),
-                patch("bifrost._logging.recover_terminal_execution_logs", new=recover_logs),
+                patch("bifrost._logging.flush_logs_to_postgres", new=recover_logs),
                 patch(
                     "src.core.metrics.update_daily_metrics",
                     new_callable=AsyncMock,

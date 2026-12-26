@@ -231,6 +231,7 @@ class SignedUrlRequest(BaseModel):
     content_type: str = Field(default="application/octet-stream", description="MIME type (only used for PUT)")
     location: str = Field(default="uploads", description="Storage location. Defaults to 'uploads' for backwards compatibility with form upload flows.")
     scope: str | None = Field(default=None, description="Org scope. Required for non-workspace, non-uploads locations.")
+    create_only: bool = Field(default_factory=bool, description="Require a new object for this signed PUT")
     expires_in: int = Field(
         default=600,
         ge=1,
@@ -758,6 +759,7 @@ async def _build_signed_url(
             method=request.method,
             content_type=request.content_type,
             expires_in=request.expires_in,
+            create_only=request.create_only,
         )
     except FileServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from e

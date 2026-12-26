@@ -11,7 +11,24 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm.execution_workers import ExecutionWorker
-from src.worker.remote.ownership import RemoteOwnerLease
+from src.worker.remote.ownership import CURRENT_OWNER, RemoteOwnerLease, lease_params
+
+_workers = ExecutionWorker.__table__.c
+_OWNER = select(_workers.id).where(*CURRENT_OWNER)
+# By (for_update, claiming). Built once: see ``ownership.CURRENT_OWNER``.
+_FENCES = {
+    (for_update, claiming): (
+        _OWNER.where(_workers.state == "ready") if claiming else _OWNER
+    ).with_for_update(read=not for_update)
+    for for_update in (False, True)
+    for claiming in (False, True)
+}
+# The fence and the lease time it leaves, in one read of the locked row.
+_LEASE_SECONDS = (
+    select(func.extract("epoch", _workers.remote_owner_lease_expires_at - func.clock_timestamp()))
+    .where(*CURRENT_OWNER)
+    .with_for_update(read=True)
+)
 
 
 @dataclass
@@ -68,25 +85,26 @@ async def fence_remote_owner(
     ref = current_remote_lease_ref()
     if ref is None:
         return True
-    lease = ref.lease
-    owner = (
-        select(ExecutionWorker.id)
-        .where(
-            ExecutionWorker.id == lease.worker_id,
-            ExecutionWorker.remote_owner_id == lease.owner_id,
-            ExecutionWorker.remote_launcher_id == lease.launcher_id,
-            ExecutionWorker.remote_session_generation == lease.session_generation,
-            ExecutionWorker.remote_owner_lease_expires_at > func.now(),
-        )
-    )
-    if claiming:
-        owner = owner.where(ExecutionWorker.state == "ready")
-    return await db.scalar(owner.with_for_update(read=not for_update)) is not None
+    fence = _FENCES[for_update, claiming]
+    return await db.scalar(fence, lease_params(ref.lease)) is not None
+
+
+async def fence_owner_lease(db: AsyncSession, lease: RemoteOwnerLease) -> float | None:
+    """Take ``fence_remote_owner``'s shared lock for ``lease``; return the
+    seconds it has left by the database clock, or None if it is not current.
+
+    A read that waited for the row lock can report the time left when the wait
+    began, so callers subtract everything since before the call.
+    """
+
+    seconds = await db.scalar(_LEASE_SECONDS, lease_params(lease))
+    return None if seconds is None else float(seconds)
 
 
 __all__ = [
     "LeaseRef",
     "current_remote_lease_ref",
+    "fence_owner_lease",
     "fence_remote_owner",
     "remote_owner_context",
 ]

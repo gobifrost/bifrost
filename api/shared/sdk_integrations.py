@@ -1237,7 +1237,8 @@ async def upsert_sdk_integration_mapping(
             if not mapping:
                 raise IntegrationServiceError(500, "Failed to update mapping")
             logger.info(
-                f"SDK updated mapping for integration '{log_safe(name)}', org '{log_safe(str(org_id))}' by {actor_email}"
+                "SDK updated mapping for integration %r", log_safe(name),
+                extra={"org_id": org_id, "user_id": caller.principal.user_id},
             )
         else:
             mapping = await repo.create_mapping(
@@ -1251,7 +1252,8 @@ async def upsert_sdk_integration_mapping(
                 updated_by=actor_email,
             )
             logger.info(
-                f"SDK created mapping for integration '{log_safe(name)}', org '{log_safe(str(org_id))}' by {actor_email}"
+                "SDK created mapping for integration %r", log_safe(name),
+                extra={"org_id": org_id, "user_id": caller.principal.user_id},
             )
     except ConfigValueError as exc:
         raise IntegrationServiceError(400, str(exc)) from exc

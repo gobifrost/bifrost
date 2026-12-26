@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 
 from src.models.orm.execution_workers import ExecutionWorker
 from src.services.worker_pool import claims
-from src.worker.remote.fencing import LeaseRef, fence_remote_owner, remote_owner_context
+from src.worker.remote.fencing import LeaseRef, fence_owner_lease, fence_remote_owner, remote_owner_context
 from src.worker.remote.ownership import RemoteOwnerLease
 
 
@@ -115,6 +115,60 @@ async def test_static_drain_ack_is_fenced_and_draining_owners_can_only_finish_wo
             await claims.acknowledge_drain(lease.worker_id)
         assert first is not None
         assert await acknowledged_at() == first
+    finally:
+        async with async_session_factory.begin() as db:
+            await db.execute(delete(ExecutionWorker).where(ExecutionWorker.id == lease.worker_id))
+
+
+async def test_owner_lease_fence_reports_the_time_left_and_locks_the_row_in_one_statement(
+    async_session_factory,
+) -> None:
+    from tests.helpers.statements import recorded_statements
+
+    lease = _lease(generation=2)
+    async with async_session_factory.begin() as db:
+        db.add(ExecutionWorker(
+            id=lease.worker_id,
+            form="static",
+            state="ready",
+            remote_owner_id=lease.owner_id,
+            remote_launcher_id=lease.launcher_id,
+            remote_session_generation=lease.session_generation,
+            remote_owner_lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+        ))
+
+    try:
+        async with async_session_factory() as db:
+            with recorded_statements() as statements:
+                seconds = await fence_owner_lease(db, lease)
+            assert len(statements) == 1
+            assert seconds is not None and 30 < seconds <= 60
+            async with async_session_factory() as replacement:
+                await replacement.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                with pytest.raises(DBAPIError):
+                    await replacement.execute(
+                        update(ExecutionWorker)
+                        .where(ExecutionWorker.id == lease.worker_id)
+                        .values(remote_owner_id=uuid4())
+                    )
+                await replacement.rollback()
+
+        for stale in (
+            replace(lease, session_generation=1),
+            replace(lease, owner_id=uuid4()),
+            replace(lease, launcher_id=uuid4()),
+        ):
+            async with async_session_factory() as db:
+                assert await fence_owner_lease(db, stale) is None
+
+        async with async_session_factory.begin() as db:
+            await db.execute(
+                update(ExecutionWorker)
+                .where(ExecutionWorker.id == lease.worker_id)
+                .values(remote_owner_lease_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+            )
+        async with async_session_factory() as db:
+            assert await fence_owner_lease(db, lease) is None
     finally:
         async with async_session_factory.begin() as db:
             await db.execute(delete(ExecutionWorker).where(ExecutionWorker.id == lease.worker_id))

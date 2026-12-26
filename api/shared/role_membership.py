@@ -1,11 +1,14 @@
 """Database-backed role membership and permission resolution."""
 
-from collections.abc import Iterable
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CompoundSelect, bindparam, func, literal_column, or_, select
+from sqlalchemy import ARRAY, ColumnElement, CompoundSelect, Select, Uuid, any_, bindparam, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import CTE
 
@@ -31,16 +34,62 @@ def boundary_covers(
     return kind == "platform" and target_organization_id is None
 
 
-def _closure(role_ids: set[UUID], *, reverse: bool = False) -> CTE:
+def _in_ids(column: Any, name: str) -> ColumnElement[bool]:
+    """``column`` is one of the ids in the array parameter ``name``. An array
+    keeps the statement the same for any number of ids; ``IN`` does not."""
+    return column == any_(bindparam(name, type_=ARRAY(Uuid)))
+
+
+def _closure(*, reverse: bool = False) -> CTE:
+    """Every role in ``:role_ids`` with the roles it reaches in one direction."""
     edge = RoleInclusion
     source, target = (
         (edge.included_role_id, edge.role_id) if reverse else (edge.role_id, edge.included_role_id)
     )
     closure = select(
         Role.id.label("root_id"), Role.id.label("role_id")
-    ).where(Role.id.in_(role_ids)).cte(recursive=True)
+    ).where(_in_ids(Role.id, "role_ids")).cte(recursive=True)
     return closure.union(
         select(closure.c.root_id, target).join_from(closure, edge, source == closure.c.role_id)
+    )
+
+
+# The statements below are built once and take their ids as parameters. Issuing
+# a run's token executes them, and building one costs more than running it.
+# Only the statement is kept: each call reads the current rows.
+
+
+@cache
+def _role_closure_statement(*, reverse: bool) -> Select[tuple[UUID, UUID]]:
+    closure = _closure(reverse=reverse)
+    return select(closure.c.root_id, closure.c.role_id)
+
+
+@cache
+def _role_holders_statement() -> Select[tuple[UUID, UUID]]:
+    closure = _closure(reverse=True)
+    return select(closure.c.root_id, UserRole.user_id).join_from(
+        closure, UserRole, UserRole.role_id == closure.c.role_id
+    )
+
+
+@cache
+def _role_permissions_statement() -> Select[tuple[UUID, str]]:
+    closure = _closure()
+    return (
+        select(closure.c.root_id, RolePermission.permission)
+        .join_from(closure, RolePermission, RolePermission.role_id == closure.c.role_id)
+        .distinct()
+    )
+
+
+@cache
+def _direct_roles_statement() -> Select[tuple[UUID, UUID, str]]:
+    return (
+        select(UserRole.user_id, Role.id, Role.name)
+        .join(Role, UserRole.role_id == Role.id)
+        .where(_in_ids(UserRole.user_id, "user_ids"))
+        .order_by(Role.name, Role.id)
     )
 
 
@@ -51,8 +100,7 @@ async def role_closure(
     roots = set(ids)
     if not roots:
         return {}
-    closure = _closure(roots, reverse=reverse)
-    rows = await db.execute(select(closure.c.root_id, closure.c.role_id))
+    rows = await db.execute(_role_closure_statement(reverse=reverse), {"role_ids": list(roots)})
     found: dict[UUID, set[UUID]] = {role_id: set() for role_id in roots}
     for root, role_id in rows:
         found[root].add(role_id)
@@ -81,11 +129,7 @@ async def effective_role_holders(
     ids = set(role_ids)
     if not ids:
         return {}
-    closure = _closure(ids, reverse=True)
-    rows = await db.execute(
-        select(closure.c.root_id, UserRole.user_id)
-        .join_from(closure, UserRole, UserRole.role_id == closure.c.role_id)
-    )
+    rows = await db.execute(_role_holders_statement(), {"role_ids": list(ids)})
     holders: dict[UUID, set[UUID]] = {role_id: set() for role_id in ids}
     for root, user_id in rows:
         holders[root].add(user_id)
@@ -98,12 +142,7 @@ async def effective_permissions_by_role(
     roots = set(ids)
     if not roots:
         return {}
-    closure = _closure(roots)
-    rows = await db.execute(
-        select(closure.c.root_id, RolePermission.permission)
-        .join_from(closure, RolePermission, RolePermission.role_id == closure.c.role_id)
-        .distinct()
-    )
+    rows = await db.execute(_role_permissions_statement(), {"role_ids": list(roots)})
     permissions: dict[UUID, set[str]] = {role_id: set() for role_id in roots}
     for role_id, permission in rows:
         permissions[role_id].add(permission)
@@ -117,14 +156,7 @@ async def direct_roles_by_user(
     ids = set(user_ids)
     if not ids:
         return {}
-    rows = (
-        await db.execute(
-            select(UserRole.user_id, Role.id, Role.name)
-            .join(Role, UserRole.role_id == Role.id)
-            .where(UserRole.user_id.in_(ids))
-            .order_by(Role.name, Role.id)
-        )
-    ).all()
+    rows = (await db.execute(_direct_roles_statement(), {"user_ids": list(ids)})).all()
     direct: dict[UUID, list[tuple[UUID, str]]] = {user_id: [] for user_id in ids}
     for user_id, role_id, name in rows:
         direct[user_id].append((role_id, name))
@@ -145,6 +177,14 @@ class RoleMemberships:
     direct: dict[UUID, str] = field(default_factory=dict)
     inherited: dict[UUID, str] = field(default_factory=dict)
 
+    @classmethod
+    def from_rows(cls, rows: Iterable[Sequence[Any]]) -> RoleMemberships:
+        """The memberships in ``memberships_statement`` rows."""
+        memberships = cls()
+        for role_id, name, direct in rows:
+            (memberships.direct if direct else memberships.inherited)[role_id] = name
+        return memberships
+
     @property
     def all_role_ids(self) -> set[UUID]:
         return set(self.direct) | set(self.inherited)
@@ -157,7 +197,7 @@ class RoleMemberships:
 
 
 @cache
-def _memberships_statement() -> CompoundSelect:
+def memberships_statement() -> CompoundSelect:
     """One user's direct roles and transitive inclusions, for ``:user_id``."""
     edge = RoleInclusion
     user_id = bindparam("user_id")
@@ -172,7 +212,7 @@ def _memberships_statement() -> CompoundSelect:
         .join_from(inherited, edge, edge.role_id == inherited.c.role_id)
     )
     direct_query = (
-        select(Role.id, Role.name, literal_column("true"))
+        select(Role.id, Role.name, literal_column("true").label("direct"))
         .join_from(UserRole, Role, Role.id == UserRole.role_id)
         .where(UserRole.user_id == user_id)
     )
@@ -184,11 +224,8 @@ def _memberships_statement() -> CompoundSelect:
 
 async def load_role_memberships(db: AsyncSession, user_id: UUID) -> RoleMemberships:
     """Load direct and included role identities once for a user."""
-    rows = (await db.execute(_memberships_statement(), {"user_id": user_id})).all()
-    memberships = RoleMemberships()
-    for role_id, name, direct in rows:
-        (memberships.direct if direct else memberships.inherited)[role_id] = name
-    return memberships
+    rows = (await db.execute(memberships_statement(), {"user_id": user_id})).all()
+    return RoleMemberships.from_rows(rows)
 
 
 async def effective_role_memberships(

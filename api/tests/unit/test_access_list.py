@@ -1995,6 +1995,10 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.routers.files._test_principal": (2, "actor_facts"),
     "src.routers.forms.execute_startup_workflow": (3, "internal_authorized_resource"),
     "src.routers.forms.submit_form": (5, "internal_authorized_resource"),
+    # Only interactive Platform Admins may repair App-wide signing or discover
+    # new installations. Scoped access to existing connections is checked separately.
+    "src.routers.github.configure_app_webhook": (1, "route"),
+    "src.routers.github.get_connections": (1, "route"),
     "src.routers.integrations.test_integration_connection": (2, "actor_facts"),
     "src.routers.mcp.get_mcp_asgi_app": (1, "internal_authorized_resource"),
     "src.routers.policy_rules.list_policy_rules": (1, "internal_authorized_resource"),
@@ -2014,7 +2018,7 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.routers.users.update_user": (2, "actor_facts"),
     "src.routers.websocket._load_policies_for_table": (1, "internal_authorized_resource"),
     "src.services.access_check_policies.load_policy_principal": (1, "actor_facts"),
-    "src.services.access_check_policies.load_policy_user_principal": (1, "actor_facts"),
+    "src.services.access_check_policies._load_policy_user": (1, "actor_facts"),
     "src.services.authorization.callers.load_human_caller": (2, "current_role_derivation"),
     "src.services.authorization.enforce.Caller.is_platform_admin": (1, "current_role_derivation"),
     "src.services.authorization.enforce.permitted_organizations": (1, "current_role_derivation"),
@@ -2098,6 +2102,7 @@ _TOKEN_MINTING_SITES: dict[str, str] = {
     "src.services.execution.workflow_dispatch.stage_workflow_run": "cutover",
     "src.services.execution.agent_run_service.stage_agent_run_request": "cutover",
     "src.services.execution.async_executor._context_fields": "cutover",
+    "src.services.execution.solution_invocation._authorize": "cutover",  # Passes acting and original user facts to the export fork.
     "src.services.mcp_server.auth.BifrostAuthProvider.verify_token": "cutover",
 }
 _MINTING_KINDS = {"cutover", "route"}
@@ -2149,8 +2154,8 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "src.core.locks.DistributedLockService.extend_lock": (1, "cutover"),
     "src.core.locks.DistributedLockService.release_lock": (1, "cutover"),
     "src.core.module_cache.get_module": (2, "cutover"),  # Source read and generation-fenced refill.
-    "src.core.module_cache.get_module_resolution_cache": (1, "cutover"),
     "src.core.module_cache.get_module_resolution_generation": (1, "cutover"),
+    "src.core.module_cache.read_module_resolution": (2, "cutover"),  # Generation, then the metadata it guards.
     "src.core.module_cache.refresh_modules_from_directory": (1, "cutover"),  # Executable-source index reconciliation.
     "src.core.module_cache.set_module_resolution_cache": (1, "cutover"),
     "src.core.module_cache_sync._get_cached_module_resolution": (2, "cutover"),
@@ -2166,6 +2171,7 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "src.routers.oauth_sso.oauth_callback": (1, "cutover"),
     "src.services.app_storage.AppStorageService.get_render_cache": (1, "cutover"),
     "src.services.execution.agent_run_service.wait_for_agent_run_result": (1, "cutover"),
+    "src.services.execution.solution_invocation._get_grant": (1, "cutover"),  # Signed, call-bound grant with live principal revalidation.
     "src.services.github_sync.GitHubSyncService.load_connect_preview": (1, "cutover"),
     "src.services.legacy_broker_drain._redis_json": (1, "cutover"),
     "src.services.legacy_broker_drain.recover_agent_run": (1, "cutover"),
@@ -2186,6 +2192,7 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
 # Redis reads whose value never reaches a principal, a token, an
 # authorization decision or code loading: (count, reason).
 _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
+    "src.services.github_webhook.receive": (1, "Replay marker checked after delivery authentication."),
     "bifrost._logging.recover_terminal_execution_logs": (
         1, "Bounded maintenance scan for terminal execution-log streams.",
     ),
@@ -2198,9 +2205,8 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         "Worker-reported installed import roots for permission-scan diagnostics; never grants access or loads code.",
     ),
     "src.core.cache.data_provider_cache.get_cached_result": (1, "Cached data-provider options for a form field."),
-    "src.core.cache.keys._current_global_version": (1, "Cache version counter."),
     "src.core.cache.keys.config_hash_key_versioned": (
-        1, "Organization cache invalidation generation; does not grant access or select a principal.",
+        2, "Global and organization cache invalidation generations; does not grant access or select a principal.",
     ),
     "src.core.locks.DistributedLockService.get_lock_info": (1, "Lock diagnostics."),
     "src.core.module_cache.clear_module_cache": (1, "Lists cached module keys to delete them."),
@@ -2255,10 +2261,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     ),
     "src.services.access_check_writer._Writer.settle": (
         1, "Checks marker ownership before retaining or releasing a diagnostic deduplication marker.",
-    ),
-    "src.services.access_check_writer._Writer._write_once": (
-        1,
-        "Audit-write marker: whether a report-only row is committed or still being inserted.",
     ),
     "src.services.run_retention.deleter.reclaim_orphaned_execution_log_streams": (
         1, "Bounded retention scan for execution-log streams without a durable row.",
@@ -2768,7 +2770,7 @@ class TestScannerBlindSpots:
         from src.core.embed_middleware import EmbedScopeMiddleware
 
         roots = _middleware_roots([Middleware(EmbedScopeMiddleware)])
-        assert [_qualname(r) for r in roots] == ["src.core.embed_middleware.EmbedScopeMiddleware.dispatch"]
+        assert [_qualname(r) for r in roots] == ["src.core.embed_middleware.EmbedScopeMiddleware.__call__"]
         assert "promote_due_executions" in {f.__name__ for f in _scheduler_job_functions()}
         labels = set(_extra_entry_roots())
         for label in ("MCP WorkflowTool.run", "MOUNT /", "JOB application.deploy", "CONSUMER AgentRunConsumer",
@@ -3089,7 +3091,7 @@ class TestGeneratedJsonFreshness:
         )
         assert result.returncode == 0, (
             f"docs/generated/access-list.json is stale — run "
-            f"api/scripts/generate_access_list.py.\n{result.stdout}\n{result.stderr}"
+            f"./test.sh generate and commit the result.\n{result.stdout}\n{result.stderr}"
         )
 
 

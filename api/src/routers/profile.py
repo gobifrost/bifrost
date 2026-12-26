@@ -316,6 +316,6 @@ async def change_password(
     await db.commit()
 
     if user.hashed_password:
-        logger.info(f"Password changed for user {user.email}")
+        logger.info("Password changed", extra={"user_id": user.id})
     else:
-        logger.info(f"Password set for user {user.email}")
+        logger.info("Password set", extra={"user_id": user.id})

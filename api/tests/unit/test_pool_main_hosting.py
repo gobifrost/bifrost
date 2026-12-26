@@ -683,3 +683,19 @@ async def test_drain_ack_waits_for_the_claim_inside_the_shared_gate(monkeypatch)
 
     await asyncio.wait_for(draining, timeout=1)
     acknowledge.assert_awaited_once_with(worker.incarnation_id)
+
+
+async def test_started_keys_are_forgotten_after_the_unstarted_window(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(pool_main.time, "monotonic", lambda: clock.now)
+    window = pool_main.UNSTARTED_CLAIM_WINDOW.total_seconds()
+    worker = _worker_with_pool()
+
+    worker._remember_started("first", "again")
+    clock.now += window / 2
+    worker._remember_started("again")
+    clock.now += window / 2 + 1
+    worker._remember_started("last")
+
+    # "again" started a second time, so its window starts over.
+    assert set(worker._started) == {"again", "last"}

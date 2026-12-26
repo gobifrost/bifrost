@@ -1,6 +1,6 @@
 # Unified File Storage & MCP Tool Simplification
 
-> **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+> Historical plan. The one-time transfer script and the migration that removed its source tables shipped in v0.5.0. The script remains available in that release.
 
 **Goal:** Unify app file storage into the existing S3 `_repo/` + `file_index` system, drop `entity_type` from MCP tools, and eliminate the `app_files`/`app_versions` tables.
 

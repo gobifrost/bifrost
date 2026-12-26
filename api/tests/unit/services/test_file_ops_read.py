@@ -2,8 +2,10 @@
 
 import asyncio
 import hashlib
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -182,6 +184,53 @@ class TestWriteFileDecoratorAcceptance:
 
         assert service._extract_metadata.await_args.kwargs["cached_ast"] is None
         assert service._extract_metadata.await_args.kwargs["cached_content_str"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_request_user", [True, False])
+async def test_file_write_logs_internal_id_and_preserves_attribution(caplog, has_request_user):
+    from src.core.log_safety import ServiceLogFormatter
+    from src.core.request_context import RequestUser
+    from src.services.file_storage.file_ops import FileOperationsService
+
+    email = "writer@example.test"
+    user_id = str(uuid4())
+    actor = RequestUser(user_id=user_id, user_name="Example Writer") if has_request_user else None
+    path, content = "notes.txt", b"example"
+    service = FileOperationsService.__new__(FileOperationsService)
+    service.db = AsyncMock()
+    service._object_storage = MagicMock()
+    service._object_storage.get_store.return_value.__aenter__.return_value = AsyncMock()
+    service._compute_hash = Mock(return_value="source-hash")
+    service._guess_content_type = Mock(return_value="text/plain")
+    service._find_app_by_path = AsyncMock(return_value=None)
+    service._extract_metadata = AsyncMock(
+        return_value=(content, False, False, None, [], None, None)
+    )
+    service._diagnostics = AsyncMock()
+
+    with (
+        caplog.at_level(logging.INFO, logger=FileOperationsService.__module__),
+        patch("src.core.request_context.get_request_user", return_value=actor),
+        patch("src.core.pubsub.publish_file_activity", new_callable=AsyncMock) as publish,
+        patch("src.services.file_storage.file_ops.FileIndexService.index",
+              new_callable=AsyncMock) as index,
+    ):
+        await service.write_file(path, content, updated_by=email, skip_dirty_flag=True)
+
+    record, = caplog.records
+    expected = "File written: notes.txt (7 bytes)"
+    if has_request_user:
+        expected += f" user_id={user_id}"
+    assert ServiceLogFormatter().format(record) == expected
+    index.assert_awaited_once_with(path, content, "source-hash", email)
+    publish.assert_awaited_once_with(
+        user_id=actor.user_id if actor else email,
+        user_name=actor.user_name if actor else email,
+        activity_type="file_push",
+        paths=[path],
+        session_id=None,
+    )
 
 
 class TestMoveFileModuleCache:

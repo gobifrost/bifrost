@@ -347,6 +347,10 @@ async def create_chat_run(
                 detail=str(exc),
             ) from exc
 
+    if sync:
+        from src.services.maintenance import admit_sync
+
+        await admit_sync(db)
     await db.commit()
 
     async def publish_queued(run_id: str) -> None:

@@ -600,11 +600,17 @@ class BifrostAuthProvider:
                 runtime_principal = result.principal
                 runtime_role_names = [role.name for role in claims.usr.roles]
 
-        logger.info(f"MCP auth: Token decoded for user {payload.get('email')}, checking access...")
+        logger.info(
+            "MCP auth: Token decoded, checking access",
+            extra={"user_id": runtime_principal.user_id},
+        )
 
         # Check MCP access permissions
         if not await self._check_mcp_access(payload):
-            logger.info(f"MCP auth: _check_mcp_access returned False for user {payload.get('email')}")
+            logger.info(
+                "MCP auth: _check_mcp_access returned False",
+                extra={"user_id": runtime_principal.user_id},
+            )
             return None
 
         principal = runtime_principal
@@ -619,7 +625,11 @@ class BifrostAuthProvider:
             runtime_role_names if runtime_role_names is not None else await self._get_user_roles(role_user_id)
         )
 
-        logger.info(f"MCP auth: Token valid for user {payload.get('email')}, roles={role_names}")
+        logger.info(
+            "MCP auth: Token valid, roles=%s",
+            role_names,
+            extra={"user_id": runtime_principal.user_id},
+        )
 
         return MCPAccessToken(
             token=token,

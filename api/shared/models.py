@@ -55,6 +55,17 @@ class GitAppManifestRequest(BaseModel):
     public: bool = False
     workflows: bool = False
     allow_workspace_write: bool = False
+    connect_installations: bool = False
+
+    @model_validator(mode="after")
+    def validate_connection_intent(self) -> "GitAppManifestRequest":
+        if self.connect_installations and (
+            self.purpose != "solution" or "organization_id" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "Connecting installations requires a Solution target organization or explicit Global scope."
+            )
+        return self
 
 
 class GitAppExistingRequest(BaseModel):
@@ -65,10 +76,32 @@ class GitAppExistingRequest(BaseModel):
     private_key: SecretStr
     client_secret: SecretStr
     allow_workspace_write: bool = False
+    connect_installations: bool = False
+
+    @model_validator(mode="after")
+    def validate_connection_intent(self) -> "GitAppExistingRequest":
+        if self.connect_installations and (
+            self.purpose != "solution" or "organization_id" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "Connecting installations requires a Solution target organization or explicit Global scope."
+            )
+        return self
 
 
 class GitAppSetupRequest(BaseModel):
     setup_id: UUID
+
+
+class GitAppReplacementCredentials(BaseModel):
+    private_key: SecretStr = Field(min_length=1, max_length=32768)
+    client_secret: SecretStr = Field(min_length=1, max_length=256)
+
+
+class GitAppAuthorizeRequest(GitAppSetupRequest):
+    connect_installations: bool = False
+    installation_state: str | None = Field(default=None, min_length=1, max_length=4096, repr=False)
+    replacement: GitAppReplacementCredentials | None = None
 
 
 class GitAppCallbackRequest(BaseModel):
@@ -78,6 +111,12 @@ class GitAppCallbackRequest(BaseModel):
 
 class GitAppInstallationRequest(GitAppSetupRequest):
     installation_id: int = Field(gt=0)
+
+
+class GitAppConnectionRequest(GitAppInstallationRequest):
+    organization_id: UUID | None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    allow_workspace_write: bool = False
 
 
 class GitAppRepositoryRequest(GitAppInstallationRequest):
@@ -98,6 +137,10 @@ class GitAppRepository(BaseModel):
 
 
 class GitAppSetupResponse(BaseModel):
+    registration_saved: bool = False
+    app_settings_url: str | None = None
+    app_id: int | None = None
+    recovery: Literal["reauthorize", "replace_credentials"] | None = None
     purpose: Literal["workspace", "solution"] = "workspace"
     source_organization_id: UUID | None = None
     source_id: UUID | None = None
@@ -106,8 +149,13 @@ class GitAppSetupResponse(BaseModel):
     expires_at: datetime
     app_name: str | None = None
     install_url: str | None = None
+    allow_workspace_write: bool = False
     installations: list[GitAppInstallation]
     repositories: list[GitAppRepository]
+
+
+class GitAppSetupHistory(GitAppSetupResponse):
+    other_setups: list[GitAppSetupResponse] = Field(default_factory=list)
 
 
 class GitAppManifestResponse(GitAppSetupResponse):
@@ -126,8 +174,15 @@ class GitAppReuseRequest(BaseModel):
 
 class GitAppWebhookSetupRequest(BaseModel):
     source_id: UUID
-    webhook_secret: SecretStr = Field(min_length=20, max_length=256)
+    webhook_secret: SecretStr | None = Field(default=None, min_length=20, max_length=256)
+    repair: bool = False
     organization_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def require_one_operation(self):
+        if self.repair == (self.webhook_secret is not None):
+            raise ValueError("Choose webhook repair or supply the existing secret.")
+        return self
 
 
 class SolutionTokenRequest(BaseModel):
@@ -137,9 +192,17 @@ class SolutionTokenRequest(BaseModel):
     organization_id: UUID | None = None
 
 
+class GitHubSolutionBinding(BaseModel):
+    id: UUID
+    name: str
+    repository: str
+
+
 class SolutionGitSource(BaseModel):
+    installation_slug: str | None = None
     id: UUID
     app_name: str
+    app_id: int | None = None
     installation_id: int
     organization_id: UUID | None
     enabled: bool
@@ -148,6 +211,9 @@ class SolutionGitSource(BaseModel):
     # readable without a data migration.
     name: str | None = None
     can_write: bool = False
+    installation_account: str | None = None
+    solution_bindings: list[GitHubSolutionBinding] = Field(default_factory=list)
+    workspace_repository: str | None = None
     workspace_bound: bool = False
     webhook_enabled: bool = False
     auth_kind: Literal["app", "pat"] = "app"
@@ -162,8 +228,21 @@ class SolutionGitSources(BaseModel):
     sources: list[SolutionGitSource]
 
 
+class GitHubConnectionAccess(BaseModel):
+    """Live, non-persistent GitHub access state for a saved App connection."""
+
+    status: Literal["verified", "unverified", "revoked"]
+    account: str | None = None
+    selection: Literal["all", "selected"] | None = None
+    contents: Literal["read", "write"] | None = None
+    settings_url: str | None = None
+
+
 class GitHubConnections(BaseModel):
+    # Keyed by GitHub App ID. Null means GitHub could not verify the list.
+    installations: dict[str, list[GitAppInstallation] | None] = Field(default_factory=dict)
     connections: list[SolutionGitSource]
+    access: dict[str, GitHubConnectionAccess] = Field(default_factory=dict)
 
 
 class GitHubConnectionUpdate(BaseModel):
@@ -738,3 +817,14 @@ class MagicLoginPresentation(BaseModel):
 
 class MagicLoginRedeemResponse(BaseModel):
     redirect_path: str
+
+
+class InstanceDrainStatus(BaseModel):
+    generation: UUID | None
+    draining: bool
+    ready_to_stop: bool
+    in_flight: int
+    pending_sync: int
+    platform_jobs: int
+    services: int
+    awaiting_replicas: int

@@ -325,7 +325,7 @@ describe("FormShareDialog", () => {
 		});
 	});
 
-	it("loads HMAC secret management in its own tab", async () => {
+	it("opts a form in to showing signed embed execution details", async () => {
 		mockAuthFetch
 			.mockResolvedValueOnce(jsonResponse(unpublished))
 			.mockResolvedValueOnce(jsonResponse(review))
@@ -346,17 +346,33 @@ describe("FormShareDialog", () => {
 		expect(
 			await screen.findByText("No embed secrets configured."),
 		).toBeInTheDocument();
-		expect(
-			screen.getAllByRole("tab", { selected: true }).map(tab => tab.textContent),
-		).toEqual(["HMAC"]);
-		expect(screen.getByRole("tablist")).toHaveAttribute("data-variant", "line");
+		const sharingTabs = screen.getByRole("tablist", { name: "Form Sharing Methods" });
+		expect(within(sharingTabs).getByRole("tab", { selected: true })).toHaveTextContent("HMAC");
+		expect(sharingTabs).toHaveAttribute("data-variant", "line");
 		expect(screen.getByRole("button", { name: /Example Embed Code/ })).toHaveAttribute("aria-expanded", "false");
 		expect(mockAuthFetch).toHaveBeenCalledWith(
 			"/api/forms/form-1/embed-secrets",
 		);
 		expect(
 			screen.queryByRole("heading", { name: "Confirmation Message" }),
-		).not.toBeInTheDocument();
+		).toBeInTheDocument();
+		const toggle = screen.getByRole("switch", {
+			name: "Show Execution After Submission",
+		});
+		expect(toggle).not.toBeChecked();
+		mockAuthFetch.mockResolvedValueOnce(
+			jsonResponse({ ...form, show_execution_after_signed_embed: true }),
+		);
+		await user.click(toggle);
+		await waitFor(() => expect(toggle).toBeChecked());
+		expect(screen.queryByRole("heading", { name: "Confirmation Message" })).not.toBeInTheDocument();
+		expect(mockAuthFetch).toHaveBeenCalledWith(
+			"/api/forms/form-1",
+			expect.objectContaining({
+				method: "PATCH",
+				body: JSON.stringify({ show_execution_after_signed_embed: true }),
+			}),
+		);
 	});
 
 	it("automatically saves Website Restrictions for a published embed", async () => {

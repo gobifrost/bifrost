@@ -75,6 +75,13 @@ def _eval_node(
     # References
     if isinstance(node, dict):
         keys = set(node.keys())
+        if keys == {"exists"}:
+            resolver = resolvers.get("exists")
+            # Existence predicates require the opt-in permission-aware lookup
+            # resolver.  The pure evaluator has no database authority, so a
+            # missing resolver is deliberately a denial rather than an error
+            # or a raw, policy-bypassing lookup.
+            return False if resolver is None else resolver(node["exists"])
         if keys == {"row"}:
             return _resolve_row_path(row, node["row"])
         if keys == {"user"}:

@@ -402,7 +402,9 @@ def get_mcp_asgi_app():
     )
 
     async def mcp_endpoint(scope, receive, send):
-        await session_manager.handle_request(scope, receive, send)
+        from src.core.maintenance_http import serve_mcp
+
+        await serve_mcp(session_manager.handle_request, scope, receive, send)
 
     mcp_app = Starlette(
         routes=[
@@ -512,6 +514,7 @@ async def update_mcp_config(
         allowed_tool_ids=request.allowed_tool_ids,
         blocked_tool_ids=request.blocked_tool_ids,
         updated_by=current_user.email,
+        user_id=current_user.user_id,
     )
 
     # The request-scoped DB dependency commits after the response is sent.

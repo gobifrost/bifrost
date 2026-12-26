@@ -102,6 +102,8 @@ def read_workspace_bundle(solution: Solution, workspace: Path) -> SolutionBundle
     # The descriptor carries the bundle's declared version (Task 20) — read it
     # the same way zip_install does, so a connected sync records versions too.
     version = definition.descriptor.version if definition.descriptor is not None else None
+    module_name = definition.descriptor.module_name if definition.descriptor is not None else None
+    sdk_export_paths = dict(definition.descriptor.exports) if definition.descriptor is not None else {}
     return SolutionBundle(
         solution=solution,
         python_files=_collect_python_files(workspace, definition=definition),
@@ -121,6 +123,8 @@ def read_workspace_bundle(solution: Solution, workspace: Path) -> SolutionBundle
         connection_schemas=definition.connection_entries(),
         events=definition.entries("events"),
         version=version,
+        module_name=module_name,
+        sdk_export_paths=sdk_export_paths,
         # README.md at the repo root → Solution.readme (deploy-owned full-replace;
         # absent => cleared). Read straight off the checkout dir, same mechanism as
         # the manifest collectors above.

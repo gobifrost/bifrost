@@ -26,22 +26,22 @@ def _save_expired(isolated_credentials, api_url: str) -> None:
 
 
 def _fake_client(api_url: str, responder):
-    class FakeAsyncClient:
+    class FakeClient:
         def __init__(self, *, base_url, timeout):
             assert base_url == api_url
             assert timeout == 30.0
 
-        async def __aenter__(self):
+        def __enter__(self):
             return self
 
-        async def __aexit__(self, *_args):
+        def __exit__(self, *_args):
             return None
 
-        async def post(self, path, *, json):
+        def post(self, path, *, json):
             assert path == "/auth/refresh"
             return responder()
 
-    return FakeAsyncClient
+    return FakeClient
 
 
 @pytest.mark.parametrize("status", [500, 503, 599])
@@ -55,7 +55,7 @@ async def test_refresh_5xx_raises_unavailable_instead_of_dropping_credentials(
     _save_expired(isolated_credentials, api_url)
     monkeypatch.setattr(
         client_mod.httpx,
-        "AsyncClient",
+        "Client",
         _fake_client(
             api_url,
             lambda: httpx.Response(
@@ -87,7 +87,7 @@ async def test_transport_failure_raises_unavailable(
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(
-        client_mod.httpx, "AsyncClient", _fake_client(api_url, _explode)
+        client_mod.httpx, "Client", _fake_client(api_url, _explode)
     )
 
     with pytest.raises(client_mod.BifrostUnavailableError):
@@ -106,7 +106,7 @@ async def test_refresh_4xx_still_returns_none(
     _save_expired(isolated_credentials, api_url)
     monkeypatch.setattr(
         client_mod.httpx,
-        "AsyncClient",
+        "Client",
         _fake_client(
             api_url,
             lambda: httpx.Response(
@@ -143,7 +143,7 @@ def test_cli_outage_keeps_credentials_and_reports_retry(
             failure, request=httpx.Request("POST", f"{api_url}/auth/refresh")
         )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", _fake_client(api_url, respond))
+    monkeypatch.setattr(client_mod.httpx, "Client", _fake_client(api_url, respond))
 
     async def unexpected_login(*_args):
         pytest.fail("An outage must never start interactive login")
@@ -181,7 +181,7 @@ def test_rejected_refresh_still_starts_login(isolated_credentials, monkeypatch) 
     _save_expired(isolated_credentials, api_url)
     monkeypatch.setattr(
         client_mod.httpx,
-        "AsyncClient",
+        "Client",
         _fake_client(
             api_url,
             lambda: httpx.Response(

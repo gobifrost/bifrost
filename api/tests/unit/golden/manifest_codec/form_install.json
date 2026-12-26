@@ -28,6 +28,7 @@
   "roles": [
     "<volatile>"
   ],
+  "show_execution_after_signed_embed": false,
   "workflow_function_name": "rt_form_install",
   "workflow_id": "<volatile>",
   "workflow_path": "workflows/rt_form_install.py"

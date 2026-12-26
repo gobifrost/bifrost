@@ -37,7 +37,11 @@ from src.models.orm import (
 )
 from src.services.roi_settings_service import ROISettingsService
 from src.services.authorization.enforce import load_caller
-from src.services.authorization.report_scope import report_scope
+from src.services.authorization.report_scope import (
+    daily_metrics_filter,
+    daily_metrics_sum,
+    report_scope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +78,7 @@ async def get_roi_summary(
 
     Organization filtering is controlled via the scope query param:
     - If param is omitted: returns platform-wide metrics (all organizations)
-    - If param is 'global': returns only global metrics (org_id IS NULL)
+    - If param is 'global': returns only runs outside every organization
     - If param is UUID: returns metrics for that specific organization
 
     Args:
@@ -95,15 +99,15 @@ async def get_roi_summary(
 
         # Build query
         query = select(
-            func.sum(ExecutionMetricsDaily.execution_count).label("total_executions"),
-            func.sum(ExecutionMetricsDaily.success_count).label("successful_executions"),
-            func.sum(ExecutionMetricsDaily.total_time_saved).label("total_time_saved"),
-            func.sum(ExecutionMetricsDaily.total_value).label("total_value"),
+            daily_metrics_sum(reach, ExecutionMetricsDaily.execution_count).label("total_executions"),
+            daily_metrics_sum(reach, ExecutionMetricsDaily.success_count).label("successful_executions"),
+            daily_metrics_sum(reach, ExecutionMetricsDaily.total_time_saved).label("total_time_saved"),
+            daily_metrics_sum(reach, ExecutionMetricsDaily.total_value).label("total_value"),
         ).where(
             ExecutionMetricsDaily.date >= start_date,
             ExecutionMetricsDaily.date <= end_date,
         )
-        predicate = reach.where(ExecutionMetricsDaily.organization_id)
+        predicate = daily_metrics_filter(reach)
         if predicate is not None:
             query = query.where(predicate)
 
@@ -379,10 +383,10 @@ async def get_roi_trends(
         query = (
             select(
                 date_group.label("period"),
-                func.sum(ExecutionMetricsDaily.execution_count).label("execution_count"),
-                func.sum(ExecutionMetricsDaily.success_count).label("success_count"),
-                func.sum(ExecutionMetricsDaily.total_time_saved).label("time_saved"),
-                func.sum(ExecutionMetricsDaily.total_value).label("value"),
+                daily_metrics_sum(reach, ExecutionMetricsDaily.execution_count).label("execution_count"),
+                daily_metrics_sum(reach, ExecutionMetricsDaily.success_count).label("success_count"),
+                daily_metrics_sum(reach, ExecutionMetricsDaily.total_time_saved).label("time_saved"),
+                daily_metrics_sum(reach, ExecutionMetricsDaily.total_value).label("value"),
             )
             .where(
                 ExecutionMetricsDaily.date >= start_date,
@@ -392,7 +396,7 @@ async def get_roi_trends(
             .order_by(date_group)
         )
 
-        predicate = reach.where(ExecutionMetricsDaily.organization_id)
+        predicate = daily_metrics_filter(reach)
         if predicate is not None:
             query = query.where(predicate)
 

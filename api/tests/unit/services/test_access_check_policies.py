@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import delete, event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared import access_checks
@@ -19,6 +21,7 @@ from src.models.orm.tables import Table
 from src.models.orm.users import Role, User, UserRole
 from src.services.access_check_policies import (
     enforced_policy_principal,
+    load_policy_user_principal,
     policy_principal_at_target,
     project_policy_principal,
     record_table_policy,
@@ -47,6 +50,29 @@ AUTHORITY_RULE = {
 
 def _policies(*rules: dict) -> TablePolicies:
     return TablePolicies.model_validate({"policies": list(rules)})
+
+
+def _runtime_principal(user: User, *, kind: Any = "workflow_execution", registered: bool = True) -> UserPrincipal:
+    context = AuthorizationContext(
+        user_id=user.id,
+        home_organization_id=user.organization_id,
+        base_role_id=uuid4(),
+        is_external=False,
+        base_permissions=frozenset(),
+    )
+    principal = UserPrincipal(user_id=user.id, email=user.email, organization_id=user.organization_id)
+    principal.runtime_authority = RuntimeAuthority(
+        kind=kind,
+        credential_id=uuid4(),
+        run_user=RunUser(user.id, context, None, is_active=True),
+        powers=Powers(WorkflowPermissionMode.FULL, ()) if registered else None,
+        acting_user_id=user.id,
+        organization_id=user.organization_id,
+        workflow_id=uuid4() if registered else None,
+        started_by_user_id=user.id,
+        root_execution_id=uuid4(),
+    )
+    return principal
 
 
 @pytest_asyncio.fixture
@@ -164,25 +190,7 @@ async def test_only_registered_workflow_runs_match_workflow_rules(
     db_session, world, kind, registered, allowed,
 ) -> None:
     user = world["original"]
-    context = AuthorizationContext(
-        user_id=user.id,
-        home_organization_id=user.organization_id,
-        base_role_id=uuid4(),
-        is_external=False,
-        base_permissions=frozenset(),
-    )
-    principal = UserPrincipal(user_id=user.id, email=user.email, organization_id=user.organization_id)
-    principal.runtime_authority = RuntimeAuthority(
-        kind=kind,
-        credential_id=uuid4(),
-        run_user=RunUser(user.id, context, None, is_active=True),
-        powers=Powers(WorkflowPermissionMode.FULL, ()) if registered else None,
-        acting_user_id=user.id,
-        organization_id=user.organization_id,
-        workflow_id=uuid4() if registered else None,
-        started_by_user_id=user.id,
-        root_execution_id=uuid4(),
-    )
+    principal = _runtime_principal(user, kind=kind, registered=registered)
     projected = await policy_principal_at_target(db_session, principal, user.organization_id)
     policies = _policies({"name": "runs", "actions": ["create"], "when": {"authority": "workflow"}})
     assert evaluate_action("create", policies, {}, projected) is allowed
@@ -348,3 +356,41 @@ async def test_verified_runtime_recording_reuses_its_verified_policy_subject(
     assert note.decision is not None
     assert note.decision[1].outcome == "success"
     assert note.facts["today"] is note.facts["model"] is True
+
+
+async def test_a_run_users_policy_facts_are_one_current_read(db_session, world) -> None:
+    """Each table call decides from this read, so it is one statement and it
+    sees a role change at once, without the role cache."""
+    execution = _runtime_principal(world["actor"])
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        statements.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        before = await policy_principal_at_target(db_session, execution, world["org"].id)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert len(statements) == 1
+    assert (before.user_id, before.email, before.organization_id) == (
+        world["actor"].id, world["actor"].email, world["org"].id,
+    )
+    assert world["hr"].name in before.role_names
+    assert before.is_superuser is False
+
+    await db_session.execute(delete(UserRole).where(UserRole.user_id == world["actor"].id))
+    after = await policy_principal_at_target(db_session, execution, world["org"].id)
+    assert world["hr"].name not in after.role_names
+
+
+async def test_a_run_user_without_roles_or_who_is_gone(db_session, world) -> None:
+    assert await load_policy_user_principal(db_session, uuid4(), frozenset()) is None
+
+    await db_session.execute(delete(UserRole).where(UserRole.user_id == world["original"].id))
+    principal = await load_policy_user_principal(db_session, world["original"].id, frozenset())
+
+    assert principal is not None
+    assert (principal.role_ids, principal.role_names, principal.is_superuser) == ([], [], False)

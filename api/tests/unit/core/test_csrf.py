@@ -3,6 +3,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from src.core.csrf import CSRFMiddleware
 from src.core.security import create_access_token, create_embed_access_token
@@ -128,3 +129,33 @@ def test_marker_cookie_still_needs_csrf_without_a_matching_bearer(client, tokens
     assert _post(client, {'access_token': marker, 'impersonation_token': marker}) == 403
     assert _post(client, {'access_token': tokens['human'], 'impersonation_token': ''},
                  {'Authorization': 'Bearer '}) == 403
+
+
+def test_an_unsafe_request_without_cookies_needs_no_proof_and_no_token_decode(client, monkeypatch):
+    """Nothing ambient authorizes it, so the token it carries is left to authentication."""
+    from src.core import auth
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError('decoded a token')
+
+    monkeypatch.setattr(auth, 'decode_token', refuse)
+    assert client.post('/api/example', headers={'Authorization': 'Bearer anything'}).status_code == 200
+    assert client.post('/api/example').status_code == 200
+
+
+def test_the_middleware_is_plain_asgi():
+    """``BaseHTTPMiddleware`` costs every request a task and a response stream."""
+    assert not issubclass(CSRFMiddleware, BaseHTTPMiddleware)
+
+
+async def test_a_websocket_scope_passes_through():
+    seen = []
+
+    async def downstream(scope, receive, send):
+        seen.append(scope['type'])
+
+    async def unused(*_args):
+        raise AssertionError('the middleware answered')
+
+    await CSRFMiddleware(downstream)({'type': 'websocket', 'headers': []}, unused, unused)
+    assert seen == ['websocket']

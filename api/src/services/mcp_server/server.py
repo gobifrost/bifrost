@@ -434,53 +434,8 @@ def get_system_tools() -> list[dict[str, Any]]:
     Used by /api/tools endpoint and agent executor for LLM tool definitions.
     """
     import inspect
-    from typing import get_origin, get_args, Union
 
-    def python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
-        """Convert Python type annotation to JSON Schema."""
-        if annotation is inspect.Parameter.empty or annotation is None:
-            return {"type": "string"}
-
-        # Handle Optional types (Union[X, None])
-        origin = get_origin(annotation)
-        if origin is Union:
-            args = [a for a in get_args(annotation) if a is not type(None)]
-            if len(args) == 1:
-                return python_type_to_json_schema(args[0])
-
-        # Basic type mappings
-        if annotation is str:
-            return {"type": "string"}
-        elif annotation is int:
-            return {"type": "integer"}
-        elif annotation is float:
-            return {"type": "number"}
-        elif annotation is bool:
-            return {"type": "boolean"}
-        elif annotation is dict or origin is dict:
-            schema: dict[str, Any] = {"type": "object"}
-            if origin is dict:
-                args = get_args(annotation)
-                if len(args) == 2:
-                    schema["additionalProperties"] = python_type_to_json_schema(args[1])
-            else:
-                schema["additionalProperties"] = True
-            return schema
-        elif annotation is list or origin is list:
-            # Gemini rejects array schemas without `items`; OpenAI/Anthropic
-            # accept the field, so emit it unconditionally.
-            array_schema: dict[str, Any] = {"type": "array"}
-            if origin is list:
-                args = get_args(annotation)
-                if args:
-                    array_schema["items"] = python_type_to_json_schema(args[0])
-                else:
-                    array_schema["items"] = {"type": "string"}
-            else:
-                array_schema["items"] = {"type": "string"}
-            return array_schema
-
-        return {"type": "string"}
+    from src.services.execution.type_inference import build_json_schema
 
     tools = []
     for module in TOOL_MODULES:
@@ -503,22 +458,16 @@ def get_system_tools() -> list[dict[str, Any]]:
                 }
 
                 if func:
-                    sig = inspect.signature(func)
+                    # The tool modules postpone annotations, so they arrive as strings.
+                    sig = inspect.signature(func, eval_str=True)
                     params = list(sig.parameters.items())
                     # Skip first param (context)
                     for param_name, param in params[1:]:
-                        prop = python_type_to_json_schema(param.annotation)
+                        prop = build_json_schema(param.annotation)
                         parameters["properties"][param_name] = prop
                         # Required if no default value
                         if param.default is inspect.Parameter.empty:
                             parameters["required"].append(param_name)
-
-                if tool_id == "bifrost_workflow_execute":
-                    # Workflow input names and JSON values are defined by the target workflow.
-                    parameters["properties"]["params"] = {
-                        "type": "object",
-                        "additionalProperties": True,
-                    }
 
                 if tool_id == "search_knowledge":
                     from src.services.knowledge.search_budget import (

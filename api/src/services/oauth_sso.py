@@ -615,7 +615,7 @@ class OAuthService:
         await self.db.flush()
 
         logger.info(
-            f"Linked OAuth account: {user_info.provider} for user {user.email}",
+            f"Linked OAuth account: {user_info.provider}",
             extra={
                 "user_id": str(user.id),
                 "provider": user_info.provider,

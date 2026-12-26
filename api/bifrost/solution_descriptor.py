@@ -18,7 +18,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from bifrost.solution_sdk_metadata import (
+    normalize_module_name,
+    validate_module_name,
+    validate_sdk_exports,
+)
 
 DESCRIPTOR_FILENAME = "bifrost.solution.yaml"
 
@@ -69,6 +75,30 @@ class SolutionDescriptor(BaseModel):
     # Path to a solution icon image (png/jpeg/svg) relative to the workspace
     # root, e.g. "assets/icon.svg". Shown on the /solutions catalog cards.
     logo: str | None = None
+    # Stable namespace used by generated Python SDK imports.  Omitted means
+    # the portable slug-derived snake-case name.
+    module_name: str | None = None
+    # Explicit SDK module alias -> importable Python source path.  Only
+    # ``@export async`` functions in these files become public SDK functions.
+    exports: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("module_name")
+    @classmethod
+    def _validate_module_name(cls, value: str | None) -> str | None:
+        if value is not None:
+            validate_module_name(value)
+        return value
+
+    @field_validator("exports")
+    @classmethod
+    def _validate_exports(cls, value: dict[str, str]) -> dict[str, str]:
+        return validate_sdk_exports(value)
+
+    @model_validator(mode="after")
+    def _default_module_name(self) -> "SolutionDescriptor":
+        if self.module_name is None:
+            self.module_name = normalize_module_name(self.slug)
+        return self
 
 
 def is_solution_workspace(path: Path | str) -> bool:

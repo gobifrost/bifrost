@@ -201,6 +201,7 @@ class FormIndexer:
             # Update definition fields from file
             "name": name,
             "description": form_data.get("description"),
+            "show_execution_after_signed_embed": form_data.get("show_execution_after_signed_embed", False),
             "confirmation_markdown": form_data.get(
                 "confirmation_markdown", "## Form submitted\n\nThank you!"
             ),
@@ -221,6 +222,7 @@ class FormIndexer:
             id=form_id,
             name=name,
             description=form_data.get("description"),
+            show_execution_after_signed_embed=form_data.get("show_execution_after_signed_embed", False),
             confirmation_markdown=form_data.get(
                 "confirmation_markdown", "## Form submitted\n\nThank you!"
             ),

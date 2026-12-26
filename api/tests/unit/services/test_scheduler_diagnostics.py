@@ -348,3 +348,35 @@ async def test_rejects_unpublished_log_levels(
             code="unsafe",
             message="must not publish",
         )
+
+
+async def test_replica_acknowledges_only_after_sync_response_finishes(
+    db_session: AsyncSession, diagnostics_context: None,
+) -> None:
+    from src.services import maintenance
+
+    replica_id = f"drain-{uuid4().hex}"
+    generation = (await maintenance.transition(db_session)).generation
+    await db_session.commit()
+    assert generation is not None
+    token = object()
+    maintenance.active_responses.add(token)
+    try:
+        for expected in (None, generation):
+            await diagnostics.heartbeat_scheduler_replica(
+                replica_id=replica_id, hostname="test", pid=1, runs_platform_jobs=False,
+                started_at=datetime.now(timezone.utc),
+            )
+            ack = await db_session.scalar(text(
+                "SELECT drain_ack FROM scheduler_replicas WHERE id = :id"
+            ), {"id": replica_id})
+            assert ack == expected
+            maintenance.active_responses.discard(token)
+    finally:
+        maintenance.active_responses.discard(token)
+        await diagnostics.remove_scheduler_replica(replica_id)
+        from sqlalchemy import delete
+        from src.models.orm.config import SystemConfig
+
+        await db_session.execute(delete(SystemConfig).where(SystemConfig.id == maintenance._STATE_ID))
+        await db_session.commit()

@@ -34,6 +34,8 @@ from src.core.error_messages import format_exception_message
 from src.core.log_safety import ServiceLogFormatter, iter_log_ids
 from src.core.secret_string import redact_secrets, redact_stream_text
 from src.core.workflow_result import SerializationError
+from src.services.execution.virtual_import import is_workspace_source
+from src.services.execution.worker_stage import Stage, report
 
 logger = logging.getLogger(__name__)
 
@@ -606,6 +608,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
     # Set bifrost SDK context if available
     if BIFROST_CONTEXT_AVAILABLE:
         set_execution_context(context)
+        report(Stage.SDK_CONTEXT_READY)
         logger.info(
             "Execution startup: SDK context ready",
             extra={"execution_id": request.execution_id},
@@ -1197,7 +1200,9 @@ async def _execute_service_with_trace(
             workflow_basename = os.path.basename(workflow_module_file)
             record_basename = os.path.basename(record.pathname)
             is_workspace_log = (
-                "workspace" in record.pathname or "/repo/" in record.pathname
+                is_workspace_source(record.pathname)
+                or "workspace" in record.pathname
+                or "/repo/" in record.pathname
             )
             # System rows (starting/ready/stopping) are emitted by the
             # engine itself: same logger name as the service module but an
@@ -1494,12 +1499,20 @@ async def _execute_workflow_with_trace(
             is_script_log = record.name.startswith("script.")
             workflow_basename = os.path.basename(workflow_module_file)
             record_basename = os.path.basename(record.pathname)
-            is_workspace_log = "workspace" in record.pathname or "/repo/" in record.pathname
+            is_workspace_log = (
+                is_workspace_source(record.pathname)
+                or "workspace" in record.pathname
+                or "/repo/" in record.pathname
+            )
+            # The engine logs a failed run under the workflow's logger name but
+            # its own pathname. Those rows are part of the workflow's log.
+            is_engine_row = record.name == func.__module__
             # Keep transport/internal logs outside the handler lock, including
             # logs emitted on a credential-refresh thread while sending a row.
             return (
                 is_traceback or is_script_log
                 or record_basename == workflow_basename or is_workspace_log
+                or is_engine_row
             )
 
         def emit(self, record: logging.LogRecord) -> None:
@@ -1700,6 +1713,7 @@ async def _execute_workflow_with_trace(
         try:
             with _capture_locals_on_return(capture_code, capture_variables_from_locals):
                 # Run the workflow directly - isolation is provided by subprocess
+                report(Stage.RUNNING_WORKFLOW)
                 result = await _run_workflow_async()
         finally:
             # Clear context

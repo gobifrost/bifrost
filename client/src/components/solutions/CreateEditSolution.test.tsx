@@ -143,7 +143,7 @@ describe("CreateEditSolution — edit mode", () => {
 		expect(within(dialog).getByText("Not connected")).toBeInTheDocument();
 	});
 
-	it("PATCHes outbound and inbound access under the new keys", async () => {
+	it("PATCHes outbound, inbound, and SDK access independently", async () => {
 		mockUpdateSolution.mockResolvedValue(makeSolution());
 		const { user } = renderEdit(makeSolution());
 
@@ -159,12 +159,18 @@ describe("CreateEditSolution — edit mode", () => {
 			}),
 		);
 		await user.click(
+			within(dialog).getByRole("switch", {
+				name: /allow sdk access/i,
+			}),
+		);
+		await user.click(
 			within(dialog).getByRole("button", { name: /save changes/i }),
 		);
 		await waitFor(() =>
 			expect(mockUpdateSolution).toHaveBeenCalledWith("sol-1", {
 				allow_outbound_access: true,
 				allow_inbound_access: false,
+				allow_sdk_access: false,
 			}),
 		);
 	});
@@ -491,6 +497,39 @@ function collisionError(message: string): Error & { status: number } {
 }
 
 describe("CreateEditSolution — install collision prompt", () => {
+	it("passes the installer SDK access choice separately from inbound access", async () => {
+		vi.mocked(previewInstall).mockResolvedValue(makePreview());
+		vi.mocked(installSolution).mockResolvedValue(makeSolution());
+		const { user } = renderWithProviders(
+			<CreateEditSolution
+				mode={{
+					kind: "create",
+					destination: "solution",
+					file: new File(["zip"], "solution.zip", {
+						type: "application/zip",
+					}),
+					organizationId: null,
+				}}
+				open
+				onClose={vi.fn()}
+				onSaved={vi.fn()}
+			/>,
+		);
+
+		const install = await screen.findByTestId("confirm-install");
+		await waitFor(() => expect(install).toBeEnabled());
+		await user.click(
+			screen.getByRole("switch", { name: /allow sdk access/i }),
+		);
+		await user.click(install);
+
+		await waitFor(() =>
+			expect(installSolution).toHaveBeenCalledWith(
+				expect.objectContaining({ allowSdkAccess: false }),
+			),
+		);
+	});
+
 	it("passes explicit reactivate intent to zip installs", async () => {
 		vi.mocked(previewInstall).mockResolvedValue(makePreview());
 		vi.mocked(installSolution).mockResolvedValue(
@@ -1525,6 +1564,7 @@ describe("CreateEditSolution — repo install path", () => {
 				git_ref: "main",
 				git_tracking: "ref",
 				git_auto_deploy: "off",
+				allow_sdk_access: true,
 			}),
 		);
 		await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -1696,6 +1736,7 @@ it("installs from an explicitly selected private source in Global scope", async 
 			git_tracking: "branch",
 			git_auto_deploy: "off",
 			organization_id: null,
+			allow_sdk_access: true,
 		}),
 	);
 	await waitFor(() => expect(saved).toHaveBeenCalledOnce());

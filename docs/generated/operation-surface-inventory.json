@@ -12019,10 +12019,10 @@
     }
   ],
   "counts": {
-    "cli": 211,
+    "cli": 217,
     "manifest": 16,
     "mcp": 110,
-    "rest": 844,
+    "rest": 849,
     "sdk": 22
   },
   "schema_version": 1,
@@ -12304,6 +12304,16 @@
         "path": [
           "git",
           "connections",
+          "save-app"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "git",
+          "connections",
           "saved"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
@@ -12407,6 +12417,33 @@
         ],
         "reason": "Local authentication, source-control, or lifecycle command.",
         "status": "transport_only"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "maintenance",
+          "drain"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "maintenance",
+          "resume"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "maintenance",
+          "status"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
       },
       {
         "kind": "lifecycle",
@@ -12940,6 +12977,26 @@
           "solution",
           "sdk",
           "deployed-update"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "solution",
+          "sdk",
+          "discover"
+        ],
+        "reason": "CLI operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "kind": "operation",
+        "path": [
+          "solution",
+          "sdk",
+          "stubs"
         ],
         "reason": "CLI operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -14923,6 +14980,13 @@
       {
         "method": "POST",
         "operation_id": "",
+        "path": "/api/github/connections/app",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
         "path": "/api/github/connections/token",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -14931,6 +14995,13 @@
         "method": "PATCH",
         "operation_id": "",
         "path": "/api/github/connections/{source_id}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/github/connections/{source_id}/installation",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15960,6 +16031,27 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/platform-jobs/{job_id}/cancel",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/platform/maintenance/drain",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/platform/maintenance/resume/{generation}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "GET",
+        "operation_id": "",
+        "path": "/api/platform/maintenance/status",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

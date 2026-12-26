@@ -690,6 +690,20 @@ async def test_presign_uses_only_browser_stable_headers() -> None:
 
 
 @pytest.mark.asyncio
+async def test_presigned_put_signs_create_only_precondition() -> None:
+    client = transport_for(httpx.MockTransport(lambda request: httpx.Response(500, request=request)))
+    url = await client.generate_presigned_url(
+        "put_object",
+        Params={"Bucket": "bucket", "Key": "object", "IfNoneMatch": "*"},
+        ExpiresIn=60,
+    )
+
+    signed_headers = parse_qs(httpx.URL(url).query.decode())["X-Amz-SignedHeaders"][0]
+    assert signed_headers == "host;if-none-match"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_presigned_urls_are_usable_by_ordinary_http_clients() -> None:
     seen: list[httpx.Request] = []
 

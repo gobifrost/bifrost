@@ -688,6 +688,8 @@ async def test_signed_upload_requires_the_block_type_header():
         await store.signed_request("key", "PUT", response_content_type="text/plain")
     with pytest.raises(ValueError):
         await store.signed_request("key", "GET", content_type="text/plain")
+    with pytest.raises(ValueError, match="create-only"):
+        await store.signed_request("key", "PUT", create_only=True)
 
 
 @pytest.mark.asyncio

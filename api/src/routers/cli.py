@@ -834,8 +834,9 @@ async def sdk_integrations_refresh_token(
         )
 
     logger.info(
-        f"SDK refreshed OAuth token for '{log_safe(request.connection_name)}' "
-        f"by {current_user.email}"
+        "SDK refreshed OAuth token for %r",
+        log_safe(request.connection_name),
+        extra={"user_id": current_user.user_id},
     )
 
     return SDKIntegrationsRefreshTokenResponse(**result)

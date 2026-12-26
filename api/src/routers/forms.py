@@ -489,6 +489,7 @@ async def create_form(
     form = FormORM(
         name=request.name,
         description=request.description,
+        show_execution_after_signed_embed=request.show_execution_after_signed_embed,
         confirmation_markdown=request.confirmation_markdown,
         workflow_id=request.workflow_id,
         launch_workflow_id=request.launch_workflow_id,
@@ -895,6 +896,8 @@ async def update_form(
         form.name = request.name
     if "description" in request.model_fields_set:
         form.description = request.description
+    if request.show_execution_after_signed_embed is not None:
+        form.show_execution_after_signed_embed = request.show_execution_after_signed_embed
     if request.confirmation_markdown is not None:
         form.confirmation_markdown = request.confirmation_markdown
     if "workflow_id" in request.model_fields_set:
@@ -1616,8 +1619,8 @@ async def submit_form(
             agent_id=UUID(shared_ctx.agent_id) if shared_ctx.agent_id else None,
         )
         logger.info(
-            f"Form {log_safe(form_id)} scheduled by user {ctx.user.email}, "
-            f"execution_id={exec_id}, scheduled_at={scheduled_at.isoformat()}"
+            "Form %s scheduled at %s", log_safe(form_id), scheduled_at.isoformat(),
+            extra={"user_id": ctx.user.user_id, "execution_id": exec_id},
         )
         return FormExecutionResponse(
             mode="execution",
@@ -1711,7 +1714,7 @@ async def submit_form(
                     exc_info=True,
                 )
 
-            if ctx.user.grant == "hmac":
+            if ctx.user.grant == "hmac" and form.show_execution_after_signed_embed:
                 if not ctx.user.jti:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
@@ -1927,7 +1930,11 @@ async def execute_startup_workflow(
             lineage=accepted_lineage,
         )
 
-        logger.info(f"Launch workflow executed for form {log_safe(form_id)} by user {ctx.user.email}")
+        logger.info(
+            "Launch workflow executed for form %s",
+            log_safe(form_id),
+            extra={"user_id": ctx.user.user_id},
+        )
 
         handle, expires_at = await store_startup_result(
             form_id=str(form.id),

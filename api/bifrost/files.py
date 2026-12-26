@@ -577,6 +577,8 @@ class files:
         location: str = "uploads",
         scope: str | None = None,
         expires_in: int = 600,
+        *,
+        create_only: bool = False,
     ) -> dict:
         """
         Generate a presigned S3 URL for direct file upload or download.
@@ -590,6 +592,7 @@ class files:
                 URLs for files written via `files.write_bytes(..., location="workspace")`.
             scope: Org scope; provider-org override allowed.
             expires_in: URL lifetime in seconds, from 1 second through 7 days.
+            create_only: Require a signed conditional PUT. A deleted key can be recreated until expiry.
 
         Returns:
             dict with keys: url, path, expires_in, headers. Send all returned headers
@@ -615,10 +618,14 @@ class files:
                 "location": location,
                 "scope": effective_scope,
                 "expires_in": expires_in,
+                **({"create_only": True} if create_only else {}),
             },
         )
         raise_for_status_with_detail(response)
-        return response.json()
+        signed = response.json()
+        if create_only and httpx.Headers(signed.get("headers", {})).get("If-None-Match") != "*":
+            raise RuntimeError("Server did not return a create-only upload")
+        return signed
 
     @staticmethod
     async def upload(
@@ -630,6 +637,7 @@ class files:
         location: str = "workspace",
         scope: str | None = None,
         sha256: str | None = None,
+        create_only: bool = False,
     ) -> FileUploadResult:
         """Upload bytes or a known-length async stream to managed storage.
 
@@ -692,7 +700,8 @@ class files:
         effective_scope = resolve_scope(scope)
         solution_query = _solution_query()
         signed = await files.get_signed_url(
-            path, method="PUT", content_type=content_type, location=location, scope=effective_scope
+            path, method="PUT", content_type=content_type, location=location, scope=effective_scope,
+            create_only=create_only,
         )
         if size == 0 and not isinstance(body, bytes):
             await anext(body, None)

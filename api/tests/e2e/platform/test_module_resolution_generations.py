@@ -35,19 +35,19 @@ async def test_generation_fences_inflight_write_and_expired_token():
         current = await module_cache.get_module_resolution_generation(key)
         assert current != old
         await module_cache.set_module_resolution_cache(key, result, generation=current)
-        assert await module_cache.get_module_resolution_cache(key) == result
+        assert (await module_cache.read_module_resolution(key))[1] == result
         assert 0 < await redis.ttl(result_key) <= 86400
         assert 0 < await redis.ttl(generation_key) <= 86400
 
         # Token expiration must never make an old result current again (ABA).
         await redis.delete(generation_key)
-        assert await module_cache.get_module_resolution_cache(key) is None
+        assert (await module_cache.read_module_resolution(key))[1] is None
         renewed = await module_cache.get_module_resolution_generation(key)
         assert renewed not in {old, current}
-        assert await module_cache.get_module_resolution_cache(key) is None
+        assert (await module_cache.read_module_resolution(key))[1] is None
         await module_cache.set_module_resolution_cache(key, result, generation=current)
         assert json.loads(await redis.get(result_key))["generation"] == current
-        assert await module_cache.get_module_resolution_cache(key) is None
+        assert (await module_cache.read_module_resolution(key))[1] is None
 
         await module_cache.set_module_resolution_cache(
             key, {"kind": "not_found", "path": name}, generation=renewed,
@@ -86,7 +86,7 @@ async def test_bounded_metadata_evicts_old_generation_without_resurrecting_its_r
         await module_cache.set_module_resolution_cache(
             keys[0], stale_result, generation=current_generation,
         )
-        assert await module_cache.get_module_resolution_cache(keys[0]) == stale_result
+        assert (await module_cache.read_module_resolution(keys[0]))[1] == stale_result
         assert await redis.zcard(MODULE_RESOLUTION_INDEX_KEY) <= 2
         assert 0 < await redis.ttl(result_keys[0]) <= 86400
     finally:
@@ -243,7 +243,7 @@ async def test_rolling_upgrade_writers_share_the_generation_namespace():
         # This is the exact invalidation operation used by the prior release.
         rotated = uuid4().hex
         await redis.set(legacy_generation, rotated, ex=86400)
-        assert await module_cache.get_module_resolution_cache(key) is None
+        assert (await module_cache.read_module_resolution(key))[1] is None
 
         await redis.set(legacy_result, json.dumps({
             "generation": rotated, "result": {"kind": "namespace", "path": name},

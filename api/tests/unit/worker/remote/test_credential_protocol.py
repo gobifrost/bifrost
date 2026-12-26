@@ -169,8 +169,7 @@ async def test_a_remote_route_names_the_launcher_protocol_and_dispatch_is_fenced
 
     route = pool.credential_route()
     with (
-        patch.object(pool, "_write_context_to_redis", new_callable=AsyncMock),
-        patch.object(pool, "_write_active_execution_lease", new_callable=AsyncMock),
+        patch.object(pool, "_write_dispatch_records", new_callable=AsyncMock),
     ):
         active = {"execution_id": "exec-1", "workflow_id": None, "workflow_name": "w", "org_id": None,
                   "user_id": None, "user_name": None, "user_email": None, "sync": False, "event": None}

@@ -1615,6 +1615,7 @@ class TestRoundTrip:
         form = Form(
             id=form_id,
             name="Form Ref Test",
+            show_execution_after_signed_embed=True,
             workflow_id=str(wf_id),
             is_active=True,
             created_by="test",
@@ -1644,6 +1645,8 @@ class TestRoundTrip:
         assert str(form_id) in manifest_text, "Manifest should contain form UUID"
         assert str(wf_id) in manifest_text, "Manifest should contain workflow UUID reference"
 
+        assert "show_execution_after_signed_embed: true" in manifest_text
+
         # Pull back
         result = await sync_service.desktop_sync(confirm_deletes=True)
         assert result.success is True
@@ -1651,6 +1654,7 @@ class TestRoundTrip:
         # UUID should be preserved
         await db_session.refresh(form)
         assert str(form.workflow_id) == str(wf_id)
+        assert form.show_execution_after_signed_embed is True
 
     async def test_agent_with_tools_survives_round_trip(
         self,

@@ -28,6 +28,7 @@ from src.services.execution.memory_monitor import (
     memory_stop_growth_bytes,
 )
 from src.services.execution.template_process import TemplateProcess
+from src.worker.remote.solution_calls import SolutionCalls
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
 from src.worker.remote.protocol import (
@@ -40,7 +41,7 @@ from src.worker.remote.protocol import (
     FragmentAssembler,
     Hello,
     PayloadSerializationError,
-    fragment,
+    frames,
     new_nonce,
     sign_hello,
 )
@@ -207,6 +208,7 @@ class Launcher:
         self.pending_terminal: dict[str, dict[str, Any]] = {}
         self.pending_terminal_inventory: dict[str, dict[str, Any]] = {}
         self.template = TemplateProcess()
+        self.solution_calls = SolutionCalls(self)
         # Started with the launcher and kept, like the workflow template.
         self.agent_template = TemplateProcess(profile="agent")
         # Finished agent children by PID -> start time. If their template
@@ -240,8 +242,7 @@ class Launcher:
                 payload=payload,
             )
             sent = 0
-            for frame in fragment(envelope):
-                raw = frame.to_json()
+            for raw in frames(envelope):
                 try:
                     await self.socket.send(raw)
                 except asyncio.CancelledError:
@@ -266,7 +267,7 @@ class Launcher:
         try:
             await self.send(event)
         except PayloadSerializationError:
-            # Encoding fails before fragment() yields any frames. This event
+            # Encoding fails before frames() yields any frames. This event
             # cannot be replayed; transport failures still retain it for ACK.
             self.pending_terminal.pop(event_id, None)
             self.pending_terminal_inventory.pop(event_id, None)
@@ -316,6 +317,7 @@ class Launcher:
         )
         current, limit = effective_memory_sample()
         self.baseline_bytes = current
+        await self.solution_calls.start()
         self._monitor_task = self.task(self.monitor())
 
     async def hello(self, requirements: dict[str, Any]) -> None:
@@ -436,7 +438,9 @@ class Launcher:
         action, payload = request["action"], request["payload"]
         try:
             response: dict[str, Any] = {}
-            if action in ("workflow", "service"):
+            if action == "solution_reply":
+                self.solution_calls.deliver(payload)
+            elif action in ("workflow", "service"):
                 from src.core.telemetry import launch_span
 
                 context = payload["context"]
@@ -465,6 +469,8 @@ class Launcher:
                                   started_at=payload.get("started_at"),
                                   memory_request_bytes=payload.get("memory_request_bytes"))
                     self.track_child(child)
+                    if action == "workflow" and self.solution_calls.path:
+                        context["sdk_invocation_socket"] = self.solution_calls.path
                     work.put_nowait((child.execution_id, context))
                 response["pid"] = pid
             elif action in ("agent_run", "agent_summary"):
@@ -789,8 +795,9 @@ class Launcher:
                 reason = None
                 if child.timeout and time.monotonic() - child.started > child.timeout:
                     logger.warning(
-                        "Execution deadline reached for route %s (PID=%s, timeout=%ss)",
+                        "Execution deadline reached for route %s (PID=%s, timeout=%ss, last_stage=%s)",
                         child.route_id, child.pid, child.timeout,
+                        child.work.deadline_stage() if child.kind == "workflow" else child.kind,
                         extra={"execution_id": child.execution_id},
                     )
                     reason = ("TimeoutError", "Execution timed out")
@@ -840,6 +847,7 @@ class Launcher:
 
     async def stop(self) -> None:
         self.on_stop()
+        await self.solution_calls.stop()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

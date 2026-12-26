@@ -53,8 +53,17 @@ test("changes the run history window and previews a run from Maintenance", async
 	// Shortening it back asks first, because deletion is permanent.
 	await days.fill("30");
 	await days.blur();
+	// The archive toggles above each saved too, so their toasts may still be
+	// showing: tie this save to its own request rather than to toast text.
+	const confirmed = page.waitForResponse(response =>
+		response.request().method() === "PUT" &&
+		response.url().endsWith("/api/maintenance/run-retention/settings"),
+	);
 	await page.getByRole("button", { name: "Delete and save" }).click();
-	await expect(page.getByText("Run history settings saved")).toBeVisible();
+	const response = await confirmed;
+	expect(response.ok()).toBe(true);
+	expect((await response.json()).settings.days).toBe(30);
+	await expect(page.getByText("Run history settings saved").last()).toBeVisible();
 
 	await page.reload();
 	await expect(days).toHaveValue("30");

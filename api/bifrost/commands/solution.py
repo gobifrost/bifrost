@@ -95,6 +95,7 @@ async def _post_create_install_for_descriptor(
     client,
     descriptor: SolutionDescriptor,
     target_org_id: str | None,
+    allow_sdk_access: bool,
 ) -> Any:
     create = await client.post("/api/solutions", json={
         "slug": descriptor.slug,
@@ -102,6 +103,7 @@ async def _post_create_install_for_descriptor(
         "organization_id": target_org_id,
         "allow_outbound_access": descriptor.allow_outbound_access,
         "allow_inbound_access": descriptor.allow_inbound_access,
+        "allow_sdk_access": allow_sdk_access,
         "git_connected": descriptor.git_connected,
         "git_repo_url": descriptor.git_repo_url,
         "repo_subpath": descriptor.repo_subpath,
@@ -121,13 +123,14 @@ def _create_solution_workspace(
     version: str,
     allow_outbound_access: bool,
     allow_inbound_access: bool,
+    allow_sdk_access: bool,
     org: str | None,
     is_global: bool,
     api_url: str | None,
 ) -> None:
     workspace = pathlib.Path(path)
     descriptor_path = _write_solution_descriptor(
-        workspace, slug, name, version, allow_outbound_access, allow_inbound_access
+        workspace, slug, name, version, allow_outbound_access, allow_inbound_access,
     )
     descriptor = load_descriptor(workspace)
     remote_created = False
@@ -140,7 +143,9 @@ def _create_solution_workspace(
             api_url=selected_url,
         )
         target_org_id = await _resolve_install_org(client, org, is_global)
-        create = await _post_create_install_for_descriptor(client, descriptor, target_org_id)
+        create = await _post_create_install_for_descriptor(
+            client, descriptor, target_org_id, allow_sdk_access
+        )
         remote_created = True
         try:
             install = create.json()
@@ -176,6 +181,8 @@ def _create_solution_workspace(
               default=None, hidden=True, help="Deprecated: use --allow-outbound-access.")
 @click.option("--allow-inbound-access/--no-allow-inbound-access", "allow_inbound_access",
               default=None, help="Let other installs target this one via per-call solution refs.")
+@click.option("--allow-sdk-access/--no-allow-sdk-access", "allow_sdk_access",
+              default=None, help="Publish this install's SDK to other workflows and Solutions.")
 @click.option("--url", "api_url", default=None, help="Bifrost instance URL (default: current profile).")
 @org_option
 def create_cmd(
@@ -186,6 +193,7 @@ def create_cmd(
     allow_outbound_access: bool | None,
     legacy_global_repo_access: bool | None,
     allow_inbound_access: bool | None,
+    allow_sdk_access: bool | None,
     org: str | None,
     is_global: bool,
     api_url: str | None,
@@ -195,6 +203,7 @@ def create_cmd(
         path, slug, name, version,
         _resolve_outbound_flag(allow_outbound_access, legacy_global_repo_access),
         _resolve_inbound_flag(allow_inbound_access),
+        _resolve_inbound_flag(allow_sdk_access),
         org, is_global, api_url,
     )
 
@@ -235,6 +244,8 @@ def _resolve_optional_outbound_flag(new: bool | None, legacy: bool | None) -> bo
               default=None, hidden=True, help="Deprecated: use --allow-outbound-access.")
 @click.option("--allow-inbound-access/--no-allow-inbound-access", "allow_inbound_access",
               default=None, help="Let other installs target this one via per-call solution refs.")
+@click.option("--allow-sdk-access/--no-allow-sdk-access", "allow_sdk_access",
+              default=None, help="Publish this install's SDK to other workflows and Solutions.")
 @click.option("--url", "api_url", default=None, help="Bifrost instance URL (default: current profile).")
 @org_option
 def init_cmd(
@@ -245,6 +256,7 @@ def init_cmd(
     allow_outbound_access: bool | None,
     legacy_global_repo_access: bool | None,
     allow_inbound_access: bool | None,
+    allow_sdk_access: bool | None,
     org: str | None,
     is_global: bool,
     api_url: str | None,
@@ -254,6 +266,7 @@ def init_cmd(
         path, slug, name, version,
         _resolve_outbound_flag(allow_outbound_access, legacy_global_repo_access),
         _resolve_inbound_flag(allow_inbound_access),
+        _resolve_inbound_flag(allow_sdk_access),
         org, is_global, api_url,
     )
 
@@ -272,6 +285,8 @@ def init_cmd(
               default=None, hidden=True, help="Deprecated: use --allow-outbound-access.")
 @click.option("--allow-inbound-access/--no-allow-inbound-access", "allow_inbound_access",
               default=None, help="Let other installs target this one via per-call solution refs.")
+@click.option("--allow-sdk-access/--no-allow-sdk-access", "allow_sdk_access",
+              default=None, help="Publish this install's SDK to other workflows and Solutions.")
 @click.option("--url", "api_url", default=None, help="Bifrost instance URL (default: current profile).")
 @org_option
 def update_cmd(
@@ -281,6 +296,7 @@ def update_cmd(
     allow_outbound_access: bool | None,
     legacy_global_repo_access: bool | None,
     allow_inbound_access: bool | None,
+    allow_sdk_access: bool | None,
     org: str | None,
     is_global: bool,
     api_url: str | None,
@@ -309,12 +325,14 @@ def update_cmd(
         body["allow_outbound_access"] = outbound
     if allow_inbound_access is not None:
         body["allow_inbound_access"] = allow_inbound_access
+    if allow_sdk_access is not None:
+        body["allow_sdk_access"] = allow_sdk_access
     scope_selected = org is not None or is_global
 
     if not body and not scope_selected:
         raise click.UsageError(
             "Nothing to update: pass --name, --org/--global, "
-            "--allow-outbound-access, or --allow-inbound-access."
+            "--allow-outbound-access, --allow-inbound-access, or --allow-sdk-access."
         )
 
     async def _run() -> None:
@@ -336,6 +354,7 @@ def update_cmd(
             f"(name={updated.get('name')!r}, "
             f"allow_outbound_access={updated.get('allow_outbound_access')}, "
             f"allow_inbound_access={updated.get('allow_inbound_access')}, "
+            f"allow_sdk_access={updated.get('allow_sdk_access')}, "
             f"scope={'global' if not scope else scope})."
         )
 
@@ -422,8 +441,9 @@ def _deployment_options(git_ref: str | None, branch: str | None, latest_release:
 @click.option("--auto-deploy", type=_DEPLOY_FREQUENCIES, help="Opt into automatic updates for a branch or latest stable release.")
 @click.option("--connection", help="Saved GitHub connection name or ID in the install organization.")
 @click.option("--git-source-id", default=None, help="Authorized Solution GitHub App source UUID.")
+@click.option("--allow-sdk-access/--no-allow-sdk-access", default=True, help="Permit calls to published Python exports on a new installation.")
 @org_option
-def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str | None, branch: str | None, latest_release: bool, auto_deploy: str | None, git_source_id: str | None, connection: str | None, org: str | None, is_global: bool) -> None:
+def install_repo_cmd(repository_url: str, allow_sdk_access: bool, repo_subpath: str | None, git_ref: str | None, branch: str | None, latest_release: bool, auto_deploy: str | None, git_source_id: str | None, connection: str | None, org: str | None, is_global: bool) -> None:
     """Install from Git; local ``solution deploy`` is refused afterwards."""
 
     git_ref, deployment = _deployment_options(git_ref, branch, latest_release, auto_deploy)
@@ -440,6 +460,7 @@ def install_repo_cmd(repository_url: str, repo_subpath: str | None, git_ref: str
             "/api/solutions/install/from-repo",
             json={
                 "repo_url": repository_url,
+                **({} if allow_sdk_access else {"allow_sdk_access": False}),
                 "repo_subpath": repo_subpath,
                 "git_ref": git_ref,
                 **deployment,
@@ -2174,7 +2195,7 @@ async def _resolve_solution_install(
                 f"No install found for Solution slug {descriptor.slug!r} in {scope_label}."
             )
         create = await _post_create_install_for_descriptor(
-            client, descriptor, target_org_id
+            client, descriptor, target_org_id, allow_sdk_access=True
         )
         try:
             created = binding_from_install(
@@ -2827,7 +2848,9 @@ def deploy_cmd(
     default=False,
     help="Reactivate an existing inactive (uninstalled) install of the same slug rather than refusing.",
 )
+@click.option("--allow-sdk-access/--no-allow-sdk-access", default=True, help="Permit calls to published Python exports on a new installation.")
 def install_cmd(
+    allow_sdk_access: bool,
     zip_path: str,
     org: str | None,
     is_global: bool,
@@ -2882,6 +2905,8 @@ def install_cmd(
             form["replace_secrets"] = "true"
         if replace_data:
             form["replace_data"] = "true"
+        if not allow_sdk_access:
+            form["allow_sdk_access"] = "false"
         url = "/api/solutions/install"
         if reactivate:
             url += "?reactivate=true"
@@ -3704,12 +3729,106 @@ def installed_sdk_contract(app_dir: pathlib.Path) -> int | None:
     return contract if isinstance(contract, int) else None
 
 
-@click.group(name="sdk", help="Manage the app's vendored Bifrost SDK.")
+@click.group(name="sdk", help="Discover Solution SDKs and manage vendored App SDKs.")
 def sdk_group() -> None:
     pass
 
 
 solution_group.add_command(sdk_group)
+
+
+def render_solution_sdk_stub(
+    sdk_exports: Mapping[str, Mapping[str, Mapping[str, str]]],
+) -> str:
+    """Render a compact ``.pyi`` surface for deploy-discovered SDK exports.
+
+    The metadata is intentionally descriptive rather than executable. A stub
+    lets editors type-check a consuming workflow without importing the remote
+    Solution at authoring time.
+    """
+    lines = ["# Generated by `bifrost solution sdk stubs`. Do not edit.", "from typing import Any", ""]
+    namespaces: dict[str, list[tuple[str, str]]] = {}
+
+    for namespace, exports in sdk_exports.items():
+        for function_name, metadata in exports.items():
+            signature = metadata.get("signature", "")
+            if signature.endswith(")"):
+                signature += " -> Any"
+            namespaces.setdefault(namespace, []).append((function_name, signature))
+
+    for namespace, functions in sorted(namespaces.items()):
+        if namespace:
+            class_name = "_" + "".join(part.capitalize() for part in namespace.split("_"))
+            lines.append(f"class {class_name}:")
+            for function_name, signature in sorted(functions):
+                open_paren = 0
+                close_paren = signature.rfind(") -> ")
+                parameters = signature[open_paren + 1:close_paren]
+                return_type = signature[close_paren + len(") -> "):]
+                self_and_parameters = (
+                    "self" if not parameters else f"self, {parameters}"
+                )
+                lines.append(
+                    f"    async def {function_name}({self_and_parameters}) -> {return_type}: ..."
+                )
+            lines.extend(["", f"{namespace}: {class_name}", ""])
+        else:
+            for function_name, signature in sorted(functions):
+                lines.append(f"async def {function_name}{signature}: ...")
+            lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+async def _solution_sdk_metadata(solution_ref: str) -> dict[str, Any]:
+    client = BifrostClient.get_instance(require_auth=True)
+    solution_id = await RefResolver(client).resolve("solution", solution_ref)
+    response = await client.get(f"/api/solutions/{solution_id}")
+    response.raise_for_status()
+    solution = response.json()
+    exports = solution.get("sdk_exports", {})
+    if not isinstance(exports, dict):
+        raise click.ClickException("Solution SDK metadata returned an invalid sdk_exports value.")
+    return {
+        "solution_id": str(solution_id),
+        "slug": solution.get("slug"),
+        "module_name": solution.get("module_name"),
+        "allow_sdk_access": solution.get("allow_sdk_access", True),
+        "sdk_exports": exports,
+    }
+
+
+@sdk_group.command("discover")
+@click.argument("solution_ref")
+@json_output_option
+@click.pass_context
+def sdk_discover_cmd(ctx: click.Context, solution_ref: str) -> None:
+    """Show the public Python SDK discovered for a deployed Solution."""
+    output_result(asyncio.run(_solution_sdk_metadata(solution_ref)), ctx=ctx)
+
+
+@sdk_group.command("stubs")
+@click.argument("solution_ref")
+@click.option(
+    "--output",
+    "output_path",
+    type=click.Path(dir_okay=False, path_type=pathlib.Path),
+    help="Write the generated .pyi stub to this path instead of stdout.",
+)
+def sdk_stubs_cmd(solution_ref: str, output_path: pathlib.Path | None) -> None:
+    """Generate a typed ``.pyi`` stub for a deployed Solution SDK."""
+    metadata = asyncio.run(_solution_sdk_metadata(solution_ref))
+    if not metadata["allow_sdk_access"]:
+        raise click.ClickException(
+            "SDK access is disabled for this Solution; enable allow_sdk_access first."
+        )
+    stub = render_solution_sdk_stub(metadata["sdk_exports"])
+    if output_path is None:
+        click.echo(stub, nl=False)
+        return
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(stub, encoding="utf-8")
+    click.echo(f"Wrote {output_path}")
 
 
 @sdk_group.command(

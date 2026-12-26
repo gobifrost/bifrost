@@ -1,0 +1,13 @@
+{
+  "key": "pr:1800",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected GitHub installation discovery and recovery for existing connections and keeps Workspace Sync independent.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1800",
+      "https://github.com/gobifrost/bifrost/pull/1799"
+    ]
+  }
+}

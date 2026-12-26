@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Self
 
 from shared.jsonb_text import unstorable_jsonb_character
@@ -45,9 +46,18 @@ class SerializationError(ValueError):
 
 @dataclass(frozen=True)
 class EncodedWorkflowResult:
+    """A result encoded once, for every place it is written to."""
+
     json_text: str
-    value: Any
+    # PostgreSQL refuses an unstorable escape even under a key that a later
+    # duplicate overwrites, so the column gets the text without duplicates.
+    jsonb_text: str
     python_type: str
+
+    @cached_property
+    def value(self) -> Any:
+        """The result as a reader of the stored JSON gets it, decoded on demand."""
+        return json.loads(self.jsonb_text)
 
 
 def encode_workflow_result(
@@ -55,16 +65,15 @@ def encode_workflow_result(
 ) -> EncodedWorkflowResult:
     try:
         encoded = json.dumps(value, default=render, allow_nan=False)
-        normalized = json.loads(encoded)
     except Exception as exc:
         raise SerializationError.from_json_error(exc, subject=subject) from None
 
-    # Inspect the decoded value only when a suspect escape could survive
-    # last-wins normalization of duplicate JSON keys.
-    if (
-        (r"\u0000" in encoded or r"\ud" in encoded)
-        and _UNSTORABLE_ESCAPE.search(encoded)
-        and (reason := unstorable_jsonb_character(normalized))
-    ):
-        raise SerializationError(f"SerializationError: {subject} contains {reason}.")
-    return EncodedWorkflowResult(encoded, normalized, type(value).__name__)
+    stored = encoded
+    # Decode only when a suspect escape could survive last-wins normalization
+    # of duplicate JSON keys.
+    if (r"\u0000" in encoded or r"\ud" in encoded) and _UNSTORABLE_ESCAPE.search(encoded):
+        normalized = json.loads(encoded)
+        if reason := unstorable_jsonb_character(normalized):
+            raise SerializationError(f"SerializationError: {subject} contains {reason}.")
+        stored = json.dumps(normalized)
+    return EncodedWorkflowResult(encoded, stored, type(value).__name__)

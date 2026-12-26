@@ -102,10 +102,8 @@ sanitize_hostname() {
 
 # Derive a stable Netbird hostname for this worktree.
 compute_netbird_hostname() {
-    local repo_root
-    repo_root="$(git rev-parse --show-toplevel 2>/dev/null)"
     local base
-    base="$(basename "$repo_root")"
+    base="$(basename "$(pwd -P)")"
     sanitize_hostname "bifrost-debug-${base}"
 }
 
@@ -311,7 +309,7 @@ stack_is_running() {
 }
 
 print_header() {
-    echo "Worktree: $(git rev-parse --show-toplevel)"
+    echo "Worktree: $SCRIPT_DIR"
     echo "Project:  $COMPOSE_PROJECT_NAME"
 }
 
@@ -505,6 +503,7 @@ load_env_files
 # A foreground launcher owns the project through startup, use, and teardown.
 # `down` from another terminal may stop it; a second launcher cannot adopt it.
 if [ "${1:-up}" = up ]; then
+    require_flock
     exec {debug_session_lock_fd}>"$LOG_DIR/debug-stack.lock"
     if ! flock -n "$debug_session_lock_fd"; then
         echo "ERROR: another debug session owns this worktree's stack." >&2
@@ -520,6 +519,7 @@ fi
 # Ask the owner to exit first, then acquire its lock before explicit teardown.
 # This keeps `down` usable from another terminal without racing a new launcher.
 if [ "$1" = down ]; then
+    require_flock
     exec {debug_session_lock_fd}>"$LOG_DIR/debug-stack.lock"
     if ! flock -n "$debug_session_lock_fd"; then
         debug_owner_pid=$(<"$LOG_DIR/debug-session.pid")

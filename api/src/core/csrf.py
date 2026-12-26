@@ -13,11 +13,10 @@ CSRF protection since the token is not automatically included by browsers.
 
 import hmac
 import logging
-from typing import Awaitable, Callable
 
 from fastapi import Request, Response, status
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from shared.auth_cookies import read_access_cookie
 from shared.browser_impersonation import IMPERSONATION_COOKIE_NAME
@@ -71,7 +70,7 @@ CSRF_EXEMPT_PREFIXES = (
 )
 
 
-class CSRFMiddleware(BaseHTTPMiddleware):
+class CSRFMiddleware:
     """
     CSRF protection middleware for cookie-based authentication.
 
@@ -83,25 +82,41 @@ class CSRFMiddleware(BaseHTTPMiddleware):
 
     This allows API clients using Bearer tokens to work without CSRF,
     while protecting browser sessions that use cookies.
+
+    Plain ASGI: ``BaseHTTPMiddleware`` would run every request in a second
+    task and copy its response through a memory stream.
     """
 
-    async def dispatch(
-        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        """Process request and enforce CSRF protection where needed."""
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            refusal = await self._refusal(Request(scope))
+            if refusal is not None:
+                await refusal(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+    async def _refusal(self, request: Request) -> Response | None:
+        """The 403 for a request that needs a CSRF proof and lacks it."""
 
         # Only check unsafe methods
         if request.method not in UNSAFE_METHODS:
-            return await call_next(request)
+            return None
 
         # Check if path is exempt
         path = request.url.path
         if path in CSRF_EXEMPT_PATHS:
-            return await call_next(request)
+            return None
 
         # Check if path matches an exempt prefix
         if path.startswith(CSRF_EXEMPT_PREFIXES):
-            return await call_next(request)
+            return None
+
+        # No cookie, no ambient authority: SDK and API clients send none.
+        if "cookie" not in request.headers:
+            return None
 
         # Match the authentication dependency's parser and precedence. An
         # impersonation marker can override an ordinary bearer credential;
@@ -155,4 +170,4 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                     content={"detail": "CSRF token mismatch"},
                 )
 
-        return await call_next(request)
+        return None

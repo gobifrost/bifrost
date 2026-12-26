@@ -132,6 +132,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
 
     This is the core execution logic, isolated in the worker process.
     """
+    from src.services.execution.worker_stage import Stage, report
     from src.sdk.context import Caller, Organization
     from src.services.execution.engine import ExecutionRequest, execute
     from src.models.enums import ExecutionStatus
@@ -167,6 +168,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
 
     try:
         startup_log_ids = {"execution_id": execution_id}
+        report(Stage.PREPARING_MODULES)
         logger.info("Execution startup: preparing workspace modules", extra=startup_log_ids)
         # The shared execution boundary owns cache freshness so direct callers
         # and alternate worker paths cannot inherit stale workspace imports.
@@ -214,11 +216,13 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
                 try:
                     from src.core.module_cache_sync import get_module_sync
 
+                    report(Stage.READING_SOURCE)
                     logger.info("Execution startup: reading workflow source", extra=startup_log_ids)
                     cached = get_module_sync(file_path)
                     if cached:
                         loaded_code = cached["content"]
                         code_hash = _verify_entry_source(loaded_code, context_data)
+                        report(Stage.LOADING_MODULE)
                         logger.info("Execution startup: loading workflow module", extra=startup_log_ids)
                         workflow_func, metadata, load_error = load_workflow_from_db(
                             code=loaded_code,

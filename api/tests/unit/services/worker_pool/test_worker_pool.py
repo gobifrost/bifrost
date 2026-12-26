@@ -217,13 +217,13 @@ async def _clean(async_session_factory):
     await _clear_pool_state(async_session_factory)
 
 
-async def _accept_pool_run() -> str:
+async def _accept_pool_run(*, sync: bool = False) -> str:
     execution_id = str(uuid4())
     await _publish_pending(
         execution_id=execution_id, workflow_id=None, parameters={}, org_id=None,
         user_id="00000000-0000-0000-0000-000000000001", user_name="Dev", user_email="",
         form_id=None, startup=None, form_inputs={}, embed={}, api_key_id=None,
-        sync=False, is_platform_admin=True, file_path=None, lineage=None,
+        sync=sync, is_platform_admin=True, file_path=None, lineage=None,
     )
     return execution_id
 
@@ -414,12 +414,66 @@ async def test_claim_reserves_memory_before_its_assignment_commits(db) -> None:
 
 
 async def test_a_draining_worker_never_claims(db) -> None:
+    from src.models.orm.execution_workers import ExecutionWorkerClaim
+
     worker = await _job_worker(db.sessions, state="ready")
     assert await claims.begin_drain(worker.id, "idle")
-    await _accept_pool_run()
+    run_id = UUID(await _accept_pool_run())
 
     assert await _claim(worker.id) is None
     assert not await claims.begin_drain(worker.id, "idle")  # once only
+    async with db.sessions() as session:
+        # The run is untouched and still waits for another worker.
+        execution = await session.get(Execution, run_id)
+        dispatch = await session.scalar(select(WorkDispatch).where(WorkDispatch.subject_id == run_id))
+        claimed = await session.scalar(
+            select(ExecutionWorkerClaim).where(ExecutionWorkerClaim.subject_id == run_id)
+        )
+    assert execution.status == ExecutionStatus.PENDING
+    assert dispatch is not None and dispatch.assigned_worker_id is None
+    assert claimed is None
+    assert await _claim(await _static_executor("other")) is not None
+
+
+async def test_a_worker_drained_during_claim_leaves_the_run_pending(db, monkeypatch) -> None:
+    worker = await _job_worker(db.sessions, state="ready")
+    run_id = UUID(await _accept_pool_run())
+    claim_workflow_dispatch = claims.claim_workflow_dispatch
+
+    async def drain_before_workflow_claim(session, *, dispatch_id, execution_id):
+        assert await claims.begin_drain(worker.id, "idle")
+        return await claim_workflow_dispatch(
+            session, dispatch_id=dispatch_id, execution_id=execution_id
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(claims, "claim_workflow_dispatch", drain_before_workflow_claim)
+        assert await _claim(worker.id) is None
+
+    async with db.sessions() as session:
+        execution = await session.get(Execution, run_id)
+        assert execution.status == ExecutionStatus.PENDING
+
+    replacement = await _claim(await _static_executor("other"))
+    assert replacement is not None and replacement.subject_id == run_id
+
+
+async def test_a_claim_costs_a_fixed_number_of_statements(db) -> None:
+    from tests.helpers.statements import recorded_statements
+
+    worker_id = await _static_executor("static-1")
+    for _ in range(3):
+        await _accept_pool_run()
+
+    counts = []
+    for _ in range(3):
+        with recorded_statements() as statements:
+            assert await _claim(worker_id) is not None
+        counts.append(len(statements))
+
+    # Drain check (2), candidate, head of line, the run's own claim (2),
+    # claim record, worker.
+    assert counts == [8, 8, 8]
 
 
 async def test_chat_routine_waits_for_worker_that_rechecks_authorization(db) -> None:
@@ -1390,6 +1444,83 @@ async def test_claimed_setup_cannot_rewrite_another_workers_or_a_terminal_row(db
         assert execution is not None
         assert execution.workflow_name == "owned"
         assert execution.status == ExecutionStatus.FAILED
+
+
+async def test_a_claimed_run_is_prepared_and_completed_with_one_statement_each(db) -> None:
+    from src.repositories.executions import create_execution, update_execution
+    from tests.helpers.statements import recorded_statements
+
+    worker = await _static_executor("owner")
+    execution_id = await _accept_pool_run()
+    assert await _claim(worker) is not None
+    async with db.sessions() as session:
+        await session.execute(
+            update(Execution).where(Execution.id == UUID(execution_id)).values(status=ExecutionStatus.CANCELLING)
+        )
+        await session.commit()
+    person, agent, operator, impersonation = uuid4(), uuid4(), uuid4(), uuid4()
+    user = UUID("00000000-0000-0000-0000-000000000001")
+
+    async with db.sessions() as session:
+        with recorded_statements() as statements:
+            assert await create_execution(
+                execution_id=execution_id, workflow_name="prepared", parameters={"count": 2}, org_id=None,
+                user_id=str(user), user_name="Dev", execution_model="process", session=session,
+                lineage={"run_user_id": str(user), "started_by_user_id": str(user), "root_execution_id": str(person)},
+                impersonation_provenance={
+                    "impersonated_by_user_id": str(operator), "impersonation_session_id": str(impersonation),
+                },
+                execution_origin="agent", agent_id=str(agent), credential_version=2, owner_worker_id=worker,
+            )
+        assert len(statements) == 1
+        await session.commit()
+
+    async with db.sessions() as session:
+        prepared = await session.get(Execution, UUID(execution_id))
+    assert prepared.status == ExecutionStatus.CANCELLING  # not the caller's to change
+    assert (prepared.workflow_name, prepared.parameters, prepared.executed_by) == ("prepared", {"count": 2}, user)
+    assert (prepared.run_user_id, prepared.root_execution_id) == (user, person)
+    assert (prepared.impersonated_by_user_id, prepared.impersonation_session_id) == (operator, impersonation)
+    assert (prepared.execution_origin, prepared.agent_id, prepared.credential_version) == ("agent", agent, 2)
+    assert prepared.started_at is not None
+
+    async with db.sessions() as session:
+        with recorded_statements() as statements:
+            assert await update_execution(
+                execution_id, ExecutionStatus.SUCCESS, duration_ms=5,
+                # PostgreSQL would refuse the NUL that the later duplicate key replaces.
+                result={"text": "é😀", "size": 1.5, None: "a\x00b", "null": "kept"},
+                metrics={"peak_memory_bytes": 7}, session=session, owner_worker_id=worker,
+            )
+        assert len(statements) == 1
+        await session.commit()
+        completed = await session.get(Execution, UUID(execution_id))
+    assert (completed.status, completed.duration_ms) == (ExecutionStatus.SUCCESS, 5)
+    assert (completed.result, completed.result_type) == ({"text": "é😀", "size": 1.5, "null": "kept"}, "json")
+    assert completed.peak_memory_bytes == 7
+    assert completed.completed_at is not None
+
+
+async def test_a_run_prepared_without_lineage_keeps_what_its_row_recorded(db) -> None:
+    from src.repositories.executions import create_execution
+
+    worker = await _static_executor("owner")
+    execution_id = await _accept_pool_run()
+    assert await _claim(worker) is not None
+    user = UUID("00000000-0000-0000-0000-000000000001")
+    async with db.sessions() as session:
+        await session.execute(
+            update(Execution).where(Execution.id == UUID(execution_id)).values(run_user_id=user)
+        )
+        await session.commit()
+
+    assert await create_execution(
+        execution_id=execution_id, workflow_name="prepared", parameters={}, org_id=None,
+        user_id=str(user), user_name="Dev", lineage=None, owner_worker_id=worker,
+    )
+
+    async with db.sessions() as session:
+        assert (await session.get(Execution, UUID(execution_id))).run_user_id == user
 
 
 async def test_stale_remote_owner_cannot_commit_a_workflow_result(db) -> None:
@@ -3134,3 +3265,69 @@ def test_worker_job_leaves_cleanup_time_after_custom_physical_grace(monkeypatch)
     env = {entry["name"]: entry.get("value") for entry in pod["containers"][0]["env"]}
     assert env["BIFROST_WORKER_DRAIN_GRACE_SECONDS"] == "900"
     assert pod["terminationGracePeriodSeconds"] == 960
+
+
+@pytest.fixture
+async def isolated_maintenance(db):
+    from src.services import maintenance as instance
+
+    executions: list[UUID] = []
+    try:
+        yield executions
+    finally:
+        async with db.context() as session:
+            await session.execute(delete(Execution).where(Execution.id.in_(executions)))
+            await session.execute(delete(SystemConfig).where(SystemConfig.id == instance._STATE_ID))
+
+
+async def test_instance_drain_preserves_accepted_sync_and_holds_async_work(db, isolated_maintenance) -> None:
+    from fastapi import HTTPException
+    from src.services import maintenance as instance
+
+    worker = await _job_worker(db.sessions, state="ready")
+    queued = await _accept_pool_run()
+    accepted = await _accept_pool_run(sync=True)
+    isolated_maintenance.extend([UUID(queued), UUID(accepted)])
+    async with db.context() as session:
+        drain = await instance.transition(session)
+    try:
+        assert drain.pending_sync == 1
+        with pytest.raises(HTTPException) as refused:
+            await _accept_pool_run(sync=True)
+        assert refused.value.status_code == 503
+        assert refused.value.headers == {"Retry-After": "30"}
+        held = await _accept_pool_run()
+        isolated_maintenance.append(UUID(held))
+        claim = await _claim(worker.id)
+        assert claim and str(claim.subject_id) == accepted
+        assert await _claim(worker.id) is None
+        async with db.context() as session:
+            assert (await instance.status(session)).in_flight == drain.in_flight + 1
+            await session.execute(update(WorkDispatch).values(
+                created_at=datetime.now(timezone.utc) - work_dispatch.POOL_CLAIM_DEADLINE * 2
+            ))
+        await work_dispatch.reconcile_work_dispatches()
+    finally:
+        async with db.context() as session:
+            await instance.transition(session, resume=drain.generation)
+    await work_dispatch.reconcile_work_dispatches()
+    first = await _claim(worker.id)
+    second = await _claim(worker.id)
+    assert first and second
+    assert {str(first.subject_id), str(second.subject_id)} == {queued, held}
+    assert await _claim(worker.id) is None
+
+
+async def test_sync_intake_and_drain_fence_each_other_until_commit(db) -> None:
+    from sqlalchemy import func
+    from src.services import maintenance as instance
+
+    async with db.sessions() as intake, db.sessions() as operator:
+        await instance.admit_sync(intake)
+        assert not await operator.scalar(select(func.pg_try_advisory_xact_lock(instance._LOCK)))
+        await intake.commit()
+        drain = await instance.transition(operator)
+        assert drain.draining
+        assert not await intake.scalar(select(func.pg_try_advisory_xact_lock_shared(instance._LOCK)))
+        await operator.rollback()
+        assert not await instance.draining(intake)

@@ -9,16 +9,17 @@ the historical "Test Again Now" reader.
 from __future__ import annotations
 
 import copy
+from functools import cache
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Select, bindparam, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared import access_checks
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
 from shared.claims.registry import referenced_claim_names
-from shared.role_membership import RoleMemberships, effective_role_memberships
+from shared.role_membership import RoleMemberships, effective_role_memberships, memberships_statement
 from shared.role_cache import get_user_roles
 from src.core.principal import UserPrincipal
 from src.models.contracts.policies import FilePolicies, TablePolicies
@@ -28,6 +29,7 @@ from src.models.orm.organizations import Organization
 from src.models.orm.tables import Table
 from src.models.orm.users import User
 from src.services.authorization.explain import check_policy, load_powers, load_run_user
+from src.services.authorization.runtime import RuntimeAuthority
 
 
 async def load_policy_principal(
@@ -86,20 +88,26 @@ async def enforced_policy_principal(
     runtime = getattr(principal, "runtime_authority", None)
     if runtime is None:
         return principal
+    enforced, _memberships = await _load_run_user_principal(db, runtime)
+    return enforced
 
+
+async def _load_run_user_principal(
+    db: AsyncSession, runtime: RuntimeAuthority
+) -> tuple[UserPrincipal, RoleMemberships]:
     full = (
         runtime.kind in {"workflow_execution", "service_attempt"}
         and runtime.powers is not None
         and runtime.powers.mode is WorkflowPermissionMode.FULL
     )
-    enforced = await load_policy_user_principal(
+    loaded = await _load_policy_user(
         db,
         runtime.run_user.user_id,
         frozenset({"platform_admin"}) if full else frozenset(),
     )
-    if enforced is None:
+    if loaded is None:
         raise LookupError("the runtime's run user no longer exists")
-    return enforced
+    return loaded
 
 
 async def project_policy_principal(
@@ -120,10 +128,7 @@ async def project_policy_principal(
             db, principal.user_id
         )
     else:
-        roles = memberships.identities
-        ordered = sorted(roles.items(), key=lambda role: (role[1], role[0]))
-        role_ids = [role_id for role_id, _ in ordered]
-        role_names = [name for _, name in ordered]
+        role_ids, role_names = _by_name(memberships.identities)
     projected = copy.copy(principal)
     projected.role_ids = role_ids
     projected.role_names = role_names
@@ -134,21 +139,27 @@ async def project_policy_principal(
     return projected
 
 
+def _by_name(roles: dict[UUID, str]) -> tuple[list[UUID], list[str]]:
+    ordered = sorted(roles.items(), key=lambda role: (role[1], role[0]))
+    return [role_id for role_id, _ in ordered], [name for _, name in ordered]
+
+
 async def policy_principal_at_target(
     db: AsyncSession,
     principal: UserPrincipal,
     organization_id: UUID | None,
 ) -> UserPrincipal:
     """Project the table caller, retaining verified workflow origin across run-as."""
-    projected = await project_policy_principal(
-        db,
-        await enforced_policy_principal(db, principal),
-        organization_id,
-    )
     runtime = principal.runtime_authority
+    if runtime is None:
+        return await project_policy_principal(db, principal, organization_id)
+    enforced, memberships = await _load_run_user_principal(db, runtime)
+    projected = await project_policy_principal(
+        db, enforced, organization_id, memberships=memberships
+    )
     # Inline executions have no registered workflow. Services and agents can
     # carry a workflow ID for permissions without being workflow executions.
-    if runtime is not None and runtime.kind == "workflow_execution" and runtime.workflow_id is not None:
+    if runtime.kind == "workflow_execution" and runtime.workflow_id is not None:
         projected.policy_authorities = projected.policy_authorities | {"workflow"}
     return projected
 
@@ -162,28 +173,48 @@ async def load_policy_user_principal(
     run user, for deferred work (a ``files.move`` job) that enforces a policy
     for the user who requested it.
     """
-    row = (
-        await db.execute(
-            select(User.organization_id, User.email, User.is_external, Organization.is_provider)
-            .outerjoin(Organization, Organization.id == User.organization_id)
-            .where(User.id == user_id)
+    loaded = await _load_policy_user(db, user_id, policy_authorities)
+    return None if loaded is None else loaded[0]
+
+
+@cache
+def _policy_user_statement() -> Select[Any]:
+    """User ``:user_id``'s home facts, on one row per role they hold."""
+    roles = memberships_statement().subquery()
+    return (
+        select(
+            User.organization_id, User.email, User.is_external, Organization.is_provider,
+            roles.c.id, roles.c.name, roles.c.direct,
         )
-    ).one_or_none()
-    if row is None:
+        .outerjoin(Organization, Organization.id == User.organization_id)
+        .outerjoin(roles, true())
+        .where(User.id == bindparam("user_id"))
+    )
+
+
+async def _load_policy_user(
+    db: AsyncSession, user_id: UUID, policy_authorities: frozenset[str]
+) -> tuple[UserPrincipal, RoleMemberships] | None:
+    """``user_id``'s policy facts and role memberships, read together from the
+    database: a workflow's every table call decides from them."""
+    rows = (await db.execute(_policy_user_statement(), {"user_id": user_id})).all()
+    if not rows:
         return None
-    home, email, is_external, is_provider = row
-    role_ids, role_names = await get_user_roles(user_id, db)
-    return UserPrincipal(
+    home, email, is_external, is_provider = rows[0][:4]
+    memberships = RoleMemberships.from_rows(row[4:] for row in rows if row[4] is not None)
+    role_ids, role_names = _by_name(memberships.direct)
+    principal = UserPrincipal(
         user_id=user_id,
         email=email,
         organization_id=home,
-        is_superuser=PLATFORM_ADMIN_ROLE_ID in role_ids,
+        is_superuser=PLATFORM_ADMIN_ROLE_ID in memberships.direct,
         is_provider_org=bool(is_provider),
         is_external=bool(is_external),
-        role_ids=list(role_ids),
-        role_names=list(role_names),
+        role_ids=role_ids,
+        role_names=role_names,
         policy_authorities=policy_authorities,
     )
+    return principal, memberships
 
 
 def _has_role_args(node: Any, found: set[str]) -> None:

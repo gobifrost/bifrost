@@ -95,7 +95,7 @@ class ToolFilterMiddleware:
             logger.warning("MCP tools/list: No authenticated user, returning empty list")
             return []
 
-        user_email = token.claims.get("email", "unknown")
+        user_id = token.claims.get("user_id")
 
         agent_id = _get_agent_id_from_scope()
         if agent_id is None:
@@ -111,16 +111,13 @@ class ToolFilterMiddleware:
                 tool for tool in all_tools if tool.name in allowed_ids
             ]
             logger.info(
-                "MCP tools/list: Unscoped gateway returned %s tools for user %s",
+                "MCP tools/list: Unscoped gateway returned %s tools",
                 len(filtered_tools),
-                user_email,
+                extra={"user_id": user_id},
             )
             return filtered_tools
 
-        logger.info(
-            f"MCP tools/list: Filtering for user {user_email}, "
-            f"agent_id={agent_id}"
-        )
+        logger.info("MCP tools/list: Filtering for agent %s", agent_id, extra={"user_id": user_id})
 
         # Get accessible tool IDs from service
         try:
@@ -138,8 +135,9 @@ class ToolFilterMiddleware:
                 )
                 if agent_result is None:
                     logger.warning(
-                        f"MCP tools/list: Agent {agent_id} not found or access denied "
-                        f"for user {user_email}"
+                        "MCP tools/list: Agent %s not found or access denied",
+                        agent_id,
+                        extra={"user_id": user_id},
                     )
                     return []
                 accessible_ids = {t.id for t in agent_result.tools}
@@ -151,8 +149,10 @@ class ToolFilterMiddleware:
             ]
 
             logger.info(
-                f"MCP tools/list: Filtered {len(all_tools)} -> {len(filtered_tools)} tools "
-                f"for user {user_email}"
+                "MCP tools/list: Filtered %s -> %s tools",
+                len(all_tools),
+                len(filtered_tools),
+                extra={"user_id": user_id},
             )
 
             return filtered_tools
@@ -188,7 +188,7 @@ class ToolFilterMiddleware:
         if token is None:
             raise ToolError("Authentication required to call tools")
 
-        user_email = token.claims.get("email", "unknown")
+        user_id = token.claims.get("user_id")
 
         agent_id = _get_agent_id_from_scope()
         if agent_id is None:
@@ -204,19 +204,18 @@ class ToolFilterMiddleware:
                         raise ToolError(f"Access denied: You don't have permission to use '{tool_name}'")
                     return await call_next(context)
                 logger.warning(
-                    "MCP tools/call: Unscoped endpoint denied hidden tool '%s' "
-                    "for user %s",
+                    "MCP tools/call: Unscoped endpoint denied hidden tool %r",
                     tool_name,
-                    user_email,
+                    extra={"user_id": user_id},
                 )
                 raise ToolError(
                     f"Tool '{tool_name}' is not available on the unscoped MCP "
                     "endpoint. Use the Bifrost agent gateway tools."
                 )
             logger.info(
-                "MCP tools/call: Unscoped gateway authorized '%s' for user %s",
+                "MCP tools/call: Unscoped gateway authorized %r",
                 tool_name,
-                user_email,
+                extra={"user_id": user_id},
             )
             return await call_next(context)
 
@@ -244,16 +243,15 @@ class ToolFilterMiddleware:
 
             if tool_name not in accessible_ids:
                 logger.warning(
-                    f"MCP tools/call: Access denied for user {user_email} "
-                    f"to tool '{tool_name}'"
+                    "MCP tools/call: Access denied to tool %r",
+                    tool_name,
+                    extra={"user_id": user_id},
                 )
                 raise ToolError(
                     f"Access denied: You don't have permission to use '{tool_name}'"
                 )
 
-            logger.info(
-                f"MCP tools/call: User {user_email} authorized to call '{tool_name}'"
-            )
+            logger.info("MCP tools/call: Authorized to call %r", tool_name, extra={"user_id": user_id})
 
         except ToolError:
             raise

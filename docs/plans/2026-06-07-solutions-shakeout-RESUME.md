@@ -41,9 +41,7 @@ below) that turn several findings into real work — plus there are scenarios NO
   logged in). Sample solution workspace + scaffolded v2 app at `/tmp/bifrost-shakeout/mysol/`
   (apps/dashboard `npm install`ed). `npm run dev` from there serves at :5173 and WORKS
   (authed, calls the API) — the placeholder workflow ref 404s (F8).
-- Screenshots: write throwaway `client/manual-verify/*.manual.ts`, run with
-  `cd client && TEST_BASE_URL=<url> npx playwright test -c playwright.manual.config.ts <name>`,
-  save PNGs to `/home/jack/Sync/Screenshots/`, then DELETE the script (don't commit it).
+- The temporary screenshot harness was retired after the shakeout. The import dialog is covered by `client/e2e/solution-workspace-import.admin.spec.ts`.
 
 ## USER DECISIONS (do NOT re-ask)
 - **D1:** `watch` should NOT become solution-aware. It should REFUSE/WARN in a Solution

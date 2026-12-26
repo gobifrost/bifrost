@@ -5,12 +5,27 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import bindparam, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.enums import ExecutionStatus
 from src.models.orm.executions import Execution
 
+
+_runs = Execution.__table__.c
+# Built once: every dispatched run passes through it.
+_CLAIM_PENDING_RUN = (
+    update(Execution.__table__)
+    .where(
+        _runs.id == bindparam("run", type_=_runs.id.type),
+        _runs.status == ExecutionStatus.PENDING,
+    )
+    .values(
+        status=ExecutionStatus.RUNNING,
+        started_at=bindparam("claimed_at", type_=_runs.started_at.type),
+    )
+    .returning(_runs.id)
+)
 
 RUN_USER_DELETED_ERROR = "The user for this run was deleted"
 
@@ -45,11 +60,7 @@ async def claim_pending_run_for_dispatch(session: AsyncSession, execution_id: UU
     durable row.
     """
     claimed = await session.scalar(
-        update(Execution)
-        .where(Execution.id == execution_id)
-        .where(Execution.status == ExecutionStatus.PENDING)
-        .values(status=ExecutionStatus.RUNNING, started_at=datetime.now(timezone.utc))
-        .returning(Execution.id)
+        _CLAIM_PENDING_RUN, {"run": execution_id, "claimed_at": datetime.now(timezone.utc)}
     )
     return claimed is not None
 

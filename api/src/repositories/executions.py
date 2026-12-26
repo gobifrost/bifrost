@@ -8,10 +8,11 @@ Handles CRUD operations for Execution and ExecutionLog tables.
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, desc, func, select, update
+from sqlalchemy import BindParameter, ColumnElement, Text, bindparam, case, cast, desc, func, select, update
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,26 +38,114 @@ from src.services.durable_impersonation import pending_durable_impersonation
 logger = logging.getLogger(__name__)
 
 
-def owned_workflow_run_predicates(worker_id: UUID) -> tuple[ColumnElement[bool], ...]:
+_runs = Execution.__table__.c
+
+
+def owned_workflow_run_predicates(
+    worker_id: UUID | BindParameter[UUID],
+) -> tuple[ColumnElement[bool], ...]:
     """Match only live runs still claimed by the writing executor."""
+    claims, workers = ExecutionWorkerClaim.__table__, ExecutionWorker.__table__
     return (
-        Execution.status.in_((ExecutionStatus.RUNNING, ExecutionStatus.CANCELLING)),
-        select(ExecutionWorkerClaim.worker_id)
-        .join(ExecutionWorker, ExecutionWorker.id == ExecutionWorkerClaim.worker_id)
+        _runs.status.in_((ExecutionStatus.RUNNING, ExecutionStatus.CANCELLING)),
+        select(claims.c.worker_id)
+        .select_from(claims.join(workers, workers.c.id == claims.c.worker_id))
         .where(
-            ExecutionWorkerClaim.worker_id == worker_id,
-            ExecutionWorkerClaim.family == "workflow_execution",
-            ExecutionWorkerClaim.subject_id == Execution.id,
-            ExecutionWorker.state.in_(("ready", "draining")),
+            claims.c.worker_id == worker_id,
+            claims.c.family == "workflow_execution",
+            claims.c.subject_id == _runs.id,
+            workers.c.state.in_(("ready", "draining")),
         )
         .exists(),
     )
 
 
+@lru_cache(maxsize=128)
+def _run_update(columns: tuple[str, ...], *, owned: bool):  # type: ignore[no-untyped-def]
+    """Write ``columns`` of one run and return its workflow.
+
+    ``owned`` runs are written only while ``owner_worker`` still holds their
+    claim. Every run is written twice with the same few sets of columns, and
+    building the statement costs more than running it, so each is kept.
+    """
+    values: dict[str, Any] = {column: bindparam(f"new_{column}", type_=_runs[column].type) for column in columns}
+    if "result" in values:
+        # Already JSON text (EncodedWorkflowResult.jsonb_text): encoding a
+        # large result again costs as much as the rest of its completion.
+        values["result"] = cast(bindparam("new_result", type_=Text), _runs.result.type)
+    if "parameters" in values:
+        # The accepted row already holds them: do not store a copy.
+        values["parameters"] = case(
+            (_runs.parameters.is_distinct_from(values["parameters"]), values["parameters"]),
+            else_=_runs.parameters,
+        )
+    statement = update(Execution.__table__).where(_runs.id == bindparam("run", type_=_runs.id.type)).values(values)
+    if owned:
+        owner = bindparam("owner_worker", type_=ExecutionWorkerClaim.__table__.c.worker_id.type)
+        statement = statement.where(*owned_workflow_run_predicates(owner))
+    return statement.returning(_runs.workflow_id)
+
+
+async def _write_run(
+    session: "AsyncSession", execution_id: str, values: dict[str, Any], owner_worker_id: UUID | None
+):  # type: ignore[no-untyped-def]
+    """Write ``values`` to one run; its row, or None when nothing matched."""
+    parameters = {"run": UUID(execution_id), **{f"new_{column}": value for column, value in values.items()}}
+    if owner_worker_id is not None:
+        parameters["owner_worker"] = owner_worker_id
+    statement = _run_update(tuple(values), owned=owner_worker_id is not None)
+    return (await session.execute(statement, parameters)).one_or_none()
+
+
+def _run_metadata(
+    *,
+    workflow_name: str,
+    parameters: dict[str, Any],
+    org_id: str | None,
+    user_id: str,
+    user_name: str,
+    form_id: str | None,
+    api_key_id: str | None,
+    execution_model: str | None,
+    workflow_id: str | None,
+    lineage: dict[str, str] | None,
+    impersonation_provenance: dict[str, str] | None,
+    execution_origin: str | None,
+    agent_id: str | None,
+    credential_version: int | None,
+) -> dict[str, Any]:
+    """The columns that describe a starting run (``create_execution``)."""
+    from shared.execution_provenance import execution_provenance
+
+    provenance = execution_provenance(execution_origin, agent_id)
+    organization_id = None
+    if org_id and org_id != "GLOBAL":
+        organization_id = UUID(org_id.removeprefix("ORG:"))
+    values = {
+        "workflow_name": workflow_name,
+        "workflow_id": UUID(workflow_id) if workflow_id else None,
+        "parameters": parameters,
+        "executed_by": UUID(user_id),
+        "executed_by_name": user_name,
+        "organization_id": organization_id,
+        "form_id": UUID(form_id) if form_id else None,
+        "api_key_id": UUID(api_key_id) if api_key_id else None,
+        "execution_model": execution_model,
+        "started_at": datetime.now(timezone.utc),
+        "execution_origin": provenance.origin,
+        "agent_id": provenance.agent_id,
+        "credential_version": credential_version,
+    }
+    # Absent on a row that already exists, these keep what it recorded.
+    if lineage is not None:
+        values.update(lineage_columns(lineage))
+    if impersonation_provenance is not None:
+        values.update(pending_durable_impersonation(impersonation_provenance).columns())
+    return values
+
+
 def _make_json_safe(value: Any) -> Any:
     """Return a workflow result normalized for PostgreSQL JSONB."""
-    if isinstance(value, EncodedWorkflowResult):
-        return value.value
     return encode_workflow_result(value).value
 
 
@@ -89,7 +178,6 @@ class ExecutionRepository(BaseRepository[Execution]):
         execution_origin: str | None = None,
         agent_id: str | None = None,
         credential_version: int | None = None,
-        owner_worker_id: UUID | None = None,
     ) -> Execution | None:
         """
         Create a new execution record.
@@ -112,78 +200,39 @@ class ExecutionRepository(BaseRepository[Execution]):
                 None leaves a pre-existing row's lineage as it is.
             credential_version: The format of the credentials this run will
                 receive (``tokens.credential_version_for``); None is legacy.
-            owner_worker_id: When set, update metadata only on a live row
-                already claimed by this worker, preserving its status.
 
         Returns:
             Created or updated Execution, or None if ownership was lost.
         """
-        from shared.execution_provenance import execution_provenance
-
-        provenance = execution_provenance(execution_origin, agent_id)
-
-        # Parse org_id - strip "ORG:" prefix if present
-        parsed_org_id = None
-        if org_id and org_id != "GLOBAL":
-            if org_id.startswith("ORG:"):
-                parsed_org_id = UUID(org_id[4:])
-            else:
-                parsed_org_id = UUID(org_id)
-
-        # Parse user_id
-        parsed_user_id = UUID(user_id)
-
-        # Parse form_id if present
-        parsed_form_id = UUID(form_id) if form_id else None
-
-        # Parse api_key_id if present
-        parsed_api_key_id = UUID(api_key_id) if api_key_id else None
-
-        # Parse workflow_id if present
-        parsed_workflow_id = UUID(workflow_id) if workflow_id else None
+        values = _run_metadata(
+            workflow_name=workflow_name,
+            parameters=parameters,
+            org_id=org_id,
+            user_id=user_id,
+            user_name=user_name,
+            form_id=form_id,
+            api_key_id=api_key_id,
+            execution_model=execution_model,
+            workflow_id=workflow_id,
+            lineage=lineage,
+            impersonation_provenance=impersonation_provenance,
+            execution_origin=execution_origin,
+            agent_id=agent_id,
+            credential_version=credential_version,
+        )
 
         from src.worker.remote.fencing import fence_remote_owner
 
         if not await fence_remote_owner(self.session):
             return None
-        if owner_worker_id is not None:
-            # A claimed dispatch already has a row. Lock the matching row
-            # through the metadata write so recovery cannot end it in between.
-            existing = await self.session.scalar(
-                select(Execution)
-                .where(Execution.id == UUID(execution_id), *owned_workflow_run_predicates(owner_worker_id))
-                .with_for_update()
-            )
-            if existing is None:
-                return None
-        else:
-            existing = (
-                await self.session.get(Execution, UUID(execution_id))
-                if check_existing
-                else None
-            )
+        existing = (
+            await self.session.get(Execution, UUID(execution_id))
+            if check_existing
+            else None
+        )
         if existing is not None:
-            existing.workflow_name = workflow_name
-            existing.workflow_id = parsed_workflow_id
-            if owner_worker_id is None:
-                existing.status = status
-            existing.parameters = parameters
-            existing.executed_by = parsed_user_id
-            existing.executed_by_name = user_name
-            existing.organization_id = parsed_org_id
-            existing.form_id = parsed_form_id
-            existing.api_key_id = parsed_api_key_id
-            existing.execution_model = execution_model
-            existing.started_at = datetime.now(timezone.utc)
-            existing.execution_origin = provenance.origin
-            existing.agent_id = provenance.agent_id
-            existing.credential_version = credential_version
-            if lineage is not None:
-                for column, value in lineage_columns(lineage).items():
-                    setattr(existing, column, value)
-            if impersonation_provenance is not None:
-                for column, value in pending_durable_impersonation(impersonation_provenance).columns().items():
-                    setattr(existing, column, value)
+            for column, value in {**values, "status": status}.items():
+                setattr(existing, column, value)
             await self.session.flush()
             await self.session.refresh(existing)
             logger.info(
@@ -192,25 +241,7 @@ class ExecutionRepository(BaseRepository[Execution]):
             )
             return existing
 
-        execution = Execution(
-            id=UUID(execution_id),
-            workflow_name=workflow_name,
-            workflow_id=parsed_workflow_id,
-            status=status,
-            parameters=parameters,
-            executed_by=parsed_user_id,
-            executed_by_name=user_name,
-            organization_id=parsed_org_id,
-            form_id=parsed_form_id,
-            api_key_id=parsed_api_key_id,
-            execution_model=execution_model,
-            started_at=datetime.now(timezone.utc),
-            execution_origin=provenance.origin,
-            agent_id=provenance.agent_id,
-            credential_version=credential_version,
-            **lineage_columns(lineage),
-            **pending_durable_impersonation(impersonation_provenance).columns(),
-        )
+        execution = Execution(id=UUID(execution_id), status=status, **values)
 
         self.session.add(execution)
         await self.session.flush()
@@ -223,6 +254,25 @@ class ExecutionRepository(BaseRepository[Execution]):
 
         logger.info(f"Created execution record: {execution_id} (status={status.value})")
         return execution
+
+    async def prepare_claimed_execution(
+        self, execution_id: str, owner_worker_id: UUID, values: dict[str, Any]
+    ) -> bool:
+        """Write a claimed run's metadata; whether it was written.
+
+        Only a live row still claimed by ``owner_worker_id`` is written, and
+        its status is preserved. The update checks and locks that row, so
+        recovery either ended the run before (nothing is written) or waits for
+        this transaction.
+        """
+        from src.worker.remote.fencing import fence_remote_owner
+
+        if not await fence_remote_owner(self.session):
+            return False
+        if await _write_run(self.session, execution_id, values, owner_worker_id) is None:
+            return False
+        logger.info(f"Updated pre-existing execution record: {execution_id} (claimed)")
+        return True
 
     async def update_execution(
         self,
@@ -241,6 +291,7 @@ class ExecutionRepository(BaseRepository[Execution]):
         owner_worker_id: UUID | None = None,
         *,
         error_details: dict[str, Any] | None = None,
+        raise_on_fence_loss: bool = False,
     ) -> bool:
         """
         Update an execution record with results.
@@ -249,7 +300,8 @@ class ExecutionRepository(BaseRepository[Execution]):
         is written only while the run is still running and that executor
         still holds its claim, so the late result of an executor declared
         lost never overwrites how the run ended. Returns whether the row
-        was written.
+        was written. Remote result delivery sets ``raise_on_fence_loss`` so
+        a refused owner fence stops acknowledgement and allows replay.
 
         Args:
             execution_id: Execution ID
@@ -277,6 +329,8 @@ class ExecutionRepository(BaseRepository[Execution]):
         from src.worker.remote.fencing import fence_remote_owner
 
         if not await fence_remote_owner(self.session):
+            if raise_on_fence_loss:
+                raise ConnectionError("Remote ownership was lost before writing the workflow result")
             return False
 
         # Build update values
@@ -285,12 +339,12 @@ class ExecutionRepository(BaseRepository[Execution]):
         }
 
         if result is not None:
-            normalized = _make_json_safe(result)
-            update_values["result"] = normalized
+            encoded = result if isinstance(result, EncodedWorkflowResult) else encode_workflow_result(result)
+            update_values["result"] = encoded.jsonb_text
             # Normalize result_type to frontend-friendly values
-            python_type = result.python_type if isinstance(result, EncodedWorkflowResult) else type(result).__name__
-            if python_type == "str":
-                update_values["result_type"] = "html" if isinstance(normalized, str) and normalized.strip().startswith("<") else "text"
+            if encoded.python_type == "str":
+                text = encoded.value
+                update_values["result_type"] = "html" if isinstance(text, str) and text.strip().startswith("<") else "text"
             else:
                 update_values["result_type"] = "json"
 
@@ -337,14 +391,7 @@ class ExecutionRepository(BaseRepository[Execution]):
             update_values["value"] = value
 
         # Execute update
-        statement = update(Execution).where(Execution.id == UUID(execution_id))
-        if owner_worker_id is not None:
-            statement = statement.where(*owned_workflow_run_predicates(owner_worker_id))
-        written = (
-            await self.session.execute(
-                statement.values(**update_values).returning(Execution.workflow_id)
-            )
-        ).one_or_none()
+        written = await _write_run(self.session, execution_id, update_values, owner_worker_id)
         if written is None:
             return False
         workflow_id = written.workflow_id
@@ -794,32 +841,38 @@ async def create_execution(
         execution_model: Which system ran the execution ('process' or 'thread')
         session: Optional database session. If provided, uses it and
                  caller is responsible for commit. If None, creates own session.
+        owner_worker_id: When set, update metadata only on a live row already
+                 claimed by this worker, preserving its status.
     """
     from sqlalchemy.ext.asyncio import AsyncSession as AsyncSessionType
 
     from src.core.database import get_session_factory
 
+    metadata: dict[str, Any] = {
+        "workflow_name": workflow_name,
+        "parameters": parameters,
+        "org_id": org_id,
+        "user_id": user_id,
+        "user_name": user_name,
+        "form_id": form_id,
+        "api_key_id": api_key_id,
+        "execution_model": execution_model,
+        "workflow_id": workflow_id,
+        "lineage": lineage,
+        "impersonation_provenance": impersonation_provenance,
+        "execution_origin": execution_origin,
+        "agent_id": agent_id,
+        "credential_version": credential_version,
+    }
+
     async def _do_create(db: AsyncSessionType) -> bool:
         repo = ExecutionRepository(db)
+        if owner_worker_id is not None:
+            return await repo.prepare_claimed_execution(
+                execution_id, owner_worker_id, _run_metadata(**metadata)
+            )
         execution = await repo.create_execution(
-            execution_id=execution_id,
-            workflow_name=workflow_name,
-            parameters=parameters,
-            org_id=org_id,
-            user_id=user_id,
-            user_name=user_name,
-            form_id=form_id,
-            api_key_id=api_key_id,
-            status=status,
-            execution_model=execution_model,
-            workflow_id=workflow_id,
-            check_existing=check_existing,
-            lineage=lineage,
-            impersonation_provenance=impersonation_provenance,
-            execution_origin=execution_origin,
-            agent_id=agent_id,
-            credential_version=credential_version,
-            owner_worker_id=owner_worker_id,
+            execution_id=execution_id, status=status, check_existing=check_existing, **metadata
         )
         return execution is not None
 
@@ -852,6 +905,7 @@ async def update_execution(
     owner_worker_id: UUID | None = None,
     *,
     error_details: dict[str, Any] | None = None,
+    raise_on_fence_loss: bool = False,
 ) -> bool:
     """
     Update an execution record with results; whether it was written.
@@ -877,6 +931,7 @@ async def update_execution(
             error_message=error_message,
             error_type=error_type,
             error_details=error_details,
+            raise_on_fence_loss=raise_on_fence_loss,
             duration_ms=duration_ms,
             logs=logs,
             variables=variables,

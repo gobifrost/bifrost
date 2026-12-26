@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +25,8 @@ from src.models import WorkflowExecutionResponse
 from src.models.enums import ExecutionStatus
 
 if TYPE_CHECKING:
+    from sqlalchemy import Select
+
     from shared.run_lineage import RunLineage
     from src.sdk.context import ExecutionContext
 
@@ -127,6 +130,53 @@ async def get_workflow_metadata_only(
     return metadata
 
 
+@lru_cache(maxsize=1)
+def _workflow_for_execution() -> Select[Any]:
+    """What one run needs from an active workflow, built once: never its schemas."""
+    from sqlalchemy import and_, bindparam, or_, select
+
+    from src.models.orm.file_index import FileIndex
+    from src.models.orm.solutions import Solution
+    from src.models.orm.workflows import Workflow
+
+    workflows = Workflow.__table__.c
+    solutions = Solution.__table__.c
+    files = FileIndex.__table__.c
+    return (
+        select(
+            workflows.name,
+            workflows.function_name,
+            workflows.path,
+            workflows.timeout_seconds,
+            workflows.time_saved,
+            workflows.value,
+            workflows.execution_mode,
+            workflows.organization_id,
+            workflows.solution_id,
+            workflows.type,
+            workflows.cache_ttl_seconds,
+            solutions.global_repo_access.label("allow_outbound_access"),
+            files.content_hash,
+        )
+        .select_from(
+            Workflow.__table__.outerjoin(
+                Solution.__table__, workflows.solution_id == solutions.id
+            ).outerjoin(
+                FileIndex.__table__,
+                and_(workflows.solution_id.is_(None), files.path == workflows.path),
+            )
+        )
+        .where(
+            workflows.id == bindparam("workflow", type_=workflows.id.type),
+            workflows.is_active.is_(True),
+            # Inactive-solution gate: refuse worker-side execution for workflows
+            # belonging to an inactive solution. _repo workflows (solution_id IS NULL)
+            # are always allowed; solution workflows require the solution to be active.
+            or_(workflows.solution_id.is_(None), solutions.status == "active"),
+        )
+    )
+
+
 async def get_workflow_for_execution(
     workflow_id: str,
     db: AsyncSession | None = None,
@@ -165,62 +215,35 @@ async def get_workflow_for_execution(
         WorkflowNotFoundError: If workflow doesn't exist in database
         WorkflowLoadError: If workspace source has no digest
     """
-    from sqlalchemy import and_, select
     from src.core.database import get_session_factory
-    from src.models import Workflow as WorkflowORM
-    from src.models.orm.file_index import FileIndex
 
     async def _fetch(session: AsyncSession) -> dict[str, Any]:
-        from sqlalchemy import or_
-        from src.models.orm.solutions import Solution as SolutionORM
-
-        stmt = (
-            select(WorkflowORM, SolutionORM.allow_outbound_access, FileIndex.content_hash)
-            .outerjoin(SolutionORM, WorkflowORM.solution_id == SolutionORM.id)
-            .outerjoin(FileIndex, and_(
-                WorkflowORM.solution_id.is_(None),
-                FileIndex.path == WorkflowORM.path,
-            ))
-            .where(
-                WorkflowORM.id == workflow_id,
-                WorkflowORM.is_active == True,  # noqa: E712
-                # Inactive-solution gate: refuse worker-side execution for workflows
-                # belonging to an inactive solution. _repo workflows (solution_id IS NULL)
-                # are always allowed; solution workflows require the solution to be active.
-                or_(
-                    WorkflowORM.solution_id.is_(None),
-                    SolutionORM.status == "active",
-                ),
-            )
-        )
-        result = await session.execute(stmt)
-        row = result.one_or_none()
-
-        if row is None:
+        workflow = (
+            await session.execute(_workflow_for_execution(), {"workflow": workflow_id})
+        ).one_or_none()
+        if workflow is None:
             raise WorkflowNotFoundError(f"Workflow with ID '{workflow_id}' not found")
-
-        workflow_record, allow_outbound_access, content_hash = row
-        if workflow_record.solution_id is None and not content_hash:
+        if workflow.solution_id is None and not workflow.content_hash:
             raise WorkflowLoadError(
-                f"Workflow source digest is unavailable for '{workflow_record.path}'"
+                f"Workflow source digest is unavailable for '{workflow.path}'"
             )
-        logger.debug(f"Loaded workflow for execution: {workflow_id} -> {workflow_record.name}")
+        logger.debug(f"Loaded workflow for execution: {workflow_id} -> {workflow.name}")
 
         return {
-            "name": workflow_record.name,
-            "function_name": workflow_record.function_name,
-            "path": workflow_record.path,
-            "timeout_seconds": workflow_record.timeout_seconds if workflow_record.timeout_seconds is not None else 1800,
-            "time_saved": workflow_record.time_saved or 0,
-            "value": float(workflow_record.value) if workflow_record.value else 0.0,
-            "execution_mode": workflow_record.execution_mode or "async",
-            "organization_id": str(workflow_record.organization_id) if workflow_record.organization_id else None,
-            "solution_id": str(workflow_record.solution_id) if workflow_record.solution_id else None,
-            "content_hash": content_hash,
+            "name": workflow.name,
+            "function_name": workflow.function_name,
+            "path": workflow.path,
+            "timeout_seconds": workflow.timeout_seconds if workflow.timeout_seconds is not None else 1800,
+            "time_saved": workflow.time_saved or 0,
+            "value": float(workflow.value) if workflow.value else 0.0,
+            "execution_mode": workflow.execution_mode or "async",
+            "organization_id": str(workflow.organization_id) if workflow.organization_id else None,
+            "solution_id": str(workflow.solution_id) if workflow.solution_id else None,
+            "content_hash": workflow.content_hash,
             # Wire key kept stable for in-flight workflow_data across deploys.
-            "can_access_global_repo": bool(allow_outbound_access),
-            "type": workflow_record.type or "workflow",
-            "cache_ttl_seconds": workflow_record.cache_ttl_seconds or 0,
+            "can_access_global_repo": bool(workflow.allow_outbound_access),
+            "type": workflow.type or "workflow",
+            "cache_ttl_seconds": workflow.cache_ttl_seconds or 0,
         }
 
     if db is not None:

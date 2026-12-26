@@ -19,10 +19,11 @@ Scoping Patterns (for name/key lookups):
     - org_id None: Only check global scope
 """
 
-from typing import Any, Generic, TypeVar
+from functools import cache
+from typing import Any, Generic, Literal, TypeVar
 from uuid import UUID
 
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, bindparam, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.exceptions import AccessDeniedError
@@ -32,7 +33,7 @@ from src.models import Base
 ModelT = TypeVar("ModelT", bound=Base)
 
 
-def _org_filter(model: Any, org_id: UUID | None) -> Any:
+def _org_filter(model: Any, org_id: Any) -> Any:
     """Filter by organization_id - bypasses type checking for generic model."""
     return model.organization_id == org_id
 
@@ -45,6 +46,55 @@ def _org_is_null(model: Any) -> Any:
 def _model_has_solution_id(model: Any) -> bool:
     """True if the model carries a solution_id column (solution-capable entity)."""
     return "solution_id" in model.__table__.columns
+
+
+# Values compared as SQL literals; any other value is a bound parameter.
+_LITERALS = (None, True, False)
+_BOUND = "bound"
+_Match = tuple[str, Any]
+
+
+def _split_filters(model: Any, filters: dict[str, Any]) -> tuple[tuple[_Match, ...], dict[str, Any]]:
+    """The statement's shape (each matched column, with its literal or
+    ``_BOUND``) and its parameters. Filters on unknown columns are ignored."""
+    matches: list[_Match] = []
+    values: dict[str, Any] = {}
+    for key, value in filters.items():
+        if getattr(model, key, None) is None:
+            continue
+        if any(value is literal for literal in _LITERALS):
+            matches.append((key, value))
+        else:
+            matches.append((key, _BOUND))
+            values[f"match_{key}"] = value
+    return tuple(matches), values
+
+
+@cache
+def _lookup(
+    model: Any,
+    matches: tuple[_Match, ...],
+    *,
+    tier: Literal["org", "global"] | None = None,
+    repo_only: bool = False,
+) -> Select[Any]:
+    """The statement behind :meth:`OrgScopedRepository.get`, in one scope tier.
+
+    One is kept per model and set of matched columns; the values, and the
+    ``:scope_org_id`` of an ``org`` tier, are parameters of each execution.
+    Building it costs more than running it, and every SDK table call does.
+    """
+    query = select(model)
+    for key, literal in matches:
+        column = getattr(model, key)
+        query = query.where(column == (bindparam(f"match_{key}") if literal is _BOUND else literal))
+    if repo_only:
+        query = query.where(model.solution_id.is_(None))
+    if tier == "org":
+        query = query.where(_org_filter(model, bindparam("scope_org_id")))
+    elif tier == "global":
+        query = query.where(_org_is_null(model))
+    return query
 
 
 class OrgScopedRepository(Generic[ModelT]):
@@ -197,17 +247,12 @@ class OrgScopedRepository(Generic[ModelT]):
             # Get by name - cascade: org-specific first, then global
             entity = await repo.get(name="my-entity")
         """
-        # Build base query with filters
-        query = select(self.model)
-        for key, value in filters.items():
-            column = getattr(self.model, key, None)
-            if column is not None:
-                query = query.where(column == value)
+        matches, values = _split_filters(self.model, filters)
 
         # ID lookup: globally unique, no cascade needed
         # Find the entity directly and check access permissions
         if "id" in filters:
-            result = await self.session.execute(query)
+            result = await self.session.execute(_lookup(self.model, matches), values)
             entity = result.scalar_one_or_none()
             if not entity:
                 return None
@@ -233,13 +278,14 @@ class OrgScopedRepository(Generic[ModelT]):
         # name coexist without ``scalar_one_or_none`` raising MultipleResultsFound.
         # (The filter lives HERE, on the name-cascade path, NOT on list() — list()
         # must show deployed entities so users can see/use them, criterion 16.)
-        if _model_has_solution_id(self.model) and not include_solution_managed:
-            query = query.where(self.model.solution_id.is_(None))  # type: ignore[attr-defined]
+        repo_only = _model_has_solution_id(self.model) and not include_solution_managed
 
         # Step 1: Try org-specific lookup (if we have an org)
         if self.org_id is not None:
-            org_query = query.where(_org_filter(self.model, self.org_id))
-            result = await self.session.execute(org_query)
+            result = await self.session.execute(
+                _lookup(self.model, matches, tier="org", repo_only=repo_only),
+                {**values, "scope_org_id": self.org_id},
+            )
             entity = result.scalar_one_or_none()
             if entity:
                 if self.is_superuser or await self._can_access_entity(entity):
@@ -247,8 +293,9 @@ class OrgScopedRepository(Generic[ModelT]):
                 return None
 
         # Step 2: Fall back to global scope
-        global_query = query.where(_org_is_null(self.model))
-        result = await self.session.execute(global_query)
+        result = await self.session.execute(
+            _lookup(self.model, matches, tier="global", repo_only=repo_only), values
+        )
         entity = result.scalar_one_or_none()
 
         if entity and (self.is_superuser or await self._can_access_entity(entity)):

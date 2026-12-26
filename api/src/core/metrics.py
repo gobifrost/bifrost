@@ -7,9 +7,10 @@ Called by the workflow execution consumer.
 
 import logging
 from datetime import datetime, date, timezone
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Integer, select, func, text, exists
+from sqlalchemy import BindParameter, Integer, bindparam, exists, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,98 @@ from src.models import ExecutionMetricsDaily, WorkflowROIDaily, Workflow
 from src.models.enums import ExecutionStatus
 
 logger = logging.getLogger(__name__)
+
+# The upserts below run for every completed run, so each is built once and
+# takes its sample as parameters: building one costs the API several times
+# what sending it does.
+_daily = ExecutionMetricsDaily.__table__
+_roi = WorkflowROIDaily.__table__
+
+
+def _sample(table: Any, column: str) -> BindParameter[Any]:
+    """This run's value for ``column``."""
+    return bindparam(f"run_{column}", type_=table.c[column].type)
+
+
+def _daily_upsert(*, per_organization: bool, memory_known: bool, cpu_known: bool):  # type: ignore[no-untyped-def]
+    """Add one run to a daily row, creating the row for its first run."""
+    added = (
+        "execution_count", "success_count", "failed_count", "timeout_count", "cancelled_count",
+        "total_duration_ms", "total_memory_bytes", "total_cpu_seconds", "total_time_saved", "total_value",
+    )
+    total = {column: _daily.c[column] + _sample(_daily, column) for column in added}
+    # Unknown memory/CPU samples add 0 to totals but never move the
+    # peak columns: a missing sample must not read as "no usage", and
+    # GREATEST(existing, 0) would drag a real peak down to 0 on rows whose
+    # first sample is unknown.
+    peaks = ["max_duration_ms"]
+    if memory_known:
+        peaks.append("peak_memory_bytes")
+    if cpu_known:
+        peaks.append("peak_cpu_seconds")
+    update_set = {
+        **total,
+        # Derived atomically in the conflict update. Keeping this to one
+        # statement minimizes the time the shared daily row is locked when
+        # many executions finish together.
+        "avg_duration_ms": func.floor(total["total_duration_ms"] / total["execution_count"]).cast(Integer),
+        **{column: func.greatest(_daily.c[column], _sample(_daily, column)) for column in peaks},
+        "updated_at": bindparam("run_updated_at", type_=_daily.c.updated_at.type),
+    }
+    stmt = insert(_daily).values(
+        date=_sample(_daily, "date"),
+        organization_id=_sample(_daily, "organization_id"),
+        avg_duration_ms=_sample(_daily, "total_duration_ms"),
+        max_duration_ms=_sample(_daily, "max_duration_ms"),
+        peak_memory_bytes=_sample(_daily, "peak_memory_bytes"),
+        peak_cpu_seconds=_sample(_daily, "peak_cpu_seconds"),
+        **{column: _sample(_daily, column) for column in added},
+    )
+    # Use different conflict target based on whether this is org-specific or global:
+    # - org_id is not None: use named constraint "uq_metrics_daily_date_org"
+    # - org_id is None (global): use index_elements with index_where for partial unique index
+    #   (PostgreSQL's ON CONFLICT ON CONSTRAINT only works with constraints, not indexes)
+    if per_organization:
+        return stmt.on_conflict_do_update(constraint="uq_metrics_daily_date_org", set_=update_set)
+    return stmt.on_conflict_do_update(
+        index_elements=["date"], index_where=text("organization_id IS NULL"), set_=update_set
+    )
+
+
+_DAILY_UPSERTS = {
+    (per_organization, memory_known, cpu_known): _daily_upsert(
+        per_organization=per_organization, memory_known=memory_known, cpu_known=cpu_known
+    )
+    for per_organization in (False, True)
+    for memory_known in (False, True)
+    for cpu_known in (False, True)
+}
+
+
+def _roi_upsert(*, per_organization: bool):  # type: ignore[no-untyped-def]
+    added = ("execution_count", "success_count", "total_time_saved", "total_value")
+    update_set = {
+        **{column: _roi.c[column] + _sample(_roi, column) for column in added},
+        "updated_at": bindparam("run_updated_at", type_=_roi.c.updated_at.type),
+    }
+    stmt = insert(_roi).values(
+        **{column: _sample(_roi, column) for column in ("date", "workflow_id", "organization_id", *added)}
+    )
+    if per_organization:
+        # For org-scoped metrics, use the 3-column constraint
+        return stmt.on_conflict_do_update(constraint="uq_workflow_roi_daily", set_=update_set)
+    # For global metrics (org_id IS NULL), use the partial unique index
+    return stmt.on_conflict_do_update(
+        index_elements=["date", "workflow_id"],
+        index_where=text("organization_id IS NULL"),
+        set_=update_set,
+    )
+
+
+_ROI_UPSERTS = {per_organization: _roi_upsert(per_organization=per_organization) for per_organization in (False, True)}
+_WORKFLOW_EXISTS = select(
+    exists().where(Workflow.__table__.c.id == bindparam("workflow", type_=Workflow.__table__.c.id.type))
+)
 
 
 def _parse_org_uuid(org_id: str | None) -> UUID | None:
@@ -158,97 +251,30 @@ async def _upsert_daily_metrics(
     add_time_saved = time_saved if is_success else 0
     add_value = value if is_success else 0.0
 
-    # Build base values for insert
-    insert_values = {
-        "date": today,
-        "organization_id": org_id,
-        "execution_count": 1,
-        "success_count": 1 if is_success else 0,
-        "failed_count": 1 if is_failed else 0,
-        "timeout_count": 1 if is_timeout else 0,
-        "cancelled_count": 1 if is_cancelled else 0,
-        "total_duration_ms": duration_ms or 0,
-        "avg_duration_ms": duration_ms or 0,
-        "max_duration_ms": duration_ms or 0,
-        "total_memory_bytes": peak_memory_bytes or 0,
-        "peak_memory_bytes": peak_memory_bytes or 0,
-        "total_cpu_seconds": cpu_total_seconds or 0.0,
-        "peak_cpu_seconds": cpu_total_seconds or 0.0,
-        "total_time_saved": add_time_saved,
-        "total_value": add_value,
-    }
-
-    # PostgreSQL upsert
-    stmt = insert(ExecutionMetricsDaily).values(**insert_values)
-    new_execution_count = ExecutionMetricsDaily.execution_count + 1
-    new_total_duration = (
-        ExecutionMetricsDaily.total_duration_ms + (duration_ms or 0)
+    statement = _DAILY_UPSERTS[
+        org_id is not None, peak_memory_bytes is not None, cpu_total_seconds is not None
+    ]
+    await db.execute(
+        statement,
+        {
+            "run_date": today,
+            "run_organization_id": org_id,
+            "run_execution_count": 1,
+            "run_success_count": 1 if is_success else 0,
+            "run_failed_count": 1 if is_failed else 0,
+            "run_timeout_count": 1 if is_timeout else 0,
+            "run_cancelled_count": 1 if is_cancelled else 0,
+            "run_total_duration_ms": duration_ms or 0,
+            "run_max_duration_ms": duration_ms or 0,
+            "run_total_memory_bytes": peak_memory_bytes or 0,
+            "run_peak_memory_bytes": peak_memory_bytes or 0,
+            "run_total_cpu_seconds": cpu_total_seconds or 0.0,
+            "run_peak_cpu_seconds": cpu_total_seconds or 0.0,
+            "run_total_time_saved": add_time_saved,
+            "run_total_value": add_value,
+            "run_updated_at": datetime.now(timezone.utc),
+        },
     )
-    new_avg_duration = func.floor(
-        new_total_duration / new_execution_count
-    ).cast(Integer)
-
-    # On conflict, increment counters
-    # Use different conflict target based on whether this is org-specific or global:
-    # - org_id is not None: use named constraint "uq_metrics_daily_date_org"
-    # - org_id is None (global): use index_elements with index_where for partial unique index
-    #   (PostgreSQL's ON CONFLICT ON CONSTRAINT only works with constraints, not indexes)
-    #
-    # Unknown memory/CPU samples (None) add 0 to totals but never move the
-    # peak columns: a missing sample must not read as "no usage", and
-    # GREATEST(existing, 0) would drag a real peak down to 0 on rows whose
-    # first sample is unknown.
-    update_set: dict = {
-        "execution_count": ExecutionMetricsDaily.execution_count + 1,
-        "success_count": ExecutionMetricsDaily.success_count
-        + (1 if is_success else 0),
-        "failed_count": ExecutionMetricsDaily.failed_count
-        + (1 if is_failed else 0),
-        "timeout_count": ExecutionMetricsDaily.timeout_count
-        + (1 if is_timeout else 0),
-        "cancelled_count": ExecutionMetricsDaily.cancelled_count
-        + (1 if is_cancelled else 0),
-        "total_duration_ms": ExecutionMetricsDaily.total_duration_ms
-        + (duration_ms or 0),
-        "avg_duration_ms": new_avg_duration,
-        "max_duration_ms": func.greatest(
-            ExecutionMetricsDaily.max_duration_ms, duration_ms or 0
-        ),
-        "total_memory_bytes": ExecutionMetricsDaily.total_memory_bytes
-        + (peak_memory_bytes or 0),
-        "total_cpu_seconds": ExecutionMetricsDaily.total_cpu_seconds
-        + (cpu_total_seconds or 0.0),
-        "total_time_saved": ExecutionMetricsDaily.total_time_saved
-        + add_time_saved,
-        "total_value": ExecutionMetricsDaily.total_value + add_value,
-        "updated_at": datetime.now(timezone.utc),
-    }
-    if peak_memory_bytes is not None:
-        update_set["peak_memory_bytes"] = func.greatest(
-            ExecutionMetricsDaily.peak_memory_bytes, peak_memory_bytes
-        )
-    if cpu_total_seconds is not None:
-        update_set["peak_cpu_seconds"] = func.greatest(
-            ExecutionMetricsDaily.peak_cpu_seconds, cpu_total_seconds
-        )
-    if org_id is not None:
-        stmt = stmt.on_conflict_do_update(
-            constraint="uq_metrics_daily_date_org",
-            set_=update_set,
-        )
-    else:
-        # For global metrics (org_id IS NULL), use index_elements with index_where
-        # to match the partial unique index
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["date"],
-            index_where=text("organization_id IS NULL"),
-            set_=update_set,
-        )
-
-    # The average is derived atomically in the conflict update above. Keeping
-    # this to one statement minimizes the time the shared daily row is locked
-    # when many executions finish together.
-    await db.execute(stmt)
 
 
 async def update_workflow_roi_daily(
@@ -299,8 +325,7 @@ async def update_workflow_roi_daily(
 
     # Check if workflow still exists (may have been deleted by test cleanup or user)
     async def _workflow_exists(session: AsyncSession) -> bool:
-        stmt = select(exists().where(Workflow.id == workflow_uuid))
-        result = await session.execute(stmt)
+        result = await session.execute(_WORKFLOW_EXISTS, {"workflow": workflow_uuid})
         exists_result = result.scalar() or False
         logger.debug(f"ROI workflow exists check: workflow_id={workflow_id}, exists={exists_result}")
         return exists_result
@@ -410,44 +435,16 @@ async def _upsert_workflow_roi(
     - uq_workflow_roi_daily_date_workflow_global: partial index on (date, workflow_id)
       WHERE organization_id IS NULL for global rows
     """
-    from sqlalchemy import text
-
-    # Build base values for insert
-    insert_values = {
-        "date": today,
-        "workflow_id": workflow_id,
-        "organization_id": org_id,
-        "execution_count": 1,
-        "success_count": 1 if is_success else 0,
-        "total_time_saved": time_saved,
-        "total_value": value,
-    }
-
-    # PostgreSQL upsert
-    stmt = insert(WorkflowROIDaily).values(**insert_values)
-
-    # Update values on conflict
-    update_set = {
-        "execution_count": WorkflowROIDaily.execution_count + 1,
-        "success_count": WorkflowROIDaily.success_count + (1 if is_success else 0),
-        "total_time_saved": WorkflowROIDaily.total_time_saved + time_saved,
-        "total_value": WorkflowROIDaily.total_value + value,
-        "updated_at": datetime.now(timezone.utc),
-    }
-
-    # Use different conflict target based on whether org_id is NULL
-    if org_id is None:
-        # For global metrics (org_id IS NULL), use the partial unique index
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["date", "workflow_id"],
-            index_where=text("organization_id IS NULL"),
-            set_=update_set,
-        )
-    else:
-        # For org-scoped metrics, use the 3-column constraint
-        stmt = stmt.on_conflict_do_update(
-            constraint="uq_workflow_roi_daily",
-            set_=update_set,
-        )
-
-    await db.execute(stmt)
+    await db.execute(
+        _ROI_UPSERTS[org_id is not None],
+        {
+            "run_date": today,
+            "run_workflow_id": workflow_id,
+            "run_organization_id": org_id,
+            "run_execution_count": 1,
+            "run_success_count": 1 if is_success else 0,
+            "run_total_time_saved": time_saved,
+            "run_total_value": value,
+            "run_updated_at": datetime.now(timezone.utc),
+        },
+    )

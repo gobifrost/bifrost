@@ -73,9 +73,18 @@ def _render_connections(rows: list[dict[str, Any]]) -> None:
 @pass_resolver
 @run_async
 async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwargs: Any) -> None:
-    """List saved GitHub connections available in the current workspace."""
-    response = await client.get("/api/github/connections")
+    """List saved GitHub connections across authorized organizations."""
+    response = await client.get("/api/github/connections", params={"all_scopes": "true"})
     _check_response(response, "Could not read GitHub connections")
+
+    inventory = response.json()
+    rows = inventory["connections"]
+    for row in rows:
+        live = inventory.get("access", {}).get(str(row["id"]))
+        if live:
+            row["access"] = live
+            if live.get("account"):
+                row["installation_account"] = live["account"]
 
     def render(rows: list[dict[str, Any]]) -> None:
         if not rows:
@@ -83,12 +92,56 @@ async def saved_connections(ctx: click.Context, *, client: BifrostClient, **_kwa
         for row in rows:
             access = "Read and write" if row["can_write"] else "Read only"
             if row.get("workspace_bound"):
-                access = "Workspace only"
+                access = "Workspace Sync"
+            live = row.get("access", {})
             if not row["enabled"]:
                 access = "Disconnected"
+            elif live.get("status") == "revoked":
+                access = "Access revoked"
+            elif live.get("status") == "unverified":
+                access = "Access unverified"
+            elif live.get("contents") == "read" and row["can_write"]:
+                access = "Write access lost"
+            elif live.get("contents") == "write" and not row["can_write"]:
+                access = "Solutions only"
             click.echo(f"{row['id']}  {row.get('name') or row['app_name']}  {access}")
 
-    output_result(response.json()["connections"], ctx=ctx, human=render)
+            click.echo(f"  Scope {row.get('organization_id') or 'Global'}")
+            if row.get("installation_id"):
+                click.echo(f"  Installation {row['installation_id']}  {row.get('installation_account') or ''}")
+            for repo in row.get("repositories", []):
+                click.echo(f"  Repository {repo['full_name']}")
+            for binding in row.get("solution_bindings", []):
+                click.echo(f"  Solution {binding['name']}  {binding['id']}  {binding['repository']}")
+
+    output_result(rows, ctx=ctx, human=render)
+
+
+@connections_group.command("save-app")
+@click.argument("setup_id", type=click.UUID)
+@click.argument("installation_id", type=click.IntRange(min=1))
+@click.option("--org", help="Bifrost organization ID or name.")
+@click.option("--global", "is_global", is_flag=True, help="Use Global scope.")
+@click.option("--name", help="Connection name.")
+@click.option("--allow-workspace-write", is_flag=True, help="Allow a future reviewed Workspace binding.")
+@json_output_option
+@click.pass_context
+@pass_resolver
+@run_async
+async def save_app(
+    ctx: click.Context, setup_id: UUID, installation_id: int, org: str | None, is_global: bool,
+    name: str | None, allow_workspace_write: bool, *, client: BifrostClient, **_kwargs: Any,
+) -> None:
+    """Save an installation using its GitHub repository access without starting Sync."""
+    if bool(org) == is_global:
+        raise click.UsageError("Choose exactly one of --org or --global.", ctx)
+    scope = await _resolve_install_org(client, org, is_global)
+    response = await client.post("/api/github/connections/app", json={
+        "setup_id": str(setup_id), "installation_id": installation_id, "organization_id": scope,
+        "name": name, "allow_workspace_write": allow_workspace_write,
+    })
+    _check_response(response, "Could not save the GitHub installation")
+    output_result(response.json(), ctx=ctx, human=lambda row: click.echo(f"Saved {row['name']}  {row['id']}"))
 
 
 @connections_group.command("list")
@@ -248,15 +301,23 @@ async def setup_status(
         "app_name": setup.get("app_name"),
         "expires_at": setup["expires_at"],
         "expired": expired,
+        "registration_saved": setup.get("registration_saved", False),
+        "recovery": setup.get("recovery"),
+        "installations": [] if expired else setup.get("installations", []),
         "source_organization_id": setup.get("source_organization_id"),
         "source_id": setup.get("source_id"),
     }
+    status = setup["stage"].replace("_", " ").title()
+    if expired:
+        status = "Authorization Required" if result["registration_saved"] else "Setup Expired"
     output_result(
         result, ctx=ctx,
         human=lambda row: click.echo(
             f"{row['app_name'] or 'GitHub App'}  "
-            f"{'Setup Expired' if row['expired'] else row['stage'].replace('_', ' ').title()}  "
-            f"{row['setup_id']}"
+            f"{status}  "
+            f"{row['setup_id']}" + "".join(
+                f"\n  Installation {item['id']}  {item['account']}" for item in row["installations"]
+            )
         ),
     )
 
@@ -344,7 +405,7 @@ async def _solution_source_id(
         scope = solution.get("organization_id") or "Global"
         _wait_for_browser_setup(
             _setup_url(client, "solution", solution.get("organization_id") or "global"),
-            f"In GitHub Connections, authorize a GitHub App for {scope} and select {repository}",
+            f"In GitHub Connections, authorize a GitHub App for {scope} with access to {repository}",
         )
         match = await lookup()
     if match is None:

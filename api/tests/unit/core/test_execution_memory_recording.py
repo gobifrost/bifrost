@@ -107,11 +107,7 @@ async def test_update_daily_metrics_writes_global_row_once_when_orgless() -> Non
 
 
 def _conflict_clause(stmt) -> str:
-    compiled = str(
-        stmt.compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
+    compiled = str(stmt.compile(dialect=postgresql.dialect()))
     return compiled.split("ON CONFLICT", 1)[1]
 
 
@@ -197,7 +193,7 @@ async def test_process_failure_forwards_reported_metrics() -> None:
                 new_callable=AsyncMock,
             ),
             patch(
-                "bifrost._logging.recover_terminal_execution_logs",
+                "bifrost._logging.flush_logs_to_postgres",
                 new_callable=AsyncMock,
             ),
             patch(

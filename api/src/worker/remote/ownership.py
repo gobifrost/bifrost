@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import bindparam, func, or_, select, text, update
 
 from src.core.database import get_liveness_db_context
 from src.models.orm.execution_workers import ExecutionWorker
@@ -24,6 +25,31 @@ class RemoteOwnerLease:
     # The runtime credential protocol the launcher reported for this
     # session, persisted with the generation (1: legacy tokens only).
     credential_protocol: int = 1
+
+
+# Every run passes these fences several times, and building a statement costs
+# the API more CPU than running it. So they are built once, from Core columns,
+# and take the lease as parameters (``lease_params``).
+_workers = ExecutionWorker.__table__.c
+CURRENT_OWNER = (
+    _workers.id == bindparam("lease_worker", type_=_workers.id.type),
+    _workers.remote_owner_id == bindparam("lease_owner", type_=_workers.remote_owner_id.type),
+    _workers.remote_launcher_id == bindparam("lease_launcher", type_=_workers.remote_launcher_id.type),
+    _workers.remote_session_generation
+    == bindparam("lease_generation", type_=_workers.remote_session_generation.type),
+    _workers.remote_owner_lease_expires_at > func.now(),
+)
+_OWNS_SESSION = select(_workers.id).where(*CURRENT_OWNER)
+
+
+def lease_params(lease: RemoteOwnerLease) -> dict[str, Any]:
+    """The parameters ``CURRENT_OWNER`` compares the worker row with."""
+    return {
+        "lease_worker": lease.worker_id,
+        "lease_owner": lease.owner_id,
+        "lease_launcher": lease.launcher_id,
+        "lease_generation": lease.session_generation,
+    }
 
 
 async def acquire_remote_owner(
@@ -127,15 +153,7 @@ async def renew_remote_owner(
 async def owns_remote_session(lease: RemoteOwnerLease) -> bool:
     """Fence commands and result commits before they reach canonical consumers."""
     async with get_liveness_db_context() as db:
-        worker_id = await db.scalar(
-            select(ExecutionWorker.id).where(
-                ExecutionWorker.id == lease.worker_id,
-                ExecutionWorker.remote_owner_id == lease.owner_id,
-                ExecutionWorker.remote_launcher_id == lease.launcher_id,
-                ExecutionWorker.remote_session_generation == lease.session_generation,
-                ExecutionWorker.remote_owner_lease_expires_at > func.now(),
-            )
-        )
+        worker_id = await db.scalar(_OWNS_SESSION, lease_params(lease))
     return worker_id is not None
 
 

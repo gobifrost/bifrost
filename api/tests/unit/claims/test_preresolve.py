@@ -1,5 +1,6 @@
 """Pre-resolving claim references from table policies."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -228,3 +229,160 @@ async def test_successful_empty_query_is_cached(monkeypatch):
     claim = _claim("empty")
     await preresolve._resolve_claim(claim, {claim.name: claim}, user, None, set())
     assert user.claims == {"empty": []}
+
+
+@pytest.mark.asyncio
+async def test_preresolve_loads_home_organization_facts_only_when_referenced():
+    """The policy facts come from the durable caller home organization once."""
+    from shared.claims import preresolve
+
+    created_at = datetime(2026, 12, 24, 15, 4, 5, tzinfo=timezone.utc)
+    organization = SimpleNamespace(created_at=created_at, is_active=False)
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return organization
+
+    class _DB:
+        calls = 0
+
+        async def execute(self, _statement):
+            self.calls += 1
+            return _Result()
+
+    db = _DB()
+    user = SimpleNamespace(organization_id=uuid4())
+    policies = TablePolicies.model_validate({"policies": [{
+        "name": "home_org_facts",
+        "actions": ["read"],
+        "when": {"and": [
+            {"user": "organization_created_at"},
+            {"user": "organization_is_active"},
+        ]},
+    }]})
+
+    await preresolve.preresolve_for_policies(user, policies, db, uuid4())
+    await preresolve.preresolve_for_policies(user, policies, db, uuid4())
+
+    assert user.organization_created_at == "2026-12-24T15:04:05+00:00"
+    assert user.organization_is_active is False
+    assert db.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_preresolve_does_not_query_home_organization_without_fact_reference():
+    """Existing policy checks retain their query count when facts are unused."""
+    from shared.claims import preresolve
+
+    class _DB:
+        async def execute(self, _statement):
+            raise AssertionError("home organization must not be queried")
+
+    user = SimpleNamespace(organization_id=uuid4())
+    policies = TablePolicies.model_validate({"policies": [{
+        "name": "ordinary_user_fact",
+        "actions": ["read"],
+        "when": {"user": "email"},
+    }]})
+
+    await preresolve.preresolve_for_policies(user, policies, _DB(), uuid4())
+
+
+@pytest.mark.asyncio
+async def test_preresolve_loads_home_organization_facts_for_claim_filters(monkeypatch):
+    """Claim WHERE filters receive the same trusted facts as table policies."""
+    from shared.claims import preresolve
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return SimpleNamespace(
+                created_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+                is_active=True,
+            )
+
+    class _DB:
+        async def execute(self, _statement):
+            return _Result()
+
+    claim = SimpleNamespace(
+        name="active_home_org",
+        type="list",
+        query=SimpleNamespace(select="id", where={"user": "organization_is_active"}),
+    )
+
+    async def fake_load(_db, _org_id, _solution_id=None):
+        return {claim.name: claim}
+
+    async def fake_query(_claim, _claims, claim_user, _db, _resolving):
+        assert claim_user.organization_is_active is True
+        assert claim_user.organization_created_at == "2026-01-02T03:04:05+00:00"
+        return []
+
+    monkeypatch.setattr(preresolve, "_load_claims", fake_load)
+    monkeypatch.setattr(preresolve, "_run_claim_query", fake_query)
+    user = SimpleNamespace(organization_id=uuid4())
+    policies = TablePolicies.model_validate({"policies": [{
+        "name": "claim_filter",
+        "actions": ["read"],
+        "when": {"in": [{"row": "id"}, {"claims": claim.name}]},
+    }]})
+
+    await preresolve.preresolve_for_policies(user, policies, _DB(), uuid4())
+
+    assert user.claims == {claim.name: []}
+
+
+@pytest.mark.asyncio
+async def test_preresolve_missing_home_organization_facts_fail_closed():
+    """A deleted caller home exposes null facts rather than raising."""
+    from shared.claims import preresolve
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return None
+
+    class _DB:
+        calls = 0
+
+        async def execute(self, _statement):
+            self.calls += 1
+            return _Result()
+
+    db = _DB()
+    user = SimpleNamespace(organization_id=uuid4())
+    policies = TablePolicies.model_validate({"policies": [{
+        "name": "missing_home_org_facts",
+        "actions": ["read"],
+        "when": {"and": [
+            {"user": "organization_created_at"},
+            {"user": "organization_is_active"},
+        ]},
+    }]})
+
+    await preresolve.preresolve_for_policies(user, policies, db, uuid4())
+
+    assert user.organization_created_at is None
+    assert user.organization_is_active is None
+    assert db.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_preresolve_without_home_organization_exposes_null_facts_without_query():
+    """A system caller has no durable home to fetch, so policy facts are null."""
+    from shared.claims import preresolve
+
+    class _DB:
+        async def execute(self, _statement):
+            raise AssertionError("a caller without a home organization has no lookup")
+
+    user = SimpleNamespace(organization_id=None)
+    policies = TablePolicies.model_validate({"policies": [{
+        "name": "system_home_org_facts",
+        "actions": ["read"],
+        "when": {"user": "organization_is_active"},
+    }]})
+
+    await preresolve.preresolve_for_policies(user, policies, _DB(), uuid4())
+
+    assert user.organization_created_at is None
+    assert user.organization_is_active is None

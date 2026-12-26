@@ -790,6 +790,7 @@ class AzureObjectStore:
         content_type: str | None = None, content_length: int | None = None,
         response_content_type: str | None = None,
         response_content_disposition: str | None = None,
+        create_only: bool = False,
     ) -> SignedRequest:
         from azure.storage.blob import BlobSasPermissions
 
@@ -801,6 +802,8 @@ class AzureObjectStore:
             raise ValueError("Response overrides apply only to signed downloads")
         if method == "GET" and content_type is not None:
             raise ValueError("Content type is an upload request header; use a download response override")
+        if create_only:
+            raise ValueError("Azure signed uploads do not support create-only")
         if content_length is not None:
             if method != "PUT" or isinstance(content_length, bool) or not isinstance(content_length, int) or content_length < 0:
                 raise ValueError("Content length must be a nonnegative integer for a signed upload")

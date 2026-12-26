@@ -65,16 +65,17 @@ async def bifrost_organization_get(
     Domain lookup filters the thin-wrapped list result (REST has no
     by-domain route) — both paths inherit REST's platform-admin gate.
     """
-    logger.info(f"MCP bifrost_organization_get called with id={organization_id}, domain={domain}")
-
     if not organization_id and not domain:
+        logger.info("MCP bifrost_organization_get called")
         return error_result("Either organization_id or domain is required")
 
     if organization_id:
         try:
-            UUID(organization_id)
+            org_id = UUID(organization_id)
         except ValueError:
+            logger.info("MCP bifrost_organization_get called")
             return error_result(f"Invalid organization_id format: {organization_id}")
+        logger.info("MCP bifrost_organization_get called", extra={"org_id": org_id})
         status_code, resp = await call_rest(
             context, "GET", f"/api/organizations/{organization_id}"
         )
@@ -82,6 +83,7 @@ async def bifrost_organization_get(
             return error_result(f"Organization not found: {organization_id}", {"body": resp})
         org = resp if isinstance(resp, dict) else {}
     else:
+        logger.info("MCP bifrost_organization_get called")
         status_code, resp = await call_rest(context, "GET", "/api/organizations")
         if status_code != 200:
             return error_result(f"bifrost_organization_get failed: HTTP {status_code}", {"body": resp})
@@ -108,7 +110,7 @@ async def bifrost_organization_create(
     Returns:
         ToolResult with created organization details
     """
-    logger.info(f"MCP bifrost_organization_create called with name={name}")
+    logger.info("MCP bifrost_organization_create called")
 
     if not name:
         return error_result("name is required")

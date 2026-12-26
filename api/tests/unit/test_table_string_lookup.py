@@ -84,3 +84,53 @@ async def test_partial_reads_cannot_train_a_hint(monkeypatch, restriction):
     await repo.count(where)
     stmt = db.execute.await_args.args[0]
     assert "@>" not in str(stmt.compile(dialect=postgresql.dialect()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("params,observed,total,walks", [
+    ({"document_id_prefix": "a"}, None, None, False),
+    ({"document_id_prefix": "a"}, 30, None, False),
+    ({"document_id_prefix": "a"}, 90_000, None, True),
+    ({"after_document_id": "a"}, 90_000, None, True),
+    ({"document_id_prefix": "a"}, 90_000, 51, True),
+    ({"document_id_prefix": "a"}, 90_000, 50, False),
+    ({"document_id_prefix": "a", "document_ids": ["a1"]}, 90_000, None, False),
+    ({"document_id_prefix": "a", "where": {"kind": "event", "rank": 7}}, 90_000, None, False),
+    ({}, 90_000, None, False),
+])
+async def test_only_observed_common_string_pages_walk_the_index(params, observed, total, walks):
+    db = AsyncMock()
+    db.scalar.return_value = "on"
+    result = Mock()
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+    repo = documents.DocumentRepository(db, Table(id=uuid4(), name="example"))
+    where = params.get("where", {"kind": "event"})
+    if observed is not None:
+        result.scalar.return_value = observed
+        await repo.count(where)
+    result.scalar.return_value = total
+    query = DocumentQuery(limit=50, skip_count=total is None, **{"where": where, **params})
+    await repo.query(query)
+    statements = [str(call.args[0]) for call in db.execute.await_args_list]
+    settings = [s for s in statements if s.startswith("SET LOCAL")]
+    if walks:
+        assert settings == ["SET LOCAL enable_sort = off", "SET LOCAL enable_sort = on"]
+        assert statements.index(settings[0]) == len(statements) - 3
+    else:
+        db.scalar.assert_not_awaited()
+        assert settings == []
+
+
+def test_common_observation_expires_and_is_retired_by_a_selective_count(monkeypatch):
+    clock = Mock(return_value=1.0)
+    monkeypatch.setattr(documents, "monotonic", clock)
+    hint = documents._CountHint()
+    hint.observe(90_000, 0.0, indexed=False)
+    assert hint.common_until > clock()
+    clock.return_value += documents._HINT_SECONDS
+    assert hint.common_until <= clock()
+    hint.observe(90_000, clock() - 1, indexed=False)
+    hint.observe(30, clock() - 1, indexed=False)
+    assert hint.common_until == 0
+    assert hint.active()

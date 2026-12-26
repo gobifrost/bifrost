@@ -315,13 +315,16 @@ async def cleanup_execution_cache(execution_id: str) -> None:
     """
     try:
         r = await get_shared_redis()
+        pipeline = r.pipeline(transaction=False)
         # A completed stream is preserved briefly for recovery or a concurrent
         # append, but it must never become permanent metadata.
-        try:
-            await r.expire(execution_logs_stream_key(execution_id), TTL_EXECUTION_LOGS)
-        except Exception as e:
-            logger.warning(f"Failed to bound execution log retention: {e}")
-        await r.delete(active_execution_key(execution_id))
+        pipeline.expire(execution_logs_stream_key(execution_id), TTL_EXECUTION_LOGS)
+        pipeline.delete(active_execution_key(execution_id))
+        expired, deleted = await pipeline.execute(raise_on_error=False)
+        if isinstance(expired, Exception):
+            logger.warning(f"Failed to bound execution log retention: {expired}")
+        if isinstance(deleted, Exception):
+            raise deleted
         logger.debug(f"Cleaned up execution cache: execution_id={execution_id}")
     except Exception as e:
         logger.warning(f"Failed to cleanup execution cache: {e}")
