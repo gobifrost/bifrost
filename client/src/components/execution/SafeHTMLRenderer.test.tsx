@@ -41,6 +41,27 @@ describe("SafeHTMLRenderer — rendering", () => {
 		expect(p?.textContent).toBe("hover me");
 	});
 
+	it.each(["reports/summary.html", "page2.html", "../index.html", "#totals"])(
+		"keeps the relative link %s",
+		(href) => {
+			const { container } = renderWithProviders(
+				<SafeHTMLRenderer html={`<a href="${href}">open</a>`} />,
+			);
+			expect(
+				frameDocument(container).querySelector("a")?.getAttribute("href"),
+			).toBe(href);
+		},
+	);
+
+	it("still removes a script link", () => {
+		const { container } = renderWithProviders(
+			<SafeHTMLRenderer html='<a href="javascript:alert(1)">open</a>' />,
+		);
+		expect(
+			frameDocument(container).querySelector("a")?.hasAttribute("href"),
+		).toBe(false);
+	});
+
 	it("extracts body content when passed a full HTML document", () => {
 		const html = "<!DOCTYPE html><html><head><title>T</title></head><body><h1>Hi</h1></body></html>";
 		const { container } = renderWithProviders(
