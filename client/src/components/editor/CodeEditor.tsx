@@ -5,7 +5,6 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import Editor, { type OnMount, type BeforeMount } from "@monaco-editor/react";
 import { useEditorStore } from "@/stores/editorStore";
 import { useEditorSession } from "@/hooks/useEditorSession";
-import { useAutoSave } from "@/hooks/useAutoSave";
 import { useWindowFocusRefresh } from "@/hooks/useWindowFocusRefresh";
 import { reconcileActiveEditorConflict } from "@/lib/reconcile-editor-conflict";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -27,7 +26,7 @@ import { RegisterWorkflowDialog } from "./RegisterWorkflowDialog";
 
 /**
  * Monaco editor component wrapper
- * Provides code editing with syntax highlighting, auto-save, and manual save
+ * Provides code editing with syntax highlighting. EditorLayout owns saving.
  */
 export function CodeEditor() {
 	const {
@@ -44,7 +43,6 @@ export function CodeEditor() {
 		markSaved,
 	} = useEditorSession();
 
-	useAutoSave(); // Still use auto-save for debounced saving
 	useWindowFocusRefresh(); // Still refresh file tree on window focus
 	const { theme } = useTheme();
 	const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
