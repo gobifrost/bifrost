@@ -468,7 +468,6 @@ class WebSocketService {
 	private connectionPromise: Promise<void> | null = null;
 	private isConnecting = false;
 	private retryCount = 0;
-	private maxRetries = 3;
 	private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	private pingInterval: ReturnType<typeof setInterval> | null = null;
 	private userId: string | null = null;
@@ -647,7 +646,7 @@ class WebSocketService {
 				this.connectionStatusCallbacks.forEach((cb) => cb(false));
 
 				// Attempt to reconnect if not a normal closure
-				if (event.code !== 1000 && this.retryCount < this.maxRetries) {
+				if (event.code !== 1000) {
 					this.retryCount++;
 					const delay = Math.min(
 						1000 * Math.pow(2, this.retryCount),

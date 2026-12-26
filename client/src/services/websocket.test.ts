@@ -161,6 +161,31 @@ describe("platform WebSocket authentication", () => {
 		vi.useRealTimers();
 	});
 
+	it("reconnects after an outage longer than the first few retries", async () => {
+		class RefusedWebSocket extends MockWebSocket {
+			override emit(type: string, event?: Event) {
+				if (type === "open") super.emit("close", { code: 1006 } as CloseEvent);
+				else super.emit(type, event);
+			}
+		}
+		vi.useFakeTimers();
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			vi.stubGlobal("WebSocket", RefusedWebSocket);
+			webSocketService.connectInBackground(["notifications"]);
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(webSocketService.isConnected()).toBe(false);
+
+			vi.stubGlobal("WebSocket", MockWebSocket);
+			await vi.advanceTimersByTimeAsync(30_000);
+
+			expect(webSocketService.isConnected()).toBe(true);
+		} finally {
+			error.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	it("keeps the impersonation handshake free of a bearer query token", async () => {
 		localStorage.setItem(ACCESS_TOKEN_KEY, "operator-token");
 		setImpersonationToken("impersonated-token");
