@@ -1,0 +1,12 @@
+{
+  "key": "pr:1815",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: failed scheduled tasks are recorded as failed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1815"
+    ]
+  }
+}

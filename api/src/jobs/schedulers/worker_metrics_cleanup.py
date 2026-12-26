@@ -32,4 +32,4 @@ async def cleanup_old_worker_metrics() -> dict:
         return {"rows_deleted": deleted}
     except Exception as e:
         logger.exception(f"Worker metrics cleanup failed: {e}", exc_info=True)
-        return {"rows_deleted": 0, "error": str(e)}
+        raise

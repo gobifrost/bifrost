@@ -208,4 +208,4 @@ async def refresh_metrics_snapshot() -> dict[str, Any]:
 
     except Exception as e:
         logger.exception(f"✗ Metrics snapshot refresh failed: {e}", exc_info=True)
-        return {"error": str(e)}
+        raise
