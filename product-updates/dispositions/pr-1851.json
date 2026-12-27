@@ -1,0 +1,12 @@
+{
+  "key": "pr:1851",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal Worker compilation optimization. Workflow behavior, configuration and supported interfaces are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1851"
+    ]
+  }
+}
