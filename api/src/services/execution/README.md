@@ -247,7 +247,9 @@ at most 64 MiB) and serves it to runs on a private socket. The first run to use 
 module compiles it as before and offers the source. A separate process, which the
 launcher starts before any run, compiles that once more for the runs that follow.
 If that process does not start within 10 seconds, the worker serves runs without
-it, and each run compiles its own code until the worker restarts.
+it, and each run compiles its own code until the worker restarts. The launcher
+drops cached modules and queued source under memory pressure. If the compiler
+stalls for 75 seconds, the launcher stops it and skips further cache fills.
 
 A run gets code only by a hash of the file name and source it already holds, can
 never supply code, and takes it only from the launcher's own process. See

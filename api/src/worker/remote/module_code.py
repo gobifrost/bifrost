@@ -20,6 +20,7 @@ from shared.module_code import (
     HIT,
     KEY_BYTES,
     MAX_FILENAME_BYTES,
+    MIN_SOURCE_BYTES,
     MAX_SOURCE_BYTES,
     MISS,
     PUT,
@@ -41,6 +42,7 @@ STORED_BYTES = 64 * 1024 * 1024
 OFFERED_BYTES = 16 * 1024 * 1024
 # No run can start while the launcher waits for the compiler.
 COMPILER_START_SECONDS = 10
+COMPILER_REPLY_SECONDS = 75
 # Isolated: it runs the image's own code, whatever the environment says.
 _COMPILER = (
     sys.executable, "-I", "-c",
@@ -128,6 +130,7 @@ class ModuleCode:
             while operation := await reader.read(1):
                 if operation == GET:
                     self._expected.discard(wanted or b"")
+                    wanted = None
                     key = await reader.readexactly(KEY_BYTES)
                     code = self._stored.get(key)
                     if code is not None:
@@ -144,11 +147,14 @@ class ModuleCode:
                 elif operation == PUT and wanted is not None:
                     sizes = await reader.readexactly(8)
                     name_bytes, source_bytes = (int.from_bytes(part, "big") for part in (sizes[:4], sizes[4:]))
-                    if name_bytes > MAX_FILENAME_BYTES or source_bytes > MAX_SOURCE_BYTES:
+                    if (
+                        name_bytes > MAX_FILENAME_BYTES
+                        or not MIN_SOURCE_BYTES <= source_bytes <= MAX_SOURCE_BYTES
+                    ):
                         return
                     filename = await reader.readexactly(name_bytes)
                     source = await reader.readexactly(source_bytes)
-                    allowance -= source_bytes
+                    allowance -= len(sizes) + name_bytes + source_bytes
                     if code_key(filename, source) != wanted:
                         return
                     if self._offer(wanted, put_frame(filename, source)):
@@ -186,7 +192,8 @@ class ModuleCode:
                 try:
                     if self._can_compile():
                         self.launcher.check_fork_pressure()
-                        self._store(key, await self._compile(key, frame))
+                        async with asyncio.timeout(COMPILER_REPLY_SECONDS):
+                            self._store(key, await self._compile(key, frame))
                 except (MemoryError, OSError, RuntimeError, asyncio.IncompleteReadError) as exc:
                     logger.warning("Could not compile a workspace module for later runs: %r", exc)
                 finally:
@@ -210,6 +217,15 @@ class ModuleCode:
             with suppress(ProcessLookupError):
                 compiler.kill()
             raise
+
+    def release_cache(self) -> None:
+        """Yield cached code and pending work to running workflows under pressure."""
+        self._stored.clear()
+        self._stored_bytes = 0
+        for key, _ in self._offered:
+            self._expected.discard(key)
+        self._offered.clear()
+        self._offered_bytes = 0
 
     def _store(self, key: bytes, code: bytes) -> None:
         if not code:

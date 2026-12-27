@@ -812,9 +812,12 @@ class Launcher:
                     if child.service is None:
                         child.terminal_reason = reason
                     self.task(self.terminate(child.route_id, *reason, grace=0))
+            pressure = memory_pressure_ratio()
+            if self.pressure_threshold is not None and pressure >= self.pressure_threshold:
+                self.module_code.release_cache()
             self.stop_largest_when_dangerous(
                 current, limit,
-                dangerous=memory_pressure_ratio() >= (self.dangerous_memory_ratio or 1),
+                dangerous=pressure >= (self.dangerous_memory_ratio or 1),
             )
             self.reap_exited_agent_children()
             if tick % 4 == 0:

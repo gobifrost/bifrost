@@ -398,3 +398,30 @@ async def test_separate_run_processes_share_the_launchers_code():
     async with _serving() as code:
         assert await run() == ["shared", "1"]
         assert await run() == ["shared", "0"]
+
+
+@pytest.mark.asyncio
+async def test_releasing_cache_allows_recompilation():
+    async with _serving(os.getpid()) as code:
+        await _run(code, _source("a"))
+        assert code._stored_bytes
+        code.release_cache()
+        assert not code._stored and code._stored_bytes == 0
+        assert (await _run(code, _source("a")))[1]
+        assert not (await _run(code, _source("a")))[1]
+
+
+@pytest.mark.asyncio
+async def test_stalled_compiler_falls_back_to_local_compilation(monkeypatch):
+    async with _serving(os.getpid()) as code:
+        assert code._compiler is not None and code._compiler.stdout is not None
+
+        async def stalled(size):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(code._compiler.stdout, "readexactly", stalled)
+        monkeypatch.setattr(launcher_side, "COMPILER_REPLY_SECONDS", 0.1)
+        await _run(code, _source("a"))
+        assert not code._can_compile()
+        assert not code._expected
+        assert (await _run(code, _source("a")))[1]
