@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, cast
@@ -28,6 +29,7 @@ from src.models.orm.execution_workers import ExecutionWorker, ExecutionWorkerCla
 from src.models.orm.executions import Execution
 from src.models.orm.package_changes import PackageChange
 from src.models.orm.tables import Document, Table
+from src.worker.remote import module_code
 from src.worker.remote.identity import LauncherIdentity
 from src.worker.remote.launcher import Launcher
 from src.worker.remote.protocol import ControlEnvelope, FragmentAssembler
@@ -362,6 +364,64 @@ async def _document_count(async_session_factory, table_id: UUID) -> int:
 async def _execution(async_session_factory, execution_id: str) -> Execution | None:
     async with async_session_factory() as db:
         return await db.get(Execution, UUID(execution_id))
+
+
+@pytest.fixture(params=["compiler", "no compiler"])
+def compiler_runs(request, monkeypatch) -> bool:
+    if request.param == "no compiler":
+        monkeypatch.setattr(module_code, "_COMPILER", (sys.executable, "-c", "raise SystemExit(1)"))
+    return request.param == "compiler"
+
+
+async def test_fresh_runs_share_compiled_code_and_work_without_the_compiler(
+    async_session_factory, e2e_client, platform_admin, compiler_runs, remote_launcher,
+):
+    launcher, _ = remote_launcher
+    name = f"e2e_compiled_{uuid4().hex}"
+    paths = [f"modules/{name}.py", f"workflows/{name}.py"]
+    module = f'VALUE = "{name}"\n' + "# padding\n" * 400
+    source = f'''import sys
+from bifrost import workflow
+
+@workflow(name="{name}")
+async def {name}():
+    runs = sys.modules["shared.module_code"]
+    compile_here, compiled = runs._compile, []
+    runs._compile = lambda source, path: compiled.append(path) or compile_here(source, path)
+    from modules import {name} as module
+    return {{"value": module.VALUE, "compiled": len(compiled)}}
+'''
+    try:
+        written = e2e_client.put(
+            "/api/files/editor/content", headers=platform_admin.headers,
+            json={"path": paths[0], "content": module, "encoding": "utf-8"},
+        )
+        assert written.status_code in (200, 201), written.text
+        workflow = await _register_workflow(
+            e2e_client, platform_admin.headers, source=source, function_name=name
+        )
+
+        async def run() -> Any:
+            execution_id = await _start(e2e_client, platform_admin.headers, workflow["id"])
+
+            async def finished() -> Execution | None:
+                execution = await _execution(async_session_factory, execution_id)
+                return execution if execution is not None and execution.completed_at else None
+
+            execution = await _wait_for(finished, timeout=30, description="workflow result")
+            assert execution.status == ExecutionStatus.SUCCESS, execution.error_message
+            return execution.result
+
+        assert await run() == {"value": name, "compiled": 1}
+
+        async def compiled_for_later() -> bool | None:
+            return True if launcher._launcher.module_code._compiling is None else None
+
+        await _wait_for(compiled_for_later, timeout=10, description="the launcher's compiler")
+        assert await run() == {"value": name, "compiled": 0 if compiler_runs else 1}
+    finally:
+        for path in paths:
+            e2e_client.delete(f"/api/files/editor?path={path}", headers=platform_admin.headers)
 
 
 async def test_remote_reconnect_keeps_one_side_effect_and_delivers_a_large_result(
