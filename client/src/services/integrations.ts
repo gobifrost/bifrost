@@ -15,22 +15,21 @@ export type IntegrationDetail =
 	components["schemas"]["IntegrationDetailResponse"];
 export type IntegrationMapping =
 	components["schemas"]["IntegrationMappingResponse"];
-export type OAuthConfigSummary = components["schemas"]["OAuthConfigSummary"];
 export type ConfigSchemaItem = components["schemas"]["ConfigSchemaItem"];
-export type IntegrationCreate = components["schemas"]["IntegrationCreate"];
-export type IntegrationUpdate = components["schemas"]["IntegrationUpdate"];
-export type IntegrationMappingCreate =
-	components["schemas"]["IntegrationMappingCreate"];
-export type IntegrationMappingUpdate =
-	components["schemas"]["IntegrationMappingUpdate"];
-export type MappingAuthorizeResponse =
-	components["schemas"]["MappingAuthorizeResponse"];
-export type IntegrationInstance =
-	components["schemas"]["IntegrationInstanceResponse"];
-export type IntegrationInstanceCreate =
-	components["schemas"]["IntegrationInstanceCreate"];
-export type IntegrationInstanceUpdate =
-	components["schemas"]["IntegrationInstanceUpdate"];
+
+/** Refetch the integration detail, which includes its mappings and config. */
+function invalidateIntegration(
+	queryClient: ReturnType<typeof useQueryClient>,
+	integrationId: string,
+) {
+	queryClient.invalidateQueries({
+		queryKey: [
+			"get",
+			"/api/integrations/{integration_id}",
+			{ params: { path: { integration_id: integrationId } } },
+		],
+	});
+}
 
 function invalidateIntegrationInstanceQueries(
 	queryClient: ReturnType<typeof useQueryClient>,
@@ -46,13 +45,7 @@ function invalidateIntegrationInstanceQueries(
 	});
 	for (const integrationId of new Set([definitionId, instanceId])) {
 		if (!integrationId) continue;
-		queryClient.invalidateQueries({
-			queryKey: [
-				"get",
-				"/api/integrations/{integration_id}",
-				{ params: { path: { integration_id: integrationId } } },
-			],
-		});
+		invalidateIntegration(queryClient, integrationId);
 	}
 }
 
@@ -162,18 +155,14 @@ export function useUpdateIntegration() {
 
 	return $api.useMutation("put", "/api/integrations/{integration_id}", {
 		onSuccess: (_, variables) => {
-			const integrationId = variables.params.path.integration_id;
 			// Invalidate both the list and the specific integration
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/integrations"],
 			});
-			queryClient.invalidateQueries({
-				queryKey: [
-					"get",
-					"/api/integrations/{integration_id}",
-					{ params: { path: { integration_id: integrationId } } },
-				],
-			});
+			invalidateIntegration(
+				queryClient,
+				variables.params.path.integration_id,
+			);
 		},
 	});
 }
@@ -194,17 +183,6 @@ export function useDeleteIntegration() {
 }
 
 /**
- * Hook to fetch mappings for an integration
- */
-export function useIntegrationMappings(integrationId: string) {
-	return $api.useQuery("get", "/api/integrations/{integration_id}/mappings", {
-		params: {
-			path: { integration_id: integrationId },
-		},
-	});
-}
-
-/**
  * Hook to create an integration mapping
  */
 export function useCreateMapping() {
@@ -215,15 +193,10 @@ export function useCreateMapping() {
 		"/api/integrations/{integration_id}/mappings",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				// Invalidate the integration detail (which includes mappings)
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -240,15 +213,10 @@ export function useUpdateMapping() {
 		"/api/integrations/{integration_id}/mappings/{mapping_id}",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				// Invalidate the integration detail (which includes mappings)
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -341,15 +309,10 @@ export function useDeleteMapping() {
 		"/api/integrations/{integration_id}/mappings/{mapping_id}",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				// Invalidate the integration detail (which includes mappings)
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -366,15 +329,10 @@ export function useUpdateIntegrationConfig() {
 		"/api/integrations/{integration_id}/config",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				// Invalidate the integration detail to refresh config
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -391,15 +349,10 @@ export function useGenerateSDK() {
 		"/api/integrations/{integration_id}/generate-sdk",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				// Invalidate the integration detail
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -416,14 +369,10 @@ export function useBatchUpsertMappings() {
 		"/api/integrations/{integration_id}/mappings/batch",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -453,14 +402,10 @@ export function useAuthorizeMapping() {
 		"/api/integrations/{integration_id}/mappings/{mapping_id}/oauth/authorize",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -477,14 +422,10 @@ export function useDisconnectMapping() {
 		"/api/integrations/{integration_id}/mappings/{mapping_id}/oauth/disconnect",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -501,14 +442,10 @@ export function useRefreshMapping() {
 		"/api/integrations/{integration_id}/mappings/{mapping_id}/oauth/refresh",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -526,14 +463,10 @@ export function useSetEntityIdSource() {
 		"/api/integrations/{integration_id}/oauth/entity_id_source",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);
@@ -552,21 +485,10 @@ export function useResetEntityIdSource() {
 		"/api/integrations/{integration_id}/oauth/entity_id_source",
 		{
 			onSuccess: (_, variables) => {
-				const integrationId = variables.params.path.integration_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/integrations/{integration_id}/mappings",
-						{ params: { path: { integration_id: integrationId } } },
-					],
-				});
+				invalidateIntegration(
+					queryClient,
+					variables.params.path.integration_id,
+				);
 			},
 		},
 	);

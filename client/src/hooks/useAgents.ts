@@ -4,8 +4,6 @@
  * Provides hooks for:
  * - Listing and fetching agents
  * - Creating, updating, and deleting agents
- * - Reading agent tools and delegations (membership changes go through
- *   the full-agent PUT via `useUpdateAgent`)
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -16,8 +14,7 @@ import type { components } from "@/lib/v1";
 // Re-export types for convenience
 export type AgentPublic = components["schemas"]["AgentPublic"];
 export type AgentSummary = components["schemas"]["AgentSummary"];
-export type AgentCreate = components["schemas"]["AgentCreate"];
-export type AgentUpdate = components["schemas"]["AgentUpdate"];
+type AgentCreate = components["schemas"]["AgentCreate"];
 
 /** Helper to extract error message from API error response */
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -95,26 +92,6 @@ export function useAgent(agentId: string | undefined) {
 		"/api/agents/{agent_id}",
 		{ params: { path: { agent_id: agentId ?? "" } } },
 		{ enabled: !!agentId, staleTime: 60_000 },
-	);
-}
-
-/** Hook to fetch agent tools */
-export function useAgentTools(agentId: string | undefined) {
-	return $api.useQuery(
-		"get",
-		"/api/agents/{agent_id}/tools",
-		{ params: { path: { agent_id: agentId ?? "" } } },
-		{ enabled: !!agentId },
-	);
-}
-
-/** Hook to fetch agent delegations */
-export function useAgentDelegations(agentId: string | undefined) {
-	return $api.useQuery(
-		"get",
-		"/api/agents/{agent_id}/delegations",
-		{ params: { path: { agent_id: agentId ?? "" } } },
-		{ enabled: !!agentId },
 	);
 }
 

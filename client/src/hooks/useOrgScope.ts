@@ -5,12 +5,10 @@
  * Wraps the Zustand scopeStore for consistent access across the app.
  *
  * This replaces the OrgScopeContext for scope-related state.
- * For branding-related state, use useBranding hook instead.
+ * Branding-related state stays in OrgScopeContext.
  */
 
 import { useScopeStore, type OrgScope } from "@/stores/scopeStore";
-
-export type { OrgScope };
 
 export interface UseOrgScopeReturn {
 	/** Current organization scope */

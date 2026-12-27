@@ -5,18 +5,8 @@
 import { useEffect } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { $api, apiClient } from "@/lib/api-client";
-import type { components } from "@/lib/v1";
 import { webSocketService, type AgentRunUpdate, type AgentRunStepUpdate } from "@/services/websocket";
 import { useAgentRunStepStore } from "@/stores/agentRunStepStore";
-
-// Re-export types for new wrappers (added with T8/T9/T15-T17)
-export type VerdictRequest = components["schemas"]["VerdictRequest"];
-export type VerdictResponse = components["schemas"]["VerdictResponse"];
-export type FlagConversation = components["schemas"]["FlagConversationResponse"];
-export type SendFlagMessageRequest =
-	components["schemas"]["SendFlagMessageRequest"];
-export type DryRunRequest = components["schemas"]["DryRunRequest"];
-export type DryRunResponse = components["schemas"]["DryRunResponse"];
 
 // ============================================================================
 // Types (manual until OpenAPI types are regenerated)
@@ -61,7 +51,7 @@ export interface AgentRun {
 	parent_run_id: string | null;
 }
 
-export interface AIUsageEntry {
+interface AIUsageEntry {
 	provider: string;
 	model: string;
 	input_tokens: number;
@@ -72,7 +62,7 @@ export interface AIUsageEntry {
 	sequence: number;
 }
 
-export interface AIUsageTotals {
+interface AIUsageTotals {
 	total_input_tokens: number;
 	total_output_tokens: number;
 	total_cost: string;
@@ -97,7 +87,7 @@ export interface AgentRunListResponse {
 // Hooks
 // ============================================================================
 
-export function useAgentRuns(params?: {
+interface AgentRunFilters {
 	agentId?: string;
 	status?: string;
 	triggerType?: string;
@@ -114,23 +104,30 @@ export function useAgentRuns(params?: {
 	 * 'eq' (exact match) and 'contains' (case-insensitive substring).
 	 */
 	metadataFilter?: string;
-	limit?: number;
-	offset?: number;
-}) {
+}
+
+function agentRunSearchParams(filters?: AgentRunFilters): URLSearchParams {
+	const searchParams = new URLSearchParams();
+	if (filters?.agentId) searchParams.set("agent_id", filters.agentId);
+	if (filters?.status) searchParams.set("status", filters.status);
+	if (filters?.triggerType) searchParams.set("trigger_type", filters.triggerType);
+	if (filters?.orgId) searchParams.set("org_id", filters.orgId);
+	if (filters?.startDate) searchParams.set("start_date", filters.startDate);
+	if (filters?.endDate) searchParams.set("end_date", filters.endDate);
+	if (filters?.q) searchParams.set("q", filters.q);
+	if (filters?.verdict) searchParams.set("verdict", filters.verdict);
+	if (filters?.metadataFilter)
+		searchParams.set("metadata_filter", filters.metadataFilter);
+	return searchParams;
+}
+
+export function useAgentRuns(
+	params?: AgentRunFilters & { limit?: number; offset?: number },
+) {
 	return useQuery({
 		queryKey: ["agent-runs", params],
 		queryFn: async () => {
-			const searchParams = new URLSearchParams();
-			if (params?.agentId) searchParams.set("agent_id", params.agentId);
-			if (params?.status) searchParams.set("status", params.status);
-			if (params?.triggerType) searchParams.set("trigger_type", params.triggerType);
-			if (params?.orgId) searchParams.set("org_id", params.orgId);
-			if (params?.startDate) searchParams.set("start_date", params.startDate);
-			if (params?.endDate) searchParams.set("end_date", params.endDate);
-			if (params?.q) searchParams.set("q", params.q);
-			if (params?.verdict) searchParams.set("verdict", params.verdict);
-			if (params?.metadataFilter)
-				searchParams.set("metadata_filter", params.metadataFilter);
+			const searchParams = agentRunSearchParams(params);
 			if (params?.limit) searchParams.set("limit", String(params.limit));
 			if (params?.offset) searchParams.set("offset", String(params.offset));
 			const qs = searchParams.toString();
@@ -144,16 +141,6 @@ export function useAgentRuns(params?: {
 }
 
 /**
- * Alias for `useAgentRuns` accepting the new search/filter params (T9).
- *
- * Provided for clarity at call sites that want to highlight the search
- * intent (`q` / `verdict` / `metadataFilter`). Same return shape.
- */
-export function useSearchAgentRuns(params?: Parameters<typeof useAgentRuns>[0]) {
-	return useAgentRuns(params);
-}
-
-/**
  * Paginated agent-runs query for list views that need to scroll past the
  * first page. Backend default limit is 50; `pageSize` overrides it. Use
  * `hasNextPage` + `fetchNextPage` from the return value with an
@@ -162,34 +149,15 @@ export function useSearchAgentRuns(params?: Parameters<typeof useAgentRuns>[0]) 
  * The header count (`total`) comes from the first page and is stable across
  * pages — safe to display while users scroll.
  */
-export function useInfiniteAgentRuns(params?: {
-	agentId?: string;
-	status?: string;
-	triggerType?: string;
-	orgId?: string;
-	startDate?: string;
-	endDate?: string;
-	q?: string;
-	verdict?: string;
-	metadataFilter?: string;
-	pageSize?: number;
-}) {
+export function useInfiniteAgentRuns(
+	params?: AgentRunFilters & { pageSize?: number },
+) {
 	const pageSize = params?.pageSize ?? 50;
 	return useInfiniteQuery({
 		queryKey: ["agent-runs-infinite", { ...params, pageSize }],
 		initialPageParam: 0,
 		queryFn: async ({ pageParam }) => {
-			const searchParams = new URLSearchParams();
-			if (params?.agentId) searchParams.set("agent_id", params.agentId);
-			if (params?.status) searchParams.set("status", params.status);
-			if (params?.triggerType) searchParams.set("trigger_type", params.triggerType);
-			if (params?.orgId) searchParams.set("org_id", params.orgId);
-			if (params?.startDate) searchParams.set("start_date", params.startDate);
-			if (params?.endDate) searchParams.set("end_date", params.endDate);
-			if (params?.q) searchParams.set("q", params.q);
-			if (params?.verdict) searchParams.set("verdict", params.verdict);
-			if (params?.metadataFilter)
-				searchParams.set("metadata_filter", params.metadataFilter);
+			const searchParams = agentRunSearchParams(params);
 			searchParams.set("limit", String(pageSize));
 			searchParams.set("offset", String(pageParam));
 			const url = `/api/agent-runs?${searchParams.toString()}`;
@@ -485,14 +453,6 @@ export function useSendFlagMessage() {
 		"post",
 		"/api/agent-runs/{run_id}/flag-conversation/message",
 	);
-}
-
-/**
- * Single-run dry-run of a proposed system prompt against a past run's
- * transcript. One LLM call — does not re-execute tools.
- */
-export function useDryRunAgent() {
-	return $api.useMutation("post", "/api/agent-runs/{run_id}/dry-run");
 }
 
 /** Reset summary state and re-enqueue a summarization job. Admin-only. */

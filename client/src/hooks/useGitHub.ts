@@ -24,21 +24,14 @@ export type GitHubConfigResponse =
 	components["schemas"]["GitHubConfigResponse"];
 export type GitHubRepoInfo = components["schemas"]["GitHubRepoInfo"];
 export type GitHubBranchInfo = components["schemas"]["GitHubBranchInfo"];
-export type CreateRepoRequest = components["schemas"]["CreateRepoRequest"];
-export type CreateRepoResponse = components["schemas"]["CreateRepoResponse"];
-export type GitStatusResponse =
-	components["schemas"]["GitRefreshStatusResponse"];
 export type FileChange = components["schemas"]["FileChange"];
 export type CommitInfo = components["schemas"]["CommitInfo"];
-export type ConflictInfo = components["schemas"]["ConflictInfo"];
-export type CommitHistoryResponse =
-	components["schemas"]["CommitHistoryResponse"];
 export type GitSyncOptions = Partial<
 	Omit<components["schemas"]["SyncRequest"], "job_id">
 >;
 
 // Preflight types - used by CommitResult
-export interface PreflightIssue {
+interface PreflightIssue {
 	path: string;
 	line?: number | null;
 	message: string;
@@ -196,42 +189,9 @@ export function useGitCommits(limit: number = 20, offset: number = 0) {
 	);
 }
 
-/**
- * List branches for a repository
- */
-export function useGitHubBranches(repoFullName?: string) {
-	return $api.useQuery(
-		"get",
-		"/api/github/branches",
-		{
-			params: {
-				query: { repo: repoFullName || "" },
-			},
-		},
-		{
-			enabled: !!repoFullName,
-		},
-	);
-}
-
 // =============================================================================
 // Mutation Hooks
 // =============================================================================
-
-/**
- * Validate GitHub token and list repositories
- */
-export function useValidateGitHubToken() {
-	const queryClient = useQueryClient();
-	return $api.useMutation("post", "/api/github/validate", {
-		onSuccess: () => {
-			// Invalidate repositories cache after validation
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/github/repositories"],
-			});
-		},
-	});
-}
 
 /**
  * Create a new GitHub repository

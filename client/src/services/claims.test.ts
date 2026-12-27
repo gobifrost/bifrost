@@ -17,7 +17,6 @@ vi.mock("@/lib/api-client", () => ({
 import {
 	createClaim,
 	deleteClaim,
-	getClaim,
 	listClaims,
 	updateClaim,
 } from "./claims";
@@ -37,19 +36,6 @@ describe("claims service", () => {
 
 		expect(mockGet).toHaveBeenCalledWith("/api/claims", {});
 		expect(out).toEqual({ claims: [] });
-	});
-
-	it("gets a claim by name", async () => {
-		mockGet.mockResolvedValue({
-			data: { name: "allowed_campus_ids", type: "list", query: {} },
-		});
-
-		const out = await getClaim("allowed_campus_ids");
-
-		expect(mockGet).toHaveBeenCalledWith("/api/claims/{name}", {
-			params: { path: { name: "allowed_campus_ids" } },
-		});
-		expect(out.name).toBe("allowed_campus_ids");
 	});
 
 	it("creates a claim with the body", async () => {

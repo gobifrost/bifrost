@@ -1,51 +1,26 @@
 /**
- * React Query hooks for unified tools
+ * React Query hook for unified tools
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { getTools, getSystemTools } from "@/services/tools";
-import type { ToolInfo, GetToolsOptions } from "@/services/tools";
-
-/**
- * Fetch all available tools (system + workflow)
- */
-export function useTools(options?: GetToolsOptions | "system" | "workflow") {
-	// Normalize options for query key
-	const opts: GetToolsOptions =
-		typeof options === "string" ? { type: options } : options ?? {};
-
-	return useQuery({
-		queryKey: ["tools", opts.type, opts.include_inactive],
-		queryFn: () => getTools(opts),
-		staleTime: 5 * 60 * 1000, // 5 minutes
-	});
-}
-
-/**
- * Fetch system tools only
- */
-export function useSystemTools() {
-	return useQuery({
-		queryKey: ["tools", "system"],
-		queryFn: getSystemTools,
-		staleTime: 10 * 60 * 1000, // 10 minutes (system tools rarely change)
-	});
-}
+import { getTools, type ToolInfo } from "@/services/tools";
 
 /**
  * Options for useToolsGrouped hook
  */
-export interface UseToolsGroupedOptions {
+interface UseToolsGroupedOptions {
 	/** Include deactivated workflow tools (for agent editor to show orphaned refs) */
 	include_inactive?: boolean;
 }
 
 /**
- * Get tools grouped by type
+ * Fetch all available tools (system + workflow), grouped by type
  */
 export function useToolsGrouped(options?: UseToolsGroupedOptions) {
-	const { data, ...rest } = useTools({
-		include_inactive: options?.include_inactive,
+	const { data, ...rest } = useQuery({
+		queryKey: ["tools", options?.include_inactive],
+		queryFn: () => getTools(options?.include_inactive),
+		staleTime: 5 * 60 * 1000, // 5 minutes
 	});
 
 	const grouped = {

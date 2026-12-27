@@ -1,10 +1,6 @@
 /**
- * Sibling tests for the imperative tables service wrappers.
- *
- * Scope: just `validatePolicies` for now. The hooks (`useTables`,
+ * Sibling tests for `validatePolicies`. The hooks (`useTables`,
  * `useDocuments`, …) are exercised through their consumer components.
- * The other imperative wrappers in this file pre-date the per-service
- * test rule and are out of scope for this commit.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";

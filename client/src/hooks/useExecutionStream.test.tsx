@@ -10,7 +10,6 @@ const mock = vi.hoisted(() => ({
 	onExecutionUpdate: vi.fn(),
 	onExecutionQueueUpdate: vi.fn(),
 	onExecutionLog: vi.fn(),
-	onNewExecution: vi.fn(),
 }));
 
 vi.mock("@/services/websocket", () => ({
@@ -22,15 +21,10 @@ vi.mock("@/services/websocket", () => ({
 		onExecutionUpdate: mock.onExecutionUpdate,
 		onExecutionQueueUpdate: mock.onExecutionQueueUpdate,
 		onExecutionLog: mock.onExecutionLog,
-		onNewExecution: mock.onNewExecution,
 	},
 }));
 
-import {
-	useExecutionHistory,
-	useExecutionStream,
-	useNewExecutions,
-} from "./useExecutionStream";
+import { useExecutionHistory, useExecutionStream } from "./useExecutionStream";
 import { useExecutionStreamStore } from "@/stores/executionStreamStore";
 
 function Wrapper({ children }: { children: ReactNode }) {
@@ -54,7 +48,6 @@ beforeEach(() => {
 	mock.onExecutionUpdate.mockReturnValue(() => undefined);
 	mock.onExecutionQueueUpdate.mockReturnValue(() => undefined);
 	mock.onExecutionLog.mockReturnValue(() => undefined);
-	mock.onNewExecution.mockReturnValue(() => undefined);
 	useExecutionStreamStore.setState({ streams: {} });
 });
 
@@ -63,11 +56,6 @@ const subscriptions = [
 		name: "execution stream",
 		useSubscription: () => useExecutionStream({ executionId: "run-1" }),
 		listener: mock.onExecutionUpdate,
-	},
-	{
-		name: "new executions",
-		useSubscription: () => useNewExecutions(),
-		listener: mock.onNewExecution,
 	},
 	{
 		name: "execution history",

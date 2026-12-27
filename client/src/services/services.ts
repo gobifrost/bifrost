@@ -20,8 +20,6 @@ export type ServiceAttempt =
 	components["schemas"]["ServiceAttemptResponse"];
 export type ServiceAttemptList =
 	components["schemas"]["ServiceAttemptListResponse"];
-export type ServicePolicyUpdate =
-	components["schemas"]["ServicePolicyUpdate"];
 export type ServiceLog = components["schemas"]["ServiceLogResponse"];
 export type ServiceLogList = components["schemas"]["ServiceLogListResponse"];
 
@@ -92,24 +90,6 @@ export async function getService(serviceId: string): Promise<Service> {
 	if (error || !data)
 		throw new Error(
 			getErrorMessage(error, "Could not load the service."),
-		);
-	return data;
-}
-
-export async function updateServicePolicy(
-	serviceId: string,
-	policy: ServicePolicyUpdate,
-): Promise<Service> {
-	const { data, error } = await apiClient.PATCH(
-		"/api/services/{service_id}",
-		{
-			params: { path: { service_id: serviceId } },
-			body: policy,
-		},
-	);
-	if (error || !data)
-		throw new Error(
-			getErrorMessage(error, "Could not update the service policy."),
 		);
 	return data;
 }

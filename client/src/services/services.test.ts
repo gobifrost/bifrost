@@ -2,12 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const get = vi.fn();
 const post = vi.fn();
-const patch = vi.fn();
 vi.mock("@/lib/api-client", () => ({
 	apiClient: {
 		GET: (...args: unknown[]) => get(...args),
 		POST: (...args: unknown[]) => post(...args),
-		PATCH: (...args: unknown[]) => patch(...args),
 	},
 	$api: { useQuery: vi.fn() },
 }));
@@ -22,14 +20,12 @@ import {
 	restartService,
 	startService,
 	stopService,
-	updateServicePolicy,
 } from "./services";
 
 describe("services client", () => {
 	beforeEach(() => {
 		get.mockReset();
 		post.mockReset();
-		patch.mockReset();
 	});
 
 	it("lists services with pagination", async () => {
@@ -54,20 +50,6 @@ describe("services client", () => {
 		await expect(getService("svc-1")).resolves.toEqual({ id: "svc-1" });
 		expect(get).toHaveBeenCalledWith("/api/services/{service_id}", {
 			params: { path: { service_id: "svc-1" } },
-		});
-	});
-
-	it("updates policy with the caller's fields", async () => {
-		patch.mockResolvedValue({
-			data: { id: "svc-1", restart_policy: "never" },
-			error: undefined,
-		});
-		await expect(
-			updateServicePolicy("svc-1", { restart_policy: "never" }),
-		).resolves.toEqual({ id: "svc-1", restart_policy: "never" });
-		expect(patch).toHaveBeenCalledWith("/api/services/{service_id}", {
-			params: { path: { service_id: "svc-1" } },
-			body: { restart_policy: "never" },
 		});
 	});
 

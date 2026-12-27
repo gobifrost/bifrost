@@ -20,7 +20,13 @@ vi.mock("@/lib/api-client", () => ({
 	},
 }));
 
-import { useUpdateOAuthLoginPreference } from "./oauth-config";
+import {
+	useDeleteOAuthConfig,
+	useUpdateGoogleConfig,
+	useUpdateMicrosoftConfig,
+	useUpdateOAuthLoginPreference,
+	useUpdateOIDCConfig,
+} from "./oauth-config";
 
 describe("OAuth config service", () => {
 	beforeEach(() => {
@@ -68,5 +74,22 @@ describe("OAuth config service", () => {
 		release();
 		await refresh;
 		expect(completed).toBe(true);
+	});
+
+	it.each([
+		["put", "/api/settings/oauth/microsoft", useUpdateMicrosoftConfig],
+		["put", "/api/settings/oauth/google", useUpdateGoogleConfig],
+		["put", "/api/settings/oauth/oidc", useUpdateOIDCConfig],
+		["delete", "/api/settings/oauth/{provider}", useDeleteOAuthConfig],
+	])("%s %s refreshes the provider list", (method, path, hook) => {
+		hook();
+		const [calledMethod, calledPath, options] =
+			mocks.useMutation.mock.calls[0]!;
+		(options as { onSuccess: () => void }).onSuccess();
+
+		expect([calledMethod, calledPath]).toEqual([method, path]);
+		expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+			queryKey: ["get", "/api/settings/oauth"],
+		});
 	});
 });

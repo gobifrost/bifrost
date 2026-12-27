@@ -5,11 +5,8 @@ export type AIProviderKind =
 	components["schemas"]["AIProviderConnectionResponse"]["provider"];
 export type AIModelAssignmentKey =
 	components["schemas"]["AIModelAssignmentResponse"]["assignment_key"];
-export type ModelCapabilities = components["schemas"]["ModelCapabilities"];
 export type AIProviderConnection =
 	components["schemas"]["AIProviderConnectionResponse"];
-export type AIProviderConnectionSummary =
-	components["schemas"]["AIProviderConnectionSummary"];
 export type AIModelProfile = components["schemas"]["AIModelProfileResponse"];
 export type AIModelAssignment =
 	components["schemas"]["AIModelAssignmentResponse"];
@@ -30,7 +27,6 @@ export type AIConnectionTestResponse =
 export type AIModelProfileVerifyResponse =
 	components["schemas"]["AIModelProfileVerifyResponse"];
 export type AIModelsResponse = components["schemas"]["AIModelsResponse"];
-export type ProviderModel = components["schemas"]["LLMModelInfo"];
 export type ModelCatalog = components["schemas"]["ModelCatalogResponse"];
 export type ModelCatalogProvider = components["schemas"]["ModelCatalogProvider"];
 export type PlatformJobAccepted = components["schemas"]["PlatformJobAccepted"];
@@ -220,16 +216,4 @@ export async function setModelAssignment(
 	);
 	if (error) throwApiError("set model assignment", error);
 	return data as AIModelAssignment;
-}
-
-export async function clearModelAssignment(
-	assignmentKey: AIModelAssignmentKey,
-): Promise<void> {
-	const { error } = await apiClient.DELETE(
-		"/api/admin/ai/assignments/{assignment_key}",
-		{
-			params: { path: { assignment_key: assignmentKey } },
-		},
-	);
-	if (error) throwApiError("clear model assignment", error);
 }

@@ -1,6 +1,6 @@
 import type { HistoryUpdate } from "@/services/websocket";
 
-export interface HistoryExecutionRecord extends Record<string, unknown> {
+interface HistoryExecutionRecord extends Record<string, unknown> {
 	execution_id: string;
 	started_at?: string | null;
 	scheduled_at?: string | null;
@@ -81,4 +81,3 @@ export function mergeExecutionHistoryPage(
 		continuation_token: encodeHistoryCursor(executions[executions.length - 1]),
 	};
 }
-

@@ -1,12 +1,8 @@
 /**
- * Tests for per-mapping OAuth service hooks.
+ * Tests for the integrations service hooks.
  *
- * Scope: `useAuthorizeMapping` and `useDisconnectMapping`.
- * Verifies that each hook passes the correct route string to `$api.useMutation`
- * and that the `onSuccess` callback invalidates the right query key.
- *
- * The other hooks in integrations.ts are exercised through their consumer
- * components and are out of scope for this test file.
+ * Verifies the route each hook passes to `$api.useMutation` and the query keys
+ * its `onSuccess` callback invalidates.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -31,7 +27,17 @@ vi.mock("@tanstack/react-query", () => ({
 // Import after mocks are in place.
 import {
 	useAuthorizeMapping,
+	useBatchUpsertMappings,
+	useCreateMapping,
+	useDeleteMapping,
 	useDisconnectMapping,
+	useGenerateSDK,
+	useRefreshMapping,
+	useResetEntityIdSource,
+	useSetEntityIdSource,
+	useUpdateIntegration,
+	useUpdateIntegrationConfig,
+	useUpdateMapping,
 	useIntegrationInstances,
 	useCreateIntegrationInstance,
 	useUpdateIntegrationInstance,
@@ -197,6 +203,49 @@ describe("useDisconnectMapping", () => {
 				{ params: { path: { integration_id: "integ-2" } } },
 			],
 		});
+	});
+});
+
+describe("integration detail mutations", () => {
+	const detailQuery = {
+		queryKey: [
+			"get",
+			"/api/integrations/{integration_id}",
+			{ params: { path: { integration_id: "integ-1" } } },
+		],
+	};
+	const variables = { params: { path: { integration_id: "integ-1" } } };
+
+	it.each([
+		["post", "/mappings", useCreateMapping],
+		["put", "/mappings/{mapping_id}", useUpdateMapping],
+		["delete", "/mappings/{mapping_id}", useDeleteMapping],
+		["post", "/mappings/batch", useBatchUpsertMappings],
+		["post", "/mappings/{mapping_id}/oauth/refresh", useRefreshMapping],
+		["put", "/config", useUpdateIntegrationConfig],
+		["post", "/generate-sdk", useGenerateSDK],
+		["patch", "/oauth/entity_id_source", useSetEntityIdSource],
+		["delete", "/oauth/entity_id_source", useResetEntityIdSource],
+	])("%s %s refreshes the integration detail", (method, path, hook) => {
+		hook();
+		const [calledMethod, route, options] = mockUseMutation.mock.calls[0]!;
+		options.onSuccess(undefined, variables);
+
+		expect([calledMethod, route]).toEqual([
+			method,
+			`/api/integrations/{integration_id}${path}`,
+		]);
+		expect(mockInvalidateQueries.mock.calls).toEqual([[detailQuery]]);
+	});
+
+	it("refreshes the list too when the integration itself changes", () => {
+		useUpdateIntegration();
+		mockUseMutation.mock.calls[0]![2].onSuccess(undefined, variables);
+
+		expect(mockInvalidateQueries.mock.calls).toEqual([
+			[{ queryKey: ["get", "/api/integrations"] }],
+			[detailQuery],
+		]);
 	});
 });
 

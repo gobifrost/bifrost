@@ -3,30 +3,16 @@
  */
 
 import { authFetch } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 
-export interface ProfileResponse {
-	id: string;
-	email: string;
-	name: string | null;
-	has_avatar: boolean;
-	has_password: boolean;
-	organization_id: string | null;
-	is_superuser: boolean;
-}
-
-export interface ProfileUpdate {
-	name?: string | null;
-}
-
-export interface PasswordChange {
-	current_password?: string | null;
-	new_password: string;
-}
+export type ProfileResponse = components["schemas"]["ProfileResponse"];
+type ProfileUpdate = components["schemas"]["ProfileUpdate"];
+type PasswordChange = components["schemas"]["PasswordChange"];
 
 /**
  * Get the current user's profile
  */
-export async function getProfile(): Promise<ProfileResponse> {
+async function getProfile(): Promise<ProfileResponse> {
 	const response = await authFetch("/api/profile");
 	if (!response.ok) {
 		const error = await response.json().catch(() => ({}));
@@ -40,7 +26,7 @@ export async function getProfile(): Promise<ProfileResponse> {
 /**
  * Update the current user's profile
  */
-export async function updateProfile(
+async function updateProfile(
 	data: ProfileUpdate,
 ): Promise<ProfileResponse> {
 	const response = await authFetch("/api/profile", {
@@ -58,45 +44,9 @@ export async function updateProfile(
 }
 
 /**
- * Upload avatar image
- */
-export async function uploadAvatar(file: File): Promise<ProfileResponse> {
-	const formData = new FormData();
-	formData.append("file", file);
-
-	const response = await authFetch("/api/profile/avatar", {
-		method: "POST",
-		body: formData,
-	});
-	if (!response.ok) {
-		const error = await response.json().catch(() => ({}));
-		throw new Error(
-			error.detail || `Failed to upload avatar: ${response.statusText}`,
-		);
-	}
-	return response.json();
-}
-
-/**
- * Delete avatar
- */
-export async function deleteAvatar(): Promise<ProfileResponse> {
-	const response = await authFetch("/api/profile/avatar", {
-		method: "DELETE",
-	});
-	if (!response.ok) {
-		const error = await response.json().catch(() => ({}));
-		throw new Error(
-			error.detail || `Failed to delete avatar: ${response.statusText}`,
-		);
-	}
-	return response.json();
-}
-
-/**
  * Get avatar URL for the current user
  */
-export function getAvatarUrl(): string {
+function getAvatarUrl(): string {
 	return "/api/profile/avatar";
 }
 
@@ -105,7 +55,7 @@ export function getAvatarUrl(): string {
  * @param currentPassword - Required if user already has a password, null/undefined otherwise
  * @param newPassword - The new password to set
  */
-export async function changePassword(
+async function changePassword(
 	currentPassword: string | null | undefined,
 	newPassword: string,
 ): Promise<void> {
@@ -130,8 +80,6 @@ export async function changePassword(
 export const profileService = {
 	getProfile,
 	updateProfile,
-	uploadAvatar,
-	deleteAvatar,
 	getAvatarUrl,
 	changePassword,
 };

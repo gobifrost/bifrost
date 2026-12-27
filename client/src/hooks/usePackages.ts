@@ -1,51 +1,19 @@
 /**
- * Package management hooks using openapi-react-query pattern
+ * Package management API calls
  */
 
-import { $api, apiClient } from "@/lib/api-client";
-import { useQueryClient } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
 // Type aliases for cleaner code
 export type InstalledPackage = components["schemas"]["InstalledPackage"];
 export type PackageUpdate = components["schemas"]["PackageUpdate"];
-export type InstallPackageRequest =
+type InstallPackageRequest =
 	components["schemas"]["InstallPackageRequest"];
 export type InstalledPackagesResponse =
 	components["schemas"]["InstalledPackagesResponse"];
 export type PackageUpdatesResponse =
 	components["schemas"]["PackageUpdatesResponse"];
-
-/**
- * Hook to fetch list of all installed packages
- */
-export function usePackages() {
-	return $api.useQuery("get", "/api/packages", {});
-}
-
-/**
- * Hook to check for available package updates
- */
-export function useCheckPackageUpdates() {
-	return $api.useQuery("get", "/api/packages/updates", {});
-}
-
-/**
- * Hook to install a package
- * Returns mutation that accepts optional packageName and version
- */
-export function useInstallPackage() {
-	const queryClient = useQueryClient();
-
-	return $api.useMutation("post", "/api/packages/install", {
-		onSuccess: () => {
-			// Invalidate packages query to refresh list after installation
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/packages"],
-			});
-		},
-	});
-}
 
 /**
  * Standalone function to list all installed packages

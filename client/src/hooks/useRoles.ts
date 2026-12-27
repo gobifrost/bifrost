@@ -336,37 +336,6 @@ export function useAssignUsersToRole(options: { toast?: boolean } = {}) {
 	});
 }
 
-export function useRemoveUserFromRole(options: { toast?: boolean } = {}) {
-	const queryClient = useQueryClient();
-
-	return $api.useMutation("delete", "/api/roles/{role_id}/users/{user_id}", {
-		onSuccess: (_, variables) => {
-			const roleId = variables.params?.path?.role_id;
-			queryClient.invalidateQueries({
-				queryKey: [
-					"get",
-					"/api/roles/{role_id}/users",
-					{ params: { path: { role_id: roleId } } },
-				],
-			});
-			if (options.toast !== false)
-				toast.success("User removed", {
-					description: "User has been removed from the role",
-				});
-		},
-		onError: (error) => {
-			const message =
-				typeof error === "object" && error && "detail" in error
-					? String(error.detail)
-					: "Failed to remove user";
-			if (options.toast !== false)
-				toast.error("Failed to remove user", {
-					description: message,
-				});
-		},
-	});
-}
-
 export function useRoleForms(roleId: string | undefined) {
 	return $api.useQuery(
 		"get",

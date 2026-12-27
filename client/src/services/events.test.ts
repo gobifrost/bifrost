@@ -16,12 +16,17 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 import {
+	useCreateDelivery,
+	useCreateSubscription,
+	useDeleteSubscription,
 	useDynamicValues,
 	useResubscribeEventSource,
+	useRetryDelivery,
 	useRotateWebhookSecret,
+	useUpdateEventSource,
 } from "./events";
 
-describe("event dynamic values service", () => {
+describe("events service", () => {
 	beforeEach(() => {
 		mockUseQuery.mockReset();
 		mockUseQuery.mockReturnValue({ data: undefined });
@@ -89,4 +94,71 @@ describe("event dynamic values service", () => {
 			],
 		});
 	});
+
+	it("refreshes the source and the list after a source update", () => {
+		useUpdateEventSource();
+		mockUseMutation.mock.calls[0]![2].onSuccess(undefined, {
+			params: { path: { source_id: "source-1" } },
+		});
+
+		expect(mockInvalidateQueries.mock.calls).toEqual([
+			[{ queryKey: ["get", "/api/events/sources"] }],
+			[
+				{
+					queryKey: [
+						"get",
+						"/api/events/sources/{source_id}",
+						{ params: { path: { source_id: "source-1" } } },
+					],
+				},
+			],
+		]);
+	});
+
+	it.each([
+		["creating", useCreateSubscription],
+		["deleting", useDeleteSubscription],
+	])(
+		"refreshes subscriptions and their count after %s one",
+		(_action, useSubscriptionMutation) => {
+			useSubscriptionMutation();
+			mockUseMutation.mock.calls[0]![2].onSuccess(undefined, {
+				params: { path: { source_id: "source-1" } },
+			});
+
+			const path = { params: { path: { source_id: "source-1" } } };
+			expect(
+				mockInvalidateQueries.mock.calls.map(([arg]) => arg.queryKey),
+			).toEqual([
+				[
+					"get",
+					"/api/events/sources/{source_id}/subscriptions",
+					path,
+				],
+				["get", "/api/events/sources"],
+				["get", "/api/events/sources/{source_id}", path],
+			]);
+		},
+	);
+
+	it.each([
+		["retrying", useRetryDelivery],
+		["creating", useCreateDelivery],
+	])(
+		"refreshes deliveries and events after %s a delivery",
+		(_action, useDeliveryMutation) => {
+			useDeliveryMutation();
+			mockUseMutation.mock.calls[0]![2].onSuccess();
+
+			const refreshed = (path: string) =>
+				mockInvalidateQueries.mock.calls.some(([{ predicate }]) =>
+					predicate({ queryKey: ["get", path] }),
+				);
+			expect(refreshed("/api/events/{event_id}/deliveries")).toBe(true);
+			expect(refreshed("/api/events/sources/{source_id}/events")).toBe(
+				true,
+			);
+			expect(refreshed("/api/workflows")).toBe(false);
+		},
+	);
 });

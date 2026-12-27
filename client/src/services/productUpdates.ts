@@ -3,7 +3,7 @@ import type { components } from "@/lib/v1";
 
 export type ProductUpdatesFeed =
 	components["schemas"]["ProductUpdatesFeedResponse"];
-export type ProductUpdatesReceiptRequest =
+type ProductUpdatesReceiptRequest =
 	components["schemas"]["ProductUpdatesReceiptRequest"];
 export type ProductUpdatesReceipt =
 	components["schemas"]["ProductUpdatesReceiptResponse"];
