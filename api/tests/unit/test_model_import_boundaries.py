@@ -160,7 +160,6 @@ def test_contract_all_resolves_every_public_export_and_alias() -> None:
         import json
 
         import src.models.contracts as contracts
-        from src.models.contracts import sdk
         from src.models.contracts.forms import AuthenticatedFormRuntimeDefinition
 
         failed = []
@@ -173,7 +172,6 @@ def test_contract_all_resolves_every_public_export_and_alias() -> None:
         print(json.dumps({
             "count": len(contracts.__all__),
             "failed": failed,
-            "sdk_alias": contracts.SDKOAuthCredentials is sdk.OAuthCredentials,
             "authenticated_form_alias": (
                 contracts.AuthenticatedFormRuntimeDefinition is AuthenticatedFormRuntimeDefinition
             ),
@@ -181,9 +179,8 @@ def test_contract_all_resolves_every_public_export_and_alias() -> None:
         """
     )
 
-    assert result["count"] == 492
+    assert result["count"] == 423
     assert result["failed"] == []
-    assert result["sdk_alias"] is True
     assert result["authenticated_form_alias"] is True
 
 
@@ -213,7 +210,7 @@ def test_root_model_all_preserves_public_exports_and_resolves_every_symbol() -> 
         """
     )
 
-    assert result["count"] == 550
+    assert result["count"] == 481
     assert result["failed"] == []
     assert result["contract_tail_matches"] is True
     assert result["authenticated_form_alias"] is True

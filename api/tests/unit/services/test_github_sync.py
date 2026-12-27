@@ -12,7 +12,6 @@ import pytest
 from git import Repo
 
 from src.models.contracts.github import (
-    OrphanInfo,
     PreflightIssue,
     PreflightResult,
     WorkflowReference,
@@ -401,42 +400,6 @@ class TestWorkflowReference:
         assert ref.type == "form"
         assert ref.id == "form-123"
         assert ref.name == "Test Form"
-
-
-class TestOrphanInfo:
-    """Tests for OrphanInfo model."""
-
-    def test_creates_orphan_info(self):
-        """Test OrphanInfo creation."""
-        orphan = OrphanInfo(
-            workflow_id="wf-123",
-            workflow_name="My Workflow",
-            function_name="my_workflow",
-            last_path="workflows/my_workflow.py",
-        )
-
-        assert orphan.workflow_id == "wf-123"
-        assert orphan.workflow_name == "My Workflow"
-        assert orphan.function_name == "my_workflow"
-        assert orphan.last_path == "workflows/my_workflow.py"
-        assert len(orphan.used_by) == 0
-
-    def test_orphan_info_with_references(self):
-        """Test OrphanInfo with usage references."""
-        orphan = OrphanInfo(
-            workflow_id="wf-123",
-            workflow_name="My Workflow",
-            function_name="my_workflow",
-            last_path="workflows/my_workflow.py",
-            used_by=[
-                WorkflowReference(type="form", id="form-1", name="Test Form"),
-                WorkflowReference(type="app", id="app-1", name="Test App"),
-            ],
-        )
-
-        assert len(orphan.used_by) == 2
-        assert orphan.used_by[0].type == "form"
-        assert orphan.used_by[1].type == "app"
 
 
 class TestPreflightIssue:

@@ -611,7 +611,6 @@ async def reimport_from_repo(
         WORKSPACE_REIMPORT_DEFINITION,
         WorkspaceReimportPayload,
     )
-    from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
 
     job, _ = await enqueue_platform_job(
         ctx.db,
@@ -899,7 +898,6 @@ async def run_preflight(
 
     from src.services.file_storage import FileStorageService
 
-    issues: list[PreflightIssueResponse] = []
     warnings: list[PreflightIssueResponse] = []
 
     service = FileStorageService(db)
@@ -939,8 +937,7 @@ async def run_preflight(
         # tree across the inner `await db.execute(...)` which kept it alive
         # for the full DB round trip per decorator.
         try:
-            content_result = await service.read_file(py_file.path)
-            content = content_result[0] if isinstance(content_result, tuple) else content_result
+            content, _ = await service.read_file(py_file.path)
             content_str = content.decode("utf-8", errors="replace")
             tree = ast.parse(content_str, filename=py_file.path)
         except Exception:
@@ -989,5 +986,4 @@ async def run_preflight(
                     )
                 )
 
-    valid = len(issues) == 0
-    return PreflightResponse(valid=valid, issues=issues, warnings=warnings)
+    return PreflightResponse(valid=True, issues=[], warnings=warnings)

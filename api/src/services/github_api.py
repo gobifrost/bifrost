@@ -1,17 +1,13 @@
 """
 GitHub API Client
 
-Thin wrapper around GitHub REST API for git operations.
-Provides async methods for Git Data API operations (trees, blobs, commits, refs).
-
-This replaces file-based git operations with API-only operations,
-eliminating multi-container issues with local git folders.
+Thin async wrapper around the GitHub REST API for repository discovery, commit
+history and Solution deployment references. Workspace sync itself runs Git
+through ``GitRepoManager``, not this client.
 """
 
-import base64
 import logging
 import re
-from dataclasses import dataclass
 from collections.abc import Awaitable, Callable
 from urllib.parse import quote
 
@@ -32,7 +28,7 @@ def http_client(timeout: float) -> httpx.AsyncClient:
 # Path-segment validators
 # =============================================================================
 #
-# User-controlled identifiers (repo, sha, ref, organization) flow into
+# User-controlled identifiers (repo, ref, organization) flow into
 # f-string-built URLs that hit api.github.com. Without sanitization this is
 # partial SSRF: a value like "../../malicious" or "evil/repo;@victim.com"
 # can redirect requests to other GitHub endpoints — or off-host entirely.
@@ -46,10 +42,6 @@ def http_client(timeout: float) -> httpx.AsyncClient:
 # (GitHub's published limit is 39 for owners, 100 for repos; we go loose
 # on owners since enterprise instances allow longer names.)
 _REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")
-
-# Git SHA: 7-64 lowercase hex chars (full SHA-1 is 40, SHA-256 is 64; GitHub
-# also accepts 7+ as abbreviated).
-_SHA_RE = re.compile(r"^[a-fA-F0-9]{7,64}$")
 
 # Git ref: branch, tag, or "heads/<name>" / "tags/<name>". Disallow:
 # starting with -, containing .., @{, control chars, spaces, ~^:?*[\
@@ -72,13 +64,6 @@ def _validate_repo(repo: str) -> str:
             f"Invalid GitHub repo identifier (expected 'owner/name'): {log_safe(repo)!r}"
         )
     return quote(repo, safe="/")
-
-
-def _validate_sha(sha: str) -> str:
-    """Validate hex SHA and return URL-quoted form."""
-    if not _SHA_RE.match(sha):
-        raise ValueError(f"Invalid git SHA: {log_safe(sha)!r}")
-    return quote(sha, safe="")
 
 
 def _validate_ref(ref: str) -> str:
@@ -112,43 +97,6 @@ def _validate_org(org: str) -> str:
 # =============================================================================
 
 
-class GitHubTreeEntry(BaseModel):
-    """A single entry in a GitHub tree (file or directory)."""
-
-    path: str = Field(..., description="Path relative to tree root")
-    mode: str = Field(..., description="File mode (e.g., '100644' for file, '040000' for directory)")
-    type: str = Field(..., description="Entry type: 'blob' for file, 'tree' for directory")
-    sha: str = Field(..., description="SHA of the blob or tree")
-    size: int | None = Field(default=None, description="Size in bytes (only for blobs)")
-    url: str | None = Field(default=None, description="API URL for this entry")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubTree(BaseModel):
-    """GitHub tree response."""
-
-    sha: str = Field(..., description="SHA of this tree")
-    url: str = Field(..., description="API URL for this tree")
-    tree: list[GitHubTreeEntry] = Field(default_factory=list, description="Tree entries")
-    truncated: bool = Field(default=False, description="Whether response was truncated")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubBlob(BaseModel):
-    """GitHub blob (file content) response."""
-
-    sha: str = Field(..., description="SHA of the blob")
-    size: int = Field(..., description="Size in bytes")
-    url: str = Field(..., description="API URL for this blob")
-    content: str = Field(..., description="Base64-encoded content")
-    encoding: str = Field(..., description="Content encoding (usually 'base64')")
-    node_id: str | None = Field(default=None, description="GraphQL node ID")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class GitHubCommitTree(BaseModel):
     """Tree reference within a commit."""
 
@@ -174,85 +122,6 @@ class GitHubCommitAuthor(BaseModel):
     name: str = Field(..., description="Name of the author/committer")
     email: str = Field(..., description="Email of the author/committer")
     date: str = Field(..., description="ISO 8601 timestamp")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubCommit(BaseModel):
-    """GitHub commit object response."""
-
-    sha: str = Field(..., description="SHA of the commit")
-    url: str = Field(..., description="API URL for this commit")
-    html_url: str | None = Field(default=None, description="HTML URL for the commit")
-    tree: GitHubCommitTree = Field(..., description="Tree this commit points to")
-    parents: list[GitHubCommitParent] = Field(default_factory=list, description="Parent commits")
-    author: GitHubCommitAuthor = Field(..., description="Author information")
-    committer: GitHubCommitAuthor = Field(..., description="Committer information")
-    message: str = Field(..., description="Commit message")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubRefObject(BaseModel):
-    """Object that a ref points to."""
-
-    sha: str = Field(..., description="SHA of the object")
-    type: str = Field(..., description="Object type (commit, tree, blob, tag)")
-    url: str = Field(..., description="API URL for the object")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubRef(BaseModel):
-    """GitHub ref (branch/tag pointer) response."""
-
-    ref: str = Field(..., description="Full ref name (e.g., 'refs/heads/main')")
-    url: str = Field(..., description="API URL for this ref")
-    object: GitHubRefObject = Field(..., description="Object the ref points to")
-    node_id: str | None = Field(default=None, description="GraphQL node ID")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubCreateBlobResponse(BaseModel):
-    """Response from creating a blob."""
-
-    sha: str = Field(..., description="SHA of the created blob")
-    url: str = Field(..., description="API URL for the blob")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubCreateTreeResponse(BaseModel):
-    """Response from creating a tree."""
-
-    sha: str = Field(..., description="SHA of the created tree")
-    url: str = Field(..., description="API URL for the tree")
-    tree: list[GitHubTreeEntry] = Field(default_factory=list, description="Tree entries")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubCreateCommitResponse(BaseModel):
-    """Response from creating a commit."""
-
-    sha: str = Field(..., description="SHA of the created commit")
-    url: str = Field(..., description="API URL for the commit")
-    tree: GitHubCommitTree = Field(..., description="Tree this commit points to")
-    parents: list[GitHubCommitParent] = Field(default_factory=list, description="Parent commits")
-    author: GitHubCommitAuthor = Field(..., description="Author information")
-    committer: GitHubCommitAuthor = Field(..., description="Committer information")
-    message: str = Field(..., description="Commit message")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitHubUpdateRefResponse(BaseModel):
-    """Response from updating a ref."""
-
-    ref: str = Field(..., description="Full ref name")
-    url: str = Field(..., description="API URL for this ref")
-    object: GitHubRefObject = Field(..., description="Object the ref now points to")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -304,25 +173,6 @@ class GitHubCommitListItem(BaseModel):
 
 
 # =============================================================================
-# Tree Item for Creating Trees
-# =============================================================================
-
-
-@dataclass
-class TreeItem:
-    """
-    Item for creating a new tree via the GitHub API.
-
-    Use sha=None to delete a file from the tree.
-    """
-
-    path: str
-    mode: str = "100644"  # Regular file
-    type: str = "blob"
-    sha: str | None = None  # None means delete
-
-
-# =============================================================================
 # Exceptions
 # =============================================================================
 
@@ -371,15 +221,7 @@ class GitHubAuthError(GitHubAPIError):
 
 
 class GitHubAPIClient:
-    """
-    Async client for GitHub REST API git operations.
-
-    Provides methods for:
-    - Reading trees (directory listings)
-    - Reading/creating blobs (file contents)
-    - Creating trees and commits
-    - Reading/updating refs (branch pointers)
-    """
+    """Async client for the GitHub REST API."""
 
     API_VERSION = "2022-11-28"
     DEFAULT_TIMEOUT = 30.0
@@ -497,332 +339,8 @@ class GitHubAPIClient:
                 raise GitHubAPIError(f"Request failed: {e}") from e
 
     # =========================================================================
-    # Tree Operations
+    # Commit History
     # =========================================================================
-
-    async def get_tree(
-        self,
-        repo: str,
-        sha: str,
-        recursive: bool = False,
-    ) -> dict[str, GitHubTreeEntry]:
-        """
-        Get a tree (directory listing) from GitHub.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            sha: Tree SHA or branch name
-            recursive: Whether to fetch tree recursively
-
-        Returns:
-            Dictionary mapping file paths to tree entries (blobs only, not directories)
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        # GitHub's GET /repos/.../git/trees/{tree_sha} accepts a SHA *or*
-        # a ref name (branch/tag) here; use the ref validator since its
-        # char set is a superset of hex.
-        endpoint = f"/repos/{_validate_repo(repo)}/git/trees/{_validate_ref(sha)}"
-
-        logger.debug(f"Fetching tree: {log_safe(repo)} @ {log_safe(sha)} (recursive={recursive})")
-
-        data = await self._request("GET", endpoint, params={"recursive": 1} if recursive else None)
-        tree = GitHubTree.model_validate(data)
-
-        if tree.truncated:
-            logger.warning(f"Tree response was truncated for {repo}@{sha}")
-
-        # Return only blobs (files), not trees (directories)
-        return {
-            entry.path: entry for entry in tree.tree if entry.type == "blob"
-        }
-
-    async def get_commit(self, repo: str, sha: str) -> GitHubCommit:
-        """
-        Get a commit object.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            sha: Commit SHA
-
-        Returns:
-            Commit object with tree and parent information
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/commits/{_validate_sha(sha)}"
-        logger.debug(f"Fetching commit: {log_safe(repo)} @ {log_safe(sha)}")
-
-        data = await self._request("GET", endpoint)
-        return GitHubCommit.model_validate(data)
-
-    # =========================================================================
-    # Blob Operations
-    # =========================================================================
-
-    async def get_blob_content(self, repo: str, sha: str) -> bytes:
-        """
-        Get blob (file) content from GitHub.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            sha: Blob SHA
-
-        Returns:
-            Decoded file content as bytes
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/blobs/{_validate_sha(sha)}"
-        logger.debug(f"Fetching blob: {log_safe(repo)} @ {log_safe(sha)}")
-
-        data = await self._request("GET", endpoint)
-        blob = GitHubBlob.model_validate(data)
-
-        if blob.encoding == "base64":
-            # GitHub returns base64 with newlines, need to handle that
-            content_clean = blob.content.replace("\n", "")
-            return base64.b64decode(content_clean)
-
-        # Fallback for utf-8 encoding (rare)
-        return blob.content.encode("utf-8")
-
-    async def create_blob(self, repo: str, content: bytes) -> str:
-        """
-        Create a new blob (file) in the repository.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            content: File content as bytes
-
-        Returns:
-            SHA of the created blob
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/blobs"
-        logger.debug(f"Creating blob in {log_safe(repo)} ({len(content)} bytes)")
-
-        data = await self._request(
-            "POST",
-            endpoint,
-            json_data={
-                "content": base64.b64encode(content).decode("ascii"),
-                "encoding": "base64",
-            },
-        )
-
-        response = GitHubCreateBlobResponse.model_validate(data)
-        return response.sha
-
-    # =========================================================================
-    # Tree Creation
-    # =========================================================================
-
-    async def create_tree(
-        self,
-        repo: str,
-        tree_items: list[TreeItem],
-        base_tree: str | None = None,
-    ) -> str:
-        """
-        Create a new tree in the repository.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            tree_items: List of tree items (files to add/modify/delete)
-            base_tree: Optional base tree SHA to build upon
-
-        Returns:
-            SHA of the created tree
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/trees"
-        logger.debug(f"Creating tree in {log_safe(repo)} with {len(tree_items)} items")
-
-        # Build tree array for API
-        tree_array = []
-        for item in tree_items:
-            entry = {
-                "path": item.path,
-                "mode": item.mode,
-                "type": item.type,
-            }
-            if item.sha is not None:
-                entry["sha"] = item.sha
-            else:
-                # sha=None means delete - omit sha field entirely
-                # and set type to blob for deletion
-                pass
-            tree_array.append(entry)
-
-        request_data: dict = {"tree": tree_array}
-        if base_tree:
-            request_data["base_tree"] = base_tree
-
-        data = await self._request("POST", endpoint, json_data=request_data)
-
-        response = GitHubCreateTreeResponse.model_validate(data)
-        return response.sha
-
-    # =========================================================================
-    # Commit Operations
-    # =========================================================================
-
-    async def create_commit(
-        self,
-        repo: str,
-        message: str,
-        tree: str,
-        parents: list[str],
-        author: dict[str, str] | None = None,
-        committer: dict[str, str] | None = None,
-    ) -> str:
-        """
-        Create a new commit.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            message: Commit message
-            tree: SHA of the tree for this commit
-            parents: List of parent commit SHAs
-            author: Optional author info (name, email, date)
-            committer: Optional committer info (name, email, date)
-
-        Returns:
-            SHA of the created commit
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/commits"
-        logger.debug(f"Creating commit in {log_safe(repo)}")
-
-        request_data: dict = {
-            "message": message,
-            "tree": tree,
-            "parents": parents,
-        }
-
-        if author:
-            request_data["author"] = author
-        if committer:
-            request_data["committer"] = committer
-
-        data = await self._request("POST", endpoint, json_data=request_data)
-
-        response = GitHubCreateCommitResponse.model_validate(data)
-        logger.info(f"Created commit {response.sha[:8]} in {repo}")
-        return response.sha
-
-    # =========================================================================
-    # Ref Operations
-    # =========================================================================
-
-    async def get_ref(self, repo: str, ref: str) -> str:
-        """
-        Get a ref (branch/tag pointer).
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            ref: Ref name (e.g., 'heads/main' for branch, 'tags/v1.0' for tag)
-
-        Returns:
-            SHA that the ref points to
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/ref/{_validate_ref(ref)}"
-        logger.debug(f"Fetching ref: {log_safe(repo)} @ {log_safe(ref)}")
-
-        data = await self._request("GET", endpoint)
-        ref_obj = GitHubRef.model_validate(data)
-        return ref_obj.object.sha
-
-    async def update_ref(
-        self,
-        repo: str,
-        ref: str,
-        sha: str,
-        force: bool = False,
-    ) -> None:
-        """
-        Update a ref to point to a new commit.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            ref: Ref name (e.g., 'heads/main')
-            sha: New commit SHA for the ref to point to
-            force: Whether to force update (allows non-fast-forward)
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        endpoint = f"/repos/{_validate_repo(repo)}/git/refs/{_validate_ref(ref)}"
-        logger.debug(f"Updating ref: {log_safe(repo)} @ {log_safe(ref)} -> {_validate_sha(sha)[:8]}")
-
-        await self._request(
-            "PATCH",
-            endpoint,
-            json_data={
-                "sha": sha,
-                "force": force,
-            },
-        )
-
-        logger.info(f"Updated ref {ref} to {sha[:8]} in {repo}")
-
-    # =========================================================================
-    # High-Level Helpers
-    # =========================================================================
-
-    async def get_branch_sha(self, repo: str, branch: str) -> str:
-        """
-        Get the current commit SHA for a branch.
-
-        Convenience method that wraps get_ref with proper branch prefix.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            branch: Branch name (e.g., 'main')
-
-        Returns:
-            SHA of the branch's HEAD commit
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        return await self.get_ref(repo, f"heads/{branch}")
-
-    async def update_branch(
-        self,
-        repo: str,
-        branch: str,
-        sha: str,
-        force: bool = False,
-    ) -> None:
-        """
-        Update a branch to point to a new commit.
-
-        Convenience method that wraps update_ref with proper branch prefix.
-
-        Args:
-            repo: Repository in 'owner/repo' format
-            branch: Branch name (e.g., 'main')
-            sha: New commit SHA
-            force: Whether to force update
-
-        Raises:
-            GitHubAPIError: On API errors
-        """
-        await self.update_ref(repo, f"heads/{branch}", sha, force=force)
 
     async def list_commits(
         self,

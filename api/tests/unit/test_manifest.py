@@ -2006,20 +2006,20 @@ class TestManifestValidationAgents:
 
 
 # =============================================================================
-# _diff_manifests and _collect_changed_ids tests
+# _diff_and_collect tests
 # =============================================================================
 
 
 class TestDiffManifests:
-    """Tests for _diff_manifests()."""
+    """Tests for the changes _diff_and_collect() reports."""
 
     def _make_manifest(self, **kwargs):
         from bifrost.manifest import Manifest
         return Manifest(**kwargs)
 
     def _diff(self, incoming, current):
-        from src.services.manifest_import import _diff_manifests
-        return _diff_manifests(incoming, current)
+        from src.services.manifest_import import _diff_and_collect
+        return _diff_and_collect(incoming, current)[0]
 
     def test_identical_manifests_empty_diff(self):
         org_id = str(uuid4())
@@ -2125,15 +2125,15 @@ class TestDiffManifests:
 
 
 class TestCollectChangedIds:
-    """Tests for _collect_changed_ids()."""
+    """Tests for the changed IDs _diff_and_collect() returns."""
 
     def _make_manifest(self, **kwargs):
         from bifrost.manifest import Manifest
         return Manifest(**kwargs)
 
     def _collect(self, incoming, current):
-        from src.services.manifest_import import _collect_changed_ids
-        return _collect_changed_ids(incoming, current)
+        from src.services.manifest_import import _diff_and_collect
+        return _diff_and_collect(incoming, current)[1]
 
     def test_identical_returns_empty(self):
         wf_id = str(uuid4())

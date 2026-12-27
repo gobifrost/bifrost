@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, select
@@ -30,7 +29,7 @@ from src.models.orm.external_mcp import (
     MCPConnectionTool,
     MCPServer,
 )
-from src.models.orm.file_metadata import FileMetadata
+from src.models.orm.file_metadata import FileMetadata, FilePolicy
 from src.models.orm.forms import Form, FormField, FormRole
 from src.models.orm.integrations import Integration, IntegrationConfigSchema, IntegrationMapping
 from src.models.orm.oauth import OAuthProvider
@@ -53,7 +52,6 @@ from bifrost.manifest import (
     ManifestForm,
     ManifestIntegration,
     ManifestMCPConnection,
-    ManifestMCPConnectionTool,
     ManifestMCPServer,
     ManifestOrganization,
     ManifestPolicyRule,
@@ -64,12 +62,6 @@ from bifrost.manifest import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _load_file_policy_model() -> Any:
-    from src.models.orm.file_metadata import FilePolicy
-
-    return FilePolicy
 
 
 # =============================================================================
@@ -215,13 +207,6 @@ def serialize_event_source(
 ) -> ManifestEventSource:
     """Serialize an EventSource ORM object to ManifestEventSource."""
     return ManifestEventSource.from_row(es, schedule=schedule, webhook=webhook, subscriptions=subscriptions)
-
-
-def serialize_mcp_connection_tool(
-    tool: MCPConnectionTool,
-) -> ManifestMCPConnectionTool:
-    """Serialize an MCPConnectionTool ORM row to its manifest model."""
-    return ManifestMCPConnectionTool.from_row(tool)
 
 
 def serialize_mcp_connection(
@@ -495,7 +480,6 @@ async def generate_manifest(
     # ------------------------------------------------------------------
     # File policies
     # ------------------------------------------------------------------
-    FilePolicy = _load_file_policy_model()
     fp_query = select(FilePolicy).order_by(
         FilePolicy.organization_id,
         FilePolicy.location,

@@ -36,7 +36,6 @@ from src.models import (
     WorkflowMetricsResponse,
 )
 from src.core.auth import Context, CurrentActiveUser
-from src.core.principal import UserPrincipal
 from src.models import Execution as ExecutionModel
 from src.models import ExecutionMetricsDaily, Organization
 from src.models.orm import PlatformMetricsSnapshot as PlatformMetricsSnapshotORM
@@ -142,7 +141,7 @@ async def get_metrics(
 
         # Fallback: compute metrics directly (slower, for when snapshot doesn't exist)
         logger.warning("Snapshot not available, computing metrics directly")
-        return await _compute_metrics_directly(ctx, user, failure_reach)
+        return await _compute_metrics_directly(ctx, failure_reach)
 
     except Exception as e:
         logger.exception(f"Error getting metrics: {str(e)}", exc_info=True)
@@ -682,14 +681,14 @@ async def _get_recent_failures(
 
 
 async def _compute_metrics_directly(
-    ctx: Context, user: UserPrincipal, failure_reach
+    ctx: Context, failure_reach
 ) -> DashboardMetricsResponse:
     """
     Compute metrics directly from tables.
 
     Fallback when snapshot is not available.
     """
-    from sqlalchemy import case, literal_column
+    from sqlalchemy import literal_column
     from src.models import Workflow, Form
 
     # Single query for all entity counts using subqueries

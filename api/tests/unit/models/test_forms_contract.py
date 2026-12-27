@@ -10,14 +10,12 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from src.models import (
-    CreateFormRequest,
     FormFieldType,
     FormSchema,
 )
 from src.models.contracts.base import DataProviderInputMode
 from src.models.contracts.forms import (
     DataProviderInputConfig,
-    Form,
     FormCreate,
     FormRuntimeDefinition,
     AuthenticatedFormRuntimeDefinition,
@@ -32,10 +30,10 @@ from shared.form_runtime import DEFAULT_FORM_CONFIRMATION_MARKDOWN
 # This matches the OpenAPI/TypeScript schema
 
 
-class TestCreateFormRequest:
-    """Test validation for CreateFormRequest model"""
+class TestFormCreate:
+    """Test validation for FormCreate model"""
 
-    @pytest.mark.parametrize("missing_field", ["name", "workflow_id", "form_schema"])
+    @pytest.mark.parametrize("missing_field", ["name", "form_schema"])
     def test_missing_required_field(self, missing_field):
         """Test that each required field is enforced"""
         fields = {
@@ -45,7 +43,7 @@ class TestCreateFormRequest:
         }
         del fields[missing_field]
         with pytest.raises(ValidationError) as exc_info:
-            CreateFormRequest(**fields)
+            FormCreate(**fields)
 
         errors = exc_info.value.errors()
         assert any(e["loc"] == (missing_field,) and e["type"] == "missing" for e in errors)
@@ -300,44 +298,6 @@ class TestFormField:
             default_value=" , , ",
         )
         assert field.default_value is None
-
-
-class TestFormResponse:
-    """Test Form response model structure"""
-
-    def test_form_missing_required_fields(self):
-        """Test that all required fields must be present"""
-        with pytest.raises(ValidationError) as exc_info:
-            Form(
-                id="form-123",
-                org_id="org-456",
-                name="Test Form"
-                # Missing: form_schema, created_by, created_at, updated_at
-            )
-
-        errors = exc_info.value.errors()
-        required_fields = {"form_schema", "created_by", "created_at", "updated_at"}
-        missing_fields = {e["loc"][0] for e in errors if e["type"] == "missing"}
-        assert required_fields.issubset(missing_fields)
-
-    def test_form_json_serialization(self):
-        """Test that form can be serialized to JSON mode"""
-        form = Form(
-            id="form-123",
-            org_id="org-456",
-            name="Test Form",
-            workflow_id="00000000-0000-0000-0000-000000000001",
-            form_schema=FormSchema(fields=[]),
-            is_active=True,
-            is_global=False,
-            created_by="user-789",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc)
-        )
-
-        form_dict = form.model_dump(mode="json")
-        assert isinstance(form_dict["created_at"], str)  # datetime -> ISO string
-        assert isinstance(form_dict["updated_at"], str)  # datetime -> ISO string
 
 
 # ==========================================================================

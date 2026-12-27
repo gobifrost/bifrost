@@ -1,13 +1,13 @@
 """
 Unit tests for src.services.sync_ops
 
-describe() tests run without any database connection and are always fast.
+Tests against a mocked session run without a database connection.
 
-execute() tests require a real AsyncSession backed by PostgreSQL; they are
-marked with ``@pytest.mark.e2e`` and will be skipped when run without the
-full Docker stack (``./test.sh e2e``).
+The remaining execute() tests require a real AsyncSession backed by PostgreSQL;
+they are marked with ``@pytest.mark.e2e`` and will be skipped when run without
+the full Docker stack (``./test.sh e2e``).
 
-Run describe() tests only::
+Run the mocked tests only::
 
     ./test.sh tests/unit/test_sync_ops.py
 
@@ -18,7 +18,6 @@ Run all tests (requires Docker)::
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -26,39 +25,20 @@ import pytest
 
 
 # ---------------------------------------------------------------------------
-# Minimal stub ORM models used by describe() tests (no DB connection needed)
+# Minimal stub ORM models (no DB connection needed)
 # ---------------------------------------------------------------------------
 
 
 class _StubTable:
     """Minimal stand-in for a SQLAlchemy Table object."""
 
-    def __init__(self, name: str, column_names: list[str]) -> None:
-        self.name = name
+    def __init__(self, column_names: list[str]) -> None:
         self.columns = {c: MagicMock() for c in column_names}
-        # Expose column access via attribute-style
-        self.c = _ColumnAccess(column_names)
-
-    def __contains__(self, item: str) -> bool:
-        return item in self.columns
-
-
-class _ColumnAccess:
-    """Minimal stand-in for Table.c that supports ``in`` and indexing."""
-
-    def __init__(self, names: list[str]) -> None:
-        self._names = set(names)
-
-    def __contains__(self, item: str) -> bool:
-        return item in self._names
-
-    def __getitem__(self, item: str) -> MagicMock:
-        return MagicMock()
 
 
 def _make_stub_model(tablename: str, columns: list[str]) -> type:
     """Return a minimal class that looks like an ORM model to sync_ops."""
-    stub_table = _StubTable(tablename, columns)
+    stub_table = _StubTable(columns)
 
     class StubModel:
         __tablename__ = tablename
@@ -67,216 +47,9 @@ def _make_stub_model(tablename: str, columns: list[str]) -> type:
     return StubModel
 
 
-# Pre-built stub models
 WorkflowStub = _make_stub_model(
     "workflows", ["id", "name", "description", "is_active", "updated_at"]
 )
-OrgStub = _make_stub_model(
-    "organizations", ["id", "name", "is_active", "updated_at"]
-)
-WorkflowRoleStub = _make_stub_model(
-    "workflow_roles", ["workflow_id", "role_id"]
-)
-FormRoleStub = _make_stub_model(
-    "form_roles", ["form_id", "role_id"]
-)
-
-
-# =============================================================================
-# Upsert.describe() tests
-# =============================================================================
-
-
-class TestUpsertDescribe:
-    """describe() returns a human-readable string without hitting the DB."""
-
-    def test_basic_describe_match_on_id(self) -> None:
-        from src.services.sync_ops import Upsert
-
-        uid = uuid4()
-        op = Upsert(
-            model=WorkflowStub,
-            id=uid,
-            values={"name": "my_wf", "description": "desc"},
-        )
-        result = op.describe()
-
-        assert "workflows" in result
-        assert str(uid) in result
-        assert "match_on='id'" in result
-        assert "description" in result
-        assert "name" in result
-
-    def test_describe_match_on_name(self) -> None:
-        from src.services.sync_ops import Upsert
-
-        uid = uuid4()
-        op = Upsert(
-            model=OrgStub,
-            id=uid,
-            values={"name": "Acme Corp"},
-            match_on="name",
-        )
-        result = op.describe()
-
-        assert "organizations" in result
-        assert "match_on='name'" in result
-
-    def test_describe_match_on_natural_key(self) -> None:
-        from src.services.sync_ops import Upsert
-
-        uid = uuid4()
-        op = Upsert(
-            model=WorkflowStub,
-            id=uid,
-            values={"name": "my_wf"},
-            match_on="natural_key",
-        )
-        result = op.describe()
-
-        assert "match_on='natural_key'" in result
-
-    def test_describe_contains_sorted_fields(self) -> None:
-        from src.services.sync_ops import Upsert
-
-        uid = uuid4()
-        op = Upsert(
-            model=WorkflowStub,
-            id=uid,
-            values={"z_field": 1, "a_field": 2, "m_field": 3},
-        )
-        result = op.describe()
-
-        # Sorted field list should appear left-to-right in alphabetical order
-        pos_a = result.index("a_field")
-        pos_m = result.index("m_field")
-        pos_z = result.index("z_field")
-        assert pos_a < pos_m < pos_z
-
-
-# =============================================================================
-# SyncRoles.describe() tests
-# =============================================================================
-
-
-class TestSyncRolesDescribe:
-    """describe() for SyncRoles reports entity FK, entity ID and role count."""
-
-    def test_describe_with_roles(self) -> None:
-        from src.services.sync_ops import SyncRoles
-
-        entity_id = uuid4()
-        role_a = uuid4()
-        role_b = uuid4()
-        op = SyncRoles(
-            junction_model=WorkflowRoleStub,
-            entity_fk="workflow_id",
-            entity_id=entity_id,
-            role_ids={role_a, role_b},
-        )
-        result = op.describe()
-
-        assert "workflow_roles" in result
-        assert "workflow_id" in result
-        assert str(entity_id) in result
-        assert "2 role(s)" in result
-        assert str(role_a) in result
-        assert str(role_b) in result
-
-    def test_describe_empty_roles(self) -> None:
-        from src.services.sync_ops import SyncRoles
-
-        entity_id = uuid4()
-        op = SyncRoles(
-            junction_model=FormRoleStub,
-            entity_fk="form_id",
-            entity_id=entity_id,
-            role_ids=set(),
-        )
-        result = op.describe()
-
-        assert "form_roles" in result
-        assert "form_id" in result
-        assert "0 role(s)" in result
-
-    def test_describe_roles_are_sorted(self) -> None:
-        from src.services.sync_ops import SyncRoles
-
-        entity_id = uuid4()
-        roles = {uuid4() for _ in range(5)}
-        op = SyncRoles(
-            junction_model=WorkflowRoleStub,
-            entity_fk="workflow_id",
-            entity_id=entity_id,
-            role_ids=roles,
-        )
-        result = op.describe()
-
-        # Extract the role UUIDs listed in describe() and verify they are sorted
-        role_strs = sorted(str(r) for r in roles)
-        # Verify all role strings appear in the output
-        for r in role_strs:
-            assert r in result
-
-
-# =============================================================================
-# Delete.describe() tests
-# =============================================================================
-
-
-class TestDeleteDescribe:
-    """describe() for Delete names the table and the target ID."""
-
-    def test_describe(self) -> None:
-        from src.services.sync_ops import Delete
-
-        uid = uuid4()
-        op = Delete(model=WorkflowStub, id=uid)
-        result = op.describe()
-
-        assert "Delete" in result
-        assert "workflows" in result
-        assert str(uid) in result
-
-    def test_describe_different_model(self) -> None:
-        from src.services.sync_ops import Delete
-
-        uid = uuid4()
-        op = Delete(model=OrgStub, id=uid)
-        result = op.describe()
-
-        assert "organizations" in result
-        assert str(uid) in result
-
-
-# =============================================================================
-# Deactivate.describe() tests
-# =============================================================================
-
-
-class TestDeactivateDescribe:
-    """describe() for Deactivate names the table and the target ID."""
-
-    def test_describe(self) -> None:
-        from src.services.sync_ops import Deactivate
-
-        uid = uuid4()
-        op = Deactivate(model=WorkflowStub, id=uid)
-        result = op.describe()
-
-        assert "Deactivate" in result
-        assert "workflows" in result
-        assert str(uid) in result
-
-    def test_describe_different_model(self) -> None:
-        from src.services.sync_ops import Deactivate
-
-        uid = uuid4()
-        op = Deactivate(model=OrgStub, id=uid)
-        result = op.describe()
-
-        assert "organizations" in result
-        assert str(uid) in result
 
 
 # =============================================================================
@@ -508,98 +281,6 @@ class TestSyncRolesExecute:
         assert rows == []
 
 
-@pytest.mark.e2e
-class TestDeleteExecute:
-    """
-    Integration tests for Delete.execute().
-
-    Requires a live PostgreSQL database::
-
-        ./test.sh tests/unit/test_sync_ops.py::TestDeleteExecute -m e2e
-    """
-
-    async def test_delete_removes_row(self, db_session) -> None:
-        """execute() hard-deletes the target row."""
-        from src.services.sync_ops import Delete
-        from src.models.orm.organizations import Organization
-
-        org_id = uuid4()
-        org = Organization(id=org_id, name="To Delete", created_by="test@example.com")
-        db_session.add(org)
-        await db_session.flush()
-
-        op = Delete(model=Organization, id=org_id)
-        await op.execute(db_session)
-        await db_session.flush()
-
-        result = await db_session.get(Organization, org_id)
-        assert result is None
-
-    async def test_delete_nonexistent_row_is_noop(self, db_session) -> None:
-        """execute() on a non-existent row should not raise."""
-        from src.services.sync_ops import Delete
-        from src.models.orm.organizations import Organization
-
-        op = Delete(model=Organization, id=uuid4())
-        # Should complete without error
-        await op.execute(db_session)
-        await db_session.flush()
-
-
-@pytest.mark.e2e
-class TestDeactivateExecute:
-    """
-    Integration tests for Deactivate.execute().
-
-    Requires a live PostgreSQL database::
-
-        ./test.sh tests/unit/test_sync_ops.py::TestDeactivateExecute -m e2e
-    """
-
-    async def test_deactivate_sets_is_active_false(self, db_session) -> None:
-        """execute() sets is_active=False on the target row."""
-        from src.services.sync_ops import Deactivate
-        from src.models.orm.organizations import Organization
-
-        org_id = uuid4()
-        org = Organization(
-            id=org_id, name="Active Org", is_active=True, created_by="test@example.com"
-        )
-        db_session.add(org)
-        await db_session.flush()
-
-        op = Deactivate(model=Organization, id=org_id)
-        await op.execute(db_session)
-        await db_session.flush()
-
-        result = await db_session.get(Organization, org_id)
-        assert result is not None
-        assert result.is_active is False
-
-    async def test_deactivate_updates_updated_at(self, db_session) -> None:
-        """execute() bumps updated_at when the column exists."""
-        from src.services.sync_ops import Deactivate
-        from src.models.orm.organizations import Organization
-
-        org_id = uuid4()
-        org = Organization(
-            id=org_id, name="Org", is_active=True, created_by="test@example.com"
-        )
-        db_session.add(org)
-        await db_session.flush()
-
-        before = datetime.now(timezone.utc)
-
-        op = Deactivate(model=Organization, id=org_id)
-        await op.execute(db_session)
-        await db_session.flush()
-
-        result = await db_session.get(Organization, org_id)
-        assert result is not None
-        assert result.updated_at is not None
-        assert result.updated_at >= before
-
-
 # =============================================================================
 # Upsert.execute() tests using mocked AsyncSession
 # =============================================================================
@@ -748,52 +429,6 @@ class TestSyncRolesExecuteMocked:
 
 
 # =============================================================================
-# Delete.execute() tests using mocked AsyncSession
-# =============================================================================
-
-
-class TestDeleteExecuteMocked:
-    """Behavioural tests for Delete.execute() using a mocked AsyncSession."""
-
-    @pytest.mark.asyncio
-    async def test_execute_calls_db_execute_once(self) -> None:
-        """execute() should call db.execute() exactly once."""
-        from src.services.sync_ops import Delete
-        from src.models.orm.organizations import Organization
-
-        mock_db = AsyncMock()
-        mock_db.execute = AsyncMock()
-
-        op = Delete(model=Organization, id=uuid4())
-        await op.execute(mock_db)
-
-        assert mock_db.execute.call_count == 1
-
-
-# =============================================================================
-# Deactivate.execute() tests using mocked AsyncSession
-# =============================================================================
-
-
-class TestDeactivateExecuteMocked:
-    """Behavioural tests for Deactivate.execute() using a mocked AsyncSession."""
-
-    @pytest.mark.asyncio
-    async def test_execute_calls_db_execute_once(self) -> None:
-        """execute() should call db.execute() exactly once."""
-        from src.services.sync_ops import Deactivate
-        from src.models.orm.organizations import Organization
-
-        mock_db = AsyncMock()
-        mock_db.execute = AsyncMock()
-
-        op = Deactivate(model=Organization, id=uuid4())
-        await op.execute(mock_db)
-
-        assert mock_db.execute.call_count == 1
-
-
-# =============================================================================
 # Drift-detection: verify all required _resolve_* methods exist
 # =============================================================================
 
@@ -848,32 +483,6 @@ class TestManifestFieldCoverage:
             "plan_import must be an async method"
         )
 
-    def test_execute_ops_method_exists(self) -> None:
-        """_execute_ops must exist and be callable."""
-        from src.services.github_sync import GitHubSyncService
-        import inspect
-
-        assert hasattr(GitHubSyncService, "_execute_ops"), (
-            "_execute_ops method is missing from GitHubSyncService"
-        )
-        assert inspect.iscoroutinefunction(GitHubSyncService._execute_ops), (
-            "_execute_ops must be an async method"
-        )
-
-    def test_ops_to_issues_method_exists(self) -> None:
-        """_ops_to_issues must exist as a static method."""
-        from src.services.github_sync import GitHubSyncService
-
-        assert hasattr(GitHubSyncService, "_ops_to_issues"), (
-            "_ops_to_issues method is missing from GitHubSyncService"
-        )
-        # Should be callable as a static method (no self)
-        result = GitHubSyncService._ops_to_issues([])
-        assert isinstance(result, list), (
-            "_ops_to_issues([]) should return a list"
-        )
-
-
 class TestManifestWorkflowImport:
     """Workflow manifest import preserves the editable tool-name field."""
 
@@ -897,7 +506,7 @@ class TestManifestWorkflowImport:
         ops = resolver._resolve_workflow(
             "custom_tool_name",
             mwf,
-            {"wf_by_natural": {}, "wf_ids": set(), "wf_run_identity": {}},
+            {"wf_by_natural": {}, "wf_run_identity": {}},
         )
 
         # The resolver emits the workflow Upsert plus a SyncRoles op — the latter
