@@ -1279,3 +1279,93 @@ describe("provider input optionality", () => {
 		expect(mockGetOptions).not.toHaveBeenCalled();
 	});
 });
+
+describe("auto_fill", () => {
+	const providerField: FormField = {
+		name: "site",
+		label: "Site",
+		type: "select",
+		has_dynamic_options: true,
+		auto_fill: { seats: "seat_count", owner: "owner" },
+	};
+	const siblings: FormField[] = [
+		{ name: "seats", label: "Seats", type: "text" },
+		{ name: "owner", label: "Owner", type: "text", default_value: "Sam" },
+	];
+
+	it("fills siblings from the first option, then from the chosen one, and skips absent metadata", async () => {
+		mockGetOptions.mockResolvedValue([
+			{ value: "hq", label: "HQ", metadata: { seat_count: "5" } },
+			{
+				value: "lab",
+				label: "Lab",
+				metadata: { seat_count: "9", owner: null },
+			},
+		]);
+		const { user } = renderWithProviders(
+			<FormRenderer form={makeForm([...siblings, providerField])} />,
+		);
+
+		await waitFor(() =>
+			expect(screen.getByLabelText("Seats")).toHaveValue("5"),
+		);
+		await user.click(screen.getByRole("combobox"));
+		await user.click(screen.getByRole("option", { name: "Lab" }));
+		await waitFor(() =>
+			expect(screen.getByLabelText("Seats")).toHaveValue("9"),
+		);
+		expect(screen.getByLabelText("Owner")).toHaveValue("Sam");
+	});
+});
+
+describe("multi_select", () => {
+	it("splits a comma-separated default and submits the values as a list", async () => {
+		const { user } = renderWithProviders(
+			<FormRenderer
+				form={makeForm([
+					{
+						name: "sites",
+						label: "Sites",
+						type: "multi_select",
+						default_value: "hq, lab",
+						options: [
+							{ value: "hq", label: "HQ" },
+							{ value: "lab", label: "Lab" },
+							{ value: "annex", label: "Annex" },
+						],
+					},
+				])}
+			/>,
+		);
+		await user.click(screen.getByRole("combobox"));
+		await user.click(screen.getByRole("option", { name: "Annex" }));
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("button", { name: "Submit" }));
+
+		await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1));
+		expect(mockMutateAsync.mock.calls[0]![0].body.form_data).toEqual({
+			sites: ["hq", "lab", "annex"],
+		});
+	});
+
+	it("disables the control and replaces its help text when options fail to load", async () => {
+		mockGetOptions.mockRejectedValue(new Error("Provider offline"));
+		renderWithProviders(
+			<FormRenderer
+				form={makeForm([
+					{
+						name: "sites",
+						label: "Sites",
+						type: "multi_select",
+						has_dynamic_options: true,
+						help_text: "Pick every site",
+					},
+				])}
+			/>,
+		);
+
+		expect(await screen.findByText("Provider offline")).toBeInTheDocument();
+		expect(screen.queryByText("Pick every site")).not.toBeInTheDocument();
+		expect(screen.getByRole("combobox")).toBeDisabled();
+	});
+});

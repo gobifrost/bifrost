@@ -1,4 +1,4 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, type ComponentProps } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -55,6 +55,17 @@ const formInfoSchema = z.object({
 
 export type FormInfoValues = z.infer<typeof formInfoSchema>;
 
+const emptyFormInfo = (organizationId: string | null): FormInfoValues => ({
+	name: "",
+	description: "",
+	workflow_id: "",
+	launch_workflow_id: "",
+	default_launch_params: {},
+	access_level: "role_based",
+	role_ids: [],
+	organization_id: organizationId,
+});
+
 interface FormInfoDialogProps {
 	open: boolean;
 	onClose: () => void;
@@ -91,16 +102,7 @@ export function FormInfoDialog({
 
 	const form = useForm<FormInfoValues>({
 		resolver: zodResolver(formInfoSchema),
-		defaultValues: {
-			name: "",
-			description: "",
-			workflow_id: "",
-			launch_workflow_id: "",
-			default_launch_params: {},
-			access_level: "role_based",
-			role_ids: [],
-			organization_id: defaultOrgId,
-		},
+		defaultValues: emptyFormInfo(defaultOrgId),
 	});
 
 	const accessLevel = useWatch({
@@ -165,19 +167,18 @@ export function FormInfoDialog({
 							: initialData.organization_id,
 				});
 			} else {
-				form.reset({
-					name: "",
-					description: "",
-					workflow_id: "",
-					launch_workflow_id: "",
-					default_launch_params: {},
-					access_level: "role_based",
-					role_ids: [],
-					organization_id: defaultOrgId,
-				});
+				form.reset(emptyFormInfo(defaultOrgId));
 			}
 		}
 	}, [open, initialData, initialRoleIds, form, defaultOrgId]);
+
+	const workflowOptions = (metadata?.workflows ?? []).map(
+		(workflow: WorkflowMetadata) => ({
+			value: workflow.id ?? "",
+			label: workflow.name ?? "Unnamed",
+			description: workflow.description || undefined,
+		}),
+	);
 
 	// Get selected launch workflow metadata
 	const selectedLaunchWorkflow = metadata?.workflows?.find(
@@ -317,33 +318,7 @@ export function FormInfoDialog({
 												className="min-h-11 sm:min-h-11"
 												value={field.value}
 												onValueChange={field.onChange}
-												options={
-													metadata?.workflows?.map(
-														(
-															workflow: WorkflowMetadata,
-														) => {
-															const option: {
-																value: string;
-																label: string;
-																description?: string;
-															} = {
-																value:
-																	workflow.id ??
-																	"",
-																label:
-																	workflow.name ??
-																	"Unnamed",
-															};
-															if (
-																workflow.description
-															) {
-																option.description =
-																	workflow.description;
-															}
-															return option;
-														},
-													) ?? []
-												}
+												options={workflowOptions}
 												placeholder="Select a workflow"
 												searchPlaceholder="Search workflows..."
 												emptyText="No workflows found."
@@ -480,31 +455,7 @@ export function FormInfoDialog({
 														value: "__none__",
 														label: "None",
 													},
-													...(metadata?.workflows?.map(
-														(
-															workflow: WorkflowMetadata,
-														) => {
-															const option: {
-																value: string;
-																label: string;
-																description?: string;
-															} = {
-																value:
-																	workflow.id ??
-																	"",
-																label:
-																	workflow.name ??
-																	"Unnamed",
-															};
-															if (
-																workflow.description
-															) {
-																option.description =
-																	workflow.description;
-															}
-															return option;
-														},
-													) ?? []),
+													...workflowOptions,
 												]}
 												placeholder="Select a workflow (or leave empty)"
 												searchPlaceholder="Search workflows..."
@@ -631,155 +582,94 @@ function LaunchParameterField({
 		case "int":
 		case "float":
 			return (
-				<div className="space-y-1.5">
-					<Label
-						htmlFor={`${id}-${param.name}`}
-						className="text-sm flex flex-wrap items-center gap-2"
-					>
-						{param.name}
-						{param.required && (
-							<Badge
-								variant="destructive"
-								className="text-xs px-1 py-0"
-							>
-								Required
-							</Badge>
-						)}
-						{!param.required && (
-							<Badge
-								variant="secondary"
-								className="text-xs px-1 py-0"
-							>
-								Optional
-							</Badge>
-						)}
-					</Label>
-					<Input
-						className="min-h-11"
-						id={`${id}-${param.name}`}
-						type="number"
-						step={param.type === "float" ? "0.1" : "1"}
-						value={(value as string | number | undefined) ?? ""}
-						onChange={(e) =>
-							onChange(
-								param.name ?? "",
-								e.target.value === ""
-									? undefined
-									: param.type === "int"
-										? parseInt(e.target.value)
-										: parseFloat(e.target.value),
-							)
-						}
-						placeholder={
-							param.description ||
-							`Enter default value for ${param.name}`
-						}
-					/>
-					{param.description && (
-						<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-							{param.description}
-						</p>
-					)}
-				</div>
+				<ParameterInput
+					param={param}
+					id={`${id}-${param.name}`}
+					type="number"
+					step={param.type === "float" ? "0.1" : "1"}
+					value={(value as string | number | undefined) ?? ""}
+					onChange={(e) =>
+						onChange(
+							param.name ?? "",
+							e.target.value === ""
+								? undefined
+								: param.type === "int"
+									? parseInt(e.target.value)
+									: parseFloat(e.target.value),
+						)
+					}
+					placeholder={`Enter default value for ${param.name}`}
+				/>
 			);
 
 		case "list":
 			return (
-				<div className="space-y-1.5">
-					<Label
-						htmlFor={`${id}-${param.name}`}
-						className="text-sm flex flex-wrap items-center gap-2"
-					>
-						{param.name}
-						{param.required && (
-							<Badge
-								variant="destructive"
-								className="text-xs px-1 py-0"
-							>
-								Required
-							</Badge>
-						)}
-						{!param.required && (
-							<Badge
-								variant="secondary"
-								className="text-xs px-1 py-0"
-							>
-								Optional
-							</Badge>
-						)}
-					</Label>
-					<Input
-						className="min-h-11"
-						id={`${id}-${param.name}`}
-						type="text"
-						value={
-							Array.isArray(value)
-								? value.join(", ")
-								: ((value as string) ?? "")
-						}
-						onChange={(e) =>
-							onChange(
-								param.name ?? "",
-								e.target.value.split(",").map((v) => v.trim()),
-							)
-						}
-						placeholder={
-							param.description || "Comma-separated values"
-						}
-					/>
-					{param.description && (
-						<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-							{param.description}
-						</p>
-					)}
-				</div>
+				<ParameterInput
+					param={param}
+					id={`${id}-${param.name}`}
+					type="text"
+					value={
+						Array.isArray(value)
+							? value.join(", ")
+							: ((value as string) ?? "")
+					}
+					onChange={(e) =>
+						onChange(
+							param.name ?? "",
+							e.target.value.split(",").map((v) => v.trim()),
+						)
+					}
+					placeholder="Comma-separated values"
+				/>
 			);
 
 		default:
 			// string, email, json
 			return (
-				<div className="space-y-1.5">
-					<Label
-						htmlFor={`${id}-${param.name}`}
-						className="text-sm flex flex-wrap items-center gap-2"
-					>
-						{param.name}
-						{param.required && (
-							<Badge
-								variant="destructive"
-								className="text-xs px-1 py-0"
-							>
-								Required
-							</Badge>
-						)}
-						{!param.required && (
-							<Badge
-								variant="secondary"
-								className="text-xs px-1 py-0"
-							>
-								Optional
-							</Badge>
-						)}
-					</Label>
-					<Input
-						className="min-h-11"
-						id={`${id}-${param.name}`}
-						type={param.type === "email" ? "email" : "text"}
-						value={(value as string) ?? ""}
-						onChange={(e) =>
-							onChange(param.name ?? "", e.target.value)
-						}
-						placeholder={
-							param.description ||
-							`Enter default value for ${param.name}`
-						}
-					/>
-					{param.description && (
-						<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-							{param.description}
-						</p>
-					)}
-				</div>
+				<ParameterInput
+					param={param}
+					id={`${id}-${param.name}`}
+					type={param.type === "email" ? "email" : "text"}
+					value={(value as string) ?? ""}
+					onChange={(e) => onChange(param.name ?? "", e.target.value)}
+					placeholder={`Enter default value for ${param.name}`}
+				/>
 			);
 	}
+}
+
+/** Labelled input for one launch parameter. Its description, when set, replaces the placeholder. */
+function ParameterInput({
+	param,
+	id,
+	placeholder,
+	...inputProps
+}: { param: WorkflowParameter } & ComponentProps<typeof Input>) {
+	return (
+		<div className="space-y-1.5">
+			<Label
+				htmlFor={id}
+				className="text-sm flex flex-wrap items-center gap-2"
+			>
+				{param.name}
+				<Badge
+					variant={param.required ? "destructive" : "secondary"}
+					className="text-xs px-1 py-0"
+				>
+					{param.required ? "Required" : "Optional"}
+				</Badge>
+			</Label>
+			<Input
+				id={id}
+				{...inputProps}
+				className="min-h-11"
+				placeholder={param.description || placeholder}
+			/>
+			{param.description && (
+				<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
+					{param.description}
+				</p>
+			)}
+		</div>
+	);
 }

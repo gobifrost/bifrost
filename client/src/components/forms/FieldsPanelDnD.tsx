@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { FieldConfigDialog } from "./FieldConfigDialog";
 import type { components } from "@/lib/v1";
 import type { FormField } from "@/lib/client-types";
+import type { FormContextValue } from "@/contexts/FormContext";
 type WorkflowMetadata = components["schemas"]["WorkflowMetadata"];
 type WorkflowParameter = components["schemas"]["WorkflowParameter"];
 import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
@@ -49,11 +50,7 @@ interface FieldsPanelProps {
 	layout: FormLayout | null | undefined;
 	onChange: (state: FormCanvasState) => void;
 	linkedWorkflow?: string;
-	previewContext?: {
-		workflow: Record<string, unknown>;
-		query: Record<string, string>;
-		field: Record<string, unknown>;
-	};
+	previewContext: FormContextValue;
 }
 
 // Field type templates for the palette
@@ -507,7 +504,7 @@ export function FieldsPanelDnD({
 				}}
 				onSave={handleSaveField}
 				allFieldNames={fields.map((f) => f.name)}
-				{...(previewContext && { previewContext })}
+				previewContext={previewContext}
 				{...(newFieldType && { defaultType: newFieldType })}
 				{...(workflowInputData && { workflowInputData })}
 				{...(isWorkflowInput && { isWorkflowInput })}

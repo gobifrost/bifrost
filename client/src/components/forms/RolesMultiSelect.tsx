@@ -12,7 +12,6 @@
 import { useMemo, useState } from "react";
 import { ChevronsUpDown, Shield } from "lucide-react";
 
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
 	Command,
@@ -35,18 +34,12 @@ export interface RolesMultiSelectProps {
 	/** Fired with the new selection on every change. */
 	onChange: (next: string[]) => void;
 	disabled?: boolean;
-	placeholder?: string;
-	triggerClassName?: string;
-	contentClassName?: string;
 }
 
 export function RolesMultiSelect({
 	value,
 	onChange,
 	disabled = false,
-	placeholder = "Select roles...",
-	triggerClassName,
-	contentClassName,
 }: RolesMultiSelectProps) {
 	const [open, setOpen] = useState(false);
 	const { data: roles, isLoading, isError, isFetching, refetch } = useRoles();
@@ -65,7 +58,7 @@ export function RolesMultiSelect({
 
 	const summary =
 		value.length === 0
-			? placeholder
+			? "Select roles..."
 			: value.length === 1
 				? (roles?.find((r) => r.id === value[0])?.name ?? "1 selected")
 				: `${value.length} selected`;
@@ -79,10 +72,7 @@ export function RolesMultiSelect({
 					role="combobox"
 					aria-expanded={open && !blocked}
 					aria-label="Select roles"
-					className={cn(
-						"h-auto min-h-11 w-full justify-between whitespace-normal text-left font-normal",
-						triggerClassName,
-					)}
+					className="h-auto min-h-11 w-full justify-between whitespace-normal text-left font-normal"
 					disabled={blocked}
 				>
 					<span className="flex items-center gap-2 min-w-0">
@@ -94,13 +84,7 @@ export function RolesMultiSelect({
 					<ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
 				</Button>
 			</PopoverTrigger>
-			<PopoverContent variant="picker"
-				className={cn(
-					"p-0",
-					contentClassName,
-				)}
-				align="start"
-			>
+			<PopoverContent variant="picker" className="p-0" align="start">
 				{isError && (
 					<div className="space-y-2 border-b p-3">
 						<p

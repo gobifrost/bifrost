@@ -51,13 +51,6 @@ interface UploadingFile {
 interface CompletedFile {
 	path: string;
 	name: string;
-	size: number;
-}
-
-function formatFileSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function FileUploadField({
@@ -96,7 +89,6 @@ export function FileUploadField({
 		return paths.map((path) => ({
 			path,
 			name: path.split("/").pop() || path,
-			size: 0, // Size not stored, would need metadata
 		}));
 	})();
 
@@ -463,20 +455,12 @@ function CompletedFileRow({
 	onRemove: () => void;
 }) {
 	return (
-		<div
-			key={completedFile.path}
-			className="min-w-0 flex flex-wrap items-start gap-3 rounded-[var(--bf-radius-surface)] border bg-muted/30 p-3"
-		>
+		<div className="min-w-0 flex flex-wrap items-start gap-3 rounded-[var(--bf-radius-surface)] border bg-muted/30 p-3">
 			<File className="h-4 w-4 text-muted-foreground shrink-0" />
 			<div className="flex-1 min-w-0">
 				<p className="text-sm font-medium [overflow-wrap:anywhere]">
 					{completedFile.name}
 				</p>
-				{completedFile.size > 0 && (
-					<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-						{formatFileSize(completedFile.size)}
-					</p>
-				)}
 			</div>
 			<Button
 				type="button"

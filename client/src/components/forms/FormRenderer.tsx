@@ -1,4 +1,12 @@
-import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react";
+import {
+	useState,
+	useEffect,
+	useMemo,
+	useRef,
+	useCallback,
+	memo,
+	type ComponentProps,
+} from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
 	useForm,
@@ -73,6 +81,61 @@ function createSubmissionNonce(): string {
 	return `form-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
+type FieldError = ReturnType<typeof useForm>["formState"]["errors"][string];
+
+/** Field label with its required marker. Other props go to the label. */
+function FieldLabel({
+	field,
+	...labelProps
+}: { field: FormField } & ComponentProps<typeof Label>) {
+	return (
+		<Label {...labelProps}>
+			{field.label}
+			{field.required && <span className="text-destructive ml-1">*</span>}
+		</Label>
+	);
+}
+
+/** Help text and validation error shown under a control. */
+function FieldMessages({
+	helpText,
+	error,
+}: {
+	helpText: string | null | undefined;
+	error?: FieldError;
+}) {
+	return (
+		<>
+			{helpText && (
+				<p className="text-sm text-muted-foreground">{helpText}</p>
+			)}
+			{error && (
+				<p className="text-sm text-destructive">
+					{error.message as string}
+				</p>
+			)}
+		</>
+	);
+}
+
+/** Copy the mapped metadata values of an option into its sibling fields. */
+function autoFillSiblings(
+	autoFill: Record<string, string>,
+	metadata: NonNullable<DataProviderOption["metadata"]>,
+	setValue: (
+		name: string,
+		value: unknown,
+		options: { shouldValidate: boolean },
+	) => void,
+) {
+	Object.entries(autoFill).forEach(([targetField, metadataKey]) => {
+		const value = metadata[metadataKey];
+		if (value !== undefined && value !== null) {
+			setValue(targetField, value, { shouldValidate: true });
+		}
+	});
+}
+
 /**
  * Memo-safe checkbox bound to react-hook-form via `useWatch`. Using
  * `useWatch` (rather than `watch(name)`) keeps the React Compiler from
@@ -87,7 +150,7 @@ function CheckboxField({
 	field: FormField;
 	control: Control<Record<string, unknown>>;
 	setValue: UseFormSetValue<Record<string, unknown>>;
-	error: ReturnType<typeof useForm>["formState"]["errors"][string];
+	error: FieldError;
 }) {
 	const value = useWatch({ control, name: field.name });
 	return (
@@ -102,26 +165,13 @@ function CheckboxField({
 						})
 					}
 				/>
-				<Label
+				<FieldLabel
+					field={field}
 					htmlFor={field.name}
 					className="flex min-h-11 cursor-pointer items-center [overflow-wrap:anywhere]"
-				>
-					{field.label}
-					{field.required && (
-						<span className="text-destructive ml-1">*</span>
-					)}
-				</Label>
+				/>
 			</div>
-			{field.help_text && (
-				<p className="text-sm text-muted-foreground">
-					{field.help_text}
-				</p>
-			)}
-			{error && (
-				<p className="text-sm text-destructive">
-					{error.message as string}
-				</p>
-			)}
+			<FieldMessages helpText={field.help_text} error={error} />
 		</div>
 	);
 }
@@ -586,22 +636,10 @@ function FormRendererInner({
 						if (field.auto_fill && options.length > 0) {
 							const metadata = options[0].metadata;
 							if (metadata && setValueRef.current) {
-								Object.entries(field.auto_fill).forEach(
-									([targetField, metadataKey]) => {
-										const value = metadata[metadataKey];
-										if (
-											value !== undefined &&
-											value !== null
-										) {
-											setValueRef.current?.(
-												targetField,
-												value,
-												{
-													shouldValidate: true,
-												},
-											);
-										}
-									},
+								autoFillSiblings(
+									field.auto_fill,
+									metadata,
+									setValueRef.current,
 								);
 							}
 						}
@@ -727,37 +765,21 @@ function FormRendererInner({
 				fieldSchema = fieldSchema.optional();
 			}
 
-			// Add validation for data provider fields with required inputs
-			if (hasDynamicOptions(field) && field.data_provider_inputs) {
+			// A provider with configured inputs must have loaded before submit
+			if (
+				hasDynamicOptions(field) &&
+				Object.keys(field.data_provider_inputs ?? {}).length > 0
+			) {
 				const cacheKey = providerCacheKey(field);
-
-				// Check if any inputs are required
-				const hasRequiredInputs = Object.values(
-					field.data_provider_inputs,
-				).some((inputConfig: DataProviderInputConfig) => {
-					// An input is considered "required" if it has a configuration
-					// (all configured inputs must be satisfied for the provider to load)
-					return (
-						inputConfig.mode === "static" ||
-						inputConfig.mode === "fieldRef" ||
-						inputConfig.mode === "expression"
-					);
+				fieldSchema = fieldSchema.superRefine((_val, ctx) => {
+					if (!dataProviderState.successfullyLoaded.has(cacheKey)) {
+						ctx.addIssue({
+							code: z.ZodIssueCode.custom,
+							message:
+								"Data must be loaded before submitting. Please complete all required input fields.",
+						});
+					}
 				});
-
-				if (hasRequiredInputs) {
-					// Add refinement to check if data provider has successfully loaded
-					fieldSchema = fieldSchema.superRefine((_val, ctx) => {
-						if (
-							!dataProviderState.successfullyLoaded.has(cacheKey)
-						) {
-							ctx.addIssue({
-								code: z.ZodIssueCode.custom,
-								message:
-									"Data must be loaded before submitting. Please complete all required input fields.",
-							});
-						}
-					});
-				}
 			}
 
 			schemaFields[field.name] = fieldSchema;
@@ -998,16 +1020,7 @@ function FormRendererInner({
 			const metadata = selectedOption?.metadata;
 			if (!metadata) return;
 
-			Object.entries(field.auto_fill).forEach(
-				([targetField, metadataKey]) => {
-					const value = metadata[metadataKey];
-					if (value !== undefined && value !== null) {
-						setValue(targetField, value, {
-							shouldValidate: true,
-						});
-					}
-				},
-			);
+			autoFillSiblings(field.auto_fill, metadata, setValue);
 		},
 		[dataProviderState.options, setValue],
 	);
@@ -1067,12 +1080,7 @@ function FormRendererInner({
 					field.type === "date" ? DatePicker : DateTimeFieldInput;
 				return (
 					<div className="space-y-2">
-						<Label htmlFor={field.name}>
-							{field.label}
-							{field.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+						<FieldLabel field={field} htmlFor={field.name} />
 						<DateControl
 							id={field.name}
 							aria-label={field.label ?? field.name}
@@ -1094,16 +1102,10 @@ function FormRendererInner({
 						/>
 						{(field.help_text || error) && (
 							<div id={`${field.name}-description`}>
-								{field.help_text && (
-									<p className="text-sm text-muted-foreground">
-										{field.help_text}
-									</p>
-								)}
-								{error && (
-									<p className="text-sm text-destructive">
-										{error.message as string}
-									</p>
-								)}
+								<FieldMessages
+									helpText={field.help_text}
+									error={error}
+								/>
 							</div>
 						)}
 					</div>
@@ -1113,28 +1115,17 @@ function FormRendererInner({
 			case "textarea":
 				return (
 					<div className="space-y-2">
-						<Label htmlFor={field.name}>
-							{field.label}
-							{field.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+						<FieldLabel field={field} htmlFor={field.name} />
 						<Textarea
 							id={field.name}
 							placeholder={field.placeholder ?? undefined}
 							{...register(field.name)}
 							onBlur={handleFieldBlur}
 						/>
-						{field.help_text && (
-							<p className="text-sm text-muted-foreground">
-								{field.help_text}
-							</p>
-						)}
-						{error && (
-							<p className="text-sm text-destructive">
-								{error.message as string}
-							</p>
-						)}
+						<FieldMessages
+							helpText={field.help_text}
+							error={error}
+						/>
 					</div>
 				);
 
@@ -1148,40 +1139,13 @@ function FormRendererInner({
 					/>
 				);
 
-			case "select": {
-				const dynamic = hasDynamicOptions(field);
-				const cacheKey = dynamic ? providerCacheKey(field) : undefined;
-				const staticOptions = (field.options || []) as Array<{
-					label: string;
-					value: string;
-				}>;
-				const dynamicOptions = cacheKey
-					? dataProviderState.options[cacheKey]
-					: [];
-				const options = dynamic ? dynamicOptions : staticOptions;
-				const isLoadingOptions = cacheKey
-					? dataProviderState.loading[cacheKey]
-					: false;
-				const providerError = cacheKey
-					? dataProviderState.errors[cacheKey]
-					: undefined;
-				const hasSuccessfullyLoaded = cacheKey
-					? dataProviderState.successfullyLoaded.has(cacheKey)
-					: true; // Static options are always "loaded"
-
+			case "select":
 				return (
 					<div className="space-y-2">
-						<Label htmlFor={field.name}>
-							{field.label}
-							{field.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+						<FieldLabel field={field} htmlFor={field.name} />
 						<Combobox
 							id={field.name}
-							options={
-								options && options.length > 0 ? options : []
-							}
+							options={field.options ?? []}
 							value={formValues[field.name] as string}
 							onValueChange={(value) =>
 								setValue(field.name, value, {
@@ -1193,67 +1157,37 @@ function FormRendererInner({
 								field.placeholder || "Select an option..."
 							}
 							emptyText="No options available"
-							isLoading={!!isLoadingOptions}
-							disabled={
-								!!isLoadingOptions ||
-								(dynamic && !hasSuccessfullyLoaded)
-							}
 						/>
-						{providerError && (
-							<p className="text-sm text-destructive">
-								{providerError}
-							</p>
-						)}
-						{!providerError && field.help_text && (
-							<p className="text-sm text-muted-foreground">
-								{field.help_text}
-							</p>
-						)}
-						{error && (
-							<p className="text-sm text-destructive">
-								{error.message as string}
-							</p>
-						)}
+						<FieldMessages
+							helpText={field.help_text}
+							error={error}
+						/>
 					</div>
 				);
-			}
 
 			case "multi_select": {
 				const dynamic = hasDynamicOptions(field);
-				const cacheKey = dynamic ? providerCacheKey(field) : undefined;
-				const staticOptions = (field.options || []) as Array<{
-					label: string;
-					value: string;
-				}>;
-				const dynamicOptions = cacheKey
-					? toComboboxOptions(dataProviderState.options[cacheKey])
-					: [];
-				const options = dynamic ? dynamicOptions : staticOptions;
-				const isLoadingOptions = cacheKey
-					? dataProviderState.loading[cacheKey]
-					: false;
-				const providerError = cacheKey
+				const cacheKey = providerCacheKey(field);
+				const isLoadingOptions =
+					dynamic && !!dataProviderState.loading[cacheKey];
+				const providerError = dynamic
 					? dataProviderState.errors[cacheKey]
 					: undefined;
-				const hasSuccessfullyLoaded = cacheKey
-					? dataProviderState.successfullyLoaded.has(cacheKey)
-					: true;
 				const currentValue = Array.isArray(formValues[field.name])
 					? (formValues[field.name] as string[])
 					: [];
 
 				return (
 					<div className="space-y-2">
-						<Label htmlFor={field.name}>
-							{field.label}
-							{field.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+						<FieldLabel field={field} htmlFor={field.name} />
 						<MultiCombobox
 							id={field.name}
 							options={
-								options && options.length > 0 ? options : []
+								dynamic
+									? toComboboxOptions(
+											dataProviderState.options[cacheKey],
+										)
+									: (field.options ?? [])
 							}
 							value={currentValue}
 							onValueChange={(next) =>
@@ -1265,10 +1199,13 @@ function FormRendererInner({
 								field.placeholder || "Select options..."
 							}
 							emptyText="No options available"
-							isLoading={!!isLoadingOptions}
+							isLoading={isLoadingOptions}
 							disabled={
-								!!isLoadingOptions ||
-								(dynamic && !hasSuccessfullyLoaded)
+								isLoadingOptions ||
+								(dynamic &&
+									!dataProviderState.successfullyLoaded.has(
+										cacheKey,
+									))
 							}
 						/>
 						{providerError && (
@@ -1276,16 +1213,10 @@ function FormRendererInner({
 								{providerError}
 							</p>
 						)}
-						{!providerError && field.help_text && (
-							<p className="text-sm text-muted-foreground">
-								{field.help_text}
-							</p>
-						)}
-						{error && (
-							<p className="text-sm text-destructive">
-								{error.message as string}
-							</p>
-						)}
+						<FieldMessages
+							helpText={providerError ? null : field.help_text}
+							error={error}
+						/>
 					</div>
 				);
 			}
@@ -1299,12 +1230,7 @@ function FormRendererInner({
 					string | null | undefined;
 				return (
 					<div className="space-y-2">
-						<Label>
-							{field.label}
-							{field.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+						<FieldLabel field={field} />
 						<RadioGroup
 							onValueChange={(value: string) =>
 								setValue(field.name, value, {
@@ -1333,16 +1259,10 @@ function FormRendererInner({
 								</div>
 							))}
 						</RadioGroup>
-						{field.help_text && (
-							<p className="text-sm text-muted-foreground">
-								{field.help_text}
-							</p>
-						)}
-						{error && (
-							<p className="text-sm text-destructive">
-								{error.message as string}
-							</p>
-						)}
+						<FieldMessages
+							helpText={field.help_text}
+							error={error}
+						/>
 					</div>
 				);
 			}
@@ -1498,12 +1418,7 @@ function FormRendererInner({
 			default:
 				return (
 					<div className="space-y-2">
-						<Label htmlFor={field.name}>
-							{field.label}
-							{field.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+						<FieldLabel field={field} htmlFor={field.name} />
 						<Input
 							id={field.name}
 							type={
@@ -1518,16 +1433,10 @@ function FormRendererInner({
 							{...register(field.name)}
 							onBlur={handleFieldBlur}
 						/>
-						{field.help_text && (
-							<p className="text-sm text-muted-foreground">
-								{field.help_text}
-							</p>
-						)}
-						{error && (
-							<p className="text-sm text-destructive">
-								{error.message as string}
-							</p>
-						)}
+						<FieldMessages
+							helpText={field.help_text}
+							error={error}
+						/>
 					</div>
 				);
 		}
@@ -1586,6 +1495,30 @@ function FormRendererInner({
 		</div>
 	);
 
+	const cardClassName = devMode
+		? "w-full max-w-[calc(42rem+320px)] relative gap-0 py-0"
+		: "w-full max-w-2xl relative gap-0 py-0";
+	const devDrawer = (
+		<motion.div
+			initial={false}
+			animate={{
+				width: isDesktop ? (devMode ? 320 : 0) : "100%",
+				height: isDesktop || devMode ? "auto" : 0,
+				opacity: devMode ? 1 : 0,
+			}}
+			transition={{
+				duration: reduceMotion ? 0 : 0.22,
+				ease: "easeInOut",
+			}}
+			inert={!devMode}
+			className="min-w-0 overflow-hidden shrink-0"
+		>
+			<div className="h-full w-full border-t p-4 xl:w-80 xl:border-t-0 xl:border-l">
+				<FormContextPanel />
+			</div>
+		</motion.div>
+	);
+
 	if (confirmationMarkdown) {
 		return (
 			<FormConfirmation
@@ -1626,13 +1559,7 @@ function FormRendererInner({
 	if (showLoadingState) {
 		return (
 			<div className="flex justify-center">
-				<Card
-					className={
-						devMode
-							? "w-full max-w-[calc(42rem+320px)] relative gap-0 py-0"
-							: "w-full max-w-2xl relative gap-0 py-0"
-					}
-				>
+				<Card className={cardClassName}>
 					{devToggle}
 					<div className="flex min-w-0 flex-col xl:flex-row">
 						{/* Form content */}
@@ -1669,25 +1596,7 @@ function FormRendererInner({
 							</div>
 						</CardContent>
 
-						{/* Dev mode drawer */}
-						<motion.div
-							initial={false}
-							animate={{
-								width: isDesktop ? (devMode ? 320 : 0) : "100%",
-								height: isDesktop || devMode ? "auto" : 0,
-								opacity: devMode ? 1 : 0,
-							}}
-							transition={{
-								duration: reduceMotion ? 0 : 0.22,
-								ease: "easeInOut",
-							}}
-							inert={!devMode}
-							className="min-w-0 overflow-hidden shrink-0"
-						>
-							<div className="h-full w-full border-t p-4 xl:w-80 xl:border-t-0 xl:border-l">
-								<FormContextPanel />
-							</div>
-						</motion.div>
+						{devDrawer}
 					</div>
 				</Card>
 			</div>
@@ -1696,13 +1605,7 @@ function FormRendererInner({
 
 	return (
 		<div className="flex justify-center">
-			<Card
-				className={
-					devMode
-						? "w-full max-w-[calc(42rem+320px)] relative gap-0 py-0"
-						: "w-full max-w-2xl relative gap-0 py-0"
-				}
-			>
+			<Card className={cardClassName}>
 				{devToggle}
 				<div className="flex min-w-0 flex-col xl:flex-row">
 					{/* Form content */}
@@ -1894,25 +1797,7 @@ function FormRendererInner({
 						</form>
 					</CardContent>
 
-					{/* Dev mode drawer */}
-					<motion.div
-						initial={false}
-						animate={{
-							width: isDesktop ? (devMode ? 320 : 0) : "100%",
-							height: isDesktop || devMode ? "auto" : 0,
-							opacity: devMode ? 1 : 0,
-						}}
-						transition={{
-							duration: reduceMotion ? 0 : 0.22,
-							ease: "easeInOut",
-						}}
-						inert={!devMode}
-						className="min-w-0 overflow-hidden shrink-0"
-					>
-						<div className="h-full w-full border-t p-4 xl:w-80 xl:border-t-0 xl:border-l">
-							<FormContextPanel />
-						</div>
-					</motion.div>
+					{devDrawer}
 				</div>
 			</Card>
 		</div>

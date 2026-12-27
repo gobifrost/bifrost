@@ -3,11 +3,10 @@ import {
 	DateTimePicker,
 	type DateTimePickerProps,
 } from "@/components/ui/date-time-picker";
-import { cn } from "@/lib/utils";
 
 type DateTimeFieldInputProps = Omit<
 	DateTimePickerProps,
-	"value" | "onChange" | "ariaLabel" | "clearable"
+	"value" | "onChange" | "ariaLabel" | "clearable" | "className"
 > & {
 	value: string;
 	onChange: (value: string) => void;
@@ -19,7 +18,6 @@ export function DateTimeFieldInput({
 	value,
 	onChange,
 	"aria-label": ariaLabel,
-	className,
 	placeholder = "Pick a Date and Time",
 	...props
 }: DateTimeFieldInputProps) {
@@ -33,7 +31,7 @@ export function DateTimeFieldInput({
 			}
 			ariaLabel={ariaLabel}
 			placeholder={placeholder}
-			className={cn("max-w-none", className)}
+			className="max-w-none"
 			clearable
 		/>
 	);

@@ -44,6 +44,7 @@ import type {
 	DataProviderInputConfig,
 } from "@/lib/client-types";
 
+import type { FormContextValue } from "@/contexts/FormContext";
 import { useDataProviders, type DataProvider } from "@/services/dataProviders";
 import { OptionsEditor } from "./OptionsEditor";
 import { DataProviderInputsConfig } from "./DataProviderInputsConfig";
@@ -62,12 +63,33 @@ interface FieldConfigDialogProps {
 	};
 	isWorkflowInput?: boolean;
 	allFieldNames?: string[];
-	previewContext?: {
-		workflow: Record<string, unknown>;
-		query: Record<string, string>;
-		field: Record<string, unknown>;
-	};
+	previewContext?: FormContextValue;
 }
+
+const EXAMPLE_PREVIEW_CONTEXT: FormContextValue = {
+	workflow: {
+		user_id: "user-123",
+		user_email: "user@example.com",
+		organization_id: null,
+	},
+	query: {},
+	field: {},
+};
+
+const PYTHON_KEYWORDS = new Set([
+	"False", "None", "True", "and", "as", "assert", "async",
+	"await", "break", "class", "continue", "def", "del", "elif",
+	"else", "except", "finally", "for", "from", "global", "if",
+	"import", "in", "is", "lambda", "nonlocal", "not", "or",
+	"pass", "raise", "return", "try", "while", "with", "yield",
+]);
+
+/** Field names become workflow parameters, so they must be valid Python identifiers. */
+const isValidFieldName = (value: string): boolean =>
+	/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value) && !PYTHON_KEYWORDS.has(value);
+
+const generateLabelFromName = (fieldName: string): string =>
+	fieldName.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
 
 export function FieldConfigDialog({
 	field,
@@ -78,7 +100,7 @@ export function FieldConfigDialog({
 	workflowInputData,
 	isWorkflowInput,
 	allFieldNames = [],
-	previewContext,
+	previewContext = EXAMPLE_PREVIEW_CONTEXT,
 }: FieldConfigDialogProps) {
 	// Fetch data providers from separate endpoint
 	const { data: dataProvidersResponse, isLoading: isLoadingDataProviders } =
@@ -86,13 +108,6 @@ export function FieldConfigDialog({
 	const dataProviders = Array.isArray(dataProvidersResponse)
 		? dataProvidersResponse
 		: [];
-
-	// Helper function to generate a nice label from field name
-	const generateLabelFromName = (fieldName: string): string => {
-		return fieldName
-			.replace(/_/g, " ")
-			.replace(/\b\w/g, (l) => l.toUpperCase());
-	};
 
 	return (
 		<Dialog open={open} onOpenChange={onClose}>
@@ -106,7 +121,6 @@ export function FieldConfigDialog({
 				previewContext={previewContext}
 				dataProviders={dataProviders}
 				isLoadingDataProviders={isLoadingDataProviders}
-				generateLabelFromName={generateLabelFromName}
 				onClose={onClose}
 				onSave={onSave}
 			/>
@@ -123,13 +137,13 @@ function FieldConfigDialogContent({
 	previewContext,
 	dataProviders,
 	isLoadingDataProviders,
-	generateLabelFromName,
 	onClose,
 	onSave,
 }: Omit<FieldConfigDialogProps, "open"> & {
+	allFieldNames: string[];
+	previewContext: FormContextValue;
 	dataProviders: DataProvider[];
 	isLoadingDataProviders: boolean;
-	generateLabelFromName: (name: string) => string;
 }) {
 	const monacoAppearance = useBifrostMonacoTheme();
 	// Initialize state based on props - these won't trigger effect warnings
@@ -144,9 +158,9 @@ function FieldConfigDialogContent({
 				? generateLabelFromName(workflowInputData.name)
 				: ""),
 	);
-	const [type, setType] = useState<FormFieldType>(
-		() => field?.type ?? (defaultType as FormFieldType) ?? "text",
-	);
+	const initialType =
+		field?.type ?? (defaultType as FormFieldType | undefined) ?? "text";
+	const [type, setType] = useState<FormFieldType>(initialType);
 	const [required, setRequired] = useState(
 		() => field?.required ?? workflowInputData?.required ?? false,
 	);
@@ -158,16 +172,8 @@ function FieldConfigDialogContent({
 	);
 	const [defaultValue, setDefaultValue] = useState<string | boolean>(() => {
 		if (field?.default_value === undefined || field?.default_value === null)
-			return (field?.type ?? (defaultType as FormFieldType) ?? "text") ===
-				"checkbox"
-				? false
-				: "";
-		// Checkbox fields: coerce to boolean
-		if (
-			(field?.type ?? (defaultType as FormFieldType) ?? "text") ===
-			"checkbox"
-		)
-			return Boolean(field.default_value);
+			return initialType === "checkbox" ? false : "";
+		if (initialType === "checkbox") return Boolean(field.default_value);
 		return String(field.default_value);
 	});
 	const [dataProvider, setDataProvider] = useState<string | undefined>(
@@ -180,7 +186,6 @@ function FieldConfigDialogContent({
 		() => !field && (workflowInputData?.name ? true : false),
 	);
 
-	// NEW MVP field states
 	const [visibilityExpression, setVisibilityExpression] = useState(
 		() => field?.visibility_expression ?? "",
 	);
@@ -205,7 +210,6 @@ function FieldConfigDialogContent({
 	const contextTriggerRef = useRef<HTMLButtonElement>(null);
 	const isNarrow = useMediaQuery("(max-width: 1023px)");
 
-	// Data Provider Inputs (T038 - User Story 1)
 	const [dataProviderInputs, setDataProviderInputs] = useState<
 		Record<string, DataProviderInputConfig>
 	>(
@@ -215,63 +219,6 @@ function FieldConfigDialogContent({
 				DataProviderInputConfig
 			>) ?? {},
 	);
-
-	// Validate field name follows Python variable conventions
-	const validateFieldName = (value: string): boolean => {
-		// Must start with letter or underscore
-		// Can contain letters, numbers, underscores
-		// Cannot be a Python keyword
-		const pythonKeywords = [
-			"False",
-			"None",
-			"True",
-			"and",
-			"as",
-			"assert",
-			"async",
-			"await",
-			"break",
-			"class",
-			"continue",
-			"def",
-			"del",
-			"elif",
-			"else",
-			"except",
-			"finally",
-			"for",
-			"from",
-			"global",
-			"if",
-			"import",
-			"in",
-			"is",
-			"lambda",
-			"nonlocal",
-			"not",
-			"or",
-			"pass",
-			"raise",
-			"return",
-			"try",
-			"while",
-			"with",
-			"yield",
-		];
-
-		// Check regex pattern
-		const validPattern = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-		if (!validPattern.test(value)) {
-			return false;
-		}
-
-		// Check if it's a Python keyword
-		if (pythonKeywords.includes(value)) {
-			return false;
-		}
-
-		return true;
-	};
 
 	const handleFieldNameChange = (value: string) => {
 		// Convert spaces to underscores automatically
@@ -295,7 +242,7 @@ function FieldConfigDialogContent({
 		setLabelWasAutoGenerated(false);
 	};
 
-	const isFieldNameValid = name === "" || validateFieldName(name);
+	const isFieldNameValid = name === "" || isValidFieldName(name);
 
 	const handleSave = () => {
 		if (!isFieldNameValid) {
@@ -348,7 +295,6 @@ function FieldConfigDialogContent({
 						: null,
 			placeholder: placeholder || null,
 			help_text: helpText || null,
-			// NEW MVP fields
 			visibility_expression: visibilityExpression.trim() || null,
 			content: content.trim() || null,
 			options: parsedOptions,
@@ -356,7 +302,6 @@ function FieldConfigDialogContent({
 			multiple: type === "file" ? multiple : null,
 			max_size_mb: parsedMaxSize,
 			allow_as_query_param: allowAsQueryParam || null,
-			// Data Provider Inputs (T038 - User Story 1)
 			data_provider_inputs:
 				Object.keys(dataProviderInputs).length > 0
 					? dataProviderInputs
@@ -365,18 +310,11 @@ function FieldConfigDialogContent({
 		onSave(newField);
 	};
 
-	const isSaveDisabled = !name || !label || !isFieldNameValid;
+	const selectedProvider = dataProvider
+		? dataProviders.find((p) => (p.id ?? p.name) === dataProvider)
+		: undefined;
 
-	// Use provided preview context or fall back to default examples
-	const displayContext = previewContext || {
-		workflow: {
-			user_id: "user-123",
-			user_email: "user@example.com",
-			organization_id: null,
-		},
-		query: {},
-		field: {},
-	};
+	const isSaveDisabled = !name || !label || !isFieldNameValid;
 
 	return (
 		<DialogContent className="w-[calc(100vw-1rem)] max-h-[90dvh] overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-[1200px]">
@@ -578,26 +516,12 @@ function FieldConfigDialogContent({
 
 								<div className="space-y-2">
 									<Label>Required</Label>
-									<div className="flex gap-2 pt-2">
-										<Button
-											type="button"
-											variant="outline"
-											aria-pressed={required}
-											onClick={() => setRequired(true)}
-											className="min-h-11 flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-										>
-											Required
-										</Button>
-										<Button
-											type="button"
-											variant="outline"
-											aria-pressed={!required}
-											onClick={() => setRequired(false)}
-											className="min-h-11 flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-										>
-											Optional
-										</Button>
-									</div>
+									<BinaryChoice
+										value={required}
+										onChange={setRequired}
+										trueLabel="Required"
+										falseLabel="Optional"
+									/>
 								</div>
 							</div>
 
@@ -683,25 +607,16 @@ function FieldConfigDialogContent({
 								</div>
 							)}
 
-							{/* Data Provider Inputs Configuration (T038-T075 - User Stories 1-3) */}
-							{dataProvider &&
-								dataProviders.find(
-									(p: DataProvider) =>
-										(p.id ?? p.name) === dataProvider,
-								) && (
-									<DataProviderInputsConfig
-										provider={dataProviders.find(
-											(p: DataProvider) =>
-												(p.id ?? p.name) ===
-												dataProvider,
-										)!}
-										inputs={dataProviderInputs}
-										onChange={setDataProviderInputs}
-										availableFields={(
-											allFieldNames ?? []
-										).filter((n) => n !== name)}
-									/>
-								)}
+							{selectedProvider && (
+								<DataProviderInputsConfig
+									provider={selectedProvider}
+									inputs={dataProviderInputs}
+									onChange={setDataProviderInputs}
+									availableFields={allFieldNames.filter(
+										(n) => n !== name,
+									)}
+								/>
+							)}
 						</div>
 
 						{/* Hide placeholder, default value, and help text for markdown/html content types */}
@@ -901,30 +816,12 @@ function FieldConfigDialogContent({
 
 									<div className="space-y-2">
 										<Label>Multiple Files</Label>
-										<div className="flex gap-2 pt-2">
-											<Button
-												type="button"
-												variant="outline"
-												aria-pressed={multiple}
-												onClick={() =>
-													setMultiple(true)
-												}
-												className="min-h-11 flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-											>
-												Yes
-											</Button>
-											<Button
-												type="button"
-												variant="outline"
-												aria-pressed={!multiple}
-												onClick={() =>
-													setMultiple(false)
-												}
-												className="min-h-11 flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
-											>
-												No
-											</Button>
-										</div>
+										<BinaryChoice
+											value={multiple}
+											onChange={setMultiple}
+											trueLabel="Yes"
+											falseLabel="No"
+										/>
 									</div>
 								</div>
 							</>
@@ -956,102 +853,12 @@ function FieldConfigDialogContent({
 						</p>
 					</div>
 					<div className="flex-1 overflow-y-auto p-4 space-y-6">
-						{/* Visibility Expression Help */}
-						<div className="space-y-2">
-							<h4 className="text-sm font-semibold">
-								Visibility Expression
-							</h4>
-							<p className="text-xs text-muted-foreground">
-								Control when this field appears based on other
-								field values or context.
-							</p>
-							<div className="space-y-2">
-								<p className="text-xs font-medium">Examples:</p>
-								<div className="space-y-2">
-									<div>
-										<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-											context.field.country === "US"
-										</code>
-										<p className="text-xs text-muted-foreground mt-1">
-											Show only if country is US
-										</p>
-									</div>
-									<div>
-										<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-											context.field.age &gt;= 18
-										</code>
-										<p className="text-xs text-muted-foreground mt-1">
-											Show only if age 18 or older
-										</p>
-									</div>
-									<div>
-										<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-											context.workflow.is_admin === true
-										</code>
-										<p className="text-xs text-muted-foreground mt-1">
-											Show only for admin users
-										</p>
-									</div>
-								</div>
-							</div>
-						</div>
-
-						{/* HTML/JSX Examples - only show when HTML type is selected */}
-						{type === "html" && (
-							<div className="space-y-2">
-								<h4 className="text-sm font-semibold">
-									JSX Template Examples
-								</h4>
-								<div className="space-y-3">
-									<div>
-										<p className="text-xs text-muted-foreground mb-2">
-											Basic usage:
-										</p>
-										<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-											{
-												"<div>\n  <p>User: {context.workflow.user_email}</p>\n</div>"
-											}
-										</code>
-									</div>
-									<div>
-										<p className="text-xs text-muted-foreground mb-2">
-											Mapping arrays:
-										</p>
-										<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-											{
-												"{context.workflow.items?.map((item, i) =>\n  <div key={i}>{item.name}</div>\n)}"
-											}
-										</code>
-									</div>
-									<div>
-										<p className="text-xs text-muted-foreground mb-2">
-											Use className for styling:
-										</p>
-										<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-											{
-												'<div className="text-lg font-bold">\n  Content\n</div>'
-											}
-										</code>
-									</div>
-								</div>
-							</div>
-						)}
-
-						{/* Available Context */}
-						<div className="space-y-2">
-							<h4 className="text-sm font-semibold">
-								Available Context
-							</h4>
-							<p className="text-xs text-muted-foreground">
-								Preview based on your current session. Actual
-								runtime values may differ.
-							</p>
-							<ContextViewer
-								context={displayContext}
-								maxHeight="none"
-								fieldNames={allFieldNames}
-							/>
-						</div>
+						<ContextHelp
+							fieldType={type}
+							previewNote="Preview based on your current session. Actual runtime values may differ."
+							context={previewContext}
+							fieldNames={allFieldNames}
+						/>
 					</div>
 				</div>
 
@@ -1074,108 +881,159 @@ function FieldConfigDialogContent({
 							</SheetDescription>
 						</SheetHeader>
 						<div className="flex-1 overflow-y-auto p-4 space-y-6">
-							{/* Visibility Expression Help */}
-							<div className="space-y-2">
-								<h4 className="text-sm font-semibold">
-									Visibility Expression
-								</h4>
-								<p className="text-xs text-muted-foreground">
-									Control when this field appears based on
-									other field values or context.
-								</p>
-								<div className="space-y-2">
-									<p className="text-xs font-medium">
-										Examples:
-									</p>
-									<div className="space-y-2">
-										<div>
-											<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-												context.field.country === "US"
-											</code>
-											<p className="text-xs text-muted-foreground mt-1">
-												Show only if country is US
-											</p>
-										</div>
-										<div>
-											<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-												context.field.age &gt;= 18
-											</code>
-											<p className="text-xs text-muted-foreground mt-1">
-												Show only if age 18 or older
-											</p>
-										</div>
-										<div>
-											<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-												context.workflow.is_admin ===
-												true
-											</code>
-											<p className="text-xs text-muted-foreground mt-1">
-												Show only for admin users
-											</p>
-										</div>
-									</div>
-								</div>
-							</div>
-
-							{/* HTML/JSX Examples */}
-							{type === "html" && (
-								<div className="space-y-2">
-									<h4 className="text-sm font-semibold">
-										JSX Template Examples
-									</h4>
-									<div className="space-y-3">
-										<div>
-											<p className="text-xs text-muted-foreground mb-2">
-												Basic usage:
-											</p>
-											<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-												{
-													"<div>\n  <p>User: {context.workflow.user_email}</p>\n</div>"
-												}
-											</code>
-										</div>
-										<div>
-											<p className="text-xs text-muted-foreground mb-2">
-												Mapping arrays:
-											</p>
-											<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-												{
-													"{context.workflow.items?.map((item, i) =>\n  <div key={i}>{item.name}</div>\n)}"
-												}
-											</code>
-										</div>
-										<div>
-											<p className="text-xs text-muted-foreground mb-2">
-												Use className for styling:
-											</p>
-											<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
-												{
-													'<div className="text-lg font-bold">\n  Content\n</div>'
-												}
-											</code>
-										</div>
-									</div>
-								</div>
-							)}
-
-							{/* Available Context */}
-							<div className="space-y-2">
-								<h4 className="text-sm font-semibold">
-									Available Context
-								</h4>
-								<p className="text-xs text-muted-foreground">
-									Preview based on your current session.
-								</p>
-								<ContextViewer
-									context={displayContext}
-									maxHeight="none"
-									fieldNames={allFieldNames}
-								/>
-							</div>
+							<ContextHelp
+								fieldType={type}
+								previewNote="Preview based on your current session."
+								context={previewContext}
+								fieldNames={allFieldNames}
+							/>
 						</div>
 					</SheetContent>
 				</Sheet>
 			</div>
 		</DialogContent>
+	);
+}
+
+/** Expression examples and live context shown beside the field editor. */
+function ContextHelp({
+	fieldType,
+	previewNote,
+	context,
+	fieldNames,
+}: {
+	fieldType: FormFieldType;
+	previewNote: string;
+	context: FormContextValue;
+	fieldNames: string[];
+}) {
+	return (
+		<>
+			{/* Visibility Expression Help */}
+			<div className="space-y-2">
+				<h4 className="text-sm font-semibold">
+					Visibility Expression
+				</h4>
+				<p className="text-xs text-muted-foreground">
+					Control when this field appears based on other
+					field values or context.
+				</p>
+				<div className="space-y-2">
+					<p className="text-xs font-medium">Examples:</p>
+					<div className="space-y-2">
+						<div>
+							<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
+								context.field.country === "US"
+							</code>
+							<p className="text-xs text-muted-foreground mt-1">
+								Show only if country is US
+							</p>
+						</div>
+						<div>
+							<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
+								context.field.age &gt;= 18
+							</code>
+							<p className="text-xs text-muted-foreground mt-1">
+								Show only if age 18 or older
+							</p>
+						</div>
+						<div>
+							<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
+								context.workflow.is_admin === true
+							</code>
+							<p className="text-xs text-muted-foreground mt-1">
+								Show only for admin users
+							</p>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			{/* HTML/JSX Examples - only show when HTML type is selected */}
+			{fieldType === "html" && (
+				<div className="space-y-2">
+					<h4 className="text-sm font-semibold">
+						JSX Template Examples
+					</h4>
+					<div className="space-y-3">
+						<div>
+							<p className="text-xs text-muted-foreground mb-2">
+								Basic usage:
+							</p>
+							<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
+								{
+									"<div>\n  <p>User: {context.workflow.user_email}</p>\n</div>"
+								}
+							</code>
+						</div>
+						<div>
+							<p className="text-xs text-muted-foreground mb-2">
+								Mapping arrays:
+							</p>
+							<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
+								{
+									"{context.workflow.items?.map((item, i) =>\n  <div key={i}>{item.name}</div>\n)}"
+								}
+							</code>
+						</div>
+						<div>
+							<p className="text-xs text-muted-foreground mb-2">
+								Use className for styling:
+							</p>
+							<code className="block rounded-md bg-muted p-2 text-xs ring-1 ring-foreground/5">
+								{
+									'<div className="text-lg font-bold">\n  Content\n</div>'
+								}
+							</code>
+						</div>
+					</div>
+				</div>
+			)}
+
+			{/* Available Context */}
+			<div className="space-y-2">
+				<h4 className="text-sm font-semibold">
+					Available Context
+				</h4>
+				<p className="text-xs text-muted-foreground">
+					{previewNote}
+				</p>
+				<ContextViewer
+					context={context}
+					maxHeight="none"
+					fieldNames={fieldNames}
+				/>
+			</div>
+		</>
+	);
+}
+
+/** Two pressed-state buttons for a yes/no field setting. */
+function BinaryChoice({
+	value,
+	onChange,
+	trueLabel,
+	falseLabel,
+}: {
+	value: boolean;
+	onChange: (value: boolean) => void;
+	trueLabel: string;
+	falseLabel: string;
+}) {
+	return (
+		<div className="flex gap-2 pt-2">
+			{[true, false].map((choice) => (
+				<Button
+					key={String(choice)}
+					type="button"
+					variant="outline"
+					aria-pressed={value === choice}
+					onClick={() => onChange(choice)}
+					className="min-h-11 flex-1 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
+				>
+					{choice ? trueLabel : falseLabel}
+				</Button>
+			))}
+		</div>
 	);
 }

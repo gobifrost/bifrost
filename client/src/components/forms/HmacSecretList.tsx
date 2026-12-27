@@ -6,14 +6,12 @@ import { Switch } from "@/components/ui/switch";
 import { RecordActionsMenu } from "@/components/common/RecordActionsMenu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { signedFieldsLabel } from "@/lib/embed-snippet";
+import type { components } from "@/lib/v1";
 
-export interface HmacSecretSummary {
-	id: string;
-	name: string;
-	is_active: boolean;
-	signed_field: string | null;
-	created_at: string;
-}
+export type HmacSecretSummary = Omit<
+	components["schemas"]["EmbedSecretResponse"],
+	"hmac_scheme"
+>;
 
 function HmacSecretRow({ secret, disabled, onToggle, onDelete }: { secret: HmacSecretSummary; disabled: boolean; onToggle: () => void; onDelete: () => void }) {
 	const id = useId();
