@@ -105,10 +105,14 @@ describe("platform WebSocket authentication", () => {
 		await webSocketService.connect();
 		expect(MockWebSocket.instances).toHaveLength(2);
 		expect(new URL(MockWebSocket.urls[1]).searchParams.getAll("channels")).toEqual([]);
-		old.onmessage?.({ data: JSON.stringify({ type: "connected", channels: [], userId: "old-person" }) } as MessageEvent);
-		expect(webSocketService.getUserId()).toBeNull();
-		MockWebSocket.instances[1].onmessage?.({ data: JSON.stringify({ type: "connected", channels: [], userId: "person" }) } as MessageEvent);
-		expect(webSocketService.getUserId()).toBe("person");
+		const onHistory = vi.fn();
+		const unsubscribe = webSocketService.onHistoryUpdate(onHistory);
+		const historyFrame = (executionId: string) => ({ data: JSON.stringify({ type: "history_update", execution_id: executionId }) }) as MessageEvent;
+		old.onmessage?.(historyFrame("from-old-session"));
+		expect(onHistory).not.toHaveBeenCalled();
+		MockWebSocket.instances[1].onmessage?.(historyFrame("from-new-session"));
+		expect(onHistory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ execution_id: "from-new-session" }));
+		unsubscribe();
 		old.onclose?.({ code: 1000 } as CloseEvent);
 		expect(webSocketService.isConnected()).toBe(true);
 	});
@@ -403,6 +407,21 @@ describe("chat WebSocket contract", () => {
 		connect.mockRestore();
 	});
 
+	it("keeps the replacement chat callback when the replaced one unsubscribes", async () => {
+		await webSocketService.connect();
+		const replaced = vi.fn();
+		const current = vi.fn();
+		const stopReplaced = webSocketService.onChatStream("conversation-1", replaced);
+		const stopCurrent = webSocketService.onChatStream("conversation-1", current);
+
+		stopReplaced();
+		MockWebSocket.instances[0].onmessage?.({ data: JSON.stringify({ type: "chat_run_event", conversation_id: "conversation-1" }) } as MessageEvent);
+
+		expect(replaced).not.toHaveBeenCalled();
+		expect(current).toHaveBeenCalledOnce();
+		stopCurrent();
+	});
+
 	it("does not dispatch unversioned direct chat chunks", () => {
 		const callback = vi.fn();
 		const unsubscribe = webSocketService.onChatStream(
@@ -425,7 +444,102 @@ describe("chat WebSocket contract", () => {
 	});
 });
 
+describe("keyed callback registration", () => {
+	type Register = (key: string, callback: () => void) => () => void;
+	const contracts: Array<[string, Register, (key: string) => object]> = [
+		["onExecutionUpdate", (key, cb) => webSocketService.onExecutionUpdate(key, cb), (key) => ({ type: "execution_update", executionId: key, status: "Running" })],
+		["onExecutionQueueUpdate", (key, cb) => webSocketService.onExecutionQueueUpdate(key, cb), (key) => ({ type: "execution_queue_update", executionId: key, queuePosition: 1, waitReason: "queued" })],
+		["onExecutionLog", (key, cb) => webSocketService.onExecutionLog(key, cb), (key) => ({ type: "execution_log", executionId: key, message: "line" })],
+		["onServiceLog", (key, cb) => webSocketService.onServiceLog(key, cb), (key) => ({ type: "service_log", service_id: key, message: "line" })],
+		["onEventSourceUpdate", (key, cb) => webSocketService.onEventSourceUpdate(key, cb), (key) => ({ type: "event_created", event: { id: "event-1", event_source_id: key } })],
+		["onAppCodeFileUpdate", (key, cb) => webSocketService.onAppCodeFileUpdate(key, cb), (key) => ({ type: "app_code_file_update", appId: key })],
+		["onAppPublished", (key, cb) => webSocketService.onAppPublished(key, cb), (key) => ({ type: "app_published", appId: key })],
+		["onPlatformJobUpdate", (key, cb) => webSocketService.onPlatformJobUpdate(key, cb), (key) => ({ type: "platform_job_updated", job: { id: key } })],
+		["onAgentRunStep", (key, cb) => webSocketService.onAgentRunStep(key, cb), (key) => ({ type: "agent_run_step", run_id: key })],
+		["onSummaryBackfillUpdate", (key, cb) => webSocketService.onSummaryBackfillUpdate(key, cb), (key) => ({ type: "summary_backfill_update", job_id: key })],
+	];
+
+	it.each(contracts)("%s delivers by key until each callback unsubscribes", async (_name, register, frame) => {
+		await webSocketService.connect();
+		const deliver = (key: string) =>
+			MockWebSocket.instances[0].onmessage?.({ data: JSON.stringify(frame(key)) } as MessageEvent);
+		const first = vi.fn();
+		const second = vi.fn();
+		const stopFirst = register("a", first);
+		const stopSecond = register("a", second);
+
+		deliver("b");
+		expect(first).not.toHaveBeenCalled();
+		deliver("a");
+		expect(first).toHaveBeenCalledOnce();
+		expect(second).toHaveBeenCalledOnce();
+
+		stopFirst();
+		stopFirst();
+		deliver("a");
+		expect(first).toHaveBeenCalledOnce();
+		expect(second).toHaveBeenCalledTimes(2);
+
+		stopSecond();
+		deliver("a");
+		expect(second).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("unhandled message types", () => {
+	it("ignores a published type with no client handler and keeps delivering", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const callback = vi.fn();
+		const unsubscribe = webSocketService.onAppCodeFileUpdate("app-1", callback);
+		try {
+			await webSocketService.connectToAppDraft("app-1");
+			const deliver = (type: string) =>
+				MockWebSocket.instances[0].onmessage?.({ data: JSON.stringify({ type, appId: "app-1" }) } as MessageEvent);
+
+			deliver("app_draft_update");
+			expect(callback).not.toHaveBeenCalled();
+			expect(error).not.toHaveBeenCalled();
+
+			deliver("app_code_file_update");
+			expect(callback).toHaveBeenCalledOnce();
+			expect(webSocketService.isConnected()).toBe(true);
+		} finally {
+			unsubscribe();
+			error.mockRestore();
+		}
+	});
+});
+
 describe("channel subscription lifecycle", () => {
+	it("resubscribes after a dropped socket and keeps delivering to registered callbacks", async () => {
+		vi.useFakeTimers();
+		const send = vi.spyOn(MockWebSocket.prototype, "send");
+		const callback = vi.fn();
+		const unsubscribe = webSocketService.onExecutionUpdate("run-1", callback);
+		try {
+			await webSocketService.connect(["execution:run-1"]);
+			const connected = { data: JSON.stringify({ type: "connected", channels: ["execution:run-1"], userId: "person" }) } as MessageEvent;
+			MockWebSocket.instances[0].onmessage?.(connected);
+
+			MockWebSocket.instances[0].emit("close", { code: 1006 } as CloseEvent);
+			await vi.advanceTimersByTimeAsync(1_999);
+			expect(MockWebSocket.instances).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(MockWebSocket.instances).toHaveLength(2);
+			expect(new URL(MockWebSocket.urls[1]).searchParams.getAll("channels")).toEqual(["execution:run-1"]);
+
+			MockWebSocket.instances[1].onmessage?.(connected);
+			MockWebSocket.instances[1].onmessage?.({ data: JSON.stringify({ type: "execution_update", executionId: "run-1", status: "Success" }) } as MessageEvent);
+			expect(callback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "Success", isComplete: true }));
+			// The handshake URL carries the channel, so no extra subscribe frame is sent.
+			expect(send).not.toHaveBeenCalled();
+		} finally {
+			unsubscribe();
+			send.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	it("subscribes channels requested before the connection acknowledgement without releasing implicit channels", async () => {
 		const service = webSocketService as unknown as {
 			ws: Pick<WebSocket, "readyState" | "send"> | null;

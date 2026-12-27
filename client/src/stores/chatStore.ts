@@ -5,17 +5,12 @@
  * - Active conversation and agent selection
  * - Messages for conversations (cached locally)
  * - Streaming state for real-time responses
- * - Studio mode for debugging tool calls
  */
 
 import { create } from "zustand";
 import type { components } from "@/lib/v1";
 
-import type {
-	ToolExecutionState,
-	ToolExecutionStatus,
-	ToolExecutionLog,
-} from "@/components/chat/ToolExecutionCard";
+import type { ToolExecutionState } from "@/components/chat/ToolExecutionCard";
 import type { SystemEvent } from "@/components/chat/ChatSystemEvent";
 import type { TodoItem } from "@/services/websocket";
 import {
@@ -31,30 +26,15 @@ import {
 } from "@/lib/chat-runtime";
 
 // Use generated types from API
-type AgentSummary = components["schemas"]["AgentSummary"];
 type ConversationSummary = components["schemas"]["ConversationSummary"];
 type MessagePublic = components["schemas"]["MessagePublic"];
-
-// Re-export types for external use
-export type { ToolExecutionState, ToolExecutionStatus, ToolExecutionLog };
-
-
-/**
- * Persistent dedup state per conversation
- * Similar to Happy's ReducerState - tracks processed messages to prevent duplicates
- */
-interface DedupState {
-	processedIds: Set<string>; // All message IDs we've processed
-	localIdToServerId: Map<string, string>; // localId -> server ID mapping
-}
 
 interface ChatState {
 	// Active selections
 	activeConversationId: string | null;
 	activeAgentId: string | null;
 
-	// Cached agents and conversations (for quick display)
-	agents: AgentSummary[];
+	// Cached conversations (for quick display)
 	conversations: ConversationSummary[];
 
 	// Messages per conversation (cached locally)
@@ -71,19 +51,11 @@ interface ChatState {
 		Record<string, ToolExecutionState>
 	>;
 
-	// Persistent dedup state per conversation (prevents duplicate messages)
-	dedupStateByConversation: Record<string, DedupState>;
+	// IDs already added per conversation (prevents duplicate messages)
+	processedIdsByConversation: Record<string, Set<string>>;
 
 	// Streaming state
 	isStreaming: boolean;
-
-	// Studio mode (admin feature for debugging)
-	isStudioMode: boolean;
-	selectedToolCallId: string | null;
-
-	// Connection state
-	isConnected: boolean;
-	error: string | null;
 
 	// Todo list from agent tools (e.g., TodoWrite tool)
 	todos: TodoItem[];
@@ -98,11 +70,8 @@ interface ChatActions {
 	setActiveAgent: (agentId: string | null) => void;
 
 	// Data actions
-	setAgents: (agents: AgentSummary[]) => void;
-	setConversations: (conversations: ConversationSummary[]) => void;
 	addConversation: (conversation: ConversationSummary) => void;
 	removeConversation: (conversationId: string) => void;
-	updateConversation: (conversation: ConversationSummary) => void;
 
 	// Message actions
 	setMessages: (conversationId: string, messages: MessagePublic[]) => void;
@@ -124,20 +93,6 @@ interface ChatActions {
 		events: ChatStreamEnvelope[],
 	) => void;
 	addMessage: (conversationId: string, message: MessagePublic) => void;
-	updateMessage: (
-		conversationId: string,
-		messageId: string,
-		updates: Partial<MessagePublic> & {
-			isStreaming?: boolean;
-			isFinal?: boolean;
-			toolExecutions?: Record<string, ToolExecutionState>;
-		},
-	) => void;
-	clearMessages: (conversationId: string) => void;
-
-	// System event actions
-	addSystemEvent: (conversationId: string, event: SystemEvent) => void;
-	clearSystemEvents: (conversationId: string) => void;
 
 	// Tool execution persistence actions
 	saveToolExecutions: (
@@ -150,45 +105,11 @@ interface ChatActions {
 	) => ToolExecutionState | undefined;
 
 	// Streaming actions
-	startStreaming: () => void;
-	completeStream: () => void;
 	setStreamError: (error: string) => void;
-	resetStream: () => void;
-
-	// Studio mode actions
-	toggleStudioMode: () => void;
-	setStudioMode: (enabled: boolean) => void;
-	selectToolCall: (toolCallId: string | null) => void;
-
-	// Connection actions
-	setConnected: (connected: boolean) => void;
-	setError: (error: string | null) => void;
 
 	// Todo list actions
 	setTodos: (todos: TodoItem[]) => void;
 	clearTodos: () => void;
-
-	// Streaming message ID per conversation
-	setStreamingMessageIdForConversation: (
-		conversationId: string,
-		messageId: string | null,
-	) => void;
-
-	// Dedup state actions
-	markMessageProcessed: (conversationId: string, messageId: string) => void;
-	mapLocalIdToServerId: (
-		conversationId: string,
-		localId: string,
-		serverId: string,
-	) => void;
-	isMessageProcessed: (conversationId: string, messageId: string) => boolean;
-	getServerIdForLocalId: (
-		conversationId: string,
-		localId: string,
-	) => string | undefined;
-
-	// Reset
-	reset: () => void;
 }
 
 type ChatStore = ChatState & ChatActions;
@@ -196,18 +117,13 @@ type ChatStore = ChatState & ChatActions;
 const initialState: ChatState = {
 	activeConversationId: null,
 	activeAgentId: null,
-	agents: [],
 	conversations: [],
 	systemEventsByConversation: {},
 	toolExecutionsByConversation: {},
-	dedupStateByConversation: {},
+	processedIdsByConversation: {},
 	messagesByConversation: {},
 	projectionsByConversation: {},
 	isStreaming: false,
-	isStudioMode: false,
-	selectedToolCallId: null,
-	isConnected: false,
-	error: null,
 	todos: [],
 	streamingMessageIds: {},
 };
@@ -246,6 +162,35 @@ function systemEventsFromProjection(
 	});
 }
 
+function projectionPatch(
+	state: ChatState,
+	conversationId: string,
+	projection: ChatProjection,
+): Partial<ChatState> {
+	const activeRunId = projection.active_run_id;
+	return {
+		projectionsByConversation: {
+			...state.projectionsByConversation,
+			[conversationId]: projection,
+		},
+		messagesByConversation: {
+			...state.messagesByConversation,
+			[conversationId]: projection.messages,
+		},
+		systemEventsByConversation: {
+			...state.systemEventsByConversation,
+			[conversationId]: systemEventsFromProjection(projection),
+		},
+		streamingMessageIds: {
+			...state.streamingMessageIds,
+			[conversationId]: activeRunId
+				? (projection.runs[activeRunId]?.streaming_message_id ?? null)
+				: null,
+		},
+		isStreaming: Boolean(activeRunId),
+	};
+}
+
 export const useChatStore = create<ChatStore>((set, get) => ({
 	...initialState,
 
@@ -273,14 +218,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 	},
 
 	// Data actions
-	setAgents: (agents) => {
-		set({ agents });
-	},
-
-	setConversations: (conversations) => {
-		set({ conversations });
-	},
-
 	addConversation: (conversation) => {
 		set((state) => ({
 			conversations: [conversation, ...state.conversations],
@@ -297,8 +234,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 				state.systemEventsByConversation;
 			const { [conversationId]: _tools, ...remainingTools } =
 				state.toolExecutionsByConversation;
-			const { [conversationId]: _dedup, ...remainingDedup } =
-				state.dedupStateByConversation;
+			const { [conversationId]: _processed, ...remainingProcessedIds } =
+				state.processedIdsByConversation;
 			const { [conversationId]: _streaming, ...remainingStreamingIds } =
 				state.streamingMessageIds;
 			const wasActive =
@@ -311,7 +248,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 				projectionsByConversation: remainingProjections,
 				systemEventsByConversation: remainingEvents,
 				toolExecutionsByConversation: remainingTools,
-				dedupStateByConversation: remainingDedup,
+				processedIdsByConversation: remainingProcessedIds,
 				streamingMessageIds: remainingStreamingIds,
 				// Clear active if this was selected
 				activeConversationId: wasActive
@@ -326,14 +263,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 		});
 	},
 
-	updateConversation: (conversation) => {
-		set((state) => ({
-			conversations: state.conversations.map((c) =>
-				c.id === conversation.id ? conversation : c,
-			),
-		}));
-	},
-
 	// Message actions
 	setMessages: (conversationId, messages) => {
 		set((state) => {
@@ -344,9 +273,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 				seen.add(m.id);
 				return true;
 			});
-
-			// Preserve existing localIdToServerId mappings
-			const existingDedup = state.dedupStateByConversation[conversationId];
 
 			return {
 				messagesByConversation: {
@@ -364,13 +290,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 						},
 					),
 				},
-				dedupStateByConversation: {
-					...state.dedupStateByConversation,
-					[conversationId]: {
-						processedIds: seen,
-						localIdToServerId:
-							existingDedup?.localIdToServerId || new Map(),
-					},
+				processedIdsByConversation: {
+					...state.processedIdsByConversation,
+					[conversationId]: seen,
 				},
 			};
 		});
@@ -395,29 +317,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 				...snapshot,
 				conversation_id: snapshot.conversation_id ?? conversationId,
 			});
-			return {
-				projectionsByConversation: {
-					...state.projectionsByConversation,
-					[conversationId]: projection,
-				},
-				messagesByConversation: {
-					...state.messagesByConversation,
-					[conversationId]: projection.messages,
-				},
-				systemEventsByConversation: {
-					...state.systemEventsByConversation,
-					[conversationId]: systemEventsFromProjection(projection),
-				},
-				streamingMessageIds: {
-					...state.streamingMessageIds,
-					[conversationId]:
-						projection.active_run_id
-							? (projection.runs[projection.active_run_id]
-									?.streaming_message_id ?? null)
-							: null,
-				},
-				isStreaming: Boolean(projection.active_run_id),
-			};
+			return projectionPatch(state, conversationId, projection);
 		});
 	},
 
@@ -453,29 +353,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 					makeEmptyChatProjection(conversationId),
 				event,
 			);
-			return {
-				projectionsByConversation: {
-					...state.projectionsByConversation,
-					[conversationId]: projection,
-				},
-				messagesByConversation: {
-					...state.messagesByConversation,
-					[conversationId]: projection.messages,
-				},
-				systemEventsByConversation: {
-					...state.systemEventsByConversation,
-					[conversationId]: systemEventsFromProjection(projection),
-				},
-				streamingMessageIds: {
-					...state.streamingMessageIds,
-					[conversationId]:
-						projection.active_run_id
-							? (projection.runs[projection.active_run_id]
-									?.streaming_message_id ?? null)
-							: null,
-				},
-				isStreaming: Boolean(projection.active_run_id),
-			};
+			return projectionPatch(state, conversationId, projection);
 		});
 	},
 
@@ -487,115 +365,32 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 					makeEmptyChatProjection(conversationId),
 				events,
 			);
-			return {
-				projectionsByConversation: {
-					...state.projectionsByConversation,
-					[conversationId]: projection,
-				},
-				messagesByConversation: {
-					...state.messagesByConversation,
-					[conversationId]: projection.messages,
-				},
-				systemEventsByConversation: {
-					...state.systemEventsByConversation,
-					[conversationId]: systemEventsFromProjection(projection),
-				},
-				streamingMessageIds: {
-					...state.streamingMessageIds,
-					[conversationId]: projection.active_run_id
-						? (projection.runs[projection.active_run_id]
-								?.streaming_message_id ?? null)
-						: null,
-				},
-				isStreaming: Boolean(projection.active_run_id),
-			};
+			return projectionPatch(state, conversationId, projection);
 		});
 	},
 
 	addMessage: (conversationId, message) => {
 		set((state) => {
 			const existing = state.messagesByConversation[conversationId] || [];
-			const dedupState = state.dedupStateByConversation[conversationId];
+			const processedIds = state.processedIdsByConversation[conversationId];
 
-			// Check if already processed by ID
-			if (dedupState?.processedIds.has(message.id)) {
-				return {}; // Skip - already have this message
+			if (
+				processedIds?.has(message.id) ||
+				existing.some((m) => m.id === message.id)
+			) {
+				return {};
 			}
-
-			// Check if message already exists in array (fallback check)
-			if (existing.some((m) => m.id === message.id)) {
-				return {}; // Skip - already exists
-			}
-
-			// Add message and mark as processed
-			const newProcessedIds = new Set(dedupState?.processedIds || []);
-			newProcessedIds.add(message.id);
 
 			return {
 				messagesByConversation: {
 					...state.messagesByConversation,
 					[conversationId]: [...existing, message],
 				},
-				dedupStateByConversation: {
-					...state.dedupStateByConversation,
-					[conversationId]: {
-						processedIds: newProcessedIds,
-						localIdToServerId:
-							dedupState?.localIdToServerId || new Map(),
-					},
+				processedIdsByConversation: {
+					...state.processedIdsByConversation,
+					[conversationId]: new Set(processedIds).add(message.id),
 				},
 			};
-		});
-	},
-
-	updateMessage: (conversationId, messageId, updates) => {
-		set((state) => {
-			const messages = state.messagesByConversation[conversationId] || [];
-			const index = messages.findIndex((m) => m.id === messageId);
-
-			if (index === -1) return {};
-
-			const updatedMessages = [...messages];
-			updatedMessages[index] = {
-				...updatedMessages[index],
-				...updates,
-			};
-
-			return {
-				messagesByConversation: {
-					...state.messagesByConversation,
-					[conversationId]: updatedMessages,
-				},
-			};
-		});
-	},
-
-	clearMessages: (conversationId) => {
-		set((state) => {
-			const { [conversationId]: _, ...remaining } =
-				state.messagesByConversation;
-			return { messagesByConversation: remaining };
-		});
-	},
-
-	// System event actions
-	addSystemEvent: (conversationId, event) => {
-		set((state) => ({
-			systemEventsByConversation: {
-				...state.systemEventsByConversation,
-				[conversationId]: [
-					...(state.systemEventsByConversation[conversationId] || []),
-					event,
-				],
-			},
-		}));
-	},
-
-	clearSystemEvents: (conversationId) => {
-		set((state) => {
-			const { [conversationId]: _, ...remaining } =
-				state.systemEventsByConversation;
-			return { systemEventsByConversation: remaining };
 		});
 	},
 
@@ -618,42 +413,8 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 	},
 
 	// Streaming actions
-	startStreaming: () => {
-		set({ isStreaming: true });
-	},
-
-	completeStream: () => {
-		set({ isStreaming: false });
-	},
-
 	setStreamError: (_error) => {
 		set({ isStreaming: false });
-	},
-
-	resetStream: () => {
-		set({ isStreaming: false });
-	},
-
-	// Studio mode actions
-	toggleStudioMode: () => {
-		set((state) => ({ isStudioMode: !state.isStudioMode }));
-	},
-
-	setStudioMode: (enabled) => {
-		set({ isStudioMode: enabled });
-	},
-
-	selectToolCall: (toolCallId) => {
-		set({ selectedToolCallId: toolCallId });
-	},
-
-	// Connection actions
-	setConnected: (connected) => {
-		set({ isConnected: connected });
-	},
-
-	setError: (error) => {
-		set({ error });
 	},
 
 	// Todo list actions
@@ -664,79 +425,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 	clearTodos: () => {
 		set({ todos: [] });
 	},
-
-	// Streaming message ID per conversation
-	setStreamingMessageIdForConversation: (conversationId, messageId) => {
-		set((state) => ({
-			streamingMessageIds: {
-				...state.streamingMessageIds,
-				[conversationId]: messageId,
-			},
-		}));
-	},
-
-	// Dedup state actions
-	markMessageProcessed: (conversationId, messageId) => {
-		set((state) => {
-			const existing = state.dedupStateByConversation[conversationId];
-			const newProcessedIds = new Set(existing?.processedIds || []);
-			newProcessedIds.add(messageId);
-
-			return {
-				dedupStateByConversation: {
-					...state.dedupStateByConversation,
-					[conversationId]: {
-						processedIds: newProcessedIds,
-						localIdToServerId:
-							existing?.localIdToServerId || new Map(),
-					},
-				},
-			};
-		});
-	},
-
-	mapLocalIdToServerId: (conversationId, localId, serverId) => {
-		set((state) => {
-			const existing = state.dedupStateByConversation[conversationId];
-			const newLocalIdToServerId = new Map(
-				existing?.localIdToServerId || [],
-			);
-			newLocalIdToServerId.set(localId, serverId);
-
-			return {
-				dedupStateByConversation: {
-					...state.dedupStateByConversation,
-					[conversationId]: {
-						processedIds: existing?.processedIds || new Set(),
-						localIdToServerId: newLocalIdToServerId,
-					},
-				},
-			};
-		});
-	},
-
-	isMessageProcessed: (conversationId, messageId) => {
-		const dedupState = get().dedupStateByConversation[conversationId];
-		return dedupState?.processedIds.has(messageId) ?? false;
-	},
-
-	getServerIdForLocalId: (conversationId, localId) => {
-		const dedupState = get().dedupStateByConversation[conversationId];
-		return dedupState?.localIdToServerId.get(localId);
-	},
-
-	// Reset
-	reset: () => {
-		set(initialState);
-	},
 }));
 
-// Selector hooks for performance
-export const useActiveConversation = () =>
-	useChatStore((state) => state.activeConversationId);
-export const useActiveAgent = () =>
-	useChatStore((state) => state.activeAgentId);
-export const useIsStreaming = () => useChatStore((state) => state.isStreaming);
-export const useIsStudioMode = () =>
-	useChatStore((state) => state.isStudioMode);
 export const useTodos = () => useChatStore((state) => state.todos);

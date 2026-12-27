@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { generateUUID } from "@/lib/uuid";
+import type { components } from "@/lib/v1";
 
 /**
  * Notification Center store using Zustand
@@ -12,23 +13,9 @@ import { generateUUID } from "@/lib/uuid";
  * They have status (pending/running/completed/failed) and optional percent (0-100).
  */
 
-// Categories matching backend NotificationCategory enum
 export type NotificationCategory =
-	| "github_setup"
-	| "github_sync"
-	| "file_upload"
-	| "package_install"
-	| "embedding_reindex"
-	| "system";
-
-// Status matching backend NotificationStatus enum
-export type NotificationStatus =
-	| "pending"
-	| "running"
-	| "awaiting_action" // Waiting for user action (no spinner, shows action button)
-	| "completed"
-	| "failed"
-	| "cancelled";
+	components["schemas"]["NotificationCategory"];
+export type NotificationStatus = components["schemas"]["NotificationStatus"];
 
 // Main notification type (matches backend NotificationPublic)
 export interface Notification {
@@ -67,7 +54,6 @@ interface NotificationState {
 
 	// Actions for WebSocket notifications
 	setNotification: (notification: Notification) => void;
-	updateNotification: (id: string, updates: Partial<Notification>) => void;
 	removeNotification: (id: string) => void;
 	clearNotifications: () => void;
 
@@ -96,14 +82,6 @@ export const useNotificationStore = create<NotificationState>()((set) => ({
 			// Add new (newest first)
 			return { notifications: [notification, ...state.notifications] };
 		});
-	},
-
-	updateNotification: (id, updates) => {
-		set((state) => ({
-			notifications: state.notifications.map((n) =>
-				n.id === id ? { ...n, ...updates } : n,
-			),
-		}));
 	},
 
 	removeNotification: (id) => {
