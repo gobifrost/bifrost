@@ -295,12 +295,8 @@ class RedisClient:
         """
         redis_client = await self._get_redis()
         key = f"bifrost:agent_run:{run_id}:cancel"
-        try:
-            await redis_client.setex(key, 3600, "1")
-            logger.debug(f"Set agent run cancel flag: {log_safe(key)}")
-        except Exception as e:
-            logger.exception(f"Failed to set agent run cancel flag: {e}")
-            raise
+        await redis_client.setex(key, 3600, "1")
+        logger.debug(f"Set agent run cancel flag: {log_safe(key)}")
 
     async def check_agent_run_cancel_flag(self, run_id: str) -> bool:
         """
@@ -337,13 +333,9 @@ class RedisClient:
         """
         redis_client = await self._get_redis()
         key = f"bifrost:exec:{execution_id}:cancel"
-        try:
-            # Set flag with 1 hour TTL (should be cleaned up much sooner)
-            await redis_client.setex(key, 3600, "1")
-            logger.debug(f"Set cancel flag: {log_safe(key)}")
-        except Exception as e:
-            logger.exception(f"Failed to set cancel flag: {e}")
-            raise
+        # Set flag with 1 hour TTL (should be cleaned up much sooner)
+        await redis_client.setex(key, 3600, "1")
+        logger.debug(f"Set cancel flag: {log_safe(key)}")
 
     async def publish_cancel_event(self, execution_id: str) -> None:
         """
@@ -460,36 +452,6 @@ class RedisClient:
             logger.debug(f"Invalidated endpoint workflow cache: {workflow_id}")
         except Exception as e:
             logger.warning(f"Failed to invalidate endpoint workflow cache {workflow_id}: {e}")
-
-    async def invalidate_all_endpoint_workflow_caches(self) -> int:
-        """
-        Invalidate all endpoint workflow caches.
-
-        Used when bulk operations affect multiple workflows.
-
-        Returns:
-            Number of cache entries invalidated
-        """
-        redis_client = await self._get_redis()
-        pattern = f"{ENDPOINT_WORKFLOW_CACHE_PREFIX}*"
-        deleted = 0
-
-        try:
-            cursor = 0
-            while True:
-                cursor, keys = await redis_client.scan(cursor, match=pattern, count=100)
-                if keys:
-                    await redis_client.delete(*keys)
-                    deleted += len(keys)
-                if cursor == 0:
-                    break
-
-            if deleted > 0:
-                logger.info(f"Invalidated {deleted} endpoint workflow caches")
-            return deleted
-        except Exception as e:
-            logger.warning(f"Failed to invalidate all endpoint workflow caches: {e}")
-            return 0
 
     # =========================================================================
     # Workflow Metadata Cache (for fast execution - cached by workflow_id)

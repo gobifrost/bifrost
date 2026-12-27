@@ -54,11 +54,6 @@ router = APIRouter(prefix="/api/endpoints", tags=["Endpoints"])
 # =============================================================================
 
 
-class EndpointExecuteRequest(BaseModel):
-    """Request body for endpoint execution."""
-    pass  # All fields are optional, passed through to workflow
-
-
 class EndpointExecuteResponse(BaseModel):
     """Response for endpoint execution."""
     execution_id: str

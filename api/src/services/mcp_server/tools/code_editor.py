@@ -170,30 +170,19 @@ async def _read_from_s3(path: str) -> str | None:
         return None  # Binary file
 
 
-async def _get_content_by_path(
-    path: str,
-    context: Any = None,
-) -> tuple[str | None, dict[str, Any] | None, str | None]:
-    """
-    Get content for a file by path.
+async def _read_workspace_file(path: str) -> tuple[str, str]:
+    """Return a workspace file's normalized path and line-ending-normalized content.
 
-    All files are in file_index + S3 _repo/.
-
-    Returns:
-        Tuple of (content, metadata_dict, error_message)
-        - If successful: (content_str, {"path": ...}, None)
-        - If error: (None, None, "error message")
+    Raises ValueError with the tool-facing message when the path is invalid or
+    the file is missing or binary.
     """
     from src.services.editor.file_filter import normalize_workspace_file_path
 
-    try:
-        path = normalize_workspace_file_path(path)
-    except ValueError as error:
-        return None, None, str(error)
+    path = normalize_workspace_file_path(path)
     content = await _read_from_s3(path)
     if content is None:
-        return None, None, f"File not found: {path}"
-    return content, {"path": path}, None
+        raise ValueError(f"File not found: {path}")
+    return path, _normalize_line_endings(content)
 
 
 @dataclass
@@ -231,11 +220,8 @@ async def _replace_workspace_file(
 
     path = normalize_workspace_file_path(path)
     async with get_tool_db(context) as db:
-        # Write scope: a non-bypass caller may only write a path that maps
-        # to an owning entity (Application or Workflow) in their own
-        # organization. Applied here so both patch_content and
-        # replace_content — which both funnel through this helper — get the
-        # same check.
+        # patch_content and replace_content both funnel through this helper, so
+        # both get the same repository.readwrite check.
         denial = await _check_write_scope(context, path)
         if denial is not None:
             raise PermissionError(denial)
@@ -434,15 +420,11 @@ async def read_content_lines(
     if not path:
         return error_result("path is required")
 
-    content_result, metadata_result, error = await _get_content_by_path(path, context)
+    try:
+        path, content_str = await _read_workspace_file(path)
+    except ValueError as error:
+        return error_result(str(error))
 
-    if error:
-        return error_result(error)
-    if content_result is None or metadata_result is None:
-        return error_result("Failed to retrieve content")
-
-    # Now we know these are not None
-    content_str = _normalize_line_endings(content_result)
     lines = content_str.split("\n")
     total_lines = len(lines)
 
@@ -464,7 +446,7 @@ async def read_content_lines(
 
     # Format display with line numbers
     display = format_file_content(
-        metadata_result["path"],
+        path,
         "\n".join(selected_lines_raw),
         start_line,
     )
@@ -472,7 +454,7 @@ async def read_content_lines(
     return success_result(
         display,
         {
-            "path": metadata_result["path"],
+            "path": path,
             "start_line": start_line,
             "end_line": end_line,
             "total_lines": total_lines,
@@ -501,14 +483,11 @@ async def get_content(
     if not path:
         return error_result("path is required")
 
-    content_result, metadata_result, error = await _get_content_by_path(path, context)
+    try:
+        path, content_str = await _read_workspace_file(path)
+    except ValueError as error:
+        return error_result(str(error))
 
-    if error:
-        return error_result(error)
-    if content_result is None or metadata_result is None:
-        return error_result("Failed to retrieve content")
-
-    content_str = _normalize_line_endings(content_result)
     lines = content_str.split("\n")
     total_lines = len(lines)
     total_chars = len(content_str)
@@ -533,12 +512,12 @@ async def get_content(
         )
 
     # Format display with line numbers
-    display = format_file_content(metadata_result["path"], content_str)
+    display = format_file_content(path, content_str)
     if warning:
         display = f"{warning}\n\n{display}"
 
     result_data: dict[str, Any] = {
-        "path": metadata_result["path"],
+        "path": path,
         "total_lines": total_lines,
         "content": content_str,
     }
@@ -593,19 +572,14 @@ async def patch_content(
     if denial is not None:
         return error_result(denial)
 
-    if not path:
-        return error_result("path is required")
     if not old_string:
         return error_result("old_string is required")
 
-    content_result, metadata_result, error = await _get_content_by_path(path, context)
+    try:
+        path, content_str = await _read_workspace_file(path)
+    except ValueError as error:
+        return error_result(str(error))
 
-    if error:
-        return error_result(error)
-    if content_result is None or metadata_result is None:
-        return error_result("Failed to retrieve content")
-
-    content_str = _normalize_line_endings(content_result)
     old_string = _normalize_line_endings(old_string)
     new_string = _normalize_line_endings(new_string)
 
@@ -650,7 +624,7 @@ async def patch_content(
 
         # Format diff-style display
         display = format_diff(
-            metadata_result["path"],
+            path,
             old_string.split("\n"),
             new_string.split("\n"),
         )
@@ -659,7 +633,7 @@ async def patch_content(
             display,
             {
                 "success": True,
-                "path": metadata_result["path"],
+                "path": path,
                 "lines_changed": lines_changed,
             },
         )

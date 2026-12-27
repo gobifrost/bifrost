@@ -205,6 +205,42 @@ async def _check_action(
         raise
 
 
+async def _merge_update_locked_document(
+    db: AsyncSession,
+    repo: DocumentRepository,
+    table: Table,
+    user: UserPrincipal,
+    existing: Document,
+    *,
+    doc_id: str,
+    data: dict[str, Any],
+    updated_by: str,
+    now: datetime,
+) -> Document:
+    """Policy-check, merge, commit and publish an update of a locked row."""
+    old_row = _row_from_doc(existing)
+    new_row = _update_post_image_row(
+        old_row,
+        data,
+        updated_by=updated_by,
+        now=now,
+        replace=False,
+    )
+    await require_update_policy(table, old_row, new_row, user, db=db)
+    doc = await repo.update(doc_id, data, updated_by=updated_by, write_time=now)
+    if doc is None:
+        raise TableWriteNotFound("Document not found")
+    await db.commit()
+    await _record_committed_write(db, table, user)
+    await publish_document_change(
+        table_id=str(table.id),
+        action="update",
+        old_row=old_row,
+        new_row=_row_from_doc(doc),
+    )
+    return doc
+
+
 async def insert_table_document(
     db: AsyncSession,
     table: Table,
@@ -237,29 +273,17 @@ async def insert_table_document(
     if upsert and doc_id:
         existing = await repo.get_for_update(doc_id)
         if existing is not None:
-            old_row = _row_from_doc(existing)
-            new_row = _update_post_image_row(
-                old_row,
-                data,
+            return await _merge_update_locked_document(
+                db,
+                repo,
+                table,
+                user,
+                existing,
+                doc_id=doc_id,
+                data=data,
                 updated_by=resolved_updated_by,
                 now=now,
-                replace=False,
             )
-            await require_update_policy(table, old_row, new_row, user, db=db)
-            doc = await repo.update(
-                doc_id, data, updated_by=resolved_updated_by, write_time=now
-            )
-            if doc is None:
-                raise TableWriteNotFound("Document not found")
-            await db.commit()
-            await _record_committed_write(db, table, user)
-            await publish_document_change(
-                table_id=str(table.id),
-                action="update",
-                old_row=old_row,
-                new_row=_row_from_doc(doc),
-            )
-            return doc
 
     actual_id = doc_id if doc_id is not None else str(uuid4())
     candidate_row = create_candidate_row(
@@ -380,30 +404,17 @@ async def update_table_document(
     existing = await repo.get_for_update(doc_id)
     if existing is None:
         raise TableWriteNotFound("Document not found")
-    old_row = _row_from_doc(existing)
-    now = datetime.now(timezone.utc)
-    new_row = _update_post_image_row(
-        old_row,
-        data,
+    return await _merge_update_locked_document(
+        db,
+        repo,
+        table,
+        user,
+        existing,
+        doc_id=doc_id,
+        data=data,
         updated_by=resolved_updated_by,
-        now=now,
-        replace=False,
+        now=datetime.now(timezone.utc),
     )
-    await require_update_policy(table, old_row, new_row, user, db=db)
-    doc = await repo.update(
-        doc_id, data, updated_by=resolved_updated_by, write_time=now
-    )
-    if doc is None:
-        raise TableWriteNotFound("Document not found")
-    await db.commit()
-    await _record_committed_write(db, table, user)
-    await publish_document_change(
-        table_id=str(table.id),
-        action="update",
-        old_row=old_row,
-        new_row=_row_from_doc(doc),
-    )
-    return doc
 
 
 async def delete_table_document(

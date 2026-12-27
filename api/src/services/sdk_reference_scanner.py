@@ -11,7 +11,6 @@ configs or integrations that don't exist.
 import logging
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 from sqlalchemy import select
@@ -220,41 +219,3 @@ class SDKReferenceScanner:
             )
 
         return issues
-
-    async def scan_workspace(self, workspace_path: Path) -> list[SDKIssue]:
-        """
-        Scan all Python files in workspace for missing SDK references.
-
-        Args:
-            workspace_path: Path to workspace directory
-
-        Returns:
-            List of all SDKIssue found across all files
-        """
-        all_issues: list[SDKIssue] = []
-
-        if not workspace_path.exists():
-            logger.warning(f"Workspace path does not exist: {workspace_path}")
-            return all_issues
-
-        # Find all Python files, excluding __pycache__ and hidden dirs
-        for py_file in workspace_path.rglob("*.py"):
-            # Skip pycache and hidden directories
-            if "__pycache__" in str(py_file) or any(
-                part.startswith('.') for part in py_file.parts
-            ):
-                continue
-
-            try:
-                content = py_file.read_text(encoding='utf-8')
-                relative_path = str(py_file.relative_to(workspace_path))
-                issues = await self.scan_file(relative_path, content)
-                all_issues.extend(issues)
-            except (OSError, UnicodeDecodeError) as e:
-                logger.warning(f"Failed to read {py_file}: {e}")
-
-        logger.info(
-            f"Workspace scan complete: scanned {workspace_path}, "
-            f"found {len(all_issues)} issue(s)"
-        )
-        return all_issues

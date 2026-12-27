@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 import pytest
 
 from src.core import database
@@ -96,3 +98,51 @@ def test_connections_share_one_application_name(engines):
     # One name for every pool keeps that from happening.
     names = {kwargs["connect_args"]["server_settings"]["application_name"] for kwargs in engines.values()}
     assert names == {database.get_settings().database_application_name}
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.events.append("close")
+
+    async def commit(self):
+        self.events.append("commit")
+
+    async def rollback(self):
+        self.events.append("rollback")
+
+
+@pytest.mark.parametrize(
+    ("factory", "open_session"),
+    [
+        ("get_session_factory", asynccontextmanager(database.get_db)),
+        ("get_session_factory", database.get_db_context),
+        ("_get_dispatch_session_factory", database.get_dispatch_db_context),
+        ("_get_liveness_session_factory", database.get_liveness_db_context),
+    ],
+    ids=["request", "context", "dispatch", "liveness"],
+)
+async def test_every_session_commits_on_success_and_rolls_back_on_error(monkeypatch, factory, open_session):
+    session = _FakeSession()
+    monkeypatch.setattr(database, factory, lambda: lambda: session)
+
+    async with open_session() as opened:
+        assert opened is session
+    assert session.events == ["commit", "close"]
+
+    session.events.clear()
+    error = ValueError("handler failed")
+
+    async def fail_in_session():
+        async with open_session():
+            raise error
+
+    with pytest.raises(ValueError) as raised:
+        await fail_in_session()
+    assert raised.value is error
+    assert session.events == ["rollback", "close"]

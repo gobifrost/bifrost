@@ -23,9 +23,7 @@ Usage (API invalidation):
 # Key generation functions
 from .keys import (
     TTL_CONFIG,
-    TTL_FORMS,
     TTL_ORGS,
-    TTL_ROLES,
     config_hash_key,
     config_key,
     execution_logs_stream_key,
@@ -58,10 +56,8 @@ from .redis_client import (
 from .invalidation import (
     cleanup_execution_cache,
     invalidate_all_config,
-    invalidate_all_orgs,
     invalidate_config,
     invalidate_form,
-    invalidate_form_assignment,
     invalidate_org,
     invalidate_role,
     invalidate_role_forms,
@@ -75,7 +71,6 @@ from .data_provider_cache import (
     TTL_DATA_PROVIDER,
     compute_param_hash,
     data_provider_cache_key,
-    invalidate_data_provider,
 )
 
 __all__ = [
@@ -97,8 +92,6 @@ __all__ = [
     "service_token_key",
     # TTLs
     "TTL_CONFIG",
-    "TTL_FORMS",
-    "TTL_ROLES",
     "TTL_ORGS",
     # Redis client
     "get_redis",
@@ -111,12 +104,10 @@ __all__ = [
     "invalidate_config",
     "invalidate_all_config",
     "invalidate_form",
-    "invalidate_form_assignment",
     "invalidate_role",
     "invalidate_role_users",
     "invalidate_role_forms",
     "invalidate_org",
-    "invalidate_all_orgs",
     "cleanup_execution_cache",
     "upsert_config",
     "upsert_org",
@@ -124,5 +115,4 @@ __all__ = [
     "TTL_DATA_PROVIDER",
     "data_provider_cache_key",
     "compute_param_hash",
-    "invalidate_data_provider",
 ]

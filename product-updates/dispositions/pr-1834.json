@@ -1,0 +1,12 @@
+{
+  "key": "pr:1834",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused router helpers are removed and repeated code is shared. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1834"
+    ]
+  }
+}

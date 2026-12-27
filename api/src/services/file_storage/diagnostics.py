@@ -5,9 +5,7 @@ Scans Python files for SDK reference issues and other diagnostics,
 creating platform admin notifications when issues are found.
 """
 
-import hashlib
 import logging
-from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,35 +19,9 @@ from src.models.contracts.notifications import (
     NotificationStatus,
 )
 
+from .models import FileDiagnosticInfo
+
 logger = logging.getLogger(__name__)
-
-
-def _unresolved_refs_title(path: str) -> str:
-    """Return a path-qualified title so same-basename files stay distinct."""
-    path_digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:12]
-    prefix = "Unresolved Workflow Refs: "
-    suffix = f" [{path_digest}]"
-    path_budget = 200 - len(prefix) - len(suffix)
-    display_path = path
-    if len(display_path) > path_budget:
-        display_path = f"…{display_path[-(path_budget - 1):]}"
-    return f"{prefix}{display_path}{suffix}"
-
-
-def _legacy_unresolved_refs_title(path: str) -> str:
-    """Return the basename-only title used before path-qualified titles."""
-    return f"Unresolved Workflow Refs: {Path(path).name}"
-
-
-@dataclass
-class FileDiagnosticInfo:
-    """A file-specific issue detected during save/indexing."""
-
-    severity: str  # "error", "warning", "info"
-    message: str
-    line: int | None = None
-    column: int | None = None
-    source: str = "bifrost"  # e.g., "syntax", "indexing", "sdk"
 
 
 class DiagnosticsService:
@@ -258,113 +230,3 @@ class DiagnosticsService:
         if existing:
             await service.dismiss_notification(existing.id, user_id="system")
             logger.info(f"Cleared diagnostic notification for {log_safe(path)}")
-
-    async def scan_for_unresolved_refs(
-        self,
-        path: str,
-        entity_type: str,
-        unresolved_refs: list[str],
-    ) -> None:
-        """
-        Create or clear notification for unresolved workflow references.
-
-        Called after file processing to notify about portable refs that
-        couldn't be resolved to UUIDs.
-
-        Args:
-            path: Relative file path
-            entity_type: Type of entity ("app_file", "form", "agent")
-            unresolved_refs: List of unresolved portable refs
-        """
-        if not unresolved_refs:
-            # Clear any existing notification since issues are resolved
-            await self.clear_unresolved_refs_notification(path)
-            return
-
-        service = get_notification_service()
-
-        title = _unresolved_refs_title(path)
-
-        # Check for existing notification to avoid duplicates
-        existing = await service.find_admin_notification_by_title(
-            title=title,
-            category=NotificationCategory.SYSTEM,
-        )
-        if existing is None:
-            legacy = await service.find_admin_notification_by_title(
-                title=_legacy_unresolved_refs_title(path),
-                category=NotificationCategory.SYSTEM,
-            )
-            # A legacy basename-only notification is safe to reuse only when
-            # its stored target proves it belongs to this exact path. Missing
-            # or different metadata is ambiguous and must remain untouched.
-            if legacy is not None and (getattr(legacy, "metadata", None) or {}).get(
-                "file_path"
-            ) == path:
-                existing = legacy
-        if existing:
-            logger.debug(
-                f"Unresolved refs notification already exists for {log_safe(path)}"
-            )
-            return
-
-        # Build description with first few refs
-        ref_list = unresolved_refs[:3]
-        description = f"{len(unresolved_refs)} unresolved: {', '.join(ref_list)}"
-        if len(unresolved_refs) > 3:
-            description += "..."
-
-        await service.create_notification(
-            user_id="system",
-            request=NotificationCreate(
-                category=NotificationCategory.SYSTEM,
-                title=title,
-                description=description,
-                metadata={
-                    "action": "view_file",
-                    "file_path": path,
-                    "entity_type": entity_type,
-                    "unresolved_refs": unresolved_refs,
-                },
-            ),
-            for_admins=True,
-            initial_status=NotificationStatus.AWAITING_ACTION,
-        )
-
-        logger.info(
-            f"Created unresolved refs notification for {log_safe(path)}: "
-            f"{len(unresolved_refs)} refs"
-        )
-
-    async def clear_unresolved_refs_notification(self, path: str) -> None:
-        """
-        Clear unresolved refs notification for a file when issues are resolved.
-
-        Called when a file is saved without unresolved refs to remove
-        any existing notification that was created for previous issues.
-
-        Args:
-            path: Relative file path
-        """
-        service = get_notification_service()
-
-        title = _unresolved_refs_title(path)
-
-        existing = await service.find_admin_notification_by_title(
-            title=title,
-            category=NotificationCategory.SYSTEM,
-        )
-        if existing is None:
-            legacy = await service.find_admin_notification_by_title(
-                title=_legacy_unresolved_refs_title(path),
-                category=NotificationCategory.SYSTEM,
-            )
-            if legacy is not None and (getattr(legacy, "metadata", None) or {}).get(
-                "file_path"
-            ) == path:
-                existing = legacy
-        if existing:
-            await service.dismiss_notification(existing.id, user_id="system")
-            logger.info(
-                f"Cleared unresolved refs notification for {log_safe(path)}"
-            )

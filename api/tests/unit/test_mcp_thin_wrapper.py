@@ -246,8 +246,8 @@ FORBIDDEN_IMPORT_NAMES = {
 def _handler_source(module_path: pathlib.Path, handler_name: str) -> ast.AST:
     """Parse the module and return the ``FunctionDef`` / ``AsyncFunctionDef``.
 
-    Helper modules like ``_http_bridge`` and ``_ref_error_payload`` are
-    out of scope for this check; we only inspect named handlers.
+    Shared helpers in ``_http_bridge`` are out of scope for this check; we
+    only inspect named handlers.
     """
     tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
     for node in ast.walk(tree):

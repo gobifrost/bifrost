@@ -280,20 +280,6 @@ async def solution_declares_file_location(
     return result.scalar_one_or_none() is not None
 
 
-async def solution_declares_table_name(
-    db: AsyncSession,
-    solution_id: UUID,
-    name: str,
-) -> bool:
-    result = await db.execute(
-        select(Table.id).where(
-            Table.solution_id == solution_id,
-            Table.name == name,
-        )
-    )
-    return result.scalar_one_or_none() is not None
-
-
 async def solution_context_id(
     db: AsyncSession,
     ctx: ExecutionContext,

@@ -8,19 +8,13 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    rest_client,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
 
 
 async def _assemble_claim_body(
@@ -104,7 +98,7 @@ async def bifrost_claim_create(
     try:
         body = await _assemble_claim_body(context, fields, is_update=False)
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context, "POST", "/api/claims", json_body=body, params=_scope_params(scope)
@@ -133,7 +127,7 @@ async def bifrost_claim_update(
     try:
         body = await _assemble_claim_body(context, fields, is_update=True)
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context,

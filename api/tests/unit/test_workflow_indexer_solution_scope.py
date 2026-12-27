@@ -117,7 +117,7 @@ async def test_replace_workflow_conflict_ignores_solution_row(db_session):
     async def _read(path):
         return "@workflow\ndef main():\n    pass\n"
 
-    svc._read_file = _read  # type: ignore[method-assign]
+    svc._get_code = _read  # type: ignore[method-assign]
 
     # Must NOT raise "already registered" — the only conflicting row is solution-owned.
     result = await svc.replace_workflow(orphan.id, "workflows/target.py", "main")

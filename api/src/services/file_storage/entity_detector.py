@@ -14,7 +14,8 @@ Regular files go to S3.
 
 import ast
 from dataclasses import dataclass
-from typing import Any
+
+from .ast_parser import parse_decorator
 
 
 @dataclass
@@ -156,16 +157,13 @@ def detect_python_entity_type_with_ast(content: bytes) -> PythonEntityDetectionR
             continue
 
         for decorator in node.decorator_list:
-            decorator_info = _parse_decorator(decorator)
-            if decorator_info:
-                decorator_name, _ = decorator_info
-                if decorator_name in ("workflow", "data_provider", "tool", "service"):
-                    return PythonEntityDetectionResult(
-                        entity_type="workflow",
-                        ast_tree=tree,
-                        content_str=content_str,
-                        has_decorators=True,
-                    )
+            if parse_decorator(decorator) is not None:
+                return PythonEntityDetectionResult(
+                    entity_type="workflow",
+                    ast_tree=tree,
+                    content_str=content_str,
+                    has_decorators=True,
+                )
 
     # Has @workflow/@data_provider/@tool in content but not as actual decorators
     # (e.g., in comments, strings, or as variable names) - treat as module
@@ -176,64 +174,3 @@ def detect_python_entity_type_with_ast(content: bytes) -> PythonEntityDetectionR
         content_str=content_str,
         has_decorators=False,
     )
-
-
-def _parse_decorator(decorator: ast.AST) -> tuple[str, dict[str, Any]] | None:
-    """
-    Parse a decorator AST node to extract name and keyword arguments.
-
-    Returns:
-        Tuple of (decorator_name, kwargs_dict) or None if not a workflow/provider decorator
-    """
-    # Handle @workflow (no parentheses)
-    if isinstance(decorator, ast.Name):
-        if decorator.id in ("workflow", "tool", "data_provider", "service"):
-            return decorator.id, {}
-        return None
-
-    # Handle @workflow(...) (with parentheses)
-    if isinstance(decorator, ast.Call):
-        if isinstance(decorator.func, ast.Name):
-            decorator_name = decorator.func.id
-        elif isinstance(decorator.func, ast.Attribute):
-            # Handle module.workflow (e.g., bifrost.workflow)
-            decorator_name = decorator.func.attr
-        else:
-            return None
-
-        if decorator_name not in ("workflow", "tool", "data_provider", "service"):
-            return None
-
-        # Extract keyword arguments
-        kwargs = {}
-        for keyword in decorator.keywords:
-            if keyword.arg:
-                value = _ast_value_to_python(keyword.value)
-                kwargs[keyword.arg] = value
-
-        return decorator_name, kwargs
-
-    return None
-
-
-def _ast_value_to_python(node: ast.AST) -> Any:
-    """Convert an AST node to a Python value."""
-    if isinstance(node, ast.Constant):
-        return node.value
-    elif isinstance(node, ast.List):
-        return [_ast_value_to_python(elt) for elt in node.elts]
-    elif isinstance(node, ast.Dict):
-        return {
-            _ast_value_to_python(k): _ast_value_to_python(v)
-            for k, v in zip(node.keys, node.values)
-            if k is not None
-        }
-    elif isinstance(node, ast.Name):
-        # Handle True, False, None
-        if node.id == "True":
-            return True
-        elif node.id == "False":
-            return False
-        elif node.id == "None":
-            return None
-    return None

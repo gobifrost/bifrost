@@ -32,32 +32,6 @@ DOCS_PATH = Path(__file__).parent.parent.parent / "shared" / "docs"
 NAMESPACE = "bifrost-docs"
 
 
-async def index_docs_background() -> None:
-    """
-    Index platform documentation as a background task.
-
-    Called on API startup. Safe to run on every startup - uses upsert
-    for idempotency and cleans up orphaned documents.
-
-    This is a fire-and-forget task that logs its own errors.
-    """
-    try:
-        result = await index_platform_docs()
-        if result["status"] == "complete":
-            logger.info(
-                f"Documentation indexing complete: "
-                f"{result['indexed']} indexed, {result.get('skipped', 0)} unchanged, "
-                f"{result['deleted']} orphaned deleted"
-            )
-        elif result["status"] == "skipped":
-            logger.info(f"Documentation indexing skipped: {result.get('reason', 'unknown')}")
-        else:
-            logger.warning(f"Documentation indexing result: {result}")
-    except Exception as e:
-        # Don't fail startup if docs indexing fails
-        logger.exception(f"Documentation indexing failed: {e}", exc_info=True)
-
-
 async def index_platform_docs() -> dict[str, Any]:
     """
     Index all platform documentation into the knowledge store.
@@ -172,13 +146,3 @@ async def index_platform_docs() -> dict[str, Any]:
         "errors": errors if errors else None,
         "namespace": NAMESPACE,
     }
-
-
-async def reindex_docs() -> dict[str, Any]:
-    """
-    Force reindex all documentation.
-
-    Useful for manual refresh via admin API or CLI.
-    Same as index_platform_docs() but meant for explicit invocation.
-    """
-    return await index_platform_docs()

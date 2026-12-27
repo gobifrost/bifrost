@@ -259,6 +259,38 @@ def _pop_webhook_fields(fields: dict[str, Any]) -> tuple[str | None, str | None,
     )
 
 
+async def _build_source_body(
+    dto: type[EventSourceCreate] | type[EventSourceUpdate],
+    fields: dict[str, Any],
+    org: str | None,
+    is_global: bool,
+    resolver: RefResolver,
+) -> dict[str, Any]:
+    """Build an event source request body from the shared create/update flags."""
+    cron, tz, enabled = _pop_schedule_fields(fields)
+    adapter, integration_ref, webhook_config_raw = _pop_webhook_fields(fields)
+
+    body = await assemble_body(dto, fields, resolver=resolver)
+    target = await resolve_org_target(org, is_global, resolver)
+    if target.is_set:
+        body["organization_id"] = target.organization_id
+
+    schedule = await _build_schedule_config(cron=cron, timezone=tz, enabled=enabled)
+    if schedule is not None:
+        body["schedule"] = schedule
+
+    webhook = await _build_webhook_config(
+        adapter=adapter,
+        integration_ref=integration_ref,
+        config_raw=webhook_config_raw,
+        resolver=resolver,
+    )
+    if webhook is not None:
+        body["webhook"] = webhook
+
+    return body
+
+
 # ---------------------------------------------------------------------------
 # Event source commands
 # ---------------------------------------------------------------------------
@@ -375,26 +407,7 @@ async def create_source(
     source to the caller's org, ``--global`` makes it global, ``--org
     <id|name>`` scopes it to that org.
     """
-    cron, tz, enabled = _pop_schedule_fields(fields)
-    adapter, integration_ref, webhook_config_raw = _pop_webhook_fields(fields)
-
-    body = await assemble_body(EventSourceCreate, fields, resolver=resolver)
-    target = await resolve_org_target(org, is_global, resolver)
-    if target.is_set:
-        body["organization_id"] = target.organization_id
-
-    schedule = await _build_schedule_config(cron=cron, timezone=tz, enabled=enabled)
-    if schedule is not None:
-        body["schedule"] = schedule
-
-    webhook = await _build_webhook_config(
-        adapter=adapter,
-        integration_ref=integration_ref,
-        config_raw=webhook_config_raw,
-        resolver=resolver,
-    )
-    if webhook is not None:
-        body["webhook"] = webhook
+    body = await _build_source_body(EventSourceCreate, fields, org, is_global, resolver)
 
     response = await client.post("/api/events/sources", json=body)
     response.raise_for_status()
@@ -431,26 +444,7 @@ async def update_source(
     """
     source_uuid = await resolver.resolve("event_source", ref)
 
-    cron, tz, enabled = _pop_schedule_fields(fields)
-    adapter, integration_ref, webhook_config_raw = _pop_webhook_fields(fields)
-
-    body = await assemble_body(EventSourceUpdate, fields, resolver=resolver)
-    target = await resolve_org_target(org, is_global, resolver)
-    if target.is_set:
-        body["organization_id"] = target.organization_id
-
-    schedule = await _build_schedule_config(cron=cron, timezone=tz, enabled=enabled)
-    if schedule is not None:
-        body["schedule"] = schedule
-
-    webhook = await _build_webhook_config(
-        adapter=adapter,
-        integration_ref=integration_ref,
-        config_raw=webhook_config_raw,
-        resolver=resolver,
-    )
-    if webhook is not None:
-        body["webhook"] = webhook
+    body = await _build_source_body(EventSourceUpdate, fields, org, is_global, resolver)
 
     response = await client.patch(f"/api/events/sources/{source_uuid}", json=body)
     response.raise_for_status()

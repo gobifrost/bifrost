@@ -348,21 +348,6 @@ class PasskeyService:
         await self.db.flush()
         return True
 
-    async def get_passkey_count(self, user_id: UUID) -> int:
-        """
-        Get the number of passkeys for a user.
-
-        Args:
-            user_id: User ID
-
-        Returns:
-            Number of passkeys
-        """
-        result = await self.db.execute(
-            select(UserPasskey).where(UserPasskey.user_id == user_id)
-        )
-        return len(result.scalars().all())
-
     # ========================================================================
     # Private Helpers
     # ========================================================================

@@ -133,6 +133,25 @@ async def test_graph_lists_users_with_resolved_tenant_token(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"error": {"message": "Insufficient privileges"}}', "Insufficient privileges"),
+        (b"upstream timeout", "upstream timeout"),
+    ],
+)
+async def test_graph_user_listing_reports_the_provider_error(monkeypatch, body, expected):
+    client = _GraphClient(httpx.Response(403, content=body))
+    monkeypatch.setattr(
+        "src.services.webhooks.adapters.microsoft_graph.httpx.AsyncClient",
+        lambda: client,
+    )
+
+    with pytest.raises(ValueError, match=f"^Failed to fetch users: {expected}$"):
+        await MicrosoftGraphAdapter().get_dynamic_values("list_users", _graph_auth(), {})
+
+
+@pytest.mark.asyncio
 async def test_graph_subscription_uses_public_callback_and_resolved_token(monkeypatch):
     user_response = SimpleNamespace(
         status_code=200,
