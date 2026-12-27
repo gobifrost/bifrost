@@ -301,3 +301,48 @@ it("distinguishes a failed initial lookup from an empty list and retries", async
 	await user.click(screen.getByRole("button", { name: "Retry loading" }));
 	expect(refetch).toHaveBeenCalledTimes(1);
 });
+
+describe("Forms — delete confirmation", () => {
+	it.each([
+		[true, "Deactivate form?", false],
+		[false, "Permanently delete form?", true],
+	])(
+		"for a form with is_active=%s titles the dialog %s and sends purge=%s",
+		async (is_active, title, purge) => {
+			const mutateAsync = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValue({});
+			mockUseDeleteForm.mockReturnValue({ mutateAsync });
+			mockUseForms.mockReturnValue({
+				data: [makeForm({ is_active })],
+				isLoading: false,
+				refetch: vi.fn(),
+			});
+			const { user } = await renderPage();
+			await user.click(
+				screen.getByRole("button", { name: "Onboarding actions" }),
+			);
+			await user.click(
+				screen.getByRole("menuitem", { name: "Delete Form" }),
+			);
+
+			const dialog = screen.getByRole("alertdialog", { name: title });
+			await user.click(
+				within(dialog).getByRole("button", { name: "Delete Form" }),
+			);
+			expect(within(dialog).getByRole("alert")).toHaveTextContent(
+				"Couldn't update this form. Please retry.",
+			);
+			await user.click(
+				within(dialog).getByRole("button", { name: "Retry delete" }),
+			);
+
+			expect(mutateAsync).toHaveBeenCalledTimes(2);
+			expect(mutateAsync).toHaveBeenLastCalledWith({
+				params: { path: { form_id: "form-1" }, query: { purge } },
+			});
+			expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+		},
+	);
+});

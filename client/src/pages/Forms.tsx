@@ -6,7 +6,7 @@ import {
 	PageWorkspace,
 } from "@/components/layout/PageWorkspace";
 import { useIsDesktop } from "@/hooks/useMediaQuery";
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, RefreshCw, LayoutGrid, Table as TableIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -133,21 +133,18 @@ export function Forms() {
 		setIsDeleteDialogOpen(true);
 	};
 
-	const handleConfirmDelete = async () => {
+	// Run one confirmed action at a time. The dialog stays open on failure.
+	const runConfirmedAction = async (
+		action: (form: NonNullable<typeof selectedForm>) => Promise<unknown>,
+		closeDialog: () => void,
+	) => {
 		if (!selectedForm || actionBusy.current) return;
 		actionBusy.current = true;
 		setActionPending(true);
 		setActionError(false);
 		try {
-			// If the form is already inactive, purge it permanently
-			const purge = !selectedForm.isActive;
-			await deleteForm.mutateAsync({
-				params: {
-					path: { form_id: selectedForm.id },
-					query: { purge },
-				},
-			});
-			setIsDeleteDialogOpen(false);
+			await action(selectedForm);
+			closeDialog();
 			setSelectedForm(null);
 		} catch {
 			setActionError(true);
@@ -156,6 +153,19 @@ export function Forms() {
 			setActionPending(false);
 		}
 	};
+
+	const handleConfirmDelete = () =>
+		runConfirmedAction(
+			(form) =>
+				deleteForm.mutateAsync({
+					params: {
+						path: { form_id: form.id },
+						// If the form is already inactive, purge it permanently
+						query: { purge: !form.isActive },
+					},
+				}),
+			() => setIsDeleteDialogOpen(false),
+		);
 
 	const handleToggleActive = (
 		formId: string,
@@ -171,28 +181,15 @@ export function Forms() {
 		setIsDisableDialogOpen(true);
 	};
 
-	const handleConfirmToggleActive = async () => {
-		if (!selectedForm || actionBusy.current) return;
-		actionBusy.current = true;
-		setActionPending(true);
-		setActionError(false);
-		try {
-			await updateForm.mutateAsync({
-				params: { path: { form_id: selectedForm.id } },
-				body: {
-					is_active: !selectedForm.isActive,
-					clear_roles: false,
-				},
-			});
-			setIsDisableDialogOpen(false);
-			setSelectedForm(null);
-		} catch {
-			setActionError(true);
-		} finally {
-			actionBusy.current = false;
-			setActionPending(false);
-		}
-	};
+	const handleConfirmToggleActive = () =>
+		runConfirmedAction(
+			(form) =>
+				updateForm.mutateAsync({
+					params: { path: { form_id: form.id } },
+					body: { is_active: !form.isActive, clear_roles: false },
+				}),
+			() => setIsDisableDialogOpen(false),
+		);
 
 	const handleLaunch = (formId: string) => {
 		navigate(`/execute/${formId}`);
@@ -367,126 +364,138 @@ export function Forms() {
 			) : null}
 
 			{/* Disable/Enable Confirmation Dialog */}
-			<AlertDialog
+			<FormActionDialog
 				open={isDisableDialogOpen}
 				onOpenChange={(open) => {
 					if (!actionBusy.current) setIsDisableDialogOpen(open);
 				}}
-			>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							{selectedForm?.isActive
-								? "Disable Form?"
-								: "Enable Form?"}
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							{selectedForm?.isActive ? (
-								<>
-									Are you sure you want to disable the form "
-									{selectedForm?.name}"? When disabled, users
-									will no longer be able to launch this form.
-								</>
-							) : (
-								<>
-									Are you sure you want to enable the form "
-									{selectedForm?.name}"? When enabled, users
-									will be able to launch this form.
-								</>
-							)}
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					{actionError && (
-						<p role="alert" className="text-sm text-destructive">
-							Couldn't update this form. Please retry.
-						</p>
-					)}
-					{actionPending && (
-						<p role="status" className="sr-only">
-							Updating form…
-						</p>
-					)}
-					<AlertDialogFooter>
-						<AlertDialogCancel disabled={actionPending}>
-							Cancel
-						</AlertDialogCancel>
-						<AlertDialogAction
-							disabled={actionPending}
-							onClick={(event) => {
-								event.preventDefault();
-								void handleConfirmToggleActive();
-							}}
-							className={
-								selectedForm?.isActive
-									? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-									: ""
-							}
-						>
-							{actionPending
-								? selectedForm?.isActive
-									? "Disabling..."
-									: "Enabling..."
-								: actionError
-									? "Retry update"
-									: selectedForm?.isActive
-										? "Disable Form"
-										: "Enable Form"}
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+				title={
+					selectedForm?.isActive ? "Disable Form?" : "Enable Form?"
+				}
+				description={
+					selectedForm?.isActive ? (
+						<>
+							Are you sure you want to disable the form "
+							{selectedForm?.name}"? When disabled, users will no
+							longer be able to launch this form.
+						</>
+					) : (
+						<>
+							Are you sure you want to enable the form "
+							{selectedForm?.name}"? When enabled, users will be
+							able to launch this form.
+						</>
+					)
+				}
+				pending={actionPending}
+				failed={actionError}
+				destructive={Boolean(selectedForm?.isActive)}
+				actionLabel={
+					actionPending
+						? selectedForm?.isActive
+							? "Disabling..."
+							: "Enabling..."
+						: actionError
+							? "Retry update"
+							: selectedForm?.isActive
+								? "Disable Form"
+								: "Enable Form"
+				}
+				onConfirm={() => void handleConfirmToggleActive()}
+			/>
 
 			{/* Delete Confirmation Dialog */}
-			<AlertDialog
+			<FormActionDialog
 				open={isDeleteDialogOpen}
 				onOpenChange={(open) => {
 					if (!actionBusy.current) setIsDeleteDialogOpen(open);
 				}}
-			>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							{selectedForm?.isActive
-								? "Deactivate form?"
-								: "Permanently delete form?"}
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							{selectedForm && !selectedForm.isActive
-								? `This will permanently remove the inactive form "${selectedForm.name}". This action cannot be undone.`
-								: `This will deactivate the form "${selectedForm?.name}". Users will no longer be able to access or execute this form.`}
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					{actionError && (
-						<p role="alert" className="text-sm text-destructive">
-							Couldn't update this form. Please retry.
-						</p>
-					)}
-					{actionPending && (
-						<p role="status" className="sr-only">
-							Updating form…
-						</p>
-					)}
-					<AlertDialogFooter>
-						<AlertDialogCancel disabled={actionPending}>
-							Cancel
-						</AlertDialogCancel>
-						<AlertDialogAction
-							disabled={actionPending}
-							onClick={(event) => {
-								event.preventDefault();
-								void handleConfirmDelete();
-							}}
-							className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-						>
-							{actionPending
-								? "Deleting..."
-								: actionError
-									? "Retry delete"
-									: "Delete Form"}
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+				title={
+					selectedForm?.isActive
+						? "Deactivate form?"
+						: "Permanently delete form?"
+				}
+				description={
+					selectedForm && !selectedForm.isActive
+						? `This will permanently remove the inactive form "${selectedForm.name}". This action cannot be undone.`
+						: `This will deactivate the form "${selectedForm?.name}". Users will no longer be able to access or execute this form.`
+				}
+				pending={actionPending}
+				failed={actionError}
+				destructive
+				actionLabel={
+					actionPending
+						? "Deleting..."
+						: actionError
+							? "Retry delete"
+							: "Delete Form"
+				}
+				onConfirm={() => void handleConfirmDelete()}
+			/>
 		</PageWorkspace>
+	);
+}
+
+function FormActionDialog({
+	open,
+	onOpenChange,
+	title,
+	description,
+	pending,
+	failed,
+	destructive,
+	actionLabel,
+	onConfirm,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	title: string;
+	description: ReactNode;
+	pending: boolean;
+	failed: boolean;
+	destructive: boolean;
+	actionLabel: string;
+	onConfirm: () => void;
+}) {
+	return (
+		<AlertDialog open={open} onOpenChange={onOpenChange}>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>{title}</AlertDialogTitle>
+					<AlertDialogDescription>
+						{description}
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				{failed && (
+					<p role="alert" className="text-sm text-destructive">
+						Couldn't update this form. Please retry.
+					</p>
+				)}
+				{pending && (
+					<p role="status" className="sr-only">
+						Updating form…
+					</p>
+				)}
+				<AlertDialogFooter>
+					<AlertDialogCancel disabled={pending}>
+						Cancel
+					</AlertDialogCancel>
+					<AlertDialogAction
+						disabled={pending}
+						onClick={(event) => {
+							event.preventDefault();
+							onConfirm();
+						}}
+						className={
+							destructive
+								? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+								: ""
+						}
+					>
+						{actionLabel}
+					</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
 	);
 }

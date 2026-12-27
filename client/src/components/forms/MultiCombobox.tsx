@@ -1,7 +1,6 @@
 import * as React from "react";
 import { ChevronsUpDown, Loader2 } from "lucide-react";
 
-import { cn } from "@/lib/utils";
 import { SelectionChip } from "@/components/ui/selection-chip";
 import { Button } from "@/components/ui/button";
 
@@ -29,7 +28,6 @@ interface MultiComboboxProps {
 	emptyText?: string;
 	disabled?: boolean;
 	isLoading?: boolean;
-	className?: string;
 	id?: string;
 }
 
@@ -42,7 +40,6 @@ export function MultiCombobox({
 	emptyText = "No option found.",
 	disabled = false,
 	isLoading = false,
-	className,
 	id,
 }: MultiComboboxProps) {
 	const [open, setOpen] = React.useState(false);
@@ -85,10 +82,7 @@ export function MultiCombobox({
 						aria-expanded={open && !blocked}
 						aria-controls={open && !blocked ? listId : undefined}
 						disabled={blocked}
-						className={cn(
-							"h-auto min-h-11 w-full justify-between whitespace-normal text-left font-normal",
-							className,
-						)}
+						className="h-auto min-h-11 w-full justify-between whitespace-normal text-left font-normal"
 					>
 						<span className="min-w-0 [overflow-wrap:anywhere]">
 							{isLoading

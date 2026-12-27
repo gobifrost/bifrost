@@ -5,12 +5,8 @@ type GeneratedLayout = components["schemas"]["FormLayout"];
 type GeneratedSection = NonNullable<GeneratedLayout["sections"]>[number];
 type GeneratedRow = NonNullable<GeneratedSection["rows"]>[number];
 type GeneratedColumn = NonNullable<GeneratedRow["columns"]>[number];
-export const FORM_LAYOUT_WIDTHS = [3, 4, 6, 8, 9, 12] as const;
-export type FormLayoutColumn = Omit<GeneratedColumn, "width"> & {
-	width: (typeof FORM_LAYOUT_WIDTHS)[number];
-};
 export type FormLayoutRow = Omit<GeneratedRow, "columns"> & {
-	columns: FormLayoutColumn[];
+	columns: GeneratedColumn[];
 };
 export type FormLayoutSection = Omit<GeneratedSection, "rows"> & {
 	rows: FormLayoutRow[];

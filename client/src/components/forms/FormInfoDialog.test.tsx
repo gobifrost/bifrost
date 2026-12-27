@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderWithProviders, screen } from "@/test-utils";
+import { fireEvent, renderWithProviders, screen } from "@/test-utils";
 
 // Mocks for the hooks used by the dialog.
 const mockAuth = vi.fn();
@@ -193,6 +193,77 @@ describe("FormInfoDialog — launch defaults", () => {
 			expect.objectContaining({
 				launch_workflow_id: "wf-2",
 				default_launch_params: {},
+			}),
+		);
+	});
+
+	it("parses each parameter type into its stored value", async () => {
+		const param = (name: string, type: string, required = false) => ({
+			name,
+			type,
+			required,
+			description: required ? `${name} help` : undefined,
+		});
+		mockWorkflows.mockReturnValue({
+			data: {
+				workflows: [
+					{
+						id: "wf-1",
+						name: "Onboarding",
+						parameters: [
+							param("notify", "bool"),
+							param("seats", "int", true),
+							param("ratio", "float"),
+							param("tags", "list"),
+							param("contact", "email"),
+							param("note", "string", true),
+						],
+					},
+				],
+			},
+			isLoading: false,
+		});
+		const { user, onSave } = renderDialog({
+			initialData: { ...initialData, default_launch_params: {} },
+		});
+
+		expect(screen.getByLabelText(/^ratio/)).toHaveAttribute("step", "0.1");
+		expect(screen.getByLabelText(/^contact/)).toHaveAttribute(
+			"type",
+			"email",
+		);
+		expect(screen.getByLabelText(/^tags/)).toHaveAttribute(
+			"placeholder",
+			"Comma-separated values",
+		);
+		expect(screen.getByLabelText(/^note/)).toHaveAttribute(
+			"placeholder",
+			"note help",
+		);
+		expect(screen.getByLabelText(/^seats/)).toHaveAccessibleName(
+			/Required/,
+		);
+
+		await user.click(screen.getByRole("checkbox", { name: /notify/ }));
+		await user.type(screen.getByLabelText(/^seats/), "12");
+		await user.type(screen.getByLabelText(/^ratio/), "0.1");
+		await user.type(screen.getByLabelText(/^contact/), "a@b.co");
+		await user.type(screen.getByLabelText(/^note/), "hello");
+		fireEvent.change(screen.getByLabelText(/^tags/), {
+			target: { value: "red, blue" },
+		});
+		await user.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(onSave).toHaveBeenCalledWith(
+			expect.objectContaining({
+				default_launch_params: {
+					notify: true,
+					seats: 12,
+					ratio: 0.1,
+					contact: "a@b.co",
+					note: "hello",
+					tags: ["red", "blue"],
+				},
 			}),
 		);
 	});

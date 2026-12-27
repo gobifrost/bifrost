@@ -1,14 +1,12 @@
 /**
  * Component tests for WorkflowSelector.
  *
- * Covers loading/error states, that global workflows sort to the top, and the
- * role-mismatch warning when showRoleBadges is enabled and the workflow's
- * roles don't include the entity's roles. Uses the $api mock pattern from
- * shared tests.
+ * Covers loading/error states, search, that global workflows sort to the top,
+ * and clearing the selection. Uses the $api mock pattern from shared tests.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderWithProviders, screen, waitFor } from "@/test-utils";
+import { renderWithProviders, screen } from "@/test-utils";
 
 // $api.useQuery is our seam for fetching workflows.
 const mockUseQuery = vi.fn();
@@ -19,17 +17,10 @@ vi.mock("@/lib/api-client", () => ({
 	authFetch: vi.fn(),
 }));
 
-// fetchWorkflowRolesBatch is called only when showRoleBadges is true.
-const mockFetchRoles = vi.fn();
-vi.mock("@/hooks/useWorkflowRoles", () => ({
-	fetchWorkflowRolesBatch: (...args: unknown[]) => mockFetchRoles(...args),
-}));
-
 import { WorkflowSelector } from "./WorkflowSelector";
 
 beforeEach(() => {
 	mockUseQuery.mockReset();
-	mockFetchRoles.mockReset();
 });
 
 describe("WorkflowSelector — loading / error", () => {
@@ -75,11 +66,7 @@ describe("WorkflowSelector — listing & selection", () => {
 		});
 
 		renderWithProviders(
-			<WorkflowSelector
-				value="wf-long"
-				onChange={vi.fn()}
-				variant="combobox"
-			/>,
+			<WorkflowSelector value="wf-long" onChange={vi.fn()} />,
 		);
 
 		expect(screen.getByRole("combobox")).toHaveClass("h-11");
@@ -103,18 +90,29 @@ describe("WorkflowSelector — listing & selection", () => {
 		expect(screen.getByText("Disable User")).toBeInTheDocument();
 	});
 
-	it("shows the Global badge on the selected workflow when showOrgBadge is on", () => {
+	it("lists global workflows first and clears the selection", async () => {
+		const onChange = vi.fn();
 		mockUseQuery.mockReturnValue({
-			data: [{ id: "wf-1", name: "Create User", organization_id: null }],
+			data: [
+				{ id: "wf-1", name: "Archive", organization_id: "org-1" },
+				{ id: "wf-2", name: "Zebra", organization_id: null },
+			],
 			isLoading: false,
 			error: null,
 		});
 
-		renderWithProviders(
-			<WorkflowSelector value="wf-1" onChange={vi.fn()} showOrgBadge />,
+		const { user } = renderWithProviders(
+			<WorkflowSelector value="wf-1" onChange={onChange} />,
 		);
+		await user.click(screen.getByRole("combobox"));
 
-		expect(screen.getByText("Create User")).toBeInTheDocument();
+		expect(
+			screen.getAllByRole("option").map((option) => option.textContent),
+		).toEqual(["Clear selection", "Zebra", "Archive"]);
+		await user.click(
+			screen.getByRole("option", { name: "Clear selection" }),
+		);
+		expect(onChange).toHaveBeenCalledWith(undefined);
 	});
 
 	it("searches the complete workflow list by name and description", async () => {
@@ -144,11 +142,7 @@ describe("WorkflowSelector — listing & selection", () => {
 		});
 
 		const { user } = renderWithProviders(
-			<WorkflowSelector
-				value={undefined}
-				onChange={vi.fn()}
-				variant="combobox"
-			/>,
+			<WorkflowSelector value={undefined} onChange={vi.fn()} />,
 		);
 
 		await user.click(
@@ -168,32 +162,6 @@ describe("WorkflowSelector — listing & selection", () => {
 		expect(
 			screen.queryByRole("option", { name: /Workflow 19/ }),
 		).not.toBeInTheDocument();
-	});
-});
-
-describe("WorkflowSelector — role mismatch warning", () => {
-	it("flags a workflow whose roles do not include the entity's roles", async () => {
-		mockUseQuery.mockReturnValue({
-			data: [{ id: "wf-1", name: "Create User", organization_id: null }],
-			isLoading: false,
-			error: null,
-		});
-		// The workflow has no roles assigned — so an entity with role-A is a mismatch.
-		mockFetchRoles.mockResolvedValue(new Map([["wf-1", []]]));
-
-		renderWithProviders(
-			<WorkflowSelector
-				value="wf-1"
-				onChange={vi.fn()}
-				showRoleBadges
-				entityRoleIds={["role-A"]}
-				entityRoleNames={{ "role-A": "Admin" }}
-			/>,
-		);
-
-		await waitFor(() => {
-			expect(mockFetchRoles).toHaveBeenCalledWith(["wf-1"]);
-		});
 	});
 });
 
@@ -220,11 +188,7 @@ it("retains the last loaded selection when refresh fails", () => {
 		refetch: vi.fn(),
 	});
 	renderWithProviders(
-		<WorkflowSelector
-			value="saved-id"
-			onChange={vi.fn()}
-			variant="combobox"
-		/>,
+		<WorkflowSelector value="saved-id" onChange={vi.fn()} />,
 	);
 	expect(screen.getByRole("combobox")).toHaveTextContent("Saved workflow");
 	expect(screen.getByRole("alert")).toHaveTextContent(

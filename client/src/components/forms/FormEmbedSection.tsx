@@ -18,17 +18,14 @@ import { authFetch } from "@/lib/api-client";
 import { toast } from "sonner";
 import { SignedFieldsControl } from "@/components/common/SignedFieldsControl";
 import { ALL_FIELDS, embedIframeSnippet, signedFieldFromChoice } from "@/lib/embed-snippet";
+import type { components } from "@/lib/v1";
 
 // ============================================================================
 // Types
 // ============================================================================
 
 
-type EmbedSecret = HmacSecretSummary;
-
-interface EmbedSecretCreated extends EmbedSecret {
-	raw_secret: string;
-}
+type EmbedSecretCreated = components["schemas"]["EmbedSecretCreatedResponse"];
 
 interface FormEmbedSectionProps {
 	formId: string;
@@ -40,7 +37,7 @@ interface FormEmbedSectionProps {
 // ============================================================================
 
 export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps) {
-	const [secrets, setSecrets] = useState<EmbedSecret[]>([]);
+	const [secrets, setSecrets] = useState<HmacSecretSummary[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [loadError, setLoadError] = useState(false);
 
@@ -58,7 +55,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 		useState<EmbedSecretCreated | null>(null);
 
 	// Delete confirmation state
-	const [deleteTarget, setDeleteTarget] = useState<EmbedSecret | null>(null);
+	const [deleteTarget, setDeleteTarget] = useState<HmacSecretSummary | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [isToggling, setIsToggling] = useState(false);
 	const [exampleOpen, setExampleOpen] = useState(false);
@@ -132,7 +129,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 		}
 	};
 
-	const handleToggleActive = async (secret: EmbedSecret) => {
+	const handleToggleActive = async (secret: HmacSecretSummary) => {
 		if (mutationPending.current) return;
 		mutationPending.current = true;
 		setIsToggling(true);
