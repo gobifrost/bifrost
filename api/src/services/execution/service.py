@@ -1,13 +1,9 @@
 """
 Execution Service
-Clean service layer for executing workflows, code, and data providers.
-All execution runs in isolated subprocess via ExecutionPool.
+Service layer for executing workflows, code, and data providers.
 
-Workflows are loaded by ID:
-1. Look up workflow in database to get code and function name
-2. Execute code from database (no filesystem access needed)
-3. Find the @workflow decorated function by name
-4. Execute in isolated subprocess
+This side resolves workflow metadata by ID and dispatches runs. Workflow code is
+loaded and executed only in the worker's isolated subprocess (see worker.py).
 """
 
 from __future__ import annotations
@@ -16,11 +12,11 @@ import base64
 import logging
 import uuid
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.services.execution.module_loader import WorkflowMetadata, exec_from_db
+from src.services.execution.module_loader import WorkflowMetadata
 from src.models import WorkflowExecutionResponse
 from src.models.enums import ExecutionStatus
 
@@ -52,7 +48,6 @@ async def get_workflow_metadata_only(
     Get workflow metadata by ID without loading the module.
 
     Uses Redis cache first, falls back to DB on miss, populates cache on miss.
-    This is much faster than get_workflow_by_id() since it skips module loading.
 
     Args:
         workflow_id: Workflow UUID from database
@@ -252,134 +247,6 @@ async def get_workflow_for_execution(
         session_factory = get_session_factory()
         async with session_factory() as session:
             return await _fetch(session)
-
-
-async def get_workflow_by_id(
-    workflow_id: str,
-) -> tuple[Callable, WorkflowMetadata]:
-    """
-    Load a workflow by ID from the database.
-
-    Args:
-        workflow_id: Workflow UUID from database
-
-    Returns:
-        Tuple of (function, metadata)
-
-    Raises:
-        WorkflowNotFoundError: If workflow doesn't exist in database
-        WorkflowLoadError: If workflow code can't be loaded
-    """
-    from sqlalchemy import select
-    from src.core.database import get_session_factory
-    from src.models import Workflow as WorkflowORM
-
-    # Look up workflow in database
-    session_factory = get_session_factory()
-    async with session_factory() as db:
-        stmt = select(WorkflowORM).where(
-            WorkflowORM.id == workflow_id,
-            WorkflowORM.is_active == True,  # noqa: E712
-        )
-        result = await db.execute(stmt)
-        workflow_record = result.scalar_one_or_none()
-
-    if not workflow_record:
-        raise WorkflowNotFoundError(f"Workflow with ID '{workflow_id}' not found")
-
-    # Load code: Redis cache → S3 _repo/ fallback (same path as worker/modules)
-    # file_index is a search index only, not a code source.
-    code = None
-    try:
-        from src.core.module_cache import get_module
-        cached = await get_module(workflow_record.path)
-        if cached:
-            code = cached["content"]
-            logger.debug(f"Loaded workflow code from Redis cache for {workflow_record.path}")
-    except Exception as e:
-        logger.warning(f"Redis cache lookup failed for {workflow_record.path}: {e}")
-
-    if not code:
-        try:
-            from src.services.repo_storage import RepoStorage
-            repo = RepoStorage()
-            content_bytes = await repo.read(workflow_record.path)
-            code = content_bytes.decode("utf-8")
-            logger.info(f"Loaded workflow code from S3 _repo/ for {workflow_record.path}")
-        except Exception as e:
-            logger.warning(f"S3 _repo/ fallback failed for {workflow_record.path}: {e}")
-
-    if not code:
-        raise WorkflowLoadError(
-            f"Workflow '{workflow_record.name}' has no code in Redis or S3 _repo/. "
-            "Ensure the workflow file has been saved."
-        )
-
-    try:
-        module = exec_from_db(
-            code=code,
-            path=workflow_record.path,
-            function_name=workflow_record.function_name,
-        )
-        logger.debug(f"Loaded workflow: {workflow_record.name}")
-    except (SyntaxError, ImportError) as e:
-        raise WorkflowLoadError(f"Failed to execute workflow code: {e}")
-
-    # Find the decorated function by name
-    # All decorators (@workflow, @tool, @data_provider) use unified _executable_metadata
-    workflow_func = None
-    workflow_metadata = None
-
-    for name in dir(module):
-        obj = getattr(module, name)
-        # Only check callable objects (functions) for executable metadata
-        # This avoids triggering __getattr__ on proxy objects like `context`
-        if not callable(obj):
-            continue
-
-        # All decorators use _executable_metadata.
-        # Match by Python function name (the module attr name), NOT the decorator
-        # display name (meta.name) — mirroring the worker loader
-        # (module_loader.py: "Match by Python function name, not display name").
-        # The DB ``name`` is identity/display only and can legitimately differ
-        # from both the decorator name and function_name (custom @workflow(name=),
-        # CLI rename via PATCH, or a manifest-declared name). function_name is the
-        # stable source-code identity the module was loaded by.
-        if hasattr(obj, "_executable_metadata") and name == workflow_record.function_name:
-            meta = getattr(obj, "_executable_metadata", None)
-            if meta:
-                workflow_func = obj
-                # For data providers, convert to WorkflowMetadata for consistent execution
-                if hasattr(meta, 'type') and meta.type == 'data_provider':
-                    workflow_metadata = WorkflowMetadata(
-                        name=meta.name,
-                        description=meta.description,
-                        category=getattr(meta, 'category', 'General'),
-                        parameters=getattr(meta, 'parameters', []),
-                        timeout_seconds=getattr(meta, 'timeout_seconds', 300),
-                        type='data_provider',
-                    )
-                    workflow_metadata.id = str(workflow_record.id)
-                    workflow_metadata.source_file_path = workflow_record.path
-                elif isinstance(meta, WorkflowMetadata):
-                    workflow_metadata = meta
-                else:
-                    # Convert from old type if needed
-                    from src.services.execution.module_loader import _convert_workflow_metadata
-                    workflow_metadata = _convert_workflow_metadata(meta)
-                break
-
-    if not workflow_func or not workflow_metadata:
-        raise WorkflowLoadError(
-            f"No decorated function '{workflow_record.function_name}' found in {workflow_record.path}"
-        )
-
-    # Enrich metadata from database record
-    workflow_metadata.id = str(workflow_record.id)
-    workflow_metadata.source_file_path = workflow_record.path
-
-    logger.debug(f"Loaded workflow by ID: {workflow_id} -> {workflow_record.name}")
-    return workflow_func, workflow_metadata
 
 
 async def run_workflow(
