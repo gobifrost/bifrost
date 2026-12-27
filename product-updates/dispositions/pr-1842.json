@@ -1,0 +1,12 @@
+{
+  "key": "pr:1842",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused websocket handling and store members are removed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1842"
+    ]
+  }
+}
