@@ -694,8 +694,3 @@ export function useAuth() {
 	}
 	return context;
 }
-
-// Export token getter for API client
-export function getAccessToken(): string | null {
-	return getActiveToken();
-}

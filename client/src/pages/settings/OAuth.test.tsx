@@ -12,6 +12,8 @@ const updateLoginPreference = vi.fn();
 const updateMicrosoftConfig = vi.fn();
 const updateGoogleConfig = vi.fn();
 const updateOidcConfig = vi.fn();
+const deleteConfig = vi.fn();
+const testConfig = vi.fn();
 const configData = {
 	providers: [
 		{
@@ -63,8 +65,8 @@ vi.mock("@/services/oauth-config", () => ({
 	useUpdateMicrosoftConfig: () => ({ mutateAsync: updateMicrosoftConfig }),
 	useUpdateGoogleConfig: () => ({ mutateAsync: updateGoogleConfig }),
 	useUpdateOIDCConfig: () => ({ mutateAsync: updateOidcConfig }),
-	useDeleteOAuthConfig: () => ({ mutateAsync: vi.fn() }),
-	useTestOAuthConfig: () => ({ mutateAsync: vi.fn() }),
+	useDeleteOAuthConfig: () => ({ mutateAsync: deleteConfig }),
+	useTestOAuthConfig: () => ({ mutateAsync: testConfig }),
 }));
 
 describe("OAuth settings", () => {
@@ -108,6 +110,50 @@ describe("OAuth settings", () => {
 			);
 		},
 	);
+
+	it.each([
+		[0, "microsoft"],
+		[1, "google"],
+		[2, "oidc"],
+	] as const)("tests and removes provider %i as %s", async (index, provider) => {
+		configData.providers.forEach((item) => {
+			item.configured = true;
+		});
+		testConfig.mockResolvedValue({ success: false, message: "No route" });
+		deleteConfig.mockResolvedValue({});
+		const { user } = renderWithProviders(<OAuth />);
+
+		await user.click(
+			screen.getAllByRole("button", { name: "Test Connection" })[index]!,
+		);
+		expect(await screen.findByText("No route")).toBeVisible();
+		await user.click(
+			screen.getAllByRole("button", { name: "Remove" })[index]!,
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Remove Configuration" }),
+		);
+
+		await waitFor(() => expect(refetch).toHaveBeenCalledOnce());
+		const request = { params: { path: { provider } } };
+		expect(testConfig).toHaveBeenCalledExactlyOnceWith(request);
+		expect(deleteConfig).toHaveBeenCalledExactlyOnceWith(request);
+	});
+
+	it("discards a cancelled edit", async () => {
+		configData.providers.forEach((provider) => {
+			provider.configured = true;
+		});
+		const { user } = renderWithProviders(<OAuth />);
+		await user.click(screen.getAllByRole("button", { name: "Edit" })[0]!);
+		await user.clear(screen.getByLabelText("Tenant ID"));
+		await user.type(screen.getByLabelText("Client Secret"), "draft");
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await user.click(screen.getAllByRole("button", { name: "Edit" })[0]!);
+
+		expect(screen.getByLabelText("Tenant ID")).toHaveValue("organizations");
+		expect(screen.getByLabelText("Client Secret")).toHaveValue("");
+	});
 
 	it("saves custom scopes from the settings form", async () => {
 		configData.providers.forEach((provider) => {

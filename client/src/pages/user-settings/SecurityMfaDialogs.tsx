@@ -283,5 +283,3 @@ export function SecurityMfaDialogs({
 		</>
 	);
 }
-
-export default SecurityMfaDialogs;

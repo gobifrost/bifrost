@@ -303,5 +303,3 @@ export function SecurityPasskeyDialogs(props: SecurityPasskeyDialogsProps) {
 		</>
 	);
 }
-
-export default SecurityPasskeyDialogs;
