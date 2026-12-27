@@ -25,24 +25,6 @@ from src.services.oauth_provider import (
 
 logger = logging.getLogger(__name__)
 
-# Refresh interval and buffer - tokens expiring within (interval + buffer) will be refreshed
-OAUTH_REFRESH_INTERVAL_MINUTES = 15
-REFRESH_BUFFER_MINUTES = 5
-
-
-async def refresh_expiring_tokens() -> dict[str, Any]:
-    """
-    Refresh OAuth tokens that are about to expire.
-
-    Finds all tokens expiring before the next scheduled run (plus buffer)
-    and attempts to refresh them using their associated provider's configuration.
-
-    Returns:
-        Summary of refresh results
-    """
-    threshold = OAUTH_REFRESH_INTERVAL_MINUTES + REFRESH_BUFFER_MINUTES
-    return await run_refresh_job(trigger_type="automatic", refresh_threshold_minutes=threshold)
-
 
 async def run_refresh_job(
     trigger_type: str = "automatic",
@@ -59,7 +41,7 @@ async def run_refresh_job(
     Args:
         trigger_type: Type of trigger ("automatic" or "manual")
         trigger_user: Email of user who triggered (for manual triggers)
-        refresh_threshold_minutes: Threshold in minutes (default: 30 for automatic, None for manual refreshes all)
+        refresh_threshold_minutes: Refresh tokens expiring within this many minutes; None refreshes all
 
     Returns:
         Dictionary with job results

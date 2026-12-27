@@ -122,13 +122,13 @@ class TestAIUsageServiceIntegration:
         await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_get_cached_price_from_redis(
+    async def test_get_cached_pricing_from_redis(
         self,
         db_session: AsyncSession,
         redis_client,
     ):
         """Test pricing cache lookup from Redis."""
-        from src.services.ai_usage_service import get_cached_price, PRICING_KEY_PREFIX
+        from src.services.ai_usage_service import get_cached_pricing, PRICING_KEY_PREFIX
 
         # Pre-populate cache
         await redis_client.setex(
@@ -137,7 +137,7 @@ class TestAIUsageServiceIntegration:
             '{"input_price": "5.00", "output_price": "15.00"}',
         )
 
-        input_price, output_price = await get_cached_price(
+        input_price, output_price, _, _ = await get_cached_pricing(
             redis_client, db_session, "openai", "gpt-4o"
         )
 
@@ -148,13 +148,13 @@ class TestAIUsageServiceIntegration:
         await redis_client.delete(f"{PRICING_KEY_PREFIX}openai:gpt-4o")
 
     @pytest.mark.asyncio
-    async def test_get_cached_price_from_db(
+    async def test_get_cached_pricing_from_db(
         self,
         db_session: AsyncSession,
         redis_client,
     ):
         """Test pricing lookup falls back to database."""
-        from src.services.ai_usage_service import get_cached_price, PRICING_KEY_PREFIX
+        from src.services.ai_usage_service import get_cached_pricing, PRICING_KEY_PREFIX
 
         # Ensure no cache exists
         model_name = f"test-model-{uuid4()}"
@@ -172,7 +172,7 @@ class TestAIUsageServiceIntegration:
         await db_session.commit()
 
         # Should find it from DB
-        input_price, output_price = await get_cached_price(
+        input_price, output_price, _, _ = await get_cached_pricing(
             redis_client, db_session, "test-provider", model_name
         )
 
@@ -187,32 +187,6 @@ class TestAIUsageServiceIntegration:
         await redis_client.delete(cache_key)
         await db_session.delete(pricing)
         await db_session.commit()
-
-    @pytest.mark.asyncio
-    async def test_invalidate_usage_cache(
-        self,
-        redis_client,
-    ):
-        """Test invalidating usage cache."""
-        from src.services.ai_usage_service import (
-            invalidate_usage_cache,
-            USAGE_TOTALS_KEY_PREFIX,
-        )
-
-        test_execution_id = uuid4()
-
-        # Set up cache
-        cache_key = f"{USAGE_TOTALS_KEY_PREFIX}{test_execution_id}"
-        await redis_client.set(cache_key, '{"input_tokens": 1000}')
-
-        # Verify it exists
-        assert await redis_client.exists(cache_key)
-
-        # Invalidate
-        await invalidate_usage_cache(redis_client, execution_id=test_execution_id)
-
-        # Verify it's gone
-        assert not await redis_client.exists(cache_key)
 
     @pytest.mark.asyncio
     async def test_invalidate_pricing_cache(

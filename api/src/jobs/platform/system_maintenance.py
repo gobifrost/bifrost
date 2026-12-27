@@ -20,9 +20,14 @@ from src.scheduler.registry import ScheduledTaskOutcome
 from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
 
 
+# A sweep refreshes every token that would expire before the next one, plus a buffer.
+OAUTH_REFRESH_INTERVAL_MINUTES = 15
+REFRESH_BUFFER_MINUTES = 5
+
+
 class OAuthRefreshPayload(BaseModel):
     trigger_type: str = "automatic"
-    refresh_threshold_minutes: int | None = 20
+    refresh_threshold_minutes: int | None = OAUTH_REFRESH_INTERVAL_MINUTES + REFRESH_BUFFER_MINUTES
     token_id: UUID | None = None
 
 

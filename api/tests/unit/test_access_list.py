@@ -2270,8 +2270,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     ),
     "src.services.ai_usage_service._notify_missing_pricing": (1, "Notification de-duplication marker."),
     "src.services.ai_usage_service.get_cached_pricing": (1, "Model pricing cache."),
-    "src.services.ai_usage_service.get_usage_totals": (1, "AI usage totals cache."),
-    "src.services.ai_usage_service.get_used_models": (1, "Models seen in usage."),
     "src.services.embeddings.reindex.is_cancelled": (1, "Cancel flag; only stops a reindex."),
     "src.services.execution.autonomous_agent_executor.AutonomousAgentExecutor._check_cancelled": (
         1,
