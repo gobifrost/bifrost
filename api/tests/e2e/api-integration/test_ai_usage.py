@@ -15,96 +15,7 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.repositories.ai_usage import AIPricingRepository
-
-
-class TestAIPricingRepositoryIntegration:
-    """Integration tests for AIPricingRepository with real database."""
-
-    @pytest.mark.asyncio
-    async def test_create_and_get_pricing(self, db_session: AsyncSession):
-        """Test creating and retrieving pricing record."""
-        repo = AIPricingRepository(db_session)
-
-        # Create unique model name to avoid conflicts
-        model_name = f"test-model-{uuid4()}"
-
-        pricing = await repo.create_pricing(
-            provider="test-provider",
-            model=model_name,
-            input_price_per_million=Decimal("5.00"),
-            output_price_per_million=Decimal("15.00"),
-        )
-
-        assert pricing.id is not None
-        assert pricing.provider == "test-provider"
-        assert pricing.model == model_name
-        assert pricing.input_price_per_million == Decimal("5.00")
-        assert pricing.output_price_per_million == Decimal("15.00")
-
-        # Retrieve pricing
-        retrieved = await repo.get_by_model("test-provider", model_name)
-
-        assert retrieved is not None
-        assert retrieved.id == pricing.id
-        assert retrieved.input_price_per_million == Decimal("5.00")
-
-        # Cleanup
-        await db_session.delete(pricing)
-        await db_session.commit()
-
-    @pytest.mark.asyncio
-    async def test_update_pricing(self, db_session: AsyncSession):
-        """Test updating pricing record."""
-        repo = AIPricingRepository(db_session)
-
-        model_name = f"test-model-{uuid4()}"
-
-        pricing = await repo.create_pricing(
-            provider="test-provider",
-            model=model_name,
-            input_price_per_million=Decimal("5.00"),
-            output_price_per_million=Decimal("15.00"),
-        )
-
-        # Update pricing
-        updated = await repo.update_pricing(
-            pricing_id=pricing.id,
-            input_price_per_million=Decimal("6.00"),
-        )
-
-        assert updated is not None
-        assert updated.input_price_per_million == Decimal("6.00")
-        assert updated.output_price_per_million == Decimal("15.00")  # Unchanged
-
-        # Cleanup
-        await db_session.delete(pricing)
-        await db_session.commit()
-
-    @pytest.mark.asyncio
-    async def test_list_all_pricing(self, db_session: AsyncSession):
-        """Test listing all pricing records."""
-        repo = AIPricingRepository(db_session)
-
-        # Create test pricing
-        model_name = f"test-model-{uuid4()}"
-        pricing = await repo.create_pricing(
-            provider="test-provider",
-            model=model_name,
-            input_price_per_million=Decimal("5.00"),
-            output_price_per_million=Decimal("15.00"),
-        )
-
-        # List all
-        all_pricing = await repo.list_all()
-
-        assert len(all_pricing) >= 1
-        model_names = [p.model for p in all_pricing]
-        assert model_name in model_names
-
-        # Cleanup
-        await db_session.delete(pricing)
-        await db_session.commit()
+from src.models.orm.ai_usage import AIModelPricing
 
 
 class TestAIUsageServiceIntegration:
@@ -162,13 +73,13 @@ class TestAIUsageServiceIntegration:
         await redis_client.delete(cache_key)
 
         # Create pricing in DB
-        repo = AIPricingRepository(db_session)
-        pricing = await repo.create_pricing(
+        pricing = AIModelPricing(
             provider="test-provider",
             model=model_name,
             input_price_per_million=Decimal("7.00"),
             output_price_per_million=Decimal("21.00"),
         )
+        db_session.add(pricing)
         await db_session.commit()
 
         # Should find it from DB

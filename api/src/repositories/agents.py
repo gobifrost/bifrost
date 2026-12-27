@@ -148,33 +148,6 @@ class AgentRepository(OrgScopedRepository[Agent]):
         result = await self.session.execute(query)
         return list(result.scalars().unique().all())
 
-    async def get_agent(self, agent_id: UUID) -> Agent | None:
-        """
-        Get agent by ID with relationships loaded.
-
-        Note: This is a raw lookup without org scoping or role checks.
-        Access control should be performed at the caller level.
-
-        Args:
-            agent_id: Agent UUID
-
-        Returns:
-            Agent ORM object or None if not found
-        """
-        result = await self.session.execute(
-            select(self.model)
-            .options(
-                selectinload(self.model.tools),
-                selectinload(self.model.delegated_agents),
-                selectinload(self.model.delegated_agents).selectinload(Agent.roles),
-                selectinload(self.model.roles),
-                selectinload(self.model.owner),
-                selectinload(self.model.mcp_connections),
-            )
-            .where(self.model.id == agent_id)
-        )
-        return result.scalar_one_or_none()
-
     async def get_agent_with_access_check(self, agent_id: UUID) -> Agent | None:
         """
         Get agent by ID with access check, honoring the platform-admin bypass.
