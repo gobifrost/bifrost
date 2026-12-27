@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils";
 import { useEditorStore } from "@/stores/editorStore";
+import { useExecutionStreamStore } from "@/stores/executionStreamStore";
 import { RunPanel } from "./RunPanel";
 
 const appendTerminalOutput = vi.fn();
@@ -345,4 +346,73 @@ it("runs the editor workflow in the selected organization", async () => {
 			}),
 		),
 	);
+});
+
+function openScript() {
+	useEditorStore.setState((state) => ({
+		tabs: state.tabs.map((tab, index) =>
+			index === 1
+				? {
+						...tab,
+						file: {
+							...tab.file,
+							name: "adhoc.py",
+							path: "scripts/adhoc.py",
+							extension: ".py",
+						},
+					}
+				: tab,
+		),
+		activeTabIndex: 1,
+	}));
+}
+
+it("shows the output and variables of a script that finishes immediately", async () => {
+	openScript();
+	mutateAsync.mockResolvedValue({
+		execution_id: "run-1",
+		status: "Success",
+		logs: [{ message: "Done" }],
+		variables: { total: 3 },
+	});
+	const { user } = renderWithProviders(<RunPanel />);
+	await user.click(screen.getByRole("button", { name: "Run script" }));
+
+	expect(await screen.findByText("VARIABLES")).toBeVisible();
+	expect(appendTerminalOutput).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			status: "Success",
+			loggerOutput: [
+				expect.objectContaining({
+					level: "INFO",
+					message: "Done",
+					source: "script",
+				}),
+			],
+		}),
+	);
+	expect(useEditorStore.getState().currentStreamingExecutionId).toBeNull();
+	expect(screen.getByRole("button", { name: "Run script" })).toBeEnabled();
+});
+
+it("streams a script that is still running", async () => {
+	openScript();
+	mutateAsync.mockResolvedValue({ execution_id: "run-2", status: "Pending" });
+	const { user } = renderWithProviders(<RunPanel />);
+	await user.click(screen.getByRole("button", { name: "Run script" }));
+
+	await waitFor(() =>
+		expect(useEditorStore.getState().currentStreamingExecutionId).toBe(
+			"run-2",
+		),
+	);
+	expect(
+		useExecutionStreamStore.getState().streams["run-2"]?.streamingLogs,
+	).toEqual([
+		expect.objectContaining({
+			message: "Script execution started (ID: run-2)",
+		}),
+	]);
+	expect(screen.getByRole("button", { name: "Run script" })).toBeDisabled();
+	expect(appendTerminalOutput).not.toHaveBeenCalled();
 });

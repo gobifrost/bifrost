@@ -15,8 +15,6 @@ import type { CompilationError } from "./AppCodeEditor";
 export interface AppCodeEditorState {
 	/** Current source code */
 	source: string;
-	/** Compiled output (if successful) */
-	compiled: string | null;
 	/** Compilation errors */
 	errors: CompilationError[];
 	/** Whether there are unsaved changes */
@@ -30,18 +28,8 @@ export interface AppCodeEditorState {
 export interface UseAppCodeEditorOptions {
 	/** Initial source code */
 	initialSource: string;
-	/** Initial compiled code (optional) */
-	initialCompiled?: string;
-	/** Debounce delay for compilation (ms) — kept for API compat but unused */
-	compileDelay?: number;
 	/** Callback when save is triggered */
-	onSave?: (source: string, compiled: string) => void | Promise<void>;
-	/** Callback when compilation completes */
-	onCompile?: (
-		source: string,
-		compiled: string | null,
-		errors: CompilationError[],
-	) => void;
+	onSave?: (source: string) => void | Promise<void>;
 }
 
 export interface UseAppCodeEditorResult {
@@ -50,17 +38,9 @@ export interface UseAppCodeEditorResult {
 	/** Update the source code */
 	setSource: (source: string) => void;
 	/** Load saved source into the editor without marking it dirty. */
-	loadSource: (source: string, compiled?: string | null) => void;
-	/** Update the compiled output (e.g. after server-side compilation) */
-	setCompiled: (compiled: string | null) => void;
+	loadSource: (source: string) => void;
 	/** Trigger an immediate save */
 	save: () => Promise<void>;
-	/** Trigger an immediate compile (no-op, kept for API compat) */
-	compile: () => void;
-	/** Reset to initial state */
-	reset: () => void;
-	/** Mark as saved (clears unsaved flag) */
-	markSaved: () => void;
 }
 
 /**
@@ -73,22 +53,18 @@ export interface UseAppCodeEditorResult {
  * ```tsx
  * const { state, setSource, save } = useAppCodeEditor({
  *   initialSource: 'return <div>Hello</div>;',
- *   onSave: async (source, compiled) => {
- *     await api.saveFile(fileId, source, compiled);
+ *   onSave: async (source) => {
+ *     await api.saveFile(fileId, source);
  *   }
  * });
  * ```
  */
 export function useAppCodeEditor({
 	initialSource,
-	initialCompiled,
-	compileDelay: _compileDelay = 500,
 	onSave,
-	onCompile: _onCompile,
 }: UseAppCodeEditorOptions): UseAppCodeEditorResult {
 	const [state, setState] = useState<AppCodeEditorState>(() => ({
 		source: initialSource,
-		compiled: initialCompiled ?? null,
 		errors: [],
 		hasUnsavedChanges: false,
 		isCompiling: false,
@@ -96,12 +72,6 @@ export function useAppCodeEditor({
 	}));
 
 	const isSavingRef = useRef(false);
-
-	// compile() is now a no-op — compilation happens server-side on save
-	const compile = useCallback(() => {
-		// Server-side compilation happens via the save flow.
-		// This is kept for API compatibility but does nothing.
-	}, []);
 
 	// Update source code — just track changes, no compilation
 	const setSource = useCallback((newSource: string) => {
@@ -117,23 +87,14 @@ export function useAppCodeEditor({
 	}, []);
 
 	// Load saved source without flagging the buffer dirty.
-	const loadSource = useCallback(
-		(source: string, compiled?: string | null) => {
-			setState({
-				source,
-				compiled: compiled ?? null,
-				errors: [],
-				hasUnsavedChanges: false,
-				isCompiling: false,
-				saveError: null,
-			});
-		},
-		[],
-	);
-
-	// Update compiled output (e.g. after server returns compiled code)
-	const setCompiled = useCallback((compiled: string | null) => {
-		setState((prev) => ({ ...prev, compiled }));
+	const loadSource = useCallback((source: string) => {
+		setState({
+			source,
+			errors: [],
+			hasUnsavedChanges: false,
+			isCompiling: false,
+			saveError: null,
+		});
 	}, []);
 
 	// Save: send source to server (compilation happens server-side)
@@ -144,7 +105,7 @@ export function useAppCodeEditor({
 		setState((prev) => ({ ...prev, isCompiling: true, saveError: null }));
 
 		try {
-			await onSave?.(state.source, state.compiled ?? state.source);
+			await onSave?.(state.source);
 			setState((prev) => ({
 				...prev,
 				hasUnsavedChanges: prev.source !== state.source,
@@ -161,33 +122,12 @@ export function useAppCodeEditor({
 		} finally {
 			isSavingRef.current = false;
 		}
-	}, [state.source, state.compiled, onSave]);
-
-	// Reset to initial state
-	const reset = useCallback(() => {
-		setState({
-			source: initialSource,
-			compiled: initialCompiled ?? null,
-			errors: [],
-			hasUnsavedChanges: false,
-			isCompiling: false,
-			saveError: null,
-		});
-	}, [initialSource, initialCompiled]);
-
-	// Mark as saved
-	const markSaved = useCallback(() => {
-		setState((prev) => ({ ...prev, hasUnsavedChanges: false }));
-	}, []);
+	}, [state.source, onSave]);
 
 	return {
 		state,
 		setSource,
 		loadSource,
-		setCompiled,
 		save,
-		compile,
-		reset,
-		markSaved,
 	};
 }

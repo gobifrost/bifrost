@@ -37,8 +37,6 @@ export interface FileNode {
 export interface FileTreeNode extends FileNode {
 	/** Nesting level (0 = root) */
 	level: number;
-	/** Child nodes (for folders) */
-	children?: FileTreeNode[];
 }
 
 /**
@@ -163,8 +161,6 @@ export type PathValidator = (path: string) => PathValidationResult;
  * Configuration for file tree behavior
  */
 export interface FileTreeConfig {
-	/** Enable drag-and-drop file uploads from desktop */
-	enableUpload?: boolean;
 	/** Enable drag-and-drop reordering/moving */
 	enableDragMove?: boolean;
 	/** Enable create file/folder operations */

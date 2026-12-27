@@ -13,9 +13,10 @@ const TERMINAL_STATUSES = new Set([
 ]);
 
 export class GitOpError extends Error {
-	data: Record<string, unknown> | undefined;
+	/** Result payload of the failed operation; its shape depends on the operation. */
+	data: unknown;
 
-	constructor(message: string, data?: Record<string, unknown>) {
+	constructor(message: string, data?: unknown) {
 		super(message);
 		this.name = "GitOpError";
 		this.data = data;

@@ -110,10 +110,8 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 
 	type DetectedItem = {
 		type: "workflow" | "script" | null;
-		// For executables: can have multiple per file (workflows, tools, data providers)
+		// Can have multiple per file (workflows, tools, data providers)
 		workflows?: WorkflowMetadata[];
-		// First matching executable for convenience
-		metadata?: WorkflowMetadata;
 	};
 
 	// Detect file type entirely from props/data — no state needed since the
@@ -123,59 +121,16 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 			return { type: null };
 		}
 
-		// Fast path: Check entity_type flag from file metadata
-		// entity_type="workflow" covers both workflows and data providers (consolidated)
-		if (openFile.entity_type === "workflow") {
-			// If we have entity_id, look up directly
-			if (openFile.entity_id && metadata?.workflows) {
-				const directMatch = metadata.workflows.find(
-					(w: WorkflowMetadata) => w.id === openFile.entity_id,
-				);
-				if (directMatch) {
-					const matchingWorkflows = metadata.workflows.filter(
-						(w: WorkflowMetadata) =>
-							w.relative_file_path === openFile.path ||
-							w.source_file_path?.endsWith(openFile.path),
-					);
-					return {
-						type: "workflow",
-						workflows: matchingWorkflows,
-						metadata: directMatch,
-					};
-				}
-			}
+		const workflows = (metadata?.workflows ?? []).filter(
+			(w: WorkflowMetadata) =>
+				w.relative_file_path === openFile.path ||
+				w.source_file_path?.endsWith(openFile.path),
+		);
 
-			// Fallback: Look up ALL matching executables for this file
-			const matchingWorkflows =
-				metadata?.workflows?.filter(
-					(w: WorkflowMetadata) =>
-						w.relative_file_path === openFile.path ||
-						w.source_file_path?.endsWith(openFile.path),
-				) || [];
-
-			return {
-				type: "workflow",
-				workflows: matchingWorkflows,
-				metadata: matchingWorkflows[0],
-			};
-		}
-
-		// Slow path: File doesn't have entity_type set, check metadata (back-compat)
-		if (metadata) {
-			const matchingWorkflows =
-				metadata.workflows?.filter(
-					(w: WorkflowMetadata) =>
-						w.relative_file_path === openFile.path ||
-						w.source_file_path?.endsWith(openFile.path),
-				) || [];
-
-			if (matchingWorkflows.length > 0) {
-				return {
-					type: "workflow",
-					workflows: matchingWorkflows,
-					metadata: matchingWorkflows[0],
-				};
-			}
+		// entity_type="workflow" covers both workflows and data providers.
+		// Files without it still count when the metadata lists them.
+		if (openFile.entity_type === "workflow" || workflows.length > 0) {
+			return { type: "workflow", workflows };
 		}
 
 		// Otherwise it's a regular script
@@ -360,6 +315,79 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 		return detectedItem.workflows.find((w) => w.id === selectedWorkflowId);
 	}, [selectedWorkflowId, detectedItem.workflows]);
 
+	/**
+	 * Show the outcome of a run that finished within the request (its logs are
+	 * in the response). Returns false when the run is still going.
+	 */
+	const showFinishedRun = useCallback(
+		(result: WorkflowExecutionResponse, source: "script" | "workflow") => {
+			if (!result.logs?.length) return false;
+			appendTerminalOutput({
+				loggerOutput: result.logs.map(
+					(log): LogEntry => ({
+						level: String(log["level"] || "INFO"),
+						message: String(log["message"] || ""),
+						timestamp: log["timestamp"]
+							? String(log["timestamp"])
+							: new Date().toISOString(),
+						source: String(log["source"] || source),
+					}),
+				),
+				variables: {},
+				status: result.status || "Unknown",
+				error: result.error || undefined,
+			});
+			setLastExecutionVariables(result.variables ?? {});
+			setIsExecuting(false);
+			setRetryRun(null);
+			setRunError(null);
+			return true;
+		},
+		[appendTerminalOutput],
+	);
+
+	/** Stream a queued run. isExecuting stays true until the stream completes. */
+	const followRun = useCallback(
+		(executionId: string, startedMessage: string) => {
+			const store = useExecutionStreamStore.getState();
+			store.startStreaming(executionId, "Running");
+			store.appendLog(executionId, {
+				level: "INFO",
+				message: startedMessage,
+				timestamp: new Date().toISOString(),
+			});
+			setCurrentExecutionId(executionId);
+			setCurrentStreamingExecutionId(executionId);
+		},
+		[setCurrentStreamingExecutionId],
+	);
+
+	/** Report a run that could not be submitted (no toast: the terminal and alert show it). */
+	const showRunFailure = useCallback(
+		(error: unknown, kind: "script" | "workflow") => {
+			setIsExecuting(false);
+			const errorMessage = getErrorMessage(
+				error,
+				"Unknown error occurred",
+			);
+			setRunError(`Could not execute ${kind}. ${errorMessage}`);
+			appendTerminalOutput({
+				loggerOutput: [
+					{
+						level: "ERROR",
+						message: `Failed to execute ${kind}: ${errorMessage}`,
+						source: "system",
+						timestamp: new Date().toISOString(),
+					},
+				],
+				variables: {},
+				status: "Failed",
+				error: undefined,
+			});
+		},
+		[appendTerminalOutput],
+	);
+
 	const handleExecuteScript = useCallback(async () => {
 		if (!openFile || !fileContent) {
 			toast.error("No file content to execute");
@@ -389,103 +417,37 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 				},
 			})) as WorkflowExecutionResponse;
 
-			// For synchronous executions, logs come back immediately in the response
-			// Display them directly instead of waiting for streaming
-			if (result.logs && result.logs.length > 0) {
-				appendTerminalOutput({
-					loggerOutput: result.logs.map(
-						(log: Record<string, unknown>) => {
-							const logEntry: LogEntry = {
-								level: String(log["level"] || "INFO"),
-								message: String(log["message"] || ""),
-								timestamp: log["timestamp"]
-									? String(log["timestamp"])
-									: new Date().toISOString(),
-								source: String(log["source"] || "script"),
-							};
-							return logEntry;
-						},
-					),
-					variables: {},
-					status: result.status || "Unknown",
-					error: result.error || undefined,
-				});
-				// Set variables directly for synchronous execution
-				setLastExecutionVariables(
-					(result.variables as Record<string, unknown>) || {},
+			if (!showFinishedRun(result, "script")) {
+				followRun(
+					result.execution_id,
+					`Script execution started (ID: ${result.execution_id})`,
 				);
-				// Synchronous execution - done immediately
-				setIsExecuting(false);
-				setRetryRun(null);
-				setRunError(null);
-
-				// Show completion toast for sync execution
-				if (result.status === "Success") {
-					toast.success("Script executed successfully", {
-						description: result.duration_ms
-							? `Completed in ${result.duration_ms}ms`
-							: undefined,
-					});
-				} else {
-					toast.error("Script execution failed", {
-						description: result.error || "Unknown error",
-					});
-				}
-			} else {
-				// No immediate logs - this is an async execution
-				// Enable streaming for this execution
-				// Keep isExecuting true - it will be cleared when streaming completes
-
-				// Initialize the stream in the store and add "started" message
-				const store = useExecutionStreamStore.getState();
-				store.startStreaming(result.execution_id, "Running");
-				store.appendLog(result.execution_id, {
-					level: "INFO",
-					message: `Script execution started (ID: ${result.execution_id})`,
-					timestamp: new Date().toISOString(),
+			} else if (result.status === "Success") {
+				toast.success("Script executed successfully", {
+					description: result.duration_ms
+						? `Completed in ${result.duration_ms}ms`
+						: undefined,
 				});
-
-				// Set execution ID to trigger useExecutionStream hook
-				setCurrentExecutionId(result.execution_id);
-				setCurrentStreamingExecutionId(result.execution_id);
+			} else {
+				toast.error("Script execution failed", {
+					description: result.error || "Unknown error",
+				});
 			}
 		} catch (error) {
-			// On error, clear executing state and show in terminal
-			setIsExecuting(false);
-
-			// Push error to terminal (no toast - terminal is the primary feedback)
-			const errorMessage = getErrorMessage(
-				error,
-				"Unknown error occurred",
-			);
-			setRunError(`Could not execute script. ${errorMessage}`);
-			appendTerminalOutput({
-				loggerOutput: [
-					{
-						level: "ERROR",
-						message: `Failed to execute script: ${errorMessage}`,
-						source: "system",
-						timestamp: new Date().toISOString(),
-					},
-				],
-				variables: {},
-				status: "Failed",
-				error: undefined,
-			});
+			showRunFailure(error, "script");
 		}
 	}, [
 		openFile,
 		fileContent,
 		executeWorkflow,
-		appendTerminalOutput,
-		setCurrentStreamingExecutionId,
+		showFinishedRun,
+		followRun,
+		showRunFailure,
 	]);
 
 	const handleExecuteWorkflow = async (params: Record<string, unknown>) => {
 		// Use selectedWorkflow (derived from selectedWorkflowId) for execution
 		if (detectedItem.type !== "workflow" || !selectedWorkflow) return;
-
-		performance.mark("workflow-execute-start");
 
 		setIsExecuting(true);
 		setRunError(null);
@@ -504,92 +466,20 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 				},
 			})) as WorkflowExecutionResponse;
 
-			performance.mark("workflow-execute-end");
-			performance.measure(
-				"workflow-execute",
-				"workflow-execute-start",
-				"workflow-execute-end",
-			);
-
-			// For synchronous executions, logs come back immediately in the response
-			// Display them directly instead of waiting for streaming
-			if (result.logs && result.logs.length > 0) {
-				appendTerminalOutput({
-					loggerOutput: result.logs.map(
-						(log: Record<string, unknown>) => {
-							const logEntry: LogEntry = {
-								level: String(log["level"] || "INFO"),
-								message: String(log["message"] || ""),
-								timestamp: log["timestamp"]
-									? String(log["timestamp"])
-									: new Date().toISOString(),
-								source: String(log["source"] || "workflow"),
-							};
-							return logEntry;
-						},
-					),
-					variables: {},
-					status: result.status || "Unknown",
-					error: result.error || undefined,
-				});
-				// Set variables directly for synchronous execution
-				setLastExecutionVariables(
-					(result.variables as Record<string, unknown>) || {},
+			if (!showFinishedRun(result, "workflow")) {
+				followRun(
+					result.execution_id,
+					`Workflow execution started: [View Details](/history/${result.execution_id})`,
 				);
-				// Synchronous execution - done immediately
-				setIsExecuting(false);
-				setRetryRun(null);
-				setRunError(null);
-
-				// Show completion toast for sync execution
-				if (result.status === "Success") {
-					toast.success("Workflow executed successfully");
-				} else if (result.status === "Failed") {
-					toast.error("Workflow execution failed", {
-						description: result.error || undefined,
-					});
-				}
-			} else {
-				// No immediate logs - this is an async execution
-				// Enable streaming for this execution
-				// Keep isExecuting true - it will be cleared when streaming completes
-
-				// Initialize the stream in the store and add "started" message
-				const store = useExecutionStreamStore.getState();
-				store.startStreaming(result.execution_id, "Running");
-				store.appendLog(result.execution_id, {
-					level: "INFO",
-					message: `Workflow execution started: [View Details](/history/${result.execution_id})`,
-					timestamp: new Date().toISOString(),
+			} else if (result.status === "Success") {
+				toast.success("Workflow executed successfully");
+			} else if (result.status === "Failed") {
+				toast.error("Workflow execution failed", {
+					description: result.error || undefined,
 				});
-
-				// Set execution ID to trigger useExecutionStream hook
-				setCurrentExecutionId(result.execution_id);
-				setCurrentStreamingExecutionId(result.execution_id);
 			}
 		} catch (error) {
-			// On error, clear executing state and show in terminal
-			setIsExecuting(false);
-
-			// Push error to terminal (no toast - terminal is the primary feedback)
-			const errorMessage = getErrorMessage(
-				error,
-				"Unknown error occurred",
-			);
-			setRunError(`Could not execute workflow. ${errorMessage}`);
-			appendTerminalOutput({
-				loggerOutput: [
-					{
-						level: "ERROR",
-						message: `Failed to execute workflow: ${errorMessage}`,
-						source: "system",
-						timestamp: new Date().toISOString(),
-					},
-				],
-				variables: {},
-				status: "Failed",
-				error: undefined,
-			});
+			showRunFailure(error, "workflow");
 		}
 	};
 
@@ -712,7 +602,6 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 				error: result.valid ? undefined : "Validation failed",
 			});
 		} catch (error) {
-			setIsValidating(false);
 			toast.error("Failed to validate workflow", {
 				description:
 					error instanceof Error ? error.message : String(error),
@@ -975,34 +864,6 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 								Select a workflow to see its parameters
 							</div>
 						) : null}
-
-						{/* Variables Section - show from last execution */}
-						{Object.keys(lastExecutionVariables).length > 0 && (
-							<div className="border-t">
-								<button
-									onClick={() =>
-										setVariablesExpanded(!variablesExpanded)
-									}
-									className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors"
-								>
-									<span className="text-sm font-medium">
-										VARIABLES
-									</span>
-									{variablesExpanded ? (
-										<ChevronDown className="h-4 w-4 text-muted-foreground" />
-									) : (
-										<ChevronRight className="h-4 w-4 text-muted-foreground" />
-									)}
-								</button>
-								{variablesExpanded && (
-									<div className="py-2 px-3 overflow-x-auto">
-										<VariablesTreeView
-											data={lastExecutionVariables}
-										/>
-									</div>
-								)}
-							</div>
-						)}
 					</>
 				)}
 
@@ -1054,35 +915,35 @@ export function RunPanel({ executeRef }: RunPanelProps) {
 								</div>
 							</div>
 						</div>
+					</>
+				)}
 
-						{/* Variables Section - show from last execution */}
-						{Object.keys(lastExecutionVariables).length > 0 && (
-							<div className="border-t">
-								<button
-									onClick={() =>
-										setVariablesExpanded(!variablesExpanded)
-									}
-									className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors"
-								>
-									<span className="text-sm font-medium">
-										VARIABLES
-									</span>
-									{variablesExpanded ? (
-										<ChevronDown className="h-4 w-4 text-muted-foreground" />
-									) : (
-										<ChevronRight className="h-4 w-4 text-muted-foreground" />
-									)}
-								</button>
-								{variablesExpanded && (
-									<div className="py-2 px-3 overflow-x-auto">
-										<VariablesTreeView
-											data={lastExecutionVariables}
-										/>
-									</div>
-								)}
+				{/* Variables Section - show from last execution */}
+				{Object.keys(lastExecutionVariables).length > 0 && (
+					<div className="border-t">
+						<button
+							onClick={() =>
+								setVariablesExpanded(!variablesExpanded)
+							}
+							className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors"
+						>
+							<span className="text-sm font-medium">
+								VARIABLES
+							</span>
+							{variablesExpanded ? (
+								<ChevronDown className="h-4 w-4 text-muted-foreground" />
+							) : (
+								<ChevronRight className="h-4 w-4 text-muted-foreground" />
+							)}
+						</button>
+						{variablesExpanded && (
+							<div className="py-2 px-3 overflow-x-auto">
+								<VariablesTreeView
+									data={lastExecutionVariables}
+								/>
 							</div>
 						)}
-					</>
+					</div>
 				)}
 			</div>
 		</div>

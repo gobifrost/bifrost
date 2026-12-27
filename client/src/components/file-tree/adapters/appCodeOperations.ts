@@ -6,15 +6,10 @@
  */
 
 import { authFetch } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 import type { FileNode, FileContent, FileOperations } from "../types";
 
-/**
- * App code file from API response
- */
-interface AppCodeFileResponse {
-	path: string;
-	source: string;
-}
+type AppCodeFileResponse = components["schemas"]["SimpleFileResponse"];
 
 /**
  * Convert app code file response to FileNode

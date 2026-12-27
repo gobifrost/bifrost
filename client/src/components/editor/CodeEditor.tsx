@@ -10,7 +10,6 @@ import { reconcileActiveEditorConflict } from "@/lib/reconcile-editor-conflict";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useCmdCtrlShortcut } from "@/contexts/KeyboardContext";
 import { fileService } from "@/services/fileService";
-import type { FileDiagnostic } from "@/stores/editorStore";
 import { Loader2, FileIcon } from "lucide-react";
 import { toast } from "sonner";
 import type * as Monaco from "monaco-editor";
@@ -48,7 +47,6 @@ export function CodeEditor() {
 	const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
 	const monacoRef = useRef<typeof Monaco | null>(null);
 	const themeCleanupRef = useRef<(() => void) | null>(null);
-	const conflictDisposableRef = useRef<Monaco.IDisposable | null>(null);
 
 	// Indexing state for blocking overlay during ID injection
 	const isIndexing = useEditorStore((state) => state.isIndexing);
@@ -169,10 +167,7 @@ export function CodeEditor() {
 			);
 
 			// Store diagnostics in tab state - the useEffect watching diagnostics will apply to Monaco
-			setDiagnostics(
-				activeTabIndex,
-				response.diagnostics as FileDiagnostic[] | undefined,
-			);
+			setDiagnostics(activeTabIndex, response.diagnostics);
 
 			markSaved();
 
@@ -309,9 +304,6 @@ export function CodeEditor() {
 				window.dispatchEvent(event);
 			}
 		});
-
-		// We no longer need to apply conflict decorations since markers aren't written to files
-		// The conflict resolution is handled via the banner component
 	};
 
 	const handleEditorChange = (value: string | undefined) => {
@@ -388,16 +380,6 @@ export function CodeEditor() {
 			);
 		}
 	}, [diagnostics]);
-
-	// Cleanup conflict resolution when component unmounts or file changes
-	useEffect(() => {
-		return () => {
-			if (conflictDisposableRef.current) {
-				conflictDisposableRef.current.dispose();
-				conflictDisposableRef.current = null;
-			}
-		};
-	}, [openFile?.path]);
 
 	// Handle pending line reveal (scroll to specific line after file loads)
 	useEffect(() => {
@@ -525,9 +507,6 @@ export function CodeEditor() {
 			await resolveEditorConflict(openFile.path, gitConflict, choice);
 
 			toast.success("Conflict resolved");
-
-			// Trigger a custom event to refresh source control status
-			window.dispatchEvent(new CustomEvent("git-status-changed"));
 		} catch (error) {
 			toast.error("Failed to resolve conflict", {
 				description:
@@ -618,7 +597,7 @@ export function CodeEditor() {
 							autoFindInSelection: "never",
 						},
 
-						// Code lens (for conflict resolution buttons)
+						// Code lens (Register buttons on workflow decorators)
 						codeLens: true,
 
 						readOnly: isIndexing,

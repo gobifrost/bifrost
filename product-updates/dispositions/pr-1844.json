@@ -1,0 +1,12 @@
+{
+  "key": "pr:1844",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused code editor code is removed and repeated handling is shared. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1844"
+    ]
+  }
+}

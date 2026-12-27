@@ -65,7 +65,6 @@ import type {
 	FileIconResolver,
 	EditorCallbacks,
 	FileTreeConfig,
-	FileOperations,
 	PathValidator,
 } from "./types";
 
@@ -82,7 +81,6 @@ type ResolvedConfig = Omit<Required<FileTreeConfig>, "pathValidator"> & {
  * Default configuration for file tree behavior
  */
 const DEFAULT_CONFIG: ResolvedConfig = {
-	enableUpload: false, // Disabled by default - workspace adapter enables it
 	enableDragMove: true,
 	enableCreate: true,
 	enableRename: true,
@@ -141,12 +139,6 @@ export function FileTree({
 
 	const inputRef = useRef<HTMLInputElement>(null);
 	const renameInputRef = useRef<HTMLInputElement>(null);
-
-	// Ref for stable access to files without including in dependency arrays
-	const filesRef = useRef(files);
-	useEffect(() => {
-		filesRef.current = files;
-	}, [files]);
 
 	// Load root directory on mount
 	useEffect(() => {
@@ -270,25 +262,7 @@ export function FileTree({
 			}
 
 			// Reload the parent folder to show the new item
-			let parentPath = creatingInFolder || "";
-
-			// If creating at root level and first item is an org container,
-			// reload that container instead (org-scoped file tree)
-			// Use filesRef.current for stable access without triggering callback recreation
-			if (
-				!creatingInFolder &&
-				filesRef.current.length > 0 &&
-				filesRef.current[0].path.startsWith("org:")
-			) {
-				// Find the first expanded org container, or default to first one
-				const expandedOrg = filesRef.current.find(
-					(f) =>
-						f.path.startsWith("org:") && isFolderExpanded(f.path),
-				);
-				parentPath = expandedOrg?.path || filesRef.current[0].path;
-			}
-
-			await loadFiles(parentPath);
+			await loadFiles(creatingInFolder || "");
 
 			setCreatingItem(null);
 			setNewItemName("");
@@ -307,7 +281,6 @@ export function FileTree({
 		loadFiles,
 		operations,
 		config,
-		isFolderExpanded,
 	]);
 
 	// Focus input when creating new item
@@ -1138,15 +1111,6 @@ const FileTreeItem = memo(function FileTreeItem({
 		</div>
 	);
 });
-
-// Re-export types for convenience
-export type {
-	FileNode,
-	FileTreeNode,
-	FileOperations,
-	EditorCallbacks,
-	FileTreeConfig,
-};
 
 /** Shared action definitions for the row button and desktop context menu. */
 function FileTreeActionItems({
