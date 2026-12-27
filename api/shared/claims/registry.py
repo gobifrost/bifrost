@@ -1,22 +1,10 @@
-"""Org-level claim registry helpers: load, dependency graph, cycle detection."""
+"""Org-level claim registry helpers: dependency graph, cycle detection."""
 
 from __future__ import annotations
 
 from typing import Iterable
-from uuid import UUID
-
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from src.models.contracts.claims import CustomClaim as CustomClaimDTO
-from src.models.orm.custom_claims import CustomClaim as CustomClaimORM
-
-
-def load_org_claims(db: Session, organization_id: UUID) -> dict[str, CustomClaimDTO]:
-    rows = db.execute(
-        select(CustomClaimORM).where(CustomClaimORM.organization_id == organization_id)
-    ).scalars().all()
-    return {r.name: CustomClaimDTO.model_validate(r) for r in rows}
 
 
 def referenced_claim_names(where: object | None) -> set[str]:
