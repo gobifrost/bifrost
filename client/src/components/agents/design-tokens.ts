@@ -28,10 +28,6 @@ export const TYPE_SMALL = "text-[12.5px]";
 export const TYPE_LABEL_UPPERCASE =
 	"text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground";
 
-/** Pane label within a workbench column (slightly larger than `TYPE_LABEL_UPPERCASE`). */
-export const TYPE_PANE_LABEL =
-	"text-xs font-semibold uppercase tracking-wider text-muted-foreground";
-
 /** 22px stat value — `.stat-value` */
 export const TYPE_STAT_VALUE =
 	"text-[22px] font-semibold leading-tight tracking-tight tabular-nums";
@@ -53,14 +49,8 @@ export const TYPE_MONO = "font-mono text-[12.5px]";
 /** 16px — between cards in a column (`.grid { gap: 16px }`) */
 export const GAP_CARD = "gap-4";
 
-/** 12px — between card subsections (header → body, 3-col mini-stat grid) */
-export const GAP_SUBSECTION = "gap-3";
-
 /** 6px — between label and value (stat label → stat value) */
 export const GAP_LABEL_VALUE = "gap-1.5";
-
-/** 4px — between value and delta line */
-export const GAP_VALUE_DELTA = "gap-1";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Radius
@@ -69,22 +59,12 @@ export const GAP_VALUE_DELTA = "gap-1";
 /** Ordinary content surface. */
 export const RADIUS_CARD = "rounded-[var(--bf-radius-surface)]";
 
-/** Nested content surface. */
-export const RADIUS_INNER = "rounded-[var(--bf-radius-surface)]";
-
-/** 6px — small buttons, inputs, tab items */
-export const RADIUS_BUTTON = "rounded-[var(--bf-radius-control)]";
-
 // ──────────────────────────────────────────────────────────────────────────
 // Card surface — the repeated base container
 // ──────────────────────────────────────────────────────────────────────────
 
 /** Inset outline stays visible against bounded scroll-container edges. Add padding separately. */
 export const CARD_SURFACE = `${RADIUS_CARD} bg-card ring-1 ring-inset ring-border`;
-
-/** Hover feedback without moving content. */
-export const CARD_HOVER =
-	"transition-colors duration-[var(--bf-motion-feedback)] hover:ring-primary/40 motion-reduce:transition-none";
 
 /** Card header strip — 14px/16px vertical/horizontal, border-b. */
 export const CARD_HEADER = "border-b px-4 py-3";
@@ -101,21 +81,13 @@ export const TONE_UP = "text-[var(--bf-success)]";
 /** Down/error delta — rose. */
 export const TONE_DOWN = "text-[var(--bf-danger)]";
 /** Warning — yellow. */
-export const TONE_WARN = "text-[var(--bf-warning)]";
+const TONE_WARN = "text-[var(--bf-warning)]";
 /** Muted — default delta tone. */
 export const TONE_MUTED = "text-muted-foreground";
 
 /** Status pill — soft green (Active badge). */
 export const PILL_ACTIVE =
 	"inline-flex items-center gap-1 rounded-[var(--bf-radius-control)] bg-[var(--bf-success)]/10 px-2 py-0.5 text-[11.5px] font-medium text-[var(--bf-success)]";
-
-/** Status pill — soft rose (Failed / flagged). */
-export const PILL_ROSE =
-	"inline-flex items-center gap-1 rounded-[var(--bf-radius-control)] bg-[var(--bf-danger)]/10 px-2 py-0.5 text-[11.5px] font-medium text-[var(--bf-danger)]";
-
-/** Status pill — soft yellow (Queued / in-progress). */
-export const PILL_YELLOW =
-	"inline-flex items-center gap-1 rounded-[var(--bf-radius-control)] bg-[var(--bf-warning)]/10 px-2 py-0.5 text-[11.5px] font-medium text-[var(--bf-warning)]";
 
 /** Outlined channel / meta chip — transparent bg, muted text. */
 export const CHIP_OUTLINE =

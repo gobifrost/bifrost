@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+	useEffect,
+	useRef,
+	useState,
+	type ReactNode,
+	type RefObject,
+} from "react";
 import {
 	AlertDialog,
 	AlertDialogCancel,
@@ -12,13 +18,30 @@ import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/api-error";
 import { useDialogReturnFocus } from "@/hooks/useDialogReturnFocus";
 
-export function ConfigDeleteDialog({
-	name,
+/**
+ * Confirms one async action. Stays open and locked while `onConfirm` runs, and
+ * shows a rejection in place so the user can try again. The caller closes it.
+ */
+export function ConfirmActionDialog({
+	title,
+	description,
+	errorTitle,
+	action,
+	pendingAction,
+	retryAction = action,
+	destructive = true,
 	onConfirm,
 	onOpenChange,
 	returnFocusRef,
 }: {
-	name: string;
+	title: string;
+	description: ReactNode;
+	errorTitle: string;
+	action: string;
+	pendingAction: string;
+	/** Button label after a failed attempt. */
+	retryAction?: string;
+	destructive?: boolean;
 	onConfirm: () => Promise<void>;
 	onOpenChange: (open: boolean) => void;
 	returnFocusRef?: RefObject<HTMLElement | null>;
@@ -68,11 +91,9 @@ export function ConfigDeleteDialog({
 				}}
 			>
 				<AlertDialogHeader>
-					<AlertDialogTitle>Delete configuration</AlertDialogTitle>
+					<AlertDialogTitle>{title}</AlertDialogTitle>
 					<AlertDialogDescription className="[overflow-wrap:anywhere]">
-						Delete “{name}”? Workflows using this key may fail
-						afterward. Search your workflow code for this key before
-						deleting it. This cannot be undone.
+						{description}
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				{error && (
@@ -83,7 +104,7 @@ export function ConfigDeleteDialog({
 						className="rounded-[var(--bf-radius-surface)] border border-destructive/30 bg-destructive/5 p-3 text-sm outline-none [overflow-wrap:anywhere]"
 					>
 						<p className="font-medium text-destructive">
-							Configuration could not be deleted
+							{errorTitle}
 						</p>
 						<p className="mt-1 text-muted-foreground">{error}</p>
 					</div>
@@ -93,12 +114,12 @@ export function ConfigDeleteDialog({
 						Cancel
 					</AlertDialogCancel>
 					<Button
-						variant="destructive"
+						variant={destructive ? "destructive" : "default"}
 						disabled={pending}
 						className="min-h-11"
 						onClick={() => void confirm()}
 					>
-						{pending ? "Deleting…" : "Delete configuration"}
+						{pending ? pendingAction : error ? retryAction : action}
 					</Button>
 				</AlertDialogFooter>
 			</AlertDialogContent>

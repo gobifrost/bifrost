@@ -15,7 +15,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { ConfigDeleteDialog } from "@/components/config/ConfigDeleteDialog";
+import { ConfirmActionDialog } from "@/components/common/ConfirmActionDialog";
 import {
 	DataTable,
 	DataTableBody,
@@ -648,8 +648,12 @@ export function Config() {
 			/>
 
 			{deleteDialogOpen && configToDelete && (
-				<ConfigDeleteDialog
-					name={configToDelete.key}
+				<ConfirmActionDialog
+					title="Delete configuration"
+					description={`Delete “${configToDelete.key}”? Workflows using this key may fail afterward. Search your workflow code for this key before deleting it. This cannot be undone.`}
+					errorTitle="Configuration could not be deleted"
+					action="Delete configuration"
+					pendingAction="Deleting…"
 					onOpenChange={setDeleteDialogOpen}
 					onConfirm={handleConfirmDelete}
 					returnFocusRef={addButtonRef}

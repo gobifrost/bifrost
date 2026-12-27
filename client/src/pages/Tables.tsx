@@ -7,7 +7,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Database, Download, Plus, RefreshCw, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { TableDeleteDialog } from "./tables/TableDeleteDialog";
+import { ConfirmActionDialog } from "@/components/common/ConfirmActionDialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -592,8 +592,12 @@ export function Tables() {
 			/>
 
 			{isDeleteDialogOpen && tableToDelete && (
-				<TableDeleteDialog
-					name={tableToDelete.name}
+				<ConfirmActionDialog
+					title="Delete table"
+					description={`Delete “${tableToDelete.name}”? This permanently removes the table and all its documents. This cannot be undone.`}
+					errorTitle="Table could not be deleted"
+					action="Delete table"
+					pendingAction="Deleting…"
 					onConfirm={handleConfirmDelete}
 					onOpenChange={setIsDeleteDialogOpen}
 					returnFocusRef={createButtonRef}

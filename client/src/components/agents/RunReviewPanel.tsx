@@ -630,38 +630,19 @@ function asPayloadVariables(value: unknown): Record<string, unknown> {
 	return { value };
 }
 
-export interface MetadataChipsProps {
-	metadata: Record<string, string>;
-	highlight?: string;
-}
-
-export function MetadataChips({ metadata, highlight }: MetadataChipsProps) {
-	const entries = Object.entries(metadata);
-	if (!entries.length) return null;
-	const q = highlight?.trim().toLowerCase() ?? "";
+function MetadataChips({ metadata }: { metadata: Record<string, string> }) {
 	return (
 		<div className="flex flex-wrap gap-1.5">
-			{entries.map(([k, v]) => {
-				const isHit =
-					q &&
-					(k.toLowerCase().includes(q) ||
-						v.toLowerCase().includes(q));
-				return (
-					<span
-						key={k}
-						title={`${k}=${v}`}
-						className={cn(
-							"inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
-							isHit
-								? "border-transparent bg-warning-soft text-warning"
-								: "border-border bg-card text-foreground",
-						)}
-					>
-						<span className="text-muted-foreground">{k}</span>
-						<span className="font-mono">{v}</span>
-					</span>
-				);
-			})}
+			{Object.entries(metadata).map(([k, v]) => (
+				<span
+					key={k}
+					title={`${k}=${v}`}
+					className="inline-flex items-center gap-1 rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-foreground"
+				>
+					<span className="text-muted-foreground">{k}</span>
+					<span className="font-mono">{v}</span>
+				</span>
+			))}
 		</div>
 	);
 }
