@@ -227,7 +227,9 @@ describe("App editor file switching", () => {
 
 			expect(await screen.findByText(/Could not save/)).toBeVisible();
 			expect(buffer).toHaveValue("original edited");
-			expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+			expect(
+				screen.getByRole("button", { name: "Retry save" }),
+			).toBeEnabled();
 			expect(toast.success).not.toHaveBeenCalled();
 		},
 	);
