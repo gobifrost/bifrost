@@ -72,3 +72,39 @@ async def test_workflow_completed_event_contains_only_completion_metadata() -> N
             "event_id": "00000000-0000-0000-0000-000000000005",
         },
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["connected", "disconnected"])
+async def test_integration_connection_events_publish_their_own_topic(change) -> None:
+    from src.services.events import builtins
+
+    with patch(
+        "src.services.events.builtins._emit", new_callable=AsyncMock
+    ) as emit:
+        await getattr(builtins, f"emit_integration_{change}")(
+            integration_id=UUID("00000000-0000-0000-0000-000000000001"),
+            integration_name="Microsoft Graph",
+            organization_id=UUID("00000000-0000-0000-0000-000000000003"),
+            connection_id=UUID("00000000-0000-0000-0000-000000000002"),
+            external_account_id="tenant-123",
+            actor_user_id=UUID("00000000-0000-0000-0000-000000000004"),
+            actor_email="operator@example.com",
+        )
+
+    topic, body = emit.await_args.args
+    assert topic == f"integration.{change}"
+    assert emit.await_args.kwargs == {
+        "organization_id": UUID("00000000-0000-0000-0000-000000000003"),
+        "triggered_by": "00000000-0000-0000-0000-000000000004",
+    }
+    assert body["integration"] == {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "name": "Microsoft Graph",
+    }
+    assert body["connection"] == {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "external_account_id": "tenant-123",
+        "external_account_name": None,
+    }
+    assert body["actor"]["email"] == "operator@example.com"

@@ -28,12 +28,10 @@ async def test_process_delivery_returns_the_exact_persisted_event_id():
     )
     processor._broadcast_event_update = AsyncMock()
     event_source = SimpleNamespace(id=uuid.uuid4())
-    webhook_source = SimpleNamespace()
     incoming = Deliver(data={"id": 1}, event_type="ticket.created")
     request = WebhookRequest("POST", "/webhooks/source", {}, {}, b"{}")
 
     result = await processor._process_delivery(
-        webhook_source=webhook_source,
         event_source=event_source,
         deliver=incoming,
         request=request,

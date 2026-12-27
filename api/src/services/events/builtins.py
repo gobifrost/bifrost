@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from collections.abc import Mapping
+from functools import partial
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
@@ -392,7 +393,8 @@ def _integration_body(
     }
 
 
-async def emit_integration_connected(
+async def _emit_connection_change(
+    topic: str,
     *,
     integration_id: str | UUID | None,
     integration_name: str | None,
@@ -416,42 +418,15 @@ async def emit_integration_connected(
         actor=_user_actor(user_id=actor_user_id, email=actor_email, name=actor_name),
     )
     await _emit(
-        "integration.connected",
+        topic,
         body,
         organization_id=organization_id,
         triggered_by=str(actor_user_id) if actor_user_id else None,
     )
 
 
-async def emit_integration_disconnected(
-    *,
-    integration_id: str | UUID | None,
-    integration_name: str | None,
-    organization_id: str | UUID | None,
-    organization_name: str | None = None,
-    connection_id: str | UUID | None = None,
-    external_account_id: str | None = None,
-    external_account_name: str | None = None,
-    actor_user_id: str | UUID | None = None,
-    actor_email: str | None = None,
-    actor_name: str | None = None,
-) -> None:
-    body = _integration_body(
-        integration_id=integration_id,
-        integration_name=integration_name,
-        organization_id=organization_id,
-        organization_name=organization_name,
-        connection_id=connection_id,
-        external_account_id=external_account_id,
-        external_account_name=external_account_name,
-        actor=_user_actor(user_id=actor_user_id, email=actor_email, name=actor_name),
-    )
-    await _emit(
-        "integration.disconnected",
-        body,
-        organization_id=organization_id,
-        triggered_by=str(actor_user_id) if actor_user_id else None,
-    )
+emit_integration_connected = partial(_emit_connection_change, "integration.connected")
+emit_integration_disconnected = partial(_emit_connection_change, "integration.disconnected")
 
 
 async def emit_integration_refresh_failed(

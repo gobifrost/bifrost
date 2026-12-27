@@ -95,19 +95,13 @@ class TestProcessInputMapping:
 
         return event
 
-    def _make_subscription(self):
-        """Helper to create a mock EventSubscription."""
-        return MagicMock()
-
     def test_static_values_pass_through(self):
         """Static values in input_mapping are passed through unchanged."""
         event = self._make_event()
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={"report_type": "daily", "count": 5},
             event=event,
-            subscription=sub,
         )
         assert result == {"report_type": "daily", "count": 5}
 
@@ -116,24 +110,20 @@ class TestProcessInputMapping:
         event = self._make_event(
             received_at=datetime(2026, 2, 5, 9, 0, 0, tzinfo=timezone.utc)
         )
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={"as_of_date": "{{ scheduled_time }}"},
             event=event,
-            subscription=sub,
         )
         assert "2026-02-05" in result["as_of_date"]
 
     def test_payload_template(self):
         """{{ payload.field }} resolves to event data fields."""
         event = self._make_event(data={"user": {"email": "test@example.com"}})
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={"user_email": "{{ payload.user.email }}"},
             event=event,
-            subscription=sub,
         )
         assert result["user_email"] == "test@example.com"
 
@@ -142,19 +132,16 @@ class TestProcessInputMapping:
         schedule_source = MagicMock()
         schedule_source.cron_expression = "0 9 * * *"
         event = self._make_event(schedule_source=schedule_source)
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={"schedule": "{{ cron_expression }}"},
             event=event,
-            subscription=sub,
         )
         assert result["schedule"] == "0 9 * * *"
 
     def test_mixed_static_and_template(self):
         """Input mapping with both static and template values."""
         event = self._make_event(data={"action": "create"})
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={
@@ -163,7 +150,6 @@ class TestProcessInputMapping:
                 "run_time": "{{ scheduled_time }}",
             },
             event=event,
-            subscription=sub,
         )
         assert result["static_param"] == "fixed_value"
         assert result["event_action"] == "create"
@@ -172,23 +158,19 @@ class TestProcessInputMapping:
     def test_headers_template(self):
         """{{ headers.field }} resolves from event headers."""
         event = self._make_event(headers={"X-Request-Id": "abc123"})
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={"request_id": "{{ headers.X-Request-Id }}"},
             event=event,
-            subscription=sub,
         )
         assert result["request_id"] == "abc123"
 
     def test_empty_input_mapping(self):
         """Empty input_mapping returns empty dict."""
         event = self._make_event()
-        sub = self._make_subscription()
 
         result = _process_input_mapping(
             input_mapping={},
             event=event,
-            subscription=sub,
         )
         assert result == {}
