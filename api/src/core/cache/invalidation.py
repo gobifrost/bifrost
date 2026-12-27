@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from .keys import (
     CONFIG_GLOBAL_VERSION_KEY,
@@ -40,9 +40,6 @@ from .keys import (
 from src.core.log_safety import log_safe
 
 from .redis_client import get_shared_redis
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 
@@ -164,11 +161,6 @@ async def invalidate_form(org_id: str | None, form_id: str | None = None) -> Non
         logger.warning(f"Failed to invalidate form cache: {e}")
 
 
-async def invalidate_form_assignment(org_id: str | None, form_id: str) -> None:
-    """Invalidate form cache after role-form assignment change."""
-    await invalidate_form(org_id, form_id)
-
-
 # =============================================================================
 # Role Invalidation
 # =============================================================================
@@ -278,20 +270,6 @@ async def invalidate_org(org_id: str) -> None:
         logger.debug(f"Invalidated org cache: org_id={log_safe(org_id)}")
     except Exception as e:
         logger.warning(f"Failed to invalidate org cache: {e}")
-
-
-async def invalidate_all_orgs() -> None:
-    """Invalidate all organization cache."""
-    try:
-        r = await get_shared_redis()
-        await r.delete(orgs_list_key())
-        # Scan for individual org keys
-        pattern = "bifrost:global:orgs:*"
-        async for key in r.scan_iter(pattern):
-            await r.delete(key)
-        logger.debug("Invalidated all org cache")
-    except Exception as e:
-        logger.warning(f"Failed to invalidate all org cache: {e}")
 
 
 # =============================================================================

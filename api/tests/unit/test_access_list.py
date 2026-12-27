@@ -2216,7 +2216,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         1,
         "Replays a chat run's events to a subscriber authorized for the run.",
     ),
-    "src.core.rate_limit.RateLimiter.get_remaining": (1, "Rate-limit counter."),
     "src.core.redis_client.RedisClient.check_agent_run_cancel_flag": (1, "Cancel flag; only stops a run."),
     "src.core.redis_client.RedisClient.get": (
         1,
