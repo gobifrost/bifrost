@@ -2642,8 +2642,9 @@ async def generate_sdk(
     )
 
     try:
-        # Generate the SDK
-        result = generate_sdk_from_url(
+        # The generator downloads the spec with a blocking client.
+        result = await asyncio.to_thread(
+            generate_sdk_from_url,
             spec_url=request.spec_url,
             integration_name=integration.name,
             auth_type=request.auth_type,  # type: ignore

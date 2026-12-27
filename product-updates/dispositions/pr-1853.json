@@ -1,0 +1,12 @@
+{
+  "key": "pr:1853",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine bug fix: SDK generation no longer blocks other API requests while it downloads the spec. No new feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1853"
+    ]
+  }
+}
