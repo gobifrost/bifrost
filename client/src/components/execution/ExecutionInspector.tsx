@@ -7,7 +7,6 @@ export function ExecutionInspector({
 	result,
 	logs,
 	summary,
-	defaultTab = "result",
 	value,
 	onValueChange,
 	className,
@@ -16,13 +15,12 @@ export function ExecutionInspector({
 	result: ReactNode;
 	logs: ReactNode;
 	summary?: ReactNode;
-	defaultTab?: "result" | "input" | "logs";
 	value?: "result" | "input" | "logs";
 	onValueChange?: (value: "result" | "input" | "logs") => void;
 	className?: string;
 }) {
 	const [selectedTab, setSelectedTab] = useState<string | null>(null);
-	const currentTab = value ?? selectedTab ?? defaultTab;
+	const currentTab = value ?? selectedTab ?? "result";
 	const handleTabChange = (nextValue: string) => {
 		if (
 			nextValue === "result" ||

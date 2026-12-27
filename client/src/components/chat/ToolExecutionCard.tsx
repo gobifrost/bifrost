@@ -10,7 +10,7 @@
  * Architecture:
  * - Accepts executionId as primary prop
  * - Fetches all data (result, status, logs) from executions API
- * - Supports streaming state override for live updates during execution
+ * - Streams live logs over WebSocket while the execution runs
  */
 
 import { useState, useRef, useEffect } from "react";
@@ -72,16 +72,7 @@ export interface ToolExecutionLog {
 	timestamp?: string;
 }
 
-/** Streaming state passed from chat for live updates during execution */
-export interface StreamingToolState {
-	status: ToolExecutionStatus;
-	logs: ToolExecutionLog[];
-	result?: unknown;
-	error?: string;
-	durationMs?: number;
-}
-
-/** Legacy interface for backward compatibility */
+/** Tool execution entry kept by the chat store */
 export interface ToolExecutionState {
 	toolCall: ToolCall;
 	status: ToolExecutionStatus;
@@ -118,21 +109,14 @@ function mapExecutionStatus(
 }
 
 interface ToolExecutionCardProps {
-	/** Execution ID for fetching data from API (primary mode) */
+	/** Execution to fetch; absent for tools that did not run a workflow */
 	executionId?: string;
 	/** Tool call info for display (name, arguments) */
 	toolCall: ToolCall;
-	/** Override with streaming state during live execution */
-	streamingState?: StreamingToolState;
-	/** Whether this execution is currently streaming */
-	isStreaming?: boolean;
-	/** Legacy: Full execution state (deprecated, use executionId instead) */
-	execution?: ToolExecutionState;
 	/** Whether a tool result message exists (indicates completion for non-execution tools) */
 	hasResultMessage?: boolean;
 	/** The tool call message, whose recorded outcome stands in for a removed execution */
 	toolCallMessage?: Pick<MessagePublic, "tool_state" | "tool_result">;
-	className?: string;
 }
 
 const statusConfig: Record<
@@ -224,31 +208,19 @@ function extractMcpContent(
 export function ToolExecutionCard({
 	executionId,
 	toolCall,
-	streamingState,
-	isStreaming = false,
-	execution,
 	hasResultMessage = false,
 	toolCallMessage,
-	className,
 }: ToolExecutionCardProps) {
 	// Auto-expand results when execution completes
 	const [isResultOpen, setIsResultOpen] = useState(false);
 	const logsEndRef = useRef<HTMLDivElement>(null);
 	const prefersReducedMotion = useReducedMotion();
 
-	// Resolve executionId from props or legacy execution object
-	const resolvedExecutionId = executionId ?? execution?.executionId;
-	const resolvedToolCall = toolCall ?? execution?.toolCall;
-
-	// Fetch execution data from API (disabled during streaming)
 	const {
 		data: apiExecution,
 		isLoading: isLoadingExecution,
 		error: executionError,
-	} = useExecution(
-		resolvedExecutionId,
-		{ disablePolling: isStreaming }, // Disable polling during streaming
-	);
+	} = useExecution(executionId);
 
 	// Run retention removed the execution: the tool call message's recorded
 	// outcome is all that remains.
@@ -256,17 +228,11 @@ export function ToolExecutionCard({
 	const removedToolCall = executionRemoved ? toolCallMessage : undefined;
 	const recordedStatus = recordedToolStatus(removedToolCall?.tool_state);
 
-	// Determine status: streaming state > API data > legacy execution >
-	// recorded tool call outcome > has result > pending
-	const status: ToolExecutionStatus =
-		isStreaming && streamingState
-			? streamingState.status
-			: apiExecution
-				? mapExecutionStatus(apiExecution.status)
-				: execution?.status
-					? execution.status
-					: (recordedStatus ??
-						(hasResultMessage ? "success" : "pending"));
+	// Determine status: API data > recorded tool call outcome > has result >
+	// pending
+	const status: ToolExecutionStatus = apiExecution
+		? mapExecutionStatus(apiExecution.status)
+		: (recordedStatus ?? (hasResultMessage ? "success" : "pending"));
 
 	// Determine completion status (needed for log fetching)
 	const isComplete =
@@ -274,69 +240,44 @@ export function ToolExecutionCard({
 
 	// Subscribe to execution logs via WebSocket when running
 	useExecutionStream({
-		executionId: resolvedExecutionId || "",
-		enabled: !!resolvedExecutionId && status === "running",
+		executionId: executionId || "",
+		enabled: !!executionId && status === "running",
 	});
 
 	// Get streaming logs from the execution stream store
 	const streamingLogs = useExecutionStreamStore((state) =>
-		resolvedExecutionId
-			? (state.streams[resolvedExecutionId]?.streamingLogs ?? EMPTY_LOGS)
+		executionId
+			? (state.streams[executionId]?.streamingLogs ?? EMPTY_LOGS)
 			: EMPTY_LOGS,
 	);
 
 	// Fetch persisted logs when result section is expanded and execution is complete
 	const { data: persistedLogs } = useExecutionLogs(
-		resolvedExecutionId,
-		isComplete &&
-			isResultOpen &&
-			!!resolvedExecutionId &&
-			!executionRemoved,
+		executionId,
+		isComplete && isResultOpen && !executionRemoved,
 	);
 
-	// Determine logs to display: streaming logs > persisted logs > streaming state logs > legacy logs
-	const baseLogs = streamingState?.logs ?? execution?.logs ?? [];
 	const displayLogs =
 		status === "running" && streamingLogs.length > 0
 			? streamingLogs
-			: persistedLogs && persistedLogs.length > 0
-				? persistedLogs
-				: baseLogs;
+			: (persistedLogs ?? EMPTY_LOGS);
 
-	// Determine result: streaming state > API data > legacy execution >
-	// recorded tool call outcome
+	// Determine result and error: API data > recorded tool call outcome
 	const result =
-		isStreaming && streamingState?.result !== undefined
-			? streamingState.result
-			: (apiExecution?.result ??
-				execution?.result ??
-				(recordedStatus === "success"
-					? removedToolCall?.tool_result
-					: undefined));
-
-	// Determine error: streaming state > API data > legacy execution >
-	// recorded tool call outcome
+		apiExecution?.result ??
+		(recordedStatus === "success"
+			? removedToolCall?.tool_result
+			: undefined);
 	const error =
-		isStreaming && streamingState?.error
-			? streamingState.error
-			: (apiExecution?.error_message ??
-				execution?.error ??
-				(recordedStatus === "failed"
-					? (removedToolCall?.tool_result as { error?: string } | null)
-							?.error
-					: undefined));
-
-	// Determine duration: streaming state > API data > legacy execution
-	const durationMs =
-		isStreaming && streamingState?.durationMs !== undefined
-			? streamingState.durationMs
-			: (apiExecution?.duration_ms ?? execution?.durationMs);
+		apiExecution?.error_message ??
+		(recordedStatus === "failed"
+			? (removedToolCall?.tool_result as { error?: string } | null)?.error
+			: undefined);
+	const durationMs = apiExecution?.duration_ms ?? undefined;
 
 	const config = statusConfig[status];
 	const StatusIcon = config.icon;
 	const hasResult = result !== undefined && result !== null;
-	const latestLog =
-		displayLogs.length > 0 ? displayLogs[displayLogs.length - 1] : null;
 
 	// Auto-scroll logs when new ones arrive
 	useEffect(() => {
@@ -354,15 +295,9 @@ export function ToolExecutionCard({
 		return `${(ms / 1000).toFixed(1)}s`;
 	};
 
-	// Loading state when fetching execution data and no streaming/legacy data available
-	if (isLoadingExecution && !isStreaming && !execution) {
+	if (isLoadingExecution) {
 		return (
-			<div
-				className={cn(
-					"overflow-hidden rounded-[var(--bf-radius-surface)] border border-border/70 bg-card shadow-sm",
-					className,
-				)}
-			>
+			<div className="overflow-hidden rounded-[var(--bf-radius-surface)] border border-border/70 bg-card shadow-sm">
 				<div className="flex items-center gap-2 px-3 py-2 bg-muted/30">
 					<Skeleton className="h-5 w-16" />
 					<Skeleton className="h-4 w-24" />
@@ -371,18 +306,12 @@ export function ToolExecutionCard({
 		);
 	}
 
-	// Guard: need a tool call to render
-	if (!resolvedToolCall) {
-		return null;
-	}
-
 	return (
 		<div
 			className={cn(
 				"overflow-hidden rounded-[var(--bf-radius-surface)] border border-border/70 bg-card shadow-sm",
 				status === "running" && "border-[var(--bf-info)]/40",
 				status === "failed" && "border-[var(--bf-danger)]/40",
-				className,
 			)}
 		>
 			{/* Header */}
@@ -408,7 +337,7 @@ export function ToolExecutionCard({
 
 					{/* Tool Name */}
 					<span className="min-w-0 flex-1 text-sm font-medium leading-snug [overflow-wrap:anywhere]">
-						{resolvedToolCall.name}
+						{toolCall.name}
 					</span>
 				</div>
 
@@ -425,7 +354,7 @@ export function ToolExecutionCard({
 						<PopoverTrigger asChild>
 							<Button
 								variant="ghost"
-								aria-label={`Input parameters for ${resolvedToolCall.name}`}
+								aria-label={`Input parameters for ${toolCall.name}`}
 								size="icon"
 								className="size-11 rounded-[var(--bf-radius-control)]"
 							>
@@ -440,12 +369,12 @@ export function ToolExecutionCard({
 								<h4 className="font-medium text-sm">
 									Input Parameters
 								</h4>
-								{resolvedToolCall.arguments &&
-								Object.keys(resolvedToolCall.arguments).length >
+								{toolCall.arguments &&
+								Object.keys(toolCall.arguments).length >
 									0 ? (
 									<PrettyInputDisplay
 										inputData={
-											resolvedToolCall.arguments as Record<
+											toolCall.arguments as Record<
 												string,
 												unknown
 											>
@@ -493,15 +422,6 @@ export function ToolExecutionCard({
 							</p>
 						))}
 					</div>
-				</div>
-			)}
-
-			{/* Single log line when pending (no streaming yet) */}
-			{status === "pending" && latestLog && (
-				<div className="border-t border-border/70 bg-muted/10 px-3 py-3">
-					<p className="text-xs font-mono text-muted-foreground [overflow-wrap:anywhere]">
-						{latestLog.message}
-					</p>
 				</div>
 			)}
 
@@ -583,7 +503,6 @@ export function ToolExecutionCard({
 														</div>
 													);
 												}
-												// Legacy: render as before
 												if (
 													typeof result ===
 														"object" &&

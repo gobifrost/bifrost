@@ -11,7 +11,6 @@ import {
 import {
 	ContextMenuItem,
 	ContextMenuContent,
-	ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { DropdownMenuContent } from "@/components/ui/dropdown-menu";
@@ -59,21 +58,15 @@ export function EntryMenuItem({
 
 export function FileContextMenuContent({
 	children,
-	className,
 }: {
 	children: React.ReactNode;
-	className?: string;
 }) {
 	return (
-		<ContextMenuContent
-			className={cn("w-[min(16rem,calc(100vw-1rem))]", className)}
-		>
+		<ContextMenuContent className="w-[min(16rem,calc(100vw-1rem))]">
 			{children}
 		</ContextMenuContent>
 	);
 }
-
-export { ContextMenuSeparator };
 
 export function FileDropdownMenuContent({ className, ...props }: React.ComponentProps<typeof DropdownMenuContent>) {
 	return <DropdownMenuContent {...props} className={cn("w-[min(16rem,calc(100vw-1rem))]", className)} />;

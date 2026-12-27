@@ -40,22 +40,12 @@ import { authFetch } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import type { components } from "@/lib/v1";
 
-// Type for workflow from the API
 type Workflow = components["schemas"]["WorkflowMetadata"];
+type WorkflowReference = components["schemas"]["WorkflowReference"];
+type CompatibleReplacement = components["schemas"]["CompatibleReplacement"];
 
-// Types for orphan management API (may not be in generated types yet)
-interface WorkflowReference {
-	type: "form" | "app" | "agent";
-	id: string;
-	name: string;
-}
-
-interface CompatibleReplacement {
-	path: string;
-	function_name: string;
-	signature: string;
-	compatibility: "exact" | "compatible";
-}
+/** Matches the last segment of each action's endpoint. */
+type OrphanAction = "replace" | "recreate" | "deactivate";
 
 interface OrphanedWorkflowDialogProps {
 	/** Whether the dialog is open */
@@ -96,9 +86,7 @@ export function OrphanedWorkflowDialog({
 	const [isActionLoading, setIsActionLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const actionBusy = useRef(false);
-	const [failedAction, setFailedAction] = useState<
-		"replace" | "recreate" | "deactivate" | null
-	>(null);
+	const [failedAction, setFailedAction] = useState<OrphanAction | null>(null);
 	const errorRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (error) {
@@ -174,130 +162,73 @@ export function OrphanedWorkflowDialog({
 		})();
 	}, [open, fetchReplacements, fetchReferences]);
 
-	// Handle replace action
+	const runAction = async (
+		action: OrphanAction,
+		failureMessage: string,
+		announce: (response: Response) => unknown,
+		body?: object,
+	) => {
+		if (actionBusy.current) return;
+		actionBusy.current = true;
+		setFailedAction(null);
+		setIsActionLoading(true);
+		setError(null);
+
+		try {
+			const response = await authFetch(
+				`/api/workflows/${workflow.id}/${action}`,
+				{ method: "POST", body: body && JSON.stringify(body) },
+			);
+
+			if (!response.ok) {
+				const errorData = await response.json().catch(() => ({}));
+				throw new Error(errorData.detail || failureMessage);
+			}
+
+			await announce(response);
+			onSuccess?.();
+			onClose();
+		} catch (err) {
+			setFailedAction(action);
+			setError(err instanceof Error ? err.message : failureMessage);
+		} finally {
+			actionBusy.current = false;
+			setIsActionLoading(false);
+		}
+	};
+
 	const handleReplace = async () => {
-		if (!selectedReplacement || actionBusy.current) return;
-		actionBusy.current = true;
-		setFailedAction(null);
-
-		setIsActionLoading(true);
-		setError(null);
-
-		try {
-			const [path, funcName] = selectedReplacement.split("::");
-
-			const response = await authFetch(
-				`/api/workflows/${workflow.id}/replace`,
-				{
-					method: "POST",
-					body: JSON.stringify({
-						source_path: path,
-						function_name: funcName,
-					}),
-				},
-			);
-
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				throw new Error(
-					errorData.detail || "Failed to replace workflow",
-				);
-			}
-
-			toast.success(`Workflow "${workflow.name}" replaced successfully`);
-			onSuccess?.();
-			onClose();
-		} catch (err) {
-			const message =
-				err instanceof Error
-					? err.message
-					: "Failed to replace workflow";
-			setFailedAction("replace");
-			setError(message);
-		} finally {
-			actionBusy.current = false;
-			setIsActionLoading(false);
-		}
+		if (!selectedReplacement) return;
+		const [path, funcName] = selectedReplacement.split("::");
+		await runAction(
+			"replace",
+			"Failed to replace workflow",
+			() =>
+				toast.success(
+					`Workflow "${workflow.name}" replaced successfully`,
+				),
+			{ source_path: path, function_name: funcName },
+		);
 	};
 
-	// Handle recreate file action
-	const handleRecreate = async () => {
-		if (actionBusy.current) return;
-		actionBusy.current = true;
-		setFailedAction(null);
-		setIsActionLoading(true);
-		setError(null);
+	const handleRecreate = () =>
+		runAction("recreate", "Failed to recreate file", () =>
+			toast.success(`File recreated for workflow "${workflow.name}"`),
+		);
 
-		try {
-			const response = await authFetch(
-				`/api/workflows/${workflow.id}/recreate`,
-				{
-					method: "POST",
-				},
-			);
-
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				throw new Error(errorData.detail || "Failed to recreate file");
-			}
-
-			toast.success(`File recreated for workflow "${workflow.name}"`);
-			onSuccess?.();
-			onClose();
-		} catch (err) {
-			const message =
-				err instanceof Error ? err.message : "Failed to recreate file";
-			setFailedAction("recreate");
-			setError(message);
-		} finally {
-			actionBusy.current = false;
-			setIsActionLoading(false);
-		}
-	};
-
-	// Handle deactivate action
-	const handleDeactivate = async () => {
-		if (actionBusy.current) return;
-		actionBusy.current = true;
-		setFailedAction(null);
-		setIsActionLoading(true);
-		setError(null);
-
-		try {
-			const response = await authFetch(
-				`/api/workflows/${workflow.id}/deactivate`,
-				{
-					method: "POST",
-				},
-			);
-
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				throw new Error(
-					errorData.detail || "Failed to deactivate workflow",
-				);
-			}
-
-			const data = await response.json();
-			if (data.warning) {
-				toast.warning(data.warning);
-			} else {
-				toast.success(`Workflow "${workflow.name}" deactivated`);
-			}
-			onSuccess?.();
-			onClose();
-		} catch (err) {
-			const message =
-				err instanceof Error
-					? err.message
-					: "Failed to deactivate workflow";
-			setFailedAction("deactivate");
-			setError(message);
-		} finally {
-			actionBusy.current = false;
-			setIsActionLoading(false);
-		}
-	};
+	const handleDeactivate = () =>
+		runAction(
+			"deactivate",
+			"Failed to deactivate workflow",
+			async (response) => {
+				const data = await response.json();
+				if (data.warning) {
+					toast.warning(data.warning);
+				} else {
+					toast.success(`Workflow "${workflow.name}" deactivated`);
+				}
+			},
+		);
 
 	// Get the last known path from the workflow
 	const lastPath =
@@ -642,5 +573,3 @@ export function OrphanedWorkflowDialog({
 		</Dialog>
 	);
 }
-
-export default OrphanedWorkflowDialog;

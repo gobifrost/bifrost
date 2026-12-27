@@ -1,9 +1,9 @@
 /**
  * Component tests for ToolExecutionCard.
  *
- * The card derives its status from a cascade: streaming state > API data
- * > legacy execution > has-result-message > pending. Cover the main
- * transitions and the expand-to-show-result interaction.
+ * The card derives its status from a cascade: API data > recorded tool call
+ * outcome > has-result-message > pending. Cover the main transitions and the
+ * expand-to-show-result interaction.
  *
  * Heavy dependencies (execution streaming, PrettyInputDisplay, framer-motion)
  * are stubbed so tests stay deterministic.
@@ -41,8 +41,13 @@ vi.mock("@/hooks/useExecutionStream", () => ({
 	useExecutionStream: () => undefined,
 }));
 
+// Live logs for exec-1; the array must stay stable between renders.
+const streamRef = vi.hoisted(() => ({
+	logs: [] as { level: string; message: string }[],
+}));
 vi.mock("@/stores/executionStreamStore", () => ({
-	useExecutionStreamStore: () => [] as unknown[],
+	useExecutionStreamStore: (selector: (state: unknown) => unknown) =>
+		selector({ streams: { "exec-1": { streamingLogs: streamRef.logs } } }),
 }));
 
 // Framer-motion: static div.
@@ -92,7 +97,16 @@ function makeToolCall(overrides: Partial<ToolCall> = {}): ToolCall {
 
 describe("ToolExecutionCard — status transitions", () => {
 	it("exposes timeout details and names its input action", () => {
-		renderWithProviders(<ToolExecutionCard toolCall={makeToolCall()} isStreaming streamingState={{ status: "timeout", logs: [], error: "Timed out waiting for the service" }} />);
+		mockUseExecution.mockReturnValueOnce({
+			data: {
+				status: "Timeout",
+				error_message: "Timed out waiting for the service",
+			},
+			isLoading: false,
+		});
+		renderWithProviders(
+			<ToolExecutionCard toolCall={makeToolCall()} executionId="exec-1" />,
+		);
 		expect(screen.getByRole("alert")).toHaveTextContent("Timed out waiting for the service");
 		expect(screen.getByRole("button", { name: "Input parameters for run_task" })).toBeInTheDocument();
 	});
@@ -142,25 +156,17 @@ describe("ToolExecutionCard — status transitions", () => {
 		expect(screen.getByText("123ms")).toBeInTheDocument();
 	});
 
-	it("uses streamingState over API data when isStreaming is true", () => {
+	it("shows live logs from the execution stream while running", () => {
 		mockUseExecution.mockReturnValueOnce({
-			data: { status: "Pending" },
+			data: { status: "Running" },
 			isLoading: false,
 		});
+		streamRef.logs = [{ level: "info", message: "progress..." }];
 		renderWithProviders(
-			<ToolExecutionCard
-				toolCall={makeToolCall()}
-				executionId="exec-1"
-				isStreaming
-				streamingState={{
-					status: "running",
-					logs: [{ level: "info", message: "progress..." }],
-				}}
-			/>,
+			<ToolExecutionCard toolCall={makeToolCall()} executionId="exec-1" />,
 		);
-		expect(screen.getByText(/running/i)).toBeInTheDocument();
-		// Running view shows streamed log lines.
 		expect(screen.getByText("progress...")).toBeInTheDocument();
+		streamRef.logs = [];
 	});
 });
 
@@ -198,19 +204,14 @@ describe("ToolExecutionCard — result expansion", () => {
 			value: scrollTo,
 		});
 
+		streamRef.logs = [{ level: "info", message: "progress..." }];
+
 		renderWithProviders(
-			<ToolExecutionCard
-				toolCall={makeToolCall()}
-				executionId="exec-1"
-				isStreaming
-				streamingState={{
-					status: "running",
-					logs: [{ level: "info", message: "progress..." }],
-				}}
-			/>,
+			<ToolExecutionCard toolCall={makeToolCall()} executionId="exec-1" />,
 		);
 
 		expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 0 });
+		streamRef.logs = [];
 		mockUseReducedMotion.mockReturnValue(false);
 		Object.defineProperty(Element.prototype, "scrollTo", {
 			configurable: true,

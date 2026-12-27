@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils";
 
 interface ToolOutputDisplayProps {
 	text: string;
-	className?: string;
 }
 
 /**
@@ -54,19 +53,11 @@ function getLineClass(line: string): string {
 	return "";
 }
 
-export function ToolOutputDisplay({
-	text,
-	className,
-}: ToolOutputDisplayProps) {
+export function ToolOutputDisplay({ text }: ToolOutputDisplayProps) {
 	const lines = text.split("\n");
 
 	return (
-		<pre
-			className={cn(
-				"max-w-full overflow-x-auto rounded-[var(--bf-radius-surface)] border border-border/70 bg-muted/20 p-3 font-mono text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]",
-				className
-			)}
-		>
+		<pre className="max-w-full overflow-x-auto rounded-[var(--bf-radius-surface)] border border-border/70 bg-muted/20 p-3 font-mono text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">
 			{lines.map((line, i) => (
 				<div key={i} className={cn("min-w-0", getLineClass(line))}>
 					{line || "\u00A0"} {/* Non-breaking space for empty lines */}

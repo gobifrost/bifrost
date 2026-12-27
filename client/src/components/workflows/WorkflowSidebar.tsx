@@ -34,93 +34,6 @@ export interface CategoryCount {
 	count: number;
 }
 
-interface CategorySectionProps {
-	categories: CategoryCount[];
-	selectedCategory: string | null;
-	onSelect: (category: string | null) => void;
-	isLoading: boolean;
-}
-
-function CategorySection({
-	categories,
-	selectedCategory,
-	onSelect,
-	isLoading,
-}: CategorySectionProps) {
-	const [isExpanded, setIsExpanded] = useState(true);
-
-	return (
-		<div className="border-b">
-			<button
-				onClick={() => setIsExpanded(!isExpanded)}
-				aria-expanded={isExpanded}
-				className="flex items-center justify-between w-full py-3 pl-3 pr-6 hover:bg-muted/50 transition-colors text-left"
-			>
-				<div className="flex items-center gap-2">
-					{isExpanded ? (
-						<ChevronDown className="h-4 w-4 text-muted-foreground" />
-					) : (
-						<ChevronRight className="h-4 w-4 text-muted-foreground" />
-					)}
-					<Tag className="h-4 w-4 text-muted-foreground" />
-					<span className="font-medium text-sm">Categories</span>
-				</div>
-				<Badge variant="secondary" className="text-xs">
-					{isLoading ? "..." : categories.length}
-				</Badge>
-			</button>
-
-			{isExpanded && (
-				<div className="pb-2">
-					{isLoading ? (
-						<div className="px-3 space-y-2">
-							{[...Array(3)].map((_, i) => (
-								<Skeleton key={i} className="h-8 w-full" />
-							))}
-						</div>
-					) : categories.length === 0 ? (
-						<div className="px-6 py-2 text-xs text-muted-foreground italic">
-							No categories found
-						</div>
-					) : (
-						<div className="space-y-0.5 px-2">
-							{categories.map((cat) => (
-								<button
-									key={cat.name}
- aria-pressed={selectedCategory === cat.name}
-									onClick={() =>
-										onSelect(
-											selectedCategory === cat.name
-												? null
-												: cat.name,
-										)
-									}
-									className={cn(
-										"flex min-h-11 w-full items-center rounded-[var(--bf-radius-control)] px-4 py-2 text-sm transition-colors",
-										selectedCategory === cat.name
-											? "bg-primary/10 text-primary font-medium"
-											: "hover:bg-muted/50 text-foreground",
-									)}
-								>
-									<span className="flex-1 text-left min-w-0 whitespace-normal [overflow-wrap:anywhere]">
-										{cat.name}
-									</span>
-									<Badge
-										variant="secondary"
-										className="text-xs ml-auto shrink-0"
-									>
-										{cat.count}
-									</Badge>
-								</button>
-							))}
-						</div>
-					)}
-				</div>
-			)}
-		</div>
-	);
-}
-
 interface EntitySectionProps {
 	title: string;
 	icon: React.ReactNode;
@@ -399,9 +312,15 @@ export function WorkflowSidebar({
 						By Category
 					</span>
 				</div>
-				<CategorySection
-					categories={categories}
-					selectedCategory={selectedCategory}
+				<EntitySection
+					title="Categories"
+					icon={<Tag className="h-4 w-4 text-muted-foreground" />}
+					entities={categories.map(({ name, count }) => ({
+						id: name,
+						name,
+						workflow_count: count,
+					}))}
+					selectedId={selectedCategory}
 					onSelect={onCategorySelect}
 					isLoading={categoriesLoading}
 				/>
@@ -505,5 +424,3 @@ export function WorkflowSidebar({
 		</div>
 	);
 }
-
-export default WorkflowSidebar;

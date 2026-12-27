@@ -209,15 +209,12 @@ export function Solutions() {
 		hasSearch && hiddenActionableCount > 0
 			? `Includes all actionable Solutions in the current organization scope, including ${hiddenActionableCount} hidden by search.`
 			: undefined;
-	const selectableVisibleSolutions = filtered.filter(
-		canSelectOrUpdateSolution,
-	);
 	const allVisibleSelected =
-		selectableVisibleSolutions.length > 0 &&
-		selectableVisibleSolutions.every((sol) =>
+		visibleActionableSolutions.length > 0 &&
+		visibleActionableSolutions.every((sol) =>
 			selectedSdkUpdateIds.has(sol.id),
 		);
-	const someVisibleSelected = selectableVisibleSolutions.some((sol) =>
+	const someVisibleSelected = visibleActionableSolutions.some((sol) =>
 		selectedSdkUpdateIds.has(sol.id),
 	);
 
@@ -235,9 +232,9 @@ export function Solutions() {
 		setSelectedSdkUpdateIds((current) => {
 			const next = new Set(current);
 			const shouldClear =
-				selectableVisibleSolutions.length > 0 &&
-				selectableVisibleSolutions.every((sol) => next.has(sol.id));
-			for (const sol of selectableVisibleSolutions) {
+				visibleActionableSolutions.length > 0 &&
+				visibleActionableSolutions.every((sol) => next.has(sol.id));
+			for (const sol of visibleActionableSolutions) {
 				if (shouldClear) next.delete(sol.id);
 				else next.add(sol.id);
 			}
@@ -842,7 +839,7 @@ export function Solutions() {
 														: false
 											}
 											disabled={
-												selectableVisibleSolutions.length ===
+												visibleActionableSolutions.length ===
 												0
 											}
 											onCheckedChange={

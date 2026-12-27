@@ -27,8 +27,6 @@ interface WorkflowParametersFormProps {
 	onChange?: (values: Record<string, unknown>) => void;
 	// When true, renders a div instead of a form element (avoids nested forms)
 	renderAsDiv?: boolean;
-	// When true, don't set HTML required attribute on inputs (e.g. for optional input mapping)
-	disableRequired?: boolean;
 }
 
 /** Keep draft text intact while the shared editor emits parsed parameter values. */
@@ -75,6 +73,32 @@ function StructuredParameterInput({
 	);
 }
 
+/** Label, required marker and description around a single input. */
+function ParameterField({
+	param,
+	children,
+}: {
+	param: WorkflowParameter;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className="min-w-0 space-y-2">
+			<Label htmlFor={param.name}>
+				{param.label || param.name}
+				{param.required && (
+					<span className="text-destructive ml-1">*</span>
+				)}
+			</Label>
+			{children}
+			{param.description && (
+				<p className="text-xs text-muted-foreground">
+					{param.description}
+				</p>
+			)}
+		</div>
+	);
+}
+
 /**
  * Reusable form for entering workflow parameters
  * Used in both ExecuteWorkflow page and FormBuilder test launch workflow dialog
@@ -89,7 +113,6 @@ export function WorkflowParametersForm({
 	values: controlledValues,
 	onChange,
 	renderAsDiv = false,
-	disableRequired = false,
 }: WorkflowParametersFormProps) {
 	// Initialize internal state with default values (used when uncontrolled)
 	const [internalValues, setInternalValues] = useState<
@@ -128,30 +151,21 @@ export function WorkflowParametersForm({
 	};
 
 	const renderParameterInput = (param: WorkflowParameter) => {
-		const value = paramValues[param.name ?? ""];
+		const value = paramValues[param.name];
 		const displayName = param.label || param.name;
 
 		// If parameter has options (e.g., from Literal types), render as dropdown
 		if (param.options && param.options.length > 0) {
 			return (
-				<div className="min-w-0 space-y-2">
-					<Label htmlFor={param.name ?? "select"}>
-						{displayName}
-						{param.required && (
-							<span className="text-destructive ml-1">*</span>
-						)}
-					</Label>
+				<ParameterField param={param}>
 					<Select
 						value={(value as string) ?? ""}
 						onValueChange={(newValue) =>
-							handleParameterChange(param.name ?? "", newValue)
+							handleParameterChange(param.name, newValue)
 						}
 						disabled={isExecuting}
 					>
-						<SelectTrigger
-							className="w-full"
-							id={param.name ?? "select"}
-						>
+						<SelectTrigger className="w-full" id={param.name}>
 							<SelectValue
 								placeholder={
 									param.default_value != null
@@ -171,12 +185,7 @@ export function WorkflowParametersForm({
 							))}
 						</SelectContent>
 					</Select>
-					{param.description && (
-						<p className="text-xs text-muted-foreground">
-							{param.description}
-						</p>
-					)}
-				</div>
+				</ParameterField>
 			);
 		}
 
@@ -186,7 +195,7 @@ export function WorkflowParametersForm({
 					<div className="flex min-h-14 items-center justify-between gap-4 rounded-[var(--bf-radius-surface)] border border-border bg-muted/50 p-3">
 						<div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
 							<Label
-								htmlFor={param.name ?? "checkbox"}
+								htmlFor={param.name}
 								className="font-medium"
 							>
 								{displayName}
@@ -203,10 +212,10 @@ export function WorkflowParametersForm({
 							)}
 						</div>
 						<Checkbox
-							id={param.name ?? "checkbox"}
+							id={param.name}
 							checked={!!value}
 							onCheckedChange={(checked) =>
-								handleParameterChange(param.name ?? "", checked)
+								handleParameterChange(param.name, checked)
 							}
 							disabled={isExecuting}
 						/>
@@ -216,21 +225,15 @@ export function WorkflowParametersForm({
 			case "int":
 			case "float":
 				return (
-					<div className="min-w-0 space-y-2">
-						<Label htmlFor={param.name ?? "number"}>
-							{displayName}
-							{param.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+					<ParameterField param={param}>
 						<Input
-							id={param.name ?? "number"}
+							id={param.name}
 							type="number"
 							step={param.type === "float" ? "any" : "1"}
 							value={(value as string | number | undefined) ?? ""}
 							onChange={(e) =>
 								handleParameterChange(
-									param.name ?? "",
+									param.name,
 									e.target.value === ""
 										? undefined
 										: param.type === "int"
@@ -243,15 +246,10 @@ export function WorkflowParametersForm({
 									? `Default: ${param.default_value}`
 									: undefined
 							}
-							required={!disableRequired && param.required}
+							required={param.required}
 							disabled={isExecuting}
 						/>
-						{param.description && (
-							<p className="text-xs text-muted-foreground">
-								{param.description}
-							</p>
-						)}
-					</div>
+					</ParameterField>
 				);
 
 			case "json":
@@ -291,20 +289,14 @@ export function WorkflowParametersForm({
 			default:
 				// string, email
 				return (
-					<div className="min-w-0 space-y-2">
-						<Label htmlFor={param.name ?? "text"}>
-							{displayName}
-							{param.required && (
-								<span className="text-destructive ml-1">*</span>
-							)}
-						</Label>
+					<ParameterField param={param}>
 						<Input
-							id={param.name ?? "text"}
+							id={param.name}
 							type={param.type === "email" ? "email" : "text"}
 							value={(value as string) ?? ""}
 							onChange={(e) =>
 								handleParameterChange(
-									param.name ?? "",
+									param.name,
 									e.target.value || undefined,
 								)
 							}
@@ -313,15 +305,10 @@ export function WorkflowParametersForm({
 									? `Default: ${param.default_value}`
 									: undefined
 							}
-							required={!disableRequired && param.required}
+							required={param.required}
 							disabled={isExecuting}
 						/>
-						{param.description && (
-							<p className="text-xs text-muted-foreground">
-								{param.description}
-							</p>
-						)}
-					</div>
+					</ParameterField>
 				);
 		}
 	};
@@ -355,7 +342,7 @@ export function WorkflowParametersForm({
 		<>
 			<div className="space-y-4">
 				{parameters.map((param) => (
-					<div key={param.name ?? "param"}>
+					<div key={param.name}>
 						{renderParameterInput(param)}
 					</div>
 				))}

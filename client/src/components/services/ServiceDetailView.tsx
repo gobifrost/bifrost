@@ -474,8 +474,6 @@ export function ServiceDetailView({
 				logs={panelEntries}
 				canReadDiagnostics={canReadService}
 				isConnected={isStreamConnected}
-				variant="primary"
-				maxHeight="min(60vh, 42rem)"
 				showDateFilter
 				dateRange={dateRange}
 				onDateRangeChange={onDateRangeChange}

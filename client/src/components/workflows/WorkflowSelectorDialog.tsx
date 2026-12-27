@@ -42,11 +42,10 @@ import { useOrganizationName } from "@/hooks/useOrganizationName";
 import type { components } from "@/lib/v1";
 
 type WorkflowMetadata = components["schemas"]["WorkflowMetadata"];
-type ExecutableType = components["schemas"]["ExecutableType"];
 /**
  * Role representation for the dialog
  */
-export interface EntityRole {
+interface EntityRole {
 	id: string;
 	name: string;
 }
@@ -58,16 +57,12 @@ export interface WorkflowSelectorDialogProps {
 	onOpenChange: (open: boolean) => void;
 	/** Roles from the parent entity (form, agent, app) for context */
 	entityRoles: EntityRole[];
-	/** Filter by workflow type */
-	workflowType?: ExecutableType;
 	/** Single vs multi-select mode */
 	mode: "single" | "multi";
 	/** Currently selected workflow IDs */
 	selectedWorkflowIds: string[];
 	/** Callback with selected IDs and whether to auto-assign roles */
 	onSelect: (workflowIds: string[], assignRoles: boolean) => void;
-	/** Optional org scope filter */
-	organizationId?: string | null;
 	/** Dialog title override */
 	title?: string;
 	/** Dialog description override */
@@ -87,11 +82,9 @@ export function WorkflowSelectorDialog({
 	open,
 	onOpenChange,
 	entityRoles,
-	workflowType,
 	mode,
 	selectedWorkflowIds,
 	onSelect,
-	organizationId,
 	title,
 	description,
 }: WorkflowSelectorDialogProps) {
@@ -119,40 +112,12 @@ export function WorkflowSelectorDialog({
 		}
 	}
 
-	// Build query params for scope
-	const queryParams = useMemo(() => {
-		const params: Record<string, string | undefined> = {};
-		if (organizationId === null) {
-			params.scope = "global";
-		} else if (organizationId !== undefined) {
-			params.scope = organizationId;
-		}
-		if (workflowType) {
-			params.type = workflowType;
-		}
-		return params;
-	}, [organizationId, workflowType]);
-
-	// Fetch workflows
-	const workflowsQuery = $api.useQuery(
-		"get",
-		"/api/workflows",
-		{
-			params: {
-				query: {
-					scope: queryParams.scope,
-					type: queryParams.type as ExecutableType | undefined,
-				},
-			},
-		},
-		{ enabled: open },
-	);
 	const {
 		data: workflows,
 		isLoading: isLoadingWorkflows,
 		error,
 		refetch: refetchWorkflows,
-	} = workflowsQuery;
+	} = $api.useQuery("get", "/api/workflows", {}, { enabled: open });
 
 	// Fetch roles for all workflows when dialog opens
 	useEffect(() => {
@@ -598,5 +563,3 @@ function WorkflowListItem({
 		</button>
 	);
 }
-
-export default WorkflowSelectorDialog;

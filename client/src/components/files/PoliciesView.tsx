@@ -33,7 +33,6 @@ const describeRule = (rule: PolicyRule) =>
 
 interface PoliciesViewProps {
 	scope: string | null;
-	solution?: string;
 	readOnly?: boolean;
 	location?: string | null;
 	prefix?: string;
@@ -51,7 +50,6 @@ interface PoliciesViewProps {
  */
 export function PoliciesView({
 	scope,
-	solution,
 	readOnly = false,
 	location = null,
 	prefix = "",
@@ -61,11 +59,8 @@ export function PoliciesView({
 }: PoliciesViewProps) {
 	const [query, setQuery] = useState("");
 	const policiesQuery = useQuery({
-		queryKey: ["file-policies", scope, solution, refreshKey],
-		queryFn: () =>
-			solution
-				? listFilePolicies({ scope: scope ?? undefined, solution })
-				: listFilePolicies({ scope: scope ?? undefined }),
+		queryKey: ["file-policies", scope, refreshKey],
+		queryFn: () => listFilePolicies({ scope: scope ?? undefined }),
 		retry: false,
 	});
 	const policies = useMemo(

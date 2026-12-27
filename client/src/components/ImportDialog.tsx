@@ -247,6 +247,7 @@ export function ImportDialog({
 			setParseError(null);
 			const text = await f.text();
 			const data = JSON.parse(text) as Record<string, unknown>;
+			if (data.contains_encrypted_values) setShowSecretFields(true);
 			const section = parseEntityJson(data);
 			if (!section || section.items.length === 0) {
 				setParseError("No importable items found in this file");
@@ -263,20 +264,6 @@ export function ImportDialog({
 		}
 	};
 
-	const detectEncryptedValues = async (f: File) => {
-		try {
-			const text = await f.text();
-			const data = JSON.parse(text);
-			if (data.contains_encrypted_values) {
-				setShowSecretFields(true);
-			}
-		} catch {
-			if (f.name.endsWith(".zip")) {
-				setShowSecretFields(true);
-			}
-		}
-	};
-
 	const handleFilePicked = useCallback(
 		(f: File) => {
 			if (isImporting) return;
@@ -287,9 +274,10 @@ export function ImportDialog({
 			setImportError(null);
 			setTargetOrgId(undefined);
 			setHasOrgScopedItems(false);
-			detectEncryptedValues(f);
-			// Only parse JSON files for preview; ZIP files pass through
-			if (!f.name.endsWith(".zip")) {
+			// ZIP files pass through unread, so always offer the secret key field
+			if (f.name.endsWith(".zip")) {
+				setShowSecretFields(true);
+			} else {
 				void parseJsonFile(f);
 			}
 		},
@@ -346,10 +334,11 @@ export function ImportDialog({
 			if (entityType === "all") {
 				// ZIP - pass through as-is
 				importResult = await importAll(file, options);
-			} else if (previewSection) {
-				// JSON - filter to selected items
+			} else {
+				// JSON - filter to selected items. Import stays disabled until
+				// the preview has a selection.
 				const filtered = filterEntityData(
-					previewSection,
+					previewSection!,
 					selectedItems,
 				);
 				const json = JSON.stringify(filtered, null, 2);
@@ -363,9 +352,6 @@ export function ImportDialog({
 					filteredFile,
 					options,
 				);
-			} else {
-				// Fallback - send original file
-				importResult = await importEntities(entityType, file, options);
 			}
 			setResult(importResult);
 			toast.success("Import completed");
