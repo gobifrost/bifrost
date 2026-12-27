@@ -18,36 +18,13 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
-
-
-def _rest_error(action: str, status_code: int, body: Any) -> ToolResult:
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if isinstance(detail, dict):
-        message = detail.get("message") or detail.get("detail")
-    else:
-        message = detail
-    return error_result(
-        str(message) if message else f"{action} failed: HTTP {status_code}",
-        {"status_code": status_code, "body": body},
-    )
-
-
-async def _resolve_ref(context: Any, kind: str, value: str) -> str:
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        return await RefResolver(http).resolve(kind, value)  # type: ignore[arg-type]
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_ref,
+    rest_client,
+    rest_error,
+)
 
 
 async def _assemble_table_body(
@@ -87,7 +64,7 @@ async def bifrost_table_list(context: Any, scope: str | None = None) -> ToolResu
         params["scope"] = scope
     status_code, body = await call_rest(context, "GET", "/api/tables", params=params)
     if status_code != 200:
-        return _rest_error("List Tables", status_code, body)
+        return rest_error("List Tables", status_code, body)
     tables = body.get("tables") if isinstance(body, dict) else None
     tables = tables if isinstance(tables, list) else []
     return success_result(
@@ -102,13 +79,13 @@ async def bifrost_table_get(context: Any, table_ref: str) -> ToolResult:
     if not table_ref:
         return error_result("table_ref is required")
     try:
-        table_id = await _resolve_ref(context, "table", table_ref)
+        table_id = await resolve_ref(context, "table", table_ref)
     except Exception as exc:
-        return error_result(f"could not resolve table {table_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve table {table_ref!r}", ref_error_payload(exc))
 
     status_code, body = await call_rest(context, "GET", f"/api/tables/{table_id}")
     if status_code != 200:
-        return _rest_error("Get Table", status_code, body)
+        return rest_error("Get Table", status_code, body)
     payload = body if isinstance(body, dict) else {"body": body}
     return success_result(f"Table: {payload.get('name', table_id)}", payload)
 
@@ -130,11 +107,11 @@ async def bifrost_table_create(
     try:
         body = await _assemble_table_body(context, fields, is_update=False, scope=scope)
     except Exception as exc:
-        return error_result(f"invalid Table input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid Table input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "POST", "/api/tables", json_body=body)
     if status_code not in (200, 201):
-        return _rest_error("Create Table", status_code, resp)
+        return rest_error("Create Table", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Created table: {payload.get('name', name)}", payload)
 
@@ -156,21 +133,21 @@ async def bifrost_table_update(
     if not table_ref:
         return error_result("table_ref is required")
     try:
-        table_id = await _resolve_ref(context, "table", table_ref)
+        table_id = await resolve_ref(context, "table", table_ref)
     except Exception as exc:
-        return error_result(f"could not resolve table {table_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve table {table_ref!r}", ref_error_payload(exc))
 
     fields = {"name": name, "description": description, "schema": schema, "policies": policies}
     try:
         body = await _assemble_table_body(context, fields, is_update=True, scope=scope)
     except Exception as exc:
-        return error_result(f"invalid Table input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid Table input: {exc}", ref_error_payload(exc))
     if not body:
         return error_result("No updates provided")
 
     status_code, resp = await call_rest(context, "PATCH", f"/api/tables/{table_id}", json_body=body)
     if status_code != 200:
-        return _rest_error("Update Table", status_code, resp)
+        return rest_error("Update Table", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Updated table: {payload.get('name', table_id)}", payload)
 
@@ -181,13 +158,13 @@ async def bifrost_table_delete(context: Any, table_ref: str) -> ToolResult:
     if not table_ref:
         return error_result("table_ref is required")
     try:
-        table_id = await _resolve_ref(context, "table", table_ref)
+        table_id = await resolve_ref(context, "table", table_ref)
     except Exception as exc:
-        return error_result(f"could not resolve table {table_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve table {table_ref!r}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "DELETE", f"/api/tables/{table_id}")
     if status_code not in (200, 204):
-        return _rest_error("Delete Table", status_code, resp)
+        return rest_error("Delete Table", status_code, resp)
     return success_result(f"Deleted table {table_id}", {"deleted": table_id})
 
 
