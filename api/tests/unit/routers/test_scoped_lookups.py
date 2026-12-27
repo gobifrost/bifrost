@@ -4,8 +4,7 @@ Unit tests for scoped entity lookups.
 Tests the prioritized lookup pattern (org-specific > global) for:
 - TableRepository.get_by_name()
 - ConfigRepository.get_config()
-- WorkflowRepository.get_by_name()
-- DataProviderRepository.get_by_name()
+- WorkflowRepository.get(name=...)
 
 These tests verify that when the same name/key exists in both org scope
 and global scope, the org-specific entity is returned (not MultipleResultsFound).
@@ -260,7 +259,7 @@ class TestConfigRepositoryScopedLookup:
 
 class TestWorkflowRepositoryScopedLookup:
     """
-    Tests for WorkflowRepository.get_by_name() prioritized lookup.
+    Tests for WorkflowRepository.get(name=...) prioritized lookup.
 
     Tests regular user (non-superuser) cascade scoping behavior.
     """
@@ -300,7 +299,7 @@ class TestWorkflowRepositoryScopedLookup:
         repo = WorkflowRepository(
             mock_session, org_id=org_id, user_id=user_id, is_superuser=False
         )
-        result = await repo.get_by_name("shared_workflow")
+        result = await repo.get(name="shared_workflow")
 
         assert result is not None
         assert result.id == org_workflow.id
@@ -331,7 +330,7 @@ class TestWorkflowRepositoryScopedLookup:
         repo = WorkflowRepository(
             mock_session, org_id=org_id, user_id=user_id, is_superuser=False
         )
-        result = await repo.get_by_name("shared_workflow")
+        result = await repo.get(name="shared_workflow")
 
         assert result is not None
         assert result.id == global_workflow.id
@@ -357,7 +356,7 @@ class TestWorkflowRepositoryScopedLookup:
         repo = WorkflowRepository(
             mock_session, org_id=org_id, user_id=user_id, is_superuser=False
         )
-        result = await repo.get_by_name("shared_workflow")
+        result = await repo.get(name="shared_workflow")
 
         assert result is not None
         assert result.id == org_workflow.id
@@ -379,139 +378,10 @@ class TestWorkflowRepositoryScopedLookup:
         repo = WorkflowRepository(
             mock_session, org_id=None, user_id=user_id, is_superuser=False
         )
-        result = await repo.get_by_name("shared_workflow")
+        result = await repo.get(name="shared_workflow")
 
         assert result is not None
         assert result.id == global_workflow.id
-        # Should only execute one query (global only)
-        assert mock_session.execute.call_count == 1
-
-
-class TestDataProviderRepositoryScopedLookup:
-    """
-    Tests for DataProviderRepository.get_by_name() prioritized lookup.
-
-    Tests regular user (non-superuser) cascade scoping behavior.
-    """
-
-    @pytest.fixture
-    def mock_session(self):
-        """Create a mock database session."""
-        session = AsyncMock()
-        session.execute = AsyncMock()
-        return session
-
-    @pytest.fixture
-    def org_id(self):
-        """Create a test organization ID."""
-        return uuid4()
-
-    @pytest.fixture
-    def user_id(self):
-        """Create a test user ID."""
-        return uuid4()
-
-    async def test_same_name_in_org_and_global_returns_org_specific(
-        self, mock_session, org_id, user_id
-    ):
-        """When same name exists in org AND global, return org-specific."""
-        from src.repositories.data_providers import DataProviderRepository
-
-        org_provider = make_workflow("shared_provider", org_id, "data_provider")
-        org_provider.access_level = "authenticated"
-
-        # First query (org-specific) returns the org provider
-        mock_result_org = MagicMock()
-        mock_result_org.scalar_one_or_none.return_value = org_provider
-        mock_session.execute.return_value = mock_result_org
-
-        # Regular user - tests cascade scoping
-        repo = DataProviderRepository(
-            mock_session, org_id=org_id, user_id=user_id, is_superuser=False
-        )
-        result = await repo.get_by_name("shared_provider")
-
-        assert result is not None
-        assert result.id == org_provider.id
-        assert result.organization_id == org_id
-        # Should only execute one query (org-specific found)
-        assert mock_session.execute.call_count == 1
-
-    async def test_name_only_in_global_returns_global(
-        self, mock_session, org_id, user_id
-    ):
-        """When name only exists in global scope, return global."""
-        from src.repositories.data_providers import DataProviderRepository
-
-        global_provider = make_workflow("shared_provider", None, "data_provider")
-        global_provider.access_level = "authenticated"
-
-        # First query (org-specific) returns None
-        mock_result_org = MagicMock()
-        mock_result_org.scalar_one_or_none.return_value = None
-
-        # Second query (global) returns the global provider
-        mock_result_global = MagicMock()
-        mock_result_global.scalar_one_or_none.return_value = global_provider
-
-        mock_session.execute.side_effect = [mock_result_org, mock_result_global]
-
-        # Regular user - tests cascade scoping (org first, then global)
-        repo = DataProviderRepository(
-            mock_session, org_id=org_id, user_id=user_id, is_superuser=False
-        )
-        result = await repo.get_by_name("shared_provider")
-
-        assert result is not None
-        assert result.id == global_provider.id
-        assert result.organization_id is None
-        # Should execute two queries (org-specific not found, then global)
-        assert mock_session.execute.call_count == 2
-
-    async def test_name_only_in_org_returns_org_specific(
-        self, mock_session, org_id, user_id
-    ):
-        """When name only exists in org scope, return org-specific."""
-        from src.repositories.data_providers import DataProviderRepository
-
-        org_provider = make_workflow("shared_provider", org_id, "data_provider")
-        org_provider.access_level = "authenticated"
-
-        # First query (org-specific) returns the org provider
-        mock_result_org = MagicMock()
-        mock_result_org.scalar_one_or_none.return_value = org_provider
-        mock_session.execute.return_value = mock_result_org
-
-        # Regular user - tests cascade scoping
-        repo = DataProviderRepository(
-            mock_session, org_id=org_id, user_id=user_id, is_superuser=False
-        )
-        result = await repo.get_by_name("shared_provider")
-
-        assert result is not None
-        assert result.id == org_provider.id
-        assert result.organization_id == org_id
-
-    async def test_no_org_id_only_checks_global(self, mock_session, user_id):
-        """When no org_id provided, only check global scope."""
-        from src.repositories.data_providers import DataProviderRepository
-
-        global_provider = make_workflow("shared_provider", None, "data_provider")
-        global_provider.access_level = "authenticated"
-
-        # Only global query should be executed
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = global_provider
-        mock_session.execute.return_value = mock_result
-
-        # Regular user with no org - only global scope
-        repo = DataProviderRepository(
-            mock_session, org_id=None, user_id=user_id, is_superuser=False
-        )
-        result = await repo.get_by_name("shared_provider")
-
-        assert result is not None
-        assert result.id == global_provider.id
         # Should only execute one query (global only)
         assert mock_session.execute.call_count == 1
 

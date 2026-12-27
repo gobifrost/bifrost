@@ -2,8 +2,7 @@
 External MCP repositories.
 
 Database operations for ``mcp_servers`` (org-scoped, cascade — global +
-per-org), ``mcp_connections`` (private templates and org clients), ``mcp_connection_tools``
-(scoped by connection_id), and ``user_mcp_credentials`` (scoped by user_id).
+per-org) and ``mcp_connections`` (private templates and org clients).
 
 The cascade pattern on ``MCPServerRepository`` mirrors ``AgentRepository``:
 platform-level templates (organization_id IS NULL) are visible to every org,
@@ -21,7 +20,6 @@ from sqlalchemy.orm import joinedload, selectinload, with_loader_criteria
 from shared.scope_resolver import UNSET, RequestedScope
 from src.models.orm.external_mcp import (
     MCPConnection,
-    MCPConnectionTool,
     MCPServer,
     UserMCPCredential,
 )
@@ -222,117 +220,6 @@ class MCPConnectionRepository(OrgScopedRepository[MCPConnection]):
                 joinedload(MCPConnection.server),
                 selectinload(MCPConnection.tools),
                 joinedload(MCPConnection.service_oauth_token),
-            )
-        )
-        return result.unique().scalar_one_or_none()
-
-    async def get_by_server_and_org(
-        self, server_id: UUID, organization_id: UUID
-    ) -> MCPConnection | None:
-        """Look up the unique (server, org) connection."""
-        result = await self.session.execute(
-            select(MCPConnection)
-            .where(MCPConnection.server_id == server_id)
-            .where(MCPConnection.organization_id == organization_id)
-            .options(
-                joinedload(MCPConnection.server),
-                selectinload(MCPConnection.tools),
-                joinedload(MCPConnection.service_oauth_token),
-            )
-        )
-        return result.unique().scalar_one_or_none()
-
-
-class MCPConnectionToolRepository:
-    """Repository for the per-connection tool catalog.
-
-    Plain CRUD scoped by ``connection_id``. The unique key is
-    ``(connection_id, tool_name)``; upserts on that key match the manifest
-    serialization layout.
-    """
-
-    def __init__(self, session: AsyncSession):
-        self.session = session
-
-    async def list_tools(self, connection_id: UUID) -> list[MCPConnectionTool]:
-        """List all tools for a connection (enabled and disabled)."""
-        result = await self.session.execute(
-            select(MCPConnectionTool)
-            .where(MCPConnectionTool.connection_id == connection_id)
-            .order_by(MCPConnectionTool.tool_name)
-        )
-        return list(result.scalars().all())
-
-    async def get_tool(self, tool_id: UUID) -> MCPConnectionTool | None:
-        """Look up a single tool by ID."""
-        result = await self.session.execute(
-            select(MCPConnectionTool).where(MCPConnectionTool.id == tool_id)
-        )
-        return result.scalar_one_or_none()
-
-    async def get_by_connection_and_name(
-        self, connection_id: UUID, tool_name: str
-    ) -> MCPConnectionTool | None:
-        """Look up a tool by its natural key."""
-        result = await self.session.execute(
-            select(MCPConnectionTool)
-            .where(MCPConnectionTool.connection_id == connection_id)
-            .where(MCPConnectionTool.tool_name == tool_name)
-        )
-        return result.scalar_one_or_none()
-
-
-class UserMCPCredentialRepository:
-    """Repository for per-user delegated MCP credentials.
-
-    Scoped by ``user_id`` set on ``self``. Returns empty for callers without
-    a user_id rather than broadening access.
-    """
-
-    def __init__(self, session: AsyncSession, user_id: UUID | None = None):
-        self.session = session
-        self.user_id = user_id
-
-    async def list_credentials(self) -> list[UserMCPCredential]:
-        """List all MCP credentials owned by the current user."""
-        if self.user_id is None:
-            return []
-        result = await self.session.execute(
-            select(UserMCPCredential)
-            .where(UserMCPCredential.user_id == self.user_id)
-            .options(
-                joinedload(UserMCPCredential.connection),
-                joinedload(UserMCPCredential.oauth_token),
-            )
-            .order_by(UserMCPCredential.consent_granted_at)
-        )
-        return list(result.scalars().unique().all())
-
-    async def get_credential(
-        self, credential_id: UUID
-    ) -> UserMCPCredential | None:
-        """Look up a credential by ID."""
-        result = await self.session.execute(
-            select(UserMCPCredential)
-            .where(UserMCPCredential.id == credential_id)
-            .options(
-                joinedload(UserMCPCredential.connection),
-                joinedload(UserMCPCredential.oauth_token),
-            )
-        )
-        return result.unique().scalar_one_or_none()
-
-    async def get_by_user_and_connection(
-        self, user_id: UUID, connection_id: UUID
-    ) -> UserMCPCredential | None:
-        """Look up the unique (user, connection) credential row."""
-        result = await self.session.execute(
-            select(UserMCPCredential)
-            .where(UserMCPCredential.user_id == user_id)
-            .where(UserMCPCredential.connection_id == connection_id)
-            .options(
-                joinedload(UserMCPCredential.connection),
-                joinedload(UserMCPCredential.oauth_token),
             )
         )
         return result.unique().scalar_one_or_none()

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1836",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused data-access code is removed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1836"
+    ]
+  }
+}
