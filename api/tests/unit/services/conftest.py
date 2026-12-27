@@ -2,7 +2,6 @@
 Pytest fixtures for service unit tests.
 
 Provides mocks for:
-- OAuth storage and connection testing
 - Workspace operations
 - Common test data
 """
@@ -54,97 +53,6 @@ def temp_test_dir(tmp_path):
     return tmp_path
 
 
-# ====================  OAuth Storage Service Fixtures ====================
-
-
-@pytest.fixture
-def mock_table_service():
-    """Mock AsyncTableStorageService for OAuth storage"""
-    with patch("src.services.oauth_storage.AsyncTableStorageService") as mock:
-        instance = AsyncMock()
-        instance.insert_entity = AsyncMock()  # Async
-        instance.get_entity = AsyncMock()     # Async
-        instance.upsert_entity = AsyncMock()  # Async
-        instance.delete_entity = AsyncMock()  # Async
-        instance.query_entities = AsyncMock() # Async
-        mock.return_value = instance
-        yield instance
-
-
-@pytest.fixture
-def sample_oauth_connection():
-    """Sample OAuth connection data for testing"""
-    from datetime import datetime, timezone
-    return {
-        "connection_id": "conn-123",
-        "connection_name": "test_connection",
-        "name": "Test Connection",
-        "oauth_flow_type": "authorization_code",
-        "client_id": "client-id-123",
-        "client_secret": "client-secret-456",
-        "org_id": "org-123",
-        "authorization_url": "https://oauth.example.com/authorize",
-        "token_url": "https://oauth.example.com/token",
-        "scopes": "openid profile email",
-        "redirect_uri": "/oauth/callback/test_connection",
-        "status": "not_connected",
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc),
-        "created_by": "user@example.com"
-    }
-
-
-@pytest.fixture
-def sample_oauth_request():
-    """Sample create OAuth connection request"""
-    return {
-        "connection_name": "test_connection",
-        "description": "Test OAuth Connection",
-        "oauth_flow_type": "authorization_code",
-        "client_id": "client-123",
-        "client_secret": "secret-456",
-        "authorization_url": "https://oauth.example.com/authorize",
-        "token_url": "https://oauth.example.com/token",
-        "scopes": "openid profile email"
-    }
-
-
-@pytest.fixture
-def sample_oauth_update_request():
-    """Sample update OAuth connection request"""
-    return {
-        "client_id": "new-client-id",
-        "client_secret": "new-secret",
-        "authorization_url": "https://oauth.example.com/authorize",
-        "token_url": "https://oauth.example.com/token",
-        "scopes": "openid profile email offline_access"
-    }
-
-
-@pytest.fixture
-def mock_config_table_response():
-    """Sample Config table entity response"""
-    from datetime import datetime, timezone
-    import json
-    return {
-        "PartitionKey": "org-123",
-        "RowKey": "config:oauth_test_connection_metadata",
-        "Value": json.dumps({
-            "oauth_flow_type": "authorization_code",
-            "client_id": "client-123",
-            "authorization_url": "https://oauth.example.com/authorize",
-            "token_url": "https://oauth.example.com/token",
-            "scopes": "openid profile email",
-            "redirect_uri": "/oauth/callback/test_connection",
-            "status": "not_connected"
-        }),
-        "Type": "json",
-        "Description": "OAuth metadata for test_connection",
-        "UpdatedAt": datetime.now(timezone.utc).isoformat(),
-        "UpdatedBy": "user@example.com"
-    }
-
-
 # ====================  Workspace Service Fixtures ====================
 
 
@@ -172,39 +80,6 @@ def mock_shutil():
     """Mock shutil for directory operations"""
     with patch("shutil.rmtree") as mock_rmtree:
         yield {"rmtree": mock_rmtree}
-
-
-# ====================  OAuth Token Fixtures ====================
-
-
-@pytest.fixture
-def sample_oauth_tokens():
-    """Sample OAuth tokens for testing"""
-    from datetime import datetime, timedelta, timezone
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    return {
-        "access_token": "access_token_xyz123",
-        "refresh_token": "refresh_token_xyz456",
-        "token_type": "Bearer",
-        "expires_at": expires_at,
-        "expires_in": 3600
-    }
-
-
-@pytest.fixture
-def sample_oauth_response_metadata():
-    """Sample OAuth response metadata"""
-    from datetime import datetime, timedelta, timezone
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    return {
-        "access_token": "access_token_xyz123",
-        "refresh_token": "refresh_token_xyz456",
-        "token_type": "Bearer",
-        "expires_at": expires_at.isoformat(),
-        "scope": "openid profile email"
-    }
-
-
 
 
 # ====================  Agent Executor Fixtures ====================
