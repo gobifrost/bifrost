@@ -777,8 +777,6 @@ export function ExecutionHistory() {
 														next.delete("workflow");
 												});
 											}}
-											variant="combobox"
-											allowClear={true}
 											placeholder="All workflows"
 											className="w-full min-w-0 lg:w-44"
 										/>

@@ -115,6 +115,7 @@ interface OrganizationFormData {
 	name: string;
 	domain: string;
 	isActive: boolean;
+	personalRoutines: boolean;
 	tags: string[];
 }
 
@@ -130,6 +131,7 @@ const EMPTY_FORM: OrganizationFormData = {
 	name: "",
 	domain: "",
 	isActive: true,
+	personalRoutines: true,
 	tags: [],
 };
 
@@ -296,6 +298,7 @@ export function Organizations() {
 			name: org.name,
 			domain: org.domain || "",
 			isActive: org.is_active,
+			personalRoutines: org.personal_routines_enabled,
 			tags: org.tags ?? [],
 		});
 		setActiveEditTab(tab);
@@ -338,6 +341,9 @@ export function Organizations() {
 					name: formData.name.trim(),
 					domain: formData.domain.trim(),
 					is_active: formData.isActive,
+					...(selectedOrg.personal_routines_enabled !== formData.personalRoutines && {
+						personal_routines_enabled: formData.personalRoutines,
+					}),
 					tags: formData.tags,
 				},
 			});
@@ -1266,6 +1272,21 @@ export function Organizations() {
 												})
 											}
 											disabled={selectedOrg?.is_provider}
+										/>
+									</div>
+									<div className="flex items-center justify-between gap-4 rounded-xl bg-muted/50 p-4 ring-1 ring-foreground/5">
+										<div className="space-y-1">
+											<Label htmlFor="edit-personal-routines">Allow Personal Routines</Label>
+											<p className="text-xs text-muted-foreground">
+												Turning this off pauses all personal routines. Chat stays available. Owners can resume after access returns.
+											</p>
+										</div>
+										<Switch
+											id="edit-personal-routines"
+											checked={formData.personalRoutines}
+											onCheckedChange={(personalRoutines) =>
+												setFormData({ ...formData, personalRoutines })
+											}
 										/>
 									</div>
 									{updateErrorMessage && (

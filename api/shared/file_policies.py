@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -12,7 +12,6 @@ from shared.path_matching import normalize_path, path_matches_prefix
 from shared.policies.evaluate import evaluate
 from src.models.contracts.policies import FileAction, FilePolicies
 
-FileResolver = Callable[[str], Any]
 
 
 class _PrefixPolicy(Protocol):
@@ -84,6 +83,8 @@ def evaluate_file_action(
     policies: FilePolicies,
     file: FilePolicyContext,
     user: Any,
+    *,
+    lookups: dict[int, bool] | None = None,
 ) -> bool:
     """OR across file policy rules for one action. Default deny."""
     for policy in policies.policies:
@@ -95,7 +96,7 @@ def evaluate_file_action(
             policy.when,  # type: ignore[arg-type]
             row={},
             user=user,
-            resolvers={"file": file.resolve},
+            resolvers={"file": file.resolve, "exists": lambda spec: bool(lookups and lookups.get(id(spec)))},
         ):
             return True
     return False

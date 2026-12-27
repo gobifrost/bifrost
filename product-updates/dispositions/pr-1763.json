@@ -1,0 +1,12 @@
+{
+  "key": "pr:1763",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: webhook URLs answer the OPTIONS validation handshake (GoTo, CloudEvents) instead of falling through to a 404; no new feature.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1763"
+    ]
+  }
+}

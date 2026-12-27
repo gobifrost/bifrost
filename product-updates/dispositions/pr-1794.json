@@ -1,0 +1,13 @@
+{
+  "key": "pr:1794",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Workflows can now import functions published by other Solutions. Each function uses its own Solution’s resources and keeps the caller’s permissions, without creating a separate workflow execution.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1794",
+      "Jack Musick approved this exact summary in T3 Code on 2026-12-23."
+    ]
+  }
+}

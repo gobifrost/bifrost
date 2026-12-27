@@ -25,7 +25,9 @@ import { IntegrationReadError } from "./IntegrationReadError";
 import { IntegrationSchemaEditor } from "./IntegrationSchemaEditor";
 import { Combobox } from "@/components/ui/combobox";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { LogoDropZone } from "@/components/LogoDropZone";
+import { ConnectionFieldEditor } from "@/components/connections/ConnectionFieldEditor";
 import { bumpEntityLogo } from "@/components/entityLogoVersions";
 import { Loader2, Trash2, Plug } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,12 +36,16 @@ import {
 	useCreateIntegration,
 	useUpdateIntegration,
 	useIntegration,
+	useIntegrations,
 	useResetEntityIdSource,
 	type ConfigSchemaItem,
 	type IntegrationDetail,
 } from "@/services/integrations";
 import { useDataProviders } from "@/services/dataProviders";
 import { IntegrationSetupNotesContext } from "./IntegrationSetupNotes";
+import type { components } from "@/lib/v1";
+
+type ConnectionField = components["schemas"]["ConnectionField"];
 
 interface CreateIntegrationDialogProps {
 	open: boolean;
@@ -86,6 +92,7 @@ function CreateIntegrationForm({
 
 	const createMutation = useCreateIntegration();
 	const updateMutation = useUpdateIntegration();
+	const { data: integrationOptions } = useIntegrations();
 
 	const isEditing = Boolean(editIntegrationId);
 	const isLoading =
@@ -110,11 +117,19 @@ function CreateIntegrationForm({
 	const [authenticationMethod, setAuthenticationMethod] = useState<
 		"config" | "oauth"
 	>(existingIntegration?.authentication_method ?? "config");
+	const [connectionFields, setConnectionFields] = useState<ConnectionField[]>(
+		existingIntegration?.connection_fields ?? [],
+	);
+	const [allowPersonalConnections, setAllowPersonalConnections] = useState(
+		existingIntegration?.allow_personal_connections ?? false,
+	);
 
 	// Track original values for confirmation dialogs
 	const originalName = existingIntegration?.name || "";
 	const originalDataProviderId =
 		existingIntegration?.list_entities_data_provider_id || null;
+	const affectedMappingsCount =
+		existingIntegration?.mappings?.filter((m) => m.entity_id).length ?? 0;
 
 	// Confirmation dialog states
 	const [showDataProviderConfirm, setShowDataProviderConfirm] =
@@ -162,15 +177,13 @@ function CreateIntegrationForm({
 			}
 
 			// Check 2: Data provider swap confirmation
-			if (stage < 2 && dataProviderId !== originalDataProviderId) {
-				// Count affected mappings (those with entity_id values)
-				const affectedMappingsCount =
-					existingIntegration?.mappings?.filter((m) => m.entity_id)
-						.length || 0;
-				if (affectedMappingsCount > 0) {
-					setShowDataProviderConfirm(true);
-					return;
-				}
+			if (
+				stage < 2 &&
+				dataProviderId !== originalDataProviderId &&
+				affectedMappingsCount > 0
+			) {
+				setShowDataProviderConfirm(true);
+				return;
 			}
 
 			// Config-schema key removal is confirmed server-side (see
@@ -195,6 +208,8 @@ function CreateIntegrationForm({
 								name,
 								description: description.trim() || null,
 								config_schema: configSchema,
+								connection_fields: connectionFields,
+								allow_personal_connections: allowPersonalConnections,
 							}
 						: scope === "instance"
 							? {
@@ -210,6 +225,8 @@ function CreateIntegrationForm({
 									dataProviderId || undefined,
 								config_schema: configSchema,
 								default_entity_id: defaultEntityId || undefined,
+								connection_fields: connectionFields,
+								allow_personal_connections: allowPersonalConnections,
 							};
 				await updateMutation.mutateAsync({
 					params: {
@@ -228,13 +245,13 @@ function CreateIntegrationForm({
 							configSchema.length > 0 ? configSchema : undefined,
 						default_entity_id: defaultEntityId || undefined,
 						authentication_method: authenticationMethod,
+							connection_fields: connectionFields,
+							allow_personal_connections: allowPersonalConnections,
 					},
 				});
 				toast.success("Integration created successfully");
 			}
 
-			// Invalidate queries to refresh the list
-			queryClient.invalidateQueries({ queryKey: ["integrations"] });
 			onOpenChange(false);
 		} catch (err) {
 			const detail = (
@@ -293,15 +310,14 @@ function CreateIntegrationForm({
 	// Build data provider options for combobox
 	const dataProviderOptions = [
 		{ value: "none", label: "None" },
-		...((
-			dataProviders as Array<{
-				id?: string | null;
-				name: string;
-			}>
-		)?.flatMap((provider) =>
-			provider.id ? [{ value: provider.id, label: provider.name }] : [],
-		) || []),
+		...(dataProviders ?? []).map((provider) => ({
+			value: provider.id,
+			label: provider.name,
+		})),
 	];
+	const sourceIntegrations = (integrationOptions?.items ?? [])
+		.map((integration) => integration.name)
+		.filter((integrationName) => integrationName !== name);
 
 	return (
 		<>
@@ -403,6 +419,30 @@ function CreateIntegrationForm({
 								onChange={(e) => setDescription(e.target.value)}
 							/>
 						</div>
+
+						<div className="flex items-center justify-between gap-4 rounded-[var(--bf-radius-surface)] border border-border/70 p-4">
+							<div className="space-y-1">
+								<Label htmlFor="allow-personal-connections">
+									Allow Personal Connections
+								</Label>
+								<p className="text-sm text-muted-foreground">
+									Eligible users can connect their own account after this
+									integration is approved for their organization.
+								</p>
+							</div>
+							<Switch
+								id="allow-personal-connections"
+								checked={allowPersonalConnections}
+								onCheckedChange={setAllowPersonalConnections}
+							/>
+						</div>
+
+						<ConnectionFieldEditor
+							fields={connectionFields}
+							onChange={setConnectionFields}
+							sourceIntegrations={sourceIntegrations}
+							disabled={isLoading}
+						/>
 						</>}
 
 						{/* Data Provider Selection */}
@@ -583,12 +623,9 @@ function CreateIntegrationForm({
 						</AlertDialogTitle>
 						<AlertDialogDescription className="[overflow-wrap:anywhere]">
 							Changing the data provider may orphan{" "}
-							{existingIntegration?.mappings?.filter(
-								(m) => m.entity_id,
-							).length || 0}{" "}
-							existing entity mapping(s). The entity IDs will be
-							preserved but may not match entities from the new
-							provider.
+							{affectedMappingsCount} existing entity mapping(s).
+							The entity IDs will be preserved but may not match
+							entities from the new provider.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -843,7 +880,7 @@ function CreateIntegrationDialogContent({
 	);
 }
 
-// Outer component that uses key to remount content when dialog opens or integration changes
+// Mounts the content only while open, so reopening or switching integration resets the form.
 export function CreateIntegrationDialog({
 	open,
 	onOpenChange,
@@ -851,10 +888,7 @@ export function CreateIntegrationDialog({
 	initialData,
 	scope,
 }: CreateIntegrationDialogProps) {
-	// Create a stable key that changes when dialog opens or when editing a different integration
-	// This forces a remount of the inner component, resetting all form state
 	const [isSaving, setIsSaving] = useState(false);
-	const dialogKey = open ? `open-${editIntegrationId || "new"}` : "closed";
 
 	return (
 		<Dialog
@@ -866,7 +900,7 @@ export function CreateIntegrationDialog({
 			<DialogContent className={`flex max-h-[90dvh] flex-col overflow-hidden ${initialData?.notes ? "max-w-[1120px]" : "max-w-2xl"}`}>
 				{open && (
 					<CreateIntegrationDialogContent
-						key={dialogKey}
+						key={editIntegrationId || "new"}
 						isSaving={isSaving}
 						setIsSaving={setIsSaving}
 						onOpenChange={onOpenChange}

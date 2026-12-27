@@ -11,13 +11,15 @@ import json
 import logging
 import os
 import signal
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 from uuid import UUID, uuid4
 
+from websockets.exceptions import ConnectionClosed
+
+from shared.process_credentials import exec_with_credentials
 from shared.version import get_version
 from src.services.execution.cpu_sampler import CPUSampler, get_clock_ticks
 from src.services.execution.memory_monitor import (
@@ -26,23 +28,29 @@ from src.services.execution.memory_monitor import (
     memory_stop_growth_bytes,
 )
 from src.services.execution.template_process import TemplateProcess
+from src.worker.remote.solution_calls import SolutionCalls
 from src.worker.remote.control_connection import connect_control, load_control_headers
 from src.worker.remote.identity import LauncherIdentity, load_launcher_identity
 from src.worker.remote.protocol import (
     CREDENTIAL_PROTOCOL,
+    STATIC_INCARNATION_LOST_CLOSE,
     EXECUTION_HANDLERS,
     SUMMARY_CLAIM_PROTOCOL,
+    WORKER_DRAIN_GRACE_SECONDS,
     ControlEnvelope,
     FragmentAssembler,
     Hello,
     PayloadSerializationError,
-    fragment,
+    frames,
     new_nonce,
     sign_hello,
 )
 
 logger = logging.getLogger(__name__)
-LAUNCHER_DRAIN_GRACE_SECONDS = 300.0
+
+
+class StaticIncarnationLost(ConnectionError):
+    """The API has finalized heartbeat loss for this static incarnation."""
 
 
 async def _next_control_frame(
@@ -200,6 +208,7 @@ class Launcher:
         self.pending_terminal: dict[str, dict[str, Any]] = {}
         self.pending_terminal_inventory: dict[str, dict[str, Any]] = {}
         self.template = TemplateProcess()
+        self.solution_calls = SolutionCalls(self)
         # Started with the launcher and kept, like the workflow template.
         self.agent_template = TemplateProcess(profile="agent")
         # Finished agent children by PID -> start time. If their template
@@ -233,8 +242,7 @@ class Launcher:
                 payload=payload,
             )
             sent = 0
-            for frame in fragment(envelope):
-                raw = frame.to_json()
+            for raw in frames(envelope):
                 try:
                     await self.socket.send(raw)
                 except asyncio.CancelledError:
@@ -259,7 +267,7 @@ class Launcher:
         try:
             await self.send(event)
         except PayloadSerializationError:
-            # Encoding fails before fragment() yields any frames. This event
+            # Encoding fails before frames() yields any frames. This event
             # cannot be replayed; transport failures still retain it for ACK.
             self.pending_terminal.pop(event_id, None)
             self.pending_terminal_inventory.pop(event_id, None)
@@ -309,6 +317,7 @@ class Launcher:
         )
         current, limit = effective_memory_sample()
         self.baseline_bytes = current
+        await self.solution_calls.start()
         self._monitor_task = self.task(self.monitor())
 
     async def hello(self, requirements: dict[str, Any]) -> None:
@@ -351,7 +360,17 @@ class Launcher:
             "handlers": EXECUTION_HANDLERS,
             "summary_claim_protocol": SUMMARY_CLAIM_PROTOCOL,
         }, separators=(",", ":")))
-        welcome = json.loads(await self.socket.recv())
+        try:
+            raw_welcome = await self.socket.recv()
+        except ConnectionClosed as exc:
+            if (
+                self.identity.form == "static"
+                and exc.rcvd is not None
+                and exc.rcvd.code == STATIC_INCARNATION_LOST_CLOSE
+            ):
+                raise StaticIncarnationLost from exc
+            raise
+        welcome = json.loads(raw_welcome)
         if welcome.get("event") != "welcome" or not isinstance(welcome.get("session_generation"), int):
             raise RuntimeError("remote host refused launcher session")
         self.session_generation = welcome["session_generation"]
@@ -398,9 +417,10 @@ class Launcher:
         }
 
     async def helper(self, module: str, *args: str) -> dict[str, Any]:
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", module, *args,
-            stdout=asyncio.subprocess.PIPE, start_new_session=True,
+        # Credentials travel on a private pipe, never in an exec-time
+        # environment that same-UID workflow children could read.
+        process = await exec_with_credentials(
+            module, *args, stdout=asyncio.subprocess.PIPE, start_new_session=True,
         )
         try:
             stdout, _ = await process.communicate()
@@ -418,7 +438,9 @@ class Launcher:
         action, payload = request["action"], request["payload"]
         try:
             response: dict[str, Any] = {}
-            if action in ("workflow", "service"):
+            if action == "solution_reply":
+                self.solution_calls.deliver(payload)
+            elif action in ("workflow", "service"):
                 from src.core.telemetry import launch_span
 
                 context = payload["context"]
@@ -447,6 +469,8 @@ class Launcher:
                                   started_at=payload.get("started_at"),
                                   memory_request_bytes=payload.get("memory_request_bytes"))
                     self.track_child(child)
+                    if action == "workflow" and self.solution_calls.path:
+                        context["sdk_invocation_socket"] = self.solution_calls.path
                     work.put_nowait((child.execution_id, context))
                 response["pid"] = pid
             elif action in ("agent_run", "agent_summary"):
@@ -490,9 +514,10 @@ class Launcher:
                     raise ValueError("Duplicate route")
                 if generation != self.session_generation:
                     return
-                process = await asyncio.create_subprocess_exec(
-                    sys.executable, "-m", "src.jobs.platform.runner",
-                    payload["job_id"], payload["lease_token"], start_new_session=True,
+                process = await exec_with_credentials(
+                    "src.jobs.platform.runner",
+                    payload["job_id"], payload["lease_token"],
+                    volunteer_for_oom_kill=True, start_new_session=True,
                 )
                 self.jobs[route_id] = process
                 self.job_claims[route_id] = {
@@ -634,6 +659,11 @@ class Launcher:
             result = child.result.get_nowait()
         except (EOFError, OSError):
             result = self.failure(child, "ProcessCrashError", "Child exited without a result")
+        except Exception as exc:
+            logger.warning("Child result decoding failed for route %s with %s", route_id, type(exc).__name__)
+            result = self.failure(
+                child, "SerializationError", "SerializationError: The worker result could not be decoded."
+            )
         self.task(self.finish(child, result))
 
     @staticmethod
@@ -697,11 +727,11 @@ class Launcher:
                 {"event": "result", "route_id": child.route_id, "result": result},
                 inventory=inventory,
             )
-        except PayloadSerializationError:
+        except PayloadSerializationError as exc:
             logger.warning("Execution result could not be serialized; sending a failed result")
             await self.send_terminal(
                 {"event": "result", "route_id": child.route_id,
-                 "result": self.failure(child, "SerializationError", "Execution result could not be serialized")},
+                 "result": self.failure(child, "SerializationError", str(exc))},
                 inventory=inventory,
             )
 
@@ -764,6 +794,12 @@ class Launcher:
                     continue
                 reason = None
                 if child.timeout and time.monotonic() - child.started > child.timeout:
+                    logger.warning(
+                        "Execution deadline reached for route %s (PID=%s, timeout=%ss, last_stage=%s)",
+                        child.route_id, child.pid, child.timeout,
+                        child.work.deadline_stage() if child.kind == "workflow" else child.kind,
+                        extra={"execution_id": child.execution_id},
+                    )
                     reason = ("TimeoutError", "Execution timed out")
                 if reason:
                     # Once observed, a deadline/resource violation owns the
@@ -811,6 +847,7 @@ class Launcher:
 
     async def stop(self) -> None:
         self.on_stop()
+        await self.solution_calls.stop()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -828,7 +865,7 @@ class Launcher:
         """Ask the API to drain and retain physical children for its grace."""
         with contextlib.suppress(ConnectionError):
             await self.send({"event": "draining"})
-        deadline = time.monotonic() + LAUNCHER_DRAIN_GRACE_SECONDS
+        deadline = time.monotonic() + WORKER_DRAIN_GRACE_SECONDS
         # A child leaves ``children`` before its terminal result is ACKed.
         # Do not cancel that replay task merely because the process itself
         # exited; the canonical owner must persist the terminal outcome.
@@ -842,13 +879,14 @@ async def run_launcher(
     on_stop: Callable[[], None] | None = None,
 ) -> int:
     """Keep optional private networking alive through physical worker drain."""
-    from src.core.storage import close_shared_storage_clients
+    from src.core.storage import close_shared_storage_clients, share_storage_clients
     from src.core.telemetry import init_telemetry, shutdown_telemetry
     from src.worker.network import worker_network
 
     # Operator telemetry for the launcher process (spans, run metrics).
     # No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
     init_telemetry(role="worker")
+    share_storage_clients()
     try:
         async with worker_network():
             return await _run_launcher(on_ready=on_ready, on_stop=on_stop)
@@ -917,6 +955,14 @@ async def _run_launcher(
                     )
                     if stopping.is_set() and drain_task is not None and drain_task.done():
                         break
+            except StaticIncarnationLost:
+                if stopping.is_set():
+                    break
+                logger.warning("Static worker incarnation lost; enrolling a fresh worker")
+                if launcher is not None:
+                    await launcher.stop()
+                launcher = candidate = None
+                identity = LauncherIdentity.from_environment(os.environ)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

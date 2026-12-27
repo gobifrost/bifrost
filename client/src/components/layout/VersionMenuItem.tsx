@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Copy } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { copyToClipboard } from "@/lib/clipboard";
 import { APP_VERSION } from "@/lib/version";
@@ -21,7 +22,8 @@ export function VersionMenuItem() {
 	}, [status]);
 	return (
 		<DropdownMenuItem
-			className="min-h-11 justify-center whitespace-normal text-center font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]"
+			className="min-w-0"
+			title={`Copy version ${APP_VERSION}`}
 			aria-label={`Copy version ${APP_VERSION}`}
 			disabled={status === "copying"}
 			onSelect={(event) => {
@@ -33,7 +35,11 @@ export function VersionMenuItem() {
 				});
 			}}
 		>
-			<span aria-live="polite">
+			<Copy aria-hidden className="size-3 text-muted-foreground" />
+			<span
+				className="text-right font-mono text-xs text-muted-foreground"
+				aria-live="polite"
+			>
 				{status === "copying"
 					? "Copying…"
 					: status === "copied"

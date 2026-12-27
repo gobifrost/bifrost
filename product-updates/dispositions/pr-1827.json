@@ -1,0 +1,12 @@
+{
+  "key": "pr:1827",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: an unused workflow loader is removed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1827"
+    ]
+  }
+}

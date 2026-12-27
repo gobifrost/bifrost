@@ -10,34 +10,41 @@ from uuid import uuid4
 
 import pytest
 
+from src.core.principal import UserPrincipal
+
 from src.services.oauth_state import (
     OAuthStateError,
     decode_state,
     encode_state,
 )
 
+USER = UserPrincipal(user_id=uuid4(), email="test@example.com", organization_id=None)
+REDIRECT = "https://example.com/callback"
+
 
 def test_round_trip_carries_provider_and_mapping():
     provider_id = uuid4()
     mapping_id = uuid4()
-    token, nonce = encode_state(provider_id=provider_id, mapping_id=mapping_id)
+    token, nonce = encode_state(provider_id=provider_id, mapping_id=mapping_id, user=USER, redirect_uri=REDIRECT)
 
     payload = decode_state(token)
     assert payload["provider_id"] == str(provider_id)
     assert payload["mapping_id"] == str(mapping_id)
     assert payload["nonce"] == nonce
+    assert payload["caller"]["user_id"] == str(USER.user_id)
+    assert payload["redirect_uri"] == REDIRECT
 
 
 def test_nonce_is_unique_per_call():
     """Each encode call generates a fresh nonce so replay detection has something to bite on."""
     p, m = uuid4(), uuid4()
-    _, n1 = encode_state(provider_id=p, mapping_id=m)
-    _, n2 = encode_state(provider_id=p, mapping_id=m)
+    _, n1 = encode_state(provider_id=p, mapping_id=m, user=USER, redirect_uri=REDIRECT)
+    _, n2 = encode_state(provider_id=p, mapping_id=m, user=USER, redirect_uri=REDIRECT)
     assert n1 != n2
 
 
 def test_tampered_token_rejected():
-    token, _ = encode_state(provider_id=uuid4(), mapping_id=uuid4())
+    token, _ = encode_state(provider_id=uuid4(), mapping_id=uuid4(), user=USER, redirect_uri=REDIRECT)
     # Flip a char inside the JWT body (not the signature segment)
     parts = token.split(".")
     parts[1] = parts[1][:-1] + ("A" if parts[1][-1] != "A" else "B")
@@ -76,3 +83,27 @@ def test_expired_token_rejected():
     )
     with pytest.raises(OAuthStateError):
         decode_state(token)
+
+
+@pytest.mark.asyncio
+async def test_nonce_store_unavailable_fails_closed():
+    from unittest.mock import patch
+    from src.services.oauth_state import consume_nonce, remember_nonce
+
+    with patch("src.core.redis_client.get_redis_client", side_effect=ConnectionError("fixture unavailable")):
+        await remember_nonce("fixture-nonce")
+        consumed = await consume_nonce("fixture-nonce")
+        assert consumed is False
+
+
+def test_personal_state_keeps_pkce_verifier_and_user_values_out_of_the_browser():
+    from src.services.oauth_state_core import decode_state_jwt, generate_pkce_verifier
+
+    verifier = generate_pkce_verifier()
+    personal = {"verifier": verifier, "field_values": {"tenant": "personal-tenant"}}
+    state, _ = encode_state(provider_id=uuid4(), user=USER, redirect_uri=REDIRECT, personal=personal)
+    visible = decode_state_jwt(state, audience="bifrost-integration-oauth-state")
+    assert "personal" not in visible
+    assert verifier not in str(visible)
+    assert "personal-tenant" not in str(visible)
+    assert decode_state(state)["personal"] == personal

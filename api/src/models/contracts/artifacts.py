@@ -8,9 +8,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
-ArtifactFormat = Literal["pdf", "docx", "xlsx", "csv", "html", "markdown", "text", "json"]
-
-
 class ArtifactRef(BaseModel):
     """Opaque portable reference returned by Bifrost tools and accepted as input."""
 

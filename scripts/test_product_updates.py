@@ -4,14 +4,16 @@ import json
 import os
 import subprocess
 import shutil
+import sys
 import tempfile
 import unittest
 from contextlib import chdir
+from unittest.mock import patch
 from pathlib import Path
 
 from scripts import product_updates
 from scripts.prepare_product_updates_image import prepare
-from scripts.product_updates_build_sources import _queue_author_matches, git
+from scripts.product_updates_build_sources import _queue_author_matches, collect, git
 
 
 BASE = "a" * 40
@@ -318,6 +320,43 @@ class ProductUpdatesTests(unittest.TestCase):
                 ValueError, "lack exact merge-commit associations"
             ):
                 prepare(self.root, second, sources=sources)
+
+    def test_queue_predecessor_lands_during_collection(self) -> None:
+        repo = "gobifrost/bifrost"
+        group = {
+            "head_sha": TARGET,
+            "base_ref": "refs/heads/main",
+            "landed_base_sha": BASE,
+            "pull_requests": [{"number": 11, "user": {"login": "dev"}}],
+        }
+        pr = {
+            "number": 11, "title": "Earlier fix", "html_url": "https://example.org/11",
+            "base": {"ref": "main", "repo": {"full_name": repo}},
+            "user": {"login": "dev", "type": "User"},
+            "state": "closed", "merged": True, "merge_commit_sha": COMMIT,
+        }
+        module = "scripts.product_updates_build_sources"
+        frozen = json.dumps({"target_ref": BASE, "repository": repo})
+        with (
+            patch(f"{module}.require_ancestor"),
+            patch(f"{module}.collect_inventory", return_value={"prs": []}),
+            patch(f"{module}.git") as git_read,
+            patch(f"{module}.subprocess.check_output") as api,
+        ):
+            git_read.side_effect = lambda *args: frozen if args[0] == "show" else f"{TARGET}\n{COMMIT}"
+            api.return_value = json.dumps(pr)
+            result = collect({"merge_group": group}, repo, TARGET)
+            git_read.assert_called_with("rev-list", "--first-parent", f"{BASE}..{TARGET}")
+            self.assertEqual([row["number"] for row in result["queued"]], [11])
+            self.assertEqual(result["landed"]["prs"], [])
+            for change in (
+                {"merged": False}, {"merge_commit_sha": BASE},
+                {"merge_commit_sha": "d" * 40}, {"merge_commit_sha": None},
+                {"user": {"login": "other", "type": "User"}},
+            ):
+                api.return_value = json.dumps(pr | change)
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "changed"):
+                    collect({"merge_group": group}, repo, TARGET)
 
     def test_queue_author_suffix_requires_a_matching_rest_bot(self) -> None:
         for author in (
@@ -762,16 +801,18 @@ class ProductUpdatesTests(unittest.TestCase):
         self.assertTrue(any("declared local asset" in error for error in errors))
 
     def test_event_scope_requires_a_canonical_disposition_for_each_pr(self) -> None:
-        errors = product_updates.validate_event(
+        errors, _ = product_updates.validate_event(
             {"pull_request": {"number": 10}},
             product_updates.load_dispositions(self.dispositions),
         )
         self.assertEqual([], errors)
-        errors = product_updates.validate_event(
+        errors, _ = product_updates.validate_event(
             {"merge_group": {"pull_requests": [{"number": 10}, {"number": 11}]}},
             product_updates.load_dispositions(self.dispositions),
         )
-        self.assertEqual(["missing canonical disposition for pr:11"], errors)
+        self.assertEqual(1, len(errors))
+        self.assertIn("missing canonical disposition for pr:11", errors[0])
+        self.assertIn("product-updates/dispositions/pr-11.json", errors[0])
 
     def test_event_accepts_active_premerge_highlight_with_verified_author(self) -> None:
         entry = self.entry_data()
@@ -782,41 +823,106 @@ class ProductUpdatesTests(unittest.TestCase):
                 "source_pr": 10,
             }
         ]
-        errors = product_updates.validate_event(
+        errors, _ = product_updates.validate_event(
             {"pull_request": {"number": 10, "user": {"login": "octocat"}}},
             product_updates.load_dispositions(self.dispositions),
             [entry],
         )
         self.assertEqual([], errors)
-        errors = product_updates.validate_event(
+        errors, _ = product_updates.validate_event(
             {"pull_request": {"number": 10, "user": {"login": "wrong"}}},
             product_updates.load_dispositions(self.dispositions),
             [entry],
         )
         self.assertTrue(any("verified event author" in error for error in errors))
 
-    def test_merge_group_rejects_draft_highlight_even_with_approved_disposition(
-        self,
-    ) -> None:
-        entry = self.entry_data()
-        entry["review"]["status"] = "draft"
-        entry["contributors"] = [
-            {
-                "login": "octocat",
-                "profile_url": "https://github.com/octocat",
-                "source_pr": 10,
-            }
+    def test_draft_missing_disposition_is_an_actionable_cli_notice(self) -> None:
+        event = self.root / "event.json"
+        self._write_json(event, {
+            "action": "opened",
+            "pull_request": {"number": 11, "state": "open", "draft": True, "merged": False},
+        })
+        command = [
+            sys.executable, product_updates.__file__, "validate-event",
+            "--event-path", str(event),
+            "--content-dir", str(self.content), "--dispositions", str(self.dispositions),
         ]
-        errors = product_updates.validate_event(
-            {
-                "merge_group": {
-                    "pull_requests": [{"number": 10, "user": {"login": "octocat"}}]
-                }
-            },
-            self.disposition_data(),
-            [entry],
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("::notice title=Product Updates pending::", result.stdout)
+        self.assertIn("product-updates/dispositions/pr-11.json", result.stdout)
+        self.assertIn("before marking ready", result.stdout)
+
+        # An absent record must never turn malformed candidate content green.
+        self.write_entry(body="<script>invalid</script>")
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("raw HTML", result.stderr)
+
+    def test_only_an_open_draft_can_defer_a_missing_disposition(self) -> None:
+        for action, fields in [
+            ("ready_for_review", {"state": "open", "draft": False}),
+            ("opened", {"state": "open", "draft": False}),
+            ("synchronize", {"state": "open"}),
+            ("closed", {"state": "closed", "draft": True, "merged": True}),
+        ]:
+            with self.subTest(action=action):
+                errors, notices = product_updates.validate_event(
+                    {"action": action, "pull_request": {"number": 11, **fields}},
+                    self.disposition_data(),
+                )
+                self.assertEqual(1, len(errors))
+                self.assertIn("missing canonical disposition for pr:11", errors[0])
+                self.assertEqual([], notices)
+
+    def test_dependabot_can_wait_for_its_disposition_until_queueing(self) -> None:
+        repo = {"full_name": "gobifrost/bifrost"}
+        pr = {
+            "number": 11, "state": "open", "draft": False,
+            "user": {"login": "dependabot[bot]", "type": "Bot"},
+            "head": {"ref": "dependabot/pip/group", "repo": repo},
+            "base": {"ref": "main", "repo": repo},
+        }
+        errors, notices = product_updates.validate_event(
+            {"pull_request": pr}, self.disposition_data(),
         )
-        self.assertTrue(any("draft review" in error for error in errors))
+        self.assertEqual([], errors)
+        self.assertIn("pr-11.json before queueing", notices[0])
+        for event in (
+            {"merge_group": {"pull_requests": [pr]}},
+            {"pull_request": {**pr, "head": {**pr["head"], "repo": {"full_name": "other/fork"}}}},
+            {"pull_request": {**pr, "user": {"login": "maintainer", "type": "User"}}},
+        ):
+            errors, notices = product_updates.validate_event(event, self.disposition_data())
+            self.assertEqual(1, len(errors))
+            self.assertIn("missing canonical disposition for pr:11", errors[0])
+            self.assertEqual([], notices)
+
+    def test_draft_disposition_and_highlight_require_approval_before_ready(self) -> None:
+        entry = self.entry_data()
+        entry["contributors"] = [
+            {"login": "octocat", "profile_url": "https://github.com/octocat", "source_pr": 10}
+        ]
+        pr = {"number": 10, "user": {"login": "octocat"}, "state": "open", "merged": False}
+        for label in ("pr:10", f"entry {ENTRY_ID}"):
+            with self.subTest(label=label):
+                dispositions = self.disposition_data()
+                entry["review"]["status"] = "draft" if label.startswith("entry") else "approved"
+                if label == "pr:10":
+                    dispositions["items"][label]["review"]["status"] = "draft"
+                errors, notices = product_updates.validate_event(
+                    {"action": "synchronize", "pull_request": {**pr, "draft": True}},
+                    dispositions, [entry],
+                )
+                self.assertEqual([], errors)
+                self.assertEqual([f"{label}: finish the draft review before marking ready."], notices)
+                for event in (
+                    {"action": "ready_for_review", "pull_request": {**pr, "draft": False}},
+                    {"merge_group": {"pull_requests": [pr]}},
+                ):
+                    errors, notices = product_updates.validate_event(event, dispositions, [entry])
+                    self.assertEqual([f"{label}: draft review is not eligible"], errors)
+                    self.assertEqual([], notices)
 
     def test_typescript_resolves_bundle_schema_references(self) -> None:
         generated = product_updates.typescript(
@@ -855,7 +961,7 @@ class ProductUpdatesTests(unittest.TestCase):
                 "source_pr": 10,
             }
         ]
-        errors = product_updates.validate_event(
+        errors, _ = product_updates.validate_event(
             {"pull_request": {"number": 10, "user": {"login": "octocat"}}},
             self.disposition_data(),
             [entry],

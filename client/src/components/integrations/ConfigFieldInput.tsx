@@ -28,6 +28,29 @@ export function ConfigFieldInput({
 }: ConfigFieldInputProps) {
 	const inputId = useId();
 	const descriptionId = `${inputId}-description`;
+	const describedBy = field.description ? descriptionId : undefined;
+	const description = field.description && (
+		<p
+			id={descriptionId}
+			className="text-sm text-muted-foreground [overflow-wrap:anywhere]"
+		>
+			{field.description}
+		</p>
+	);
+	const resetButton = onReset && hasOverride && (
+		<Button
+			type="button"
+			variant="ghost"
+			size="sm"
+			onClick={onReset}
+			className="min-h-11 px-3 text-muted-foreground hover:text-foreground"
+			title="Reset to integration default"
+		>
+			<RotateCcw className="h-3 w-3 mr-1" />
+			Reset
+		</Button>
+	);
+
 	// Secrets should never be displayed - only allow setting new values
 	if (field.type === "secret") {
 		const hasSecretValue = Boolean(value);
@@ -53,33 +76,12 @@ export function ConfigFieldInput({
 							</Badge>
 						)}
 					</Label>
-					{onReset && hasOverride && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							onClick={onReset}
-							className="min-h-11 px-3 text-muted-foreground hover:text-foreground"
-							title="Reset to integration default"
-						>
-							<RotateCcw className="h-3 w-3 mr-1" />
-							Reset
-						</Button>
-					)}
+					{resetButton}
 				</div>
-				{field.description && (
-					<p
-						id={descriptionId}
-						className="text-sm text-muted-foreground [overflow-wrap:anywhere]"
-					>
-						{field.description}
-					</p>
-				)}
+				{description}
 				<Input
 					id={inputId}
-					aria-describedby={
-						field.description ? descriptionId : undefined
-					}
+					aria-describedby={describedBy}
 					className="min-h-11"
 					type="password"
 					autoComplete="new-password"
@@ -111,9 +113,7 @@ export function ConfigFieldInput({
 					options={field.options}
 					optionLabels={field.option_labels}
 					value={value}
-					aria-describedby={
-						field.description ? descriptionId : undefined
-					}
+					aria-describedby={describedBy}
 					onChange={(next) =>
 						onChange(next === "" ? undefined : next)
 					}
@@ -125,9 +125,7 @@ export function ConfigFieldInput({
 				return (
 					<Switch
 						id={inputId}
-						aria-describedby={
-							field.description ? descriptionId : undefined
-						}
+						aria-describedby={describedBy}
 						checked={Boolean(value)}
 						onCheckedChange={(checked) => onChange(checked)}
 					/>
@@ -137,9 +135,7 @@ export function ConfigFieldInput({
 				return (
 					<Input
 						id={inputId}
-						aria-describedby={
-							field.description ? descriptionId : undefined
-						}
+						aria-describedby={describedBy}
 						className="min-h-11"
 						type="number"
 						value={
@@ -161,9 +157,7 @@ export function ConfigFieldInput({
 				return (
 					<Textarea
 						id={inputId}
-						aria-describedby={
-							field.description ? descriptionId : undefined
-						}
+						aria-describedby={describedBy}
 						spellCheck={false}
 						value={
 							value === undefined || value === null
@@ -195,9 +189,7 @@ export function ConfigFieldInput({
 				return (
 					<Input
 						id={inputId}
-						aria-describedby={
-							field.description ? descriptionId : undefined
-						}
+						aria-describedby={describedBy}
 						className="min-h-11"
 						type="text"
 						value={(value as string) ?? ""}
@@ -223,28 +215,9 @@ export function ConfigFieldInput({
 						<span className="text-destructive">*</span>
 					)}
 				</Label>
-				{onReset && hasOverride && (
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						onClick={onReset}
-						className="min-h-11 px-3 text-muted-foreground hover:text-foreground"
-						title="Reset to integration default"
-					>
-						<RotateCcw className="h-3 w-3 mr-1" />
-						Reset
-					</Button>
-				)}
+				{resetButton}
 			</div>
-			{field.description && (
-				<p
-					id={descriptionId}
-					className="text-sm text-muted-foreground [overflow-wrap:anywhere]"
-				>
-					{field.description}
-				</p>
-			)}
+			{description}
 			{renderInput()}
 		</div>
 	);

@@ -26,6 +26,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool as SDKTool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
+from mcp.shared.exceptions import UrlElicitationRequiredError
 from mcp.types import CallToolResult, Icon, InputRequiredResult
 
 
@@ -301,9 +302,17 @@ class BifrostSDKServer(MCPServer):
         self, name: str, arguments: dict[str, Any], context: Context | None = None
     ) -> CallToolResult | InputRequiredResult:
         from src.services.mcp_server.middleware import ToolFilterMiddleware
+        from src.services.mcp_server.request_context import (
+            reset_request_context,
+            set_request_context,
+        )
 
         await ToolFilterMiddleware().authorize_tool_call(name)
-        return await super().call_tool(name, arguments, context)
+        request_context = set_request_context(context)
+        try:
+            return await super().call_tool(name, arguments, context)
+        finally:
+            reset_request_context(request_context)
 
 
 class BifrostMCPServer:
@@ -425,53 +434,8 @@ def get_system_tools() -> list[dict[str, Any]]:
     Used by /api/tools endpoint and agent executor for LLM tool definitions.
     """
     import inspect
-    from typing import get_origin, get_args, Union
 
-    def python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
-        """Convert Python type annotation to JSON Schema."""
-        if annotation is inspect.Parameter.empty or annotation is None:
-            return {"type": "string"}
-
-        # Handle Optional types (Union[X, None])
-        origin = get_origin(annotation)
-        if origin is Union:
-            args = [a for a in get_args(annotation) if a is not type(None)]
-            if len(args) == 1:
-                return python_type_to_json_schema(args[0])
-
-        # Basic type mappings
-        if annotation is str:
-            return {"type": "string"}
-        elif annotation is int:
-            return {"type": "integer"}
-        elif annotation is float:
-            return {"type": "number"}
-        elif annotation is bool:
-            return {"type": "boolean"}
-        elif annotation is dict or origin is dict:
-            schema: dict[str, Any] = {"type": "object"}
-            if origin is dict:
-                args = get_args(annotation)
-                if len(args) == 2:
-                    schema["additionalProperties"] = python_type_to_json_schema(args[1])
-            else:
-                schema["additionalProperties"] = True
-            return schema
-        elif annotation is list or origin is list:
-            # Gemini rejects array schemas without `items`; OpenAI/Anthropic
-            # accept the field, so emit it unconditionally.
-            array_schema: dict[str, Any] = {"type": "array"}
-            if origin is list:
-                args = get_args(annotation)
-                if args:
-                    array_schema["items"] = python_type_to_json_schema(args[0])
-                else:
-                    array_schema["items"] = {"type": "string"}
-            else:
-                array_schema["items"] = {"type": "string"}
-            return array_schema
-
-        return {"type": "string"}
+    from src.services.execution.type_inference import build_json_schema
 
     tools = []
     for module in TOOL_MODULES:
@@ -494,11 +458,12 @@ def get_system_tools() -> list[dict[str, Any]]:
                 }
 
                 if func:
-                    sig = inspect.signature(func)
+                    # The tool modules postpone annotations, so they arrive as strings.
+                    sig = inspect.signature(func, eval_str=True)
                     params = list(sig.parameters.items())
                     # Skip first param (context)
                     for param_name, param in params[1:]:
-                        prop = python_type_to_json_schema(param.annotation)
+                        prop = build_json_schema(param.annotation)
                         parameters["properties"][param_name] = prop
                         # Required if no default value
                         if param.default is inspect.Parameter.empty:
@@ -678,6 +643,8 @@ class WorkflowTool:
                 display = str(result)
                 return success_result(display, {"result": result})
 
+            except UrlElicitationRequiredError:
+                raise
             except Exception as e:
                 logger.exception(f"Error executing workflow tool {self.workflow_name}: {e}")
                 return error_result(str(e))
@@ -701,25 +668,6 @@ class SDKWorkflowTool(SDKTool):
         except ValidationError as exc:
             raise ToolError(f"Invalid arguments for {self.name}: {exc.message}") from exc
         return await self.fn(**arguments)
-
-def _map_type_to_json_schema(param_type: str) -> str:
-    """Map workflow parameter type to JSON Schema type."""
-    type_map = {
-        "string": "string",
-        "str": "string",
-        "int": "integer",
-        "integer": "integer",
-        "float": "number",
-        "number": "number",
-        "bool": "boolean",
-        "boolean": "boolean",
-        "json": "object",
-        "dict": "object",
-        "object": "object",
-        "list": "array",
-        "array": "array",
-    }
-    return type_map.get(param_type.lower(), "string")
 
 
 async def _execute_workflow_tool_impl(
@@ -745,6 +693,7 @@ async def _execute_workflow_tool_impl(
             caller = await load_mcp_caller(db, context)
         response = await execute_agent_workflow_tool(
             agent_id=agent_id, workflow_id=workflow_id, parameters=inputs,
+            interactive=True,
             caller=caller, sync=True,
         )
     except HTTPException as exc:
@@ -753,6 +702,14 @@ async def _execute_workflow_tool_impl(
         return {"error": str(exc)}
     if response.status.value == "Success":
         return response.result
+    if response.error_type == "needs_reauth":
+        from src.services.mcp_server.tools.gateway import tool_execution_error
+
+        return tool_execution_error(409, {"detail": {
+            **(response.details or {}),
+            "code": "NEEDS_REAUTH",
+            "message": response.error or "A personal connection needs reauthorization.",
+        }})
     return {"error": response.error or f"Workflow '{workflow_name}' failed"}
 
 

@@ -11,15 +11,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import tempfile
 import time
 from base64 import b64decode, b64encode
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields as dataclass_fields, is_dataclass
 from collections.abc import Iterator
 from typing import Any, Mapping
 from uuid import UUID
+
+from src.core.workflow_result import SerializationError
 
 
 AUTH_DOMAIN = b"bifrost.remote-control.hello.v1\0"
@@ -38,11 +41,15 @@ MAX_CLOCK_SKEW_SECONDS = 60
 # refreshes them on the API's challenge. A hello without the field is 1, which
 # receives legacy runtime tokens.
 CREDENTIAL_PROTOCOL = 2
+# Private WebSocket close code for a matching static launcher whose runs
+# have already been finalized by heartbeat-loss recovery.
+STATIC_INCARNATION_LOST_CLOSE = 4001
 
 # Exact handler versions a physical launcher can execute. Older launchers
 # advertised no list and implemented only workflow and agent-run commands.
 LEGACY_EXECUTION_HANDLERS = (("workflow.execute", 1), ("agent.run", 1))
 ADDRESSED_AGENT_RUN_HANDLER = ("agent.run", 2)
+SCHEDULED_AGENT_RUN_HANDLER = ("agent.run", 3)
 EXECUTION_HANDLERS = (
     *LEGACY_EXECUTION_HANDLERS,
     # Version 2 is lane-aware. Fast Path dispatches use it so an executor
@@ -52,6 +59,8 @@ EXECUTION_HANDLERS = (
     # An addressed dispatch needs transcript admission and sequence gating.
     # Older executors can continue claiming the existing agent.run format.
     ADDRESSED_AGENT_RUN_HANDLER,
+    # A scheduled turn must check owner, routine revision and organization policy.
+    SCHEDULED_AGENT_RUN_HANDLER,
     ("agent.summarize", 1),
     ("agent.summarize_backfill", 1),
 )
@@ -59,7 +68,17 @@ SUMMARY_CLAIM_PROTOCOL = 1
 # Shared execution and capacity policy: live summaries never wait behind a
 # backfill, and adding physical workers adds one slot for each handler.
 HANDLER_CONCURRENCY_LIMITS = (("agent.summarize", 1), ("agent.summarize_backfill", 1))
-WORKER_DRAIN_GRACE_SECONDS = 300
+
+
+def worker_drain_grace_seconds() -> int:
+    """Physical stops only. Planned rotation has no additional deadline."""
+    seconds = int(os.environ.get("BIFROST_WORKER_DRAIN_GRACE_SECONDS", "300"))
+    if seconds < 1:
+        raise ValueError("BIFROST_WORKER_DRAIN_GRACE_SECONDS must be positive")
+    return seconds
+
+
+WORKER_DRAIN_GRACE_SECONDS = worker_drain_grace_seconds()
 
 
 def hello_execution_handlers(frame: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:
@@ -88,7 +107,7 @@ def hello_execution_handlers(frame: Mapping[str, Any]) -> tuple[tuple[str, int],
         pair for pair in EXECUTION_HANDLERS if pair in pairs
         and (
             pair in LEGACY_EXECUTION_HANDLERS
-            or pair in {("workflow.execute", 2), ADDRESSED_AGENT_RUN_HANDLER}
+            or pair in {("workflow.execute", 2), ADDRESSED_AGENT_RUN_HANDLER, SCHEDULED_AGENT_RUN_HANDLER}
             or summary_protocol == SUMMARY_CLAIM_PROTOCOL
         )
     )
@@ -208,6 +227,13 @@ class SignedHello(Hello):
         return {key: str(value) if isinstance(value, UUID) else value for key, value in fields.items()}
 
 
+def _plain(value: Any) -> Any:
+    """A value JSON has no form for: a dataclass by its fields, the rest as text."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: getattr(value, item.name) for item in dataclass_fields(value)}
+    return str(value)
+
+
 @dataclass(frozen=True)
 class ControlEnvelope:
     session_generation: int
@@ -224,12 +250,42 @@ class ControlEnvelope:
     def _encode(self) -> str:
         # Payloads follow execution-result JSON semantics, including mixed keys.
         # Deterministic sorting is required only for signed Hello bytes.
+        fields = {
+            "session_generation": self.session_generation,
+            "sequence": self.sequence,
+            "kind": self.kind,
+            "payload": self.payload,
+        }
+        completion = self.payload.get("result")
+        has_workflow_output = (
+            self.kind == "event" and self.payload.get("event") == "result"
+            and isinstance(completion, dict) and completion.get("success") is True
+            and "service" not in completion and "result" in completion
+        )
         try:
-            return json.dumps(asdict(self), default=str, separators=(",", ":"))
-        except Exception:
-            # Values may implement arbitrary __str__/deepcopy hooks. Never echo
-            # their exception text (which can contain secrets) onto the wire.
-            raise PayloadSerializationError("Control payload could not be serialized") from None
+            if not has_workflow_output:
+                return json.dumps(fields, default=_plain, separators=(",", ":"))
+
+            # The API cannot detect non-finite keys once the wire encoder
+            # turns them into strings. Encode the output strictly and place it
+            # at the end of the completion, after permissively encoded metadata.
+            metadata = {key: value for key, value in completion.items() if key != "result"}
+            payload = {key: value for key, value in self.payload.items() if key != "result"}
+            output = json.dumps(
+                completion["result"], default=_plain, separators=(",", ":"), allow_nan=False,
+            )
+            fields["payload"] = {**payload, "result": metadata}
+            encoded = json.dumps(fields, default=_plain, separators=(",", ":"))
+            # The final three braces close the completion, payload, and envelope.
+            return f'{encoded[:-3]},"result":{output}' + "}}}"
+        except Exception as exc:
+            # Values may implement arbitrary __str__ hooks. Never echo their
+            # exception text (which can contain secrets) onto the wire.
+            message = (
+                str(SerializationError.from_json_error(exc))
+                if has_workflow_output else "Control payload could not be serialized"
+            )
+            raise PayloadSerializationError(message) from None
 
     def to_json(self) -> str:
         raw = self._encode()
@@ -271,13 +327,14 @@ class ControlEnvelope:
             raise ProtocolError("invalid control envelope") from exc
 
 
-def fragment(envelope: ControlEnvelope) -> Iterator[ControlEnvelope]:
-    """Encode one logical envelope into bounded ordered transport frames."""
-    raw = envelope._encode().encode()
+def frames(envelope: ControlEnvelope) -> Iterator[str]:
+    """Encode one logical envelope, once, into bounded ordered wire frames."""
+    text = envelope._encode()
+    raw = text.encode()
     # A base64 fragment plus JSON envelope must fit in MAX_FRAME_BYTES.
     chunk_size = ((MAX_FRAME_BYTES - 1024) * 3) // 4
     if len(raw) <= chunk_size:
-        yield envelope
+        yield text
         return
     message_id = secrets.token_urlsafe(18)
     total = (len(raw) + chunk_size - 1) // chunk_size
@@ -292,7 +349,7 @@ def fragment(envelope: ControlEnvelope) -> Iterator[ControlEnvelope]:
                 "total": total,
                 "data": b64encode(raw[offset : offset + chunk_size]).decode(),
             },
-        )
+        ).to_json()
 
 
 class FragmentAssembler:

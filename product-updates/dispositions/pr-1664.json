@@ -1,0 +1,12 @@
+{
+  "key": "pr:1664",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine hardening of internal worker completion handling.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1664"
+    ]
+  }
+}

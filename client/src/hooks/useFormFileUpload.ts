@@ -19,7 +19,7 @@ export interface UploadProgress {
 	percentage: number;
 }
 
-export interface UploadedFile {
+interface UploadedFile {
 	/** Path for workflow (without uploads/ prefix) */
 	path: string;
 	/** Original filename */
@@ -30,7 +30,7 @@ export interface UploadedFile {
 	contentType: string;
 }
 
-export interface UploadState {
+interface UploadState {
 	status: "idle" | "getting_url" | "uploading" | "completed" | "error";
 	progress: UploadProgress | null;
 	error: string | null;

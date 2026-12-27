@@ -13,6 +13,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete
 
+from src.models.enums import ExecutionStatus
 from src.models.orm.applications import Application
 from src.models.orm.executions import Execution
 from src.models.orm.file_metadata import FilePolicy
@@ -20,6 +21,7 @@ from src.models.orm.solution_file_location import SolutionFileLocation
 from src.models.orm.solutions import Solution
 from src.models.orm.tables import Document, Table
 from src.models.orm.workflows import Workflow
+from src.services.authorization.tokens import RuntimeSubject, issue_run_refresh_token
 from src.services.solutions.guard import install_solution_write_guard
 
 pytestmark = pytest.mark.e2e
@@ -33,7 +35,7 @@ async def sealed_app(db_session, org1, request):
     suffix = uuid4().hex[:10]
     solution = Solution(
         id=uuid4(), slug=f"sealed-{suffix}", name="Sealed App Fixture",
-        organization_id=org_id, allow_inbound_access=False,
+        organization_id=org_id, allow_inbound_access=case.get("inbound", False),
         allow_outbound_access=False,
     )
     app = Application(
@@ -44,6 +46,7 @@ async def sealed_app(db_session, org1, request):
     workflow = Workflow(
         id=uuid4(), name=f"sealed_workflow_{suffix}",
         path=f"workflows/{suffix}.py", function_name="load",
+        permission_mode="restricted",
         organization_id=org_id, solution_id=solution.id,
         access_level=case.get("workflow_access", "authenticated"), type="workflow", is_active=True,
     )
@@ -55,7 +58,10 @@ async def sealed_app(db_session, org1, request):
     table = Table(
         id=uuid4(), name=f"sealed_records_{suffix}",
         organization_id=org_id, solution_id=solution.id,
-        access={"policies": [{"name": "read_only", "actions": ["read"]}]},
+        access={"policies": [
+            {"name": "read_only", "actions": ["read"]},
+            {"name": "workflow_writes", "actions": ["create"], "when": {"authority": "workflow"}},
+        ]},
     )
     db_session.add(solution)
     await db_session.flush()
@@ -77,7 +83,9 @@ async def sealed_app(db_session, org1, request):
     await db_session.commit()
     workflow_ids, solution_id = [workflow.id, shared_workflow.id], solution.id
     try:
-        yield SimpleNamespace(app=app, solution=solution, workflow=workflow, table=table)
+        yield SimpleNamespace(
+            app=app, solution=solution, workflow=workflow, shared_workflow=shared_workflow, table=table,
+        )
     finally:
         await db_session.rollback()
         await db_session.execute(delete(Execution).where(Execution.workflow_id.in_(workflow_ids)))
@@ -174,6 +182,47 @@ async def test_sealed_app_table_resolution_retains_row_policy(
         json={"id": "blocked", "data": {"value": "blocked"}},
     )
     assert denied.status_code == 403, denied.text
+
+
+@pytest.mark.parametrize(
+    "sealed_app, own_workflow, expected",
+    [
+        pytest.param({}, True, 201, id="declared-own-workflow"),
+        pytest.param({}, False, 404, id="sealed-external-workflow"),
+        pytest.param({"inbound": True}, False, 201, id="open-external-workflow"),
+    ],
+    indirect=["sealed_app"],
+)
+async def test_workflow_write_respects_solution_inbound_access(
+    e2e_client, org1_user, db_session, sealed_app, own_workflow, expected,
+):
+    workflow = sealed_app.workflow if own_workflow else sealed_app.shared_workflow
+    execution_id = uuid4()
+    db_session.add(
+        Execution(
+            id=execution_id,
+            workflow_id=workflow.id,
+            workflow_name=workflow.name,
+            status=ExecutionStatus.RUNNING,
+            organization_id=workflow.organization_id,
+            run_user_id=org1_user.user_id,
+            started_by_user_id=org1_user.user_id,
+            executed_by=org1_user.user_id,
+            executed_by_name=org1_user.email,
+            root_execution_id=execution_id,
+        )
+    )
+    await db_session.commit()
+    refresh = issue_run_refresh_token(RuntimeSubject("workflow_execution", execution_id))
+    issued = e2e_client.post("/auth/refresh", json={"refresh_token": refresh})
+    assert issued.status_code == 200
+    response = e2e_client.post(
+        f"/api/tables/{sealed_app.table.id}/documents",
+        headers={"Authorization": f"Bearer {issued.json()['access_token']}"},
+        params={"solution": str(sealed_app.solution.id)},
+        json={"id": "review", "data": {"status": "approved"}},
+    )
+    assert response.status_code == expected, response.text
 
 
 async def test_sealed_app_file_read_retains_file_policy(

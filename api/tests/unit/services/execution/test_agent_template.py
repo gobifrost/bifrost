@@ -44,6 +44,34 @@ _STUB = textwrap.dedent(
 
 
     agent_run_child.run_agent_message = run_agent_message
+
+
+    # The agent template is non-dumpable, so the test cannot read its
+    # /proc/<pid>/fd from outside. A process can always read its own, so
+    # record what each fork would inherit from inside the template.
+    import json
+    import os
+    import pathlib
+
+    _fork = os.fork
+    _at_fork = pathlib.Path(__file__).with_name("template_at_fork.json")
+
+
+    def _recording_fork():
+        descriptors = []
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                descriptors.append(os.readlink(f"/proc/self/fd/{fd}"))
+            except FileNotFoundError:
+                continue
+        _at_fork.write_text(json.dumps({
+            "threads": os.listdir("/proc/self/task"),
+            "descriptors": descriptors,
+        }))
+        return _fork()
+
+
+    os.fork = _recording_fork
     """
 )
 
@@ -133,17 +161,25 @@ def test_agent_template_preloads_shared_state_without_loading_the_api_app() -> N
     }
 
 
-def test_agent_template_forks_without_threads_or_sockets(agent_template: TemplateProcess) -> None:
-    pid = agent_template.pid
-    assert os.listdir(f"/proc/{pid}/task") == [str(pid)]
-    descriptors = []
-    for fd in os.listdir(f"/proc/{pid}/fd"):
-        try:
-            descriptors.append(os.readlink(f"/proc/{pid}/fd/{fd}"))
-        except FileNotFoundError:
-            continue
-    # The only socket is the control channel (a duplex Pipe is a socketpair):
-    # no database, Redis or HTTP connection exists to be inherited by a fork.
+def test_agent_template_forks_without_threads_or_sockets(
+    agent_template: TemplateProcess, tmp_path: Path,
+) -> None:
+    template_pid = agent_template.pid
+    pid, work, result = agent_template.fork(worker_id="agent-inherits")
+    try:
+        work.put({"message": {"run_id": "run-inherits"}})
+        assert result.get(timeout=30) == {"ok": True}
+        assert _wait_for_exit(agent_template, pid) == 0
+    finally:
+        work.close()
+        result.close()
+
+    at_fork = json.loads((tmp_path / "template_at_fork.json").read_text())
+    assert at_fork["threads"] == [str(template_pid)]
+    # The only socket is the control channel (a duplex Pipe is a socketpair;
+    # the work and result pipes are plain pipes): no database, Redis or HTTP
+    # connection exists to be inherited by a fork.
+    descriptors = at_fork["descriptors"]
     assert len([target for target in descriptors if target.startswith("socket:")]) == 1
 
 

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1816",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: the code editor saves each change once. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1816"
+    ]
+  }
+}

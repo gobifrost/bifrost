@@ -379,7 +379,7 @@ test.describe("Operational reports acceptance (admin)", () => {
 		api,
 	}) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
-		const { roiRow, usageRow } = await waitForReportRows(api);
+		const { roiRow } = await waitForReportRows(api);
 
 		const dashboardMetrics = page.waitForResponse((response) =>
 			/\/api\/metrics(?:\?|$)/.test(response.url()) && response.ok(),
@@ -426,33 +426,20 @@ test.describe("Operational reports acceptance (admin)", () => {
 		);
 
 		const usageReport = page.waitForResponse((response) =>
-			response.url().includes("/api/reports/usage") && response.ok(),
+			response.url().includes("/api/reports/explore/overview") &&
+			response.ok(),
 		);
 		await page.goto("/reports/usage");
 		await usageReport;
 		await expect(
-			page.getByRole("heading", { name: "Usage", exact: true }),
+			page.getByRole("heading", { name: "Reporting", exact: true }),
 		).toBeVisible({ timeout: 10_000 });
-		await expect(page.getByText("Total AI Cost")).toBeVisible();
-		await expect(page.getByText("Usage by Conversation")).toBeVisible();
-
-		const chatUsageResponsePromise = page.waitForResponse(
-			(response) =>
-				response.url().includes("/api/reports/usage") &&
-				response.url().includes("source=chat") &&
-				response.ok(),
-		);
-		await page.getByRole("tab", { name: "Chat" }).click();
-		await chatUsageResponsePromise;
-		await expect(page.getByRole("row").filter({ hasText: CONVERSATION_TITLE })).toBeVisible();
-		const usageRecord = page
-			.getByRole("row")
-			.filter({ hasText: CONVERSATION_TITLE })
-			.first();
-		await expect(usageRecord).toContainText(String(usageRow.message_count));
-		await expect(usageRecord).toContainText(
-			String(usageRow.input_tokens + usageRow.output_tokens),
-		);
-		await expect(page.getByText("Usage by Workflow")).not.toBeVisible();
+		await expect(page.getByRole("tab", { name: "AI Spend" })).toBeVisible();
+		await expect(page.getByRole("heading", { name: "Usage by Organization" })).toBeVisible();
+		await page.getByRole("tab", { name: "Workflows" }).click();
+		await expect(page.getByRole("heading", {name:"Workflow CPU Ranking"})).toBeVisible();
+		await expect(page.getByRole("combobox", { name: "Sort By" })).toBeVisible();
+		await expect(page.getByRole("columnheader", {name:"Peak Memory Range"})).toBeVisible();
+		await expect(page.getByRole("button", {name: WORKFLOW_NAME, exact: true})).toBeVisible();
 	});
 });

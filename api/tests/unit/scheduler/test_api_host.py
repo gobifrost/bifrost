@@ -152,6 +152,10 @@ async def test_lifespan_hosts_control_and_remote_launchers(
 
     from src import main as api_main
 
+    from shared import process_credentials
+
+    startup: list[str] = []
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: startup.append("protected"))
     hosts: list[MagicMock] = []
     shutdown: list[str] = []
 
@@ -167,7 +171,7 @@ async def test_lifespan_hosts_control_and_remote_launchers(
         default_user_password=None,
         environment="testing",
     )
-    monkeypatch.setattr(api_main, "get_settings", lambda: settings)
+    monkeypatch.setattr(api_main, "get_settings", lambda: (startup.append("settings"), settings)[1])
     monkeypatch.setattr(api_main, "init_db", AsyncMock())
     monkeypatch.setattr(api_main, "close_db", AsyncMock())
     monkeypatch.setattr(api_main, "register_dynamic_workflow_endpoints", AsyncMock())
@@ -179,6 +183,8 @@ async def test_lifespan_hosts_control_and_remote_launchers(
     shared_s3_close = AsyncMock(side_effect=lambda: shutdown.append("s3"))
     monkeypatch.setattr(api_main, "initialize_shared_redis", shared_redis_start)
     monkeypatch.setattr(api_main, "close_shared_redis", shared_redis_close)
+    share_storage = MagicMock()
+    monkeypatch.setattr(api_main, "share_storage_clients", share_storage)
     monkeypatch.setattr(api_main, "close_shared_storage_clients", shared_s3_close)
     monkeypatch.setattr(
         api_main.pubsub_manager,
@@ -194,8 +200,10 @@ async def test_lifespan_hosts_control_and_remote_launchers(
 
     application = FastAPI()
     async with api_main.app_lifespan(application):
+        assert startup == ["protected", "settings"]
         protocol_start.assert_awaited_once_with()
         shared_redis_start.assert_awaited_once()
+        share_storage.assert_called_once_with()
         [host] = hosts
         host.start.assert_awaited_once()
         host.stop.assert_not_awaited()
@@ -220,7 +228,9 @@ async def test_lifespan_imports_kubernetes_settings_before_serving(
 
     from src import main as api_main
     from src.services import kubernetes_execution
+    from shared import process_credentials
 
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: None)
     session = object()
 
     @asynccontextmanager
@@ -242,6 +252,7 @@ async def test_lifespan_imports_kubernetes_settings_before_serving(
     monkeypatch.setattr(api_main, "record_protocol_start", AsyncMock())
     monkeypatch.setattr(api_main, "initialize_shared_redis", AsyncMock())
     monkeypatch.setattr(api_main, "close_shared_redis", AsyncMock())
+    monkeypatch.setattr(api_main, "share_storage_clients", MagicMock())
     monkeypatch.setattr(api_main, "close_shared_storage_clients", AsyncMock())
     monkeypatch.setattr(api_main.pubsub_manager, "close", AsyncMock())
     monkeypatch.setattr(api_main, "close_health_check_clients", AsyncMock())

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1660",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine hardening of CLI argument validation for an existing command.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1660"
+    ]
+  }
+}

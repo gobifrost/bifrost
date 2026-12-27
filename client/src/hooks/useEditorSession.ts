@@ -101,36 +101,3 @@ export function useEditorSession() {
 		}),
 	);
 }
-
-/**
- * Lightweight hook for components that only need to open/close the editor.
- * Minimizes re-renders by only subscribing to visibility state.
- */
-export function useEditorVisibility() {
-	return useEditorStore(
-		useShallow((state) => ({
-			isOpen: state.isOpen,
-			layoutMode: state.layoutMode,
-			openEditor: state.openEditor,
-			closeEditor: state.closeEditor,
-			minimizeEditor: state.minimizeEditor,
-			restoreEditor: state.restoreEditor,
-		})),
-	);
-}
-
-/**
- * Hook for components that need terminal/output state.
- */
-export function useEditorTerminal() {
-	return useEditorStore(
-		useShallow((state) => ({
-			terminalOutput: state.terminalOutput,
-			currentStreamingExecutionId: state.currentStreamingExecutionId,
-			appendTerminalOutput: state.appendTerminalOutput,
-			clearTerminalOutput: state.clearTerminalOutput,
-			setCurrentStreamingExecutionId:
-				state.setCurrentStreamingExecutionId,
-		})),
-	);
-}

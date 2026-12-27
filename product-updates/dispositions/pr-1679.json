@@ -1,0 +1,10 @@
+{
+  "key": "pr:1679",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine authentication maintenance. Advisory disclosure is tracked separately.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1679"]
+  }
+}

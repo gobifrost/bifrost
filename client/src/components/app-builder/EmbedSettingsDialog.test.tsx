@@ -91,7 +91,7 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent(/couldn’t load embed secrets/i);
+		expect(alert).toHaveTextContent(/embed secrets could not be loaded/i);
 		expect(alert).toHaveTextContent("offline");
 
 		await user.click(screen.getByRole("button", { name: /retry/i }));
@@ -106,7 +106,7 @@ describe("EmbedSettingsDialog", () => {
 			id: "secret-1",
 			name: "Production",
 			is_active: true,
-			hmac_scheme: "shopify",
+			signed_field: null,
 			created_at: "2026-09-07T12:00:00.000Z",
 			raw_secret: "raw-secret-value",
 		};
@@ -200,7 +200,7 @@ describe("EmbedSettingsDialog", () => {
 		const view = renderDialog();
 
 		await screen.findByText(/no embed secrets configured/i);
-		await view.user.click(screen.getByRole("tab", { name: /integration guide/i }));
+		await view.user.click(screen.getByRole("button", { name: /integration guide/i }));
 		await view.user.click(screen.getByRole("button", { name: /copy embed snippet/i }));
 
 		view.unmount();
@@ -222,7 +222,7 @@ describe("EmbedSettingsDialog", () => {
 
 		await screen.findByText(/no embed secrets configured/i);
 		await user.click(
-			screen.getByRole("tab", { name: /integration guide/i }),
+			screen.getByRole("button", { name: /integration guide/i }),
 		);
 		await user.click(screen.getByRole("button", { name: /copy embed snippet/i }));
 
@@ -253,7 +253,7 @@ describe("EmbedSettingsDialog", () => {
 						id: "secret-1",
 						name: "Production",
 						is_active: true,
-						hmac_scheme: "shopify",
+						signed_field: null,
 						created_at: "2026-09-07T12:00:00.000Z",
 					},
 				]),
@@ -264,7 +264,8 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		expect(await screen.findByText("Production")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /delete production/i }));
+		await user.click(screen.getByRole("button", { name: "More actions for Production" }));
+		await user.click(screen.getByRole("menuitem", { name: "Delete Production" }));
 
 		const deleteDialog = await screen.findByRole("alertdialog");
 		expect(within(deleteDialog).getByText(/delete embed secret\?/i)).toBeInTheDocument();
@@ -284,7 +285,7 @@ describe("EmbedSettingsDialog", () => {
 						id: "secret-1",
 						name: "Production",
 						is_active: true,
-						hmac_scheme: "shopify",
+						signed_field: null,
 						created_at: "2026-09-07T12:00:00.000Z",
 					},
 				]),
@@ -296,7 +297,8 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		expect(await screen.findByText("Production")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /delete production/i }));
+		await user.click(screen.getByRole("button", { name: "More actions for Production" }));
+		await user.click(screen.getByRole("menuitem", { name: "Delete Production" }));
 		expect(screen.getByText(/delete embed secret\?/i)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /delete/i }));
@@ -339,7 +341,7 @@ describe("EmbedSettingsDialog", () => {
 						id: "secret-1",
 						name: "Production",
 						is_active: true,
-						hmac_scheme: "shopify",
+						signed_field: null,
 						created_at: "2026-09-07T12:00:00.000Z",
 					},
 				]),
@@ -355,7 +357,7 @@ describe("EmbedSettingsDialog", () => {
 		const { user } = renderDialog();
 
 		expect(await screen.findByText("Production")).toBeInTheDocument();
-		const toggleButton = screen.getByRole("button", { name: "Deactivate" });
+		const toggleButton = screen.getByRole("switch", { name: "Production active" });
 		await user.click(toggleButton);
 		expect(toggleButton).toBeDisabled();
 
@@ -417,7 +419,7 @@ describe("EmbedSettingsDialog", () => {
 			id: "secret-1",
 			name: "Production",
 			is_active: true,
-			hmac_scheme: "shopify",
+			signed_field: null,
 			created_at: "2026-09-07T12:00:00.000Z",
 			raw_secret: "raw-secret-value",
 		}));
@@ -426,4 +428,58 @@ describe("EmbedSettingsDialog", () => {
 		);
 	});
 
+	it("creates a one-field secret and labels secrets by their signed fields", async () => {
+		mockAuthFetch
+			.mockResolvedValueOnce(
+				makeResponse([
+					{
+						id: "secret-1",
+						name: "Production",
+						is_active: true,
+						signed_field: null,
+						created_at: "2026-09-07T12:00:00.000Z",
+					},
+				]),
+			)
+			.mockResolvedValueOnce(
+				makeResponse({
+					id: "secret-2",
+					name: "Agent",
+					is_active: true,
+					signed_field: "agent_id",
+					created_at: "2026-09-07T12:00:00.000Z",
+					raw_secret: "raw-secret-value",
+				}),
+			)
+			.mockResolvedValueOnce(makeResponse([]));
+
+		const { user } = renderDialog();
+
+		expect(await screen.findByText("All Fields")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /create secret/i }));
+		const createDialog = await screen.findByRole("dialog", {
+			name: /create embed secret/i,
+		});
+		await user.type(within(createDialog).getByLabelText(/^name$/i), "Agent");
+		expect(within(createDialog).getByRole("radio", { name: "All Fields" })).toBeChecked();
+		await user.click(within(createDialog).getByRole("radio", { name: "One Field" }));
+		const submit = within(createDialog).getByRole("button", { name: /create secret/i });
+		expect(submit).toBeDisabled();
+		expect(
+			within(createDialog).getByText("Only this field is verified. Other link values are untrusted."),
+		).toBeInTheDocument();
+		await user.type(within(createDialog).getByLabelText("Field Name"), "agent_id");
+		await user.click(submit);
+
+		await screen.findByRole("dialog", { name: /secret created/i });
+		const post = mockAuthFetch.mock.calls.find(
+			([, init]) => (init as RequestInit | undefined)?.method === "POST",
+		);
+		expect(post).toBeDefined();
+		const postInit = post![1] as RequestInit;
+		expect(JSON.parse(String(postInit.body))).toEqual({
+			name: "Agent",
+			signed_field: "agent_id",
+		});
+	});
 });

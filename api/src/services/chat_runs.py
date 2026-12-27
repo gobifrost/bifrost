@@ -56,7 +56,6 @@ from src.services.execution.agent_run_service import (
     request_agent_run_cancel,
     wait_for_agent_run_result,
 )
-from src.services.memory_access import PRIVATE_CHAT_MEMORY, is_direct_memory_user
 from src.services.specialist_threads import (
     SPECIALIST_THREAD_TRIGGER,
     SpecialistThreadConflict,
@@ -64,20 +63,32 @@ from src.services.specialist_threads import (
     authorize_specialist_thread,
     submit_specialist_message,
 )
+from src.services.thread_access import (
+    ThreadAccessUnavailable,
+    require_thread_access,
+    shared_conversation_public,
+    thread_messages,
+)
 
 
-def _conversation_public(conversation: Conversation, message_count: int) -> ConversationPublic:
+def conversation_public(
+    conversation: Conversation, message_count: int, *, last_message_at: datetime | None = None,
+) -> ConversationPublic:
     return ConversationPublic(
         id=conversation.id,
         agent_id=conversation.agent_id,
-        user_id=conversation.user_id,
+        user_id=None if conversation.channel == ADDRESSED_CHANNEL else conversation.user_id,
+        space_id=conversation.space_id,
         channel=conversation.channel,
         title=conversation.title,
         is_active=conversation.is_active,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
         message_count=message_count,
+        needs_presentation=bool(conversation.channel == "chat" and not conversation.title and message_count),
+        last_message_at=last_message_at,
         agent_name=conversation.agent.name if conversation.agent else None,
+        read_only=conversation.channel == ADDRESSED_CHANNEL,
     )
 
 
@@ -113,7 +124,12 @@ async def load_conversation_or_404(
                 await authorize_specialist_thread(db, caller, conversation.id)
             except SpecialistThreadUnavailable:
                 conversation = None
-    elif conversation is None or conversation.channel == ADDRESSED_CHANNEL or conversation.user_id != _owner_id(caller):
+    elif conversation is not None and conversation.channel == ADDRESSED_CHANNEL:
+        try:
+            await require_thread_access(db, caller, conversation.id, require_grant=True)
+        except ThreadAccessUnavailable:
+            conversation = None
+    elif conversation is None or conversation.user_id != _owner_id(caller):
         conversation = None
     if conversation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Conversation {conversation_id} not found")
@@ -178,7 +194,6 @@ async def create_chat_run(
 
     ``sync`` has the run push its result for :func:`wait_for_agent_run_result`.
     """
-    direct_memory_user = is_direct_memory_user(caller.principal)
     if request.conversation_id is not None:
         existing_conversation = await db.get(Conversation, request.conversation_id)
         if existing_conversation is not None and existing_conversation.channel == "specialist":
@@ -234,7 +249,7 @@ async def create_chat_run(
             )
         return ChatRunCreateResponse(
             run_id=existing_run.id,
-            conversation=_conversation_public(
+            conversation=conversation_public(
                 conversation,
                 message_count=await _conversation_message_count(db, conversation.id),
             ),
@@ -332,6 +347,10 @@ async def create_chat_run(
                 detail=str(exc),
             ) from exc
 
+    if sync:
+        from src.services.maintenance import admit_sync
+
+        await admit_sync(db)
     await db.commit()
 
     async def publish_queued(run_id: str) -> None:
@@ -349,6 +368,9 @@ async def create_chat_run(
             ),
         )
 
+    from src.services.chat_routines import routine_timezone_for_chat
+
+    routine_timezone = await routine_timezone_for_chat(db, caller, conversation, request.timezone)
     try:
         run_id = await enqueue_agent_run(
             agent_id=str(conversation.agent_id) if conversation.agent_id else None,
@@ -356,10 +378,10 @@ async def create_chat_run(
             trigger_source=str(client_run_id),
             input_data={
                 "conversation_id": str(conversation.id),
-                PRIVATE_CHAT_MEMORY: direct_memory_user,
                 "client_run_id": str(client_run_id),
                 "user_message_id": str(user_message.id),
                 "content": request.content,
+                **({"routine_timezone": routine_timezone} if routine_timezone else {}),
                 "attachment_ids": [
                     str(attachment_id) for attachment_id in request.attachment_ids
                 ],
@@ -410,7 +432,7 @@ async def create_chat_run(
 
     return ChatRunCreateResponse(
         run_id=UUID(run_id),
-        conversation=_conversation_public(
+        conversation=conversation_public(
             conversation,
             message_count=await _conversation_message_count(db, conversation.id),
         ),
@@ -472,7 +494,7 @@ async def _create_specialist_chat_run(
         await hand_off_staged_agent_run(submission.staged, publish_queued)
     return ChatRunCreateResponse(
         run_id=submission.run.id,
-        conversation=_conversation_public(
+        conversation=conversation_public(
             conversation,
             await _conversation_message_count(db, conversation.id),
         ),
@@ -580,24 +602,32 @@ async def get_chat_state(
     conversation_id: UUID,
 ) -> ChatRunStateResponse:
     conversation = await load_conversation_or_404(db, conversation_id, caller)
-    message_count = await _conversation_message_count(db, conversation.id)
-    messages = await _conversation_messages(
-        db,
-        conversation.id,
-        redact_tool_evidence=conversation.channel == "specialist",
-    )
-    active_run = await _latest_run(db, conversation.id)
-    events = await replay_chat_run_events(conversation.id, limit=20_000)
-    latest_sequence = max((int(event.get("sequence") or 0) for event in events), default=0)
+    if conversation.channel == ADDRESSED_CHANNEL:
+        messages = await thread_messages(db, conversation.id)
+        summary = await shared_conversation_public(db, conversation)
+        active_run = None
+        events = []
+        latest_sequence = 0
+    else:
+        message_count = await _conversation_message_count(db, conversation.id)
+        summary = conversation_public(conversation, message_count)
+        messages = await _conversation_messages(
+            db,
+            conversation.id,
+            redact_tool_evidence=conversation.channel == "specialist",
+        )
+        active_run = await _latest_run(db, conversation.id)
+        events = await replay_chat_run_events(conversation.id, limit=20_000)
+        latest_sequence = max((int(event.get("sequence") or 0) for event in events), default=0)
     if conversation.channel == "specialist":
         events = [_project_specialist_event(event) for event in events]
     return ChatRunStateResponse(
-        conversation=_conversation_public(conversation, message_count),
+        conversation=summary,
         active_run=_run_public(active_run),
         messages=messages,
         events=[_coerce_chat_event(event) for event in events],
         latest_sequence=latest_sequence,
-        context_usage=(conversation.extra_data or {}).get("context_usage"),
+        context_usage=None if conversation.channel == ADDRESSED_CHANNEL else (conversation.extra_data or {}).get("context_usage"),
     )
 
 
@@ -618,6 +648,8 @@ async def cancel_chat_run(
     if run is None or run.conversation_id is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
     conversation = await load_conversation_or_404(db, run.conversation_id, caller)
+    if conversation.channel == ADDRESSED_CHANNEL:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
     if conversation.channel == "specialist" and _owner_id(caller) not in {conversation.user_id, run.acting_user_id}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Chat run {run_id} not found")
 
@@ -775,13 +807,19 @@ def _public_message(
     redact_tool_evidence: bool = False,
 ) -> MessagePublic:
     """Expose only the viewer projection of restricted tool evidence."""
-    fields = {name: getattr(message, name) for name in MessagePublic.model_fields if name != "subagent"}
+    fields = {
+        name: getattr(message, name)
+        for name in MessagePublic.model_fields
+        if name not in {"subagent", "author", "scheduled_at"}
+    }
     fields.update(
         tool_input=message.viewer_tool_input,
         tool_state=message.viewer_tool_state,
         tool_result=message.viewer_tool_result,
         duration_ms=message.viewer_duration_ms,
         subagent=None if redact_tool_evidence else (message.viewer_tool or {}).get("subagent"),
+        author=(message.thread_input or {}).get("author"),
+        scheduled_at=(message.thread_input or {}).get("scheduled_at"),
     )
     if redact_tool_evidence:
         fields["tool_calls"] = None

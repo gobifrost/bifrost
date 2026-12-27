@@ -1,0 +1,12 @@
+{
+  "key": "pr:1655",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operator diagnostics: an API server span for a request that matches no route now names the path's shape from route-table literals. No API, SDK or UI change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1655"
+    ]
+  }
+}

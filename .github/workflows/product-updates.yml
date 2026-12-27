@@ -3,7 +3,7 @@ name: Product Updates
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
   merge_group:
   workflow_dispatch:
 
@@ -15,7 +15,8 @@ permissions:
 
 jobs:
   validate:
-    name: Product Updates
+    # Draft feedback must never supply the strict check on the same head SHA.
+    name: ${{ github.event.pull_request.draft && 'Product Updates (Draft)' || 'Product Updates' }}
     runs-on: ubuntu-latest
     steps:
       # The pull-request candidate is untrusted data. Run the validator from

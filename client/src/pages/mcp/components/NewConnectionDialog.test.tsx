@@ -30,15 +30,17 @@ beforeEach(() => {
 	mocks.organizations = [];
 	mocks.mutate.mockResolvedValue({ id: "connection-1" });
 	mocks.authFetch.mockImplementation(() =>
-		Promise.resolve(Response.json([
-			{
-				id: "entra-attendance",
-				name: "Teams Attendance",
-				client_id: "client-123",
-				token_endpoint: "https://login.example.test/token",
-				scope: "https://graph.microsoft.com/.default",
-			},
-		])),
+		Promise.resolve(
+			Response.json([
+				{
+					id: "entra-attendance",
+					name: "Teams Attendance",
+					client_id: "client-123",
+					token_endpoint: "https://login.example.test/token",
+					scope: "https://graph.microsoft.com/.default",
+				},
+			]),
+		),
 	);
 });
 
@@ -74,6 +76,38 @@ it("distinguishes a successful empty lookup from a failed lookup", () => {
 	expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
 });
 
+it("uses Bifrost's public client metadata without requesting a secret when the server supports it", async () => {
+	mocks.orgError = false;
+	mocks.organizations = [{ id: "org-1", name: "Acme" }];
+	const { user } = renderWithProviders(
+		<NewConnectionDialog
+			open
+			onOpenChange={vi.fn()}
+			serverId="server-1"
+			allowPersonalConnections
+			hasPersonalCatalog
+			bifrostClientId="https://canonical.example/api/mcp/oauth/client-metadata.json"
+		/>,
+	);
+
+	expect(screen.getByText(/People use the template sign-in/)).toBeVisible();
+	await user.click(screen.getByRole("combobox", { name: "Organization" }));
+	await user.click(screen.getByRole("option", { name: "Acme" }));
+	expect(screen.queryByLabelText("Client Secret")).not.toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "Create" }));
+
+	await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
+	expect(mocks.mutate).toHaveBeenCalledWith({
+		body: expect.objectContaining({
+			client_id:
+				"https://canonical.example/api/mcp/oauth/client-metadata.json",
+		}),
+	});
+	expect(mocks.mutate.mock.calls[0][0].body).not.toHaveProperty(
+		"client_secret",
+	);
+});
+
 it("uses a selected workload source instead of a browser-provided secret", async () => {
 	mocks.orgError = false;
 	mocks.organizations = [{ id: "org-1", name: "Acme" }];
@@ -93,13 +127,9 @@ it("uses a selected workload source instead of a browser-provided secret", async
 	);
 	await user.click(screen.getByRole("option", { name: "Workload JWT" }));
 	await waitFor(() => expect(mocks.authFetch).toHaveBeenCalledOnce());
-	await user.click(
-		screen.getByRole("combobox", { name: "Identity Source" }),
-	);
+	await user.click(screen.getByRole("combobox", { name: "Identity Source" }));
 	await user.click(screen.getByRole("option", { name: "Teams Attendance" }));
-	await user.click(
-		screen.getByRole("button", { name: "Verify and Save" }),
-	);
+	await user.click(screen.getByRole("button", { name: "Verify and Save" }));
 
 	await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
 	expect(mocks.mutate).toHaveBeenCalledWith({
@@ -143,9 +173,7 @@ it("uses the endpoint override for workload identity eligibility and creation", 
 	expect(mocks.authFetch.mock.calls[0][0]).toContain(
 		"server_url_override=https%3A%2F%2Fmcp.example.test%2Fsovereign",
 	);
-	await user.click(
-		screen.getByRole("combobox", { name: "Identity Source" }),
-	);
+	await user.click(screen.getByRole("combobox", { name: "Identity Source" }));
 	await user.click(screen.getByRole("option", { name: "Teams Attendance" }));
 	await user.click(screen.getByRole("button", { name: "Verify and Save" }));
 
@@ -177,9 +205,7 @@ it("clears a selected workload identity when its endpoint changes", async () => 
 	);
 	await user.click(screen.getByRole("option", { name: "Workload JWT" }));
 	await waitFor(() => expect(mocks.authFetch).toHaveBeenCalledOnce());
-	await user.click(
-		screen.getByRole("combobox", { name: "Identity Source" }),
-	);
+	await user.click(screen.getByRole("combobox", { name: "Identity Source" }));
 	await user.click(screen.getByRole("option", { name: "Teams Attendance" }));
 
 	await user.type(
@@ -190,11 +216,78 @@ it("clears a selected workload identity when its endpoint changes", async () => 
 
 	expect(
 		screen.getByText("Organization and identity source are required"),
-).toBeVisible();
+	).toBeVisible();
 	expect(mocks.mutate).not.toHaveBeenCalled();
 });
-
 
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => ({ canAt: () => false }),
 }));
+
+it("creates a registered public client without sending a stale secret", async () => {
+	mocks.orgError = false;
+	mocks.organizations = [{ id: "org-1", name: "Acme" }];
+	const { user } = renderWithProviders(
+		<NewConnectionDialog open onOpenChange={vi.fn()} serverId="server-1" />,
+	);
+	await user.click(screen.getByRole("combobox", { name: "Organization" }));
+	await user.click(screen.getByRole("option", { name: "Acme" }));
+	await user.type(screen.getByLabelText("Client ID"), "registered");
+	await user.type(screen.getByLabelText("Client Secret"), "discard");
+	await user.click(
+		screen.getByRole("combobox", { name: "Token Endpoint Authentication" }),
+	);
+	await user.click(
+		screen.getByRole("option", { name: "Public Client (PKCE)" }),
+	);
+	expect(screen.queryByLabelText("Client Secret")).not.toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "Create" }));
+	await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
+	const { body } = mocks.mutate.mock.calls[0][0];
+	expect(body).toMatchObject({
+		client_id: "registered",
+		token_endpoint_auth_method: "none",
+	});
+	expect(body).not.toHaveProperty("client_secret");
+});
+
+it("creates a private public client without requiring an organization", async () => {
+	mocks.orgError = false;
+	const { user } = renderWithProviders(
+		<NewConnectionDialog
+			open
+			onOpenChange={vi.fn()}
+			serverId="server-1"
+			allowPersonalConnections
+			isGlobalTemplate
+		/>,
+	);
+
+	await user.click(
+		screen.getByRole("radio", { name: "Personal Connections" }),
+	);
+	expect(screen.queryByLabelText("Organization")).not.toBeInTheDocument();
+	expect(
+		screen.getByText(/People can sign in without organization setup/i),
+	).toBeVisible();
+	await user.type(screen.getByLabelText("Client ID"), "registered");
+	await user.click(
+		screen.getByRole("combobox", {
+			name: "Token Endpoint Authentication",
+		}),
+	);
+	await user.click(
+		screen.getByRole("option", { name: "Public Client (PKCE)" }),
+	);
+	await user.click(screen.getByRole("button", { name: "Create" }));
+
+	await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
+	const { body } = mocks.mutate.mock.calls[0][0];
+	expect(body).toMatchObject({
+		server_id: "server-1",
+		organization_id: null,
+		client_id: "registered",
+		token_endpoint_auth_method: "none",
+	});
+	expect(body).not.toHaveProperty("client_secret");
+});

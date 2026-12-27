@@ -18,6 +18,7 @@ from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
 from src.core.security import verify_password
 from src.services.mfa_service import MFAService
+from shared.auth_cookies import trusted_device_cookie_name
 from shared.browser_impersonation import is_browser_impersonation
 from shared.human_sessions import issue_human_session
 from shared.identities import refuse_identity_sign_in
@@ -177,7 +178,7 @@ async def setup_mfa(
     await db.commit()
 
     logger.info(
-        f"MFA setup initiated for user: {user.email}",
+        "MFA setup initiated",
         extra={"user_id": str(user.id)}
     )
 
@@ -224,7 +225,7 @@ async def verify_mfa(
         )
 
     logger.info(
-        f"MFA enrollment completed for user: {user.email}",
+        "MFA enrollment completed",
         extra={"user_id": str(user.id)}
     )
 
@@ -291,7 +292,7 @@ async def remove_mfa(
     await db.commit()
 
     logger.info(
-        f"MFA removed for user: {user.email}",
+        "MFA removed",
         extra={"user_id": str(user.id)}
     )
 
@@ -337,7 +338,7 @@ async def regenerate_recovery_codes(
     await db.commit()
 
     logger.info(
-        f"Recovery codes regenerated for user: {user.email}",
+        "Recovery codes regenerated",
         extra={"user_id": str(user.id)}
     )
 
@@ -384,8 +385,9 @@ async def list_trusted_devices(
     devices = await mfa_service.get_trusted_devices(current_user.user_id)
 
     # Get current device fingerprint for comparison
-    user_agent = request.headers.get("user-agent", "")
-    current_fingerprint = MFAService.generate_device_fingerprint(user_agent)
+    current_fingerprint = MFAService.trusted_device_fingerprint(
+        request.cookies.get(trusted_device_cookie_name(current_user.user_id))
+    )
 
     device_list = [
         TrustedDeviceResponse(

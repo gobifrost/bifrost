@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+
+class ApplicationConnectionRequirement(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    kind: Literal["integration", "mcp_server"]
 
 
 class ApplicationCreate(BaseModel):
@@ -16,6 +22,7 @@ class ApplicationCreate(BaseModel):
     slug: str = Field(min_length=1, max_length=255)
     access_level: str = Field(default="authenticated")
     app_model: str = Field(default="inline_v1")
+    connection_requirements: list[ApplicationConnectionRequirement] = Field(default_factory=list)
     role_ids: list[UUID] = Field(default_factory=list)
     organization_id: UUID | None = Field(default=None)
 
@@ -29,4 +36,5 @@ class ApplicationUpdate(BaseModel):
     icon: str | None = Field(default=None, max_length=50)
     scope: str | None = Field(default=None)
     access_level: str | None = Field(default=None)
+    connection_requirements: list[ApplicationConnectionRequirement] | None = None
     role_ids: list[UUID] | None = Field(default=None)

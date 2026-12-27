@@ -49,6 +49,19 @@ describe("PageShell access contract", () => {
 		);
 		expect(screen.queryByText("Page content")).not.toBeInTheDocument();
 	});
+
+	it("keeps its hook order when authentication finishes loading", () => {
+		auth.isLoading = true;
+		const { rerender } = renderWithProviders(<PageShell />, {
+			initialEntries: ["/chat"],
+		});
+
+		auth.isLoading = false;
+		rerender(<PageShell />);
+
+		expect(screen.getByText("Page content")).toBeVisible();
+		expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+	});
 	it("lets an authenticated role-only user reach route authorization", () => {
 		auth.isPlatformAdmin = false;
 		renderWithProviders(<PageShell />);
@@ -77,6 +90,14 @@ describe("PageShell access contract", () => {
 		expect(screen.getByRole("navigation")).toBeVisible();
 		expect(screen.getByRole("banner")).toBeVisible();
 		expect(screen.getByText("Page content")).toBeVisible();
+	});
+
+	it("lets Chat own the sole attached toolbar while retaining platform navigation", () => {
+		const { container } = renderWithProviders(<PageShell />, {
+			initialEntries: ["/chat"],
+		});
+		expect(screen.queryByText("Workspace header")).not.toBeInTheDocument();
+		expect(container.querySelector("nav")).toBeInTheDocument();
 	});
 
 	it("keeps the impersonated person's name and email visible above the workspace", () => {

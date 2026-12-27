@@ -45,6 +45,8 @@ async def execute_agent_workflow_tool(
     workflow_id: UUID | str,
     parameters: dict[str, Any],
     caller: Caller,
+    interactive: bool = False,
+    scheduled: bool = False,
     execution_id: str | None = None,
     artifact_workspace_id: str | None = None,
     sync: bool = True,
@@ -55,6 +57,7 @@ async def execute_agent_workflow_tool(
     The parent Agent is the resource gate. A workflow role ACL is deliberately
     not consulted for a tool already bound to that Agent.
     """
+    from src.services.agent_intake_address import workflow_thread_trigger
     from src.services.agent_write_policy import can_read_agent
     from src.services.execution.service import execute_tool
     from src.services.solution_scope import check_inbound_allowed, solution_allows_global
@@ -123,6 +126,25 @@ async def execute_agent_workflow_tool(
         elif caller_solution_id is not None and not await solution_allows_global(db, caller_solution_id):
             raise AgentWorkflowAuthorizationError("Workflow tool is not available to this Solution")
 
+        trigger = await workflow_thread_trigger(db, refreshed, workflow_permission_org)
+        # Scheduled work requires the live, owner-approved routine. Matching
+        # user IDs alone never authorize arbitrary unattended executions.
+        if scheduled:
+            from src.services.chat_routines import authorize_scheduled_tool
+
+            await authorize_scheduled_tool(db, refreshed, agent_uuid)
+        principal = caller.principal
+        interactive_user = (
+            interactive
+            and principal.runtime_authority is None
+            and not principal.embed
+            and principal.service_id is None
+            and principal.service_attempt_id is None
+            and principal.engine_execution_id is None
+            and principal.workload_credential_id is None
+            and principal.impersonated_by_user_id is None
+            and principal.user_id == refreshed.principal.user_id
+        )
         response = await execute_tool(
             workflow_id=str(workflow.id),
             workflow_name=workflow.name,
@@ -134,9 +156,11 @@ async def execute_agent_workflow_tool(
             is_platform_admin=refreshed.principal.is_superuser,
             is_agent=True,
             execution_origin="agent",
+            personal_tool=interactive_user or scheduled,
             agent_id=str(agent.id),
             execution_id=execution_id,
             artifact_workspace_id=artifact_workspace_id,
+            thread_trigger=trigger.model_dump(mode="json") if trigger else None,
             sync=sync,
             result_wait_seconds=result_wait_seconds,
             lineage=await principal_lineage(db, refreshed.principal),

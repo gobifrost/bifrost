@@ -721,6 +721,14 @@ async def get_sdk_execution(
             403, "You do not have permission to view this execution"
         )
 
+    if execution.payload_archive_id is not None:
+        from src.services.run_retention.archive import PayloadUnavailable, hydrate_payload
+
+        try:
+            await hydrate_payload(execution)
+        except PayloadUnavailable as exc:
+            raise SdkExecutionReadError(503, "Archived workflow payload is unavailable.") from exc
+
     is_in_progress = execution.status in (
         ExecutionStatus.PENDING, ExecutionStatus.RUNNING, ExecutionStatus.CANCELLING,
     )
@@ -839,10 +847,13 @@ async def get_sdk_execution(
         executed_by_name=execution.executed_by_name or str(execution.executed_by),
         executed_by_email=execution.executed_by_user.email if execution.executed_by_user else None,
         status=ExecutionStatus(execution.status),
+        payload_archived=execution.payload_archive_id is not None,
         input_data=execution.parameters or {},
         result=execution.result,
         result_type=execution.result_type,
         error_message=execution.error_message,
+        error_type=execution.error_type,
+        details=execution.error_details,
         duration_ms=execution.duration_ms,
         started_at=execution.started_at,
         completed_at=execution.completed_at,

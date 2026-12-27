@@ -12,19 +12,6 @@ import {
 	type OAuthClientAuthDraft,
 } from "./oauth/OAuthClientAuthFields";
 
-const AUTH_DEFAULTS: OAuthClientAuthDraft = {
-	token_endpoint_auth_method: "client_secret_post",
-	private_key: "",
-	private_key_kid: "",
-	private_key_alg: "RS256",
-	clear_private_key: false,
-	scopes: "",
-};
-
-function scopesPayload(value: string): string[] | null {
-	const parts = value.split(/[\s,]+/).filter(Boolean);
-	return parts.length ? parts : null;
-}
 /**
  * OAuth SSO Configuration Settings
  *
@@ -52,7 +39,56 @@ import {
 	useUpdateOIDCConfig,
 	useDeleteOAuthConfig,
 	useTestOAuthConfig,
+	type OAuthProvider,
+	type OAuthProviderConfig,
 } from "@/services/oauth-config";
+
+const AUTH_DEFAULTS: OAuthClientAuthDraft = {
+	token_endpoint_auth_method: "client_secret_post",
+	private_key: "",
+	private_key_kid: "",
+	private_key_alg: "RS256",
+	clear_private_key: false,
+	scopes: "",
+};
+const MICROSOFT_DEFAULTS = {
+	...AUTH_DEFAULTS,
+	client_id: "",
+	client_secret: "",
+	tenant_id: "common",
+};
+const GOOGLE_DEFAULTS = {
+	...AUTH_DEFAULTS,
+	client_id: "",
+	client_secret: "",
+};
+const OIDC_DEFAULTS = {
+	...AUTH_DEFAULTS,
+	discovery_url: "",
+	client_id: "",
+	client_secret: "",
+	display_name: "SSO",
+	trust_email_for_linking: false,
+};
+
+/** The saved client authentication. The server never returns the key itself. */
+function savedAuth(
+	config: OAuthProviderConfig | undefined,
+): OAuthClientAuthDraft {
+	return {
+		...AUTH_DEFAULTS,
+		token_endpoint_auth_method:
+			config?.token_endpoint_auth_method ?? "client_secret_post",
+		private_key_kid: config?.private_key_kid ?? "",
+		private_key_alg: config?.private_key_alg ?? "RS256",
+		scopes: (config?.scopes ?? []).join(" "),
+	};
+}
+
+function scopesPayload(value: string): string[] | null {
+	const parts = value.split(/[\s,]+/).filter(Boolean);
+	return parts.length ? parts : null;
+}
 
 export function OAuth() {
 	const policyPending =
@@ -60,25 +96,9 @@ export function OAuth() {
 			mutationKey: ["put", "/api/settings/oauth/login-preference"],
 		}) > 0;
 	// Form state for each provider
-	const [microsoftForm, setMicrosoftForm] = useState({
-		...AUTH_DEFAULTS,
-		client_id: "",
-		client_secret: "",
-		tenant_id: "common",
-	});
-	const [googleForm, setGoogleForm] = useState({
-		...AUTH_DEFAULTS,
-		client_id: "",
-		client_secret: "",
-	});
-	const [oidcForm, setOidcForm] = useState({
-		...AUTH_DEFAULTS,
-		discovery_url: "",
-		client_id: "",
-		client_secret: "",
-		display_name: "SSO",
-		trust_email_for_linking: false,
-	});
+	const [microsoftForm, setMicrosoftForm] = useState(MICROSOFT_DEFAULTS);
+	const [googleForm, setGoogleForm] = useState(GOOGLE_DEFAULTS);
+	const [oidcForm, setOidcForm] = useState(OIDC_DEFAULTS);
 	const [loginPreferenceDraft, setLoginPreferenceDraft] =
 		useState<LoginPreferenceValue | null>(null);
 
@@ -169,6 +189,17 @@ export function OAuth() {
 		}
 	};
 
+	const removeProvider = async (provider: OAuthProvider) => {
+		await deleteConfig.mutateAsync({ params: { path: { provider } } });
+		await refetch();
+	};
+	const testProvider = async (provider: OAuthProvider) => {
+		const { success, message } = await testConfig.mutateAsync({
+			params: { path: { provider } },
+		});
+		return { success, message };
+	};
+
 	return (
 		<div className="space-y-6">
 			{readError}
@@ -210,27 +241,13 @@ export function OAuth() {
 				provider="microsoft"
 				onEdit={() =>
 					setMicrosoftForm({
-						...AUTH_DEFAULTS,
+						...savedAuth(microsoftConfig),
 						client_id: microsoftConfig?.client_id ?? "",
 						client_secret: "",
 						tenant_id: microsoftConfig?.tenant_id ?? "common",
-						token_endpoint_auth_method:
-							microsoftConfig?.token_endpoint_auth_method ??
-							"client_secret_post",
-						private_key_kid: microsoftConfig?.private_key_kid ?? "",
-						private_key_alg:
-							microsoftConfig?.private_key_alg ?? "RS256",
-						scopes: (microsoftConfig?.scopes ?? []).join(" "),
 					})
 				}
-				onCancel={() =>
-					setMicrosoftForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-						tenant_id: "common",
-					})
-				}
+				onCancel={() => setMicrosoftForm(MICROSOFT_DEFAULTS)}
 				title="Microsoft Entra ID"
 				description="Allow users to sign in with their Microsoft work, school, or personal accounts."
 				configured={microsoftConfig?.configured || false}
@@ -252,34 +269,13 @@ export function OAuth() {
 						},
 					});
 					await refetch();
-					setMicrosoftForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-						tenant_id: "common",
-					});
+					setMicrosoftForm(MICROSOFT_DEFAULTS);
 				}}
 				onDelete={async () => {
-					await deleteConfig.mutateAsync({
-						params: { path: { provider: "microsoft" } },
-					});
-					await refetch();
-					setMicrosoftForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-						tenant_id: "common",
-					});
+					await removeProvider("microsoft");
+					setMicrosoftForm(MICROSOFT_DEFAULTS);
 				}}
-				onTest={async () => {
-					const result = await testConfig.mutateAsync({
-						params: { path: { provider: "microsoft" } },
-					});
-					return {
-						success: result.success,
-						message: result.message,
-					};
-				}}
+				onTest={() => testProvider("microsoft")}
 			>
 				<div className="space-y-4">
 					<div className="space-y-2">
@@ -411,25 +407,12 @@ export function OAuth() {
 				provider="google"
 				onEdit={() =>
 					setGoogleForm({
-						...AUTH_DEFAULTS,
+						...savedAuth(googleConfig),
 						client_id: googleConfig?.client_id ?? "",
 						client_secret: "",
-						token_endpoint_auth_method:
-							googleConfig?.token_endpoint_auth_method ??
-							"client_secret_post",
-						private_key_kid: googleConfig?.private_key_kid ?? "",
-						private_key_alg:
-							googleConfig?.private_key_alg ?? "RS256",
-						scopes: (googleConfig?.scopes ?? []).join(" "),
 					})
 				}
-				onCancel={() =>
-					setGoogleForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-					})
-				}
+				onCancel={() => setGoogleForm(GOOGLE_DEFAULTS)}
 				title="Google"
 				description="Allow users to sign in with their Google accounts."
 				configured={googleConfig?.configured || false}
@@ -445,32 +428,13 @@ export function OAuth() {
 						},
 					});
 					await refetch();
-					setGoogleForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-					});
+					setGoogleForm(GOOGLE_DEFAULTS);
 				}}
 				onDelete={async () => {
-					await deleteConfig.mutateAsync({
-						params: { path: { provider: "google" } },
-					});
-					await refetch();
-					setGoogleForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-					});
+					await removeProvider("google");
+					setGoogleForm(GOOGLE_DEFAULTS);
 				}}
-				onTest={async () => {
-					const result = await testConfig.mutateAsync({
-						params: { path: { provider: "google" } },
-					});
-					return {
-						success: result.success,
-						message: result.message,
-					};
-				}}
+				onTest={() => testProvider("google")}
 			>
 				<div className="space-y-4">
 					<div className="space-y-2">
@@ -577,7 +541,7 @@ export function OAuth() {
 				provider="oidc"
 				onEdit={() =>
 					setOidcForm({
-						...AUTH_DEFAULTS,
+						...savedAuth(oidcConfig),
 						client_id: oidcConfig?.client_id ?? "",
 						client_secret: "",
 						discovery_url: oidcConfig?.discovery_url ?? "",
@@ -585,25 +549,9 @@ export function OAuth() {
 
 						trust_email_for_linking:
 							oidcConfig?.trust_email_for_linking ?? false,
-
-						token_endpoint_auth_method:
-							oidcConfig?.token_endpoint_auth_method ??
-							"client_secret_post",
-						private_key_kid: oidcConfig?.private_key_kid ?? "",
-						private_key_alg: oidcConfig?.private_key_alg ?? "RS256",
-						scopes: (oidcConfig?.scopes ?? []).join(" "),
 					})
 				}
-				onCancel={() =>
-					setOidcForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-						discovery_url: "",
-						display_name: "SSO",
-						trust_email_for_linking: false,
-					})
-				}
+				onCancel={() => setOidcForm(OIDC_DEFAULTS)}
 				title="OIDC Provider"
 				description="Allow users to sign in with any OpenID Connect provider (Okta, Auth0, Keycloak, etc.)."
 				configured={oidcConfig?.configured || false}
@@ -629,38 +577,13 @@ export function OAuth() {
 						},
 					});
 					await refetch();
-					setOidcForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-						discovery_url: "",
-						display_name: "SSO",
-						trust_email_for_linking: false,
-					});
+					setOidcForm(OIDC_DEFAULTS);
 				}}
 				onDelete={async () => {
-					await deleteConfig.mutateAsync({
-						params: { path: { provider: "oidc" } },
-					});
-					await refetch();
-					setOidcForm({
-						...AUTH_DEFAULTS,
-						client_id: "",
-						client_secret: "",
-						discovery_url: "",
-						display_name: "SSO",
-						trust_email_for_linking: false,
-					});
+					await removeProvider("oidc");
+					setOidcForm(OIDC_DEFAULTS);
 				}}
-				onTest={async () => {
-					const result = await testConfig.mutateAsync({
-						params: { path: { provider: "oidc" } },
-					});
-					return {
-						success: result.success,
-						message: result.message,
-					};
-				}}
+				onTest={() => testProvider("oidc")}
 			>
 				<div className="space-y-4">
 					<div className="space-y-2">

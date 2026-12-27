@@ -15,6 +15,7 @@ Key Features:
 """
 
 import logging
+import secrets
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Annotated, NoReturn
@@ -49,7 +50,11 @@ from src.models import (
     DeviceTokenErrorResponse,
     DeviceTokenRequest,
     DeviceTokenResponse,
+    LoginResponse,
+    MFAEnrollVerifyResponse,
     OAuthProviderInfo,
+    TokenRefresh,
+    User,
 )
 from src.models.contracts.passkeys import (
     InvitePasskeyOptionsRequest,
@@ -61,6 +66,7 @@ from src.models.contracts.passkeys import (
 )
 from src.config import get_settings
 from src.core.auth import CurrentActiveUser, get_original_human_user
+from src.core.client_address import client_address
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
 from src.core.principal import UserPrincipal
@@ -98,7 +104,10 @@ from src.core.security import (
 )
 from src.repositories.users import UserRepository
 from src.services.user_provisioning import ensure_user_provisioned
-from shared.auth_cookies import clear_auth_cookies, clear_frame_transport_cookies, set_auth_cookies, set_frame_transport_cookies
+from shared.auth_cookies import (
+    clear_auth_cookies, clear_frame_transport_cookies, set_auth_cookies,
+    set_frame_transport_cookies, set_trusted_device_cookie, trusted_device_cookie_name,
+)
 from shared.human_sessions import (
     HumanSessionUnavailable,
     has_live_refresh_token_jti,
@@ -108,6 +117,21 @@ from shared.human_sessions import (
     rotate_human_session,
 )
 from shared.identities import is_identity, refuse_identity_sign_in
+from shared.magic_login import (
+    MagicLoginUnavailable,
+    get_magic_login_settings,
+    is_magic_login_enabled,
+    read_magic_login_presentation,
+    redeem_magic_login,
+    save_magic_login_settings,
+)
+from shared.models import (
+    MagicLoginPresentation,
+    MagicLoginRedeemRequest,
+    MagicLoginRedeemResponse,
+    MagicLoginSettings,
+    MagicLoginSettingsUpdate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,46 +169,14 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
-class MFARequiredResponse(BaseModel):
-    """Response when MFA verification is required."""
-    mfa_required: bool = True
-    mfa_token: str
-    available_methods: list[str]
-    expires_in: int = 300  # 5 minutes
-
-
-class MFASetupRequiredResponse(BaseModel):
-    """Response when MFA enrollment is required."""
-    mfa_setup_required: bool = True
-    mfa_token: str
-    expires_in: int = 300  # 5 minutes
-
-
+# MFAVerifyRequest and MFASetupResponse stay here: routers/mfa.py has models with
+# the same names, so OpenAPI component names include this module's path.
 class MFAVerifyRequest(BaseModel):
     """Request to verify MFA code during login."""
     mfa_token: str
     code: str
     trust_device: bool = False
     device_name: str | None = None
-
-
-class LoginResponse(BaseModel):
-    """Unified login response that can be Token or MFA response."""
-    # Token fields (when MFA not required or after MFA verification)
-    access_token: str | None = None
-    refresh_token: str | None = None
-    token_type: str = "bearer"
-    # MFA fields (when MFA required)
-    mfa_required: bool = False
-    mfa_setup_required: bool = False
-    mfa_token: str | None = None
-    available_methods: list[str] | None = None
-    expires_in: int | None = None
-
-
-class TokenRefresh(BaseModel):
-    """Token refresh request model."""
-    refresh_token: str
 
 
 class UserResponse(BaseModel):
@@ -239,6 +231,28 @@ async def _refuse_login(
 async def _password_allowed_for(db: AsyncSession, user=None) -> bool:
     """Whether password login/creation is allowed under the SSO-only policy."""
     return await OAuthConfigService(db).is_password_allowed_for(user)
+
+
+async def _load_password_mfa_user(db: AsyncSession, user_id: UUID) -> User:
+    """Load the user an MFA token names, refusing one who may not sign in by password."""
+    user = await UserRepository(db).get_by_id(user_id)
+
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found or inactive",
+        )
+    refuse_identity_sign_in(user)
+    if not await _password_allowed_for(db, user):
+        await _refuse_login(
+            db,
+            email=user.email,
+            reason="sso_only_password_disabled",
+            user=user,
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=PASSWORD_SSO_ONLY_DETAIL,
+        )
+    return user
 
 
 # =============================================================================
@@ -333,10 +347,7 @@ async def login(
         # User has no MFA enrolled - require setup
         mfa_token = create_mfa_token(str(user.id), purpose="mfa_setup")
 
-        logger.info(
-            f"MFA setup required for user: {user.email}",
-            extra={"user_id": str(user.id)}
-        )
+        logger.info("MFA setup required", extra={"user_id": str(user.id)})
 
         return LoginResponse(
             mfa_setup_required=True,
@@ -346,25 +357,19 @@ async def login(
 
     # User has MFA - check for trusted device
     if request:
-        user_agent = request.headers.get("user-agent", "")
-        fingerprint = MFAService.generate_device_fingerprint(user_agent)
-        client_ip = request.client.host if request.client else None
+        proof = request.cookies.get(trusted_device_cookie_name(user.id))
+        fingerprint = MFAService.trusted_device_fingerprint(proof)
+        client_ip = client_address(request)
 
-        if await mfa_service.is_device_trusted(user.id, fingerprint, client_ip):
+        if fingerprint and await mfa_service.is_device_trusted(user.id, fingerprint, client_ip):
             # Trusted device - skip MFA verification
-            logger.info(
-                f"Trusted device login for user: {user.email}",
-                extra={"user_id": str(user.id)}
-            )
+            logger.info("Trusted device login", extra={"user_id": str(user.id)})
             return await _generate_login_tokens(user, db, response, sign_in_method="password")
 
     # MFA verification required
     mfa_token = create_mfa_token(str(user.id), purpose="mfa_verify")
 
-    logger.info(
-        f"MFA verification required for user: {user.email}",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA verification required", extra={"user_id": str(user.id)})
 
     return LoginResponse(
         mfa_required=True,
@@ -372,11 +377,6 @@ async def login(
         available_methods=mfa_status["enrolled_methods"],
         expires_in=300,
     )
-
-
-class MFASetupTokenRequest(BaseModel):
-    """Request with MFA token for initial setup."""
-    mfa_token: str
 
 
 class MFASetupResponse(BaseModel):
@@ -389,24 +389,9 @@ class MFASetupResponse(BaseModel):
     is_existing: bool = False
 
 
-class MFAEnrollVerifyRequest(BaseModel):
-    """Request to verify MFA during initial enrollment."""
-    mfa_token: str
-    code: str
-
-
 class MFASetupRequest(BaseModel):
     """Optional request body for MFA setup."""
     force_new: bool = False
-
-
-class MFAEnrollVerifyResponse(BaseModel):
-    """Response after completing MFA enrollment."""
-    success: bool
-    recovery_codes: list[str]
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
 
 
 @router.post("/mfa/setup", response_model=MFASetupResponse)
@@ -470,10 +455,7 @@ async def mfa_initial_setup(
     setup_data = await mfa_service.setup_totp(user, force_new=force_new)
     await db.commit()
 
-    logger.info(
-        f"MFA setup initiated for user: {user.email} (force_new={force_new})",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA setup initiated (force_new=%s)", force_new, extra={"user_id": str(user.id)})
 
     return MFASetupResponse(**setup_data)
 
@@ -541,26 +523,7 @@ async def mfa_initial_verify(
             detail="Invalid MFA code format",
         )
 
-    # Get user from database
-    user_repo = UserRepository(db)
-    user = await user_repo.get_by_id(user_id)
-
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
-        )
-    refuse_identity_sign_in(user)
-    if not await _password_allowed_for(db, user):
-        await _refuse_login(
-            db,
-            email=user.email,
-            reason="sso_only_password_disabled",
-            user=user,
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=PASSWORD_SSO_ONLY_DETAIL,
-        )
-
+    user = await _load_password_mfa_user(db, user_id)
     mfa_service = MFAService(db)
 
     try:
@@ -572,10 +535,7 @@ async def mfa_initial_verify(
             detail=str(e),
         )
 
-    logger.info(
-        f"MFA enrollment completed for user: {user.email}",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA enrollment completed", extra={"user_id": str(user.id)})
 
     tokens = await issue_human_session(user.id)
     await emit_user_signed_in(user, method="password")
@@ -633,26 +593,7 @@ async def verify_mfa_login(
 
     user_id = UUID(payload["sub"])
 
-    # Get user from database
-    user_repo = UserRepository(db)
-    user = await user_repo.get_by_id(user_id)
-
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
-        )
-    refuse_identity_sign_in(user)
-    if not await _password_allowed_for(db, user):
-        await _refuse_login(
-            db,
-            email=user.email,
-            reason="sso_only_password_disabled",
-            user=user,
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=PASSWORD_SSO_ONLY_DETAIL,
-        )
-
+    user = await _load_password_mfa_user(db, user_id)
     mfa_service = MFAService(db)
 
     # Check if code is a recovery code (longer format)
@@ -661,7 +602,7 @@ async def verify_mfa_login(
 
     if is_recovery:
         # Verify recovery code
-        client_ip = request.client.host if request and request.client else None
+        client_ip = client_address(request) if request else None
         if not await mfa_service.verify_recovery_code(user.id, mfa_request.code, client_ip):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -676,10 +617,11 @@ async def verify_mfa_login(
             )
 
     # Optionally trust this device
-    if mfa_request.trust_device and request:
-        user_agent = request.headers.get("user-agent", "")
-        fingerprint = MFAService.generate_device_fingerprint(user_agent)
-        client_ip = request.client.host if request.client else None
+    if mfa_request.trust_device and request and response:
+        proof = secrets.token_urlsafe(32)
+        fingerprint = MFAService.trusted_device_fingerprint(proof)
+        assert fingerprint is not None
+        client_ip = client_address(request)
 
         await mfa_service.create_trusted_device(
             user_id=user.id,
@@ -687,13 +629,11 @@ async def verify_mfa_login(
             device_name=mfa_request.device_name,
             ip_address=client_ip,
         )
+        set_trusted_device_cookie(response, user.id, proof)
 
     await db.commit()
 
-    logger.info(
-        f"MFA verification successful for user: {user.email}",
-        extra={"user_id": str(user.id)}
-    )
+    logger.info("MFA verification successful", extra={"user_id": str(user.id)})
 
     return await _generate_login_tokens(user, db, response, sign_in_method="password")
 
@@ -734,7 +674,7 @@ async def _generate_login_tokens(
         set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
 
     logger.info(
-        f"User logged in: {user.email}",
+        "User logged in",
         extra={
             "user_id": str(user.id),
                 "is_superuser": user.is_superuser,
@@ -1067,7 +1007,7 @@ async def get_current_user_info(
     """
     Get current authenticated user information.
 
-    Returns user info, including roles effective in the user's current organization.
+    Returns user info, including directly assigned and included roles.
 
     Args:
         current_user: Current authenticated user (from JWT)
@@ -1080,7 +1020,7 @@ async def get_current_user_info(
     roles = current_user.roles
     if not current_user.embed:
         _, effective_names = await effective_role_memberships(
-            db, current_user.user_id, current_user.organization_id
+            db, current_user.user_id
         )
         roles = list(dict.fromkeys([*roles, *effective_names]))
     return UserResponse(
@@ -1164,7 +1104,7 @@ async def logout(
         await revoke_browser_impersonation(current_user)
     clear_auth_cookies(response, request.cookies)
 
-    logger.info(f"User logged out: {current_user.email}")
+    logger.info("User logged out", extra={"user_id": current_user.user_id})
     await emit_audit(
         db,
         "auth.logout",
@@ -1218,8 +1158,8 @@ async def revoke_all_sessions(
     clear_auth_cookies(response, request.cookies)
 
     logger.info(
-        f"User revoked all sessions: {current_user.email}",
-        extra={"sessions_revoked": count}
+        "User revoked all sessions",
+        extra={"user_id": current_user.user_id, "sessions_revoked": count},
     )
 
     return RevokeAllResponse(
@@ -1284,13 +1224,9 @@ async def admin_revoke_user_sessions(
     count = await revoke_all_human_sessions(target_user.id)
 
     logger.warning(
-        f"Admin revoked all sessions for user: {log_safe(target_user.email)}",
-        extra={
-            "admin_user": current_user.email,
-            "target_user": log_safe(target_user.email),
-            "target_user_id": log_safe(revoke_data.user_id),
-            "sessions_revoked": count,
-        }
+        "Admin revoked all sessions for target user %s",
+        target_user.id,
+        extra={"user_id": current_user.user_id, "sessions_revoked": count},
     )
 
     return RevokeAllResponse(
@@ -1371,7 +1307,7 @@ async def register_user(
             await db.commit()
 
             logger.info(
-                f"Pre-created user completed registration: {existing_user.email}",
+                "Pre-created user completed registration",
                 extra={
                     "user_id": str(existing_user.id),
                     "is_superuser": existing_user.is_superuser,
@@ -1416,7 +1352,7 @@ async def register_user(
     await db.commit()
 
     logger.info(
-        f"User registered: {user.email}",
+        "User registered",
         extra={
             "user_id": str(user.id),
             "is_superuser": user.is_superuser,
@@ -1686,7 +1622,7 @@ async def exchange_device_token(
         await r.delete(device_user_code_index_key(device_data["user_code"]))
 
         logger.info(
-            f"Device authorization completed for user: {log_safe(user.email)}",
+            "Device authorization completed",
             extra={
                 "user_id": str(user.id),
                 "device_code": log_safe(token_request.device_code[:8]) + "...",
@@ -1772,9 +1708,7 @@ async def setup_passkey_options(
             detail=str(e),
         )
 
-    logger.info(
-        f"Passkey setup initiated for first-time registration: {log_safe(setup_request.email)}",
-    )
+    logger.info("Passkey setup initiated for first-time registration")
 
     return SetupPasskeyOptionsResponse(
         registration_token=registration_token,
@@ -1834,7 +1768,7 @@ async def setup_passkey_verify(
         )
 
     logger.info(
-        f"Passkey setup completed for first-time registration: {user.email}",
+        "Passkey setup completed for first-time registration",
         extra={"user_id": str(user.id), "passkey_id": str(passkey.id)},
     )
 
@@ -1881,10 +1815,9 @@ async def _record_device_decision(
     await decide_app_connection("cli", user_code, current_user, approved)
 
     logger.info(
-        "CLI device login %s by user: %s",
+        "CLI device login %s",
         "approved" if approved else "denied",
-        log_safe(current_user.email),
-        extra={"user_id": str(current_user.user_id)},
+        extra={"user_id": current_user.user_id},
     )
 
     return DeviceAuthorizeResponse(success=True)
@@ -2017,3 +1950,64 @@ async def register_from_invite_passkey_verify(
         access_token=login.access_token or "",
         refresh_token=login.refresh_token or "",
     )
+
+
+@router.get("/magic-link/settings")
+async def get_magic_login_admin_settings(user: CurrentActiveUser, db: DbSession) -> MagicLoginSettings:
+    if not user.is_platform_admin or user.auth_session_id is None or is_browser_impersonation(user):
+        raise HTTPException(status_code=403, detail="Platform admin sign-in required")
+    return await get_magic_login_settings(db)
+
+
+@router.put("/magic-link/settings")
+async def update_magic_login_admin_settings(
+    body: MagicLoginSettingsUpdate, user: CurrentActiveUser, db: DbSession,
+) -> MagicLoginSettings:
+    before = await get_magic_login_admin_settings(user, db)
+    if body.enabled and before.unavailable_reason is not None:
+        raise HTTPException(status_code=409, detail=before.unavailable_reason)
+    await save_magic_login_settings(db, body.enabled, user.email)
+    await emit_audit(
+        db,
+        "settings.magic_login.update",
+        resource_type="system_config",
+        details={"before": {"enabled": before.enabled}, "after": {"enabled": body.enabled}},
+    )
+    await db.commit()
+    return MagicLoginSettings(enabled=body.enabled, unavailable_reason=before.unavailable_reason)
+
+
+@router.post("/magic-link/presentation")
+async def magic_login_presentation(
+    body: MagicLoginRedeemRequest, request: Request, response: Response, db: DbSession,
+) -> MagicLoginPresentation:
+    if not await is_magic_login_enabled(db):
+        raise HTTPException(404)
+    if request.headers.get("origin") != get_settings().public_url.rstrip("/"):
+        raise HTTPException(403, "Sign-in link is unavailable")
+    await auth_limiter.check("magic_login_presentation", get_client_ip(request))
+    response.headers["Cache-Control"] = "no-store"
+    return await read_magic_login_presentation(db, body.token.get_secret_value())
+
+
+@router.post("/magic-link/redeem")
+async def redeem_magic_login_link(
+    body: MagicLoginRedeemRequest, request: Request, response: Response, db: DbSession,
+) -> MagicLoginRedeemResponse:
+    if not await is_magic_login_enabled(db):
+        raise HTTPException(404)
+    if (
+        request.headers.get("origin") != get_settings().public_url.rstrip("/")
+        or IMPERSONATION_COOKIE_NAME in request.cookies
+    ):
+        raise HTTPException(403, "Sign-in link is unavailable")
+    await auth_limiter.check("magic_login_redeem", get_client_ip(request))
+    try:
+        tokens, path, user = await redeem_magic_login(db, body.token.get_secret_value())
+    except (MagicLoginUnavailable, HumanSessionUnavailable):
+        raise HTTPException(401, "Sign-in link is unavailable") from None
+    await db.commit()
+    set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
+    response.headers["Cache-Control"] = "no-store"
+    await emit_user_signed_in(UserPublic.model_validate(user), method="magic_link")
+    return MagicLoginRedeemResponse(redirect_path=path)

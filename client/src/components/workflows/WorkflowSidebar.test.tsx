@@ -42,8 +42,42 @@ function renderSidebar(overrides: Record<string, unknown> = {}) {
 		/>,
 	);
 
-	return { ...utils, onOrphanedFilterChange, onEndpointFilterChange };
+	return {
+		...utils,
+		onCategorySelect,
+		onOrphanedFilterChange,
+		onEndpointFilterChange,
+	};
 }
+
+describe("WorkflowSidebar — Categories", () => {
+	const categories = [
+		{ name: "Billing", count: 3 },
+		{ name: "Security", count: 0 },
+	];
+
+	it("lists categories with their counts and selects one by name", async () => {
+		const { user, onCategorySelect } = renderSidebar({ categories });
+
+		await user.click(screen.getByRole("button", { name: "Billing 3" }));
+
+		expect(onCategorySelect).toHaveBeenCalledWith("Billing");
+		expect(
+			screen.getByRole("button", { name: "Security 0" }),
+		).toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("clears the category when the selected one is clicked again", async () => {
+		const { user, onCategorySelect } = renderSidebar({
+			categories,
+			selectedCategory: "Billing",
+		});
+
+		await user.click(screen.getByRole("button", { name: "Billing 3" }));
+
+		expect(onCategorySelect).toHaveBeenCalledWith(null);
+	});
+});
 
 describe("WorkflowSidebar — Orphaned filter", () => {
 	it("calls onOrphanedFilterChange(true) when clicked while off", async () => {

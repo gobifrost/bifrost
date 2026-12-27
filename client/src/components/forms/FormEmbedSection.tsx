@@ -1,8 +1,9 @@
 import { FormEmbedCodePanel } from "./FormEmbedCodePanel";
-import { HmacSecretCreateForm, type HmacScheme } from "./HmacSecretCreateForm";
+import { HmacSecretCreateForm } from "./HmacSecretCreateForm";
 import { HmacSecretDeleteDialog } from "./HmacSecretDeleteDialog";
 import { HmacSecretReveal } from "./HmacSecretReveal";
 import { HmacSecretList, type HmacSecretSummary } from "./HmacSecretList";
+import { ShareDisclosure, ShareSection } from "./ShareSection";
 /**
  * Form HMAC Integration Section
  *
@@ -15,18 +16,16 @@ import { Button } from "@/components/ui/button";
 
 import { authFetch } from "@/lib/api-client";
 import { toast } from "sonner";
-import { embedIframeSnippet } from "@/lib/embed-snippet";
+import { SignedFieldsControl } from "@/components/common/SignedFieldsControl";
+import { ALL_FIELDS, embedIframeSnippet, signedFieldFromChoice } from "@/lib/embed-snippet";
+import type { components } from "@/lib/v1";
 
 // ============================================================================
 // Types
 // ============================================================================
 
 
-type EmbedSecret = HmacSecretSummary;
-
-interface EmbedSecretCreated extends EmbedSecret {
-	raw_secret: string;
-}
+type EmbedSecretCreated = components["schemas"]["EmbedSecretCreatedResponse"];
 
 interface FormEmbedSectionProps {
 	formId: string;
@@ -38,7 +37,7 @@ interface FormEmbedSectionProps {
 // ============================================================================
 
 export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps) {
-	const [secrets, setSecrets] = useState<EmbedSecret[]>([]);
+	const [secrets, setSecrets] = useState<HmacSecretSummary[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [loadError, setLoadError] = useState(false);
 
@@ -46,8 +45,8 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 	const [isCreateOpen, setIsCreateOpen] = useState(false);
 	const [createName, setCreateName] = useState("");
 	const [createSecret, setCreateSecret] = useState("");
-	const [createScheme, setCreateScheme] = useState<HmacScheme>("shopify");
-	const [snippetScheme, setSnippetScheme] = useState<HmacScheme>("shopify");
+	const [createSignedFields, setCreateSignedFields] = useState(ALL_FIELDS);
+	const [snippetSignedFields, setSnippetSignedFields] = useState(ALL_FIELDS);
 	const [isCreating, setIsCreating] = useState(false);
 	const [createError, setCreateError] = useState(false);
 
@@ -56,9 +55,10 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 		useState<EmbedSecretCreated | null>(null);
 
 	// Delete confirmation state
-	const [deleteTarget, setDeleteTarget] = useState<EmbedSecret | null>(null);
+	const [deleteTarget, setDeleteTarget] = useState<HmacSecretSummary | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [isToggling, setIsToggling] = useState(false);
+	const [exampleOpen, setExampleOpen] = useState(false);
 	const [deleteError, setDeleteError] = useState(false);
 	const mutationPending = useRef(false);
 	const busy = isCreating || isDeleting || isToggling;
@@ -108,7 +108,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					name: createName.trim(),
-					hmac_scheme: createScheme,
+					signed_field: signedFieldFromChoice(createSignedFields),
 					...(createSecret.trim() && { secret: createSecret.trim() }),
 				}),
 			});
@@ -118,7 +118,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 			setIsCreateOpen(false);
 			setCreateName("");
 			setCreateSecret("");
-			setCreateScheme("shopify");
+			setCreateSignedFields(ALL_FIELDS);
 			fetchSecrets();
 			toast.success("Embed secret created");
 		} catch {
@@ -129,7 +129,7 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 		}
 	};
 
-	const handleToggleActive = async (secret: EmbedSecret) => {
+	const handleToggleActive = async (secret: HmacSecretSummary) => {
 		if (mutationPending.current) return;
 		mutationPending.current = true;
 		setIsToggling(true);
@@ -178,54 +178,45 @@ export function FormEmbedSection({ formId, onBusyChange }: FormEmbedSectionProps
 
 	const embedUrl = `${window.location.origin}/embed/forms/${formId}`;
 
-	const iframeSnippet = embedIframeSnippet(embedUrl, snippetScheme);
+	const iframeSnippet = embedIframeSnippet(embedUrl, snippetSignedFields);
 	// ========================================================================
 	// Render
 	// ========================================================================
 
 	return (
 		<>
-			<div className="space-y-4">
-				{/* ============ Secrets ============ */}
-				<div className="space-y-3">
-					<div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-						<p className="text-sm text-muted-foreground">
-							Shared secrets for HMAC-authenticated iframe
-							embedding. After submission, the iframe opens the
-							execution result for that signed session.
-						</p>
-						<Button type="button" className="min-h-11 shrink-0" disabled={busy} onClick={() => { setCreateError(false); setIsCreateOpen(true); }}>
-							<Plus className="mr-2 h-4 w-4" />
+			<div className="space-y-6">
+				<ShareSection
+					title="Embed Secrets"
+					description="Trusted systems sign iframe URLs with these secrets. After submission, the iframe opens the execution result for that signed session."
+					action={
+						<Button type="button" className="min-h-11" disabled={busy} onClick={() => { setCreateError(false); setIsCreateOpen(true); }}>
+							<Plus aria-hidden="true" className="size-4" />
 							Create Secret
 						</Button>
-					</div>
-
+					}
+				>
 					<HmacSecretList secrets={secrets} loading={isLoading} busy={busy} error={loadError} onRetry={() => void fetchSecrets()} onToggle={secret => void handleToggleActive(secret)} onDelete={secret => { setDeleteError(false); setDeleteTarget(secret); }} />
 
-					{/* Inline create form */}
 					{isCreateOpen && (
-						<HmacSecretCreateForm name={createName} secret={createSecret} scheme={createScheme} busy={busy} creating={isCreating} error={createError} onName={setCreateName} onSecret={setCreateSecret} onScheme={setCreateScheme} onSubmit={handleCreate} onCancel={() => {
+						<HmacSecretCreateForm name={createName} secret={createSecret} signedFields={createSignedFields} busy={busy} creating={isCreating} error={createError} onName={setCreateName} onSecret={setCreateSecret} onSignedFields={setCreateSignedFields} onSubmit={handleCreate} onCancel={() => {
 							setIsCreateOpen(false);
 							setCreateName("");
 							setCreateSecret("");
-							setCreateScheme("shopify");
+							setCreateSignedFields(ALL_FIELDS);
 							setCreateError(false);
 						}} />
 					)}
 
-					{/* One-time secret reveal */}
 					{revealedSecret && (
 						<HmacSecretReveal key={revealedSecret.id} value={revealedSecret.raw_secret} onDismiss={() => setRevealedSecret(null)} />
 					)}
-				</div>
+				</ShareSection>
 
-				<div className="space-y-2">
-					<label className="text-sm font-medium" htmlFor="form-embed-scheme">Embed scheme</label>
-					<select id="form-embed-scheme" className="min-h-11 w-full rounded border bg-background px-3" value={snippetScheme} onChange={(event) => setSnippetScheme(event.target.value as HmacScheme)}>
-						<option value="shopify">Standard</option><option value="halopsa">HaloPSA</option>
-					</select>
+				<ShareDisclosure title="Example Embed Code" description="An iframe snippet showing how to sign the embed URL." open={exampleOpen} onOpenChange={setExampleOpen}>
+					<SignedFieldsControl legend="Example Signed Fields" value={snippetSignedFields} onChange={setSnippetSignedFields} />
 					<FormEmbedCodePanel code={iframeSnippet} />
-				</div>
+				</ShareDisclosure>
 			</div>
 
 			{/* ============ Delete Confirmation ============ */}

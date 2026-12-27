@@ -29,7 +29,7 @@ from shared.workflow_conversion_sdk import (
     sdk_object_methods,
 )
 
-ANALYZER_VERSION = "30"
+ANALYZER_VERSION = "31"
 MAX_SOURCE_BYTES = 2_000_000
 MAX_AST_NODES = 256_000
 # Oversized sources fall back to a streaming token scan, which is bounded
@@ -721,6 +721,67 @@ def _return_imported_instance(
     return instances[0]
 
 
+def _module_file_locations(tree: ast.Module) -> dict[str, str]:
+    """Keep bounded module literals with no other syntactic binding.
+
+    Count bindings in nested scopes conservatively so deferred bodies can
+    share the same evidence without assuming how a name is captured.
+    """
+    candidates: dict[ast.Name, str] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target, value = statement.targets[0], statement.value
+        elif isinstance(statement, ast.AnnAssign) and statement.simple:
+            target, value = statement.target, statement.value
+        else:
+            continue
+        if (
+            isinstance(target, ast.Name)
+            # Class name mangling and implicit __class__ cells can alias these.
+            and not (target.id.startswith("_") and "__" in target.id)
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+            and len(value.value) <= MAX_SELECTOR_VALUE_CHARS
+        ):
+            candidates[target] = value.value
+    if not candidates:
+        return {}
+
+    ambiguous: set[str] = set()
+    locations: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id in _LEXICAL_REJECTED_NAMES:
+                return {}
+            if node in candidates:
+                if node.id in locations:
+                    ambiguous.add(node.id)
+                locations[node.id] = candidates[node]
+            elif isinstance(node.ctx, (ast.Store, ast.Del)):
+                ambiguous.add(node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in _LEXICAL_REJECTED_ATTRIBUTES:
+            return {}
+        elif isinstance(node, ast.alias):
+            if node.name == "*":
+                return {}
+            ambiguous.add(node.asname or node.name.split(".")[0])
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            ambiguous.update(node.names)
+        elif isinstance(node, ast.arg):
+            ambiguous.add(node.arg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            ambiguous.add(node.name)
+            ambiguous.update(
+                parameter.name for parameter in getattr(node, "type_params", ())
+            )
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            if node.name is not None:
+                ambiguous.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            ambiguous.add(node.rest)
+    return {name: value for name, value in locations.items() if name not in ambiguous}
+
+
 def _exported_data_values(tree: ast.Module) -> dict[str, str]:
     """Record bounded, literal module exports that cannot be classes."""
     values: dict[str, str] = {}
@@ -895,6 +956,7 @@ class _ScopeSummary(ast.NodeVisitor):
         local_classes: set[str] | None = None,
         value_kinds: dict[str, str] | None = None,
         parameter_names: set[str] | None = None,
+        module_file_locations: dict[str, str] | None = None,
     ) -> None:
         self.bindings = {
             name: dict(binding)
@@ -916,6 +978,7 @@ class _ScopeSummary(ast.NodeVisitor):
         self.value_kinds = dict(value_kinds or {})
         self.parameter_names = set(parameter_names or ())
         self.selector_constants: dict[str, str] = {}
+        self.module_file_locations = module_file_locations or {}
         self.data_assignments: set[str] = set()
         self.imports: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
@@ -1122,6 +1185,13 @@ class _ScopeSummary(ast.NodeVisitor):
             ):
                 continue
             selector, reason = self._selector_value(value)
+            if (
+                parameter == "location"
+                and call.startswith("bifrost.files.")
+                and isinstance(value, ast.Name)
+                and value.id in self.module_file_locations
+            ):
+                selector, reason = self.module_file_locations[value.id], None
             if parameter == "method" and selector not in {"GET", "PUT"}:
                 selector = None
                 reason = "unsupported signing method"
@@ -2556,9 +2626,12 @@ def _scope_summary(
     shadowed_names: set[str] | None = None,
     value_kinds: dict[str, str] | None = None,
     parameter_names: set[str] | None = None,
+    *,
+    module_file_locations: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
     visitor = _ScopeSummary(
-        bindings, local_functions, local_classes, value_kinds, parameter_names
+        bindings, local_functions, local_classes, value_kinds, parameter_names,
+        module_file_locations,
     )
     for name in shadowed_names or ():
         visitor.bindings.pop(name, None)
@@ -3282,6 +3355,7 @@ def summarize_source(source: str) -> dict[str, Any]:
     names = set(functions)
     top_level, bindings, _ = _scope_summary(tree.body, {}, names, set(class_nodes))
     data_exports = _exported_data_values(tree)
+    module_file_locations = _module_file_locations(tree)
     function_summaries: dict[str, dict[str, Any]] = {}
     for name, node in functions.items():
         nested_functions = {
@@ -3298,6 +3372,7 @@ def summarize_source(source: str) -> dict[str, Any]:
             _function_scope_bindings(node),
             None,
             set(_function_parameters(node)),
+            module_file_locations=module_file_locations,
         )
         context_parameter, uncertain_context_parameter = _entry_context_parameters(
             node, bindings
@@ -3329,6 +3404,7 @@ def summarize_source(source: str) -> dict[str, Any]:
                 _function_scope_bindings(nested),
                 None,
                 set(_function_parameters(nested)),
+                module_file_locations=module_file_locations,
             )
             function_summaries[nested_name] = {
                 "events": nested_events,
@@ -3359,6 +3435,7 @@ def summarize_source(source: str) -> dict[str, Any]:
         wrapper_events, _, wrapper_imports = _scope_summary(
             wrapper.body, bindings, names, set(class_nodes),
             _function_scope_bindings(wrapper), None, set(_function_parameters(wrapper)),
+            module_file_locations=module_file_locations,
         )
         function_summaries[wrapper_name] = {
             "events": wrapper_events, "imports": wrapper_imports,
@@ -3382,6 +3459,7 @@ def summarize_source(source: str) -> dict[str, Any]:
                 _function_scope_bindings(method),
                 None,
                 set(_function_parameters(method)),
+                module_file_locations=module_file_locations,
             )
             method_summaries[name] = {
                 "events": events,
@@ -3409,6 +3487,7 @@ def summarize_source(source: str) -> dict[str, Any]:
                     _function_scope_bindings(nested),
                     None,
                     set(_function_parameters(nested)),
+                    module_file_locations=module_file_locations,
                 )
                 method_summaries[f"{name}.{nested.name}"] = {
                     "events": nested_events,

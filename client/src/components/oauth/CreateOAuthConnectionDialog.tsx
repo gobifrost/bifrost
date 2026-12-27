@@ -35,6 +35,7 @@ interface CreateOAuthConnectionDialogProps {
 	editConnectionName?: string | undefined;
 	notes?: string | null;
 	instanceContext?: string;
+	personalOAuthEnabled?: boolean;
 }
 
 const FORM_ID = "oauth-connection-form";
@@ -46,6 +47,7 @@ export function CreateOAuthConnectionDialog({
 	editConnectionName,
 	notes,
 	instanceContext,
+	personalOAuthEnabled = false,
 }: CreateOAuthConnectionDialogProps) {
 	const isEditMode = !!editConnectionName;
 	const createMutation = useCreateOAuthConnection();
@@ -81,6 +83,7 @@ export function CreateOAuthConnectionDialog({
 			return {
 				oauth_flow_type: flow,
 				client_id: existingConnection.client_id,
+				token_endpoint_auth_method: existingConnection.token_endpoint_auth_method ?? undefined,
 				client_secret: "", // Don't populate for security
 				authorization_url: existingConnection.authorization_url ?? "",
 				token_url: existingConnection.token_url,
@@ -118,6 +121,7 @@ export function CreateOAuthConnectionDialog({
 					data.assertion_source_id !==
 					(existingConnection?.assertion_source_id ?? null);
 				const updateData: UpdateOAuthConnectionRequest = {
+					...(data.token_endpoint_auth_method && { token_endpoint_auth_method: data.token_endpoint_auth_method }),
 					oauth_flow_type: data.oauth_flow_type,
 					client_id: data.client_id,
 					client_secret: data.client_secret || null,
@@ -139,6 +143,7 @@ export function CreateOAuthConnectionDialog({
 				});
 			} else {
 				const createData: CreateOAuthConnectionRequest = {
+					...(data.token_endpoint_auth_method && { token_endpoint_auth_method: data.token_endpoint_auth_method }),
 					description: "",
 					oauth_flow_type: data.oauth_flow_type,
 					client_id: data.client_id,
@@ -257,6 +262,8 @@ export function CreateOAuthConnectionDialog({
 								redirectUri={redirectUri}
 								isEditMode={isEditMode}
 								allowWorkloadIdentity
+								personalOAuthEnabled={personalOAuthEnabled}
+								integrationId={integrationId}
 								onAssertionAuthenticationChange={
 									setUsesAssertionAuthentication
 								}

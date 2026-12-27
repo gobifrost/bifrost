@@ -4,7 +4,7 @@
  * Uses auto-generated types from OpenAPI spec
  */
 
-import { apiClient, $api } from "@/lib/api-client";
+import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
 // Auto-generated types from OpenAPI spec
@@ -12,13 +12,6 @@ export type SearchRequest = components["schemas"]["SearchRequest"];
 export type SearchMatch = components["schemas"]["SearchMatch"];
 export type SearchFileHit = components["schemas"]["SearchFileHit"];
 export type SearchResponse = components["schemas"]["SearchResponse"];
-
-/**
- * Hook to search file contents (for React components)
- */
-export function useSearchFiles() {
-	return $api.useMutation("post", "/api/files/search");
-}
 
 /**
  * Imperative search service for use in callbacks

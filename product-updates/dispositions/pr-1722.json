@@ -1,0 +1,14 @@
+{
+  "key": "pr:1722",
+  "classification": "highlight",
+  "entry_ids": [
+    "6ddca650-3add-4a3b-bc2d-117ec53ec17b"
+  ],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1722",
+      "Jack approved the exact title and body in T3 Code on 2026-12-15. Copy reviewed for clarity, SDK naming and the caller's read permissions."
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "key": "pr:1750",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Pillow and CairoSVG dependency security updates for image decoding and thumbnail rendering.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1750",
+      "https://github.com/advisories/GHSA-c3jg-qh8m-j3h2"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1750"
+  }
+}

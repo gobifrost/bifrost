@@ -146,9 +146,12 @@ class ApiControlHost:
         try:
             while not self._stop_event.is_set():
                 wake.clear()
-                current, limit = get_cgroup_memory()
+                memory_sample = get_cgroup_memory()
+                current, limit = memory_sample
                 fits = max(0, limit - current) if limit > 0 else 512 * 1024**2
-                claim = await claim_platform_job(backend="trusted", fits_bytes=fits)
+                claim = await claim_platform_job(
+                    backend="trusted", fits_bytes=fits, memory_sample=memory_sample
+                )
                 if claim is not None:
                     await run_claimed_platform_job(claim)
                     continue

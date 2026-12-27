@@ -7,7 +7,6 @@ replacement suggestions.
 
 import logging
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING
 from uuid import UUID as UUID_type
 
 from sqlalchemy import select, update, or_
@@ -16,9 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.log_safety import log_safe
 
 from .models import PendingDeactivationInfo, AvailableReplacementInfo
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 

@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.contracts.solutions import SolutionSetupItem, SolutionSetupStatus
 from src.models.orm.config import Config
-from src.models.orm.integrations import Integration
 from src.models.orm.solution_config_schema import SolutionConfigSchema
 from src.models.orm.solution_connection_schema import SolutionConnectionSchema
 from src.models.orm.solutions import Solution
@@ -65,9 +64,9 @@ async def compute_setup_status(db: AsyncSession, solution: Solution) -> Solution
         for d in decls
     ]
 
-    # Connection declarations: an item is_set purely when a GLOBAL Integration
-    # with that name exists (integrations are global — no org filter). has_oauth
-    # is a warn-only flag; connected is informational. Neither gates completion.
+    # Connection declarations compare the portable field contract to the
+    # destination template. A local name match alone cannot establish readiness:
+    # the required managed fields and template shape must also be available.
     conn_decls = (
         await db.execute(
             select(SolutionConnectionSchema)
@@ -76,28 +75,39 @@ async def compute_setup_status(db: AsyncSession, solution: Solution) -> Solution
         )
     ).scalars().all()
     if conn_decls:
-        names = [d.integration_name for d in conn_decls]
-        existing = set(
-            (
-                await db.execute(
-                    select(Integration.name).where(
-                        Integration.name.in_(names),
-                        Integration.is_deleted.is_(False),
-                    )
-                )
-            ).scalars().all()
+        from src.services.solutions.connection_requirements import (
+            inspect_connection_requirements,
         )
-        for d in conn_decls:
+
+        requirements = await inspect_connection_requirements(
+            db,
+            [
+                {
+                    "integration_name": declaration.integration_name,
+                    "kind": declaration.kind,
+                    "template": declaration.template,
+                    "app_ids": declaration.app_ids,
+                    "position": declaration.position,
+                }
+                for declaration in conn_decls
+            ],
+            solution.organization_id,
+        )
+        for declaration, requirement in zip(conn_decls, requirements, strict=True):
             items.append(
                 SolutionSetupItem(
-                    key=d.integration_name,
-                    type="integration",
+                    key=requirement.name,
+                    type=requirement.kind,
                     required=True,
-                    is_set=d.integration_name in existing,
+                    is_set=not requirement.needs_admin_setup,
                     description=None,
                     kind="connection",
-                    has_oauth=bool((d.template or {}).get("oauth")),
+                    has_oauth=bool((declaration.template or {}).get("oauth")),
                     connected=False,
+                    connection_kind=requirement.kind,
+                    connection_fields=requirement.fields,
+                    template_issues=requirement.template_issues,
+                    needs_admin_setup=requirement.needs_admin_setup,
                 )
             )
 

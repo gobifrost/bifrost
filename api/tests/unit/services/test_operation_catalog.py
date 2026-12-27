@@ -111,6 +111,12 @@ APP_OPERATIONS = {
         ("apps", "get"),
         "bifrost_app_get",
     ),
+    "apps.connection_requirements": (
+        "GET",
+        "/api/applications/{application_ref}/connection-requirements",
+        None,
+        None,
+    ),
     "apps.create": (
         "POST",
         "/api/applications",
@@ -529,6 +535,20 @@ USER_ADMIN_OPERATIONS = {
     "users.invites.revoke": (
         "DELETE",
         "/api/users/{user_id}/invite",
+        None,
+        None,
+        False,
+    ),
+    "users.magic_login_links.create": (
+        "POST",
+        "/api/users/{user_id}/magic-login-links",
+        None,
+        None,
+        False,
+    ),
+    "users.magic_login_links.revoke": (
+        "DELETE",
+        "/api/users/magic-login-links/{link_id}",
         None,
         None,
         False,

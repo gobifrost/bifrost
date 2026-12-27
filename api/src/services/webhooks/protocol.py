@@ -8,12 +8,8 @@ Adapters handle provider-specific subscription management and request validation
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import UUID
-
-if TYPE_CHECKING:
-    # Type-only: the scheduler imports this module and must not load starlette.
-    from starlette.requests import Request
 
 
 @dataclass
@@ -32,23 +28,6 @@ class WebhookRequest:
     client_ip: str | None = None
 
     _json_cache: dict[str, Any] | None = field(default=None, repr=False)
-
-    @classmethod
-    async def from_starlette(cls, request: "Request") -> "WebhookRequest":
-        """Create WebhookRequest from a Starlette/FastAPI request."""
-        body = await request.body()
-        headers = {k.lower(): v for k, v in request.headers.items()}
-        query_params = dict(request.query_params)
-        client_ip = request.client.host if request.client else None
-
-        return cls(
-            method=request.method,
-            path=request.url.path,
-            headers=headers,
-            query_params=query_params,
-            body=body,
-            client_ip=client_ip,
-        )
 
     @property
     def json_body(self) -> dict[str, Any] | None:

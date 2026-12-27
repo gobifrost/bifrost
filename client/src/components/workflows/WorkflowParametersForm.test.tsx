@@ -153,3 +153,28 @@ describe("WorkflowParametersForm structured inputs", () => {
 			expect(editor).toBeDisabled();
 	});
 });
+
+it("labels options, number and text inputs with their marker and description", () => {
+	const field = { required: true, description: "Shown below the input" };
+	renderWithProviders(
+		<WorkflowParametersForm
+			parameters={[
+				{
+					...field,
+					name: "region",
+					label: "Region",
+					type: "string",
+					options: [{ label: "East", value: "east" }],
+				},
+				{ ...field, name: "seats", type: "int" },
+				{ ...field, name: "contact", type: "email" },
+			]}
+			onExecute={vi.fn()}
+		/>,
+	);
+
+	expect(screen.getByRole("combobox", { name: "Region *" })).toBeVisible();
+	expect(screen.getByRole("spinbutton", { name: "seats *" })).toBeRequired();
+	expect(screen.getByRole("textbox", { name: "contact *" })).toBeRequired();
+	expect(screen.getAllByText("Shown below the input")).toHaveLength(3);
+});

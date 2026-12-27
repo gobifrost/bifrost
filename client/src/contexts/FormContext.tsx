@@ -135,7 +135,7 @@ export function FormContextProvider({
 	const [startupHandle, setStartupHandle] = useState<string | null>(null);
 
 	// Store workflow and field values in state (mutable parts)
-	const [workflowResults, setWorkflowResultsState] = useState<
+	const [workflowResults, setWorkflowResults] = useState<
 		Record<string, unknown>
 	>({});
 	const [fieldValues, setFieldValues] = useState<Record<string, unknown>>({});
@@ -154,13 +154,6 @@ export function FormContextProvider({
 			field: fieldValues,
 		}),
 		[workflowResults, filteredQuery, fieldValues],
-	);
-
-	const setWorkflowResults = useCallback(
-		(results: Record<string, unknown>) => {
-			setWorkflowResultsState(results);
-		},
-		[],
 	);
 
 	const setFieldValue = useCallback((fieldName: string, value: unknown) => {
@@ -201,7 +194,6 @@ export function FormContextProvider({
 		}),
 		[
 			context,
-			setWorkflowResults,
 			startupHandle,
 			setFieldValue,
 			isFieldVisible,

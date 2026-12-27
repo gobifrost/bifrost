@@ -1,0 +1,12 @@
+{
+  "key": "pr:1639",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "This picks up the upstream fix for translating asyncpg InternalClientError so SQLAlchemy can invalidate a disconnected pool connection.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1639"
+    ]
+  }
+}

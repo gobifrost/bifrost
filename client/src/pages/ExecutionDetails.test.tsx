@@ -74,7 +74,6 @@ vi.mock("@/stores/editorStore", () => ({
 			openFileInTab: vi.fn(),
 			openEditor: vi.fn(),
 			setSidebarPanel: vi.fn(),
-			minimizeEditor: vi.fn(),
 		}),
 }));
 
@@ -113,9 +112,6 @@ vi.mock("@/components/execution", async () => ({
 	ExecutionRerunDialog: (
 		await import("@/components/execution/ExecutionDialogs")
 	).ExecutionRerunDialog,
-	ExecutionMetadataBar: ({ workflowName }: { workflowName: string }) => (
-		<div>{workflowName}</div>
-	),
 	ExecutionActivityTrace: () => <div>Live stream idle</div>,
 	RunStatusBadge: ({ status }: { status: string }) => <span>{status}</span>,
 	PrettyInputDisplay: () => <div>Input</div>,
@@ -523,6 +519,19 @@ describe("ExecutionDetails — navigation fetch gating", () => {
 });
 
 describe("ExecutionDetails — compact header", () => {
+	it("marks archived payloads without changing the run outcome", async () => {
+		mockUseExecution.mockReturnValue({
+			data: { ...execution, payload_archived: true },
+			isLoading: false,
+			error: null,
+		});
+
+		await renderPage();
+
+		expect(screen.getByText("Payload archived")).toBeInTheDocument();
+		expect(screen.getByText("Success")).toBeInTheDocument();
+	});
+
 	it("keeps the workflow identity and named execution actions available", async () => {
 		mockAuth.mockReturnValue({
 			isPlatformAdmin: true,

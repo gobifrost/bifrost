@@ -362,3 +362,18 @@ async def test_archive_rejects_named_instance_without_parent_before_updating_roo
     assert "parent integration name" in error.value.detail
     await db_session.refresh(root)
     assert root.description == "keep this"
+
+
+async def test_config_import_invalidates_each_scope_once(db_session, authority, monkeypatch):
+    caller, home, _foreign = await authority("configs.readwrite")
+    content = ConfigExportFile(items=[
+        ConfigExportItem(key=f"bulk_{index}", config_type="string", value="v", organization_id=str(home.id))
+        for index in range(50)
+    ]).model_dump_json().encode()
+    invalidation = AsyncMock()
+    monkeypatch.setattr(service, "invalidate_all_config", invalidation)
+
+    result = await service.import_configs(db_session, caller, content)
+
+    assert result.created == 50
+    invalidation.assert_awaited_once_with(str(home.id))

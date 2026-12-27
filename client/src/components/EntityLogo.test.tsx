@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
-import { EntityLogo } from "./EntityLogo";
+import { EntityLogo, LogoImage } from "./EntityLogo";
 
 describe("EntityLogo", () => {
 	it("renders an img tag pointing at the entity logo endpoint", () => {
@@ -139,4 +139,15 @@ describe("EntityLogo", () => {
 		const img = screen.getByTestId("entity-logo");
 		expect(img.getAttribute("src")).toContain("v2");
 	});
+});
+
+it("renders a supplied connection logo and recovers when its URL changes", () => {
+	const { rerender } = render(<LogoImage src="/first" size={40} fallback="Plug" />);
+	fireEvent.error(screen.getByTestId("entity-logo"));
+	expect(screen.getByText("Plug")).toBeVisible();
+	rerender(<LogoImage src="/second" size={40} fallback="Plug" />);
+	const replacement = screen.getByTestId("entity-logo");
+	expect(replacement).toHaveAttribute("src", "/second");
+	fireEvent.load(replacement);
+	expect(screen.queryByText("Plug")).toBeNull();
 });

@@ -30,9 +30,20 @@ class TestSolutionDeployShells:
             "integration_name": name,
             "template": {
                 "name": name,
-                "workflow_links": [{"workflow_id": str(uuid4()), "label": "Sync Now", "pinned": True}],
+                "workflow_links": [{
+                    "workflow_id": str(uuid4()),
+                    "label": "Sync Now",
+                    "pinned": True,
+                }],
+                "connection_fields": [{
+                    "key": "tenant", "label": "Tenant", "managed": False,
+                    "source_integration": None,
+                }],
+                "allow_personal_connections": True,
                 "entity_id_name": "tenant_id",
-                "default_entity_id": "common",
+                # Destination-specific values must never cross a portable
+                # declaration, even if a legacy package supplies them.
+                "default_entity_id": "source-tenant",
                 "config_schema": [{
                     "key": "url", "type": "string", "required": True,
                     "description": None, "options": ["eu", "us"],
@@ -42,8 +53,10 @@ class TestSolutionDeployShells:
                     "provider_name": f"p-{name}", "display_name": "P",
                     "oauth_flow_type": "authorization_code",
                     "authorization_url": "https://a", "token_url": "https://t",
-                    "audience": None, "token_url_defaults": {},
-                    "entity_id_source": None, "scopes": [], "redirect_uri": None,
+                    "audience": None,
+                    "token_url_defaults": {"tenant": "source-tenant"},
+                    "entity_id_source": None, "scopes": [],
+                    "redirect_uri": "https://source.example.test/callback",
                 },
             },
         }]
@@ -64,8 +77,10 @@ class TestSolutionDeployShells:
             select(Integration).where(Integration.name == name)
         )).scalar_one()
         assert integ.entity_id_name == "tenant_id"
-        assert integ.default_entity_id == "common"
+        assert integ.default_entity_id is None
         assert integ.workflow_links == decls[0]["template"]["workflow_links"]
+        assert integ.connection_fields == decls[0]["template"]["connection_fields"]
+        assert integ.allow_personal_connections is False
 
         schema = (await db.execute(
             select(IntegrationConfigSchema).where(
@@ -83,6 +98,8 @@ class TestSolutionDeployShells:
         assert provider.client_id == ""  # empty shell, no secret
         assert provider.encrypted_client_secret == b""
         assert provider.status == "not_connected"
+        assert provider.token_url_defaults == {}
+        assert provider.redirect_uri is None
 
     async def test_noop_when_integration_exists(self, db_session) -> None:
         db = db_session
@@ -254,7 +271,11 @@ class TestSolutionDeployShells:
         # Re-deploy with only "Keep" — "Drop" must be reconciled away.
         await dep._upsert_connection_declarations(sol, [
             {"integration_name": "Keep", "position": 0,
-             "template": {"name": "Keep", "config_schema": [], "oauth": None}},
+             "template": {
+                 "name": "Keep",
+                 "config_schema": [],
+                 "oauth": {"scopes": ["profile.read", "calendar.read"]},
+             }},
         ])
         await db.flush()
         rows = (await db.execute(
@@ -263,6 +284,10 @@ class TestSolutionDeployShells:
             )
         )).scalars().all()
         assert {r.integration_name for r in rows} == {"Keep"}  # Drop reconciled away
+        assert rows[0].template["oauth"]["scopes"] == [
+            "profile.read",
+            "calendar.read",
+        ]
 
     async def test_connection_declarations_reconcile_under_guard(
         self, db_session

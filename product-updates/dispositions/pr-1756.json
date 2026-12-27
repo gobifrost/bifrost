@@ -1,0 +1,12 @@
+{
+  "key": "pr:1756",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine reliability fix that prevents redundant SDK OAuth exchanges when refreshes overlap for an existing credential.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1756"
+    ]
+  }
+}

@@ -2,6 +2,8 @@
 
 MSP automation platform built with FastAPI and React.
 
+Keep the shared instructions in `AGENTS.md` and `CLAUDE.md` byte-identical. Update both files together when changing shared guidance. The `Codex repo-local skills` section belongs in `AGENTS.md`.
+
 ## Codex repo-local skills
 
 This repository keeps repo-maintenance skills under `.claude/skills/`. Codex agents should treat these as repo-local skills when the task matches their descriptions:
@@ -19,7 +21,9 @@ Do not treat `.claude/skills/bifrost-build` or `.claude/skills/bifrost-setup` as
 
 ## Contribution Eligibility
 
-Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate human review before publication. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
+Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate review before publication. A maintainer may delegate that review and publication for routine, bounded work. New contributions outside the delegated scope require maintainer review. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
+
+When acting under delegated maintainer authority, follow CONTRIBUTING.md to select existing, independently verified maintenance submissions and carry them through repair, focused tests, required reviews, merge and verification. You may select bounded housekeeping without a defect report or separate invitation. Verify reachability and external compatibility, retain coverage of active paths and test equivalent behavior under CONTRIBUTING.md. Record evidence for the decision. Prioritize verified security repairs privately. Measure performance risks on representative workloads. Reserve new features, UI decisions and breaking changes for maintainer discussion. Preserve explicit holds and all required GitHub checks and approvals.
 
 
 ## Worktree rule (CRITICAL)
@@ -50,6 +54,20 @@ before adding or changing background work.
   an extension to it instead of building a parallel system.
 
 Keep this section identical in `AGENTS.md` and `CLAUDE.md`.
+
+## Org scoping (CRITICAL)
+
+If you are touching code that reads or writes anything with an `organization_id` column, **read `api/src/repositories/README.md` before you write code.** That file is the single source of truth.
+
+The short version:
+
+- Every execution-resolution entity (Config, Table, OAuth tokens, etc.) goes through `OrgScopedRepository`. There is exactly one cascade primitive and it lives in the base class. Do not write inline `WHERE organization_id == x OR organization_id IS NULL` queries in routers — the lint test catches this.
+- The scope resolver is `api/shared/scope_resolver.py::resolve_effective_scope`. Four rules: UNSET → caller's default org; explicit `None` → bypass-only (global); caller's own org → always allowed; any other UUID → bypass-only. UNSET and explicit `None` are NOT the same. **"Bypass" means `is_platform_admin OR is_provider_org`** — two independent flags, either of which grants cross-org/global scope (a platform admin in any org, OR a non-admin member of the provider org). Don't collapse it to "platform admin only." See `api/src/repositories/README.md` ("Why two independent bypass flags?") for the full table.
+- Two repository methods: `get(name=...)` returns one row with cascade-and-override; `list()` returns the cascade union (and applies role filter when the repo was constructed with a regular user). User-ness lives on the repository instance, not the method.
+- Identity entities (Organization, User, UserRole, OAuthAccount, AuditLog) do NOT go through this pattern. They belong to an org but are never resolved by name with cascade.
+- MCP authenticates as the user directly and does not follow the engine-sentinel pattern.
+
+When in doubt, read the README. When you find yourself reinventing the cascade or the resolver, stop and use the canonical version.
 
 ## Spinning up the dev environment and connecting
 
@@ -108,6 +126,8 @@ Start the development stack (per-worktree isolated):
 `./debug.sh` derives its Compose project name from the worktree path, so multiple worktrees can run debug stacks in parallel. It is a foreground owner: after readiness it prints the URL and login, streams logs, and removes its containers, networks, volumes, and locally generated debug images on normal exit, Ctrl+C (`INT`), `TERM`, `HUP`, or an essential-service stop. Docker's shared build cache remains reusable. Run `./debug.sh down` from another terminal for explicit cleanup. Port mode uses `dev@gobifrost.com` / `password`; Netbird mode uses the same email with a strong generated per-worktree password. MFA is off.
 
 The default mode allocates a free local port for the client (deterministic per worktree, in 30000-39999). If `NETBIRD_SETUP_KEY` is set in `~/.config/bifrost/debug.env`, the stack boots with a NetBird sidecar that provides both private mesh access and an ephemeral public HTTPS proxy through `netbird expose` — no host ports, durable Admin proxy mapping, or NetBird API key.
+
+**Forcing port mode for browser/Playwright work:** Chrome/Playwright cannot drive netbird stacks (Vite HMR websocket hangs). If your `~/.config/bifrost/debug.env` has `NETBIRD_SETUP_KEY`, run `BIFROST_FORCE_PORT=1 ./debug.sh up` to force port mode for that boot without editing the global config. `env -u NETBIRD_SETUP_KEY ./debug.sh up` does **not** work — `debug.sh` re-sources the global `debug.env` under `set -a`, re-introducing the key.
 
 Stack contains: API (port 8000 internal), Client (port 80 internal), Scheduler, Worker, Postgres, Redis, SeaweedFS. All Bifrost services build from `api/Dockerfile.dev` / `client/Dockerfile.dev` (source build, not public images).
 
@@ -216,7 +236,7 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 
 1. Run the DTO-parity test: `./test.sh tests/unit/test_dto_flags.py`. If it fails, either add the new field to the appropriate CLI command / MCP tool, or add it to `DTO_EXCLUDES` in `api/bifrost/dto_flags.py` with a one-line comment explaining why (UI-managed, out-of-scope, etc.).
 2. If the field should round-trip in portable exports, update `api/bifrost/manifest.py` (`ManifestXxx` pydantic models) and the scrub rules in `api/bifrost/portable.py`.
-3. If the field changes a command or tool, regenerate the skill appendices via `python api/scripts/skill-truth/generate.py` (CI enforces freshness).
+3. Run `./test.sh generate` and commit the result after changing a route, CLI command, MCP tool, SDK surface, access-list entry or `.claude/skills/` file. It rebuilds the skill appendices, operation inventory, access list and Codex mirrors, which CI compares with a fresh build. If the surface counts it prints changed, update them in `api/tests/unit/services/test_operation_inventory.py`.
 4. **Run the CLI-contract tripwire: `./test.sh tests/unit/test_contract_version.py`.** It fingerprints every CLI/SDK-consumed DTO (command DTOs + all `src.models.contracts.cli` SDK DTOs, pulled in programmatically). If one changed, the test forces a decision: for a **CLI-impacting/breaking** change (field removed/renamed/retyped, a response shape the CLI parses), raise `MIN_CLI_VERSION` in `api/shared/version.py` to the release containing the compatible CLI, then refresh `EXPECTED_CONTRACT_FINGERPRINT`; for a **compatible additive/cosmetic** change, refresh only the fingerprint. The runtime hard gate is the server-provided minimum CLI version. `CONTRACT_VERSION = 10` is a frozen one-release bridge for older CLIs that shipped while minimum gating was absent; do not continue bumping it. (Pure route renames aren't fingerprinted — they 404 loudly rather than corrupt; the DTO layer catches silent shape breakages.)
 
 **When renaming or reassigning an entity (workflow, table, config):** grep the codebase before committing. Workflows are referenced by `path::func` in forms; tables are referenced by name in workflow SDK calls (`sdk.tables.get("...")`); configs are referenced by key. `bifrost tables update --name` warns on renames but does not block — the author is responsible for a full-workspace search (`rg -n '\b<old-name>\b' apps/ workflows/`) before pushing.
@@ -227,20 +247,28 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 
 ## Product Updates
 
-Classify Product Updates using [`docs/product-updates-authoring.md`](docs/product-updates-authoring.md) from the PR worktree. For a routine fix, hardening, or maintenance change, record `omit` with a reason in `product-updates/dispositions/pr-<number>.json` and continue delivery without an approval prompt. Draft copy and ask for exact-text approval only when the change qualifies under the authoring guide.
+Open every PR as a draft. Its number names the disposition file, and the check
+fails on a ready PR without one. Commit the file, then mark the PR ready.
+
+Default to `omit` for bug fixes, hardening, and maintenance, including fixes
+that improve errors or restore expected behavior in production. Record the
+reason in `product-updates/dispositions/pr-<number>.json` and continue without
+drafting copy or asking for approval. Use the [authoring guide in the PR worktree](docs/product-updates-authoring.md)
+for meaningful new user-facing features, breaking changes, and required security notices.
 
 ## Project Structure
 
 ```
 api/
 ├── src/              # FastAPI application
-│   ├── handlers/     # HTTP endpoint handlers (thin layer)
-│   ├── models/       # SQLAlchemy models
-│   ├── jobs/         # Background job workers
+│   ├── routers/      # HTTP endpoint routers (FastAPI APIRouters)
+│   ├── services/     # Business logic, algorithms, domain rules
+│   ├── repositories/ # Org-scoped data access (see repositories/README.md)
+│   ├── models/       # SQLAlchemy ORM (models/orm/) + Pydantic contracts (models/contracts/)
+│   ├── jobs/         # Background job workers + schedulers
 │   └── main.py       # FastAPI app entry point
-├── shared/           # Business logic, utilities
-│   ├── models.py     # Pydantic models (source of truth)
-│   └── ...
+├── shared/           # Cross-cutting utilities (scope_resolver, file_paths, version)
+├── bifrost/          # Distributable SDK + CLI package
 ├── alembic/          # Database migrations
 └── tests/            # Unit and E2E tests
 
@@ -264,14 +292,14 @@ Summarizer-generated `AIUsage` rows roll up into `AgentStats.total_cost_7d` (the
 
 ### Backend (Python/FastAPI)
 
--   **Models**: All Pydantic models MUST be defined in `api/shared/models.py`
--   **Routing**: Create one handler file per base route (e.g., `/discovery` → `discovery_handlers.py`)
+-   **Models**: Request/response Pydantic contracts live in `api/src/models/contracts/`; SQLAlchemy ORM models live in `api/src/models/orm/`
+-   **Routing**: Create one router file per base route under `api/src/routers/` (e.g., `/discovery` → `discovery.py`)
     -   Sub-routes and related functions live in the same file
 -   **Request/Response**: Always use Pydantic Request and Response models
--   **Business Logic**: MUST live in `api/shared/`, NOT in `api/src/handlers/`
-    -   Handlers are thin HTTP handlers only
-    -   Complex logic, algorithms, business rules go in shared modules
-    -   Example: User provisioning logic lives in `shared/user_provisioning.py`
+-   **Business Logic**: MUST live in `api/src/services/` (or `api/shared/` for cross-cutting utilities), NOT inline in routers
+    -   Routers are thin HTTP handlers only
+    -   Complex logic, algorithms, business rules go in service modules
+    -   Example: agent execution logic lives in `src/services/agent_executor.py`
 
 ### Frontend (TypeScript/React)
 
@@ -329,7 +357,10 @@ export async function getDataProviders() {
 ./test.sh all                                      # All backend tests, including slow tests
 ./test.sh tests/unit/test_foo.py::test_bar -v      # Passthrough to pytest
 
-# Client tests
+# Generated files
+./test.sh generate                                 # Rebuild every committed file CI checks for freshness
+
+# Client tests (a new worktree needs `(cd client && npm ci)` first)
 ./test.sh client unit                              # Vitest on host (no stack needed)
 ./test.sh client e2e                               # Playwright; owns its test stack
 ./test.sh client smoke                             # Critical zero-retry Playwright merge gate
@@ -362,7 +393,7 @@ export async function getDataProviders() {
 ### Common Workflows
 
 **After adding/modifying Pydantic models:**
-1. Make changes to `api/shared/models.py`
+1. Make changes to the relevant contract in `api/src/models/contracts/`
 2. Hot reload updates API automatically
 3. Run `cd client && npm run generate:types`
 4. TypeScript types updated in `client/src/lib/v1.d.ts`

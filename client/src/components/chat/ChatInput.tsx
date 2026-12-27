@@ -1,3 +1,4 @@
+import "./chat-composer.css";
 import { DraftAttachment } from "./DraftAttachment";
 import {
 	useCallback,
@@ -334,7 +335,7 @@ export function ChatInput({
 		: null;
 
 	return (
-		<div className="flex max-h-[65%] min-h-0 shrink-0 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-4 sm:pb-4">
+		<div data-thread-composer className="flex max-h-[65%] min-h-0 shrink-0 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-4 sm:pb-4">
 			<div className="mx-auto flex min-h-0 w-full max-w-4xl flex-col">
 				{sendError && (
 					<p
@@ -344,7 +345,7 @@ export function ChatInput({
 						Message not sent: {sendError}
 					</p>
 				)}
-				<div
+				<div data-composer-frame
 					onDrop={handleDrop}
 					onDragOver={(event) => {
 						event.preventDefault();
@@ -372,7 +373,7 @@ export function ChatInput({
 						position={{ x: 16, y: 0 }}
 					/>
 
-					<div className="min-h-0 overflow-y-auto">
+					<div data-composer-draft className="min-h-0 overflow-y-auto">
 						{!textOnly && attachments.length > 0 && (
 							<div className="grid max-h-48 gap-2 overflow-y-auto px-3 pt-3 sm:grid-cols-2">
 								{attachments.map((file, index) => (
@@ -434,7 +435,7 @@ export function ChatInput({
 							className="max-h-[200px] min-h-12 w-full resize-none bg-transparent px-4 py-3 text-base outline-none placeholder:text-muted-foreground disabled:opacity-50"
 						/>
 					</div>
-					<div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-2.5">
+					<div data-composer-tools className="flex shrink-0 items-center justify-between gap-2 px-2.5 pb-2.5">
 						<div className="flex min-w-0 flex-1 items-center gap-1">
 							{!textOnly && (
 								<input
@@ -642,7 +643,7 @@ export function ChatInput({
 						)}
 					</div>
 				</div>
-				<p className="mt-2 shrink-0 text-center text-[11px] text-muted-foreground">
+				<p data-composer-notice className="mt-2 shrink-0 text-center text-[11px] text-muted-foreground">
 					AI can make mistakes. Check important results.
 				</p>
 			</div>

@@ -164,30 +164,22 @@ beforeEach(() => {
 	mockListRules.mockResolvedValue([]);
 });
 
-describe("FilePolicyEditor", () => {
-	it("defaults to the YAML view", () => {
-		renderWithProviders(
-			<FilePolicyEditor
-				path="reports/june.txt"
-				value={BASE}
-				onSave={vi.fn()}
-				onDelete={vi.fn()}
-			/>,
-		);
-		// The YAML Monaco model (path "file-policies.yaml") is the active editor.
-		expect(screen.getByLabelText("file-policies.yaml")).toBeInTheDocument();
-	});
+/** YAML/JSON editing and the policy reference sit behind Advanced. */
+function openAdvanced() {
+	fireEvent.click(screen.getByRole("switch", { name: "Advanced" }));
+}
 
+describe("FilePolicyEditor", () => {
 	it("blocks save while the document fails to parse", () => {
 		const onSave = vi.fn();
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/june.txt"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
 			/>,
 		);
+		openAdvanced();
 		fireEvent.change(screen.getByLabelText("file-policies.yaml"), {
 			target: { value: "policies: [oops" },
 		});
@@ -202,12 +194,12 @@ describe("FilePolicyEditor", () => {
 		const onSave = vi.fn();
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/june.txt"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
 			/>,
 		);
+		openAdvanced();
 		fireEvent.change(screen.getByLabelText("file-policies.yaml"), {
 			target: {
 				value: "policies:\n  - name: everyone_read\n    actions: [read, list]\n    when: null\n",
@@ -222,7 +214,7 @@ describe("FilePolicyEditor", () => {
 		expect(saved.policies.policies[0].name).toBe("everyone_read");
 	});
 
-	it("shows compact rule summaries by default and keeps code editing behind Advanced", async () => {
+	it("shows rule summaries by default and keeps code editing behind Advanced", async () => {
 		mockListRules.mockResolvedValue([
 			{
 				...RULE,
@@ -235,11 +227,9 @@ describe("FilePolicyEditor", () => {
 		]);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/june.txt"
 				value={WITH_RULES}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
-				compact
 			/>,
 		);
 		expect(
@@ -253,7 +243,7 @@ describe("FilePolicyEditor", () => {
 		expect(
 			screen.queryByLabelText("file-policies.yaml"),
 		).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("switch", { name: /^advanced$/i }));
+		openAdvanced();
 		expect(
 			(
 				(await screen.findByLabelText(
@@ -263,16 +253,14 @@ describe("FilePolicyEditor", () => {
 		).toContain("custom_future_field");
 	});
 
-	it("removes compact rules by index without rewriting the remaining document", async () => {
+	it("removes rules by index without rewriting the remaining document", async () => {
 		mockListRules.mockResolvedValue([RULE]);
 		const onSave = vi.fn();
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/june.txt"
 				value={WITH_RULES}
 				onSave={onSave}
 				onDelete={vi.fn()}
-				compact
 			/>,
 		);
 		fireEvent.click(screen.getAllByRole("button", { name: /remove/i })[0]);
@@ -285,14 +273,12 @@ describe("FilePolicyEditor", () => {
 		mockListRules.mockResolvedValue([]);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/june.txt"
 				value={{
 					...BASE,
 					policies: { policies: [{ $ref: "missing_rule" }] },
 				}}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
-				compact
 			/>,
 		);
 		expect(
@@ -313,7 +299,6 @@ describe("FilePolicyEditor", () => {
 			.mockResolvedValueOnce(undefined);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
@@ -337,7 +322,6 @@ describe("FilePolicyEditor", () => {
 			.mockResolvedValueOnce(undefined);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={onDelete}
@@ -365,7 +349,6 @@ describe("FilePolicyEditor", () => {
 		);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
@@ -385,12 +368,12 @@ describe("FilePolicyEditor — reference mode", () => {
 	it("documents Platform Admin Access separately from the Platform Admin role", () => {
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
 			/>,
 		);
+		openAdvanced();
 		fireEvent.click(
 			screen.getByRole("button", { name: /file policy reference/i }),
 		);
@@ -403,42 +386,9 @@ describe("FilePolicyEditor — reference mode", () => {
 		expect(screen.getByText(/^Expression.*Full workflow executions/)).toBeInTheDocument();
 	});
 
-	it("does not render Add Shared Rule when no rules are available", () => {
-		mockListRules.mockResolvedValue([]);
-		renderWithProviders(
-			<FilePolicyEditor
-				path="reports/"
-				value={BASE}
-				onSave={vi.fn()}
-				onDelete={vi.fn()}
-			/>,
-		);
-		expect(
-			screen.queryByLabelText(/add shared rule/i),
-		).not.toBeInTheDocument();
-	});
-
-	it("renders Add Shared Rule dropdown when rules are returned", async () => {
-		mockListRules.mockResolvedValue([RULE]);
-		renderWithProviders(
-			<FilePolicyEditor
-				path="reports/"
-				value={BASE}
-				onSave={vi.fn()}
-				onDelete={vi.fn()}
-			/>,
-		);
-		await waitFor(() =>
-			expect(
-				screen.getByLabelText(/add shared rule/i),
-			).toBeInTheDocument(),
-		);
-	});
-
 	it("filters template options by human labels and descriptions", () => {
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
@@ -471,7 +421,6 @@ describe("FilePolicyEditor — reference mode", () => {
 		]);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
@@ -512,11 +461,9 @@ describe("FilePolicyEditor — reference mode", () => {
 			]);
 		const { rerender } = renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
-				compact
 			/>,
 		);
 		const picker = screen.getByLabelText(/add shared rule/i);
@@ -527,11 +474,9 @@ describe("FilePolicyEditor — reference mode", () => {
 		);
 		rerender(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
-				compact
 				rulesRefreshKey={1}
 			/>,
 		);
@@ -546,7 +491,6 @@ describe("FilePolicyEditor — reference mode", () => {
 			.mockResolvedValueOnce([RULE]);
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={vi.fn()}
 				onDelete={vi.fn()}
@@ -562,8 +506,8 @@ describe("FilePolicyEditor — reference mode", () => {
 		);
 		await waitFor(() =>
 			expect(
-				screen.getByLabelText(/add shared rule/i),
-			).toBeInTheDocument(),
+				screen.queryByText(/unable to load file policy rules/i),
+			).not.toBeInTheDocument(),
 		);
 	});
 
@@ -572,7 +516,6 @@ describe("FilePolicyEditor — reference mode", () => {
 		const onSave = vi.fn();
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
@@ -580,7 +523,7 @@ describe("FilePolicyEditor — reference mode", () => {
 		);
 		fireEvent.click(await screen.findByLabelText(/add shared rule/i));
 		fireEvent.click(
-			screen.getByRole("button", { name: /shared admin/i }),
+			await screen.findByRole("button", { name: /shared admin/i }),
 		);
 		// Save and check the inserted entry.
 		fireEvent.click(screen.getByRole("button", { name: /save policy/i }));
@@ -607,7 +550,6 @@ describe("FilePolicyEditor — reference mode", () => {
 			.mockRejectedValue(new Error(JSON.stringify(saveErrors)));
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
@@ -636,12 +578,12 @@ describe("FilePolicyEditor — reference mode", () => {
 			.mockRejectedValue(new Error(JSON.stringify(saveErrors)));
 		renderWithProviders(
 			<FilePolicyEditor
-				path="reports/"
 				value={BASE}
 				onSave={onSave}
 				onDelete={vi.fn()}
 			/>,
 		);
+		openAdvanced();
 		// Trigger save errors.
 		fireEvent.click(screen.getByRole("button", { name: /save policy/i }));
 		await waitFor(() =>

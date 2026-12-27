@@ -17,7 +17,12 @@ import {
 	PageWorkspace,
 } from "@/components/layout/PageWorkspace";
 import { GeneratedEndpointKeyDialog } from "@/components/solutions/GeneratedEndpointKeyDialog";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+	Link,
+	useNavigate,
+	useParams,
+	useSearchParams,
+} from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -143,6 +148,7 @@ import { webSocketService } from "@/services/websocket";
 import { SolutionUpdateDialog } from "@/components/solutions/SolutionUpdateDialog";
 import { SolutionSetupWizard } from "@/components/solutions/SolutionSetupWizard";
 import { SolutionReadmeTab } from "@/components/solutions/SolutionReadmeTab";
+import { SolutionSdkDiscovery } from "@/components/solutions/SolutionSdkDiscovery";
 import { workflowKeysService } from "@/services/workflowKeys";
 import { useUser } from "@/hooks/useUsers";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -174,7 +180,13 @@ type AccessEntitySummary = EntitySummary & {
  * (type chips); config VALUES + integration connections live in Configuration;
  * Setup is no longer a tab — it's a STATE surfaced as an Overview banner + a
  * Configuration badge. */
-type TabKey = "overview" | "contents" | "access" | "configuration" | "exports";
+type TabKey =
+	| "overview"
+	| "contents"
+	| "access"
+	| "configuration"
+	| "sdk"
+	| "exports";
 
 /** The entity kinds shown inside the Contents tab (the old per-entity tabs). */
 type EntityKind =
@@ -2323,6 +2335,7 @@ export function SolutionDetail() {
 		requestedTab === "contents" ||
 		requestedTab === "access" ||
 		requestedTab === "configuration" ||
+		requestedTab === "sdk" ||
 		requestedTab === "exports"
 			? requestedTab
 			: "overview";
@@ -2607,6 +2620,9 @@ export function SolutionDetail() {
 			"solution-update-diff",
 			solutionId,
 			sol?.git_ref,
+			sol?.git_tracking,
+			sol?.git_source_id,
+			sol?.git_repo_url,
 			sol?.repo_subpath,
 		],
 		enabled: syncConfirmOpen && !!sol?.git_connected && !!sol?.git_repo_url,
@@ -2614,6 +2630,7 @@ export function SolutionDetail() {
 			previewSolutionFromRepo({
 				repo_url: sol!.git_repo_url!,
 				git_source_id: sol!.git_source_id ?? null,
+				git_tracking: sol!.git_tracking,
 				organization_id: sol!.organization_id,
 				...(sol!.repo_subpath
 					? { repo_subpath: sol!.repo_subpath }
@@ -2815,7 +2832,18 @@ export function SolutionDetail() {
 										{sol.repo_subpath
 											? ` /${sol.repo_subpath}`
 											: ""}
-										{sol.git_ref ? ` @ ${sol.git_ref}` : ""}
+										{sol.git_tracking === "latest_release"
+											? " @ Latest Stable Release"
+											: sol.git_ref
+												? ` @ ${sol.git_ref}`
+												: ""}
+										{sol.git_deployed_sha &&
+											` · ${sol.git_deployed_sha.slice(0, 7)}`}
+									</span>
+									<span>
+										{sol.git_auto_deploy &&
+											sol.git_auto_deploy !== "off" &&
+											` · Auto-Deploy ${{ webhook: "on Change", "15m": "Every 15 Minutes", hourly: "Hourly", "6h": "Every 6 Hours", daily: "Daily" }[sol.git_auto_deploy]}`}
 									</span>
 								</p>
 							)}
@@ -2858,7 +2886,10 @@ export function SolutionDetail() {
 									) : (
 										<ArrowUp className="mr-1.5 h-4 w-4" />
 									)}
-									Update from {sol.git_ref ?? "main"}
+									Update from{" "}
+									{sol.git_tracking === "latest_release"
+										? "Latest Stable Release"
+										: (sol.git_ref ?? "Default Branch")}
 								</Button>
 							) : (
 								<>
@@ -3015,6 +3046,14 @@ export function SolutionDetail() {
 								)}
 							</TabsTrigger>
 							<TabsTrigger
+								value="sdk"
+								data-testid="tab-sdk"
+								className="min-h-11 gap-1.5 whitespace-normal"
+							>
+								<Code2 className="h-4 w-4" />
+								SDK
+							</TabsTrigger>
+							<TabsTrigger
 								value="exports"
 								data-testid="tab-exports"
 								className="min-h-11 gap-1.5 whitespace-normal"
@@ -3129,6 +3168,21 @@ export function SolutionDetail() {
 										onPick={(k) => setContentsFilter(k)}
 									/>
 								)}
+							</PageScrollArea>
+						</TabsContent>
+
+						<TabsContent
+							value="sdk"
+							className="flex min-h-0 flex-1 flex-col"
+						>
+							<PageScrollArea>
+								<SolutionSdkDiscovery
+									solutionId={sol.id}
+									solutionSlug={sol.slug}
+									module_name={sol.module_name}
+									sdk_exports={sol.sdk_exports}
+									allow_sdk_access={sol.allow_sdk_access}
+								/>
 							</PageScrollArea>
 						</TabsContent>
 
@@ -3260,6 +3314,7 @@ export function SolutionDetail() {
 						diff={updateDiffQuery.data?.diff ?? undefined}
 						loading={updateDiffQuery.isLoading}
 						previewError={updateDiffQuery.isError}
+						missingPermissions={updateDiffQuery.data?.missing_permissions}
 						retrying={updateDiffQuery.isFetching}
 						onRetryPreview={() => void updateDiffQuery.refetch()}
 					/>

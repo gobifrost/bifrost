@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 
 # Status string constants exposed via UserPublic.invite_status.
@@ -12,18 +12,6 @@ class InviteStatus:
     PENDING = "pending"  # invite exists, not consumed/expired
     EXPIRED = "expired"  # invite exists, past expires_at
     NEVER_INVITED = "never_invited"  # is_registered=False, no invite row
-
-
-class UserInvitePublic(BaseModel):
-    """Invite metadata returned to admins. Never includes the raw token after creation."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    user_id: UUID
-    expires_at: datetime
-    consumed_at: datetime | None = None
-    revoked_at: datetime | None = None
-    created_at: datetime
 
 
 class CreateInviteResponse(BaseModel):

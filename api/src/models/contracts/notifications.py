@@ -131,16 +131,6 @@ class NotificationListResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class JobDispatchResponse(BaseModel):
-    """Response when dispatching a background job with notification tracking."""
-
-    job_id: str = Field(..., description="Job ID for tracking")
-    notification_id: str = Field(..., description="Notification ID for watching progress")
-    status: str = Field(default="queued", description="Initial job status")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 # =============================================================================
 # Lock Models
 # =============================================================================

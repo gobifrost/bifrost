@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from src.core.pubsub import INLINE_EXECUTION_RESULT_MAX_BYTES, inline_execution_result
+from src.core.workflow_result import encode_workflow_result
 from src.repositories.executions import _make_json_safe
 
 
@@ -14,7 +15,7 @@ def test_small_result_matches_the_persisted_form() -> None:
         "rows": [1, 2],
     }
 
-    assert inline_execution_result(result) == {"result": _make_json_safe(result)}
+    assert inline_execution_result(encode_workflow_result(result)) == {"result": _make_json_safe(result)}
 
 
 def test_none_result_is_still_inline() -> None:
@@ -22,8 +23,5 @@ def test_none_result_is_still_inline() -> None:
 
 
 def test_result_over_the_cap_is_omitted() -> None:
-    assert inline_execution_result("x" * INLINE_EXECUTION_RESULT_MAX_BYTES) == {}
-
-
-def test_result_browsers_cannot_parse_is_omitted() -> None:
-    assert inline_execution_result({"value": float("nan")}) == {}
+    result = encode_workflow_result("x" * INLINE_EXECUTION_RESULT_MAX_BYTES)
+    assert inline_execution_result(result) == {}

@@ -21,6 +21,11 @@ type DocumentPublic = components["schemas"]["DocumentPublic"];
 type DocumentQuery = components["schemas"]["DocumentQuery"];
 type DocumentListResponse = components["schemas"]["DocumentListResponse"];
 type DocumentCountResponse = components["schemas"]["DocumentCountResponse"];
+export type DocumentCountRequest = components["schemas"]["DocumentCountRequest"];
+type DocumentFilteredCountResponse =
+  components["schemas"]["DocumentFilteredCountResponse"];
+export type DocumentCountByResponse =
+  components["schemas"]["DocumentCountByResponse"];
 type Expr = components["schemas"]["Expr"];
 
 const base = "/api/tables";
@@ -174,6 +179,45 @@ export type TableChangeEvent =
   | { type: "subscription_revoked"; channel: string }
   | { type: "error"; channel?: string; message: string };
 
+async function count(table: string, scope?: string): Promise<number>;
+async function count(
+  table: string,
+  request: DocumentCountRequest & { group_by: string },
+  scope?: string,
+): Promise<DocumentCountByResponse>;
+async function count(
+  table: string,
+  request: DocumentCountRequest & { group_by?: null | undefined },
+  scope?: string,
+): Promise<number>;
+async function count(
+  table: string,
+  request: DocumentCountRequest,
+  scope?: string,
+): Promise<number | DocumentCountByResponse>;
+async function count(
+  table: string,
+  requestOrScope?: DocumentCountRequest | string,
+  scope?: string,
+): Promise<number | DocumentCountByResponse> {
+  const path = `${base}/${encodeURIComponent(table)}/documents/count`;
+  if (typeof requestOrScope === "string" || requestOrScope === undefined) {
+    const r = await http<DocumentCountResponse>(
+      withScope(path, requestOrScope),
+      {},
+      { throwOnNotFound: true },
+    );
+    return r!.count;
+  }
+
+  const result = (await http<DocumentFilteredCountResponse | DocumentCountByResponse>(
+    withScope(path, scope),
+    { method: "POST", body: JSON.stringify(requestOrScope) },
+    { throwOnNotFound: true },
+  ))!;
+  return "count" in result ? result.count : result;
+}
+
 export const tables = {
   /**
    * Fetch a single row by id. Returns `null` if the row doesn't exist.
@@ -320,17 +364,7 @@ export const tables = {
     return r!;
   },
 
-  async count(table: string, scope?: string): Promise<number> {
-    const r = await http<DocumentCountResponse>(
-      withScope(
-        `${base}/${encodeURIComponent(table)}/documents/count`,
-        scope,
-      ),
-      {},
-      { throwOnNotFound: true },
-    );
-    return r!.count;
-  },
+  count,
 
   subscribe(
     tableId: string,

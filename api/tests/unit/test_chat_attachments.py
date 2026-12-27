@@ -1,14 +1,28 @@
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from src.models.orm import MessageAttachment
 from src.services.chat_attachments import (
     MAX_FILE_SIZE_BYTES,
     ChatAttachmentError,
     ChatAttachmentService,
+    validate_raster_image,
 )
+
+
+@pytest.mark.parametrize(
+    ("image_format", "content_type"),
+    [("PNG", "image/png"), ("JPEG", "image/jpeg"), ("WEBP", "image/webp"), ("GIF", "image/gif")],
+)
+def test_validate_raster_image_accepts_supported_formats(image_format: str, content_type: str) -> None:
+    with BytesIO() as buffer, Image.new("RGB", (16, 12), "teal") as image:
+        image.save(buffer, image_format)
+
+        assert validate_raster_image(buffer.getvalue()) == content_type
 
 
 def _db_with_total(total: int = 0) -> MagicMock:

@@ -55,6 +55,7 @@ from src.services.mcp_server.tools import (  # noqa: E402
     forms as forms_mod,
     gateway as gateway_mod,
     integrations as integrations_mod,
+    mcp_connections as mcp_connections_mod,
     organizations as organizations_mod,
     apps as apps_mod,
     platform_jobs as platform_jobs_mod,
@@ -124,6 +125,10 @@ PARITY_HANDLERS: dict[str, set[str]] = {
         "bifrost_integration_instance_delete",
         "bifrost_integration_mapping_create",
         "bifrost_integration_mapping_update",
+    },
+    "mcp_connections": {
+        "bifrost_mcp_connection_fields_get",
+        "bifrost_mcp_connection_fields_update",
     },
     "workflow": {
         "bifrost_workflow_list",
@@ -214,6 +219,7 @@ MODULES = {
     "configs": configs_mod,
     "organizations": organizations_mod,
     "integrations": integrations_mod,
+    "mcp_connections": mcp_connections_mod,
     "workflow": workflow_mod,
     "files": files_mod,
     "policy_rules": policy_rules_mod,
@@ -240,8 +246,8 @@ FORBIDDEN_IMPORT_NAMES = {
 def _handler_source(module_path: pathlib.Path, handler_name: str) -> ast.AST:
     """Parse the module and return the ``FunctionDef`` / ``AsyncFunctionDef``.
 
-    Helper modules like ``_http_bridge`` and ``_ref_error_payload`` are
-    out of scope for this check; we only inspect named handlers.
+    Shared helpers in ``_http_bridge`` are out of scope for this check; we
+    only inspect named handlers.
     """
     tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
     for node in ast.walk(tree):

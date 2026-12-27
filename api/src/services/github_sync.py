@@ -63,7 +63,6 @@ if TYPE_CHECKING:
         SyncResult,
         WorkingTreeStatus,
     )
-    from src.services.sync_ops import SyncOp
 
 from bifrost.definition_validation import DefinitionIssue, DefinitionValidationError
 from bifrost.decorator_validation import validate_python_decorators
@@ -75,6 +74,7 @@ from bifrost.manifest import (
 )
 from src.services.manifest_import import (
     ManifestResolver,
+    _validate_manifest_paths_or_raise,
 )
 
 
@@ -241,21 +241,6 @@ def _has_stored_manifest(root: Path) -> bool:
         and entry.is_file()
         for filename in (*MANIFEST_FILES.values(), MANIFEST_LEGACY_FILE)
     )
-
-
-def _validate_manifest_paths_or_raise(manifest: Manifest) -> None:
-    """Reject unsafe declared entity paths before workspace filesystem access."""
-    errors = validate_manifest_paths(manifest)
-    if errors:
-        raise DefinitionValidationError([
-            DefinitionIssue(
-                path=".bifrost/",
-                location=(),
-                code="unsafe_manifest_path",
-                message=error,
-            )
-            for error in errors
-        ])
 
 
 def _workspace_path_candidate(root: Path, raw_path: str) -> Path:
@@ -1323,7 +1308,8 @@ class GitHubSyncService:
         merge_sha = repo.head.commit.hexsha if repo.head.is_valid() else ""
         if progress_fn:
             await progress_fn("Validating entity import...")
-        configs_touched_before = self._resolver.configs_touched.copy()
+        config_scopes_touched_before = self._resolver.config_scopes_touched.copy()
+        table_policy_changes_before = self._resolver.table_policy_changes.copy()
         try:
             async with self.db.begin_nested() as validation:
                 _imported, entity_changes = await self._import_all_entities(
@@ -1336,7 +1322,8 @@ class GitHubSyncService:
                 pending_deletes = await self._resolver._resolve_deletions(work_dir=work_dir)
                 await validation.rollback()
         finally:
-            self._resolver.configs_touched = configs_touched_before
+            self._resolver.config_scopes_touched = config_scopes_touched_before
+            self._resolver.table_policy_changes = table_policy_changes_before
             self.db.expire_all()
         pending_removals = [change for change in pending_deletes if change.action != "keep"]
         if pending_removals and _manifest_is_empty(read_manifest_from_dir(work_dir / ".bifrost")):
@@ -1395,6 +1382,8 @@ class GitHubSyncService:
             if progress_fn:
                 await progress_fn("Importing entities...")
             checkpoint_id = None
+            self._resolver.config_scopes_touched.clear()
+            self._resolver.table_policy_changes.clear()
             async with self.db.begin_nested():
                 entities_imported, entity_changes = await self._import_all_entities(
                     work_dir, progress_fn=progress_fn,
@@ -1433,6 +1422,8 @@ class GitHubSyncService:
                 if checkpoint_id:
                     await self.repo_manager.delete_workspace_checkpoint(checkpoint_id)
                 raise
+            await self._notify_imported_table_policies()
+            await self._invalidate_imported_configs()
             plan = plan.model_copy(update={"checkpoint_id": checkpoint_id})
 
         publication_plan = plan.model_copy(update={
@@ -1791,26 +1782,20 @@ class GitHubSyncService:
 
         return repo
 
-    async def _execute_ops(self, ops: "list[SyncOp]") -> int:
-        """Execute a list of SyncOps against the DB in order.
+    async def _notify_imported_table_policies(self) -> None:
+        from src.core.pubsub import publish_policy_changed
 
-        Returns the number of ops executed.
-        """
-        from src.services.sync_ops import SyncOp  # noqa: F401
-        for op in ops:
-            await op.execute(self.db)
-        return len(ops)
+        for table_id in sorted(self._resolver.table_policy_changes):
+            await publish_policy_changed(table_id)
+        self._resolver.table_policy_changes.clear()
 
-    @staticmethod
-    def _ops_to_issues(ops: "list[SyncOp]") -> list[str]:
-        """Convert a list of SyncOps to human-readable validation issues.
+    async def _invalidate_imported_configs(self) -> None:
+        """Invalidate workspace config reads after the import commits."""
+        from src.core.cache import invalidate_all_config
 
-        Currently returns an empty list — resolution methods detect missing
-        refs by logging warnings and skipping. Future work can add issue
-        markers to ops for richer dry-run output.
-        """
-        return []
-
+        for org_id in self._resolver.config_scopes_touched:
+            await invalidate_all_config(org_id)
+        self._resolver.config_scopes_touched.clear()
 
     async def _import_all_entities(
         self,
@@ -1855,15 +1840,14 @@ class GitHubSyncService:
             manifest,
             work_dir,
             progress_fn=progress_fn,
-            dry_run=False,
             changed_ids=changed_ids,
             sync_app_previews=False,
         )
 
         # Build entity change list from the diff
-        # Diff uses add/change/delete; EntityChange uses added/updated/removed
+        # Diff uses add/update/delete; EntityChange uses added/updated/removed
         _action_map: dict[str, "Literal['added', 'updated', 'removed']"] = {
-            "add": "added", "change": "updated", "delete": "removed",
+            "add": "added", "update": "updated", "delete": "removed",
         }
         entity_changes: list[EntityChange] = []
         for c in diff_changes:
@@ -2022,10 +2006,14 @@ class GitHubSyncService:
                 )
 
             # Import entities atomically with savepoint
+            self._resolver.config_scopes_touched.clear()
+            self._resolver.table_policy_changes.clear()
             async with self.db.begin_nested():
                 count, _changes = await self._import_all_entities(work_dir)
                 await self._update_file_index(work_dir)
             await self.db.commit()
+            await self._notify_imported_table_policies()
+            await self._invalidate_imported_configs()
 
             # Re-run indexers on all registered workflow files
             await self._reindex_registered_workflows(work_dir)

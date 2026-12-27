@@ -94,13 +94,19 @@ class OAuthToken(Base):
     """OAuth tokens for integration connections."""
 
     __tablename__ = "oauth_tokens"
+    mcp_destination: Mapped[str | None] = mapped_column(String(64))
+    mcp_field_values: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    personal_destination: Mapped[str | None] = mapped_column(String(64))
+    personal_field_values: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     organization_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("organizations.id"), default=None
     )
     provider_id: Mapped[UUID] = mapped_column(ForeignKey("oauth_providers.id"))
-    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), default=None)
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), default=None)
     mcp_workload_owner_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("mcp_connections.id", ondelete="CASCADE", name="fk_oauth_token_mcp_workload_owner"),
         default=None,
@@ -127,3 +133,20 @@ class OAuthToken(Base):
 
     # Relationships
     provider: Mapped["OAuthProvider"] = relationship(back_populates="tokens")
+
+    __table_args__ = (
+        Index(
+            "uq_oauth_tokens_personal_provider_user", "provider_id", "user_id", unique=True,
+            postgresql_where=text(
+                "personal_destination IS NOT NULL AND user_id IS NOT NULL AND organization_id IS NULL"
+            ),
+        ),
+        Index(
+            "uq_oauth_tokens_personal_provider_org_user",
+            "provider_id",
+            "organization_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("personal_destination IS NOT NULL AND user_id IS NOT NULL"),
+        ),
+    )

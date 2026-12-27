@@ -1,31 +1,10 @@
 import { AlertCircle, AlertTriangle, CheckCircle2 } from "lucide-react";
+import type { components } from "@/lib/v1";
 
-export interface DocsIndexResponse {
-	status: string;
-	files_indexed: number;
-	files_unchanged: number;
-	files_deleted: number;
-	duration_ms: number;
-	message: string | null;
-}
-
-export interface AppDependencyIssue {
-	app_id: string;
-	app_name: string;
-	app_slug: string;
-	file_path: string;
-	dependency_type: string;
-	dependency_id: string;
-}
-
-export interface AppDependencyScanResponse {
-	apps_scanned: number;
-	files_scanned: number;
-	dependencies_rebuilt: number;
-	issues_found: number;
-	issues: AppDependencyIssue[];
-	notification_created: boolean;
-}
+export type DocsIndexResponse = components["schemas"]["DocsIndexResponse"];
+export type AppDependencyScanResponse =
+	components["schemas"]["AppDependencyScanResponse"];
+type AppDependencyIssue = components["schemas"]["AppDependencyIssue"];
 
 function ScanMetrics({ values }: { values: { label: string; value: number | string }[] }) {
 	return <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">

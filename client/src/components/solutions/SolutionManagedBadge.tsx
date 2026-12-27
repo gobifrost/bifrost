@@ -35,5 +35,3 @@ export function SolutionManagedBadge({
 		</Link>
 	);
 }
-
-export default SolutionManagedBadge;

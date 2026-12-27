@@ -3,11 +3,9 @@ counter increment.
 
 Previously a synthetic per-route FastAPI dependency; now inline in the
 request-context middleware (src/core/app_wiring.py), read from
-``request.scope["route"]`` after ``call_next`` returns — routing has
-necessarily happened by then. Driven through the worker-local SDK socket
-app (the same middleware install_request_context_middleware wires onto the
-main app too, so this one app's coverage is representative of the shared
-code path).
+``request.scope["route"]`` when the response starts — routing has
+necessarily happened by then. The broken-stream case exercises both the
+worker socket and the main HTTP app, including its CSRF and embed middleware.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -15,7 +13,10 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
+from src.core.app_wiring import _record_workflow_operation_usage
 from src.core.principal import UserPrincipal
 from tests.helpers.runtime_tokens import legacy_engine_token
 from src.models.contracts.workflow_permissions import WorkflowPermissionMode
@@ -25,14 +26,14 @@ from src.services.authorization.runtime import RuntimeAuthority
 from src.services.execution.worker_sdk_http import build_worker_sdk_app
 
 
-def _fake_redis_pipe():
-    fake_pipe = MagicMock()
-    fake_pipe.execute = AsyncMock()
-    fake_conn = MagicMock()
-    fake_conn.pipeline = MagicMock(return_value=fake_pipe)
-    fake_redis_client = MagicMock()
-    fake_redis_client._get_redis = AsyncMock(return_value=fake_conn)
-    return fake_redis_client, fake_pipe
+def _fake_redis():
+    pipe = MagicMock()
+    pipe.execute = AsyncMock()
+    conn = MagicMock()
+    conn.pipeline.return_value = pipe
+    client = MagicMock()
+    client._get_redis = AsyncMock(return_value=conn)
+    return client, pipe
 
 
 class _Session:
@@ -108,7 +109,7 @@ class TestWorkflowOperationUsageMiddleware:
         token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
         _install_runtime_principal(monkeypatch, execution_id, workflow_id)
 
-        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        fake_redis_client, pipe = _fake_redis()
         transport = httpx.ASGITransport(app=app)
         with patch(
             "src.core.redis_client.get_redis_client", return_value=fake_redis_client
@@ -122,13 +123,12 @@ class TestWorkflowOperationUsageMiddleware:
                 )
         assert response.status_code == 200, response.text
 
-        fake_pipe.hincrby.assert_called_once()
-        (key, field, amount), _ = fake_pipe.hincrby.call_args
+        pipe.hincrby.assert_called_once()
+        (key, field, amount), _ = pipe.hincrby.call_args
         assert key.startswith("bifrost:wf_usage:")
         assert field == f"{workflow_id}|__test__.wf_usage_catalogued"
         assert amount == 1
-        fake_pipe.expire.assert_called_once()
-        fake_pipe.execute.assert_awaited_once()
+        pipe.expire.assert_called_once_with(key, 60 * 60 * 24 * 3)
 
     @pytest.mark.asyncio
     async def test_uncatalogued_route_uses_method_and_path_template(
@@ -145,7 +145,7 @@ class TestWorkflowOperationUsageMiddleware:
         token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
         _install_runtime_principal(monkeypatch, execution_id, workflow_id)
 
-        fake_redis_client, fake_pipe = _fake_redis_pipe()
+        fake_redis_client, pipe = _fake_redis()
         transport = httpx.ASGITransport(app=app)
         with patch(
             "src.core.redis_client.get_redis_client", return_value=fake_redis_client
@@ -159,8 +159,18 @@ class TestWorkflowOperationUsageMiddleware:
                 )
         assert response.status_code == 200, response.text
 
-        (_key, field, _amount), _ = fake_pipe.hincrby.call_args
+        (_key, field, _amount), _ = pipe.hincrby.call_args
         assert field == f"{workflow_id}|GET /__test__/wf-usage-uncatalogued/{{item_id}}"
+
+    @pytest.mark.asyncio
+    async def test_counter_and_lifetime_are_written_in_one_transaction(self):
+        client, pipe = _fake_redis()
+        with patch("src.core.redis_client.get_redis_client", return_value=client):
+            await _record_workflow_operation_usage(str(uuid4()), "sdk.get_config")
+        client._get_redis.return_value.pipeline.assert_called_once_with(transaction=True)
+        pipe.hincrby.assert_called_once()
+        pipe.expire.assert_called_once_with(pipe.hincrby.call_args.args[0], 60 * 60 * 24 * 3)
+        pipe.execute.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_no_engine_workflow_id_skips_increment_entirely(self):
@@ -207,3 +217,75 @@ class TestWorkflowOperationUsageMiddleware:
                     headers={"Authorization": f"Bearer {token}"},
                 )
         assert response.status_code == 200, response.text
+
+    @pytest.mark.asyncio
+    async def test_a_refused_credential_counts_no_operation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        app = build_worker_sdk_app()
+
+        @app.get("/__test__/wf-usage-refused")
+        async def _refused():
+            raise HTTPException(status_code=401, detail="Not authenticated")
+
+        execution_id = uuid4()
+        token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
+        _install_runtime_principal(monkeypatch, execution_id, uuid4())
+
+        fake_redis_client, pipe = _fake_redis()
+        transport = httpx.ASGITransport(app=app)
+        with patch(
+            "src.core.redis_client.get_redis_client", return_value=fake_redis_client
+        ):
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://bifrost-engine"
+            ) as client:
+                response = await client.get(
+                    "/__test__/wf-usage-refused",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        assert response.status_code == 401, response.text
+        pipe.hincrby.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("main_app", [False, True], ids=["worker", "main"])
+    async def test_a_response_that_fails_after_starting_is_still_counted(
+        self, monkeypatch: pytest.MonkeyPatch, main_app: bool
+    ):
+        """The operation ran once its response started, even if the body
+        then fails or the client goes away."""
+        if main_app:
+            from src.main import create_app
+
+            # Leave the test route reachable past the main app's root MCP mount.
+            with patch("src.main._get_mcp_asgi_app", return_value=None):
+                app = create_app()
+        else:
+            app = build_worker_sdk_app()
+
+        @app.get("/__test__/wf-usage-broken-stream")
+        async def _broken_stream():
+            async def body():
+                yield b"partial"
+                raise RuntimeError("stream broke")
+
+            return StreamingResponse(body())
+
+        execution_id = uuid4()
+        token, _ = legacy_engine_token(execution_id=str(execution_id), timeout_seconds=300)
+        _install_runtime_principal(monkeypatch, execution_id, uuid4())
+
+        fake_redis_client, pipe = _fake_redis()
+        transport = httpx.ASGITransport(app=app)
+        with patch(
+            "src.core.redis_client.get_redis_client", return_value=fake_redis_client
+        ):
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://bifrost-engine"
+            ) as client:
+                with pytest.raises(RuntimeError, match="stream broke"):
+                    await client.get(
+                        "/__test__/wf-usage-broken-stream",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+        pipe.hincrby.assert_called_once()

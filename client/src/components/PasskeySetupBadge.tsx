@@ -35,7 +35,6 @@ export function PasskeySetupBadge() {
 
 	return (
 		<DropdownMenuItem
-			className="min-h-11"
 			onSelect={() => navigate("/user-settings/security")}
 		>
 			<Fingerprint className="size-4" />

@@ -41,6 +41,11 @@ tester.run("no-custom-overlay", local.rules["no-custom-overlay"], {
 			filename: "src/components/ui/dialog.tsx",
 			code: '<div className="fixed inset-0 z-50" />',
 		},
+		{
+			// Windows paths reach the rule with backslash separators.
+			filename: "src\\components\\ui\\dialog.tsx",
+			code: '<div className="fixed inset-0 z-50" />',
+		},
 	],
 	invalid: [
 		{ filename, code: '<div className="fixed inset-0 z-50" />', errors: 1 },

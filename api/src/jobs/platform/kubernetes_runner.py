@@ -12,6 +12,8 @@ from uuid import UUID
 from sqlalchemy import select
 
 from src.core.database import close_db, get_db_context, init_db
+from src.core.log_safety import configure_service_logging
+from src.core.storage import close_shared_storage_clients, share_storage_clients
 from src.jobs.platform.registry import get_platform_job_definition
 from src.jobs.schedulers.platform_jobs import (
     LEASE_DURATION,
@@ -112,17 +114,28 @@ async def run_kubernetes_platform_job(job_id: UUID, lease_token: UUID) -> bool:
 
 
 async def _main(job_id: str, lease_token: str) -> int:
+    configure_service_logging()
     await init_db()
+    share_storage_clients()
     try:
         completed = await run_kubernetes_platform_job(UUID(job_id), UUID(lease_token))
         return 0 if completed else 1
     finally:
-        await close_db()
+        try:
+            await close_shared_storage_clients()
+        finally:
+            await close_db()
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         raise SystemExit("usage: platform.kubernetes_runner JOB_ID LEASE_TOKEN")
+    from shared.process_credentials import make_non_dumpable
+
+    # The pod delivers credentials in this process's environment, and the
+    # build steps it runs execute author code (npm scripts, Vite config)
+    # with its UID. None exists yet: deny them its environ and memory.
+    make_non_dumpable()
     raise SystemExit(asyncio.run(_main(sys.argv[1], sys.argv[2])))
 
 

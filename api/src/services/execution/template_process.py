@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import logging
 import multiprocessing
 import os
@@ -35,21 +36,90 @@ from contextlib import suppress
 from multiprocessing.connection import Connection
 from typing import Any, Literal, get_args
 
+from shared.process_credentials import (
+    LAUNCHER_ONLY_CREDENTIALS,
+    PROTECTION_READY,
+    is_platform_credential,
+    make_non_dumpable,
+    split_platform_credentials,
+)
+from src.core.log_safety import configure_service_logging
+from src.core.workflow_result import (
+    RESULT_PYTHON_TYPE_KEY,
+    SerializationError,
+    encode_workflow_result,
+)
+from src.services.execution.oom_priority import ForkOomScore
+from src.services.execution.worker_stage import MAX_MARKERS, Stage, report, start_reporting
+
 logger = logging.getLogger(__name__)
 
 # How long a template may take to import and warm before it reports ready.
 TEMPLATE_START_TIMEOUT_SECONDS = 120
 
+# Upper bound on the credential frame a template accepts at start-up.
+_CREDENTIALS_MAX_BYTES = 1 << 20
+
+# Platform storage settings and credentials the workflow profile never holds.
+# Withheld from its exec-time environment, and scrubbed again in-process.
+_WORKFLOW_SCRUB_KEYS = (
+    "BIFROST_DATABASE_URL",
+    "BIFROST_DATABASE_URL_SYNC",
+    # Retired broker; an install upgraded with its old compose file or
+    # manifests still sets this URL, credentials included.
+    "BIFROST_RABBITMQ_URL",
+    "BIFROST_REDIS_URL",
+    "REDIS_URL",
+    "REDIS_HOST",
+    "REDIS_PORT",
+    "REDIS_USERNAME",
+    "REDIS_PASSWORD",
+    "CACHE_REDIS_URL",
+    # S3 credentials: child uses API endpoint fallback (Phase 2 step 2).
+    "BIFROST_S3_ACCESS_KEY",
+    "BIFROST_S3_SECRET_KEY",
+    "BIFROST_S3_ENDPOINT_URL",
+    "BIFROST_S3_BUCKET",
+    "BIFROST_S3_REGION",
+    "BIFROST_S3_PUBLIC_ENDPOINT_URL",
+    # Blob is also parent-only. Forked workflows use the same SDK boundary.
+    "BIFROST_OBJECT_STORAGE_PROVIDER",
+    "BIFROST_AZURE_BLOB_ACCOUNT_URL",
+    "BIFROST_AZURE_BLOB_CONTAINER",
+    "BIFROST_AZURE_BLOB_ACCOUNT_NAME",
+    "BIFROST_AZURE_BLOB_ACCOUNT_KEY",
+    "BIFROST_AZURE_BLOB_AUTH",
+    "BIFROST_AZURE_BLOB_MANAGED_IDENTITY_CLIENT_ID",
+    # Execution children receive a freshly minted process-scoped SDK token
+    # only after fork. Never let ambient API credentials cross the template.
+    "BIFROST_ACCESS_TOKEN",
+    "BIFROST_REFRESH_TOKEN",
+)
+
 
 class _SendQueue:
     """
-    Wraps a write-only Connection to provide a queue-like .put() interface.
+    Wraps the work connection with a queue-like .put() interface.
 
     Used for the work queue (consumer → child direction).
     """
 
     def __init__(self, conn: Connection) -> None:
         self._conn = conn
+
+    def deadline_stage(self) -> str:
+        """Read a bounded snapshot once, at deadline. Never decode child text."""
+        try:
+            fd = self._conn.fileno()
+            os.set_blocking(fd, False)
+            markers = os.read(fd, MAX_MARKERS)
+            if not markers or len(markers) == MAX_MARKERS:
+                return "unknown"
+            return Stage(markers[-1]).name.lower()
+        except BlockingIOError:
+            return "unreported"
+        except (ValueError, OSError):
+            return "unknown"
 
     def put(self, item: Any) -> None:
         """Send an item to the child."""
@@ -77,7 +147,7 @@ class _RecvQueue:
     def __init__(self, conn: Connection) -> None:
         self._conn = conn
 
-    def get(self, block: bool = True, timeout: float | None = None) -> Any:
+    def get(self, block: bool = True, timeout: float | None = None) -> dict[str, Any]:
         """Receive an item from the child."""
         from queue import Empty
         if timeout is not None:
@@ -86,9 +156,18 @@ class _RecvQueue:
         elif not block:
             if not self._conn.poll(0):
                 raise Empty
-        return self._conn.recv()
+        frame = self._conn.recv_bytes()
+        try:
+            result = json.loads(frame, parse_constant=_reject_json_constant)
+        except (ValueError, RecursionError):
+            return _child_serialization_failure("The child result could not be decoded.")
+        if not isinstance(result, dict):
+            return _child_serialization_failure("The child result must be a JSON object.")
+        if not (isinstance(result.get("success"), bool) or isinstance(result.get("ok"), bool)):
+            return _child_serialization_failure("The child result has no valid completion status.")
+        return result
 
-    def get_nowait(self) -> Any:
+    def get_nowait(self) -> dict[str, Any]:
         """Receive an item without blocking."""
         return self.get(block=False)
 
@@ -109,6 +188,55 @@ TemplateProfile = Literal["workflow", "agent"]
 CMD_FORK = "fork"
 CMD_GET_EXIT_STATUSES = "get_exit_statuses"
 CMD_SHUTDOWN = "shutdown"
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _encode_child_result(result: dict[str, Any]) -> bytes:
+    """Encode the child payload without changing the persisted result type."""
+    from bifrost._context import collect_worker_secrets
+    from src.core.secret_string import redact_stream_text
+
+    def render(value: Any) -> str:
+        return redact_stream_text(str(value), collect_worker_secrets())
+
+    if result.get("success") is not True or "service" in result:
+        return json.dumps(result, default=render, allow_nan=False).encode()
+    output = encode_workflow_result(result["result"], render=render) if result.get("result") is not None else None
+    envelope = {key: value for key, value in result.items() if key != "result"}
+    for key, subject in (("variables", "Captured workflow variables"), ("execution_context", "Workflow execution context")):
+        if envelope.get(key) is not None:
+            envelope[key] = encode_workflow_result(envelope[key], subject=subject, render=render).value
+    if output is None:
+        envelope["result"] = None
+        return json.dumps(envelope, default=render, allow_nan=False).encode()
+    envelope[RESULT_PYTHON_TYPE_KEY] = output.python_type
+    prefix = json.dumps(envelope, default=render, allow_nan=False)
+    return (prefix[:-1] + ', "result": ' + output.json_text + "}").encode()
+
+
+def _child_serialization_failure(error: str) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "success": False,
+        "status": "Failed",
+        "error": error,
+        "error_type": "SerializationError",
+    }
+
+
+def _send_child_result(conn: Connection, result: dict[str, Any]) -> bool:
+    try:
+        frame = _encode_child_result(result)
+    except Exception as exc:
+        # Metadata converters can raise exceptions containing arbitrary result data.
+        error = str(exc) if isinstance(exc, SerializationError) else "The child result could not be encoded."
+        conn.send_bytes(_encode_child_result(_child_serialization_failure(error)))
+        return False
+    conn.send_bytes(frame)
+    return True
 
 
 def _clear_pre_fork_source_clients() -> None:
@@ -138,6 +266,7 @@ def _reap_children(exit_statuses: dict[int, int]) -> None:
 def _template_main(
     pipe: Connection,
     profile: TemplateProfile = "workflow",
+    fork_oom_score: ForkOomScore | None = None,
 ) -> None:
     """
     Entry point for the template process.
@@ -150,6 +279,8 @@ def _template_main(
         pipe: Connection to receive commands from and send responses to consumer.
         profile: ``workflow`` (scrubbed execution engine) or ``agent``
             (agent runtime with platform credentials).
+        fork_oom_score: Forks children at the work OOM score when this
+            template is non-dumpable (the agent profile).
     """
     # Configure logging (no thread-based handlers)
     logging.basicConfig(
@@ -222,13 +353,12 @@ def _template_main(
 
         if cmd.get("action") == CMD_FORK:
             worker_id = cmd.get("worker_id", "unknown")
-            persistent = cmd.get("persistent", False)
             work_recv: Connection = cmd["work_recv"]
             result_send: Connection = cmd["result_send"]
             sdk_socket_path = cmd.get("sdk_socket_path")
             _handle_fork_request(
-                pipe, worker_id, persistent, work_recv, result_send,
-                sdk_socket_path, profile,
+                pipe, worker_id, work_recv, result_send,
+                sdk_socket_path, profile, fork_oom_score,
             )
 
     logger.info("Template process exiting")
@@ -311,48 +441,18 @@ def _load_workflow_runtime(pipe: Connection) -> dict[str, Any] | None:
     except Exception as e:
         logger.warning(f"Could not check get_settings cache state: {e}")
 
-    _SCRUB_KEYS = [
-        "BIFROST_DATABASE_URL",
-        "BIFROST_DATABASE_URL_SYNC",
-        # Retired broker; an install upgraded with its old compose file or
-        # manifests still sets this URL, credentials included.
-        "BIFROST_RABBITMQ_URL",
-        "BIFROST_REDIS_URL",
-        "REDIS_URL",
-        "REDIS_HOST",
-        "REDIS_PORT",
-        "REDIS_USERNAME",
-        "REDIS_PASSWORD",
-        "CACHE_REDIS_URL",
-        # S3 credentials: child uses API endpoint fallback (Phase 2 step 2).
-        "BIFROST_S3_ACCESS_KEY",
-        "BIFROST_S3_SECRET_KEY",
-        "BIFROST_S3_ENDPOINT_URL",
-        "BIFROST_S3_BUCKET",
-        "BIFROST_S3_REGION",
-        "BIFROST_S3_PUBLIC_ENDPOINT_URL",
-        # Blob is also parent-only. Forked workflows use the same SDK boundary.
-        "BIFROST_OBJECT_STORAGE_PROVIDER",
-        "BIFROST_AZURE_BLOB_ACCOUNT_URL",
-        "BIFROST_AZURE_BLOB_CONTAINER",
-        "BIFROST_AZURE_BLOB_ACCOUNT_NAME",
-        "BIFROST_AZURE_BLOB_ACCOUNT_KEY",
-        "BIFROST_AZURE_BLOB_AUTH",
-        "BIFROST_AZURE_BLOB_MANAGED_IDENTITY_CLIENT_ID",
-        # Execution children receive a freshly minted process-scoped SDK token
-        # only after fork. Never let ambient API credentials cross the template.
-        "BIFROST_ACCESS_TOKEN",
-        "BIFROST_REFRESH_TOKEN",
+    # TemplateProcess.start() already withholds these from the exec-time
+    # environment, which os.environ deletion cannot erase (/proc/self/environ).
+    scrubbed = [
+        key for key, value in os.environ.items()
+        if key in _WORKFLOW_SCRUB_KEYS or is_platform_credential(key, value)
     ]
-    scrubbed = []
-    for key in _SCRUB_KEYS:
-        if key in os.environ:
-            del os.environ[key]
-            scrubbed.append(key)
+    for key in scrubbed:
+        del os.environ[key]
     if scrubbed:
         logger.info(f"Scrubbed {len(scrubbed)} env var(s) from template before fork: {scrubbed}")
     else:
-        logger.info("Env scrub: no forbidden vars found (already absent — expected in tests)")
+        logger.info("Env scrub: no forbidden vars found (withheld at exec)")
 
     # BIFROST_SECRET_KEY needs more than deletion: Settings.secret_key is
     # required (min_length=32, no default), and child code calls get_settings()
@@ -380,6 +480,11 @@ def _load_workflow_runtime(pipe: Connection) -> dict[str, Any] | None:
     # duration timer even starts. Forked children inherit these modules through
     # copy-on-write, so the pod pays that cost once while workflow code itself
     # remains freshly loaded per execution.
+    # Every module the SDK generator writes imports requests, which costs a run
+    # that uses one about 150 ms. It looks for optional packages, so it goes
+    # before the imports that install the workspace import hook.
+    import requests  # noqa: F401
+
     # SDK calls run under execution tracing; rebuilding models/client code in
     # every child adds avoidable latency. Share these common runtime modules,
     # while leaving database and object-storage implementations out entirely.
@@ -464,25 +569,38 @@ def _template_subprocess_entry(control_fd: int, profile: TemplateProfile) -> Non
     private inherited control Connection. That happens before any Connection
     descriptors are received, preserving multiprocessing.resource_sharer
     authentication without putting the authkey in argv or the environment.
+
+    Platform credentials follow on the same Connection, never in the
+    exec-time environment: same-UID workflow children can read any dumpable
+    process's ``/proc/<pid>/environ``. The workflow profile receives none.
+    The agent profile becomes non-dumpable before its credentials arrive.
     """
+    fork_oom_score: ForkOomScore | None = None
+    if profile == "agent":
+        if sys.platform == "linux":
+            fork_oom_score = ForkOomScore()
+        make_non_dumpable()
     multiprocessing.set_start_method("spawn", force=True)
     multiprocessing.current_process().name = "template-process"
     pipe = Connection(control_fd)
+    if profile == "agent":
+        pipe.send_bytes(PROTECTION_READY)
     authkey = pipe.recv_bytes(maxlength=256)
     if not authkey:
         raise RuntimeError("template subprocess received an empty authkey")
     multiprocessing.current_process().authkey = authkey
-    _template_main(pipe, profile)
+    os.environ.update(json.loads(pipe.recv_bytes(maxlength=_CREDENTIALS_MAX_BYTES)))
+    _template_main(pipe, profile, fork_oom_score)
 
 
 def _handle_fork_request(
     pipe: Connection,
     worker_id: str,
-    persistent: bool,
     work_recv: Connection,
     result_send: Connection,
     sdk_socket_path: str | None = None,
     profile: TemplateProfile = "workflow",
+    fork_oom_score: ForkOomScore | None = None,
 ) -> None:
     """
     Handle a fork request: fork and wire up pre-created pipe connections.
@@ -503,20 +621,20 @@ def _handle_fork_request(
     Args:
         pipe: Control pipe to send response back to consumer.
         worker_id: ID to assign to the forked child worker.
-        persistent: If True, child loops for multiple executions.
-                    If False, child runs one execution and exits.
         work_recv: Read end of work pipe (child reads execution IDs from here).
         result_send: Write end of result pipe (child writes results here).
         sdk_socket_path: Worker-local Unix socket the child should use for
             engine SDK HTTP calls, or None when no socket is served.
         profile: The template's profile; selects the child's entry.
+        fork_oom_score: Set for a non-dumpable template, whose children
+            cannot volunteer for the OOM killer themselves.
     """
     if profile == "workflow":
         # The virtual import hook preloads a parent-side HTTP client. Clear
         # that and any sync Redis source-cache client immediately before fork
         # so the child reconstructs only its injected worker-UDS transport.
         _clear_pre_fork_source_clients()
-    child_pid = os.fork()
+    child_pid = fork_oom_score.fork() if fork_oom_score is not None else os.fork()
 
     if child_pid > 0:
         # ----- Parent (template) -----
@@ -562,27 +680,42 @@ def _handle_fork_request(
             finally:
                 os._exit(exit_code)
         else:
+            from bifrost._context import capture_worker_secrets
+
             exit_code = 1
             try:
-                _run_forked_child(
-                    work_recv, result_send, worker_id, persistent,
-                    sdk_socket_path=sdk_socket_path,
-                )
+                with capture_worker_secrets():
+                    _run_forked_child(
+                        work_recv, result_send, worker_id,
+                        sdk_socket_path=sdk_socket_path,
+                    )
                 exit_code = 0
             finally:
                 os._exit(exit_code)
         os._exit(0)
 
 
+# Every SDK call from a run is an httpx request to the API. At INFO, httpx
+# logs each one, which made those lines most of a busy worker's output. The
+# engine already keeps these loggers out of workflow logs.
+_QUIET_CHILD_LOGGERS = ("httpx", "httpcore")
+
+
+def _configure_child_logging(worker_id: str) -> None:
+    """Log this child's records with its worker prefix; library chatter at WARNING."""
+    configure_service_logging(f"[{worker_id}] %(levelname)s - %(message)s", level=logging.INFO, force=True)
+    for name in _QUIET_CHILD_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def _run_forked_child(
     work_recv: Connection,
     result_send: Connection,
     worker_id: str,
-    persistent: bool,
     sdk_socket_path: str | None = None,
 ) -> None:
     """
-    Entry point for a forked child process.
+    Entry point for a forked child process running one execution.
 
     The child inherits all loaded modules from the template via COW and creates
     its own event loop. Its execution context arrives on the private work pipe.
@@ -590,8 +723,7 @@ def _run_forked_child(
     parent injects as ``sdk_socket_path``; the child never receives DB, S3, or
     provider credentials.
 
-    Communication uses raw Connection objects (Pipe ends) that were
-    inherited via fork — no pickling required.
+    The pipe endpoints are inherited via fork.
 
     When the parent serves a socket (``sdk_socket_path`` is set), the
     engine socket transport is installed before user code runs and cleared
@@ -601,19 +733,13 @@ def _run_forked_child(
 
     Args:
         work_recv: Read end of work pipe; receives ``(execution_id, context)``.
-        result_send: Write end of result pipe; sends result dicts via .send().
+        result_send: Write end of result pipe; sends JSON result objects.
         worker_id: Identifier for logging.
-        persistent: If True, loop for multiple executions. If False, run once.
         sdk_socket_path: Worker-local Unix socket for engine SDK HTTP calls,
             injected only by the worker parent. When present the child sends
             the ordinary HTTP request over it instead of the network API.
     """
-    # Reconfigure logging for this child
-    logging.basicConfig(
-        level=logging.INFO,
-        format=f"[{worker_id}] %(levelname)s - %(message)s",
-        force=True,
-    )
+    _configure_child_logging(worker_id)
     from src.core.telemetry import (
         CHILD_SPANS_KEY,
         child_run_span,
@@ -647,7 +773,7 @@ def _run_forked_child(
     signal.signal(signal.SIGTERM, handle_sigterm)
     signal.signal(signal.SIGINT, handle_sigterm)
 
-    logger.info(f"Forked worker {worker_id} started (PID={os.getpid()}, persistent={persistent})")
+    logger.info(f"Forked worker {worker_id} started (PID={os.getpid()})")
 
     execution_id: str | None = None
 
@@ -660,8 +786,18 @@ def _run_forked_child(
             work_item = work_recv.recv()
 
             execution_id, context = work_item
+            if invocation_socket := context.pop("sdk_invocation_socket", None):
+                from bifrost.solutions import _install_invocation_socket
 
-            logger.info(f"Worker {worker_id} processing execution: {execution_id[:8]}...")
+                _install_invocation_socket(invocation_socket)
+            if context.get("sdk_export"):
+                from src.services.execution.solution_child import run_export
+
+                _send_child_result(result_send, run_export(execution_id, context))
+                break
+            start_reporting(work_recv.fileno())
+
+            logger.info("Execution startup: work received", extra={"execution_id": execution_id})
 
             # NOTE: workspace-module eviction is done INSIDE _execute_sync /
             # _execute_async, AFTER the execution's Solution context is read from
@@ -683,6 +819,7 @@ def _run_forked_child(
                         "duration_ms": 0,
                         "worker_id": worker_id,
                     }
+                report(Stage.RETURNING_RESULT)
                 mark_child_run(run_span, result)
 
             # Clean up per-execution state
@@ -711,18 +848,18 @@ def _run_forked_child(
             spans = take_child_spans()
             if spans:
                 result[CHILD_SPANS_KEY] = spans
-            result_send.send(result)
+            from bifrost._context import collect_worker_secrets
+            from src.services.execution.engine import _runtime_logging_scope
+
+            with _runtime_logging_scope(logging.getLogger(), collect_worker_secrets):
+                sent_original_result = _send_child_result(result_send, result)
 
             logger.info(
                 f"Worker {worker_id} completed execution: {execution_id[:8]}... "
-                f"success={result.get('success', False)}"
+                f"success={sent_original_result and result.get('success', False)}"
             )
 
-            execution_id = None
-
-            # On-demand mode: exit after one execution
-            if not persistent:
-                break
+            break
 
         except (EOFError, OSError):
             # Work pipe closed — consumer disconnected
@@ -735,7 +872,7 @@ def _run_forked_child(
             logger.exception(f"Worker {worker_id} error: {e}")
             if execution_id is not None:
                 try:
-                    result_send.send({
+                    _send_child_result(result_send, {
                         "execution_id": execution_id,
                         "success": False,
                         "error": str(e),
@@ -746,14 +883,8 @@ def _run_forked_child(
                 except (OSError, BrokenPipeError) as send_err:
                     # Result pipe closed (consumer gone) — child is about to exit anyway
                     logger.debug(f"could not send error result for {execution_id}: {send_err}")
-                execution_id = None
+            break
 
-            # On-demand mode: exit even on error
-            if not persistent:
-                break
-
-    # Engine teardown: drop the engine socket so a reused (persistent)
-    # child never serves the next execution on a stale socket.
     _clear_engine_socket()
 
     logger.info(f"Worker {worker_id} exiting")
@@ -771,11 +902,7 @@ def _run_agent_child(
     ``{"ok": False, "error_type": ..., "error": ...}``. A child that dies
     without replying is reported as a crash by its supervisor.
     """
-    logging.basicConfig(
-        level=logging.INFO,
-        format=f"[{worker_id}] %(levelname)s - %(message)s",
-        force=True,
-    )
+    _configure_child_logging(worker_id)
     try:
         work_item = work_recv.recv()
     except (EOFError, OSError):
@@ -799,7 +926,7 @@ def _run_agent_child(
     spans = take_child_spans()
     if spans:
         reply[CHILD_SPANS_KEY] = spans
-    result_send.send(reply)
+    _send_child_result(result_send, reply)
 
 
 class TemplateProcess:
@@ -852,19 +979,35 @@ class TemplateProcess:
             self.profile,
         ]
 
+        # Credentials never enter a template's exec-time environment, which its
+        # children inherit and same-UID processes can read. The agent profile
+        # receives them on the control Connection; the workflow profile, whose
+        # children run customer code, receives none. Edge credentials belong
+        # only to the physical launcher.
+        exec_env, credentials = split_platform_credentials(os.environ)
+        for name in LAUNCHER_ONLY_CREDENTIALS:
+            credentials.pop(name, None)
+        if self.profile == "workflow":
+            exec_env = {name: value for name, value in exec_env.items()
+                        if name not in _WORKFLOW_SCRUB_KEYS}
+            credentials = {}
+
         process: subprocess.Popen[bytes] | None = None
         try:
             process = subprocess.Popen(
                 argv,
                 pass_fds=(child_conn.fileno(),),
                 close_fds=True,
-                # Edge credentials belong only to the physical launcher, never
-                # to either template profile or the user-code children it forks.
-                env={name: value for name, value in os.environ.items()
-                     if name != "BIFROST_WORKER_CONTROL_HEADERS"},
+                env=exec_env,
             )
             child_conn.close()
+            if self.profile == "agent":
+                if not parent_conn.poll(timeout=TEMPLATE_START_TIMEOUT_SECONDS):
+                    raise RuntimeError("Template process did not confirm process protection in time")
+                if parent_conn.recv_bytes(maxlength=len(PROTECTION_READY)) != PROTECTION_READY:
+                    raise RuntimeError("Template process did not confirm process protection")
             parent_conn.send_bytes(authkey)
+            parent_conn.send_bytes(json.dumps(credentials).encode())
 
             self._process = process
             self._pipe = parent_conn
@@ -886,13 +1029,15 @@ class TemplateProcess:
             self.process_name = msg.get("process_name")
             self.frozen_objects = msg.get("frozen_objects")
             logger.info(f"Template process ready (PID={self.pid}, profile={self.profile})")
-        except Exception:
+        except BaseException:
             with suppress(OSError, BrokenPipeError):
                 child_conn.close()
             with suppress(OSError, BrokenPipeError):
                 parent_conn.close()
-            if process is not None and process.poll() is None:
-                process.kill()
+            if process is not None:
+                if process.poll() is None:
+                    with suppress(ProcessLookupError):
+                        process.kill()
                 process.wait(timeout=5)
             self._process = None
             self._pipe = None
@@ -905,7 +1050,6 @@ class TemplateProcess:
     def fork(
         self,
         worker_id: str = "worker",
-        persistent: bool = False,
         *,
         sdk_socket_path: str | None = None,
     ) -> tuple[int, _SendQueue, _RecvQueue]:
@@ -924,8 +1068,6 @@ class TemplateProcess:
 
         Args:
             worker_id: Identifier for the new worker (for logging).
-            persistent: If True, child loops for multiple executions.
-                        If False (default), child runs one execution and exits.
             sdk_socket_path: Worker-local Unix socket for engine SDK HTTP
                 calls, forwarded to the child at fork. None when the worker
                 serves no socket.
@@ -944,7 +1086,9 @@ class TemplateProcess:
         # Create pipe pairs:
         #   work:   consumer writes (work_send) → child reads (work_recv)
         #   result: child writes (result_send) → consumer reads (result_recv)
-        work_recv, work_send = multiprocessing.Pipe(duplex=False)
+        # Workflow children send stage bytes back on the otherwise unused
+        # direction. Terminal results still have their own one-way pipe.
+        work_recv, work_send = multiprocessing.Pipe(duplex=self.profile == "workflow")
         result_recv, result_send = multiprocessing.Pipe(duplex=False)
 
         try:
@@ -952,7 +1096,6 @@ class TemplateProcess:
             self._pipe.send({
                 "action": CMD_FORK,
                 "worker_id": worker_id,
-                "persistent": persistent,
                 "work_recv": work_recv,
                 "result_send": result_send,
                 "sdk_socket_path": sdk_socket_path,

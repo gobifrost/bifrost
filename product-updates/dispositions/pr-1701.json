@@ -1,0 +1,12 @@
+{
+  "key": "pr:1701",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "This PR collects the approved 2.2.0 notes and contributor credits. The original PRs carry the announcements.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1701"
+    ]
+  }
+}

@@ -5,20 +5,16 @@ import { useAppCodeEditor } from "./useAppCodeEditor";
 describe("app editor save recovery", () => {
 	it("loads saved source cleanly without marking it dirty", () => {
 		const { result } = renderHook(() =>
-			useAppCodeEditor({
-				initialSource: "original",
-				initialCompiled: "compiled",
-			}),
+			useAppCodeEditor({ initialSource: "original" }),
 		);
 		act(() => result.current.setSource("edited"));
 		expect(result.current.state).toMatchObject({
 			source: "edited",
 			hasUnsavedChanges: true,
 		});
-		act(() => result.current.loadSource("fresh", "new-compiled"));
+		act(() => result.current.loadSource("fresh"));
 		expect(result.current.state).toMatchObject({
 			source: "fresh",
-			compiled: "new-compiled",
 			hasUnsavedChanges: false,
 			isCompiling: false,
 			saveError: null,
@@ -44,7 +40,7 @@ describe("app editor save recovery", () => {
 			isCompiling: false,
 		});
 		await act(() => result.current.save());
-		expect(onSave).toHaveBeenLastCalledWith("edited", "edited");
+		expect(onSave).toHaveBeenLastCalledWith("edited");
 		expect(result.current.state).toMatchObject({
 			hasUnsavedChanges: false,
 			saveError: null,

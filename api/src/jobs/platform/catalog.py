@@ -135,6 +135,12 @@ _METADATA = MappingProxyType(
                 ),
             ),
             _metadata(
+                "audit.access_rollups",
+                "src.jobs.platform.audit_access_rollups",
+                "AUDIT_ACCESS_ROLLUPS_DEFINITION",
+                PlatformJobPolicy(30 * 60, max_attempts=2, max_concurrency=1),
+            ),
+            _metadata(
                 "audit.archive",
                 "src.jobs.platform.audit_archive",
                 "AUDIT_ARCHIVE_DEFINITION",
@@ -149,6 +155,12 @@ _METADATA = MappingProxyType(
                 "audit.query",
                 "src.jobs.platform.audit_query",
                 "AUDIT_QUERY_DEFINITION",
+                PlatformJobPolicy(2 * 60 * 60, allow_running_cancellation=True),
+            ),
+            _metadata(
+                "run.payload_export",
+                "src.jobs.platform.run_payload_export",
+                "RUN_PAYLOAD_EXPORT",
                 PlatformJobPolicy(2 * 60 * 60, allow_running_cancellation=True),
             ),
             _metadata(
@@ -222,7 +234,7 @@ _METADATA = MappingProxyType(
                     execution_class="build",
                 ),
                 display_name="Solution Git Syncs",
-                payload_version=2,
+                payload_version=3,
                 description="Pulls and compiles connected Solution apps in an isolated pod.",
             ),
             _metadata(
@@ -279,6 +291,13 @@ _METADATA = MappingProxyType(
                 "SUMMARY_BACKFILL_DEFINITION",
                 PlatformJobPolicy(15 * 60, max_attempts=2, min_memory_headroom_mb=128),
                 encrypt_payload=True,
+            ),
+            _metadata(
+                "chat.presentation",
+                "src.jobs.platform.chat_presentation",
+                "CHAT_PRESENTATION_DEFINITION",
+                PlatformJobPolicy(90, max_attempts=2, max_concurrency=4),
+                display_name="Chat Titles and Sources",
             ),
             _metadata(
                 "chat.video_generation",

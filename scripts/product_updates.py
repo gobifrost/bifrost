@@ -1017,7 +1017,8 @@ def validate_event(
     dispositions: dict[str, Any],
     entries: list[dict[str, Any]] | None = None,
     inventory: dict[str, Any] | None = None,
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
+    """Return blocking errors and actionable notices for an open draft PR."""
     items = (
         dispositions.get("items", {})
         if isinstance(dispositions.get("items"), dict)
@@ -1037,11 +1038,11 @@ def validate_event(
         if not isinstance(source, list) or not source:
             return [
                 "merge_group event must include normalized merge_group.pull_requests"
-            ]
+            ], []
         for item in source:
             number = item.get("number") if isinstance(item, dict) else item
             if not isinstance(number, int):
-                return ["merge_group.pull_requests must contain PR numbers"]
+                return ["merge_group.pull_requests must contain PR numbers"], []
             numbers.append(number)
             if isinstance(item, dict) and isinstance(
                 item.get("user", {}).get("login"), str
@@ -1050,28 +1051,56 @@ def validate_event(
     else:
         return [
             "event must contain pull_request.number or normalized merge_group.pull_requests"
-        ]
+        ], []
     cached_prs, cached_commits = (
         _metadata_indexes(inventory) if inventory else ({}, set())
     )
-    require_approved = "merge_group" in event or bool(
-        event.get("pull_request", {}).get("merged")
+    pr = event.get("pull_request", {})
+    open_pr = "merge_group" not in event and pr.get("state") == "open" and not pr.get("merged")
+    draft = open_pr and pr.get("draft") is True
+    head = pr.get("head") or {}
+    base = pr.get("base") or {}
+    base_repository = (base.get("repo") or {}).get("full_name")
+    pending_dependabot = (
+        open_pr
+        and pr.get("user", {}).get("login") == "dependabot[bot]"
+        and pr.get("user", {}).get("type") == "Bot"
+        and str(head.get("ref", "")).startswith("dependabot/")
+        and base.get("ref") == "main"
+        and bool(base_repository)
+        and (head.get("repo") or {}).get("full_name") == base_repository
     )
     errors: list[str] = []
+    notices: list[str] = []
+
+    def check_review(review: Any, label: str) -> None:
+        errors.extend(_review_errors(review, label, allow_draft=draft))
+        if draft and isinstance(review, dict) and review.get("status") == "draft":
+            notices.append(f"{label}: finish the draft review before marking ready.")
+
     for number in sorted(set(numbers)):
         item = items.get(f"pr:{number}")
+        if (draft or pending_dependabot) and f"pr:{number}" not in items:
+            notices.append(
+                f"Dependabot maintenance will prepare product-updates/dispositions/pr-{number}.json before queueing."
+                if pending_dependabot
+                else f"Add product-updates/dispositions/pr-{number}.json before marking ready. "
+                "Record the approved wording or a reason to omit."
+            )
+            continue
         if not isinstance(item, dict):
-            errors.append(f"missing canonical disposition for pr:{number}")
+            errors.append(
+                f"missing canonical disposition for pr:{number}. Commit "
+                f"product-updates/dispositions/pr-{number}.json; "
+                "docs/product-updates-authoring.md shows the format, including `omit` "
+                "for a routine fix. A draft PR passes without it."
+            )
             continue
         if item.get("classification") not in {"highlight", "other", "omit"}:
             errors.append(f"pr:{number}: invalid canonical classification")
         if item.get("classification") == "omit" and not item.get("reason"):
             errors.append(f"pr:{number}: omit requires a durable reason")
-        errors.extend(
-            _review_errors(
-                item.get("review"), f"pr:{number}", allow_draft=not require_approved
-            )
-        )
+        check_review(item.get("review"), f"pr:{number}")
         if item.get("security_review", {}).get("status") == "required" and not item[
             "security_review"
         ].get("review_ref"):
@@ -1085,13 +1114,7 @@ def validate_event(
                 if not entry:
                     errors.append(f"pr:{number}: highlight entry {entry_id} is missing")
                     continue
-                errors.extend(
-                    _review_errors(
-                        entry.get("review"),
-                        f"entry {entry_id}",
-                        allow_draft=not require_approved,
-                    )
-                )
+                check_review(entry.get("review"), f"entry {entry_id}")
                 errors.extend(
                     _security_errors(
                         entry.get("security_review"),
@@ -1150,7 +1173,7 @@ def validate_event(
                     errors.append(
                         f"pr:{number}: entry {entry_id} lacks verified event author {authors[number]}"
                     )
-    return errors
+    return errors, notices
 
 
 def typescript(schema_path: Path) -> str:
@@ -1484,13 +1507,14 @@ def main() -> int:
                     )
                     if error:
                         errors.append(f"{entry['_path']}: {error}")
-            errors.extend(
-                validate_event(
-                    read_json(args.event_path), dispositions, entries, inventory
-                )
+            event_errors, notices = validate_event(
+                read_json(args.event_path), dispositions, entries, inventory
             )
+            errors.extend(event_errors)
             if errors:
                 raise ValueError("\n".join(errors))
+            for notice in notices:
+                print(f"::notice title=Product Updates pending::{notice}")
             return 0
         if args.command == "collect-inventory":
             collected = collect_inventory(args.base, args.target, args.repository)

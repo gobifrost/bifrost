@@ -70,13 +70,49 @@ last run.
   pressing it while one is queued or running reuses that job.
 - **Shortening the window** (a smaller number, or turning "Keep forever" off) opens
   a confirmation with the exact counts from a live preview. Confirming saves;
-  the deletion happens at the next run, not at save. **Deletion is permanent and
-  there is no archive.** Lengthening the window never needs confirmation, but it
+  the deletion happens at the next run, not at save. **Run deletion is permanent.** Lengthening the window never needs confirmation, but it
   cannot bring back anything already deleted.
 
 Each change is audited as `settings.run_retention.update` (before and after
 values). Any signed-in user can read the single number through
 `GET /api/run-retention`; it feeds the "Removed after N days" wording.
+
+## Workflow payload archives
+
+Archiving starts **off** on new and upgraded installations. Upgrade the API,
+scheduler and workers before enabling moves. Make sure object storage and its
+backups have the same protection as the database. Archived payloads contain
+workflow inputs, results, variables and execution context.
+
+In **Settings → Maintenance → Run history**, enable **Archive completed payloads**.
+The suggested age is 7 days after completion. Payloads must move before the
+run expires. By default the archive follows the run window. To allow exports
+after the run disappears, choose a longer archive window or keep archives
+forever. All windows start at completion. A longer archive window only covers
+runs actually archived before deletion. An outage or backlog never delays
+ordinary deletion. Check Preview and the last job before relying on an export.
+
+```bash
+bifrost retention show
+bifrost retention set runs --payload-days 7
+bifrost retention preview runs
+bifrost retention export --start-date 2026-11-01 --end-date 2026-11-30 --output runs.jsonl.gz
+bifrost retention set runs --disable-payload-archive
+```
+
+Each segment holds one organization and UTC completion day. The job uploads
+gzip JSONL, verifies the readback, then checks the lease and payload again
+before clearing database values and saving the locator in one transaction.
+The job can remove a segment only when all its rows have expired and no
+retained execution references it. Turning off new moves leaves existing reads
+and expiry active. Do not downgrade while the archive catalog has entries.
+
+Authorized detail reads fetch the verified payload. If storage is unavailable,
+restore access to the original object and try again. Never recreate missing
+inputs as an empty object. The export includes only unexpired archived payloads
+for the requested inclusive UTC dates (up to 366 days). The requesting platform
+administrator can download the result for seven days. Downloaded copies must
+be secured and disposed of separately.
 
 ## The daily job
 
@@ -88,7 +124,7 @@ and under Diagnostics → Scheduler. It takes the resource lock `run.retention`
 
 1. On first start it reads the setting and fixes `cutoff = start - days` in the
    job checkpoint. A resumed attempt uses the same cutoff, whatever the setting
-   says now. If the setting is "forever" it ends with `{skipped: "keep_forever"}`.
+   says now. With "forever" the job skips run deletion and still processes payloads.
 2. It deletes in three phases, oldest first: workflow runs (1,000 per batch), agent
    runs (500 per batch, leaves only), events (1,000 per batch).
 3. Each batch is one short transaction that first locks the job's own row with its

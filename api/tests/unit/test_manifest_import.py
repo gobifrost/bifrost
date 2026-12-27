@@ -299,3 +299,26 @@ async def test_mcp_manifest_requires_independent_oauth_provider(integration_owne
     else:
         await resolver._resolve_mcp_server("MCP", server)
         db.execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_table_policy_changes_track_existing_affected_table(db_session):
+    from uuid import uuid4
+
+    from bifrost.manifest import ManifestTable
+    from src.models.orm.tables import Table
+    from src.services.manifest_import import ManifestResolver
+
+    table_id = uuid4()
+    db_session.add(Table(id=table_id, name=f"policy-{table_id}", schema={},
+                         access={"policies": [{"name": "old", "actions": ["read"]}]},
+                         created_by="test"))
+    await db_session.flush()
+    resolver = ManifestResolver(db_session)
+    table = ManifestTable(id=str(table_id), name=f"policy-{table_id}", schema={},
+                          policies=[{"name": "new", "actions": ["read"]}])
+    await resolver._resolve_table(table.name, table)
+    assert resolver.table_policy_changes == {str(table_id)}
+    resolver.table_policy_changes.clear()
+    await resolver._resolve_table(table.name, table)
+    assert resolver.table_policy_changes == set()

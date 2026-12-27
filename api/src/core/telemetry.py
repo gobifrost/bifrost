@@ -25,7 +25,7 @@ import os
 import re
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from opentelemetry import metrics, trace
 from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -34,6 +34,7 @@ from opentelemetry.trace.propagation.tracecontext import (
 )
 
 if TYPE_CHECKING:
+    from src.core.log_safety import HandledErrorEvent
     from src.core.telemetry_sdk import _ChildSpanBuffer
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,9 @@ _DROPPED_ATTRIBUTE_PREFIXES = (
     "http.request.header.",
     "http.response.header.",
 )
+# A request no route matched has no http.route; its span carries the path
+# reduced to route-table literals instead (see _unrouted_path_recorder).
+UNROUTED_PATH_ATTRIBUTE = "bifrost.http.unrouted_path"
 # An ERROR description is kept only when it is a bare exception type name.
 # Anything longer came from an SDK auto-description ("Type: message") and
 # may carry user data.
@@ -258,6 +262,7 @@ def instrument_fastapi_app(app: Any) -> bool:
         # does not.
         FastAPIInstrumentor.instrument_app(
             app,
+            server_request_hook=_unrouted_path_recorder(app),
             exclude_spans=["send", "receive"],
             excluded_urls=(
                 os.environ.get("OTEL_PYTHON_FASTAPI_EXCLUDED_URLS")
@@ -269,6 +274,41 @@ def instrument_fastapi_app(app: Any) -> bool:
     except Exception as e:  # noqa: BLE001 — never break startup
         logger.warning("FastAPI instrumentation unavailable: %s", e)
         return False
+
+
+def _unrouted_path_recorder(app: Any) -> Callable[[Any, dict[str, Any]], None]:
+    """Server-request hook naming the path of a request that matched no route.
+
+    Raw paths never leave the process, so a request without an ``http.route``
+    would otherwise be anonymous. Its span records the path's shape instead:
+    a segment that is a literal segment of a registered route is kept, any
+    other segment becomes ``*``, and the query string is not read. The value
+    therefore holds only names already fixed in the route table.
+    """
+    literals: frozenset[str] | None = None
+
+    def record(span: Any, scope: dict[str, Any]) -> None:
+        nonlocal literals
+        if not span.is_recording() or "http.route" in span.attributes:
+            return
+        if literals is None:
+            # Routers are included after instrumentation, so the table is
+            # read on first use.
+            literals = frozenset(
+                segment
+                for route in app.routes
+                for segment in getattr(route, "path", "").split("/")
+                if "{" not in segment
+            )
+        span.set_attribute(
+            UNROUTED_PATH_ATTRIBUTE,
+            "/".join(
+                segment if segment in literals else "*"
+                for segment in scope["path"].split("/")
+            ),
+        )
+
+    return record
 
 
 def _start_each_request_untraced(app: Any) -> None:
@@ -350,7 +390,7 @@ def _discard_inherited_providers() -> None:
     parent's provider object and a ``BatchSpanProcessor`` whose worker
     thread does not exist after fork, so spans silently queue forever.
     """
-    global _meter, _run_started, _run_duration, _run_failed
+    global _meter, _run_started, _run_duration, _run_failed, _handled_errors
     try:
         trace._TRACER_PROVIDER_SET_ONCE._done = False  # noqa: SLF001
         trace._TRACER_PROVIDER = None  # noqa: SLF001
@@ -362,7 +402,7 @@ def _discard_inherited_providers() -> None:
     except Exception:  # noqa: BLE001, S110 — best effort
         pass
     # Re-bind lazily so a child never reuses instruments bound in the parent.
-    _meter = _run_started = _run_duration = _run_failed = None
+    _meter = _run_started = _run_duration = _run_failed = _handled_errors = None
 
 
 # Spans a forked run child records travel back to its parent with the run
@@ -657,6 +697,22 @@ _meter = None
 _run_started = None
 _run_duration = None
 _run_failed = None
+_handled_errors: metrics.Counter | None = None
+
+
+def record_handled_error(event: HandledErrorEvent) -> None:
+    """Count a handled error using only its fixed event label."""
+    if not is_enabled():
+        return
+    global _handled_errors
+    try:
+        if _handled_errors is None:
+            _handled_errors = metrics.get_meter(__name__).create_counter(
+                "bifrost.handled_errors", description="Unexpected errors caught by platform code"
+            )
+        _handled_errors.add(1, {"event": event.name.lower()})
+    except Exception:  # noqa: BLE001, S110 — metrics must never interrupt error handling
+        pass
 
 
 # The SDK's default histogram boundaries (0, 5, 10, 25, ... 10000) are sized

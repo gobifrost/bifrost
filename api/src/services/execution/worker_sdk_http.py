@@ -54,10 +54,10 @@ CONFIG_ROUTE_PATHS: frozenset[str] = frozenset(
     }
 )
 
-# The seven existing integrations facade routes
-# (get/list_mappings/get_mapping/find_mapping/upsert_mapping/delete_mapping plus the
-# OAuth refresh used by ``OAuthCredentials.refresh``). Mounted by identity
-# from the same router, exactly like the config routes.
+# Integration and connection-field facade routes. The latter accept only UUID
+# selectors and field overrides, so mounting them does not expose general MCP
+# connection or integration mapping settings to workflow code. All are mounted
+# by identity from the same router, exactly like the config routes.
 INTEGRATION_ROUTE_PATHS: frozenset[str] = frozenset(
     {
         "/api/sdk/integrations/get",
@@ -73,6 +73,10 @@ INTEGRATION_ROUTE_PATHS: frozenset[str] = frozenset(
         "/api/sdk/integrations/instances/upsert_mapping",
         "/api/sdk/integrations/instances/delete_mapping",
         "/api/sdk/integrations/refresh_token",
+        "/api/sdk/connection-fields/mcp/get",
+        "/api/sdk/connection-fields/mcp/update",
+        "/api/sdk/connection-fields/mapping/get",
+        "/api/sdk/connection-fields/mapping/update",
     }
 )
 
@@ -100,7 +104,7 @@ TABLE_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/tables/{table_id}/documents": frozenset({"POST"}),
     "/api/tables/{table_id}/documents/upsert": frozenset({"POST"}),
     # Document reads.
-    "/api/tables/{table_id}/documents/count": frozenset({"GET"}),
+    "/api/tables/{table_id}/documents/count": frozenset({"GET", "POST"}),
     "/api/tables/{table_id}/documents/{doc_id}": frozenset({"GET", "PATCH", "DELETE"}),
     "/api/tables/{table_id}/documents/query": frozenset({"POST"}),
     # Batch writes.
@@ -108,7 +112,7 @@ TABLE_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/tables/{table_id}/documents/batch-delete": frozenset({"POST"}),
 }
 
-# The existing files facade routes. All ten live in
+# The existing files facade routes live in
 # ``src.routers.files`` (path-selected exactly, like the config and
 # integrations routes). They carry the ordinary ``CurrentActiveUser``
 # auth, the shared ``shared.sdk_files`` service, and the worker's
@@ -124,6 +128,7 @@ FILES_ROUTE_PATHS: frozenset[str] = frozenset(
         "/api/files/stat",
         "/api/files/exists",
         "/api/files/signed-url",
+        "/api/files/complete-upload",
         "/api/files/search",
     }
 )
@@ -197,7 +202,10 @@ EXECUTION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 # and summarization graph stays out of the worker SDK import closure.
 AGENT_RUN_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/agent-runs/enqueue": frozenset({"POST"}),
-    "/api/agent-runs/receive": frozenset({"POST"}),
+    "/api/threads/append": frozenset({"POST"}),
+    "/api/threads/{thread_id}": frozenset({"GET", "PATCH"}),
+    "/api/threads/{thread_id}/share": frozenset({"POST"}),
+    "/api/threads/{thread_id}/share/{grant_id}": frozenset({"DELETE"}),
     "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
     "/api/agent-runs/{run_id}": frozenset({"GET"}),
 }
@@ -235,6 +243,8 @@ ORGANIZATION_ROUTE_METHODS: dict[str, frozenset[str]] = {
 USER_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/users": frozenset({"GET", "POST"}),
     "/api/users/{user_id}": frozenset({"GET", "PATCH", "DELETE"}),
+    "/api/users/{user_id}/magic-login-links": frozenset({"POST"}),
+    "/api/users/magic-login-links/{link_id}": frozenset({"DELETE"}),
 }
 
 # The SDK role facade routes, selected from ``src.routers.roles`` by path
@@ -311,6 +321,13 @@ SDK_RUNTIME_ROUTE_METHODS: dict[str, frozenset[str]] = {
     "/api/sdk/runtime/data-provider-cache/write": frozenset({"POST"}),
 }
 
+# Reporting is a read-only workflow SDK surface.  Reuse the same route object
+# that serves the UI and standalone CLI so an engine call keeps the identical
+# authorization, scope, response schema, and audit behavior.
+REPORT_ROUTE_METHODS: dict[str, frozenset[str]] = {
+    "/api/reports/explore/{report}": frozenset({"GET"}),
+}
+
 
 def build_worker_sdk_app() -> Any:
     """Build a minimal ASGI app mounting only the existing SDK routes.
@@ -331,7 +348,7 @@ def build_worker_sdk_app() -> Any:
         install_request_context_middleware,
         register_exception_handlers,
     )
-    from src.routers.agent_run_sdk import detail_router, enqueue_router
+    from src.routers.agent_run_sdk import detail_router, enqueue_router, thread_router
     from src.routers.cli import router as sdk_router
     from src.routers.events import router as events_router
     from src.routers.executions import router as executions_router
@@ -340,6 +357,7 @@ def build_worker_sdk_app() -> Any:
     from src.routers.organizations import router as organizations_router
     from src.routers.platform_jobs import router as platform_jobs_router
     from src.routers.roles import router as roles_router
+    from src.routers.usage_reports import router as usage_reports_router
     from src.routers.sdk_modules import router as sdk_modules_router
     from src.routers.sdk_runtime import router as sdk_runtime_router
     from src.routers.tables import router as tables_router
@@ -467,7 +485,7 @@ def build_worker_sdk_app() -> Any:
 
     # The narrow agent-run routers expose only the SDK enqueue and detail
     # routes, so importing them avoids the main agent-run CRUD/tuning graph.
-    for agent_run_router in (detail_router, enqueue_router):
+    for agent_run_router in (detail_router, enqueue_router, thread_router):
         for route in agent_run_router.routes:
             wanted = AGENT_RUN_ROUTE_METHODS.get(
                 getattr(route, "path", None), frozenset()
@@ -577,6 +595,14 @@ def build_worker_sdk_app() -> Any:
             app.router.routes.append(route)
             selected += 1
     expected += sum(len(methods) for methods in SDK_RUNTIME_ROUTE_METHODS.values())
+
+    for route in usage_reports_router.routes:
+        wanted = REPORT_ROUTE_METHODS.get(getattr(route, "path", None), frozenset())
+        methods = getattr(route, "methods", None) or frozenset()
+        if wanted and methods & wanted:
+            app.router.routes.append(route)
+            selected += 1
+    expected += sum(len(methods) for methods in REPORT_ROUTE_METHODS.values())
 
 
     if selected != expected:

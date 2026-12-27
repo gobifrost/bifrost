@@ -33,7 +33,8 @@ FLOOR = 1
 CEILING = 6
 RUN_SECONDS = 30
 ENQUEUE = """import asyncio, base64, json, sys, uuid
-from types import SimpleNamespace
+from src.sdk.context import ExecutionContext
+from shared.run_lineage import person_lineage
 from sqlalchemy import text
 from src.core.database import get_db_context, init_db
 from src.services.execution.async_executor import enqueue_code_execution
@@ -41,14 +42,18 @@ from src.services.execution.async_executor import enqueue_code_execution
 async def main(count, seconds):
     await init_db()
     async with get_db_context() as db:
-        user_id = (await db.execute(text("select id from users order by created_at limit 1"))).scalar_one()
-    ctx = SimpleNamespace(org_id=None, user_id=str(user_id), name="pool-spike", email="", startup=None,
-                          form_inputs={}, embed={}, is_platform_admin=True, artifact_workspace_id=None)
+        user_id = (await db.execute(text(
+            "select id from users where is_active and is_superuser and not is_system "
+            "and identity_kind is null order by created_at limit 1"
+        ))).scalar_one()
+    ctx = ExecutionContext(user_id=str(user_id), name="pool-spike", email="", scope="GLOBAL",
+                           organization=None, is_platform_admin=True, is_function_key=False,
+                           execution_id=str(uuid.uuid4()))
     code = base64.b64encode(f"import time\\ntime.sleep({seconds})\\nresult = {seconds}".encode()).decode()
     ids = []
     for _ in range(count):
         ids.append(await enqueue_code_execution(context=ctx, script_name="pool_spike.py", code_base64=code,
-                                                parameters={}, sync=False, lineage=None))
+                                                parameters={}, sync=False, lineage=person_lineage(user_id)))
     print(json.dumps(ids))
 asyncio.run(main(int(sys.argv[1]), float(sys.argv[2])))
 """

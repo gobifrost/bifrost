@@ -102,7 +102,10 @@ import inspect  # noqa: E402
 
 from pydantic import BaseModel  # noqa: E402
 
-from bifrost.models import AgentAddressedResult, AgentReceiveReceipt, AgentReceiveRequest  # noqa: E402
+from src.models.contracts.agents import ThreadShareRequest, ThreadUpdateRequest, ThreadPublic
+from bifrost.models import (  # noqa: E402
+    AgentAddressedResult, ThreadAppendRequest, ThreadAppendResponse,
+)
 
 from src.models.contracts import cli as _cli_contracts  # noqa: E402
 
@@ -128,8 +131,9 @@ _COMMAND_DTOS: list[type] = [
     AgentRunCreateRequest,
     AgentRunEnqueueRequest,
     AgentRunEnqueueResponse,
-    AgentReceiveRequest,
-    AgentReceiveReceipt,
+    ThreadAppendRequest,
+    ThreadAppendResponse,
+    ThreadShareRequest, ThreadUpdateRequest, ThreadPublic,
     AgentAddressedResult,
     ApplicationCreate,
     ApplicationUpdate,
@@ -214,6 +218,8 @@ CLI_ROUTES: tuple[str, ...] = ("/api/version",)
 # Optional integration workflow shortcuts are additive; existing CLI callers remain compatible.
 # Instance selectors/auth metadata are additive; named operations use new routes,
 # while omitted selectors preserve Default behavior. CLI minimum is unchanged.
+# GitHub setup registration status is additive. Older clients ignore it.
+# Optional GitHub installation continuation state is additive. Older clients ignore it.
 EXPECTED_CONTRACT_FINGERPRINT = (
     # ApplicationCreate.app_model default flipped inline_v1 → standalone_v2
     # (2026-06-13). CONTRACT_VERSION bumped to 3: an old CLI would default a new
@@ -447,7 +453,26 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # Browser frame sign-in adds shared DTOs without changing a CLI/SDK wire shape.
     # #1339 adds read-only worker inventory DTOs; existing CLI contracts are unchanged.
     # Addressed agent intake and the optional worker drain acknowledgement are additive.
-    "3d13f3a8504c27198be0634f9cbc83d4a95051ff23cdb57b071450574e4a304e"
+    # Magic login and its optional presentation branding are additive.
+    # Browser-only magic login settings models are also additive.
+    # Thread append replaces receive/record_sent. The 2.1.1 development floor
+    # already requires the matching build for this breaking SDK change.
+    # Optional archival settings preserve the days-only legacy update.
+    # Additive named GitHub connections and Solution reference discovery.
+    # Optional Solution release tracking and automatic deployment settings.
+    # Personal connections add optional fields and new commands.
+    # Organization control for personal routines is optional.
+    # Worker inventory adds an optional exact-instance filter. Existing CLI calls are unchanged.
+    # The signed embed run-page opt-in adds an optional form setting.
+    # Instance drain adds a new operator response without changing existing DTOs.
+    # Additive App installation save request and optional connection inventory metadata.
+    # Solution Git sources expose an optional GitHub App id for UI grouping;
+    # personal-access-token sources return null, and older CLIs ignore it.
+    # GitHub App setup requests gained optional connect_installations. Existing
+    # CLI setup flows omit it and retain their explicit selection behavior.
+    # Optional setup history and replacement credentials preserve existing CLI requests.
+    # Provider discovery metadata and explicit webhook repair are additive.
+    "06228586424c0d8137d7f2489e535d5a4334996a44e140bad8f460d7492266fd"
 )
 
 

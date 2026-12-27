@@ -33,8 +33,13 @@ class _Schema:
 class _Integration:
     name = "HaloPSA"
     entity_id_name = "tenant"
-    default_entity_id = None
-    list_entities_data_provider_id = None
+    default_entity_id = "source-tenant"
+    list_entities_data_provider_id = "4d227f07-94a2-4f3d-bd82-1656934a3e3b"
+    connection_fields = [{
+        "key": "tenant", "label": "Tenant", "managed": False,
+        "source_integration": None,
+    }]
+    allow_personal_connections = True
     config_schema = [_Schema()]
     oauth_provider = _Prov()
 
@@ -52,8 +57,15 @@ def test_template_carries_safe_fields_and_scrubs_secrets():
     assert "SECRET-CLIENT" not in blob and "SECRET" not in blob
     assert "client_id" not in t["oauth"]
     assert "client_secret" not in t["oauth"]
+    assert "redirect_uri" not in t["oauth"]
+    assert "token_url_defaults" not in t["oauth"]
     assert "tenant_id" not in t["oauth"]
     assert "environment-tenant" not in blob
+    assert "default_entity_id" not in t
+    assert "data_provider_id" not in t
+    assert "source-tenant" not in blob
+    assert t["connection_fields"] == _Integration.connection_fields
+    assert t["allow_personal_connections"] is True
 
 
 def test_template_no_oauth_when_provider_absent():

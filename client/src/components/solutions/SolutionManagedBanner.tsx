@@ -36,5 +36,3 @@ export function SolutionManagedBanner({
 		</Alert>
 	);
 }
-
-export default SolutionManagedBanner;

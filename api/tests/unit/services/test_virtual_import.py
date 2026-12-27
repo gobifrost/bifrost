@@ -23,6 +23,7 @@ from src.core.module_cache_sync import ModuleResolution, ModuleResolutionError
 from src.services.execution.virtual_import import (
     _is_bifrost_source_spec,
     NamespacePackageLoader,
+    SolutionProxyLoader,
     VirtualModuleFinder,
     VirtualModuleLoader,
     get_virtual_finder,
@@ -215,6 +216,119 @@ class TestVirtualModuleFinder:
             assert finder.find_spec("httpcore") is None
 
         mock_resolve.assert_not_called()
+
+    def test_solution_proxy_follows_virtual_workspace_miss(self):
+        """The synthetic namespace follows the normal virtual import miss."""
+        finder = VirtualModuleFinder()
+
+        with patch(
+            "src.services.execution.virtual_import.PathFinder.find_spec",
+            return_value=None,
+        ), patch(
+            "src.services.execution.virtual_import.resolve_module_sync",
+            return_value=ModuleResolution(kind="not_found", path="solutions"),
+        ) as resolve:
+            spec = finder.find_spec("solutions")
+
+        assert spec is not None
+        assert isinstance(spec.loader, SolutionProxyLoader)
+        resolve.assert_called_once_with("solutions")
+
+    def test_workspace_solutions_namespace_wins_over_sdk_proxy(self):
+        """A virtual workspace namespace is a real root, never merged."""
+        finder = VirtualModuleFinder()
+
+        with patch(
+            "src.services.execution.virtual_import.PathFinder.find_spec",
+            return_value=None,
+        ), patch(
+            "src.services.execution.virtual_import.resolve_module_sync",
+            return_value=ModuleResolution(kind="namespace", path="solutions"),
+        ):
+            spec = finder.find_spec("solutions")
+
+        assert spec is not None
+        assert isinstance(spec.loader, NamespacePackageLoader)
+
+    def test_workspace_solutions_children_remain_importable(self, monkeypatch):
+        root = ModuleType("solutions")
+        root.__loader__ = NamespacePackageLoader("solutions")
+        monkeypatch.setitem(sys.modules, "solutions", root)
+        with patch(
+            "src.services.execution.virtual_import.resolve_module_sync",
+            return_value=ModuleResolution(kind="module", path="solutions/docs.py", content="value = 1"),
+        ):
+            spec = VirtualModuleFinder().find_spec("solutions.docs", ["solutions"])
+        assert spec is not None and isinstance(spec.loader, VirtualModuleLoader)
+
+    def test_solution_proxy_import_exposes_lazy_module_functions(self):
+        """The generated module proxy performs no extra virtual resolution."""
+        finder = VirtualModuleFinder()
+        original_modules = {
+            name: sys.modules.pop(name)
+            for name in list(sys.modules)
+            if name == "solutions" or name.startswith("solutions.")
+        }
+        sys.meta_path.insert(0, finder)
+        try:
+            def resolve(name: str) -> ModuleResolution:
+                if name == "solutions":
+                    return ModuleResolution(kind="not_found", path="solutions")
+                raise AssertionError(f"unexpected resolver call for {name}")
+
+            with patch(
+                "src.services.execution.virtual_import.resolve_module_sync",
+                side_effect=resolve,
+            ):
+                module = importlib.import_module("solutions.bifrost_docs.records")
+                assert callable(module.upsert)
+        finally:
+            sys.meta_path.remove(finder)
+            for name in list(sys.modules):
+                if name == "solutions" or name.startswith("solutions."):
+                    del sys.modules[name]
+            sys.modules.update(original_modules)
+
+    def test_real_local_solutions_root_wins_without_merging(self, tmp_path, monkeypatch):
+        """A local solutions package always retains normal Python precedence."""
+        (tmp_path / "solutions").mkdir()
+        (tmp_path / "solutions" / "__init__.py").write_text("LOCAL = True\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        finder = VirtualModuleFinder()
+
+        with patch("src.services.execution.virtual_import.resolve_module_sync") as resolve:
+            spec = finder.find_spec("solutions")
+
+        assert spec is None
+        resolve.assert_not_called()
+
+    def test_real_local_solutions_root_blocks_virtual_children(self, monkeypatch):
+        """A local root never falls through to virtual children to merge paths."""
+        local_root = ModuleType("solutions")
+        local_root.__loader__ = object()
+        monkeypatch.setitem(sys.modules, "solutions", local_root)
+        finder = VirtualModuleFinder()
+
+        with patch("src.services.execution.virtual_import.resolve_module_sync") as resolve:
+            spec = finder.find_spec("solutions.bifrost_docs")
+
+        assert spec is None
+        resolve.assert_not_called()
+
+    def test_bifrost_solutions_source_root_does_not_displace_sdk_proxy(self):
+        """``/app/src/services/solutions`` is platform code, not a local root."""
+        from src.services.execution import virtual_import
+
+        finder = VirtualModuleFinder()
+        services_root = virtual_import._BIFROST_SOURCE_ROOTS[0] / "services"
+        with patch(
+            "src.services.execution.virtual_import.resolve_module_sync",
+            return_value=ModuleResolution(kind="not_found", path="solutions"),
+        ):
+            spec = finder.find_spec("solutions", [str(services_root)])
+
+        assert spec is not None
+        assert isinstance(spec.loader, SolutionProxyLoader)
 
     def test_find_spec_recursion_guard(self):
         """Test that recursion guard prevents infinite loops."""

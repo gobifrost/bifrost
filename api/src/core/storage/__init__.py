@@ -91,7 +91,24 @@ def workspace_mirror(settings: Settings) -> WorkspaceMirror:
     return S3WorkspaceMirror(settings)
 
 
+def share_storage_clients() -> None:
+    """Let object stores on the running event loop share their client.
+
+    A service calls this from its own long-lived loop and calls
+    ``close_shared_storage_clients`` before that loop ends. The S3 pool
+    shares on the first loop that uses it; the Azure Blob client shares only
+    on a loop registered here."""
+    from src.core.storage.azure import share_azure_client_on_this_loop
+
+    share_azure_client_on_this_loop()
+
+
 async def close_shared_storage_clients() -> None:
-    """Drain shared pools owned by the configured S3 provider."""
+    """Drain the shared S3 pool and the shared Azure Blob client."""
     from src.core.s3_transport import close_shared_s3_client
-    await close_shared_s3_client()
+    from src.core.storage.azure import close_shared_azure_client
+
+    try:
+        await close_shared_s3_client()
+    finally:
+        await close_shared_azure_client()

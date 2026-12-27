@@ -47,7 +47,6 @@ async def cleanup_stuck_events() -> dict[str, Any]:
         "deliveries_reconciled": 0,
         "events_updated": 0,
         "stale_events_fixed": 0,
-        "errors": [],
     }
 
     try:
@@ -162,6 +161,6 @@ async def cleanup_stuck_events() -> dict[str, Any]:
 
     except Exception as e:
         logger.exception(f"✗ Stuck event cleanup failed: {e}", exc_info=True)
-        results["errors"].append({"error": str(e)})
+        raise
 
     return results

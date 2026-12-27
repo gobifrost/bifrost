@@ -4,7 +4,6 @@
  * A specialized version of the modular FileTree for the workspace code editor.
  * Integrates with:
  * - useEditorStore for tab management and file opening
- * - fileService for workspace-specific operations
  * - Organization-scoped file filtering (flat folder hierarchy with org filter)
  */
 
@@ -12,15 +11,13 @@ import { useState, useMemo, useCallback, useEffect, useId } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { FileTree } from "./FileTree";
-import { defaultIconResolver } from "./icons";
 import { useEditorStore } from "@/stores/editorStore";
-import { fileService, type FileMetadata } from "@/services/fileService";
+import type { FileMetadata } from "@/services/fileService";
 import {
 	createOrgScopedFileOperations,
 	changeEntityOrganization,
 } from "@/services/orgScopedFileOperations";
 import { useOrganizations } from "@/hooks/useOrganizations";
-import { WorkflowIdConflictDialog } from "@/components/editor/WorkflowIdConflictDialog";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -33,15 +30,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import type {
-	FileNode,
-	FileContent,
-	EditorCallbacks,
-	FileTreeConfig,
-} from "./types";
-import type { components } from "@/lib/v1";
-
-type WorkflowIdConflict = components["schemas"]["WorkflowIdConflict"];
+import type { FileNode, FileContent, EditorCallbacks } from "./types";
 
 /**
  * Convert a file node to FileMetadata for the editor store
@@ -73,7 +62,7 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 	const includeGlobalId = useId();
 	const tabs = useEditorStore((state) => state.tabs);
 	const activeTabIndex = useEditorStore((state) => state.activeTabIndex);
-	const setOpenFile = useEditorStore((state) => state.setOpenFile);
+	const openFileInTab = useEditorStore((state) => state.openFileInTab);
 	const setLoadingFile = useEditorStore((state) => state.setLoadingFile);
 	const updateTabPath = useEditorStore((state) => state.updateTabPath);
 	const closeTabsByPath = useEditorStore((state) => state.closeTabsByPath);
@@ -123,17 +112,6 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 				: null;
 		return activeTab?.file?.path || null;
 	}, [tabs, activeTabIndex]);
-
-	// Workflow ID conflict state for uploads
-	const [uploadWorkflowConflicts, setUploadWorkflowConflicts] = useState<{
-		conflicts: WorkflowIdConflict[];
-		files: Array<{
-			filePath: string;
-			content: string;
-			encoding: "utf-8" | "base64";
-			conflictIds: Record<string, string>;
-		}>;
-	} | null>(null);
 
 	// Change Scope dialog state
 	const [changeScopeFile, setChangeScopeFile] = useState<FileNode | null>(
@@ -200,7 +178,7 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 		() => ({
 			onFileOpen: (file: FileNode, content: FileContent) => {
 				const metadata = toFileMetadata(file);
-				setOpenFile(
+				openFileInTab(
 					metadata,
 					content.content,
 					content.encoding,
@@ -222,25 +200,11 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 		}),
 		[
 			openFilePath,
-			setOpenFile,
+			openFileInTab,
 			closeTabsByPath,
 			updateTabPath,
 			setLoadingFile,
 		],
-	);
-
-	// Configuration for workspace file tree
-	const config = useMemo<FileTreeConfig>(
-		() => ({
-			enableUpload: false,
-			enableDragMove: true,
-			enableCreate: true,
-			enableRename: true,
-			enableDelete: true,
-			emptyMessage: "No files found",
-			loadingMessage: "Loading files...",
-		}),
-		[],
 	);
 
 	return (
@@ -280,47 +244,10 @@ export function WorkspaceFileTree({ className }: { className?: string }) {
 			<FileTree
 				key={scopeKey}
 				operations={operations}
-				iconResolver={defaultIconResolver}
 				editor={editorCallbacks}
-				config={config}
 				className="flex-1 min-h-0"
 				refreshTrigger={manualRefreshTick}
 				onChangeScope={handleChangeScope}
-			/>
-
-			{/* Workflow ID Conflict Dialog for Uploads */}
-			<WorkflowIdConflictDialog
-				conflicts={uploadWorkflowConflicts?.conflicts ?? []}
-				open={uploadWorkflowConflicts !== null}
-				onUseExisting={async () => {
-					if (!uploadWorkflowConflicts) return;
-
-					try {
-						for (const file of uploadWorkflowConflicts.files) {
-							await fileService.writeFile(
-								file.filePath,
-								file.content,
-								file.encoding,
-								undefined,
-								true,
-								file.conflictIds,
-							);
-						}
-						toast.success("Existing workflow IDs preserved");
-					} catch (error) {
-						console.error("Failed to apply existing IDs:", error);
-						toast.error("Failed to preserve workflow IDs");
-					}
-
-					setUploadWorkflowConflicts(null);
-				}}
-				onGenerateNew={() => {
-					toast.info("New workflow IDs were generated");
-					setUploadWorkflowConflicts(null);
-				}}
-				onCancel={() => {
-					setUploadWorkflowConflicts(null);
-				}}
 			/>
 
 			{/* Change Scope Dialog */}

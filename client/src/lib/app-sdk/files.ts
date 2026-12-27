@@ -46,6 +46,8 @@ export interface SignedUrlOptions {
 	scope?: string | null;
 	solution?: string;
 	expiresIn?: number;
+	/** Sign a PUT that cannot overwrite an existing object. */
+	createOnly?: boolean;
 }
 
 export interface SignedUrlResult {
@@ -87,6 +89,7 @@ function signedDefaults(options: SignedUrlOptions = {}) {
 		location: options.location ?? "workspace",
 		scope: options.scope ?? defaultScope,
 		expires_in: options.expiresIn ?? 600,
+		...(options.createOnly ? { create_only: true } : {}),
 	};
 }
 
@@ -226,6 +229,12 @@ function normalizeSignedUrl(response: {
 	};
 }
 
+function requireConditionalPut(headers?: Record<string, string>) {
+	if (new Headers(headers).get("If-None-Match") !== "*") {
+		throw new Error("Server did not return a create-only upload");
+	}
+}
+
 export const files = {
 	async read(path: string, options: FileOptions = {}): Promise<string> {
 		const response = await http<{ content: string; binary: boolean }>(
@@ -355,6 +364,7 @@ export const files = {
 				...signedDefaults(options),
 			}),
 		});
+		if (options.createOnly) requireConditionalPut(response!.headers);
 		return normalizeSignedUrl(response!);
 	},
 
@@ -388,6 +398,7 @@ export const files = {
 					item.error || `Unable to sign ${item.path}`,
 				);
 			}
+			if (options.createOnly) requireConditionalPut(item.headers);
 			return {
 				url: item.url,
 				headers: item.headers ?? {},
@@ -443,7 +454,7 @@ export const files = {
 
 	async download(
 		path: string,
-		options: Omit<SignedUrlOptions, "method"> = {},
+		options: Omit<SignedUrlOptions, "method" | "createOnly"> = {},
 	): Promise<Blob> {
 		const signed = await files.signedUrl(path, {
 			...options,

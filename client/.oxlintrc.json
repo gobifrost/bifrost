@@ -280,7 +280,6 @@
 		},
 		{
 			"files": [
-				"src/pages/ROIReports.tsx",
 				"src/pages/diagnostics/components/WorkerInstances.tsx",
 				"src/components/execution/ScheduleControls.tsx",
 				"src/pages/UsageReports.tsx",

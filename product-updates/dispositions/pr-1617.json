@@ -1,0 +1,10 @@
+{
+  "key": "pr:1617",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Backend reliability repair that restores terminal status handling when a workflow result cannot be delivered.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1617"]
+  }
+}

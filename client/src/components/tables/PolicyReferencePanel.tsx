@@ -12,44 +12,29 @@
 
 import { HelpSlideout } from "@/components/shared/HelpSlideout";
 import { PolicyExampleBlock } from "@/components/shared/PolicyExampleBlock";
+import {
+	POLICY_FUNCTIONS,
+	POLICY_USER_FIELDS,
+	PolicyReferenceTable,
+	type PolicyReferenceRow,
+} from "@/components/shared/PolicyReferenceTable";
 import { POLICY_TEMPLATES } from "./policy-templates";
 import type { components } from "@/lib/v1";
 
 type TablePolicies = components["schemas"]["TablePolicies"];
 
-interface RefRow {
-	term: string;
-	def: string;
-}
-
-const USER_FIELDS: RefRow[] = [
-	{ term: "user_id", def: "UUID of the calling user." },
-	{ term: "email", def: "Email address of the calling user." },
-	{ term: "organization_id", def: "Org UUID the user belongs to." },
+const AUTHORITIES: PolicyReferenceRow[] = [
 	{
-		term: "is_platform_admin",
-		def: "Boolean. True when the user holds the Platform Admin role.",
+		term: "Workflow Execution",
+		def: 'Expression `{ authority: "workflow" }`. Matches registered workflows running with Full Access or Declared Permissions. Turn off Allow Inbound Access to limit this rule to the Solution’s own workflows.',
 	},
-	{
-		term: "is_provider_org",
-		def: "Boolean. True when the user belongs to the provider organization (platform staff). Together with is_platform_admin, grants cross-org / global scope.",
-	},
-	{
-		term: "is_external",
-		def: "Boolean. True for external users (guests / portal-external principals). Typically used in deny/restrict positions — external users are the population you usually write restrictive rules for.",
-	},
-	{ term: "role_ids", def: "List of role UUIDs the user holds." },
-	{ term: "role_names", def: "List of role names the user holds." },
-];
-
-const AUTHORITIES: RefRow[] = [
 	{
 		term: "Platform Admin Access",
 		def: 'Expression `{ authority: "platform_admin" }`. True for Platform Admin role holders and Full workflow executions. Full adds powers within the run user’s existing reach.',
 	},
 ];
 
-const ROW_FIELDS: RefRow[] = [
+const ROW_FIELDS: PolicyReferenceRow[] = [
 	{ term: "id", def: "Document UUID." },
 	{ term: "created_by", def: "UUID of the user who created the row." },
 	{
@@ -62,14 +47,7 @@ const ROW_FIELDS: RefRow[] = [
 	},
 ];
 
-const FUNCTIONS: RefRow[] = [
-	{
-		term: "has_role(role_name)",
-		def: "True when the calling user has a role whose name matches the literal string argument.",
-	},
-];
-
-const OPERATORS: RefRow[] = [
+const OPERATORS: PolicyReferenceRow[] = [
 	{ term: "and", def: "Logical AND. Array of 2+ operands." },
 	{ term: "or", def: "Logical OR. Array of 2+ operands." },
 	{ term: "not", def: "Logical NOT. Single operand." },
@@ -122,6 +100,17 @@ const EXAMPLES: WorkedExample[] = [
 		heading: "role_gated_read",
 		description: "A specific role can read.",
 		policy: { policies: [POLICY_TEMPLATES.role_gated_read!] },
+	},
+	{
+		heading: "workflow_writes",
+		description:
+			"Replace YOUR_ROLE_NAME with the role that can read rows. Only workflows can write under these two rules. Remove any other rules that grant direct writes.",
+		policy: {
+			policies: [
+				POLICY_TEMPLATES.workflow_writes!,
+				POLICY_TEMPLATES.role_gated_read!,
+			],
+		},
 	},
 	{
 		heading: "read_only_finalized",
@@ -395,24 +384,6 @@ const FOOTGUNS: FootgunEntry[] = [
 	},
 ];
 
-function RefSection({ title, rows }: { title: string; rows: RefRow[] }) {
-	return (
-		<section className="space-y-2">
-			<h4 className="text-sm font-semibold">{title}</h4>
-			<dl className="grid grid-cols-1 gap-x-3 gap-y-1 sm:grid-cols-[max-content_minmax(0,1fr)] text-sm">
-				{rows.map((r) => (
-					<div key={r.term} className="contents">
-						<dt className="font-mono text-xs pt-0.5 text-muted-foreground">
-							{r.term}
-						</dt>
-						<dd className="mb-3 min-w-0 [overflow-wrap:anywhere] sm:mb-0">{r.def}</dd>
-					</div>
-				))}
-			</dl>
-		</section>
-	);
-}
-
 function ExamplesSection({ examples }: { examples: WorkedExample[] }) {
 	return (
 		<section className="space-y-3">
@@ -460,11 +431,11 @@ export function PolicyReferencePanel() {
 				policy is a JSON expression evaluated per row; true means the
 				action is allowed.
 			</p>
-			<RefSection title="USER fields" rows={USER_FIELDS} />
-			<RefSection title="Authorities" rows={AUTHORITIES} />
-			<RefSection title="ROW fields" rows={ROW_FIELDS} />
-			<RefSection title="Functions" rows={FUNCTIONS} />
-			<RefSection title="Operators" rows={OPERATORS} />
+			<PolicyReferenceTable title="USER fields" rows={POLICY_USER_FIELDS} />
+			<PolicyReferenceTable title="Authorities" rows={AUTHORITIES} />
+			<PolicyReferenceTable title="ROW fields" rows={ROW_FIELDS} />
+			<PolicyReferenceTable title="Functions" rows={POLICY_FUNCTIONS} />
+			<PolicyReferenceTable title="Operators" rows={OPERATORS} />
 			<ExamplesSection examples={EXAMPLES} />
 			<FootgunsSection entries={FOOTGUNS} />
 		</HelpSlideout>

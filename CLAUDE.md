@@ -2,9 +2,13 @@
 
 MSP automation platform built with FastAPI and React.
 
+Keep the shared instructions in `AGENTS.md` and `CLAUDE.md` byte-identical. Update both files together when changing shared guidance. The `Codex repo-local skills` section belongs in `AGENTS.md`.
+
 ## Contribution Eligibility
 
-Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate human review before publication. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
+Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md's Contribution Scope and, for security or hardening, SECURITY.md. Record the eligible basis and concrete evidence: actual use, an explicit maintainer request, or a verified security finding. Keep unsolicited non-security audit discoveries private even if reproducible or accompanied by a patch. Obtain deliberate review before publication. A maintainer may delegate that review and publication for routine, bounded work. New contributions outside the delegated scope require maintainer review. Existing scoped instructions and grants still govern authorized work; eligibility is not implementation or merge authority.
+
+When acting under delegated maintainer authority, follow CONTRIBUTING.md to select existing, independently verified maintenance submissions and carry them through repair, focused tests, required reviews, merge and verification. You may select bounded housekeeping without a defect report or separate invitation. Verify reachability and external compatibility, retain coverage of active paths and test equivalent behavior under CONTRIBUTING.md. Record evidence for the decision. Prioritize verified security repairs privately. Measure performance risks on representative workloads. Reserve new features, UI decisions and breaking changes for maintainer discussion. Preserve explicit holds and all required GitHub checks and approvals.
 
 
 ## Worktree rule (CRITICAL)
@@ -217,7 +221,7 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 
 1. Run the DTO-parity test: `./test.sh tests/unit/test_dto_flags.py`. If it fails, either add the new field to the appropriate CLI command / MCP tool, or add it to `DTO_EXCLUDES` in `api/bifrost/dto_flags.py` with a one-line comment explaining why (UI-managed, out-of-scope, etc.).
 2. If the field should round-trip in portable exports, update `api/bifrost/manifest.py` (`ManifestXxx` pydantic models) and the scrub rules in `api/bifrost/portable.py`.
-3. If the field changes a command or tool, regenerate the skill appendices via `python api/scripts/skill-truth/generate.py` (CI enforces freshness).
+3. Run `./test.sh generate` and commit the result after changing a route, CLI command, MCP tool, SDK surface, access-list entry or `.claude/skills/` file. It rebuilds the skill appendices, operation inventory, access list and Codex mirrors, which CI compares with a fresh build. If the surface counts it prints changed, update them in `api/tests/unit/services/test_operation_inventory.py`.
 4. **Run the CLI-contract tripwire: `./test.sh tests/unit/test_contract_version.py`.** It fingerprints every CLI/SDK-consumed DTO (command DTOs + all `src.models.contracts.cli` SDK DTOs, pulled in programmatically). If one changed, the test forces a decision: for a **CLI-impacting/breaking** change (field removed/renamed/retyped, a response shape the CLI parses), raise `MIN_CLI_VERSION` in `api/shared/version.py` to the release containing the compatible CLI, then refresh `EXPECTED_CONTRACT_FINGERPRINT`; for a **compatible additive/cosmetic** change, refresh only the fingerprint. The runtime hard gate is the server-provided minimum CLI version. `CONTRACT_VERSION = 10` is a frozen one-release bridge for older CLIs that shipped while minimum gating was absent; do not continue bumping it. (Pure route renames aren't fingerprinted — they 404 loudly rather than corrupt; the DTO layer catches silent shape breakages.)
 
 **When renaming or reassigning an entity (workflow, table, config):** grep the codebase before committing. Workflows are referenced by `path::func` in forms; tables are referenced by name in workflow SDK calls (`sdk.tables.get("...")`); configs are referenced by key. `bifrost tables update --name` warns on renames but does not block — the author is responsible for a full-workspace search (`rg -n '\b<old-name>\b' apps/ workflows/`) before pushing.
@@ -228,7 +232,14 @@ Entity mutations have three parallel surfaces: **CLI** (`bifrost <entity> ...`),
 
 ## Product Updates
 
-Classify Product Updates using [`docs/product-updates-authoring.md`](docs/product-updates-authoring.md) from the PR worktree. For a routine fix, hardening, or maintenance change, record `omit` with a reason in `product-updates/dispositions/pr-<number>.json` and continue delivery without an approval prompt. Draft copy and ask for exact-text approval only when the change qualifies under the authoring guide.
+Open every PR as a draft. Its number names the disposition file, and the check
+fails on a ready PR without one. Commit the file, then mark the PR ready.
+
+Default to `omit` for bug fixes, hardening, and maintenance, including fixes
+that improve errors or restore expected behavior in production. Record the
+reason in `product-updates/dispositions/pr-<number>.json` and continue without
+drafting copy or asking for approval. Use the [authoring guide in the PR worktree](docs/product-updates-authoring.md)
+for meaningful new user-facing features, breaking changes, and required security notices.
 
 ## Project Structure
 
@@ -331,7 +342,10 @@ export async function getDataProviders() {
 ./test.sh all                                      # All backend tests, including slow tests
 ./test.sh tests/unit/test_foo.py::test_bar -v      # Passthrough to pytest
 
-# Client tests
+# Generated files
+./test.sh generate                                 # Rebuild every committed file CI checks for freshness
+
+# Client tests (a new worktree needs `(cd client && npm ci)` first)
 ./test.sh client unit                              # Vitest on host (no stack needed)
 ./test.sh client e2e                               # Playwright; owns its test stack
 ./test.sh client smoke                             # Critical zero-retry Playwright merge gate

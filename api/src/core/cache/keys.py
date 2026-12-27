@@ -87,13 +87,8 @@ def config_cache_field(key: str) -> str:
     return json.dumps(key)
 
 
-async def _current_global_version(redis_client) -> int:  # type: ignore[no-untyped-def]
-    """Return the current global-config version, initializing to 0 if absent.
-
-    The version is incremented on every global config write to invalidate
-    every org's merged cache in O(1) without enumerating keys.
-    """
-    raw = await redis_client.get(CONFIG_GLOBAL_VERSION_KEY)
+def _config_version(raw: str | bytes | None) -> int:
+    """A stored config version counter, 0 while no write has advanced it."""
     if raw is None:
         return 0
     if isinstance(raw, bytes):
@@ -118,21 +113,16 @@ async def config_hash_key_versioned(
 
     Reader and writer must use this helper so a global write naturally
     causes every org read to see a fresh cache key (and thus a DB
-    re-merge on next read).
+    re-merge on next read). An org view reads both generations at once: this
+    precedes every SDK ``config.get``.
     """
     base = config_hash_key(org_id)
-    global_version = await _current_global_version(redis_client)
     if org_id is None or org_id == "GLOBAL":
+        global_version = _config_version(await redis_client.get(CONFIG_GLOBAL_VERSION_KEY))
         return f"{base}:v{global_version}:v2"
 
-    raw_org_version = await redis_client.get(config_scope_version_key(org_id))
-    if isinstance(raw_org_version, bytes):
-        raw_org_version = raw_org_version.decode()
-    try:
-        org_version = int(raw_org_version) if raw_org_version is not None else 0
-    except (TypeError, ValueError):
-        org_version = 0
-    return f"{base}:g{global_version}:o{org_version}:v2"
+    raw_global, raw_org = await redis_client.mget(CONFIG_GLOBAL_VERSION_KEY, config_scope_version_key(org_id))
+    return f"{base}:g{_config_version(raw_global)}:o{_config_version(raw_org)}:v2"
 
 
 # =============================================================================
@@ -232,49 +222,9 @@ def browser_impersonation_session_key(session_id: str) -> str:
 # =============================================================================
 
 
-def execution_pending_key(execution_id: str) -> str:
-    """
-    Key for pending execution data (written by API, read by worker).
-
-    Structure: JSON serialized execution context including:
-    - workflow_name, parameters, org_id, user_id, user_name, user_email
-    - form_id, created_at, cancelled (bool)
-
-    TTL: 1 hour (safety for orphaned entries)
-    """
-    return f"bifrost:exec:{execution_id}:pending"
-
-
-def execution_context_key(execution_id: str) -> str:
-    """
-    Key for execution context (read by worker process).
-
-    Structure: JSON serialized context data
-    """
-    return f"bifrost:exec:{execution_id}:context"
-
-
 def active_execution_key(execution_id: str) -> str:
     """Compact parent-owned lease for an actively running execution."""
     return f"bifrost:exec:{execution_id}:active"
-
-
-def execution_result_key(execution_id: str) -> str:
-    """
-    Key for execution result (written by worker process).
-
-    Structure: JSON serialized result data
-    """
-    return f"bifrost:exec:{execution_id}:result"
-
-
-def execution_cancel_key(execution_id: str) -> str:
-    """
-    Key for cancellation flag.
-
-    Structure: "1" if cancelled
-    """
-    return f"bifrost:exec:{execution_id}:cancel"
 
 
 def execution_logs_stream_key(execution_id: str) -> str:
@@ -425,10 +375,7 @@ def file_digest_key(object_key: str, version: str, size: int) -> str:
 
 # TTLs in seconds
 TTL_CONFIG = 300  # 5 minutes
-TTL_FORMS = 600  # 10 minutes
-TTL_ROLES = 600  # 10 minutes
 TTL_ORGS = 3600  # 1 hour
-TTL_PENDING_EXECUTION = 3600  # 1 hour (safety for orphaned pending executions)
 TTL_ACTIVE_EXECUTION = 3600  # 1 hour (recreated while the child is active)
 TTL_EXECUTION_LOGS = 604800  # 7 days (durable DB copy is authoritative after flush)
 

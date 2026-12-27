@@ -154,6 +154,7 @@ services:
     image: ghcr.io/gobifrost/bifrost-api:${BIFROST_VERSION:-latest}
     environment:
       <<: *object-storage-environment
+      BIFROST_WORKER_DRAIN_GRACE_SECONDS: ${BIFROST_WORKER_DRAIN_GRACE_SECONDS:-300}
       # Core
       BIFROST_ENVIRONMENT: ${BIFROST_ENVIRONMENT:-production}
       BIFROST_DEBUG: ${BIFROST_DEBUG:-false}
@@ -207,7 +208,7 @@ services:
       start_period: 120s
     deploy:
       replicas: ${API_REPLICAS:-1}
-    # Preserve the API-owned executor's canonical 300-second drain window.
+    # Leave time for outstanding HTTP requests and worker handoff.
     # Compose otherwise sends SIGKILL ten seconds after SIGTERM.
     stop_grace_period: 310s
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 300
@@ -242,6 +243,7 @@ services:
     image: ghcr.io/gobifrost/bifrost-api:${BIFROST_VERSION:-latest}
     environment:
       <<: *object-storage-environment
+      BIFROST_WORKER_DRAIN_GRACE_SECONDS: ${BIFROST_WORKER_DRAIN_GRACE_SECONDS:-300}
       # Core (must match API)
       BIFROST_ENVIRONMENT: ${BIFROST_ENVIRONMENT:-production}
       BIFROST_SECRET_KEY: ${BIFROST_SECRET_KEY:?BIFROST_SECRET_KEY is required (32+ chars)}
@@ -303,7 +305,7 @@ services:
         limits:
           cpus: "2.0"
           memory: 2G
-    stop_grace_period: 310s
+    stop_grace_period: ${BIFROST_WORKER_STOP_GRACE_PERIOD:-310s}
     command: python -m src.worker.main
 
 volumes:

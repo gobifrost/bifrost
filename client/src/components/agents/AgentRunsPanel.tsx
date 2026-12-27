@@ -888,5 +888,3 @@ export function AgentRunsPanel() {
 		</div>
 	);
 }
-
-export default AgentRunsPanel;

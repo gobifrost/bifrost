@@ -1,0 +1,10 @@
+{
+  "key": "pr:1766",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores static worker recovery after heartbeat loss.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1766"]
+  }
+}

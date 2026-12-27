@@ -80,13 +80,36 @@ To keep patch SLAs short, Dependabot PRs auto-merge under these conditions:
 | Patch (`x.y.Z`) | Yes if CI green |
 | Minor (`x.Y.z`) | Yes if CI green |
 | Major (`X.y.z`) | No — human review |
-| Docker base image | No — human review |
+| Docker base image | No — independent review |
 | GitHub Actions (pinned to SHA) | Yes if CI green |
+
+A maintainer may delegate independent review and queueing of a routine,
+digest-pinned patch bump to a development or test-only Docker image. Verify the
+signed Dependabot commit, the complete diff and current head, the registry
+digest, compatibility with the consumer, and the applicable CI checks. Queue
+the reviewed head so the merge group exercises the image. A bot-applied
+`needs-review` label routes the PR out of unattended auto-merge and into this
+review path. Explicit maintainer holds, GitHub-required approvals, major
+updates, and production image changes still require their applicable review.
 
 Auto-merged PRs still go through the full CI suite (lint, typecheck,
 unit, e2e). If a green-CI auto-merge later breaks something, the
 behavior is by definition uncovered by tests — the response is to add
 the test and fix forward, not to gate the auto-merge harder.
+
+### Dependabot maintenance workflow
+
+The maintenance workflow runs from protected `main` after PR CI completes and
+also reconciles open Dependabot PRs on a schedule. It verifies the signed bot
+commit and dependency-only diff through GitHub's API. Python locks compile in a
+separate job with read-only repository access, using the dependency inputs from
+the verified commit. A separate runner uses the existing repository Actions
+secrets `DEPENDABOT_LOCKFILE_APP_ID` and `DEPENDABOT_LOCKFILE_APP_PRIVATE_KEY` to
+mint scoped App tokens. The App updates the verified PR head, then queues the
+prepared head after its checks pass. Leave GitHub's default
+`pull_request_target` policy enabled. Run **Dependabot maintenance** on
+`main` with **Verify the App installation and advisory access** selected to
+check the credential without changing any pull requests.
 
 ### GitHub App advisory lookup permission
 

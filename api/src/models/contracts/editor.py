@@ -2,7 +2,6 @@
 Code editor contract models for Bifrost.
 """
 
-from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
@@ -163,24 +162,6 @@ class AvailableReplacement(BaseModel):
     )
     similarity_score: float = Field(
         ..., ge=0.0, le=1.0, description="Similarity score to the deactivated workflow (0.0-1.0)"
-    )
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class WorkflowDeactivationConflict(BaseModel):
-    """409 response when workflows would be deactivated."""
-    reason: Literal["workflows_would_deactivate"] = Field(
-        default="workflows_would_deactivate",
-        description="Conflict reason identifier"
-    )
-    message: str = Field(..., description="Human-readable description")
-    pending_deactivations: list[PendingDeactivation] = Field(
-        ..., description="Workflows that would be deactivated"
-    )
-    available_replacements: list[AvailableReplacement] = Field(
-        default_factory=list,
-        description="New functions that could replace deactivated workflows"
     )
 
     model_config = ConfigDict(from_attributes=True)
@@ -350,21 +331,3 @@ class SearchResponse(BaseModel):
     next_cursor: str | None = Field(default=None, description="Pass as cursor to get the next page")
     guidance: str = Field(..., description="Plain-language summary and how to get more results")
     search_time_ms: int
-
-
-class ScriptExecutionRequest(BaseModel):
-    """Request model for executing a Python script"""
-    code: str = Field(..., description="Python code to execute")
-    timeout_seconds: int | None = Field(default=None, description="Optional timeout in seconds")
-
-
-class ScriptExecutionResponse(BaseModel):
-    """Response model for script execution"""
-    execution_id: str = Field(..., description="Unique execution identifier")
-    status: Literal["Success", "Failed"] = Field(..., description="Execution status")
-    output: str = Field(..., description="Combined stdout/stderr output")
-    result: dict[str, str] | None = Field(default=None, description="Execution result data")
-    error: str | None = Field(default=None, description="Error message if execution failed")
-    duration_ms: int = Field(..., description="Execution duration in milliseconds")
-    started_at: datetime = Field(..., description="Execution start timestamp")
-    completed_at: datetime = Field(..., description="Execution completion timestamp")

@@ -21,6 +21,21 @@ def _run(*, status: str, error: str | None) -> SimpleNamespace:
     )
 
 
+def test_only_native_chats_with_messages_and_no_title_request_backfill() -> None:
+    from src.models.orm import Conversation
+    from src.services.chat_runs import conversation_public
+
+    now = datetime.now(timezone.utc)
+    conversation = Conversation(id=uuid4(), channel="chat", is_active=True, created_at=now, updated_at=now)
+    assert not conversation_public(conversation, 0).needs_presentation
+    assert conversation_public(conversation, 1).needs_presentation
+    conversation.title = "Existing title"
+    assert not conversation_public(conversation, 1).needs_presentation
+    conversation.title = None
+    conversation.channel = "specialist"
+    assert not conversation_public(conversation, 1).needs_presentation
+
+
 def test_run_public_replaces_internal_failure_diagnostic() -> None:
     public_run = _run_public(
         _run(status="failed", error="Traceback: internal implementation detail")

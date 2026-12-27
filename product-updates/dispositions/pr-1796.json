@@ -1,0 +1,13 @@
+{
+  "key": "pr:1796",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Use table permissions to decide who can access a file. You can also limit how long signed links work and prevent signed uploads from overwriting existing files on supported S3 storage.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1796",
+      "Jack Musick approved this exact summary under the heading Control File Access With Table Policies in T3 Code on 2026-12-24."
+    ]
+  }
+}

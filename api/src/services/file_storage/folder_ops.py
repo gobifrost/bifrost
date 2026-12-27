@@ -1,23 +1,18 @@
 """
 Folder Operations Service for File Storage.
 
-Handles folder creation, listing, and bulk operations.
+Handles folder creation and listing.
 """
 
-import logging
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import Settings
-from .object_storage import FileObjectStorage
 from src.models.orm.file_index import FileIndex
 from src.services.repo_storage import RepoStorage
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -28,38 +23,22 @@ class FileEntry:
     content_hash: str = ""
     size_bytes: int = 0
     content_type: str = "text/plain"
-    is_deleted: bool = False
-    entity_type: str | None = None
-    entity_id: str | None = None
     updated_at: datetime | None = None
 
 
 class FolderOperationsService:
-    """Service for folder and bulk file operations."""
+    """Service for folder creation and listing."""
 
-    def __init__(
-        self,
-        db: AsyncSession,
-        settings: Settings,
-        object_storage: FileObjectStorage,
-        remove_metadata_fn,
-        write_file_fn,
-    ):
+    def __init__(self, db: AsyncSession, settings: Settings):
         """
         Initialize folder operations service.
 
         Args:
             db: Database session
             settings: Application settings
-            s3_client: S3 client context manager
-            remove_metadata_fn: Function to remove file metadata
-            write_file_fn: Function to write individual files
         """
         self.db = db
         self.settings = settings
-        self._object_storage = object_storage
-        self._remove_metadata = remove_metadata_fn
-        self._write_file = write_file_fn
 
     async def create_folder(
         self,
@@ -96,7 +75,6 @@ class FolderOperationsService:
     async def list_files(
         self,
         directory: str = "",
-        include_deleted: bool = False,
         recursive: bool = False,
     ) -> list[FileEntry]:
         """
@@ -106,7 +84,6 @@ class FolderOperationsService:
 
         Args:
             directory: Directory path (empty for root)
-            include_deleted: Ignored (file_index has no soft delete)
             recursive: If True, return all files under directory
 
         Returns:
@@ -175,37 +152,3 @@ class FolderOperationsService:
                         )
 
         return sorted(direct_children.values(), key=lambda f: f.path)
-
-    async def upload_from_directory(
-        self,
-        local_path: Path,
-        updated_by: str = "system",
-    ) -> int:
-        """
-        Upload all files from local directory to workspace.
-
-        Used for git sync operations.
-
-        Args:
-            local_path: Local directory to upload from
-            updated_by: User who made the change
-
-        Returns:
-            Number of files uploaded
-        """
-        count = 0
-
-        for file_path in local_path.rglob("*"):
-            if file_path.is_file():
-                # Skip git metadata
-                if ".git" in file_path.parts:
-                    continue
-
-                rel_path = str(file_path.relative_to(local_path))
-                content = file_path.read_bytes()
-
-                await self._write_file(rel_path, content, updated_by)
-                count += 1
-
-        logger.info(f"Uploaded {count} files from {local_path}")
-        return count

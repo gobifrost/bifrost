@@ -248,17 +248,18 @@ function handleAuthFailure(): void {
 		}
 		return;
 	}
-	const currentPath = window.location.pathname;
+	const { pathname, search, hash } = window.location;
 	if (
 		!loginRedirectStarted &&
-		currentPath !== "/login" &&
-		currentPath !== "/setup" &&
-		!currentPath.startsWith("/auth/callback")
+		pathname !== "/login" &&
+		pathname !== "/setup" &&
+		!pathname.startsWith("/auth/callback")
 	) {
 		// Location remains on the protected page until navigation commits. Other
 		// failed requests must not restart that pending navigation.
 		loginRedirectStarted = true;
-		window.location.href = `/login?returnTo=${encodeURIComponent(currentPath)}`;
+		const returnTo = `${pathname}${search}`;
+		window.location.href = `/login?returnTo=${encodeURIComponent(returnTo)}${hash}`;
 	}
 }
 

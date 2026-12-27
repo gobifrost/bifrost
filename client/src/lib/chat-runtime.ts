@@ -866,6 +866,18 @@ function applyToolResult(
 	const result = chunk.tool_result.result;
 	const isPlatformJob = isPlatformJobResult(result);
 	const keepRunning = isPlatformJob && isNonterminalPlatformJobResult(result);
+	const viewerResult = chunk.tool_result.error
+		? {
+				error: chunk.tool_result.error,
+				result,
+				...(chunk.tool_result.error_type
+					? { error_type: chunk.tool_result.error_type }
+					: {}),
+				...(chunk.tool_result.metadata
+					? { metadata: chunk.tool_result.metadata }
+					: {}),
+			}
+		: result;
 
 	projection.messages[messageIndex] = {
 		...existing,
@@ -874,9 +886,7 @@ function applyToolResult(
 			: chunk.tool_result.error
 				? "error"
 				: "completed",
-		tool_result: chunk.tool_result.error
-			? { error: chunk.tool_result.error }
-			: result,
+		tool_result: viewerResult,
 		subagent: chunk.tool_result.subagent ?? existing.subagent,
 		duration_ms: chunk.tool_result.duration_ms ?? existing.duration_ms,
 		sequence: Math.max(existing.sequence, sequence),
@@ -1011,6 +1021,24 @@ function applyError(
 	run.streaming_message_id = null;
 }
 
+function removeOtherSyntheticAssistantMessages(
+	projection: ChatProjection,
+	run: ChatRunProjection,
+): void {
+	const keepId = run.assistant_message_id;
+	if (!keepId) return;
+
+	projection.messages = projection.messages.filter(
+		(message) =>
+			!(
+				message.role === "assistant" &&
+				message.run_id === run.run_id &&
+				message.id.startsWith("synthetic:") &&
+				message.id !== keepId
+			),
+	);
+}
+
 function applyDone(
 	projection: ChatProjection,
 	run: ChatRunProjection,
@@ -1039,6 +1067,8 @@ function applyDone(
 			terminalStatus !== "failed" &&
 			terminalStatus !== "cancelled",
 	);
+
+	removeOtherSyntheticAssistantMessages(projection, run);
 
 	run.status = terminalStatus;
 }

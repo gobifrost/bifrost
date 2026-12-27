@@ -273,3 +273,75 @@ These hooks are compatible SDK additions. Apps need a binding/package update
 and an App build when their source starts importing newly added exports. Existing
 imports receive compatible implementation fixes from the hosted SDK on reload.
 The wire-contract version changes only for an intentional wire break.
+
+### Conditional File Uploads and Signed Link Lifetimes
+
+Use `files.upload(path, file, { location, createOnly: true })` to avoid
+overwriting an existing S3 object. Python callers use `create_only=True` on
+`files.upload` or `files.get_signed_url`. The single and batch signing APIs
+accept `create_only` on PUT requests. Pass every returned header to storage.
+The S3 signature includes `If-None-Match: *`. A conflicting PUT fails before
+the browser records upload completion. Azure signed uploads reject this option.
+Verify conditional PUT support on your S3-compatible backend before enabling it.
+
+The option applies to the individual upload. Anyone with ordinary write access
+can still request a regular PUT. For controlled authoring, keep write permission
+with trusted server code, verify the caller and target, generate a fresh unique
+key and issue only a conditional upload. Recheck permissions and the stored
+object before publishing a read grant. Deleting an object while the URL remains
+valid allows the key to be created again. Keep abandoned keys unpublished and
+defer cleanup until outstanding uploads have expired.
+
+Set `max_signed_url_ttl` to a number of seconds from 1 to 604800 on an inline
+file policy rule to cap signed GETs for read or PUTs for write. The shortest
+cap for that action on the selected prefix applies across all its rules,
+including when another rule authorizes access. Configure more specific prefixes
+individually. A shorter client expiry is preserved. Check the returned
+`expiresIn` for the effective lifetime. A signed URL remains usable by anyone
+who holds it until expiration, even if the original user's permissions change.
+
+### Use a Readable Table Row as a File Grant
+
+A file policy can require a unique row in the same installation and organization
+scope. This example matches both the path and location and requires an active
+owner organization. The caller must be allowed to read the matching row.
+
+```yaml
+policies:
+  - name: registered_attachment
+    actions: [read, list]
+    max_signed_url_ttl: 60
+    when:
+      exists:
+        table: attachments
+        active_organization_field: organization_id
+        where:
+          and:
+            - eq: [{row: storage_location}, {subject: location}]
+            - eq: [{row: storage_path}, {subject: path}]
+```
+
+On the attachment table, a read rule can check its parent by ID. Include
+ownership and restriction fields in the match to deny stale attachments.
+Use this condition alongside the attachment's existing read requirements.
+
+```yaml
+exists:
+  table: documents
+  where:
+    and:
+      - eq: [{row: id}, {subject: parent_id}]
+      - eq: [{row: organization_id}, {subject: organization_id}]
+      - eq: [{row: restricted}, {subject: restricted}]
+```
+
+Use positive conditions at the root or inside `and` and `or`. File rules
+are alternatives, so review every allow rule and more specific prefix.
+Only trusted code should write grant rows or change the association. Never reuse
+record IDs or object keys for different content. A lookup checks the current
+record and cannot distinguish a replacement with the same ID and fields.
+
+The `user` fields `organization_created_at` (UTC ISO 8601) and
+`organization_is_active` refer to the caller's home organization. A provider
+user's home organization can differ from the owner of a file. Use
+`active_organization_field` to check the owner on the matching row.

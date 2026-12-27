@@ -3,13 +3,13 @@
 # Multi-stage build for efficient image size
 
 # Use the same supported Node runtime for every App build surface.
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node-toolchain
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node-toolchain
 
 # =============================================================================
 # Stage 1: Builder
 # =============================================================================
 # Python security patch: interpreter denylist and patched bundled pip.
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 
 WORKDIR /app
 
@@ -19,28 +19,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy dependency manifests and install.
-# We install from requirements.lock with --require-hashes so every transitive
-# dep is pinned by sha256, satisfying Scorecard's Pinned-Dependencies check.
-# pyproject.toml is the human-edited source; regen instructions are in
-# the header of requirements.lock.
-#
-# requirements.lock is the runtime-only closure: test/debug packages live
-# in requirements-dev.lock (installed by dev/CI images) and never ship in this
-# production image. See [project.optional-dependencies] in pyproject.toml
-# (issue #1379).
-#
-# We deliberately do NOT run `pip install --upgrade pip` first — Scorecard
-# flags unpinned `pip install <pkg>` invocations. The bundled pip already
-# supports --require-hashes (>= 8.0).
-COPY pyproject.toml requirements.lock ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock
+# Keep the installer outside /usr/local, which is copied to the runtime.
+COPY requirements-uv.lock ./
+RUN python -m pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: \
+    --target /opt/uv -r requirements-uv.lock
+
+# Install the hashed runtime dependencies with bytecode ready for startup.
+COPY requirements.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_LINK_MODE=copy /opt/uv/bin/uv pip install --system --require-hashes --compile-bytecode \
+    -r requirements.lock
 
 # =============================================================================
 # Stage 2: Runtime
 # =============================================================================
 # Python security patch: interpreter denylist and patched bundled pip.
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 WORKDIR /app
 ARG BIFROST_VERSION=unknown
@@ -144,6 +138,7 @@ COPY client/src/lib/app-sdk/provider.tsx \
      client/src/lib/app-sdk/brand-palette.ts \
      client/src/lib/app-sdk/bifrost-header.tsx \
      client/src/lib/app-sdk/errors.ts \
+     client/src/lib/app-sdk/connection-error.ts \
      client/src/lib/app-sdk/hosted-binding.tsx \
      client/src/lib/app-sdk/hosted-contract.ts \
      client/src/lib/app-sdk/hosted-loader.ts \

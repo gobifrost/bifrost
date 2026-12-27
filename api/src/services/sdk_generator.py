@@ -757,42 +757,6 @@ def generate_sdk_from_url(
     logger.info(f"Loading OpenAPI spec from {log_safe(spec_url)}")
     spec = load_spec_from_url(spec_url)
 
-    return _generate_sdk_result(spec, integration_name, auth_type, module_name)
-
-
-def generate_sdk_from_content(
-    content: str,
-    content_type: str,
-    integration_name: str,
-    auth_type: AuthType,
-    module_name: str | None = None,
-) -> SDKGeneratorResult:
-    """
-    Generate SDK from OpenAPI spec content.
-
-    Args:
-        content: Raw OpenAPI spec content
-        content_type: "json" or "yaml"
-        integration_name: Name of the Bifrost integration
-        auth_type: Authentication type
-        module_name: Optional module name
-
-    Returns:
-        SDKGeneratorResult with generated code and metadata
-    """
-    logger.info("Parsing OpenAPI spec from provided content")
-    spec = load_spec_from_content(content, content_type)
-
-    return _generate_sdk_result(spec, integration_name, auth_type, module_name)
-
-
-def _generate_sdk_result(
-    spec: dict,
-    integration_name: str,
-    auth_type: AuthType,
-    module_name: str | None,
-) -> SDKGeneratorResult:
-    """Internal helper to generate SDK and build result."""
     code, final_module_name = generate_sdk(spec, integration_name, auth_type, module_name)
 
     title = spec.get("info", {}).get("title", "API")

@@ -109,6 +109,7 @@ class TestOAuthConnectionCRUD:
     ):
         headers = secrets_reader_platform_admin.headers
         connection_url = f"/api/oauth/connections/{test_integration['id']}"
+        redirect_uri = "https://fixture-oauth.example.test/callback"
         profile = e2e_client.post(
             "/api/admin/workload-identities",
             headers=headers,
@@ -127,20 +128,36 @@ class TestOAuthConnectionCRUD:
             headers=headers,
             json={
                 "integration_id": test_integration["id"],
-                "oauth_flow_type": "client_credentials",
-                "client_id": "fixture-workload-client",
-                "assertion_source_id": profile.json()["id"],
+                "oauth_flow_type": "authorization_code",
+                "client_id": "fixture-authorization-client",
+                "client_secret": "fixture-authorization-secret",
+                "authorization_url": "https://fixture-oauth.example.test/oauth/authorize",
+                "token_url": "https://fixture-oauth.example.test/oauth/token",
             },
         )
         assert created.status_code == 201, created.text
         try:
+            authorized = e2e_client.post(
+                f"{connection_url}/authorize", headers=headers, params={"redirect_uri": redirect_uri},
+            )
+            assert authorized.status_code == 200, authorized.text
+            state = authorized.json()["state"]
+            updated = e2e_client.put(
+                connection_url,
+                headers=headers,
+                json={
+                    "oauth_flow_type": "client_credentials",
+                    "assertion_source_id": profile.json()["id"],
+                },
+            )
+            assert updated.status_code == 200, updated.text
             refreshed = e2e_client.post(f"{connection_url}/refresh", headers=headers)
             assert refreshed.status_code == 200, refreshed.text
             assert refreshed.json()["success"] is True
             stale_callback = e2e_client.post(
                 f"/api/oauth/callback/{test_integration['id']}",
                 headers=headers,
-                json={"code": "unused-test-code", "redirect_uri": "https://fixture-oauth.example.test/callback"},
+                json={"code": "unused-test-code", "redirect_uri": redirect_uri, "state": state},
             )
             assert stale_callback.status_code == 409, stale_callback.text
             saved = e2e_client.get(connection_url, headers=headers)

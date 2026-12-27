@@ -78,8 +78,9 @@ async def update_roi_settings(
     await db.commit()
 
     logger.info(
-        f"ROI settings updated by {user.email}: "
-        f"time_saved_unit={log_safe(request.time_saved_unit)}, value_unit={log_safe(request.value_unit)}"
+        "ROI settings updated: time_saved_unit=%s, value_unit=%s",
+        log_safe(request.time_saved_unit), log_safe(request.value_unit),
+        extra={"user_id": user.user_id},
     )
 
     return ROISettingsResponse(

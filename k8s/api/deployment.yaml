@@ -9,6 +9,7 @@ metadata:
     app.kubernetes.io/part-of: bifrost
 spec:
   replicas: 2
+  minReadySeconds: 5
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -84,7 +85,7 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
-      # Shutdown budget: preStop (5s) + remote executor drain (300s) + cleanup margin (5s)
+      # Shutdown budget: preStop (5s) + in-flight requests (300s) + cleanup margin (5s)
       terminationGracePeriodSeconds: 310
       # Run as non-root user (matches Dockerfile)
       securityContext:

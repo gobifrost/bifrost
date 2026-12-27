@@ -34,6 +34,25 @@ export type SolutionConfigStatus =
 	components["schemas"]["SolutionConfigStatus"];
 export type SolutionInstallPreview =
 	components["schemas"]["SolutionInstallPreview"];
+export class SolutionPermissionError extends Error {
+	constructor(
+		readonly missing: components["schemas"]["SolutionMissingPermission"][],
+		message = "The Solution requires additional permissions.",
+	) {
+		super(message);
+	}
+}
+
+function solutionPermissionError(value: unknown): SolutionPermissionError | undefined {
+	if (!value || typeof value !== "object" || !("missing_permissions" in value)) return;
+	const missing = value.missing_permissions;
+	if (!Array.isArray(missing) || missing.length === 0) return;
+	return new SolutionPermissionError(
+		missing as components["schemas"]["SolutionMissingPermission"][],
+		"message" in value && typeof value.message === "string" ? value.message : undefined,
+	);
+}
+
 export type SolutionExistingInstall =
 	components["schemas"]["SolutionExistingInstall"];
 export type SolutionUpgradeDiff = components["schemas"]["SolutionUpgradeDiff"];
@@ -55,8 +74,12 @@ export type OutsideReference = components["schemas"]["OutsideReference"];
 export type SolutionCaptureResponse =
 	components["schemas"]["SolutionCaptureResponse"];
 export type SolutionReadme = components["schemas"]["SolutionReadme"];
-export type SolutionRepoPreviewRequest =
-	components["schemas"]["SolutionRepoPreviewRequest"];
+export type SolutionRepoPreviewRequest = Omit<
+	components["schemas"]["SolutionRepoPreviewRequest"],
+	"allow_sdk_access"
+> & {
+	allow_sdk_access?: boolean;
+};
 export type SolutionDeletionSummary =
 	components["schemas"]["SolutionDeletionSummary"];
 export type SolutionExportJob =
@@ -319,7 +342,7 @@ export async function previewSolutionFromRepo(
 	const { signal } = options;
 	const { data, error } = await apiClient.POST(
 		"/api/solutions/install/preview-repo",
-		{ body, signal },
+		{ body: { ...body, allow_sdk_access: body.allow_sdk_access ?? true }, signal },
 	);
 	if (error) {
 		throw new Error(getErrorMessage(error, "Failed to preview repository"));
@@ -340,9 +363,12 @@ export async function installSolutionFromRepo(
 	const { signal } = options;
 	const { data, error } = await apiClient.POST(
 		"/api/solutions/install/from-repo",
-		{ body, signal },
+		{ body: { ...body, allow_sdk_access: body.allow_sdk_access ?? true }, signal },
 	);
 	if (error) {
+		const detail = typeof error === "object" && "detail" in error ? error.detail : undefined;
+		const permissionError = solutionPermissionError(detail);
+		if (permissionError) throw permissionError;
 		throw new Error(
 			getErrorMessage(error, "Failed to install from repository"),
 		);
@@ -794,6 +820,9 @@ export async function pollDeployJobToSolution(
 			return getSolution(solutionId, { signal });
 		}
 		if (job.status === "failed") {
+			const permissionError = solutionPermissionError(job.result);
+			if (permissionError) throw permissionError;
+
 			const message = job.error || "Install failed";
 			const err = new Error(message) as Error & { status?: number };
 			// Build-gate refusals now surface as a failed job; re-attach a 409 so the
@@ -834,6 +863,7 @@ export async function installSolution(
 		replaceData?: boolean;
 		password?: string;
 		reactivate?: boolean;
+		allowSdkAccess?: boolean;
 	},
 	options: RequestOptions = {},
 ): Promise<Solution> {
@@ -846,6 +876,7 @@ export async function installSolution(
 		replaceData,
 		password,
 		reactivate,
+		allowSdkAccess,
 	} = params;
 	const formData = new FormData();
 	formData.append("file", file);
@@ -854,6 +885,8 @@ export async function installSolution(
 	if (replaceSecrets) formData.append("replace_secrets", "true");
 	if (replaceData) formData.append("replace_data", "true");
 	if (password) formData.append("password", password);
+	if (allowSdkAccess !== undefined)
+		formData.append("allow_sdk_access", String(allowSdkAccess));
 
 	const query = new URLSearchParams();
 	if (force) query.set("force", "true");
@@ -872,6 +905,12 @@ export async function installSolution(
 		signal: options.signal,
 	});
 	if (!response.ok) {
+		if (response.status === 403) {
+			const body: unknown = await response.clone().json().catch(() => undefined);
+			const detail = body && typeof body === "object" && "detail" in body ? body.detail : undefined;
+			const permissionError = solutionPermissionError(detail);
+			if (permissionError) throw permissionError;
+		}
 		const err = new Error(
 			await parseUploadError(
 				response,

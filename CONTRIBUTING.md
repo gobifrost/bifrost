@@ -23,6 +23,12 @@ A bug report does not need a PR. A PR needs the same relevance and evidence as a
 Issues track reported problems and proposals; their existence, labels, assignment, or lack of rejection does not place them on the roadmap. Maintainers may decline work outside this scope without exhaustively investigating every hypothetical claim.
 
 
+A designated maintainer agent may select an existing submission for bounded maintenance after independently tracing a defect to a supported task, establishing its practical impact, and verifying the repair with a focused regression test. Record the affected task, evidence, and decision in the review record. This applies even when an audit first identified the defect. Selection covers only the verified repair. It does not invite further automated submissions.
+
+A designated maintainer agent may also select, edit and merge bounded housekeeping in an existing submission without a separate invitation or defect report. Identify the maintenance benefit, such as removing unreachable code or keeping one implementation of duplicated logic. Trace callers, dynamic registration, serialized data, external SDK and CLI use, and deployment consumers as applicable. Verify equivalent behavior with focused tests and preserve coverage of live paths. Review each batch independently and record the evidence. Narrow or repair changes that mix cleanup with behavior changes. Uncertain compatibility requires review before removal. This discretion does not invite automated sweeps or speculative rewrites.
+
+Prioritize verified security repairs immediately through the private security process. For performance work, identify the affected workload or existing regression and measure before and after under representative conditions. Run relevant performance tests for repairs that could affect throughput, latency, or resource use. Preserve supported contracts and upgrade paths. A durable compatible fix may proceed. Discuss breaking changes, new features, and UI or interaction design decisions with a maintainer before implementation. Restoring established behavior without a design change is routine maintenance.
+
 ## Before you open a PR
 
 - [ ] Dev stack is running (`./debug.sh`) and your change works end-to-end in the browser at `http://localhost:3000`.
@@ -48,7 +54,7 @@ All work ships with tests. The full matrix of what goes where lives in [`CLAUDE.
 Some areas of the codebase need a higher bar — auth, execution engine, multi-tenancy filters, migrations, secrets, manifest round-trip, audit logging. The canonical list (with rationale and reviewer focus areas) is [`.claude/skills/reviewing-prs/sensitive-paths.md`](./.claude/skills/reviewing-prs/sensitive-paths.md).
 
 If your change touches any of those, expect:
-- A manual review regardless of PR size.
+- An independent, focused review of the affected boundaries regardless of PR size. A designated maintainer agent can perform this review. Required GitHub approvals and explicit holds still apply.
 - A reviewer asking about tests for the specific failure mode, not just "does it compile."
 - Higher scrutiny on any code path that could cross tenant boundaries, leak secrets, or skip an audit.
 

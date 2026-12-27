@@ -3,15 +3,13 @@ import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
-	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
 	useUpdateSubscription,
@@ -19,24 +17,11 @@ import {
 } from "@/services/events";
 import { useWorkflows } from "@/hooks/useWorkflows";
 import { InputMappingForm } from "@/components/events/InputMappingForm";
+import { cleanInputMapping } from "./input-mapping";
+import { EventFormFooter } from "./EventFormFooter";
 import type { components } from "@/lib/v1";
 
 type WorkflowMetadata = components["schemas"]["WorkflowMetadata"];
-
-/**
- * Remove entries where value is undefined, null, or empty string.
- * Returns undefined if no non-empty values remain.
- */
-function cleanInputMapping(
-	mapping: Record<string, unknown>,
-): Record<string, unknown> | undefined {
-	const cleaned = Object.fromEntries(
-		Object.entries(mapping).filter(
-			([, v]) => v !== undefined && v !== null && v !== "",
-		),
-	);
-	return Object.keys(cleaned).length > 0 ? cleaned : undefined;
-}
 
 interface EditSubscriptionDialogProps {
 	subscription: EventSubscription | null;
@@ -201,23 +186,11 @@ function EditSubscriptionDialogContent({
 				</fieldset>
 			</div>
 
-			<DialogFooter className="shrink-0 border-t pt-4">
-				<Button
-					type="button"
-					variant="outline"
-					className="min-h-11"
-					disabled={isLoading}
-					onClick={() => onOpenChange(false)}
-				>
-					Cancel
-				</Button>
-				<Button type="submit" className="min-h-11" disabled={isLoading}>
-					{isLoading && (
-						<Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
-					)}
-					Save Changes
-				</Button>
-			</DialogFooter>
+			<EventFormFooter
+				submitLabel="Save Changes"
+				pending={isLoading}
+				onCancel={() => onOpenChange(false)}
+			/>
 		</form>
 	);
 }

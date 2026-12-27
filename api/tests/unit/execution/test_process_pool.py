@@ -730,6 +730,17 @@ class TestProcessPoolManagerRouting:
 class TestDangerousMemory:
     """Only dangerous memory stops a run, and then the one that grew most."""
 
+    @pytest.fixture(autouse=True)
+    def _no_live_child(self, monkeypatch):  # type: ignore[no-untyped-def]
+        # These handles have no real child behind them. Without this, the
+        # final sample in _attach_resource_peaks reads whatever runs as the
+        # sampler's PID (the test runner itself, as PID 1 in the container),
+        # so the reported growth depended on the suite's own memory.
+        from src.services.execution import cpu_sampler
+
+        monkeypatch.setattr(cpu_sampler, "read_proc_status_rss", lambda pid: None)
+        monkeypatch.setattr(cpu_sampler, "read_proc_stat", lambda pid: None)
+
     def _busy(self, pool, name: str, growth_mib: int):  # type: ignore[no-untyped-def]
         from src.services.execution.cpu_sampler import CPUSampler
 
@@ -1163,7 +1174,8 @@ class TestProcessPoolManagerResultHandling:
         assert handle.result_reported is True
 
     @pytest.mark.asyncio
-    async def test_handle_result_calls_callback(self):
+    @pytest.mark.parametrize("reported_id", ["exec-123", "different-execution"])
+    async def test_handle_result_calls_callback(self, reported_id):
         """Should forward result to callback."""
         callback = AsyncMock()
         pool = ProcessPoolManager(on_result=callback)
@@ -1190,14 +1202,23 @@ class TestProcessPoolManagerResultHandling:
 
         result_data = {
             "type": "result",
-            "execution_id": "exec-123",
+            "execution_id": reported_id,
             "success": True,
             "result": {"data": "value"},
         }
 
         await pool._handle_result(handle, result_data)
 
-        callback.assert_called_once_with({**result_data, "sync": True})
+        callback.assert_awaited_once()
+        result = callback.await_args.args[0]
+        assert result["execution_id"] == "exec-123"
+        assert result["sync"] is True
+        if reported_id == "exec-123":
+            assert result == {**result_data, "sync": True}
+        else:
+            assert result["success"] is False
+            assert result["error_type"] == "ResultIdentityMismatch"
+            assert "result" not in result
 
     @pytest.mark.asyncio
     async def test_handle_result_relays_child_spans_and_strips_them(self):

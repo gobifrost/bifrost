@@ -39,19 +39,6 @@ MOVE_PATHS = "bifrost_editor_move_paths"
 MOVE_VERSION = "bifrost_editor_move_version"
 
 
-def compute_git_blob_sha(content: bytes) -> str:
-    """
-    Compute Git blob SHA (how Git identifies file content).
-
-    Git blob SHA = SHA1("blob <size>\\0<content>")
-
-    This is stored in github_sha to enable fast sync comparison
-    without reading file content from S3.
-    """
-    header = f"blob {len(content)}\0".encode()
-    return hashlib.sha1(header + content).hexdigest()
-
-
 class FileOperationsService:
     """Service for individual file operations (read, write, delete, move)."""
 
@@ -64,7 +51,6 @@ class FileOperationsService:
         deactivation: "DeactivationProtectionService",
         file_hash_fn: Callable[[bytes], str],
         content_type_fn: Callable[[str], str],
-        platform_entity_detector_fn: Callable[[str, bytes], str | None],
         extract_metadata_fn,
         remove_metadata_fn,
     ):
@@ -79,7 +65,6 @@ class FileOperationsService:
             deactivation: DeactivationProtectionService instance
             file_hash_fn: Function to compute content hash
             content_type_fn: Function to guess content type
-            platform_entity_detector_fn: Function to detect platform entity type
             extract_metadata_fn: Function to extract metadata
             remove_metadata_fn: Function to remove metadata
         """
@@ -90,7 +75,6 @@ class FileOperationsService:
         self._deactivation = deactivation
         self._compute_hash = file_hash_fn
         self._guess_content_type = content_type_fn
-        self._detect_platform_entity_type = platform_entity_detector_fn
         self._extract_metadata = extract_metadata_fn
         self._remove_metadata = remove_metadata_fn
 
@@ -316,10 +300,12 @@ class FileOperationsService:
                 logger.warning(f"Failed to mark repo dirty: {e}")
 
         # Broadcast file_push event for watch mode sync
+        from src.core.request_context import get_request_user, get_request_session_id
+
+        req_user = get_request_user()
         try:
             from src.core.pubsub import publish_file_activity
-            from src.core.request_context import get_request_user, get_request_session_id
-            req_user = get_request_user()
+
             await publish_file_activity(
                 user_id=req_user.user_id if req_user else updated_by,
                 user_name=req_user.user_name if req_user else updated_by,
@@ -333,8 +319,8 @@ class FileOperationsService:
             )
 
         logger.info(
-            f"File written: {log_safe(path)} ({size_bytes} bytes) by "
-            f"{log_safe(updated_by)}"
+            "File written: %s (%s bytes)", log_safe(path), size_bytes,
+            extra={"user_id": req_user.user_id if req_user else None},
         )
         return WriteResult(
             file_record=None,

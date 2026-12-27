@@ -39,13 +39,21 @@ from bifrost.solution_jobs import (
 from shared.app_build_errors import AppBuildMemoryError
 from shared.logo_processing import is_logo_thumbnail_version
 from shared.role_membership import effective_role_holders
-from shared.solution_git_sources import clone_solution_repository, list_sources, resolve_credentials
+from shared.solution_git_sources import (
+    clone_solution_repository,
+    list_repository_references,
+    resolve_tracking_ref,
+    validate_delivery,
+    verify_checkout,
+    list_sources,
+    resolve_credentials,
+)
 from src.core.auth import Context, CurrentActiveUser
 from src.core.principal import UserPrincipal
 from shared.models import (
     SolutionDevContextRequest, SolutionDevContextResponse,
     SolutionAppBuildLookup, SolutionAppBuildMatches,
-    SolutionGitSources,
+    SolutionGitReferences, SolutionGitSources,
 )
 from src.models.contracts.applications import (
     ApplicationSdkUpdateSkipped,
@@ -169,7 +177,12 @@ from src.services.solutions.export_jobs import (
     public_job,
 )
 from src.services.operation_catalog import operation_route
-from src.services.authorization.enforce import load_caller, permitted_organizations, require_permission, user_reach
+from src.services.authorization.enforce import Caller, load_caller, permitted_organizations, require_permission, user_reach
+from src.services.solutions.deploy_authorization import (
+    SolutionPermissionPrecheckFailed,
+    require_solution_permissions,
+    solution_missing_permissions,
+)
 from src.services.solutions.authorization import (
     authorize_backup_archive, authorize_scope, authorize_solution, original_organization, original_user_id,
 )
@@ -310,8 +323,16 @@ async def preview_workspace_import(
             planned = await WorkspaceBundlePlanner(
                 ctx.db, preview_id=preview_id, organization_id=scope_org_id,
             ).plan(projection)
+            from src.services.solutions.connection_requirements import (
+                inspect_connection_requirements,
+            )
+
+            requirements = await inspect_connection_requirements(
+                ctx.db, list(projection.connection_schemas), scope_org_id
+            )
             preview = planned.preview.model_copy(update={
                 "preview_token": str(preview_id), "package_sha256": digest,
+                "connection_requirements": requirements,
             })
             await storage.stage_metadata({
                 "requested_by": str(original_user_id(caller)),
@@ -440,6 +461,13 @@ async def _stage_workspace_preview(
         planned = await WorkspaceBundlePlanner(
             ctx.db, preview_id=preview_id, organization_id=organization_id,
         ).plan(projection)
+        from src.services.solutions.connection_requirements import (
+            inspect_connection_requirements,
+        )
+
+        requirements = await inspect_connection_requirements(
+            ctx.db, list(projection.connection_schemas), organization_id
+        )
         preview = planned.preview.model_copy(update={
             "preview_token": str(preview_id),
             "package_sha256": digest,
@@ -448,6 +476,7 @@ async def _stage_workspace_preview(
             "git_ref": git_ref,
             "repo_subpath": repo_subpath,
             "resolved_commit": resolved_commit,
+            "connection_requirements": requirements,
         })
         await storage.stage_metadata({
             "requested_by": str(original_user_id(caller)),
@@ -723,15 +752,28 @@ async def create_solution(body: SolutionCreate, ctx: Context, user: CurrentActiv
                 "pass organization_id, or null for a global install)",
             )
 
-    await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    caller = await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    await validate_delivery(ctx.db, body.git_source_id, org_id, body.git_repo_url, body.git_tracking,
+                            body.git_ref, body.git_auto_deploy, body.git_connected)
+    if body.git_source_id:
+        if not body.git_repo_url:
+            raise HTTPException(422, "Select a repository for this connection.")
+        await resolve_credentials(ctx.db, body.git_source_id, org_id, body.git_repo_url)
+    if body.git_auto_deploy != "off":
+        await authorize_scope(ctx.db, user, org_id, "solutions.deploy")
     row = SolutionORM(
         slug=body.slug,
         name=body.name,
         organization_id=org_id,
         allow_outbound_access=body.allow_outbound_access,
         allow_inbound_access=body.allow_inbound_access,
+        allow_sdk_access=body.allow_sdk_access,
         git_connected=body.git_connected,
         git_repo_url=body.git_repo_url,
+        git_source_id=body.git_source_id,
+        git_tracking=body.git_tracking,
+        git_auto_deploy=body.git_auto_deploy,
+        git_auto_deploy_user_id=original_user_id(caller) if body.git_auto_deploy != "off" else None,
         repo_subpath=body.repo_subpath,
         git_ref=body.git_ref,
     )
@@ -880,6 +922,20 @@ async def available_git_sources(ctx: Context, user: CurrentActiveUser, organizat
     scope = original_organization(caller) if organization_id is None else await _resolve_workspace_scope_org(ctx.db, organization_id)
     await authorize_scope(ctx.db, user, scope, "solutions.readwrite")
     return SolutionGitSources(sources=await list_sources(ctx.db, scope))
+
+
+@router.get("/git-references", response_model=SolutionGitReferences)
+async def available_git_references(
+    repository_url: str,
+    ctx: Context,
+    user: CurrentActiveUser,
+    source_id: UUID | None = None,
+    organization_id: str | None = None,
+) -> SolutionGitReferences:
+    """List public or explicitly allowlisted Solution checkout references."""
+    scope = original_organization(await load_caller(ctx.db, user)) if organization_id is None else await _resolve_workspace_scope_org(ctx.db, organization_id)
+    await authorize_scope(ctx.db, user, scope, "solutions.readwrite")
+    return await list_repository_references(ctx.db, source_id, scope, repository_url)
 
 
 @router.get("", response_model=SolutionsList, summary="List Solution installs (admin only)", **operation_route("solutions.list"))
@@ -1734,9 +1790,8 @@ async def _access_details_by_entity(
     junction: type,
     fk_col: str,
     entity_ids: list[UUID],
-    entity_organization_ids: dict[UUID, UUID | None],
 ) -> dict[UUID, tuple[list[UUID], list[str], list[SolutionAccessUserSummary]]]:
-    """Return role bindings and target-scoped holders for solution entities."""
+    """Return role bindings and their direct and inherited holders."""
     if not entity_ids:
         return {}
 
@@ -1756,22 +1811,17 @@ async def _access_details_by_entity(
 
     role_ids_by_entity: dict[UUID, list[UUID]] = {}
     role_names_by_entity: dict[UUID, list[str]] = {}
-    role_ids_by_target: dict[UUID | None, set[UUID]] = {}
+    all_role_ids: set[UUID] = set()
     for entity_id, role_id, role_name in rows:
         role_ids_by_entity.setdefault(entity_id, [])
         role_names_by_entity.setdefault(entity_id, [])
         if role_id not in role_ids_by_entity[entity_id]:
             role_ids_by_entity[entity_id].append(role_id)
             role_names_by_entity[entity_id].append(role_name)
-            role_ids_by_target.setdefault(entity_organization_ids[entity_id], set()).add(role_id)
+            all_role_ids.add(role_id)
 
-    holders_by_target = {
-        organization_id: await effective_role_holders(ctx.db, role_ids, organization_id)
-        for organization_id, role_ids in role_ids_by_target.items()
-    }
-    holder_ids = set().union(
-        *(holder_ids for holders in holders_by_target.values() for holder_ids in holders.values())
-    )
+    holders = await effective_role_holders(ctx.db, all_role_ids)
+    holder_ids = set().union(*holders.values())
     user_rows = (
         (await ctx.db.execute(select(User).where(User.id.in_(holder_ids)))).scalars().all()
         if holder_ids
@@ -1781,7 +1831,6 @@ async def _access_details_by_entity(
 
     users_by_entity: dict[UUID, list[SolutionAccessUserSummary]] = {}
     for entity_id, role_ids in role_ids_by_entity.items():
-        holders = holders_by_target[entity_organization_ids[entity_id]]
         seen: set[UUID] = set()
         users: list[SolutionAccessUserSummary] = []
         for role_id in role_ids:
@@ -1814,7 +1863,6 @@ async def _workflow_summaries(ctx: Context, *where) -> list[SolutionEntitySummar
     rows = (await ctx.db.execute(select(Workflow).where(*where).order_by(Workflow.name))).scalars().all()
     access = await _access_details_by_entity(
         ctx, WorkflowRole, "workflow_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -1854,7 +1902,6 @@ async def _app_summaries(ctx: Context, *where) -> list[SolutionEntitySummary]:
     ).scalars().all()
     access = await _access_details_by_entity(
         ctx, AppRole, "app_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -1887,7 +1934,6 @@ async def _form_summaries(ctx: Context, *where) -> list[SolutionEntitySummary]:
     rows = (await ctx.db.execute(select(Form).where(*where).order_by(Form.name))).scalars().all()
     access = await _access_details_by_entity(
         ctx, FormRole, "form_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -1925,7 +1971,6 @@ async def _agent_summaries(ctx: Context, *where) -> list[SolutionEntitySummary]:
     ).scalars().all()
     access = await _access_details_by_entity(
         ctx, AgentRole, "agent_id", [row.id for row in rows],
-        {row.id: row.organization_id for row in rows},
     )
     summaries: list[SolutionEntitySummary] = []
     for row in rows:
@@ -2159,6 +2204,31 @@ async def update_solution(
                 detail="git_ref must be a branch or tag when provided.",
             )
 
+    coordinates = {"git_source_id", "git_repo_url", "repo_subpath", "git_ref", "git_tracking", "organization_id"}
+    changed = any(key in fields and fields[key] != getattr(sol, key) for key in coordinates)
+    delivery_changed = changed or "git_auto_deploy" in fields or "git_connected" in fields
+    connected = fields.get("git_connected", sol.git_connected)
+    if not connected and delivery_changed:
+        fields.update(git_auto_deploy="off", git_tracking="ref")
+    elif sol.git_tracking == "latest_release" and fields.get("git_ref") and "git_tracking" not in fields:
+        # Older clients can select a fixed ref but cannot consent to automatic delivery.
+        fields.update(git_tracking="ref", git_auto_deploy="off")
+    if fields.get("git_tracking") == "latest_release" and "git_ref" not in fields:
+        fields["git_ref"] = None
+    tracking = fields.get("git_tracking", sol.git_tracking)
+    frequency = fields.get("git_auto_deploy", sol.git_auto_deploy)
+    if delivery_changed:
+        await validate_delivery(ctx.db, source_id, source_scope, source_url, tracking,
+                                fields.get("git_ref", sol.git_ref), frequency, connected)
+        if frequency != "off":
+            caller = await authorize_scope(ctx.db, user, source_scope, "solutions.deploy")
+            fields["git_auto_deploy_user_id"] = original_user_id(caller)
+        else:
+            fields["git_auto_deploy_user_id"] = None
+        fields["git_last_checked_at"] = None
+        if changed or not connected:
+            fields["git_deployed_sha"] = None
+
     try:
         async with solution_write_lock(solution_id):
             if enabling_git_connection:
@@ -2190,12 +2260,18 @@ async def update_solution(
                             "Solution; wait for it to finish before connecting Git."
                         ),
                     )
+            # Switching automation off must work even if GitHub is unavailable.
+            if enabling_git_connection or (connected and delivery_changed and
+                                            ((changed and tracking != "ref") or frequency != "off")):
+                resolved = await resolve_tracking_ref(ctx.db, source_id, source_scope, source_url,
+                                                      tracking, fields.get("git_ref", sol.git_ref))
                 await _validate_solution_git_connection_source(
                     sol,
                     db=ctx.db, source_id=source_id, organization_id=source_scope,
-                    repo_url=repo_url.strip(),
-                    repo_subpath=fields["repo_subpath"],
-                    git_ref=git_ref,
+                    repo_url=source_url.strip(),
+                    repo_subpath=fields.get("repo_subpath", sol.repo_subpath),
+                    git_ref=resolved,
+                    tracking=tracking,
                 )
             scope_changing = (
                 "organization_id" in fields
@@ -2280,6 +2356,7 @@ async def _validate_solution_git_connection_source(
     repo_url: str,
     repo_subpath: str | None,
     git_ref: str | None,
+    tracking: str = "ref",
 ) -> None:
     """Clone and verify the Git source before making an install managed by it."""
     from src.services.solutions.git_sync import (
@@ -2292,6 +2369,7 @@ async def _validate_solution_git_connection_source(
         checkout = Path(tmp)
         try:
             await clone_solution_repository(db, source_id, organization_id, repo_url, checkout, git_ref)
+            verify_checkout(checkout, tracking, git_ref)
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001 - GitPython has varied errors
@@ -2662,6 +2740,9 @@ async def _run_deploy_job(
                         "This install became git-connected before deploy started; "
                         "deploy is disabled (auto-pull is the only writer)."
                     )
+                # Unpacking and validating the bundle can outlast a database
+                # idle-in-transaction timeout, so do it with no transaction open.
+                await db.commit()
                 await _set_phase("validating bundle and applying resources")
                 await _report("Validating Solution bundle", 12)
                 instrumentation = SolutionDeployInstrumentation(
@@ -2677,6 +2758,7 @@ async def _run_deploy_job(
                 # S3 only after the DB is durable — a failed commit changes no running
                 # code (P1-c). Still inside the lock so finalize can't race another deploy.
                 await _set_phase("storing source artifact and runtime files")
+                await result.notify_policy_changes()
                 await result.finalize_s3()
                 await _report("Persisting Solution source index", 98)
                 await db.commit()  # source search index rows written by finalize
@@ -2702,6 +2784,8 @@ async def _run_deploy_job(
             _execute(),
             timeout=DEPLOY_JOB_TIMEOUT_SECONDS,
         )
+    except SolutionPermissionPrecheckFailed as exc:
+        await _set_status("failed", str(exc), result={"missing_permissions": exc.missing})
     except TimeoutError:
         await _set_status("failed", DEPLOY_JOB_TIMEOUT_ERROR)
     except SolutionWriteLockHeld:
@@ -2749,6 +2833,7 @@ async def _run_install_job(
     password: str | None,
     replace_secrets: bool,
     replace_data: bool,
+    allow_sdk_access: bool,
     reactivate: bool,
     progress_callback: Callable[[str, float], Awaitable[None]] | None = None,
     timing_callback: Callable[[str, int], Awaitable[None]] | None = None,
@@ -2826,6 +2911,7 @@ async def _run_install_job(
                     password=password,
                     replace_secrets=replace_secrets,
                     replace_data=replace_data,
+                    allow_sdk_access=allow_sdk_access,
                     reactivate=reactivate,
                 )
             await _report("Finalizing Solution installation", 98)
@@ -2835,6 +2921,8 @@ async def _run_install_job(
             _execute(),
             timeout=DEPLOY_JOB_TIMEOUT_SECONDS,
         )
+    except SolutionPermissionPrecheckFailed as exc:
+        await _set_status("failed", str(exc), result={"missing_permissions": exc.missing})
     except TimeoutError:
         await _set_status("failed", DEPLOY_JOB_TIMEOUT_ERROR)
     except InactiveInstallExists as exc:
@@ -2922,6 +3010,12 @@ async def deploy_solution(
     zip_path = await _spool_upload_to_temp(file, prefix="bifrost-solution-deploy-")
     try:
         preview = preview_zip_path(zip_path, enqueue=True)
+        await require_solution_permissions(
+            ctx.db, caller, preview, organization_id=solution.organization_id, existing=solution
+        )
+    except SolutionPermissionPrecheckFailed as exc:
+        _cleanup_file(zip_path)
+        raise exc.as_http_error() from exc
     except (ValueError, zipfile.BadZipFile) as exc:
         _cleanup_file(zip_path)
         raise HTTPException(
@@ -3195,12 +3289,15 @@ async def sync_solution(
 
 
 async def _preview_to_dto(
-    ctx: Context, result: "PreviewResult", org_id: UUID | None
+    ctx: Context, result: "PreviewResult", org_id: UUID | None, caller: Caller
 ) -> SolutionInstallPreview:
     """Assemble the install-plan DTO from a parsed workspace: detect an existing
     install for upgrade routing, then return the SolutionInstallPreview. Shared
     by the zip-upload and git-repo preview endpoints (no DB write)."""
     from src.services.solutions.zip_install import compute_upgrade_diff, find_install
+    from src.services.solutions.connection_requirements import (
+        inspect_connection_requirements,
+    )
 
     existing_install: SolutionExistingInstall | None = None
     diff: SolutionUpgradeDiff | None = None
@@ -3209,7 +3306,11 @@ async def _preview_to_dto(
         if result.slug
         else None
     )
-    if existing is not None:
+    missing_permissions = await solution_missing_permissions(
+        ctx.db, caller, result, organization_id=org_id, existing=existing,
+        restores_backup=result.requires_password,
+    )
+    if existing is not None and not missing_permissions:
         # Read-only lookups of the install's current solution-owned rows — the
         # preview never writes (no flush/commit anywhere on this path).
         installed: dict[str, list[tuple[UUID, str]]] = {}
@@ -3259,9 +3360,13 @@ async def _preview_to_dto(
         claims=result.claims,
         config_schemas=result.config_schemas,
         connection_schemas=result.connection_schemas,
+        connection_requirements=await inspect_connection_requirements(
+            ctx.db, result.connection_schemas, org_id
+        ),
         existing_install=existing_install,
         diff=diff,
         requires_password=result.requires_password,
+        missing_permissions=missing_permissions,
         readme=result.readme,
     )
 
@@ -3299,7 +3404,7 @@ async def install_preview(
                 detail=f"Invalid organization_id: {organization_id}",
             ) from exc
 
-    await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    caller = await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
     zip_path = await _spool_upload_to_temp(
         file, prefix="bifrost-solution-preview-", max_bytes=MAX_SOLUTION_BACKUP_ARCHIVE_BYTES,
     )
@@ -3313,7 +3418,7 @@ async def install_preview(
     finally:
         _cleanup_file(zip_path)
 
-    return await _preview_to_dto(ctx, result, org_id)
+    return await _preview_to_dto(ctx, result, org_id, caller)
 
 
 @router.post(
@@ -3328,7 +3433,7 @@ async def install_preview_repo(
     the install plan — the same plan the zip preview returns. No DB write."""
     caller = await load_caller(ctx.db, user)
     org_id = body.organization_id if "organization_id" in body.model_fields_set else original_organization(caller)
-    await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
+    caller = await authorize_scope(ctx.db, user, org_id, "solutions.readwrite")
     import tempfile
     from pathlib import Path
 
@@ -3341,7 +3446,12 @@ async def install_preview_repo(
     with tempfile.TemporaryDirectory(prefix="bifrost-repo-preview-") as tmp:
         work = Path(tmp)
         try:
-            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, body.git_ref)
+            await validate_delivery(ctx.db, body.git_source_id, org_id, body.repo_url, body.git_tracking,
+                                    body.git_ref, body.git_auto_deploy, True)
+            resolved = await resolve_tracking_ref(ctx.db, body.git_source_id, org_id, body.repo_url,
+                                                  body.git_tracking, body.git_ref)
+            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, resolved)
+            verify_checkout(work, body.git_tracking, resolved)
         except HTTPException:
             raise
         except Exception as exc:  # GitPython GitCommandError etc.
@@ -3364,7 +3474,7 @@ async def install_preview_repo(
                 f"{body.repo_subpath or '<repo root>'} in {body.repo_url}",
             )
         result = _parse_workspace(root)
-    return await _preview_to_dto(ctx, result, org_id)
+    return await _preview_to_dto(ctx, result, org_id, caller)
 
 
 @router.post(
@@ -3410,7 +3520,12 @@ async def install_from_repo(
     try:
         work = Path(tmp)
         try:
-            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, body.git_ref)
+            await validate_delivery(ctx.db, body.git_source_id, org_id, body.repo_url, body.git_tracking,
+                                    body.git_ref, body.git_auto_deploy, True)
+            resolved = await resolve_tracking_ref(ctx.db, body.git_source_id, org_id, body.repo_url,
+                                                  body.git_tracking, body.git_ref)
+            await clone_solution_repository(ctx.db, body.git_source_id, org_id, body.repo_url, work, resolved)
+            deployed_sha = verify_checkout(work, body.git_tracking, resolved)
         except HTTPException:
             raise
         except Exception as exc:
@@ -3443,6 +3558,12 @@ async def install_from_repo(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Repo has no valid bifrost.solution.yaml (missing slug)",
             )
+        try:
+            await require_solution_permissions(
+                ctx.db, caller, parsed, organization_id=org_id, existing=None
+            )
+        except SolutionPermissionPrecheckFailed as exc:
+            raise exc.as_http_error() from exc
         memory_profile_key = build_solution_memory_profile_key(parsed)
 
         # Fast-path 409 with a clear message for the common sequential case; the
@@ -3462,6 +3583,11 @@ async def install_from_repo(
             git_connected=True,
             git_repo_url=body.repo_url,
             git_source_id=body.git_source_id,
+            git_tracking=body.git_tracking,
+            git_auto_deploy=body.git_auto_deploy,
+            allow_sdk_access=body.allow_sdk_access,
+            git_auto_deploy_user_id=original_user_id(caller) if body.git_auto_deploy != "off" else None,
+            git_deployed_sha=deployed_sha,
             repo_subpath=body.repo_subpath,
             git_ref=body.git_ref,
         )
@@ -3521,6 +3647,7 @@ async def install_solution(
     password: Annotated[str | None, FastapiForm()] = None,
     replace_secrets: Annotated[bool, FastapiForm()] = False,
     replace_data: Annotated[bool, FastapiForm()] = False,
+    allow_sdk_access: Annotated[bool, FastapiForm()] = True,
     force: bool = False,
     reactivate: bool = False,
 ) -> SolutionDeployEnqueued:
@@ -3587,6 +3714,16 @@ async def install_solution(
     try:
         authorize_backup_archive(caller, zip_path, org_id)
         preview = validate_install_zip(zip_path, password=password)
+        assert preview.slug is not None
+        await require_solution_permissions(
+            ctx.db, caller, preview, organization_id=org_id,
+            existing=await find_install(ctx.db, slug=preview.slug, organization_id=org_id),
+            writes_config=bool(values), restores_backup=preview.requires_password,
+            backup_changes=preview.backup_changes,
+        )
+    except SolutionPermissionPrecheckFailed as exc:
+        _cleanup_file(zip_path)
+        raise exc.as_http_error() from exc
     except HTTPException:
         _cleanup_file(zip_path)
         raise
@@ -3640,6 +3777,7 @@ async def install_solution(
                 "password": password,
                 "replace_secrets": replace_secrets,
                 "replace_data": replace_data,
+                "allow_sdk_access": allow_sdk_access,
                 "reactivate": reactivate,
             },
             requested_by_user_id=original_user_id(caller),

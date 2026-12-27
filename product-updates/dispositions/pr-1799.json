@@ -1,0 +1,13 @@
+{
+  "key": "pr:1799",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Corrects GitHub App recovery and inventory refresh so existing installations reflect GitHub repository grants and Workspace Sync stays unselected until explicitly configured.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1799",
+      "https://github.com/gobifrost/bifrost/pull/1797"
+    ]
+  }
+}

@@ -33,6 +33,7 @@ vi.mock("@/services/auditRetention", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { toast } from "sonner";
 import { ApiError } from "@/lib/api-error";
 import { AuditRetentionSettings } from "./AuditRetentionSettings";
 import {
@@ -117,6 +118,7 @@ describe("AuditRetentionSettings", () => {
 		});
 		watchJob.mockReset();
 		stopWatching.mockReset();
+		vi.mocked(toast.success).mockClear();
 	});
 
 	it("loads the windows, what is stored, and the last run", async () => {
@@ -147,6 +149,57 @@ describe("AuditRetentionSettings", () => {
 			}),
 		);
 		expect(previewExpiry).not.toHaveBeenCalled();
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith("Audit retention saved"),
+		);
+	});
+
+	it("keeps events in the database for as little as one day", async () => {
+		const { database } = await renderLoaded();
+
+		fireEvent.change(database, { target: { value: "1" } });
+		fireEvent.blur(database);
+
+		await waitFor(() =>
+			expect(updateRetention).toHaveBeenCalledWith({
+				hot_days: 1,
+				archive_days: 365,
+			}),
+		);
+	});
+
+	it.each(["", "0", "3651"])(
+		"refuses a database window of '%s' days",
+		async (days) => {
+			const { database, archive } = await renderLoaded();
+
+			fireEvent.change(database, { target: { value: days } });
+			fireEvent.blur(database);
+
+			expect(await screen.findByRole("alert")).toHaveTextContent(
+				"Keep events in the database for 1–3,650 days.",
+			);
+			expect(database).toHaveAttribute("aria-invalid", "true");
+			expect(archive).toHaveAttribute("aria-invalid", "false");
+			expect(updateRetention).not.toHaveBeenCalled();
+		},
+	);
+
+	it("blocks edits until a failed load is retried", async () => {
+		const user = userEvent.setup();
+		getRetention.mockRejectedValueOnce(new Error("Offline"));
+		render(<AuditRetentionSettings />);
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't load audit retention settings. Retry before making changes.",
+		);
+		const database = screen.getByLabelText("Keep in database (days)");
+		expect(database).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+
+		await waitFor(() => expect(database).toBeEnabled());
+		expect(database).toHaveValue(90);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
 	it("refuses an archive window shorter than the database window", async () => {
@@ -188,7 +241,9 @@ describe("AuditRetentionSettings", () => {
 		fireEvent.change(archive, { target: { value: "180" } });
 		fireEvent.blur(archive);
 
-		const dialog = await screen.findByRole("alertdialog");
+		const dialog = await screen.findByRole("alertdialog", {
+			name: "Shorten the archive window?",
+		});
 		expect(previewExpiry).toHaveBeenCalledWith(180);
 		expect(dialog).toHaveTextContent(
 			`This permanently deletes 40 events (${formatAuditDay("2025-01-01")}–${formatAuditDay("2025-01-02")}) at the next daily run.`,
@@ -226,6 +281,40 @@ describe("AuditRetentionSettings", () => {
 		await waitFor(() => expect(forever).toBeChecked());
 		expect(archive).toBeDisabled();
 		expect(updateRetention).not.toHaveBeenCalled();
+		await waitFor(() => expect(forever).toHaveFocus());
+	});
+
+	it("queues a real run and keeps quiet about a last run that never happened", async () => {
+		const user = userEvent.setup();
+		getRetention.mockResolvedValue({ ...status(), last_run: null });
+		await renderLoaded();
+		expect(
+			screen.queryByText(/last run|not run yet/i),
+		).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Run now" }));
+
+		expect(runArchive).toHaveBeenCalledWith({ dry_run: false });
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith("Audit archive queued", {
+				description: "Progress is available in notifications.",
+			}),
+		);
+		expect(screen.getByRole("button", { name: "Run now" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+	});
+
+	it("says when the archive run could not start", async () => {
+		const user = userEvent.setup();
+		runArchive.mockRejectedValueOnce("offline");
+		await renderLoaded();
+
+		await user.click(screen.getByRole("button", { name: "Run now" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't start the archive run.",
+		);
+		expect(screen.getByRole("button", { name: "Run now" })).toBeEnabled();
 	});
 
 	it("previews a run from the job's result", async () => {

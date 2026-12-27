@@ -1,0 +1,12 @@
+{
+  "key": "pr:1670",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores the verified sender’s execution authority for messages submitted through the existing intake API.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1670"
+    ]
+  }
+}

@@ -5,6 +5,7 @@ Tests the actual tool implementation functions that handle
 workflow validation, execution tracking, and knowledge search.
 """
 
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -156,6 +157,25 @@ class TestGetExecutionImpl:
         assert is_error_result(result)
         assert result.structured_content is not None
         assert result.structured_content["error"] == "execution_id is required"
+
+
+@pytest.mark.asyncio
+async def test_workflow_execute_uses_empty_input_when_params_are_omitted(context):
+    from src.services.mcp_server.tools.workflow import bifrost_workflow_execute
+
+    with patch(
+        "src.services.mcp_server.tools.workflow.call_rest",
+        new_callable=AsyncMock,
+        return_value=(200, {"status": "Success"}),
+    ) as call_rest:
+        await bifrost_workflow_execute(context, "example-workflow")
+
+    call_rest.assert_awaited_once_with(
+        context,
+        "POST",
+        "/api/workflows/execute",
+        json_body={"workflow_id": "example-workflow", "input_data": {}, "sync": True},
+    )
 
 
 # ==================== System Tools Registry Tests ====================

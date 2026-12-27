@@ -2,6 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import {
 	Home,
+	ChevronLeft,
+	ChevronRight,
 	Workflow,
 	History,
 	Building,
@@ -254,12 +256,14 @@ interface SidebarProps {
 	isMobileMenuOpen: boolean;
 	setIsMobileMenuOpen: (open: boolean) => void;
 	isCollapsed: boolean;
+	onRailToggle?: () => void;
 }
 
 export function Sidebar({
 	isMobileMenuOpen,
 	setIsMobileMenuOpen,
 	isCollapsed,
+	onRailToggle,
 }: SidebarProps) {
 	const { meets } = useAuthorization();
 	const terminology = useTerminology();
@@ -306,23 +310,39 @@ export function Sidebar({
 				)}
 			>
 				{/* Logo Section */}
-				<div
-					className={cn(
-						"h-16 flex items-center border-b",
-						isCollapsed
-							? "justify-center px-4"
-							: "justify-start px-7",
-					)}
-				>
-					{isCollapsed ? (
-						<Logo type="square" className="h-10 w-10" alt="Logo" />
-					) : (
-						<Logo type="rectangle" className="h-8" alt="Logo" />
-					)}
-				</div>
+				{onRailToggle ? (
+					<button
+						type="button"
+						aria-expanded={!isCollapsed}
+						aria-controls="bifrost-desktop-navigation"
+						aria-label={isCollapsed ? "Expand Bifrost navigation" : "Collapse Bifrost navigation"}
+						title={isCollapsed ? "Expand Bifrost navigation" : "Collapse Bifrost navigation"}
+						className={cn("flex h-11 shrink-0 items-center border-b hover:bg-sidebar-accent focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring", isCollapsed ? "justify-center gap-1" : "justify-between px-4")}
+						onClick={onRailToggle}
+					>
+						<Logo type={isCollapsed ? "square" : "rectangle"} className={isCollapsed ? "size-7" : "h-8"} alt="" />
+						{isCollapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+					</button>
+				) : (
+					<div
+						className={cn(
+							"h-16 flex items-center border-b",
+							isCollapsed
+								? "justify-center px-4"
+								: "justify-start px-7",
+						)}
+					>
+						{isCollapsed ? (
+							<Logo type="square" className="h-10 w-10" alt="Logo" />
+						) : (
+							<Logo type="rectangle" className="h-8" alt="Logo" />
+						)}
+					</div>
+				)}
 
 				{/* Navigation */}
 				<nav
+					id="bifrost-desktop-navigation"
 					ref={desktopNavRef}
 					aria-label="Primary navigation"
 					className={cn(

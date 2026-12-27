@@ -782,6 +782,8 @@ class TestMcpParityIntegrations:
             admin_context,
             name=name,
             workflow_links=links,
+            connection_fields=[{"key": "tenant_id", "label": "Tenant"}],
+            allow_personal_connections=True,
             entity_id_name="Tenant",
             notes="## Before You Begin\nUse the tenant ID.",
         )
@@ -789,6 +791,8 @@ class TestMcpParityIntegrations:
         assert "error" not in created, created
         assert created["notes"] == "## Before You Begin\nUse the tenant ID."
         assert created["workflow_links"] == links
+        assert created["allow_personal_connections"] is True
+        assert created["connection_fields"][0]["label"] == "Tenant"
         integration_id = str(created["id"])
 
         # update integration (rename)
@@ -798,6 +802,8 @@ class TestMcpParityIntegrations:
             integration_ref=integration_id,
             name=renamed,
             workflow_links=[],
+            connection_fields=[{"key": "tenant_id", "label": "Tenant ID"}],
+            allow_personal_connections=False,
             notes="Use the revised tenant setup.",
         )
         updated = update_result.structured_content or {}
@@ -805,6 +811,8 @@ class TestMcpParityIntegrations:
         assert updated["notes"] == "Use the revised tenant setup."
 
         assert updated["workflow_links"] == []
+        assert updated["allow_personal_connections"] is False
+        assert updated["connection_fields"][0]["label"] == "Tenant ID"
 
         # add mapping (by org name ref)
         add_result = await bifrost_integration_mapping_create(
@@ -813,9 +821,11 @@ class TestMcpParityIntegrations:
             organization=org1["name"],
             entity_id=f"tenant-{uuid4().hex[:8]}",
             entity_name="E2E Tenant",
+            connection_field_overrides={"tenant_id": "north"},
         )
         mapping = add_result.structured_content or {}
         assert "error" not in mapping, mapping
+        assert mapping["connection_field_overrides"] == {"tenant_id": "north"}
         mapping_id = str(mapping["id"])
 
         # update mapping
@@ -824,9 +834,11 @@ class TestMcpParityIntegrations:
             integration_ref=renamed,
             mapping_id=mapping_id,
             entity_name="E2E Tenant (renamed)",
+            connection_field_overrides={},
         )
         assert update_m_result.structured_content is not None
         assert "error" not in update_m_result.structured_content
+        assert update_m_result.structured_content["connection_field_overrides"] == {}
 
         # Cleanup via REST.
         e2e_client.delete(
@@ -1198,73 +1210,102 @@ class TestMcpParityWorkflow:
         assert missing_result.structured_content is not None
         assert missing_result.structured_content.get("status_code") == 404
 
-    async def test_workflow_execute_works_for_org_member_with_role(
-        self, admin_context, org_user_context, e2e_client, platform_admin
+    async def test_gateway_passes_workflow_params_for_org_member_with_role(
+        self, admin_context, org1_user, e2e_client, platform_admin
     ) -> None:
-        """Batch 5 decision 2: execute authorization is unchanged — a
-        non-admin org member with a role-granted workflow can execute it via
-        MCP, identically to REST.
-        """
-        from src.services.mcp_server.tools.workflow import (
-            bifrost_workflow_execute,
-            bifrost_workflow_role_grant,
-        )
+        """A role-scoped caller can pass an object through the system tool."""
+        from src.services.mcp_server.tools.workflow import bifrost_workflow_role_grant
 
-        path = f"apps/mcp_parity/exec_{uuid4().hex[:6]}.py"
+        headers = platform_admin.headers
+        organization_id = str(org1_user.organization_id)
+        suffix = uuid4().hex[:8]
+        path = f"apps/mcp_parity/exec_{suffix}.py"
         content = (
-            "from bifrost import workflow\n"
-            "\n"
-            "@workflow(description='exec target')\n"
-            "def exec_target(x: str = 'hi') -> str:\n"
-            "    return x\n"
+            "from bifrost import workflow\n\n"
+            "@workflow(description='Echo dummy workflow inputs')\n"
+            "async def exec_target(days: int, options: dict) -> dict:\n"
+            "    return {'days': days, 'options': options}\n"
         )
-        e2e_client.put(
+        written = e2e_client.put(
             "/api/files/editor/content",
-            headers=platform_admin.headers,
+            headers=headers,
             json={"path": path, "content": content, "encoding": "utf-8"},
         )
-        register_resp = e2e_client.post(
+        assert written.status_code in (200, 201), written.text
+
+        registered = e2e_client.post(
             "/api/workflows/register",
-            headers=platform_admin.headers,
-            json={"path": path, "function_name": "exec_target", "access_level": "role_based"},
+            headers=headers,
+            json={
+                "path": path,
+                "function_name": "exec_target",
+                "access_level": "role_based",
+                "organization_id": organization_id,
+            },
         )
-        assert register_resp.status_code in (200, 201), register_resp.text
-        workflow_id = register_resp.json()["id"]
+        assert registered.status_code == 201, registered.text
+        workflow_id = registered.json()["id"]
 
-        role_name = f"mcp-parity-wfexec-{uuid4().hex[:8]}"
-        role_resp = e2e_client.post(
-            "/api/roles",
-            headers=platform_admin.headers,
-            json={"name": role_name, "description": "test"},
-        )
-        assert role_resp.status_code == 201
-        role_id = role_resp.json()["id"]
+        role_name = f"mcp-parity-wfexec-{suffix}"
+        role = e2e_client.post("/api/roles", headers=headers, json={"name": role_name})
+        assert role.status_code == 201, role.text
+        role_id = role.json()["id"]
 
+        agent_id = None
         try:
-            grant_result = await bifrost_workflow_role_grant(
+            grant = await bifrost_workflow_role_grant(
                 admin_context, workflow_ref=workflow_id, role_ref=role_name
             )
-            assert "error" not in (grant_result.structured_content or {})
+            assert "error" not in (grant.structured_content or {}), grant
 
-            # Attach the role to org1_user so the execute authorization
-            # check (role-based) resolves.
-            user_role_resp = e2e_client.post(
+            assigned = e2e_client.post(
                 f"/api/roles/{role_id}/users",
-                headers=platform_admin.headers,
-                json={"user_ids": [org_user_context.user_id]},
+                headers=headers,
+                json={"user_ids": [str(org1_user.user_id)]},
             )
-            assert user_role_resp.status_code == 204, user_role_resp.text
+            assert assigned.status_code == 204, assigned.text
 
-            exec_result = await bifrost_workflow_execute(
-                org_user_context, workflow_id, {"x": "hello"}
+            agent = e2e_client.post(
+                "/api/agents",
+                headers=headers,
+                json={
+                    "name": f"Gateway workflow inputs {suffix}",
+                    "system_prompt": "Run the test workflow.",
+                    "access_level": "role_based",
+                    "organization_id": organization_id,
+                    "role_ids": [role_id],
+                    "system_tools": ["bifrost_workflow_execute"],
+                },
             )
-            data = exec_result.structured_content or {}
-            # Either the execution succeeds (role attached) or fails with an
-            # auth-shaped error — either way it must be the SAME REST path
-            # the admin uses, not a client-side rejection before dispatch.
-            assert "workflow_id" in data or "status_code" in data
+            assert agent.status_code == 201, agent.text
+            agent_id = agent.json()["id"]
+
+            discovered = e2e_client.post(
+                "/api/mcp/gateway/capabilities/search",
+                headers=org1_user.headers,
+                json={"agent_id": agent_id, "query": "bifrost_workflow_execute"},
+            )
+            assert discovered.status_code == 200, discovered.text
+            tool = next(
+                item
+                for item in discovered.json()["agents"][0]["matching_tools"]
+                if item["name"] == "bifrost_workflow_execute"
+            )
+
+            params = {"days": 2, "options": {"notify": False}}
+            executed = e2e_client.post(
+                f"/api/mcp/gateway/agents/{agent_id}/tools/{tool['tool_ref']}/execute",
+                headers=org1_user.headers,
+                json={"arguments": {"workflow_id": workflow_id, "params": params}},
+            )
+            assert executed.status_code == 200, executed.text
+            assert executed.json()["result"]["result"] == params
         finally:
-            e2e_client.delete(f"/api/roles/{role_id}", headers=platform_admin.headers)
+            if agent_id is not None:
+                e2e_client.delete(f"/api/agents/{agent_id}", headers=headers)
+            e2e_client.delete(f"/api/roles/{role_id}", headers=headers)
+            e2e_client.delete(f"/api/workflows/{workflow_id}", headers=headers)
+            e2e_client.delete("/api/files/editor", headers=headers, params={"path": path})
 
 
 @pytest.mark.e2e

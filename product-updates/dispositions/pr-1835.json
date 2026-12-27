@@ -1,0 +1,12 @@
+{
+  "key": "pr:1835",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused MCP tool code is removed and helpers are shared. Tool schemas do not change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1835"
+    ]
+  }
+}

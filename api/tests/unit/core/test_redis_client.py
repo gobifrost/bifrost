@@ -239,3 +239,32 @@ def test_pending_execution_record_carries_lineage():
     assert record["execution_origin"] == "agent"
     assert record["agent_id"] == "00000000-0000-0000-0000-0000000000aa"
     assert record["is_agent"] is True
+
+
+def test_pending_execution_record_keeps_thread_trigger_out_of_parameters():
+    from src.core.redis_client import pending_execution_record
+
+    trigger = {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
+
+    record = pending_execution_record(
+        execution_id="e1",
+        workflow_id="wf",
+        parameters={"request": "value"},
+        org_id="org-1",
+        user_id="u",
+        user_name="n",
+        user_email="",
+        lineage=None,
+        thread_trigger=trigger,
+    )
+
+    assert record.get("thread_trigger") == trigger
+    assert record["parameters"] == {"request": "value"}

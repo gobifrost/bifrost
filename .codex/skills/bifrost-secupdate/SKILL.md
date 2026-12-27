@@ -9,7 +9,7 @@ The action sibling of `bifrost-secaudit`. Where audit shows you what's there, se
 
 ## Iron rules (echoed from SECURITY.md auto-merge policy)
 
-1. **Patch + minor + security-advisory** Dependabot PRs → enable auto-merge if CI green or pending. The `dependabot-auto-merge.yml` workflow already does this for new PRs; re-evaluate any PRs where the workflow may have skipped.
+1. **Patch + minor + security-advisory** Dependabot PRs → enable auto-merge if CI green or pending. The `dependabot-maintenance.yml` workflow prepares eligible PRs and queues the verified head when its checks pass. Re-evaluate any PRs the workflow leaves for review.
 2. **Major bumps + Docker base-image bumps** → label `needs-review` (workflow does this), do not auto-merge. Investigate per-PR.
 3. **Code-scanning real findings** → propose a fix + test. **PAUSE POINT** before pushing.
 4. **Code-scanning false positives** → dismiss with a per-class rationale comment, via `gh api -X PATCH .../code-scanning/alerts/{n}`.
@@ -46,7 +46,7 @@ gh api repos/gobifrost/bifrost/branches/main/protection \
 # Must be ≥1; if 0, halt and surface ("branch protection regressed; not safe to auto-merge").
 
 # Auto-merge workflow last run
-gh run list --repo gobifrost/bifrost --workflow "dependabot-auto-merge.yml" --limit 1 \
+gh run list --repo gobifrost/bifrost --workflow "dependabot-maintenance.yml" --limit 1 \
   --json conclusion --jq '.[0].conclusion'
 # If "failure", investigate before assuming new PRs will auto-merge — the workflow may need a fix first.
 

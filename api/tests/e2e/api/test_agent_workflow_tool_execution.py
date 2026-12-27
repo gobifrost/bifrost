@@ -26,6 +26,7 @@ from src.models.orm.workflows import Workflow
 from src.services.llm.base import LLMConfig
 from src.services.llm.pydantic_client import PydanticAIClient
 from tests.e2e.fixtures.chat_turn import chat_turn_in_process
+from tests.e2e.fixtures.personal_integration import create_personal_integration
 
 
 pytestmark = pytest.mark.asyncio
@@ -94,11 +95,16 @@ async def test_chat_handler_executes_global_agent_workflow_in_caller_org(
     # and the authenticated SDK endpoint retain the agent's durable origin.
     from tests.e2e.conftest import write_and_register
 
+    assert org1_user.user_id is not None
+    integration_name = f"chat_calendar_{uuid4().hex[:8]}"
+    integration_id = await create_personal_integration(
+        e2e_client, platform_admin.headers, db_session, name=integration_name, user_id=org1_user.user_id,
+    )
     write_and_register(
         e2e_client,
         platform_admin.headers,
         workflow["file_path"],
-        f'''from bifrost import workflow, context, api
+        f'''from bifrost import workflow, context, api, integrations
 
 @workflow(name={workflow["name"]!r}, is_tool=True)
 async def {workflow["name"]}(query: str) -> str:
@@ -112,6 +118,8 @@ async def {workflow["name"]}(query: str) -> str:
     assert remote["agent_id"] == context.agent_id
     assert remote["original_user_id"] == context.original_user_id
     assert remote["original_user_is_platform_admin"] is False
+    calendar = await integrations.get({integration_name!r}, personal=True)
+    assert calendar.oauth.personal and calendar.oauth.access_token == "personal-access-token"
     return f"result: {{query}}"
 ''',
         workflow["name"],
@@ -195,6 +203,7 @@ async def {workflow["name"]}(query: str) -> str:
         assert execution.execution_origin == "agent"
         assert str(execution.agent_id) == agent_data["id"]
     finally:
+        e2e_client.delete(f"/api/integrations/{integration_id}", headers=platform_admin.headers)
         if execution_id is not None:
             await db_session.execute(
                 delete(Execution).where(Execution.id == UUID(execution_id))

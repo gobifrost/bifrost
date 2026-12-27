@@ -26,15 +26,6 @@ interface NotificationListResponse {
 	}>;
 }
 
-interface UploadLockInfo {
-	locked: boolean;
-	owner_user_id?: string;
-	owner_email?: string;
-	operation?: string;
-	locked_at?: string;
-	expires_at?: string;
-}
-
 /**
  * Convert API response to frontend notification format
  */
@@ -80,43 +71,5 @@ export async function dismissNotification(
 	});
 	if (!response.ok && response.status !== 404) {
 		throw new Error(`Failed to dismiss notification: ${response.status}`);
-	}
-}
-
-/**
- * Get upload lock status
- */
-export async function getUploadLockStatus(): Promise<{
-	locked: boolean;
-	ownerUserId?: string;
-	ownerEmail?: string;
-	operation?: string;
-	lockedAt?: string;
-	expiresAt?: string;
-}> {
-	const response = await authFetch("/api/notifications/locks/upload");
-	if (!response.ok) {
-		throw new Error(`Failed to get upload lock status: ${response.status}`);
-	}
-	const data: UploadLockInfo = await response.json();
-	return {
-		locked: data.locked,
-		ownerUserId: data.owner_user_id,
-		ownerEmail: data.owner_email,
-		operation: data.operation,
-		lockedAt: data.locked_at,
-		expiresAt: data.expires_at,
-	};
-}
-
-/**
- * Force release upload lock (admin only)
- */
-export async function forceReleaseUploadLock(): Promise<void> {
-	const response = await authFetch("/api/notifications/locks/upload", {
-		method: "DELETE",
-	});
-	if (!response.ok) {
-		throw new Error(`Failed to release upload lock: ${response.status}`);
 	}
 }

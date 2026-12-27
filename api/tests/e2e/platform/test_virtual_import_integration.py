@@ -61,7 +61,7 @@ async def test_direct_module_source_excludes_metadata_on_cold_and_warm_cache(
 async def test_resolver_invalidation_with_large_unrelated_keyspace():
     """Nested source updates invalidate all scopes without a Redis walk."""
     from src.core.module_cache import (
-        get_module_resolution_cache, get_module_resolution_generation,
+        get_module_resolution_generation, read_module_resolution,
         set_module_resolution_cache, set_module,
     )
     redis = await redis_client.get_redis_client()._get_redis()
@@ -89,9 +89,9 @@ async def test_resolver_invalidation_with_large_unrelated_keyspace():
 
         scan.assert_not_called()
         for key in affected:
-            assert await get_module_resolution_cache(key) is None
+            assert (await read_module_resolution(key))[1] is None
         for key in preserved:
-            assert await get_module_resolution_cache(key) == {"kind": "namespace", "path": "test"}
+            assert (await read_module_resolution(key))[1] == {"kind": "namespace", "path": "test"}
         assert await redis.get(unrelated[0]) == "{}"
     finally:
         from src.core.module_cache_contract import MODULE_RESOLUTION_KEY_PREFIX, module_resolution_generation_key

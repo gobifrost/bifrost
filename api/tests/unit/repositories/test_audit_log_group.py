@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.orm.audit import AUDIT_IP_ADDRESS_MAX_LENGTH
 from src.repositories.audit_logs import AuditLogRepository
 
 
@@ -35,6 +36,7 @@ async def _check(
     resource_type: str | None = "scope_switch",
     operation_id: str | None = None,
     trace_user_id: str | None = None,
+    ip_address: str | None = None,
 ):
     row = await repo.create(
         action="access.check",
@@ -44,7 +46,7 @@ async def _check(
         resource_id=None,
         outcome=outcome,
         source="http",
-        ip_address=None,
+        ip_address=ip_address,
         user_agent=None,
         details={
             "enforced": False,
@@ -58,6 +60,21 @@ async def _check(
         row.created_at = created_at
         await repo.session.flush()
     return row
+
+
+async def test_audit_storage_keeps_events_with_unusable_addresses(db_session: AsyncSession) -> None:
+    repo = AuditLogRepository(db_session)
+    run = uuid4()
+    address = "2001:db8::1"
+    valid = await _check(repo, run, workflow=None, outcome="success", ip_address=address)
+    omitted = await _check(
+        repo, run, workflow=None, outcome="success", ip_address="x" * (AUDIT_IP_ADDRESS_MAX_LENGTH + 1),
+    )
+
+    await db_session.refresh(valid)
+    await db_session.refresh(omitted)
+    assert valid.ip_address == address
+    assert omitted.ip_address is None
 
 
 async def test_groups_count_by_workflow_with_the_newest_sample(db_session: AsyncSession) -> None:

@@ -325,6 +325,9 @@ async def test_second_rollup_into_same_key_increments(db_session, seeded, run_re
         WorkflowRunDaily.workflow_name == seeded.wf_name,
         WorkflowRunDaily.status == ExecutionStatus.SUCCESS,
     ))).scalar_one()
+    assert (success.min_cpu_seconds, success.max_cpu_seconds, success.measured_cpu) == (0.25, 1.5, 2)
+    assert (success.min_duration_ms, success.max_duration_ms, success.measured_duration) == (2000, 5000, 2)
+    assert (success.min_peak_memory_bytes, success.measured_memory) == (50, 2)
     assert (success.run_count, success.total_duration_ms, success.total_cpu_seconds) == (2, 7000, 1.75)
     assert (success.max_peak_cpu_cores, success.max_peak_process_rss_bytes, success.max_peak_memory_bytes) == (
         0.7, 300, 90)

@@ -1,0 +1,10 @@
+{
+  "key": "pr:1739",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Worker handoff and deployment maintenance. The maintainer requested no announcement.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1739"]
+  }
+}

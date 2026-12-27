@@ -150,26 +150,23 @@ async function link(
 	);
 	await user.click(screen.getByRole("button", { name: "Link Workflow" }));
 }
+function renderSavedLinks(pinned: string[]) {
+	return renderWithProviders(
+		<IntegrationWorkflowLinks
+			integrationId="integration"
+			integrationName="Partner"
+			canManage
+			savedLinks={[
+				{ workflow_id: "sync", label: "Sync Now", pinned: pinned.includes("sync") },
+				{ workflow_id: "refresh", label: "Refresh Tokens", pinned: pinned.includes("refresh") },
+			]}
+		/>,
+	);
+}
+
 describe("integration-owned workflow links", () => {
 	it("keeps all labeled links in the menu and promotes only pinned links to top buttons", async () => {
-		const { user } = renderWithProviders(
-			<Fixture integrationName="Partner" canManage />,
-		);
-		await openManage(user);
-		await link(
-			user,
-			"A Very Long Customer Synchronization Workflow Name",
-			"Sync Now",
-		);
-		await user.click(
-			screen.getByRole("checkbox", { name: "Pin as Top Button" }),
-		);
-		await link(
-			user,
-			"Refresh Tokens for Each Linked Organization",
-			"Refresh Tokens",
-		);
-		await user.click(screen.getByRole("button", { name: "Save Changes" }));
+		const { user } = renderSavedLinks(["sync"]);
 		const top = screen.getByRole("group", {
 			name: "Integration workflows",
 		});
@@ -228,27 +225,7 @@ describe("integration-owned workflow links", () => {
 });
 
 it("moves pinned buttons into the existing menu when space runs out and restores them on resize", async () => {
-	const { user } = renderWithProviders(
-		<Fixture integrationName="Partner" canManage />,
-	);
-	await openManage(user);
-	await link(
-		user,
-		"A Very Long Customer Synchronization Workflow Name",
-		"Sync Now",
-	);
-	await user.click(
-		screen.getByRole("checkbox", { name: "Pin as Top Button" }),
-	);
-	await link(
-		user,
-		"Refresh Tokens for Each Linked Organization",
-		"Refresh Tokens",
-	);
-	await user.click(
-		screen.getAllByRole("checkbox", { name: "Pin as Top Button" })[1],
-	);
-	await user.click(screen.getByRole("button", { name: "Save Changes" }));
+	const { user } = renderSavedLinks(["sync", "refresh"]);
 	const top = screen.getByRole("group", { name: "Integration workflows" });
 	expect(
 		within(top).getByRole("button", { name: "Refresh Tokens" }),
@@ -286,24 +263,7 @@ it("moves pinned buttons into the existing menu when space runs out and restores
 });
 
 it("lists pinned workflows before earlier unpinned links in the dropdown", async () => {
-	const { user } = renderWithProviders(
-		<Fixture integrationName="Partner" canManage />,
-	);
-	await openManage(user);
-	await link(
-		user,
-		"A Very Long Customer Synchronization Workflow Name",
-		"Sync Now",
-	);
-	await link(
-		user,
-		"Refresh Tokens for Each Linked Organization",
-		"Refresh Tokens",
-	);
-	await user.click(
-		screen.getAllByRole("checkbox", { name: "Pin as Top Button" })[1],
-	);
-	await user.click(screen.getByRole("button", { name: "Save Changes" }));
+	const { user } = renderSavedLinks(["refresh"]);
 	await user.click(
 		within(
 			screen.getByRole("group", { name: "Integration workflows" }),

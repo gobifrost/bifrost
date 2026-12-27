@@ -81,6 +81,7 @@ Example:
 # (~1,078 modules) which are only needed if a workflow calls ai.complete().
 from .api import api
 from .config import config
+from .connections import connections
 from .events import events
 from .executions import executions
 from .files import files
@@ -93,7 +94,10 @@ from .tables import tables
 from .users import users
 from .workflows import workflows
 from .agents import agents
+from .threads import threads
 from .artifacts import artifacts
+from .reports import reports
+from .solutions import SecretString, solutions
 
 # SDK Models (single source of truth)
 from .models import (
@@ -106,12 +110,16 @@ from .models import (
     AgentRun,
     AgentAddressedResult,
     AgentConversationAddress,
-    AgentReceiveReceipt,
+    ThreadAppendResponse,
+    ThreadGrantPublic,
+    ThreadPublic,
     AgentRunHandle,
     AgentRunPending,
     IntegrationData,
     OAuthCredentials,
     IntegrationMappingResponse,
+    ConnectionFieldInspection,
+    ConnectionFieldSource,
     ConfigData,
     AIResponse,
     AIStreamChunk,
@@ -122,6 +130,8 @@ from .models import (
     TableInfo,
     DocumentData,
     DocumentList,
+    DocumentCountGroup,
+    DocumentCountResult,
     BatchResult,
     BatchDeleteResult,
     BulkUpsertResult,
@@ -139,7 +149,7 @@ import typing as _typing
 
 # Import decorators - try platform module first, fall back to local SDK version
 if _typing.TYPE_CHECKING:
-    from .decorators import workflow, data_provider, tool, service
+    from .decorators import workflow, data_provider, tool, service, export
 else:
     try:
         from src.sdk.decorators import workflow, data_provider, tool, service
@@ -147,12 +157,20 @@ else:
         # CLI/standalone mode - use local decorators
         from .decorators import workflow, data_provider, tool, service
         _ = WorkflowMetadata  # noqa: F401 - re-exported from .models above
+    from .decorators import export
 
 # Import context proxy for accessing ExecutionContext without parameter
 from ._context import context
 
 # SDK Errors - shared with the platform, which re-exports them from src.sdk.errors
-from ._errors import UserError, WorkflowError, ValidationError, IntegrationError, ConfigurationError
+from ._errors import (
+    ConfigurationError,
+    IntegrationError,
+    NeedsReauthError,
+    UserError,
+    ValidationError,
+    WorkflowError,
+)
 
 # Enums - try platform module first, fall back to local definitions
 # NOTE: We load src/models/enums.py directly via spec_from_file_location instead of
@@ -241,6 +259,7 @@ __all__ = [
     'api',
     'ai',
     'config',
+    'connections',
     'events',
     'executions',
     'files',
@@ -249,9 +268,12 @@ __all__ = [
     'knowledge',
     'organizations',
     'roles',
+    'reports',
+    'solutions',
     'tables',
     'users',
     'workflows',
+    'threads',
     # SDK Models
     'Organization',
     'Role',
@@ -262,12 +284,16 @@ __all__ = [
     'AgentRun',
     'AgentAddressedResult',
     'AgentConversationAddress',
-    'AgentReceiveReceipt',
+    'ThreadAppendResponse',
+    'ThreadGrantPublic',
+    'ThreadPublic',
     'AgentRunHandle',
     'AgentRunPending',
     'IntegrationData',
     'OAuthCredentials',
     'IntegrationMappingResponse',
+    'ConnectionFieldInspection',
+    'ConnectionFieldSource',
     'ConfigData',
     'AIResponse',
     'AIStreamChunk',
@@ -278,14 +304,18 @@ __all__ = [
     'TableInfo',
     'DocumentData',
     'DocumentList',
+    'DocumentCountGroup',
+    'DocumentCountResult',
     'BatchResult',
     'BatchDeleteResult',
     'BulkUpsertResult',
+    'SecretString',
     # Decorators
     'workflow',
     'data_provider',
     'tool',
     'service',
+    'export',
     # Context
     'context',
     'ExecutionContext',
@@ -298,6 +328,7 @@ __all__ = [
     'WorkflowError',
     'ValidationError',
     'IntegrationError',
+    'NeedsReauthError',
     'ConfigurationError',
 ]
 

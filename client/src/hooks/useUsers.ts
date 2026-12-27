@@ -55,13 +55,6 @@ export function useUsersPage(params: UsersPageParams) {
 }
 
 /**
- * Fetch all users filtered by current scope.
- */
-export function useUsers() {
-	return $api.useQuery("get", "/api/users", {});
-}
-
-/**
  * Fetch users with optional scope filter.
  *
  * @param scope - Organization scope filter:

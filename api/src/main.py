@@ -14,11 +14,12 @@ from fastapi import FastAPI
 
 from src.config import get_settings
 from src.core.cache.redis_client import close_shared_redis, initialize_shared_redis
-from src.core.storage import close_shared_storage_clients
+from src.core.storage import close_shared_storage_clients, share_storage_clients
 from src.core.csrf import CSRFMiddleware
 from src.core.embed_middleware import EmbedScopeMiddleware
 from src.core.request_body_limit import RouteBodyLimitMiddleware
 from src.core.database import close_db, get_session_factory, init_db
+from src.core.log_safety import configure_service_logging
 from src.services.authorization.authz import record_protocol_start
 from src.core.pubsub import manager as pubsub_manager
 from src.routers.agent_runs import router as agent_runs_router
@@ -52,6 +53,7 @@ from src.routers.files import router as files_router
 from src.routers.form_embed_secrets import router as form_embed_secrets_router
 from src.routers.forms import router as forms_router
 from src.routers.github import router as github_router
+from src.routers.github import webhook_router as github_webhook_router
 from src.routers.health import close_health_check_clients
 from src.routers.health import router as health_router
 from src.routers.hooks import router as hooks_router
@@ -86,6 +88,7 @@ from src.routers.passkeys import router as passkeys_router
 from src.routers.permissions import router as permissions_router
 from src.routers.platform import queue_router as platform_queue_router
 from src.routers.platform import stuck_router as platform_stuck_router
+from src.routers.platform.maintenance import router as instance_maintenance_router
 from src.routers.platform import workers_router as platform_workers_router
 from src.routers.platform_jobs import router as platform_jobs_router
 from src.routers.policy_rules import router as policy_rules_router
@@ -121,10 +124,7 @@ from src.worker.remote.host import (
 )
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
+configure_service_logging(level=logging.INFO)
 
 # Suppress noisy third-party loggers
 logging.getLogger("apscheduler").setLevel(logging.WARNING)
@@ -147,7 +147,14 @@ async def app_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # Startup
     logger.info("Starting Bifrost API...")
+    # Build helpers this process spawns evaluate author code with its UID.
+    # Deny them its /proc/<pid>/environ and memory (platform credentials).
+    from shared.process_credentials import make_non_dumpable
+
+    make_non_dumpable()
     settings = get_settings()
+    # Closed by close_shared_storage_clients() at shutdown.
+    share_storage_clients()
 
     # Observability providers are installed in create_app(), before the app
     # and its middleware stack exist. No-op unless OTEL_EXPORTER_OTLP_ENDPOINT
@@ -240,7 +247,7 @@ async def app_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown
     logger.info("Shutting down Bifrost API...")
 
-    # Stop accepting launchers and drain the API-owned consumers while the
+    # Hand launchers to successor replicas while the
     # database and transport clients are still available.
     await stop_remote_control_host()
 
@@ -353,12 +360,9 @@ async def create_default_user() -> None:
                 )
                 existing.mfa_enabled = False
                 await db.commit()
-                logger.info(
-                    "Synchronized debug user credentials: %s",
-                    settings.default_user_email,
-                )
+                logger.info("Synchronized debug user credentials", extra={"user_id": existing.id})
                 return
-            logger.info(f"Default user already exists: {settings.default_user_email}")
+            logger.info("Default user already exists", extra={"user_id": existing.id})
             return
 
         result = await ensure_user_provisioned(
@@ -371,7 +375,7 @@ async def create_default_user() -> None:
         user.hashed_password = get_password_hash(settings.default_user_password)
         user.mfa_enabled = False
         await db.commit()
-        logger.info(f"Created default admin user: {user.email} (id: {user.id})")
+        logger.info("Created default admin user", extra={"user_id": user.id})
 
 
 
@@ -458,9 +462,20 @@ def create_app() -> FastAPI:
     from src.core.app_wiring import install_request_context_middleware
 
     install_request_context_middleware(app)
+    from src.core.maintenance_http import ResponseTracker
+
+    app.add_middleware(ResponseTracker)
 
     # Register routers
     from src.routers.home import router as home_router
+
+    # Every request tries over 800 routes in this order until one matches, so
+    # the routers workers call on every run come first.
+    app.include_router(files_router)
+    app.include_router(sdk_modules_router)
+    app.include_router(sdk_runtime_router)
+    app.include_router(cli_router)
+    app.include_router(tables_router)
     app.include_router(home_router)
     app.include_router(health_router)
     app.include_router(version_router)
@@ -480,20 +495,19 @@ def create_app() -> FastAPI:
     app.include_router(config_router)
     app.include_router(websocket_router)
     app.include_router(branding_router)
-    app.include_router(files_router)
     app.include_router(schedules_router)
     app.include_router(workflow_keys_router)
     app.include_router(audit_router)
     app.include_router(metrics_router)
     app.include_router(packages_router)
     app.include_router(github_router)
+    app.include_router(github_webhook_router)
     app.include_router(jobs_router)
     app.include_router(platform_jobs_router)
     app.include_router(scheduler_diagnostics_router)
     app.include_router(oauth_connections_router)
     app.include_router(workload_identities_router)
     app.include_router(endpoints_router)
-    app.include_router(cli_router)
     app.include_router(cli_install_router)
     app.include_router(notifications_router)
     app.include_router(profile_router)
@@ -527,7 +541,6 @@ def create_app() -> FastAPI:
     app.include_router(hooks_router)
     app.include_router(scim_router)
     app.include_router(identity_providers_router)
-    app.include_router(tables_router)
     app.include_router(claims_router)
     app.include_router(solutions_router)
     app.include_router(knowledge_sources_router)
@@ -542,14 +555,13 @@ def create_app() -> FastAPI:
     app.include_router(export_import_router)
     app.include_router(docs_router)
     app.include_router(platform_workers_router)
+    app.include_router(instance_maintenance_router)
     app.include_router(platform_queue_router)
     app.include_router(platform_stuck_router)
     app.include_router(mcp_servers_router)
     app.include_router(mcp_connections_router)
     app.include_router(mcp_me_connections_router)
     app.include_router(mcp_oauth_callback_router)
-    app.include_router(sdk_modules_router)
-    app.include_router(sdk_runtime_router)
     app.include_router(policy_rules_router)
     app.include_router(product_updates_router)
     # The FastMCP application below mounts at the root and catches unmatched

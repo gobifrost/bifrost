@@ -1,0 +1,12 @@
+{
+  "key": "pr:1691",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: the schedule processor logs its frequent-schedule warning once instead of every minute; no user-facing change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1691"
+    ]
+  }
+}

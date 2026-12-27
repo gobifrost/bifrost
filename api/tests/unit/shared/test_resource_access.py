@@ -194,3 +194,55 @@ async def test_role_sharing_matches_the_original_user_not_the_actor(db_session):
     await db_session.flush()
 
     assert await ResourceAccessResolver(db_session, caller).can_read(ResourceKind.APP, app)
+
+
+@pytest.mark.asyncio
+async def test_included_role_shares_app_like_direct_role_without_expanding_reach_or_permission(db_session):
+    from src.models.contracts.workflow_permissions import WorkflowPermissionMode
+    from src.models.orm.users import RoleInclusion, UserRoleBoundary
+    from src.services.authorization.explain import Powers, RunUser
+    from src.services.authorization.runtime import RuntimeAuthority
+
+    home = Organization(name=f"Home-{uuid4()}", created_by="test")
+    other = Organization(name=f"Other-{uuid4()}", created_by="test")
+    parent = Role(name=f"Parent-{uuid4()}", created_by="test")
+    child = Role(name=f"Child-{uuid4()}", created_by="test")
+    user = User(email=f"{uuid4()}@example.test", organization=home)
+    app = Application(name="Shared", slug=f"shared-{uuid4()}", organization=home, access_level="role_based")
+    db_session.add_all([home, other, parent, child, user, app])
+    await db_session.flush()
+    assignment = UserRole(user_id=user.id, role_id=child.id, assigned_by="test")
+    db_session.add_all([assignment, AppRole(app_id=app.id, role_id=child.id, assigned_by="test")])
+    await db_session.flush()
+    caller = _caller("apps.readbasic", home=home.id, original_user_id=user.id)
+    assert await ResourceAccessResolver(db_session, caller).can_read(ResourceKind.APP, app)
+
+    await db_session.delete(assignment)
+    db_session.add(UserRole(user_id=user.id, role_id=parent.id, assigned_by="test"))
+    await db_session.flush()
+    db_session.add_all([
+        UserRoleBoundary(user_id=user.id, role_id=parent.id, kind="organization", organization_id=other.id),
+        RoleInclusion(role_id=parent.id, included_role_id=child.id),
+    ])
+    await db_session.flush()
+    assert await ResourceAccessResolver(db_session, caller).can_read(ResourceKind.APP, app)
+    no_permission = _caller(home=home.id, original_user_id=user.id)
+    assert not await ResourceAccessResolver(db_session, no_permission).can_read(ResourceKind.APP, app)
+    assert no_permission.ctx is not None
+    restricted = RuntimeAuthority(
+        kind="workflow_execution", credential_id=uuid4(),
+        run_user=RunUser(user_id=user.id, ctx=no_permission.ctx, identity_kind=None, is_active=True),
+        powers=Powers(mode=WorkflowPermissionMode.RESTRICTED, grants=()),
+        acting_user_id=user.id, organization_id=home.id, workflow_id=uuid4(),
+        started_by_user_id=user.id, root_execution_id=uuid4(),
+    )
+    no_permission.principal.runtime_authority = restricted
+    assert not await ResourceAccessResolver(db_session, no_permission).can_read(ResourceKind.APP, app)
+    no_reach = _caller("apps.readbasic", home=other.id, original_user_id=user.id)
+    assert not await ResourceAccessResolver(db_session, no_reach).can_read(ResourceKind.APP, app)
+
+    edge = await db_session.get(RoleInclusion, (parent.id, child.id))
+    assert edge is not None
+    await db_session.delete(edge)
+    await db_session.flush()
+    assert not await ResourceAccessResolver(db_session, caller).can_read(ResourceKind.APP, app)

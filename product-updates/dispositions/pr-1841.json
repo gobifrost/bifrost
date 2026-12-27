@@ -1,0 +1,12 @@
+{
+  "key": "pr:1841",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unreachable v1 app runtime code is removed. Apps can import the same names with the same values.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1841"
+    ]
+  }
+}

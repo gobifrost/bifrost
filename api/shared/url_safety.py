@@ -7,8 +7,8 @@ from urllib.parse import urlparse
 
 def validate_public_https_url(
     url: str, *, allowed_hosts: set[str] | None = None, allowed_hosts_name: str = "the allowed hosts"
-) -> None:
-    """Validate a URL is safe to fetch (https only, public address).
+) -> str:
+    """Validate the HTTPS URL and return a public address for pinned requests.
 
     Prevents SSRF by rejecting non-https schemes and hostnames that resolve
     to private, loopback, link-local, reserved, or multicast addresses.
@@ -32,11 +32,14 @@ def validate_public_https_url(
         addr_info = socket.getaddrinfo(parsed.hostname, None)
     except socket.gaierror as e:
         raise ValueError(f"Cannot resolve hostname {parsed.hostname}: {e}") from e
+    if not addr_info:
+        raise ValueError("No public address for hostname")
     for _family, _type, _proto, _canon, sockaddr in addr_info:
         ip_str = sockaddr[0]
         ip = ipaddress.ip_address(ip_str)
         if (
-            ip.is_private
+            not ip.is_global
+            or ip.is_private
             or ip.is_loopback
             or ip.is_link_local
             or ip.is_reserved
@@ -46,3 +49,4 @@ def validate_public_https_url(
             raise ValueError(
                 f"URL hostname resolves to non-public address: {ip_str}"
             )
+    return str(ipaddress.ip_address(addr_info[0][4][0]))

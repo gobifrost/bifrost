@@ -118,6 +118,20 @@ beforeEach(() => {
 });
 
 describe("Header", () => {
+	it("keeps platform controls in the compact attached chat toolbar", () => {
+		renderWithProviders(
+			<Header compact leading={<span>Review Northbank appointment</span>} />,
+		);
+
+		const header = screen.getByRole("banner");
+		expect(header).toHaveClass("min-h-11");
+		expect(screen.getByText("Review Northbank appointment")).toBeVisible();
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Account menu" })).toBeVisible();
+		expect(screen.getByTitle("Search (Cmd+K)")).toBeVisible();
+		expect(screen.queryByLabelText("Workspace status")).not.toBeInTheDocument();
+	});
+
 	it("keeps the mobile header to a single toolbar by omitting secondary content", () => {
 		mockUseMediaQuery.mockImplementation(
 			(query: string) =>

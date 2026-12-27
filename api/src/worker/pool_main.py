@@ -35,6 +35,7 @@ from shared.schema_gate import wait_for_schema
 from shared.version import get_version
 from src.config import get_settings
 from src.core.database import close_db, get_db_context, get_engine, init_db
+from src.core.log_safety import HandledErrorEvent, configure_service_logging, report_handled_error
 from src.core.redis_client import PendingExecution
 from src.jobs.schedulers.platform_jobs import (
     ClaimedPlatformJob,
@@ -81,10 +82,7 @@ from src.worker.remote.protocol import (
     WORKER_DRAIN_GRACE_SECONDS as DRAIN_GRACE_SECONDS,
 )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+configure_service_logging(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
@@ -374,14 +372,14 @@ class PoolWorker:
                 name="pool-diagnostics-heartbeat",
             ),
         ]
-        if self.hosts_remote_work:
+        if self.hosts_remote_work and not self._stop.is_set():
             # Runtime package generations apply to every executor. They are
             # maintenance of its workflow environment, not borrowed work.
             background.append(asyncio.create_task(self._package_loop(), name="pool-packages"))
             if self.execution_lane == "normal":
                 background.append(asyncio.create_task(self._platform_job_loop(), name="pool-platform-jobs"))
             background.extend(await self._start_background_control())
-        if self._on_ready is not None:
+        if self._on_ready is not None and not self._stop.is_set():
             self._on_ready()
         try:
             await self._claim_loop()
@@ -566,10 +564,14 @@ class PoolWorker:
     def _remember_started(self, *keys: str) -> None:
         now = time.monotonic()
         window = UNSTARTED_CLAIM_WINDOW.total_seconds()
-        for key, at in list(self._started.items()):
-            if now - at > window:
-                del self._started[key]
+        # Oldest first, so only the expired entries are visited.
+        while self._started:
+            oldest = next(iter(self._started))
+            if now - self._started[oldest] <= window:
+                break
+            del self._started[oldest]
         for key in keys:
+            self._started.pop(key, None)
             self._started[key] = now
 
     async def _release_unstarted_claims(self) -> None:
@@ -765,8 +767,8 @@ class PoolWorker:
     async def _run_platform_job(self, claim) -> None:  # type: ignore[no-untyped-def]
         try:
             await self._execute_platform_job(claim)
-        except Exception:
-            logger.exception("Platform job runner failed", extra={"job_id": str(claim.id)})
+        except Exception as exc:
+            report_handled_error(logger, HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, exc, job_id=claim.id)
         finally:
             self._platform_jobs.discard(claim.id)
             assert self.admission is not None

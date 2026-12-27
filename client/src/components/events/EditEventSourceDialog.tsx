@@ -3,7 +3,6 @@ import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
-	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
@@ -19,38 +18,20 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
-import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import {
 	useUpdateEventSource,
 	useWebhookAdapters,
 	type EventSource,
 } from "@/services/events";
 import { DynamicConfigForm, type ConfigSchema } from "./DynamicConfigForm";
-import { authFetch } from "@/lib/api-client";
-import { GLOBAL_TARGET, orgTarget } from "@/lib/authorization";
+import { COMMON_TIMEZONES, useCronValidation } from "./cron-schedule";
+import { EventFormFooter } from "./EventFormFooter";
+import { EventSourceOrganizationField } from "./EventSourceOrganizationField";
+import { RateLimitFields } from "./RateLimitFields";
+import { orgTarget } from "@/lib/authorization";
 import { useAuthorization } from "@/services/authorization";
-
-import type { components } from "@/lib/v1";
-
-type CronValidationResult = components["schemas"]["CronValidationResponse"];
-
-const COMMON_TIMEZONES = [
-	"UTC",
-	"America/New_York",
-	"America/Chicago",
-	"America/Denver",
-	"America/Los_Angeles",
-	"America/Phoenix",
-	"Europe/London",
-	"Europe/Paris",
-	"Europe/Berlin",
-	"Asia/Tokyo",
-	"Asia/Shanghai",
-	"Australia/Sydney",
-	"Pacific/Auckland",
-];
 
 interface EditEventSourceDialogProps {
 	source: EventSource | null;
@@ -123,13 +104,6 @@ function EditEventSourceDialogContent({
 		source.schedule?.enabled ?? true,
 	);
 
-	// Cron validation state
-	const [cronValidation, setCronValidation] = useState<{
-		expression: string;
-		timezone: string;
-		result: CronValidationResult;
-	} | null>(null);
-
 	const [errors, setErrors] = useState<string[]>([]);
 	const errorSummaryRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -140,48 +114,11 @@ function EditEventSourceDialogContent({
 	const isWebhook = source.source_type === "webhook";
 	const isSchedule = source.source_type === "schedule";
 
-	// Ignore and cancel validation for a previous expression or timezone.
-	useEffect(() => {
-		const expression = cronExpression.trim();
-		if (!isSchedule || !expression) return;
-		let active = true;
-		const controller = new AbortController();
-		const timer = setTimeout(async () => {
-			try {
-				const response = await authFetch("/api/schedules/validate", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ expression, timezone }),
-					signal: controller.signal,
-				});
-				if (!response.ok) throw new Error("Validation request failed");
-				const result: CronValidationResult = await response.json();
-				if (active) setCronValidation({ expression, timezone, result });
-			} catch {
-				if (active)
-					setCronValidation({
-						expression,
-						timezone,
-						result: {
-							valid: false,
-							human_readable: "Could not validate schedule",
-							error: "Unable to connect to the validation service",
-						},
-					});
-			}
-		}, 500);
-		return () => {
-			active = false;
-			clearTimeout(timer);
-			controller.abort();
-		};
-	}, [cronExpression, timezone, isSchedule]);
-
-	const displayCronValidation =
-		cronValidation?.expression === cronExpression.trim() &&
-		cronValidation.timezone === timezone
-			? cronValidation.result
-			: null;
+	const displayCronValidation = useCronValidation(
+		cronExpression,
+		timezone,
+		isSchedule,
+	);
 
 	const validateForm = (): boolean => {
 		const newErrors: string[] = [];
@@ -301,47 +238,23 @@ function EditEventSourceDialogContent({
 
 					{/* Organization (Platform Admin Only) */}
 					{canChooseOrganization && (
-						<div className="min-w-0 space-y-2">
-							<Label htmlFor={`${formId}-organization`}>
-								Organization
-							</Label>
-							<OrganizationSelect
-								id={`${formId}-organization`}
-								disabled={isLoading}
-								triggerClassName="min-h-11 lg:min-h-11"
-								value={organizationId}
-								onChange={(value) =>
-									setOrganizationId(value ?? null)
-								}
-							showGlobal={authorization.canAt(
-								"events.readwrite",
-								GLOBAL_TARGET,
-							)}
-							knownOrganizations={[
-								...(source.organization_id
-									? [{
-											id: source.organization_id,
-											name:
-												source.organization_name ??
-												source.organization_id,
-										}]
-									: []),
-							]}
-							loadOrganizations={authorization.canAnywhere(
-								"organizations.read",
-							)}
-							filterOrganizations={(organization) =>
-								authorization.canAt(
-									"events.readwrite",
-									orgTarget(organization.id),
-								)
+						<EventSourceOrganizationField
+							value={organizationId}
+							onChange={setOrganizationId}
+							disabled={isLoading}
+							knownOrganizations={
+								source.organization_id
+									? [
+											{
+												id: source.organization_id,
+												name:
+													source.organization_name ??
+													source.organization_id,
+											},
+										]
+									: []
 							}
-							/>
-							<p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-								Leave as Global to make this source available to
-								all organizations.
-							</p>
-						</div>
+						/>
 					)}
 
 					{/* Name */}
@@ -448,53 +361,14 @@ function EditEventSourceDialogContent({
 									</p>
 								)}
 
-							<div className="min-w-0 space-y-2">
-								<Label
-									htmlFor={`${formId}-rate-limit-per-minute`}
-								>
-									Max events
-								</Label>
-								<Input
-									className="min-h-11"
-									id={`${formId}-rate-limit-per-minute`}
-									type="number"
-									min={1}
-									value={rateLimitPerMinute ?? ""}
-									onChange={(e) => {
-										const val = e.target.value;
-										setRateLimitPerMinute(
-											val === "" ? null : Number(val),
-										);
-									}}
-									placeholder="60 (leave empty to disable)"
-								/>
-								<p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-									Maximum events accepted within the window
-									below. Leave empty to disable the limit.
-								</p>
-							</div>
-
-							<div className="min-w-0 space-y-2">
-								<Label htmlFor={`${formId}-rate-limit-window`}>
-									Per (seconds)
-								</Label>
-								<Input
-									className="min-h-11"
-									id={`${formId}-rate-limit-window`}
-									type="number"
-									min={1}
-									value={rateLimitWindowSeconds}
-									onChange={(e) =>
-										setRateLimitWindowSeconds(
-											Number(e.target.value),
-										)
-									}
-								/>
-								<p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-									Window duration. Default 60 means the limit
-									above applies per minute.
-								</p>
-							</div>
+							<RateLimitFields
+								perMinute={rateLimitPerMinute}
+								onPerMinuteChange={setRateLimitPerMinute}
+								windowSeconds={rateLimitWindowSeconds}
+								onWindowSecondsChange={
+									setRateLimitWindowSeconds
+								}
+							/>
 
 							<div className="flex min-w-0 items-center justify-between gap-4">
 								<div className="min-w-0 space-y-1">
@@ -655,23 +529,11 @@ function EditEventSourceDialogContent({
 				</fieldset>
 			</div>
 
-			<DialogFooter className="shrink-0 border-t pt-4">
-				<Button
-					type="button"
-					variant="outline"
-					className="min-h-11"
-					disabled={isLoading}
-					onClick={() => onOpenChange(false)}
-				>
-					Cancel
-				</Button>
-				<Button type="submit" className="min-h-11" disabled={isLoading}>
-					{isLoading && (
-						<Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
-					)}
-					Save Changes
-				</Button>
-			</DialogFooter>
+			<EventFormFooter
+				submitLabel="Save Changes"
+				pending={isLoading}
+				onCancel={() => onOpenChange(false)}
+			/>
 		</form>
 	);
 }

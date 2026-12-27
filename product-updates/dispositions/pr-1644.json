@@ -1,0 +1,12 @@
+{
+  "key": "pr:1644",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores addressed conversation continuity when an intake workflow is replaced.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1644"
+    ]
+  }
+}

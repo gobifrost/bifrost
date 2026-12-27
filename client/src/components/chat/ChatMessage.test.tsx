@@ -30,6 +30,14 @@ function makeMessage(overrides: Partial<MessagePublic>): MessagePublic {
 }
 
 describe("ChatMessage — user messages", () => {
+	it("labels an automated turn with the scheduled time", () => {
+		const scheduled = "2026-12-16T14:00:00Z";
+		renderWithProviders(
+			<ChatMessage message={makeMessage({ role: "user", scheduled_at: scheduled })} />,
+		);
+		expect(screen.getByText("Scheduled Run").querySelector("time")).toHaveAttribute("datetime", scheduled);
+	});
+
 	it("renders a user message inside the user bubble", () => {
 		const { container } = renderWithProviders(
 			<ChatMessage
@@ -222,8 +230,26 @@ describe("ChatMessage — assistant messages", () => {
 		expect(screen.getByText(/Apr 20, 2026/i)).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "Local result" })).not.toBeInTheDocument();
 		const copyButton = screen.getByRole("button", { name: "Copy message" });
-		expect(copyButton).toHaveClass("size-11", "sm:size-6");
-		expect(copyButton.parentElement).toHaveClass("opacity-100", "sm:opacity-0");
+		expect(copyButton).toHaveClass("size-11");
+		expect(copyButton.parentElement).toHaveClass(
+			"sm:fine-hover:absolute",
+			"group-focus-within:opacity-100",
+		);
+		expect(copyButton.parentElement).not.toHaveClass("sm:opacity-0");
+		const messageTime = new Date("2026-04-20T12:00:00Z");
+		const compactTime = screen.getByText(
+			messageTime.toLocaleTimeString([], {
+				hour: "numeric",
+				minute: "2-digit",
+			}),
+		);
+		expect(compactTime.closest("time")).toHaveAttribute(
+			"aria-label",
+			messageTime.toLocaleString([], {
+				dateStyle: "medium",
+				timeStyle: "short",
+			}),
+		);
 		await user.click(copyButton);
 		expect(writeText).toHaveBeenCalledWith("[Local result](file:///tmp/report.pdf)");
 	});
@@ -246,3 +272,12 @@ describe("ChatMessage — assistant messages", () => {
   renderWithProviders(<ChatMessage message={makeMessage({ content: "ok" })} />);
   expect(screen.getByRole("article", { name: "Assistant message" })).toHaveTextContent("ok");
  });
+
+it("preserves the author of an external reply in the ordinary chat layout", () => {
+	renderWithProviders(
+		<ChatMessage message={makeMessage({ author: "Dispatch", content: "Checking the guide." })} />,
+	);
+	const reply = screen.getByRole("article", { name: "Assistant message" });
+	expect(reply).toHaveTextContent("Dispatch");
+	expect(reply).toHaveTextContent("Checking the guide.");
+});

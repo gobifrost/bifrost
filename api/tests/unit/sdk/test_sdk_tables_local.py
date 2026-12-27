@@ -1,10 +1,9 @@
-"""Stage 3a: shared-client transport for ``tables.get/query/count``.
+"""Shared-client transport for ``tables.get/query/count``.
 
 The migrated facade methods (``get/query/count``) ride the shared
 ``BifrostClient.engine_request`` transport (the worker Unix socket inside an
-engine child, the network API elsewhere), map 404s to the facade's
-method-specific results, and compose filtered counts through
-``tables.query``.
+engine child, the network API elsewhere), map scalar-count 404s to zero, and
+preserve grouped-count 404s as errors.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import pytest
 class TestSharedClientTransport:
     """Gate C3a: the migrated reads ride the shared client.
 
-    ``tables.get/query/count`` now go through
+    ``tables.get/query/count`` go through
     ``BifrostClient.engine_request`` (the worker Unix socket inside an engine
     child, the network API elsewhere). The extracted document, 404, and
     error mapping stays identical to the HTTP endpoints.
@@ -57,7 +56,7 @@ class TestSharedClientTransport:
             httpx.Response(200, json=doc),
             httpx.Response(200, json=document_list),
             httpx.Response(200, json={"count": 7}),
-            httpx.Response(200, json=document_list),
+            httpx.Response(200, json={"table_id": table_id, "count": 1}),
         ])
         set_execution_context(
             ExecutionContext(
@@ -86,12 +85,69 @@ class TestSharedClientTransport:
             ("GET", "/api/tables/t/documents/d1"),
             ("POST", "/api/tables/t/documents/query"),
             ("GET", "/api/tables/t/documents/count"),
-            ("POST", "/api/tables/t/documents/query"),
+            ("POST", "/api/tables/t/documents/count"),
         ]
-        # Filtered count composes through query(limit=1): no count frame.
-        assert (
-            client.engine_request.await_args_list[3].kwargs["json"]["limit"] == 1
-        )
+        assert client.engine_request.await_args_list[3].kwargs["json"] == {
+            "where": {"v": 1}
+        }
+
+    @pytest.mark.asyncio
+    async def test_grouped_count_posts_typed_result_and_preserves_404(self):
+        import httpx
+
+        from bifrost import DocumentCountResult
+        from bifrost.client import BifrostAPIError
+        from bifrost.tables import tables
+
+        table_id = uuid4()
+        client = self._client([
+            httpx.Response(
+                200,
+                json={
+                    "table_id": str(table_id),
+                    "groups": [
+                        {"value": "active", "count": 2},
+                        {"value": "pending", "count": 1},
+                    ],
+                },
+            ),
+            httpx.Response(
+                404,
+                json={"detail": "not found"},
+                request=httpx.Request(
+                    "POST", "http://api/api/tables/missing/documents/count"
+                ),
+            ),
+        ])
+
+        with patch("bifrost.tables.get_client", return_value=client):
+            result = await tables.count(
+                "t", where={"active": True}, group_by="status"
+            )
+            with pytest.raises(BifrostAPIError):
+                await tables.count("missing", group_by="status")
+
+        assert isinstance(result, DocumentCountResult)
+        assert result.table_id == table_id
+        assert [(group.value, group.count) for group in result.groups] == [
+            ("active", 2),
+            ("pending", 1),
+        ]
+        assert [
+            (call.args[0], call.args[1], call.kwargs["json"])
+            for call in client.engine_request.await_args_list
+        ] == [
+            (
+                "POST",
+                "/api/tables/t/documents/count",
+                {"where": {"active": True}, "group_by": "status"},
+            ),
+            (
+                "POST",
+                "/api/tables/missing/documents/count",
+                {"group_by": "status"},
+            ),
+        ]
 
     @pytest.mark.asyncio
     async def test_local_404_maps_to_method_results_without_http(self):
@@ -103,13 +159,15 @@ class TestSharedClientTransport:
             httpx.Response(404, json={"detail": "not found"}),
             httpx.Response(404, json={"detail": "not found"}),
             httpx.Response(404, json={"detail": "not found"}),
+            httpx.Response(404, json={"detail": "not found"}),
         ])
         with patch("bifrost.tables.get_client", return_value=client):
             assert await tables.get("ghost", "d1") is None
             queried = await tables.query("ghost")
             assert queried.documents == [] and queried.total == 0
             assert await tables.count("ghost") == 0
-        assert client.engine_request.await_count == 3
+            assert await tables.count("ghost", where={"v": 1}) == 0
+        assert client.engine_request.await_count == 4
 
     @pytest.mark.asyncio
     async def test_error_status_surfaces_without_channel(self):

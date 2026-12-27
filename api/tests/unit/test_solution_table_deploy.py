@@ -19,6 +19,7 @@ from src.services.solutions.deploy import (
     SolutionBundle,
     SolutionDeployConflict,
     SolutionDeployer,
+    SolutionTableDataConflict,
     solution_entity_id,
 )
 
@@ -211,10 +212,13 @@ class TestSolutionTableDeploy:
         # is the per-install remapped row id, not the raw manifest id.
         expected_id = solution_entity_id(sol.id, uuid.UUID(tid))
         other_policy = [{"name": "p1", "actions": ["read"]}]
-        await SolutionDeployer(db).deploy(SolutionBundle(
+        result = await SolutionDeployer(db).deploy(SolutionBundle(
             solution=sol, tables=[{"id": tid, "name": "t", "schema": {}, "policies": other_policy}],
         ))
         await db.flush()
+        assert calls == []
+        await db.commit()
+        await result.notify_policy_changes()
         assert calls == [str(expected_id)]
 
     async def test_redeploy_removing_table_deletes_it_for_this_install_only(self, db_session) -> None:
@@ -235,3 +239,80 @@ class TestSolutionTableDeploy:
             await db.execute(select(Table.id).where(Table.solution_id == sol.id))
         ).scalars().all()
         assert set(active) == {solution_entity_id(sol.id, uuid.UUID(t1))}
+
+    async def test_redeploy_refuses_to_remove_table_with_runtime_rows(self, db_session) -> None:
+        """A manifest change cannot cascade-delete runtime table data.
+
+        Solution deploy owns table definitions, while documents belong to the
+        running installation.  Removing a populated declaration must therefore
+        fail before the stale-table reconciliation sweep instead of deleting the
+        table and cascading its documents.
+        """
+        db = db_session
+        sol = await self._install(db)
+        kept_id, populated_id = str(uuid.uuid4()), str(uuid.uuid4())
+        populated_table_id = solution_entity_id(sol.id, uuid.UUID(populated_id))
+        await SolutionDeployer(db).deploy(SolutionBundle(
+            solution=sol,
+            tables=[
+                _table_entry(kept_id, "keep", {}),
+                _table_entry(populated_id, "runtime-data", {}),
+            ],
+        ))
+        db.add(Document(
+            id="preserve-me",
+            table_id=populated_table_id,
+            data={"status": "active"},
+        ))
+        await db.flush()
+
+        with pytest.raises(
+            SolutionTableDataConflict,
+            match="runtime-data.*runtime document",
+        ):
+            await SolutionDeployer(db).deploy(SolutionBundle(
+                solution=sol,
+                tables=[_table_entry(kept_id, "keep", {})],
+            ))
+
+        assert await db.get(Table, populated_table_id) is not None
+        assert await db.get(Document, (populated_table_id, "preserve-me")) is not None
+
+    async def test_redeploy_refuses_to_remove_declared_column_from_populated_table(
+        self, db_session
+    ) -> None:
+        """Dropping a declared column must not silently orphan populated data."""
+        db = db_session
+        sol = await self._install(db)
+        table_id = str(uuid.uuid4())
+        installed_table_id = solution_entity_id(sol.id, uuid.UUID(table_id))
+        await SolutionDeployer(db).deploy(SolutionBundle(
+            solution=sol,
+            tables=[_table_entry(table_id, "people", {
+                "columns": [{"name": "email"}, {"name": "legacy_code"}],
+            })],
+        ))
+        db.add(Document(
+            id="preserve-column",
+            table_id=installed_table_id,
+            data={"email": "a@example.test", "legacy_code": "still-needed"},
+        ))
+        await db.flush()
+
+        with pytest.raises(
+            SolutionTableDataConflict,
+            match="people.*legacy_code.*runtime document",
+        ):
+            await SolutionDeployer(db).deploy(SolutionBundle(
+                solution=sol,
+                tables=[_table_entry(table_id, "people", {
+                    "columns": [{"name": "email"}],
+                })],
+            ))
+
+        table = await db.get(Table, installed_table_id)
+        assert table is not None
+        assert {column["name"] for column in table.schema["columns"]} == {
+            "email", "legacy_code",
+        }
+        assert await db.get(Document, (installed_table_id, "preserve-column")) is not None

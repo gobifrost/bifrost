@@ -6,7 +6,6 @@ This is separate from oauth_sso.py which handles user authentication.
 """
 
 import logging
-import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -39,6 +38,7 @@ from src.jobs.platform.system_maintenance import (
 )
 from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
 from src.services.oauth_entity_id import extract_entity_id
+from src.services.oauth_client_metadata import integration_client_id
 from src.services.oauth_provider import (
     append_query_params,
     build_token_refresh_context,
@@ -50,7 +50,9 @@ from shared.oauth_assertion_sources import AssertionSourceError
 from src.models.contracts.oauth import OAuthAssertionSourcePublic
 from src.services.oauth_assertion_bindings import available_sources, exchange_bound_source
 from src.repositories.oauth import OAuthProviderRepository
-from src.services.oauth_state import consume_nonce, decode_state, OAuthStateError
+from src.services.oauth_state import (
+    OAuthStateError, caller_binding, consume_nonce, decode_state, encode_state, remember_nonce,
+)
 from src.services.authorization.enforce import Caller, load_caller, require_permission, user_reach
 from shared.scope_resolver import UNSET, resolve_effective_scope
 
@@ -237,6 +239,16 @@ async def create_connection(
             detail=f"Integration '{request.integration_id}' not found",
         )
 
+    if request.client_id == integration_client_id(integration_id):
+        from src.repositories.integrations import IntegrationsRepository
+
+        definition = await IntegrationsRepository(ctx.db).get_definition_by_id(integration_id)
+        if (
+            definition is None or not definition.allow_personal_connections
+            or request.oauth_flow_type != "authorization_code" or request.client_secret
+        ):
+            raise HTTPException(422, "Bifrost client identity requires personal authorization without a secret.")
+
     # Use the integration name as the provider/connection name
     provider_name = integration.name
 
@@ -250,6 +262,11 @@ async def create_connection(
 
     assertion = None
     scopes = request.scopes.split(",") if request.scopes else []
+    if request.oauth_flow_type == "authorization_code":
+        scopes = [scope for group in scopes for scope in group.split()]
+    method = request.token_endpoint_auth_method
+    if method and (request.oauth_flow_type != "authorization_code" or (method == "none") == bool(request.client_secret)):
+        raise HTTPException(422, "Client authentication must match the authorization code credentials.")
     if request.assertion_source_id is not None:
         try:
             source, assertion = await exchange_bound_source(
@@ -291,8 +308,9 @@ async def create_connection(
         created_by=ctx.user.email,
         integration_id=integration_id,
         provider_metadata={
-            "tenant_id": request.tenant_id,
-        } if request.tenant_id else {},
+            **({"tenant_id": request.tenant_id} if request.tenant_id else {}),
+            **({"token_endpoint_auth_method": method} if method else {}),
+        },
     )
 
     ctx.db.add(provider)
@@ -346,6 +364,11 @@ async def update_connection(
         else prior_source
     )
     effective_flow = request.oauth_flow_type or provider.oauth_flow_type
+    if provider.integration_id and (request.client_id or provider.client_id) == integration_client_id(provider.integration_id):
+        if provider.client_id and provider.client_id != integration_client_id(provider.integration_id):
+            raise HTTPException(409, "Create a separate personal connection to preserve the current registration.")
+        if effective_flow != "authorization_code" or request.client_secret or provider.encrypted_client_secret:
+            raise HTTPException(422, "Bifrost client identity requires personal authorization without a secret.")
     if effective_flow != "client_credentials":
         if request.assertion_source_id:
             raise HTTPException(status_code=422, detail="Workload JWT requires Client Credentials.")
@@ -477,6 +500,13 @@ async def update_connection(
             provider.scopes = request.scopes
         if request.audience is not None:
             provider.audience = request.audience
+    method = request.token_endpoint_auth_method or provider.provider_metadata.get("token_endpoint_auth_method")
+    if effective_flow != "authorization_code":
+        provider.provider_metadata.pop("token_endpoint_auth_method", None)
+    elif method:
+        if (method == "none") == bool(provider.encrypted_client_secret):
+            raise HTTPException(422, "Client authentication must match the authorization code credentials.")
+        provider.provider_metadata = {**provider.provider_metadata, "token_endpoint_auth_method": method}
     if "tenant_id" in request.model_fields_set:
         provider.provider_metadata = {
             **(provider.provider_metadata or {}),
@@ -553,6 +583,8 @@ async def authorize_connection(
         ctx, user, connection_name, "integrations.readwrite"
     )
 
+    if provider.integration_id and provider.client_id == integration_client_id(provider.integration_id):
+        raise HTTPException(422, "Connect this personal account in My Connections.")
     if provider.oauth_flow_type == "workload_identity":
         raise _workload_identity_error()
     if not provider.authorization_url:
@@ -569,7 +601,8 @@ async def authorize_connection(
     )
 
     # Generate state for CSRF protection
-    state = secrets.token_urlsafe(32)
+    state, nonce = encode_state(provider_id=provider.id, user=user, redirect_uri=redirect_uri)
+    await remember_nonce(nonce)
 
     # Build authorization URL
     # Convert scopes list to space-separated string (OAuth standard format)
@@ -851,28 +884,26 @@ async def oauth_callback(
     from src.core.security import decrypt_secret
     from src.services.oauth_provider import OAuthProviderClient
 
-    # Per-mapping flows carry mapping_id in a signed state token. If present,
-    # the resulting OAuthToken must be scoped to the MAPPING'S org — otherwise
-    # store_token would upsert into the integration-level (organization_id IS NULL)
-    # slot and stomp the global fallback, leaving every "per-mapping" connection
-    # pointing at the same shared token row.
-    mapping_id_from_state: UUID | None = None
-    nonce_from_state: str | None = None
-    mapping_row: IntegrationMapping | None = None
-    if request.state:
-        try:
-            payload = decode_state(request.state)
-            nonce_from_state = payload.get("nonce")
-            mid = payload.get("mapping_id")
-            if mid:
-                mapping_id_from_state = UUID(mid)
-                mapping_row = await ctx.db.get(IntegrationMapping, mapping_id_from_state)
-                if mapping_row is None:
-                    raise _not_found(connection_name)
-        except (OAuthStateError, ValueError) as e:
-            # Legacy integration-level flows use secrets.token_urlsafe() as state —
-            # decoding is expected to fail. Fall through to global-token storage.
-            logger.warning(f"OAuth state decode failed (treating as legacy flow): {e}")
+    try:
+        if not request.state:
+            raise OAuthStateError("missing state")
+        payload = decode_state(request.state)
+        if "personal" in payload:
+            raise OAuthStateError("Personal OAuth state cannot authorize a shared connection")
+        mapping_id_from_state = UUID(payload["mapping_id"]) if payload["mapping_id"] else None
+        if payload["caller"] != caller_binding(user) or payload["redirect_uri"] != request.redirect_uri:
+            raise OAuthStateError("state binding mismatch")
+        nonce_from_state = payload["nonce"]
+        if not isinstance(nonce_from_state, str) or not nonce_from_state:
+            raise OAuthStateError("invalid nonce")
+    except (OAuthStateError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid OAuth state") from exc
+
+    mapping_row = None
+    if mapping_id_from_state is not None:
+        mapping_row = await ctx.db.get(IntegrationMapping, mapping_id_from_state)
+        if mapping_row is None:
+            raise _not_found(connection_name)
 
     caller = await load_caller(ctx.db, user)
     if mapping_row is not None:
@@ -895,6 +926,8 @@ async def oauth_callback(
         raise _not_found(connection_name)
     require_permission(caller, "integrations.readwrite", provider.organization_id)
     require_permission(caller, "secrets.read", provider.organization_id)
+    if payload["provider_id"] != str(provider.id):
+        raise HTTPException(status_code=400, detail="Invalid OAuth state")
     # A delayed authorization-code callback must not replace a verified workload token.
     await ctx.db.refresh(provider, with_for_update=True)
     if provider.provider_metadata.get("assertion_source_id"):
@@ -904,7 +937,7 @@ async def oauth_callback(
     if mapping_row is not None and mapping_row.integration_id != provider.integration_id:
         raise _not_found(connection_name)
     if token_org_id is None:
-        # Legacy state has no mapping binding.  Persist only at the provider's
+        # Connection-level state has no mapping binding. Persist only at the provider's
         # stored target; request.organization_id is not an authority or token
         # scope selector.
         token_org_id = provider.organization_id
@@ -919,6 +952,9 @@ async def oauth_callback(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No token URL configured for this connection",
         )
+
+    if not await consume_nonce(nonce_from_state):
+        raise HTTPException(status_code=400, detail="Invalid or already used OAuth state")
 
     # Decrypt client secret
     client_secret = None
@@ -944,7 +980,9 @@ async def oauth_callback(
     )
 
     # Exchange authorization code for tokens
-    oauth_client = OAuthProviderClient()
+    oauth_client = OAuthProviderClient(
+        client_secret_basic=(provider.provider_metadata or {}).get("token_endpoint_auth_method") == "client_secret_basic",
+    )
     success, result = await oauth_client.exchange_code_for_token(
         token_url=resolved_token_url,
         code=request.code,
@@ -1023,22 +1061,16 @@ async def oauth_callback(
     # were already decoded at the top of this handler — see mapping_id_from_state.
     captured_value: str | None = None
     if mapping_id_from_state is not None:
-        # Single-use enforcement: reject replays of valid-signature state.
-        if nonce_from_state and not await consume_nonce(nonce_from_state):
-            logger.warning(
-                "OAuth state nonce already consumed — possible replay, skipping mapping link"
+        stored = await token_repo.get_token(connection_name)
+        if stored:
+            captured_value = await _apply_callback_to_mapping(
+                db=ctx.db,
+                mapping_id=mapping_id_from_state,
+                token=stored,
+                provider=provider,
+                callback_url_params=request.callback_url_params or {},
+                token_response=result,
             )
-        else:
-            stored = await token_repo.get_token(connection_name)
-            if stored:
-                captured_value = await _apply_callback_to_mapping(
-                    db=ctx.db,
-                    mapping_id=mapping_id_from_state,
-                    token=stored,
-                    provider=provider,
-                    callback_url_params=request.callback_url_params or {},
-                    token_response=result,
-                )
 
     # Invalidate cache (token was stored)
     if CACHE_INVALIDATION_AVAILABLE and invalidate_oauth_token:
@@ -1230,7 +1262,7 @@ async def trigger_refresh_all(
     caller = await load_caller(ctx.db, user)
     require_permission(caller, "platform.readwrite", None)
 
-    logger.info(f"User {ctx.user.email} manually triggering OAuth refresh job")
+    logger.info("Manually triggering OAuth refresh job", extra={"user_id": ctx.user.user_id})
 
     job, reused = await enqueue_platform_job(
         ctx.db,

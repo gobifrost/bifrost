@@ -80,23 +80,16 @@ class TestClientInjection:
         with pytest.raises(RuntimeError, match="Not logged in"):
             self.get_client()
 
-    def test_injected_client_takes_precedence(self):
-        """Test that injected client takes precedence over credentials file."""
-        # Create and inject a client
-        test_client = self.BifrostClient(
-            api_url="http://injected:8000",
-            access_token="injected_token"
-        )
+    def test_injected_client_takes_precedence(self, monkeypatch):
+        """Test that injected client takes precedence over a logged-in one."""
+        logged_in = self.BifrostClient(api_url="http://stored:8000", access_token="stored_token")
+        injected = self.BifrostClient(api_url="http://injected:8000", access_token="injected_token")
+        monkeypatch.setattr(self.BifrostClient, "get_instance", lambda: logged_in)
+        assert self.get_client() is logged_in
 
-        try:
-            self._set_client(test_client)
+        self._set_client(injected)
 
-            # Even if credentials exist, injected client should be returned
-            result = self.get_client()
-            assert result is test_client
-            assert result.api_url == "http://injected:8000"
-        finally:
-            self._clear_client()
+        assert self.get_client() is injected
 
     def test_no_credentials_raises_error(self):
         """Test that get_client() raises error when no injection and no credentials."""

@@ -1,0 +1,17 @@
+{
+  "key": "pr:1791",
+  "classification": "omit",
+  "entry_ids": [],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1791",
+      "https://github.com/gobifrost/bifrost/blob/cbbcfa1923e743b9bffe7605a7a0c08d59427ca8/docs/product-updates-authoring.md"
+    ]
+  },
+  "reason": "Dependabot dependency maintenance; omitted under the repository's customer-facing selection policy. CI and dependency security review remain required.",
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1791"
+  }
+}

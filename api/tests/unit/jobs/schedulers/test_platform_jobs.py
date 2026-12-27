@@ -36,7 +36,6 @@ from src.services.platform_jobs import enqueue_platform_job
 from src.services.worker_pool.sizing import JobSizing
 
 
-
 # A free budget every test job fits.
 AMPLE = 2**40
 # Settings -> Kubernetes defaults: Worker memory 2 GiB, Largest worker 8 GiB.
@@ -1056,8 +1055,8 @@ async def test_timeout_stops_child_and_requeues_fenced_attempt(
 
     process = NeverExits()
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=process),
     )
     monkeypatch.setattr(scheduler, "HEARTBEAT_INTERVAL_SECONDS", 0.001)
@@ -1098,8 +1097,8 @@ async def test_hard_memory_pressure_stops_child_and_requeues_attempt(
             await asyncio.Future()
 
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=NeverExits()),
     )
     monkeypatch.setattr(scheduler, "HEARTBEAT_INTERVAL_SECONDS", 0.001)
@@ -1151,8 +1150,8 @@ async def test_missing_heartbeat_republishes_durable_terminal_state_after_lease_
 
     publish = AsyncMock()
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=NeverExits()),
     )
     # The runner may already have disconnected after durably clearing its
@@ -1209,7 +1208,7 @@ async def test_unreported_build_runner_exit_does_not_claim_confirmed_oom(
     job.attempt = job.max_attempts
     await db_session.flush()
     process = SimpleNamespace(returncode=returncode)
-    monkeypatch.setattr(scheduler.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+    monkeypatch.setattr(scheduler, "exec_with_credentials", AsyncMock(return_value=process))
 
     assert not await scheduler.run_claimed_platform_job(claim)
     await db_session.refresh(job)
@@ -1235,8 +1234,8 @@ async def test_cancelling_worker_stops_active_child(
             await asyncio.Future()
 
     monkeypatch.setattr(
-        scheduler.asyncio,
-        "create_subprocess_exec",
+        scheduler,
+        "exec_with_credentials",
         AsyncMock(return_value=NeverExits()),
     )
     terminate = AsyncMock()
@@ -1321,8 +1320,9 @@ async def test_settings_concurrency_override_replaces_policy_default(
 
 
 @pytest.mark.asyncio
-async def test_oauth_refresh_is_claimed_only_by_the_trusted_runtime(
+async def test_oauth_refresh_requires_a_trusted_runtime_with_memory_headroom(
     db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from src.jobs.platform.system_maintenance import OAUTH_REFRESH_DEFINITION, OAuthRefreshPayload
 
@@ -1341,8 +1341,46 @@ async def test_oauth_refresh_is_claimed_only_by_the_trusted_runtime(
         title="Refresh expiring OAuth tokens",
         action_url=None,
     )
-    await db_session.commit()
+    # Only the scheduler under test can claim this row after each commit.
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    job.available_at = future
+    monkeypatch.setattr(scheduler, "_now", lambda: future)
     assert job.execution_backend == "trusted"
     assert await scheduler.claim_platform_job(fits_bytes=AMPLE) is None
-    claim = await scheduler.claim_platform_job(backend="trusted", fits_bytes=AMPLE)
+
+    # It fits under the cgroup limit, but would hit the 95% runner stop.
+    claim = await scheduler.claim_platform_job(
+        backend="trusted",
+        fits_bytes=(1024 - 895) * MIB,
+        memory_sample=(895 * MIB, 1024 * MIB),
+    )
+    assert claim is None
+    await db_session.refresh(job)
+    assert job.phase == scheduler.WAITING_FOR_MEMORY
+    assert job.status == "queued"
+    assert job.attempt == 0
+    assert job.lease_token is None
+
+    claim = await scheduler.claim_platform_job(
+        backend="trusted",
+        fits_bytes=(2048 - 895) * MIB,
+        memory_sample=(895 * MIB, 2048 * MIB),
+    )
     assert claim is not None and claim.id == job.id
+
+
+@pytest.mark.asyncio
+async def test_local_runner_uses_credential_bootstrap_and_work_oom_priority(monkeypatch):
+    claim = scheduler.ClaimedPlatformJob(
+        id=uuid4(), lease_token=uuid4(), timeout_seconds=60,
+        hard_memory_ratio=0.9, memory_required_bytes=1024, job_type="application.deploy",
+    )
+    spawn = AsyncMock(return_value=MagicMock())
+    monkeypatch.setattr(scheduler, "exec_with_credentials", spawn)
+
+    await scheduler._LocalPlatformJobExecutionBackend().spawn(claim)
+
+    spawn.assert_awaited_once_with(
+        "src.jobs.platform.runner", str(claim.id), str(claim.lease_token),
+        volunteer_for_oom_kill=True, start_new_session=True,
+    )

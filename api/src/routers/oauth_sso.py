@@ -28,7 +28,7 @@ from src.core.db_deps import DbSession
 from src.models import User
 from src.config import get_settings
 from src.services.events.builtins import emit_user_signed_in
-from src.services.oauth_sso import OAuthError, OAuthService
+from src.services.oauth_sso import InvalidSSOTokenResponse, OAuthError, OAuthService
 from src.services.user_provisioning import ensure_user_provisioned
 from shared.auth_cookies import set_auth_cookies
 from shared.human_sessions import issue_human_session
@@ -412,6 +412,8 @@ async def oauth_callback(
             tokens=tokens,
         )
 
+    except InvalidSSOTokenResponse as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
     except OAuthError as e:
         log_safe_exception(logger, f"OAuth callback error: {log_safe(e)}")
         raise HTTPException(
@@ -500,7 +502,7 @@ async def oauth_callback(
     )
 
     logger.info(
-        f"OAuth login successful: {log_safe(user.email)}",
+        "OAuth login successful",
         extra={
             "user_id": str(user.id),
             "provider": log_safe(callback_data.provider),

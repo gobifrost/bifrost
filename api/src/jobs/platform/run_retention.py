@@ -17,6 +17,7 @@ from src.jobs.platform.base import (
     define_platform_job,
 )
 from src.jobs.platform.system_maintenance import enqueue_system_maintenance
+from src.models.contracts.run_retention import RunRetentionSettings
 from src.models.orm.platform_jobs import PlatformJob
 from src.scheduler.registry import ScheduledTaskOutcome
 from src.services.agent_run_step_streams import inspect_orphaned_agent_run_step_streams
@@ -45,6 +46,15 @@ class RunRetentionPayload(BaseModel):
     dry_run: bool = False
 
 
+async def _archive(context: PlatformJobContext, settings: RunRetentionSettings, dry_run: bool) -> dict:
+    from src.services.run_retention.archive import archive_payloads
+
+    try:
+        return await archive_payloads(context, settings, dry_run=dry_run)
+    except LeaseLost as exc:
+        raise PlatformJobCancelled from exc
+
+
 async def run_run_retention(context: PlatformJobContext, payload: RunRetentionPayload) -> dict:
     # The cutoff is frozen on first start so a resumed attempt deletes exactly
     # what the original attempt would have, whatever the settings say now.
@@ -56,6 +66,7 @@ async def run_run_retention(context: PlatformJobContext, payload: RunRetentionPa
             result = {"dry_run": payload.dry_run, "skipped": "keep_forever"}
             if not payload.dry_run:
                 result["execution_log_orphans"] = await reclaim_orphaned_execution_log_streams()
+            result.update(await _archive(context, settings, payload.dry_run))
             return result
         state = {
             "dry_run": payload.dry_run,
@@ -64,19 +75,24 @@ async def run_run_retention(context: PlatformJobContext, payload: RunRetentionPa
             "agent_runs_deleted": 0,
             "events_deleted": 0,
             "continues": False,
+            "archive_policy": settings.model_dump(),
         }
     cutoff = datetime.fromisoformat(state["cutoff"])
+    # Jobs checkpointed before the archive feature have no authority to move
+    # or expire payloads. Finish only the original deletion work for those.
+    policy = RunRetentionSettings.model_validate(state["archive_policy"]) if "archive_policy" in state else None
 
     if payload.dry_run:
         async with get_db_context() as db:
             retention_plan = await plan_run_retention(db, cutoff=cutoff)
             async with get_redis() as redis:
                 stream_plan = await inspect_orphaned_agent_run_step_streams(db, redis)
-            return {
-                "dry_run": True,
-                **retention_plan,
-                "agent_run_step_streams": stream_plan,
-            }
+        return {
+            "dry_run": True,
+            **retention_plan,
+            "agent_run_step_streams": stream_plan,
+            **(await _archive(context, policy, True) if policy else {}),
+        }
 
     await context.save_checkpoint(state, phase="Deleting")
     for key, label, delete_batch in (
@@ -117,6 +133,11 @@ async def run_run_retention(context: PlatformJobContext, payload: RunRetentionPa
         f"{state['agent_runs_deleted']} agent runs and {state['events_deleted']} events"
         + ("; continues tomorrow." if state["continues"] else "."),
     )
+    # Complete ordinary expiry first, even during an object-store outage.
+    # The archive moves only payloads whose run rows are still retained.
+    if policy:
+        await context.save_checkpoint(state, phase="Archiving workflow payloads")
+        state.update(await _archive(context, policy, False))
     return state
 
 

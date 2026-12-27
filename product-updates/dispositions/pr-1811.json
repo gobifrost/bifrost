@@ -1,0 +1,12 @@
+{
+  "key": "pr:1811",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: the ROI report's totals become correct. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1811"
+    ]
+  }
+}

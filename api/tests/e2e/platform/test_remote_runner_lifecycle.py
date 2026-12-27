@@ -643,13 +643,21 @@ async def {function_name}(hold: bool = False):
         assert (await old_inventory())["drain_acknowledged_at"] is None
 
         # Drive the canonical drain transition while the launcher stays up and
-        # neither worker is on the SIGTERM timer.
-        async with async_session_factory.begin() as db:
-            await db.execute(
-                update(ExecutionWorker)
-                .where(ExecutionWorker.id == old_id, ExecutionWorker.state == "ready")
-                .values(state="draining", end_reason="planned_upgrade")
-            )
+        # neither worker is on the SIGTERM timer. Repeating the request for
+        # this exact incarnation is safe while the handoff is in progress.
+        drain = e2e_client.post(
+            f"/api/platform/workers/{old_id}/drain", headers=platform_admin.headers,
+        )
+        assert drain.status_code == 200, drain.text
+        assert drain.json()["id"] == str(old_id)
+        assert drain.json()["state"] == "draining"
+        repeated_drain = e2e_client.post(
+            f"/api/platform/workers/{old_id}/drain", headers=platform_admin.headers,
+        )
+        assert repeated_drain.status_code == 200, repeated_drain.text
+        assert repeated_drain.json()["id"] == str(old_id)
+        assert repeated_drain.json()["state"] == "draining"
+        assert repeated_drain.json()["end_reason"] == "planned_upgrade"
         ack = await _wait_for(acknowledged, timeout=15, description="old worker's handoff acknowledgement")
 
         queued_run = await _start(e2e_client, platform_admin.headers, workflow["id"])
@@ -691,3 +699,55 @@ async def {function_name}(hold: bool = False):
             e2e_client.delete(
                 f"/api/files/editor?path=workflows/{function_name}.py", headers=platform_admin.headers,
             )
+
+
+async def test_heartbeat_loss_requires_new_static_incarnation_without_disrupting_peer(
+    async_session_factory, e2e_api_url,
+) -> None:
+    from websockets.asyncio.client import connect
+
+    from src.worker.remote.launcher import StaticIncarnationLost
+
+    control_url = e2e_api_url.replace("http://", "ws://", 1).rstrip("/") + "/api/worker-control"
+    lost_identity = LauncherIdentity.from_environment({"HOSTNAME": "lost-static"})
+    peer_identity = LauncherIdentity.from_environment({"HOSTNAME": "peer-static"})
+    replacement_identity = LauncherIdentity.from_environment({"HOSTNAME": "lost-static"})
+    secret = get_settings().secret_key
+    worker_ids = [identity.incarnation_id for identity in (lost_identity, peer_identity, replacement_identity)]
+
+    try:
+        async with connect(control_url) as socket:
+            lost = Launcher(socket, identity=lost_identity, secret=secret)
+            await lost.hello({})
+        async with connect(control_url) as socket:
+            peer = Launcher(socket, identity=peer_identity, secret=secret)
+            await peer.hello({})
+
+        # Model the committed outcome of heartbeat-loss reconciliation for
+        # this worker without delaying the test or changing its neighbor.
+        async with async_session_factory() as db:
+            await db.execute(
+                update(ExecutionWorker).where(ExecutionWorker.id == lost_identity.incarnation_id)
+                .values(state="lost", end_reason="heartbeat_lost", ended_at=func.now())
+            )
+            await db.commit()
+
+        async with connect(control_url) as socket:
+            with pytest.raises(StaticIncarnationLost):
+                await lost.reconnect(socket, {})
+        async with connect(control_url) as socket:
+            await peer.reconnect(socket, {})
+            assert peer.session_generation == 2
+        async with connect(control_url) as socket:
+            replacement = Launcher(socket, identity=replacement_identity, secret=secret)
+            await replacement.hello({})
+            assert replacement.session_generation == 1
+
+        async with async_session_factory() as db:
+            old = await db.get(ExecutionWorker, lost_identity.incarnation_id)
+            assert old is not None
+            assert (old.state, old.end_reason, old.remote_session_generation) == ("lost", "heartbeat_lost", 1)
+    finally:
+        async with async_session_factory() as db:
+            await db.execute(delete(ExecutionWorker).where(ExecutionWorker.id.in_(worker_ids)))
+            await db.commit()

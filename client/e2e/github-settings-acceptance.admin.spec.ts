@@ -9,7 +9,6 @@ type GitHubConfig = {
 };
 
 const REPO = "fixture-owner/settings-acceptance";
-const CREATED_REPO = "fixture-owner/settings-created";
 const BRANCH = "release/settings-acceptance";
 
 function unconfiguredConfig(): GitHubConfig {
@@ -25,67 +24,86 @@ function unconfiguredConfig(): GitHubConfig {
 test.describe("GitHub settings acceptance (admin)", () => {
 	test("reviews a selected repository and queues an explicit reconciliation", async ({
 		page,
+		api,
 	}) => {
+		await page.addInitScript(() => localStorage.setItem("theme", "light"));
 		const config = unconfiguredConfig();
-		await page.route("**/api/github/app/setup", (route) =>
+		const me = await api.get("/auth/me");
+		expect(me.ok()).toBeTruthy();
+		const home = (await me.json()).organization_id;
+		await page.route("**/api/github/app/setup**", (route) =>
 			route.fulfill({ json: null }),
 		);
-		let validateCalls = 0;
 		let previewPayload: unknown;
 		let connectPayload: unknown;
-		const repositories = [
-			{ full_name: REPO, private: true },
-			{ full_name: "fixture-owner/secondary", private: false },
-		];
+		const repository = {
+			id: 7,
+			full_name: REPO,
+			default_branch: "main",
+			private: true,
+		};
+		const connection = {
+			id: "engineering",
+			app_id: 42,
+			app_name: "Engineering App",
+			name: "Engineering",
+			installation_id: 23,
+			installation_account: "engineering",
+			organization_id: home,
+			enabled: true,
+			can_write: true,
+			workspace_bound: false,
+			auth_kind: "app",
+			solution_bindings: [],
+			repositories: [repository],
+		};
+		await page.route("**/api/github/connections**", (route) =>
+			route.fulfill({
+				json: {
+					connections: [connection],
+					access: {
+						[connection.id]: {
+							status: "verified",
+							selection: "all",
+							contents: "write",
+							account: connection.installation_account,
+						},
+					},
+				},
+			}),
+		);
 
 		await page.route("**/api/github/config", async (route) => {
 			await route.fulfill({ json: config });
 		});
-		await page.route("**/api/github/validate", async (route) => {
-			validateCalls += 1;
-			await route.fulfill({
-				json: {
-					repositories,
-					detected_repo: null,
-				},
-			});
-		});
 		await page.route("**/api/github/branches?**", async (route) => {
 			const url = new URL(route.request().url());
 			const repo = url.searchParams.get("repo");
-			expect([REPO, CREATED_REPO]).toContain(repo);
+			expect(repo).toBe(REPO);
 			await route.fulfill({
 				json: {
-					branches:
-						repo === CREATED_REPO
-							? [{ name: "main", protected: false }]
-							: [
-									{ name: "main", protected: true },
-									{ name: BRANCH, protected: false },
-								],
+					branches: [
+						{ name: "main", protected: true },
+						{ name: BRANCH, protected: false },
+					],
 				},
 			});
 		});
-		await page.route("**/api/github/create-repository", async (route) => {
-			const payload = route.request().postDataJSON() as {
-				name: string;
-				description: string | null;
-				private: boolean;
-				organization: string | null;
-			};
-			expect(payload).toMatchObject({
-				name: "settings-created",
-				description: "Created from settings acceptance",
-				private: true,
-				organization: null,
-			});
-			await route.fulfill({
-				json: {
-					full_name: CREATED_REPO,
-					private: true,
-				},
-			});
-		});
+		await page.route(
+			"**/api/github/connections/engineering/workspace",
+			async (route) => {
+				expect(route.request().postDataJSON()).toEqual({
+					repository: REPO,
+				});
+				await route.fulfill({
+					json: {
+						setup_id: "engineering-workspace",
+						stage: "ready",
+						repositories: [repository],
+					},
+				});
+			},
+		);
 		await page.route("**/api/github/connect/preview", async (route) => {
 			previewPayload = route.request().postDataJSON();
 			await route.fulfill({
@@ -121,44 +139,18 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		});
 
 		await page.goto("/settings/github");
-		await expect(
-			page.getByText("GitHub Integration", { exact: true }),
-		).toBeVisible();
-
+		await expect(page.getByLabel("GitHub Owner")).toHaveCount(0);
+		const picker = page.getByRole("combobox", {
+			name: "Connection",
+			exact: true,
+		});
+		await expect(picker).toContainText("Select a Connection");
+		await picker.click();
+		await page.getByRole("option", { name: "Engineering App" }).click();
 		await page
-			.getByLabel("GitHub Personal Access Token")
-			.fill("ghp_fixture_token");
-		await page.getByRole("button", { name: "Validate" }).click();
-		await expect(
-			page.getByRole("status").filter({ hasText: "Token validated." }),
-		).toBeVisible();
-		expect(validateCalls).toBe(1);
-
-		await page.getByRole("combobox", { name: /repository/i }).click();
-		await page
-			.getByRole("option", {
-				name: /fixture-owner\/settings-acceptance/i,
-			})
+			.getByRole("combobox", { name: "Repository", exact: true })
 			.click();
-		await page.getByRole("combobox", { name: /branch/i }).click();
-		await page
-			.getByRole("option", { name: /release\/settings-acceptance/i })
-			.click();
-
-		await page.getByRole("button", { name: "Create New" }).click();
-		await page.getByLabel("Repository Name").fill("settings-created");
-		await page
-			.getByLabel("Description (Optional)")
-			.fill("Created from settings acceptance");
-		await page.getByRole("button", { name: "Create Repository" }).click();
-		await expect(page.getByRole("dialog")).not.toBeVisible();
-
-		await page.getByRole("combobox", { name: /repository/i }).click();
-		await page
-			.getByRole("option", {
-				name: /fixture-owner\/settings-acceptance/i,
-			})
-			.click();
+		await page.getByRole("option", { name: REPO }).click();
 		await page.getByRole("combobox", { name: /branch/i }).click();
 		await page
 			.getByRole("option", { name: /release\/settings-acceptance/i })
@@ -166,6 +158,7 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		await page.getByRole("button", { name: "Review connection" }).click();
 
 		expect(previewPayload).toEqual({
+			app_setup_id: "engineering-workspace",
 			repository_url: REPO,
 			branch: BRANCH,
 		});
@@ -180,6 +173,7 @@ test.describe("GitHub settings acceptance (admin)", () => {
 		await review.getByRole("button", { name: "Connect GitHub" }).click();
 
 		expect(connectPayload).toEqual({
+			app_setup_id: "engineering-workspace",
 			preview_token: "review-token",
 			strategy: "reconcile",
 			decisions: { "apps/shared.tsx": "local" },
@@ -191,4 +185,118 @@ test.describe("GitHub settings acceptance (admin)", () => {
 				.filter({ hasText: "Connection queued" }),
 		).toBeVisible();
 	});
+});
+
+test("selects an App account and repository for Workspace Sync", async ({
+	page,
+	api,
+}) => {
+	await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+	await page.route("**/api/github/config", (route) =>
+		route.fulfill({ json: unconfiguredConfig() }),
+	);
+	await page.route("**/api/github/app/setup**", (route) =>
+		route.fulfill({ json: null }),
+	);
+	const repo = {
+		id: 1,
+		full_name: "example/workspace",
+		default_branch: "production",
+		private: true,
+	};
+	const me = await api.get("/auth/me");
+	expect(me.ok()).toBeTruthy();
+	const home = (await me.json()).organization_id;
+	const connection = {
+		id: "primary",
+		name: "engineering",
+		enabled: true,
+		can_write: true,
+		repositories: [repo],
+		workspace_bound: false,
+		app_name: "Engineering App",
+		app_id: 23,
+		installation_id: 23,
+		installation_account: "engineering",
+		organization_id: home,
+		auth_kind: "app",
+		solution_bindings: [],
+	};
+	await page.route("**/api/github/connections**", (route) =>
+		route.fulfill({
+			json: {
+				connections: [
+					connection,
+					{
+						...connection,
+						id: "secondary",
+						name: "engineering-labs",
+						installation_id: 24,
+						installation_account: "engineering-labs",
+						repositories: [
+							{
+								...repo,
+								full_name: "engineering-labs/workspace",
+							},
+						],
+					},
+				],
+				access: {
+					primary: {
+						status: "verified",
+						selection: "all",
+						contents: "write",
+						account: "engineering",
+					},
+					secondary: {
+						status: "verified",
+						selection: "all",
+						contents: "write",
+						account: "engineering-labs",
+					},
+				},
+			},
+		}),
+	);
+	await page.route("**/api/github/connections/primary/workspace", (route) => {
+		expect(route.request().postDataJSON()).toEqual({
+			repository: repo.full_name,
+		});
+		return route.fulfill({
+			json: {
+				setup_id: "saved-setup",
+				stage: "ready",
+				repositories: [repo],
+			},
+		});
+	});
+	await page.route("**/api/github/branches**", (route) =>
+		route.fulfill({
+			json: { branches: [{ name: "production", protected: true }] },
+		}),
+	);
+	await page.goto("/settings/github");
+	const picker = page.getByRole("combobox", {
+		name: "Connection",
+		exact: true,
+	});
+	await expect(picker).toContainText("Select a Connection");
+	await expect(
+		page.getByRole("combobox", { name: "Branch", exact: true }),
+	).toBeDisabled();
+	await picker.click();
+	await page.getByRole("option", { name: "Engineering App" }).click();
+	await page
+		.getByRole("combobox", { name: "GitHub Account", exact: true })
+		.click();
+	await page
+		.getByRole("option", { name: "engineering", exact: true })
+		.click();
+	await page
+		.getByRole("combobox", { name: "Repository", exact: true })
+		.click();
+	await page.getByRole("option", { name: "example/workspace" }).click();
+	await expect(
+		page.getByRole("combobox", { name: "Branch", exact: true }),
+	).toContainText("production");
 });

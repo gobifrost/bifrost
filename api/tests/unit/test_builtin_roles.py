@@ -75,12 +75,14 @@ def test_seeded_user_permissions_read_or_launch_only():
     assert USER_BASE_PERMISSIONS
     for permission in USER_BASE_PERMISSIONS:
         parsed = parse_permission(permission)
-        assert parsed.action in {"read", "readbasic", "execute"}, permission
+        assert parsed.action in {"read", "readbasic", "execute"} or permission == "chat.schedule", permission
         assert not parsed.extended, permission
 
 
 def test_user_role_defaults_to_chat_without_expanding_other_builtin_roles():
     assert permission_display_name("chat.execute") == "Use Chat"
+    assert permission_display_name("chat.schedule") == "Schedule Personal Chats"
+    assert "chat.schedule" in USER_BASE_PERMISSIONS
     assert "chat.execute" in USER_BASE_PERMISSIONS
     assert "chat.execute" not in PLATFORM_OPERATOR_PERMISSIONS
 
@@ -169,7 +171,10 @@ def test_migration_frozen_copies_match_live_constants():
     assert chat.down_revision == "20261105_wf_provenance_merge"
     assert chat.USER_ROLE_ID == str(USER_ROLE_ID)
     assert chat.ADDED_USER_PERMISSIONS == frozenset({"chat.execute"})
-    assert user_at_graph | chat.ADDED_USER_PERMISSIONS == USER_BASE_PERMISSIONS
+    schedule = _load_migration("20261231_chat_schedule.py")
+    assert schedule.USER_ROLE_ID == str(USER_ROLE_ID)
+    assert schedule.ADDED_USER_PERMISSIONS == {"chat.schedule"}
+    assert user_at_graph | chat.ADDED_USER_PERMISSIONS | schedule.ADDED_USER_PERMISSIONS == USER_BASE_PERMISSIONS
 
     assert r2b.PLATFORM_ADMIN_ROLE_ID == PLATFORM_ADMIN_ROLE_ID
     assert r2b.USER_ROLE_ID == USER_ROLE_ID

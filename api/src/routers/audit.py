@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.models import UtcQueryDatetime
 from src.config import get_settings
 from src.core.auth import CurrentActiveUser
 from src.core.db_deps import DbSession
@@ -78,8 +79,14 @@ async def list_audit_logs(
     organization_id: IdOrNone | None = Query(
         None, description="Filter by organization ID, or 'none' for Global entries"
     ),
-    start_date: datetime | None = Query(None, description="Start of time range (inclusive)"),
-    end_date: datetime | None = Query(None, description="End of time range (inclusive)"),
+    start_date: UtcQueryDatetime | None = Query(
+        None, description="Start of time range (inclusive, UTC if no offset is supplied). "
+        "A date without a time uses midnight UTC.",
+    ),
+    end_date: UtcQueryDatetime | None = Query(
+        None, description="End of time range (inclusive, UTC if no offset is supplied). "
+        "A date without a time uses midnight UTC.",
+    ),
     search: str | None = Query(
         None,
         description="Free-text search on actor, organization, action, resource type, IP address, and event details",

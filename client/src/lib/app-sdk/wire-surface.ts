@@ -74,6 +74,7 @@ export const wireSurface = {
       requestBody: [], // full DocumentQuery, passed through
     },
     "GET /api/tables/{table}/documents/count": {},
+    "POST /api/tables/{table}/documents/count": { requestBody: ["where", "group_by"] },
     // files.ts
     "POST /api/files/read": {
       requestBody: ["path", "location", "mode", "scope", "binary"],

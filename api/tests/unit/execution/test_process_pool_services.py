@@ -127,6 +127,27 @@ class TestServiceResults:
         assert envelope["recycled"] is False
         on_workflow.assert_not_awaited()
 
+    async def test_mismatched_service_result_fails_under_the_assigned_attempt(self):
+        on_service = AsyncMock()
+        pool = _make_pool(on_service_result=on_service)
+        pool._fork_process = lambda: _spawn(pool)
+        await _route(pool)
+        handle = next(iter(pool.service_processes.values()))
+
+        await pool._handle_result(handle, {
+            "status": "Success",
+            "success": True,
+            "service": {"attempt_id": "different-attempt", "lease_token": "other-lease"},
+        })
+
+        on_service.assert_awaited_once()
+        envelope = on_service.await_args.args[0]
+        assert envelope["service"] == _service_context()["service"]
+        assert envelope["attempt_id"] == "attempt-1"
+        assert envelope["success"] is False
+        assert envelope["error_type"] == "ResultIdentityMismatch"
+        assert not pool.service_processes
+
     async def test_late_result_suppressed_after_recycle_synthetic(self):
         on_service = AsyncMock()
         pool = _make_pool(on_service_result=on_service)

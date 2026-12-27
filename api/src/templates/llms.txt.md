@@ -477,6 +477,8 @@ Pick `useTable` for "Page X of Y" numbered-page UI; pick `useInfiniteTable` for 
 | `tables.delete(table, id \| array, scope?)` | Delete by id; single-form is idempotent (returns `false` if missing). |
 | `tables.query(table, q?, scope?)` | One-shot read with `document_ids`/`where`/`limit`/`offset`/`order_by`/`order_dir`/`skip_count`. |
 | `tables.count(table, scope?)` | Row count. Throws `TableNotFoundError` if missing. |
+| `tables.count(table, { where }, scope?)` | Exact filtered count without fetching documents. |
+| `tables.count(table, { where?, group_by }, scope?)` | Counts by one top-level scalar field. Returns `{ table_id, groups: [{ value, count }] }` for nonempty groups visible to the caller. |
 | `tables.subscribe(tableId, filter, onEvent)` | Direct live subscription; advanced — `useTable` covers the common case. |
 
 Errors:

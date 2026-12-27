@@ -77,6 +77,7 @@ function Harness({
 				setState(next);
 				onChange(next);
 			}}
+			previewContext={{ workflow: {}, query: {}, field: {} }}
 			{...(workflow ? { linkedWorkflow: workflow } : {})}
 		/>
 	);

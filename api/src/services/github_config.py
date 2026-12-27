@@ -129,6 +129,18 @@ async def get_github_config(db: AsyncSession, org_id: str | UUID | None) -> GitH
     )
 
 
+class GitHubConnectionAlreadyConfigured(ValueError):
+    """A new token setup cannot replace an active workspace connection."""
+
+
+async def ensure_github_token_setup_available(db: AsyncSession, org_id: str | UUID | None) -> None:
+    config = await get_github_config(db, org_id)
+    if config and config.repo_url:
+        raise GitHubConnectionAlreadyConfigured(
+            "Workspace Sync is already connected. Disconnect it before starting a new personal token setup."
+        )
+
+
 async def save_github_config(
     db: AsyncSession,
     org_id: str | UUID | None,
@@ -151,8 +163,9 @@ async def save_github_config(
     org_uuid = _parse_org_id(org_id)
     fernet = _get_fernet()
 
-    # Encrypt token
     await lock_github_config(db, org_uuid)
+    if repo_url is None:
+        await ensure_github_token_setup_available(db, org_uuid)
     encrypted_token = fernet.encrypt(token.encode()).decode()
 
     # Check if config already exists

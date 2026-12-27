@@ -44,6 +44,7 @@ from src.services.execution.worker_sdk_http import (
     ORGANIZATION_ROUTE_METHODS,
     PLATFORM_JOB_ROUTE_METHODS,
     ROLES_ROUTE_METHODS,
+    REPORT_ROUTE_METHODS,
     SDK_CONTEXT_ROUTE_METHODS,
     SDK_MODULES_ROUTE_METHODS,
     SDK_RUNTIME_ROUTE_METHODS,
@@ -133,6 +134,7 @@ def _no_cache():
     row committed after another test's read would be invisible without this.
     """
     redis = AsyncMock()
+    redis.mget = AsyncMock(return_value=[None, None])
     redis.hgetall = AsyncMock(return_value={})
     redis.hset = AsyncMock()
     redis.expire = AsyncMock()
@@ -221,7 +223,7 @@ class TestRouteReuse:
     def test_build_app_mounts_real_sdk_routes_by_identity(self):
         from fastapi.routing import APIRoute
 
-        from src.routers.agent_run_sdk import detail_router, enqueue_router
+        from src.routers.agent_run_sdk import detail_router, enqueue_router, thread_router
         from src.routers.agent_runs import router as api_agent_runs_router
         from src.routers.cli import router as sdk_router
         from src.routers.events import router as events_router
@@ -234,6 +236,7 @@ class TestRouteReuse:
         from src.routers.sdk_modules import router as sdk_modules_router
         from src.routers.sdk_runtime import router as sdk_runtime_router
         from src.routers.tables import router as tables_router
+        from src.routers.usage_reports import router as usage_reports_router
         from src.routers.users import router as users_router
         from src.routers.workflows import router as workflows_router
 
@@ -311,7 +314,7 @@ class TestRouteReuse:
         }
         agent_run_originals = {
             (route.path, method): route
-            for agent_run_router in (detail_router, enqueue_router)
+            for agent_run_router in (detail_router, enqueue_router, thread_router)
             for route in agent_run_router.routes
             if (wanted := AGENT_RUN_ROUTE_METHODS.get(getattr(route, "path", None)))
             for method in (getattr(route, "methods", None) or set()) & wanted
@@ -363,6 +366,12 @@ class TestRouteReuse:
             (route.path, method): route
             for route in sdk_runtime_router.routes
             if (wanted := SDK_RUNTIME_ROUTE_METHODS.get(getattr(route, "path", None)))
+            for method in (getattr(route, "methods", None) or set()) & wanted
+        }
+        report_originals = {
+            (route.path, method): route
+            for route in usage_reports_router.routes
+            if (wanted := REPORT_ROUTE_METHODS.get(getattr(route, "path", None)))
             for method in (getattr(route, "methods", None) or set()) & wanted
         }
 
@@ -458,6 +467,12 @@ class TestRouteReuse:
             if route.path in SDK_RUNTIME_ROUTE_METHODS
             for method in route.methods
         }
+        mounted_reports = {
+            (route.path, method): route
+            for route in mounted
+            if route.path in REPORT_ROUTE_METHODS
+            for method in route.methods
+        }
 
         # Only the selected routes, and the exact registered objects — no
         # copied handlers and no rest of the API surface.
@@ -545,6 +560,11 @@ class TestRouteReuse:
             assert route is runtime_originals[key]
             assert route.endpoint is runtime_originals[key].endpoint
 
+        assert set(mounted_reports) == set(report_originals)
+        for key, route in mounted_reports.items():
+            assert route is report_originals[key]
+            assert route.endpoint is report_originals[key].endpoint
+
         # The shared ``/api/tables/{table_id}`` path must not drag in its
         # GET/PATCH metadata siblings.
         assert {
@@ -579,6 +599,12 @@ class TestRouteReuse:
             | FILES_ROUTE_PATHS
             | KNOWLEDGE_ROUTE_PATHS
         )
+
+    def test_reporting_route_selection_is_exact(self):
+        """Workflow report reads reuse only the authorized explore route."""
+        assert REPORT_ROUTE_METHODS == {
+            "/api/reports/explore/{report}": frozenset({"GET"}),
+        }
 
     def test_ai_route_selection_is_exact(self):
         """Gate C5f/C5g mounts the AI unary routes and the streaming POST."""
@@ -619,7 +645,7 @@ class TestRouteReuse:
         )
 
     def test_files_route_selection_is_exact(self):
-        """Gate C4a mounts the ten files facade routes as real objects."""
+        """Mount the files facade routes as real objects."""
         assert FILES_ROUTE_PATHS == frozenset(
             {
                 "/api/files/read",
@@ -631,6 +657,7 @@ class TestRouteReuse:
                 "/api/files/stat",
                 "/api/files/exists",
                 "/api/files/signed-url",
+                "/api/files/complete-upload",
                 "/api/files/search",
             }
         )
@@ -653,9 +680,13 @@ class TestRouteReuse:
             | AI_ROUTE_PATHS
             | frozenset(SDK_CONTEXT_ROUTE_METHODS)
         )
-        assert len(INTEGRATION_ROUTE_PATHS) == 13
+        assert len(INTEGRATION_ROUTE_PATHS) == 17
         assert all(
-            path.startswith("/api/sdk/integrations/")
+            path.startswith(("/api/sdk/integrations/", "/api/sdk/connection-fields/"))
+            for path in INTEGRATION_ROUTE_PATHS
+        )
+        assert not any(
+            path.startswith(("/api/mcp-connections", "/api/integrations/"))
             for path in INTEGRATION_ROUTE_PATHS
         )
 
@@ -669,7 +700,7 @@ class TestRouteReuse:
             "/api/tables/{table_id}": frozenset({"DELETE"}),
             "/api/tables/{table_id}/documents": frozenset({"POST"}),
             "/api/tables/{table_id}/documents/upsert": frozenset({"POST"}),
-            "/api/tables/{table_id}/documents/count": frozenset({"GET"}),
+            "/api/tables/{table_id}/documents/count": frozenset({"GET", "POST"}),
             "/api/tables/{table_id}/documents/{doc_id}": frozenset(
                 {"GET", "PATCH", "DELETE"}
             ),
@@ -694,10 +725,13 @@ class TestRouteReuse:
         assert set(WORKFLOW_ROUTE_METHODS).isdisjoint(SDK_ROUTE_PATHS)
 
     def test_agent_run_route_selection_is_exact(self):
-        """Mount only the four agent-run SDK operations."""
+        """Mount only the supported agent-run SDK operations."""
         assert AGENT_RUN_ROUTE_METHODS == {
             "/api/agent-runs/enqueue": frozenset({"POST"}),
-            "/api/agent-runs/receive": frozenset({"POST"}),
+            "/api/threads/append": frozenset({"POST"}),
+            "/api/threads/{thread_id}": frozenset({"GET", "PATCH"}),
+            "/api/threads/{thread_id}/share": frozenset({"POST"}),
+            "/api/threads/{thread_id}/share/{grant_id}": frozenset({"DELETE"}),
             "/api/agent-runs/receipts/{receipt_id}": frozenset({"GET"}),
             "/api/agent-runs/{run_id}": frozenset({"GET"}),
         }
@@ -731,7 +765,7 @@ class TestRouteReuse:
         )
 
     def test_organization_and_user_route_selection_is_exact(self):
-        """Gate C5d mounts only the five org and five user facade routes."""
+        """Only the explicitly supported organization and user SDK methods are mounted."""
         assert ORGANIZATION_ROUTE_METHODS == {
             "/api/organizations": frozenset({"GET", "POST"}),
             "/api/organizations/{org_id}": frozenset({"GET", "PATCH", "DELETE"}),
@@ -739,6 +773,8 @@ class TestRouteReuse:
         assert USER_ROUTE_METHODS == {
             "/api/users": frozenset({"GET", "POST"}),
             "/api/users/{user_id}": frozenset({"GET", "PATCH", "DELETE"}),
+            "/api/users/{user_id}/magic-login-links": frozenset({"POST"}),
+            "/api/users/magic-login-links/{link_id}": frozenset({"DELETE"}),
         }
         assert set(ORGANIZATION_ROUTE_METHODS).isdisjoint(
             SDK_ROUTE_PATHS

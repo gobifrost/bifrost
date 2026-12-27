@@ -1,3 +1,7 @@
+import {
+	ConnectionLink,
+	PersonalCallback,
+} from "@/components/connections/PersonalConnections";
 import { usePresentationStore } from "@/stores/presentationStore";
 import { Suspense, useEffect } from "react";
 import {
@@ -203,8 +207,8 @@ const MCPCallback = lazyWithReload(() =>
 const Chat = lazyWithReload(() =>
 	import("@/pages/Chat").then((m) => ({ default: m.Chat })),
 );
-const ChatArtifacts = lazyWithReload(() =>
-	import("@/pages/ChatArtifacts").then((m) => ({ default: m.ChatArtifacts })),
+const ChatLibrary = lazyWithReload(() =>
+	import("@/pages/ChatLibrary").then((m) => ({ default: m.ChatLibrary })),
 );
 const ROIReports = lazyWithReload(() =>
 	import("@/pages/ROIReports").then((m) => ({
@@ -378,6 +382,14 @@ const routeElements = (
 			element={<OAuthCallback />}
 		/>
 
+		<Route
+			path="oauth/personal/:integrationId"
+			element={
+				<ProtectedRoute>
+					<PersonalCallback />
+				</ProtectedRoute>
+			}
+		/>
 		{/* Application Preview - Full screen for developers */}
 		<Route
 			path="apps/:applicationId/preview/*"
@@ -414,7 +426,9 @@ const routeElements = (
 			path="embedded/apps/:applicationId/*"
 			element={
 				<AppFrameGate>
-					<ProtectedRoute requirePermission={{ permission: "apps.readbasic" }}>
+					<ProtectedRoute
+						requirePermission={{ permission: "apps.readbasic" }}
+					>
 						<ApplicationRunner />
 					</ProtectedRoute>
 				</AppFrameGate>
@@ -631,7 +645,9 @@ const routeElements = (
 				path="users/identity-providers"
 				element={
 					<ProtectedRoute
-						requirePermission={{ permission: "identityproviders.read" }}
+						requirePermission={{
+							permission: "identityproviders.read",
+						}}
 					>
 						<IdentityProviders />
 					</ProtectedRoute>
@@ -641,7 +657,9 @@ const routeElements = (
 				path="users/identity-providers/:identityProviderId"
 				element={
 					<ProtectedRoute
-						requirePermission={{ permission: "identityproviders.read" }}
+						requirePermission={{
+							permission: "identityproviders.read",
+						}}
 					>
 						<IdentityProviderDetail />
 					</ProtectedRoute>
@@ -1131,6 +1149,22 @@ const routeElements = (
 				}
 			/>
 
+			<Route
+				path="me/connections/:connectionId/connect"
+				element={
+					<ProtectedRoute>
+						<ConnectionLink kind="mcp_server" />
+					</ProtectedRoute>
+				}
+			/>
+			<Route
+				path="me/connections/integration/:connectionId/connect"
+				element={
+					<ProtectedRoute>
+						<ConnectionLink kind="integration" />
+					</ProtectedRoute>
+				}
+			/>
 			{/* User Settings */}
 			<Route
 				path="user-settings"
@@ -1157,22 +1191,26 @@ const routeElements = (
 				path="chat/:conversationId?"
 				element={
 					<ProtectedRoute
-						requirePermission={{ permission: "chat.execute", at: "home" }}
+						requirePermission={{
+							permission: "chat.execute",
+							at: "home",
+						}}
 					>
 						<Chat />
 					</ProtectedRoute>
 				}
 			/>
-			<Route
-				path="chat/artifacts"
-				element={
-					<ProtectedRoute
-						requirePermission={{ permission: "chat.execute", at: "home" }}
-					>
-						<ChatArtifacts />
-					</ProtectedRoute>
-				}
-			/>
+			{(["artifacts", "routines"] as const).map((view) => (
+				<Route
+					key={view}
+					path={`chat/${view}`}
+					element={
+						<ProtectedRoute requirePermission={{ permission: "chat.execute", at: "home" }}>
+							<ChatLibrary view={view} />
+						</ProtectedRoute>
+					}
+				/>
+			))}
 			{/* Execution Details */}
 			<Route
 				path="history/:executionId"

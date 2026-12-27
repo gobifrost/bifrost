@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print added/edited line ranges since origin/main for local CodeQL PR checks."""
+"""Match CodeQL findings and their data flows against the PR diff."""
 
 import argparse
 import json
@@ -46,25 +46,45 @@ def worktree_ranges(base: str) -> dict[str, list[list[int]]]:
     return ranges
 
 
+def location_span(location: dict) -> tuple[str, int | None, int | None] | None:
+    physical = location.get("physicalLocation", {})
+    uri = physical.get("artifactLocation", {}).get("uri")
+    region = physical.get("region", {})
+    start = region.get("startLine")
+    if uri is None:
+        return None
+    return unquote(uri).removeprefix("./"), start, region.get("endLine", start)
+
+
 def findings(sarif: dict, ranges: dict | None, query: str):
+    def changed(span: tuple[str, int | None, int | None]) -> bool:
+        path, start, end = span
+        if ranges is None:
+            return True
+        return start is not None and end is not None and any(
+            first <= end and start <= last for first, last in ranges.get(path, [])
+        )
+
     for run in sarif["runs"]:
         for result in run.get("results", []):
             if query and result["ruleId"] != query:
                 continue
-            for location in result.get("locations", []):
-                physical = location.get("physicalLocation", {})
-                raw_path = physical.get("artifactLocation", {}).get("uri")
-                if raw_path is None:
-                    continue
-                path = unquote(raw_path).removeprefix("./")
-                region = physical.get("region", {})
-                start = region.get("startLine")
-                end = region.get("endLine", start)
-                if ranges is None or (start is not None and any(
-                    first <= end and start <= last for first, last in ranges.get(path, [])
-                )):
-                    yield result["ruleId"], path, start
-                    break
+            primary = [span for loc in result.get("locations", []) if (span := location_span(loc))]
+            if not primary:
+                continue
+            match = next((span for span in primary if changed(span)), None)
+            # A new caller can send sensitive input to a pre-existing log statement.
+            # Report the primary location once, even when several steps changed.
+            if match is None and any(
+                changed(span)
+                for flow in result.get("codeFlows", [])
+                for thread in flow.get("threadFlows", [])
+                for step in thread.get("locations", [])
+                if (span := location_span(step.get("location", {})))
+            ):
+                match = primary[0]
+            if match:
+                yield result["ruleId"], match[0], match[1]
 
 
 def main() -> None:

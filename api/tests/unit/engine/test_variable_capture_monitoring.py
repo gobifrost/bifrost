@@ -51,6 +51,31 @@ async def test_captures_locals_of_workflow_without_awaits():
     }
 
 
+async def test_thread_trigger_is_available_in_sdk_context_but_not_public_diagnostics():
+    from bifrost._context import get_execution_context
+    from bifrost.models import AgentConversationAddress, ThreadTrigger
+
+    trigger = ThreadTrigger(
+        address=AgentConversationAddress(
+            subject="teams.chat",
+            tenant_id="tenant-1",
+            external_conversation_id="conversation-1",
+        ),
+        external_message_id="message-1",
+        organization_id="org-1",
+    )
+
+    async def workflow():
+        return get_execution_context().thread_trigger.model_dump()
+
+    result = await execute(_request(func=workflow, thread_trigger=trigger))
+
+    assert result.status == ExecutionStatus.SUCCESS
+    assert result.result == trigger.model_dump()
+    assert result.execution_context is not None
+    assert "thread_trigger" not in result.execution_context
+
+
 async def test_captures_locals_at_final_return_of_async_workflow():
     async def awaiting_workflow():
         stage = "started"

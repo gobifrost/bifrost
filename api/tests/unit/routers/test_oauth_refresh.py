@@ -3,6 +3,7 @@
 import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, AsyncMock, patch
+from uuid import uuid4
 
 
 class TestOAuthRefreshClientCredentials:
@@ -172,10 +173,12 @@ class TestOAuthRefreshClientCredentials:
     @pytest.mark.asyncio
     async def test_callback_passes_joined_provider_scopes(self):
         """OAuth callback should forward joined provider scopes into code exchange."""
+        from src.core.principal import UserPrincipal
         from src.models.contracts.oauth import OAuthCallbackRequest
         from src.routers.oauth_connections import oauth_callback
+        from src.services.oauth_state import encode_state
 
-        provider = MagicMock()
+        provider = MagicMock(id=uuid4(), organization_id=None, oauth_flow_type="authorization_code")
         provider.provider_metadata = {}
         provider.token_url = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
         provider.client_id = "test-client-id"
@@ -191,10 +194,13 @@ class TestOAuthRefreshClientCredentials:
         ctx.db = AsyncMock()
         ctx.org_id = None
 
+        user = UserPrincipal(user_id=uuid4(), email="user@example.test", organization_id=None)
+        redirect_uri = "https://app.example.com/oauth/callback/test"
+        state, nonce = encode_state(provider_id=provider.id, user=user, redirect_uri=redirect_uri)
         request = OAuthCallbackRequest(
             code="authorization_code_123",
-            state="state-123",
-            redirect_uri="https://app.example.com/oauth/callback/test",
+            state=state,
+            redirect_uri=redirect_uri,
             organization_id=None,
         )
 
@@ -203,6 +209,7 @@ class TestOAuthRefreshClientCredentials:
             patch("src.routers.oauth_connections.resolve_effective_scope", return_value=None),
             patch("src.routers.oauth_connections.user_reach") as mock_reach,
             patch("src.routers.oauth_connections.require_permission"),
+            patch("src.routers.oauth_connections.consume_nonce", new=AsyncMock(return_value=True)) as mock_consume,
             patch("src.repositories.oauth.OAuthProviderRepository.get_by_connection_name", new=AsyncMock(return_value=provider)),
             patch("src.repositories.oauth.OAuthProviderRepository.store_token", new=AsyncMock()),
             patch("src.routers.oauth_connections.get_url_resolution_defaults", new=AsyncMock(return_value={})),
@@ -217,6 +224,7 @@ class TestOAuthRefreshClientCredentials:
                 },
             ))) as mock_exchange,
             patch("src.core.security.decrypt_secret", return_value="decrypted-secret"),
+            patch("src.services.events.builtins.emit_integration_connected", new_callable=AsyncMock),
             patch("src.routers.oauth_connections.CACHE_INVALIDATION_AVAILABLE", False),
         ):
             mock_reach.return_value.covers.return_value = True
@@ -224,10 +232,11 @@ class TestOAuthRefreshClientCredentials:
                 connection_name="Microsoft CSP",
                 request=request,
                 ctx=ctx,
-                user=MagicMock(),
+                user=user,
             )
 
         assert result.success is True
+        mock_consume.assert_awaited_once_with(nonce)
         mock_exchange.assert_awaited_once()
         assert mock_exchange.await_args.kwargs["scopes"] == (
             "openid offline_access https://api.partnercenter.microsoft.com/user_impersonation"

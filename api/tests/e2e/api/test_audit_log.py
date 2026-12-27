@@ -8,11 +8,11 @@ Covers:
 - Access control (non-platform-admin denied)
 """
 
-from datetime import datetime
-from uuid import uuid4
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from src.models.orm.audit import AuditLog
 
@@ -36,9 +36,11 @@ class TestAuditLogEmission:
     """User-initiated actions should produce audit rows."""
 
     def test_user_create_emits_event(self, e2e_client, platform_admin, org1):
+        headers = platform_admin.headers
+        headers["Authorization"] = f"bearer {platform_admin.access_token}"
         create_resp = e2e_client.post(
             "/api/users",
-            headers=platform_admin.headers,
+            headers=headers,
             json={
                 "email": "audit-test-create@gobifrost.dev",
                 "name": "Audit Create",
@@ -61,7 +63,7 @@ class TestAuditLogEmission:
         ]
         assert matching, "Expected a user.create audit event for the new user"
         assert matching[0]["outcome"] == "success"
-        assert matching[0]["actor"]["user_id"] is not None
+        assert matching[0]["actor"]["user_id"] == str(platform_admin.user_id)
 
     def test_organization_create_emits_event(self, e2e_client, platform_admin):
         create_resp = e2e_client.post(
@@ -203,6 +205,80 @@ class TestAuditLogPagination:
         assert resp.status_code == 200
         body = resp.json()
         assert len(body["entries"]) <= 1
+
+
+    @pytest.mark.asyncio
+    async def test_workflow_filter_pages_across_actions(self, e2e_client, platform_admin, db_session):
+        workflow_id = str(uuid4())
+        created_at = datetime.now(timezone.utc)
+        ids = sorted([uuid4() for _ in range(3)], reverse=True)
+        unrelated_id, malformed_id = uuid4(), uuid4()
+        db_session.add_all([
+            AuditLog(id=ids[0], created_at=created_at, action="access.check", details={"workflow_id": workflow_id}),
+            AuditLog(id=ids[1], created_at=created_at, action="access.check_gap", details={"workflow_id": workflow_id}),
+            AuditLog(id=ids[2], created_at=created_at, action="workflow.execute", details={"workflow_id": workflow_id}),
+            AuditLog(id=unrelated_id, created_at=created_at, action="access.check", details={"workflow_id": str(uuid4())}),
+            AuditLog(id=malformed_id, created_at=created_at, action="test.metadata", details={"workflow_id": "?" * 5000}),
+        ])
+        await db_session.commit()
+
+        try:
+            params = {"workflow_id": workflow_id, "limit": 2}
+            first = e2e_client.get("/api/audit", headers=platform_admin.headers, params=params)
+            assert first.status_code == 200, first.text
+            body = first.json()
+            assert [UUID(row["id"]) for row in body["entries"]] == ids[:2]
+            second = e2e_client.get(
+                "/api/audit", headers=platform_admin.headers,
+                params={**params, "continuation_token": body["continuation_token"]},
+            )
+            assert second.status_code == 200, second.text
+            assert [UUID(row["id"]) for row in second.json()["entries"]] == ids[2:]
+        finally:
+            await db_session.execute(delete(AuditLog).where(AuditLog.id.in_([*ids, unrelated_id, malformed_id])))
+            await db_session.commit()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_audit_log_time_range(e2e_client, platform_admin, db_session):
+    entry = AuditLog(
+        action=f"test.time-range.{uuid4().hex}",
+        created_at=datetime(2026, 9, 1, 12, tzinfo=timezone.utc),
+    )
+    db_session.add(entry)
+    await db_session.commit()
+
+    try:
+        for start, end in (
+            ("2026-09-01T11:59:00Z", "2026-09-01T12:01:00Z"),
+            ("2026-09-01T16:59:00+05:00", "2026-09-01T17:01:00+05:00"),
+            ("2026-09-01T11:59:00", "2026-09-01T12:01:00"),
+            ("2026-09-01", "2026-09-02"),
+        ):
+            response = e2e_client.get(
+                "/api/audit",
+                headers=platform_admin.headers,
+                params={"action": entry.action, "start_date": start, "end_date": end},
+            )
+            assert response.status_code == 200, response.text
+            assert [row["id"] for row in response.json()["entries"]] == [str(entry.id)], start
+
+        # The offset must be honored: 17:01+05:00 is 12:01Z, after the entry.
+        for start, end in (
+            ("2026-09-01T12:01:00Z", "2026-09-01T13:00:00Z"),
+            ("2026-09-01T17:01:00+05:00", "2026-09-01T18:00:00+05:00"),
+        ):
+            response = e2e_client.get(
+                "/api/audit",
+                headers=platform_admin.headers,
+                params={"action": entry.action, "start_date": start, "end_date": end},
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["entries"] == [], start
+    finally:
+        await db_session.execute(delete(AuditLog).where(AuditLog.id == entry.id))
+        await db_session.commit()
 
 
 @pytest.mark.e2e

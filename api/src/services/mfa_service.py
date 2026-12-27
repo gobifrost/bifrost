@@ -502,19 +502,13 @@ class MFAService:
         return result.rowcount
 
     @staticmethod
-    def generate_device_fingerprint(user_agent: str, additional_data: str = "") -> str:
-        """
-        Generate device fingerprint from browser data.
-
-        Args:
-            user_agent: Browser user agent string
-            additional_data: Additional data for fingerprinting
-
-        Returns:
-            64-character hex fingerprint
-        """
-        data = f"{user_agent}:{additional_data}"
-        return hashlib.sha256(data.encode()).hexdigest()[:64]
+    def trusted_device_fingerprint(proof: str | None) -> str | None:
+        """Hash a browser-held random credential, separate from legacy fingerprints."""
+        if not proof or len(proof) != 43 or not all(
+            c.isascii() and (c.isalnum() or c in "-_") for c in proof
+        ):
+            return None
+        return hashlib.sha256(f"trusted-device-v1:{proof}".encode()).hexdigest()
 
     # ========================================================================
     # Private Helper Methods

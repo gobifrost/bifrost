@@ -4325,3 +4325,64 @@ async def test_unknown_capability_methods_on_sdk_clients_remain_unresolved(sourc
     result = await analyze_workflow(entry, "run", resolve_import, summarize)
 
     assert any("unrecognized SDK call" in note for note in result["unknowns"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("module", "parameters", "expected"),
+    [
+        ('LOCATION = "reports"', "", []),
+        ('LOCATION: str = "reports"', "", []),
+        ('LOCATION = "workspace"', "", ["repository.read", "repository.readwrite"]),
+        ('LOCATION = "reports"\nLOCATION = "archive"', "", ["repository.read", "repository.readwrite"]),
+        ('LOCATION = "reports"\ndel LOCATION', "", ["repository.read", "repository.readwrite"]),
+        (
+            'LOCATION = "reports"\ndef configure():\n    global LOCATION',
+            "",
+            ["repository.read", "repository.readwrite"],
+        ),
+        ('LOCATION = "reports"', "LOCATION", ["repository.read", "repository.readwrite"]),
+        ('from settings import LOCATION', "", ["repository.read", "repository.readwrite"]),
+        (
+            'LOCATION = "reports"\nfor LOCATION in (): pass',
+            "",
+            ["repository.read", "repository.readwrite"],
+        ),
+        (
+            'LOCATION = "reports"\nmatch {}:\n    case {**LOCATION}: pass',
+            "",
+            ["repository.read", "repository.readwrite"],
+        ),
+        (
+            f'LOCATION = "{"x" * 2001}"',
+            "",
+            ["repository.read", "repository.readwrite"],
+        ),
+    ],
+    ids=[
+        "literal", "annotated", "workspace", "second-assignment", "deleted",
+        "global", "parameter", "imported", "loop-target", "pattern-target", "oversized",
+    ],
+)
+async def test_module_file_location_permission_candidates(module, parameters, expected) -> None:
+    entry = _source(
+        "run.py",
+        f"""from bifrost import files
+{module}
+async def transfer({parameters}):
+    text = await files.read("fixture.json", location=LOCATION)
+    await files.write("fixture.json", text, location=LOCATION)
+""",
+    )
+
+    async def resolve(_source_file, _module, _level):
+        return None
+
+    async def summarize(source_file):
+        return summarize_source(source_file.source)
+
+    analysis = await analyze_workflow(entry, "transfer", resolve, summarize)
+    permissions, _ = permissions_for_sdk_calls(
+        analysis["sdk_calls"], invocations=analysis["resource_calls"]
+    )
+    assert permissions == expected

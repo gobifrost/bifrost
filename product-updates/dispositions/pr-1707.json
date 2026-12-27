@@ -1,0 +1,12 @@
+{
+  "key": "pr:1707",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine performance fix for listing event sources. The API returns the same active subscription and 24-hour event counts.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1707"
+    ]
+  }
+}

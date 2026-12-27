@@ -65,7 +65,7 @@ def clear_actor(token: Token[ActorContext | None] | None = None) -> None:
 
 # The current request's raw ASGI ``scope`` dict (or None outside a request).
 # Stashed by the request-context middleware (src/core/app_wiring.py) right
-# alongside the actor, before ``call_next`` — Starlette's router mutates this
+# alongside the actor, before the rest of the app runs — Starlette's router mutates this
 # same dict in place with ``scope["route"]`` once it matches a route, so by
 # the time a handler calls emit_audit(), the route (if any) is already
 # present. This intentionally uses no FastAPI/Starlette internals beyond the

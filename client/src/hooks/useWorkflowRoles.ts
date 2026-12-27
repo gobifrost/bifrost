@@ -8,40 +8,25 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { authFetch } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 
-/**
- * Response type for workflow roles endpoint
- * Note: Will use generated types once API types are regenerated
- */
-interface WorkflowRolesResponse {
-	role_ids: string[];
-}
-
-/**
- * Request type for assigning roles to a workflow
- */
-interface AssignRolesToWorkflowRequest {
-	role_ids: string[];
-}
+type WorkflowRolesResponse = components["schemas"]["WorkflowRolesResponse"];
+type AssignRolesToWorkflowRequest =
+	components["schemas"]["AssignRolesToWorkflowRequest"];
 
 /**
  * Fetch roles assigned to a specific workflow.
  * Returns an array of role IDs.
  *
  * @param workflowId - The ID of the workflow to fetch roles for
- * @param options.enabled - Whether to enable the query (default: true when workflowId is provided)
  */
-export function useWorkflowRoles(
-	workflowId: string | undefined,
-	_options?: { enabled?: boolean },
-) {
+export function useWorkflowRoles(workflowId: string | undefined) {
 	const queryClient = useQueryClient();
 
-	// Use manual query since endpoint may not be in generated types yet
 	const queryKey = ["workflow-roles", workflowId] as const;
 
 	// Return a query-like object with manual fetching
-	// This will be replaced with $api.useQuery once types are generated
 	return {
 		queryKey,
 		data: queryClient.getQueryData<WorkflowRolesResponse>(queryKey),
@@ -51,9 +36,7 @@ export function useWorkflowRoles(
 		refetch: async () => {
 			if (!workflowId) return { data: undefined };
 			try {
-				const response = await fetch(`/api/workflows/${workflowId}/roles`, {
-					credentials: "include",
-				});
+				const response = await authFetch(`/api/workflows/${workflowId}/roles`);
 				if (!response.ok) {
 					throw new Error(`Failed to fetch workflow roles: ${response.status}`);
 				}
@@ -83,9 +66,7 @@ export async function fetchWorkflowRolesBatch(
 	await Promise.all(
 		workflowIds.map(async (workflowId) => {
 			try {
-				const response = await fetch(`/api/workflows/${workflowId}/roles`, {
-					credentials: "include",
-				});
+				const response = await authFetch(`/api/workflows/${workflowId}/roles`);
 				if (response.ok) {
 					const data = (await response.json()) as WorkflowRolesResponse;
 					roleMap.set(workflowId, data.role_ids);
@@ -115,12 +96,11 @@ export function useAssignRolesToWorkflow() {
 		): Promise<void> => {
 			if (!workflowId || roleIds.length === 0) return;
 
-			const response = await fetch(`/api/workflows/${workflowId}/roles`, {
+			const response = await authFetch(`/api/workflows/${workflowId}/roles`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 				},
-				credentials: "include",
 				body: JSON.stringify({ role_ids: roleIds } as AssignRolesToWorkflowRequest),
 			});
 
@@ -148,11 +128,10 @@ export function useRemoveRoleFromWorkflow() {
 
 	return {
 		mutateAsync: async (workflowId: string, roleId: string): Promise<void> => {
-			const response = await fetch(
+			const response = await authFetch(
 				`/api/workflows/${workflowId}/roles/${roleId}`,
 				{
 					method: "DELETE",
-					credentials: "include",
 				},
 			);
 
@@ -174,44 +153,4 @@ export function useRemoveRoleFromWorkflow() {
 		},
 		isLoading: false,
 	};
-}
-
-/**
- * Bulk assign roles from an entity (form/app/agent) to multiple workflows.
- * Used during save operations to auto-assign entity roles to referenced workflows.
- *
- * @param workflowIds - Array of workflow IDs to assign roles to
- * @param roleIds - Array of role IDs to assign
- */
-export async function bulkAssignRolesToWorkflows(
-	workflowIds: string[],
-	roleIds: string[],
-): Promise<{ success: number; failed: number }> {
-	let success = 0;
-	let failed = 0;
-
-	await Promise.all(
-		workflowIds.map(async (workflowId) => {
-			try {
-				const response = await fetch(`/api/workflows/${workflowId}/roles`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					credentials: "include",
-					body: JSON.stringify({ role_ids: roleIds }),
-				});
-
-				if (response.ok || response.status === 204) {
-					success++;
-				} else {
-					failed++;
-				}
-			} catch {
-				failed++;
-			}
-		}),
-	);
-
-	return { success, failed };
 }

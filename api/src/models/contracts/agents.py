@@ -275,8 +275,13 @@ class AgentSummary(BaseModel):
 class ConversationCreate(BaseModel):
     """Request model for creating a conversation."""
     agent_id: UUID | None = Field(default=None, description="ID of the agent to chat with (optional for agentless chat)")
+    space_id: UUID | None = Field(default=None, description="Caller-owned private Chat space (optional)")
     channel: AgentChannel = Field(default=AgentChannel.CHAT)
     title: str | None = Field(default=None, max_length=500)
+
+
+ChatSourceIcon = Literal["discord", "teams", "slack", "telegram", "github", "chat", "mail", "ticket", "phone", "channel"]
+ChatSourceColor = Literal["blue", "purple", "teal", "green", "amber"]
 
 
 class ConversationPublic(BaseModel):
@@ -285,8 +290,13 @@ class ConversationPublic(BaseModel):
 
     id: UUID
     agent_id: UUID | None = None
-    user_id: UUID
+    user_id: UUID | None = None
+    space_id: UUID | None = None
     channel: str
+    needs_presentation: bool = False
+    source_label: str | None = None
+    source_icon: ChatSourceIcon | None = None
+    source_color: ChatSourceColor | None = None
     title: str | None = None
     is_active: bool
     created_at: datetime
@@ -295,12 +305,17 @@ class ConversationPublic(BaseModel):
     message_count: int | None = None
     last_message_at: datetime | None = None
     agent_name: str | None = None
+    read_only: bool = Field(default=False)
 
-    @field_serializer("id", "user_id")
+    @field_serializer("id")
     def serialize_uuid(self, v: UUID) -> str:
         return str(v)
 
-    @field_serializer("agent_id")
+    @field_serializer("user_id")
+    def serialize_user_id(self, v: UUID | None) -> str | None:
+        return str(v) if v is not None else None
+
+    @field_serializer("agent_id", "space_id")
     def serialize_agent_id(self, v: UUID | None) -> str | None:
         return str(v) if v else None
 
@@ -315,22 +330,173 @@ class ConversationSummary(BaseModel):
 
     id: UUID
     agent_id: UUID | None = None
+    space_id: UUID | None = None
     agent_name: str | None = None
+    source_label: str | None = None
+    source_icon: ChatSourceIcon | None = None
+    source_color: ChatSourceColor | None = None
     title: str | None = None
     updated_at: datetime
     last_message_preview: str | None = None
+    read_only: bool = Field(default=False)
 
     @field_serializer("id")
     def serialize_uuid(self, v: UUID) -> str:
         return str(v)
 
-    @field_serializer("agent_id")
+    @field_serializer("agent_id", "space_id")
     def serialize_agent_id(self, v: UUID | None) -> str | None:
         return str(v) if v else None
 
     @field_serializer("updated_at")
     def serialize_dt(self, dt: datetime) -> str:
         return dt.isoformat()
+
+
+ChatSpaceAppearance = Literal["folder", "development", "service"]
+
+
+class ChatSpaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=120)
+    appearance: ChatSpaceAppearance = "folder"
+
+
+class ChatSpaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    appearance: ChatSpaceAppearance | None = None
+
+    @model_validator(mode="after")
+    def require_change(self) -> "ChatSpaceUpdate":
+        if self.name is None and self.appearance is None:
+            raise ValueError("Provide a name or appearance.")
+        return self
+
+
+class ChatSpacePublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    appearance: ChatSpaceAppearance
+    created_at: datetime
+    updated_at: datetime
+
+    @field_serializer("id")
+    def serialize_id(self, value: UUID) -> str:
+        return str(value)
+
+    @field_serializer("created_at", "updated_at")
+    def serialize_datetime(self, value: datetime) -> str:
+        return value.isoformat()
+
+
+class ConversationSpaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    space_id: UUID | None = None
+
+
+ThreadStatus = Literal["open", "waiting", "done"]
+
+
+class ThreadShareRequest(BaseModel):
+    """Persisted reader grants for one externally addressed thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    role_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def require_subjects(self) -> "ThreadShareRequest":
+        if not self.user_ids and not self.role_ids:
+            raise ValueError("Select at least one user or role")
+        if len(set(self.user_ids)) != len(self.user_ids) or len(set(self.role_ids)) != len(self.role_ids):
+            raise ValueError("Users and roles must be unique")
+        return self
+
+
+class ThreadUpdateRequest(BaseModel):
+    """Owner-managed operational state for an addressed thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: ThreadStatus | None = None
+    assignee_user_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def require_change(self) -> "ThreadUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("Provide a status or assignee")
+        return self
+
+
+class ThreadGrantPublic(BaseModel):
+    id: UUID
+    user_id: UUID | None = None
+    role_id: UUID | None = None
+    granted_by_user_id: UUID
+    created_at: datetime
+
+    @field_serializer("id", "user_id", "role_id", "granted_by_user_id")
+    def serialize_id(self, value: UUID | None) -> str | None:
+        return str(value) if value is not None else None
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        return value.isoformat()
+
+
+class ThreadPublic(BaseModel):
+    id: UUID
+    address: dict
+    owner_id: UUID
+    organization_id: UUID | None = None
+    status: ThreadStatus
+    assignee_user_id: UUID | None = None
+    grants: list[ThreadGrantPublic] = Field(default_factory=list)
+    read_only: bool
+
+    @field_serializer("id", "owner_id", "organization_id", "assignee_user_id")
+    def serialize_thread_id(self, value: UUID | None) -> str | None:
+        return str(value) if value is not None else None
+
+
+class ChatWorkMark(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    label: str | None = Field(default=None, max_length=80)
+    next_up: bool = False
+    defer_until: datetime | None = None
+
+
+class ChatWorkPreferenceState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    marks: dict[UUID, ChatWorkMark] = Field(default_factory=dict, max_length=500)
+    order: list[UUID] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_order(self) -> "ChatWorkPreferenceState":
+        if len(set(self.order)) != len(self.order):
+            raise ValueError("Next Up chats must be unique")
+        return self
+
+
+class ChatWorkPreferencePublic(BaseModel):
+    revision: int
+    state: ChatWorkPreferenceState
+
+
+class ChatWorkPreferenceWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
+    state: ChatWorkPreferenceState
 
 
 # ==================== MESSAGE MODELS ====================
@@ -421,6 +587,9 @@ class MessagePublic(BaseModel):
     conversation_id: UUID
     role: MessageRole
     content: str | None = None
+    scheduled_at: datetime | None = None
+    # Display-only external author label for addressed-thread correspondence.
+    author: str | None = None
     attachments: list[AttachmentPublic] = Field(default_factory=list)
     tool_calls: list[ToolCall] | None = None
     tool_call_id: str | None = None
@@ -483,6 +652,8 @@ class ChatResponse(BaseModel):
 
 class ChatRunCreateRequest(BaseModel):
     """Request for durable chat submission."""
+
+    timezone: str | None = Field(default=None, max_length=100, description="IANA time zone for scheduling from Chat.")
 
     conversation_id: UUID | None = Field(
         default=None,

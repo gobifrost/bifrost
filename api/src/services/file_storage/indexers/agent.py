@@ -242,39 +242,3 @@ class AgentIndexer:
 
         logger.debug(f"Indexed agent: {name} from {path}")
         return content_modified
-
-    async def delete_agent_for_file(self, path: str) -> int:
-        """
-        Delete the agent associated with a file.
-
-        Called when a file is deleted to clean up agent records from the database.
-        For virtual agents, the ID is extracted from the path (agents/{uuid}.agent.yaml).
-
-        Args:
-            path: File path that was deleted (e.g., "agents/{uuid}.agent.yaml")
-
-        Returns:
-            Number of agents deleted
-        """
-        # Extract agent ID from path: {uuid}.agent.yaml -> uuid (any directory)
-        import re
-        match = re.search(r"([a-f0-9-]+)\.agent\.yaml$", path, re.IGNORECASE)
-        if not match:
-            logger.warning(f"Cannot extract agent ID from path: {path}")
-            return 0
-
-        try:
-            agent_id = UUID(match.group(1))
-        except ValueError:
-            logger.warning(f"Invalid UUID in agent path: {path}")
-            return 0
-
-        # Delete the agent by ID (cascade will delete agent_tools and agent_delegations)
-        stmt = delete(Agent).where(Agent.id == agent_id)
-        result = await self.db.execute(stmt)
-        count = result.rowcount if result.rowcount else 0
-
-        if count > 0:
-            logger.info(f"Deleted agent {agent_id} from database for deleted file: {path}")
-
-        return count

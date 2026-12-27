@@ -8,11 +8,11 @@ A runner that lost its lease therefore can never delete anything.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, literal_column, select, tuple_
+from sqlalchemy import delete, func, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -97,10 +97,27 @@ async def select_batch(
     limit: int = BATCH_ROWS,
     max_bytes: int = BATCH_BYTES,
 ) -> list[ArchiveRow]:
-    """Oldest events created before ``cutoff``, bounded by row count and encoded size."""
+    """Fill a bounded segment for the oldest eligible event's organization and UTC day."""
+    # Choose the group before applying the row limit. Each verified commit
+    # removes its rows, so the next call (including a retry) needs no cursor.
+    oldest = (await db.execute(
+        select(AuditLog.organization_id, AuditLog.created_at)
+        .where(AuditLog.created_at < cutoff)
+        .order_by(AuditLog.created_at, AuditLog.id)
+        .limit(1)
+    )).first()
+    if oldest is None:
+        return []
+
+    org_id, created_at = oldest
+    start = created_at.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     result = await db.execute(
         snapshot_query()
-        .where(AuditLog.created_at < cutoff)
+        .where(
+            AuditLog.organization_id == org_id,
+            AuditLog.created_at >= start,
+            AuditLog.created_at < min(cutoff, start + timedelta(days=1)),
+        )
         .order_by(AuditLog.created_at, AuditLog.id)
         .limit(limit)
     )
@@ -252,21 +269,31 @@ async def plan_archive(
     cutoff: datetime,
     expiry: datetime | None,
 ) -> dict[str, Any]:
-    """What a run would archive and expire, from SQL aggregates only. JSON-ready."""
+    """What a run would archive and expire, from SQL aggregates only. JSON-ready.
+
+    Rows are counted per day from ``created_at`` alone, which the
+    ``(created_at, id)`` index covers, so the preview never reads event
+    bodies. Bytes are an estimate: each day's row count times the table's
+    average stored size per row (heap plus TOAST).
+    """
     day = func.date_trunc("day", func.timezone("UTC", AuditLog.created_at)).label("day")
     eligible = (
         await db.execute(
-            select(
-                day,
-                func.count().label("rows"),
-                func.sum(func.pg_column_size(literal_column("audit_logs.*"))).label("bytes"),
-            )
+            select(day, func.count().label("rows"))
             .where(AuditLog.created_at < cutoff)
             .group_by(day)
             .order_by(day)
         )
     ).all()
-    days = [{"day": d.date().isoformat(), "rows": n, "bytes": int(size)} for d, n, size in eligible]
+    table_bytes, estimated_rows = (
+        await db.execute(
+            text("SELECT pg_table_size(oid), reltuples FROM pg_class WHERE oid = CAST(:table AS regclass)"),
+            {"table": AuditLog.__tablename__},
+        )
+    ).one()
+    total = sum(n for _, n in eligible)
+    per_row = table_bytes / max(estimated_rows, total, 1)
+    days = [{"day": d.date().isoformat(), "rows": n, "bytes": round(n * per_row)} for d, n in eligible]
     return {
         "cutoff": cutoff.isoformat(),
         "expiry": expiry.isoformat() if expiry else None,

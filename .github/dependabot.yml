@@ -1,9 +1,9 @@
 # Dependabot configuration
 # Reference: https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 #
-# Auto-merge policy is enforced by .github/workflows/dependabot-auto-merge.yml
+# Auto-merge policy is enforced by .github/workflows/dependabot-maintenance.yml
 # (security + patch + minor merge automatically when CI is green; major + Docker
-# stay open for human review).
+# stay open for independent review under SECURITY.md).
 
 version: 2
 updates:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import hashlib
 import hmac
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -23,8 +23,9 @@ from src.worker.remote.protocol import (
     SignedHello,
     sign_hello,
     verify_hello,
-    fragment,
+    frames,
     ADDRESSED_AGENT_RUN_HANDLER,
+    SCHEDULED_AGENT_RUN_HANDLER,
     EXECUTION_HANDLERS,
     LEGACY_EXECUTION_HANDLERS,
     hello_execution_handlers,
@@ -38,6 +39,7 @@ def test_handler_negotiation_keeps_old_launchers_out_of_summary_claims() -> None
         *LEGACY_EXECUTION_HANDLERS,
         ("workflow.execute", 2),
         ADDRESSED_AGENT_RUN_HANDLER,
+        SCHEDULED_AGENT_RUN_HANDLER,
     )
     assert hello_execution_handlers({"handlers": [["agent.summarize", 2], ["agent.run", 1]]}) == (("agent.run", 1),)
 
@@ -209,13 +211,13 @@ def test_large_logical_message_round_trips_in_bounded_ordered_frames() -> None:
         },
     )
 
-    frames = list(fragment(envelope))
+    sent = list(frames(envelope))
     assembler = FragmentAssembler()
 
-    assert len(frames) > 1
-    assert all(len(frame.to_json().encode()) <= MAX_FRAME_BYTES for frame in frames)
-    received = [assembler.feed(frame) for frame in frames]
-    assert received[:-1] == [None] * (len(frames) - 1)
+    assert len(sent) > 1
+    assert all(len(frame.encode()) <= MAX_FRAME_BYTES for frame in sent)
+    received = [assembler.feed(ControlEnvelope.from_json(frame)) for frame in sent]
+    assert received[:-1] == [None] * (len(sent) - 1)
     assert received[-1] == ControlEnvelope(
         session_generation=1,
         sequence=1,
@@ -234,7 +236,51 @@ def test_mixed_keys_follow_json_contract_in_small_and_fragmented_results(padding
     envelope = ControlEnvelope(session_generation=2, sequence=4, kind="event", payload=payload)
     assembler = FragmentAssembler()
     received = None
-    for frame in fragment(envelope):
-        received = assembler.feed(ControlEnvelope.from_json(frame.to_json()))
+    for frame in frames(envelope):
+        received = assembler.feed(ControlEnvelope.from_json(frame))
     assert received is not None
     assert received.payload == json.loads(json.dumps(payload))
+
+
+@pytest.mark.parametrize("completed", [False, True], ids=["metadata", "workflow-output"])
+def test_a_frame_encodes_its_payload_once_and_never_copies_it(completed: bool) -> None:
+    @dataclass
+    class Item:
+        number: int
+
+    class Opaque:
+        encoded = 0
+
+        def __deepcopy__(self, _memo):
+            raise AssertionError("the payload was copied")
+
+        def __str__(self) -> str:
+            Opaque.encoded += 1
+            return "text"
+
+    value = {"item": Item(7), "opaque": Opaque(), "ids": {None: 1}}
+    payload = {"event": "result", "route_id": "route", "result": {"success": completed, "result": value, "logs": []}}
+
+    (sent,) = frames(ControlEnvelope(session_generation=2, sequence=4, kind="event", payload=payload))
+
+    assert Opaque.encoded == 1
+    assert json.loads(sent) == {
+        "session_generation": 2, "sequence": 4, "kind": "event",
+        "payload": {"event": "result", "route_id": "route", "result": {
+            "success": completed, "logs": [], "result": {"item": {"number": 7}, "opaque": "text", "ids": {"null": 1}},
+        }},
+    }
+
+
+def test_physical_shutdown_grace_is_shared_and_defaults_to_five_minutes(monkeypatch) -> None:
+    from src.worker.remote.protocol import worker_drain_grace_seconds
+
+    key = "BIFROST_WORKER_DRAIN_GRACE_SECONDS"
+    monkeypatch.delenv(key, raising=False)
+    assert worker_drain_grace_seconds() == 300
+    monkeypatch.setenv(key, "900")
+    assert worker_drain_grace_seconds() == 900
+    for invalid in ("0", "-1", "infinite"):
+        monkeypatch.setenv(key, invalid)
+        with pytest.raises(ValueError):
+            worker_drain_grace_seconds()

@@ -199,9 +199,15 @@ IDENTITY_MODELS: set[str] = {
     # name-cascade resources. shared.home enforces owner/admin/org visibility
     # and filters every resource reference through its own access checks.
     "HomeCollection",
+    # A routine belongs to one user in their home organization. Resolve by
+    # routine ID and ownership, never by a name shared across organizations.
+    "ChatRoutine",
     # Addressed intake keys each thread by connector owner, workflow, selected
     # organization and external address. An org/global name lookup would join distinct threads.
     "AgentConversationAddress",
+    # A source badge is keyed by the exact (organization, connector owner,
+    # subject) of an authorized address. It never resolves by name or cascades.
+    "ChatSourceStyle",
     "Execution",
     "ExecutionMetricsDaily",
     "WorkflowROIDaily",
@@ -209,7 +215,14 @@ IDENTITY_MODELS: set[str] = {
     # telemetry like WorkflowROIDaily, read by date range, never name-resolved.
     "WorkflowRunDaily",
     "KnowledgeStorageDaily",
+    # Reporting facts belong to a measured scope and resource ID, never a name cascade.
+    "ResourceActivityDaily",
+    "TableStorageDaily",
+    "FileStorageDaily",
     "User",
+    # A login credential is looked up by token digest or link ID. Issue and
+    # revoke check the exact recipient organization without scope fallback.
+    "MagicLoginLink",
     "AIUsage",
     # A role-assignment boundary row (which org a user_roles grant applies
     # at). It belongs to an org but is never resolved by name with cascade
@@ -220,6 +233,9 @@ IDENTITY_MODELS: set[str] = {
     # The catalog of archived audit segments: belongs with AuditLog, read by
     # date range and reach, never name-resolved through the cascade.
     "AuditArchiveSegment",
+    # Execution payloads resolve by segment ID with an exact organization
+    # check. Maintenance exports select by completion date, never by name.
+    "PayloadArchiveSegment",
     # A Solution install belongs to a scope (organization_id) but is never
     # resolved by name with cascade — it is identity, like Organization.
     "Solution",

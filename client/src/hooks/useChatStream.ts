@@ -288,6 +288,11 @@ export function useChatStream({
 
 			if (chunk.type === "title_update") {
 				invalidateConversation(targetConversationId);
+				void queryClient.invalidateQueries({
+					queryKey: ["get", "/api/chat/conversations/{conversation_id}", {
+						params: { path: { conversation_id: targetConversationId } },
+					}],
+				});
 			}
 			if (chunk.type === "artifact_ready") {
 				invalidateConversation(targetConversationId);
@@ -300,6 +305,9 @@ export function useChatStream({
 				});
 			}
 			if (chunk.type === "tool_result") {
+				if (chunk.tool_result?.tool_name === "schedule_routine") {
+					void queryClient.invalidateQueries({ queryKey: ["get", "/api/chat/routines"] });
+				}
 				observeArtifactJob(
 					chunk.tool_result?.result,
 					targetConversationId,
@@ -477,6 +485,7 @@ export function useChatStream({
 			let acceptedRun: Awaited<ReturnType<typeof createChatRun>>;
 			try {
 				acceptedRun = await createChatRun({
+					timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 					conversation_id: targetConversationId,
 					content: message,
 					client_run_id: runId,

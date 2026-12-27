@@ -8,7 +8,11 @@ Uses pwdlib (modern replacement for unmaintained passlib) for password hashing.
 """
 
 import base64
+import copy
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -157,6 +161,40 @@ def create_refresh_token(
     return encoded_jwt, jti
 
 
+class _VerifiedTokens:
+    """The tokens one request has verified: each payload, or None for a token
+    that failed. Closed when the request ends, so a task that outlives the
+    request and inherited its context verifies afresh."""
+
+    def __init__(self) -> None:
+        self.payloads: dict[str, dict[str, Any] | None] = {}
+        self.open = True
+
+
+# The request-context middleware opens this for each HTTP request, so the
+# middleware, the embed-scope middleware and the auth dependency verify the
+# request's token once rather than each in turn.
+_verified_in_request: ContextVar[_VerifiedTokens | None] = ContextVar(
+    "verified_tokens_in_request", default=None
+)
+
+
+@contextmanager
+def verify_tokens_once() -> Iterator[None]:
+    """Within this block, ``decode_token`` verifies each token string once."""
+    verified = _VerifiedTokens()
+    reset = _verified_in_request.set(verified)
+    try:
+        yield
+    finally:
+        verified.open = False
+        _verified_in_request.reset(reset)
+
+
+def _now() -> float:
+    return datetime.now(tz=timezone.utc).timestamp()
+
+
 def decode_token(token: str, expected_type: str | None = None) -> dict[str, Any] | None:
     """
     Decode and validate a JWT token.
@@ -168,10 +206,33 @@ def decode_token(token: str, expected_type: str | None = None) -> dict[str, Any]
     Returns:
         Decoded token payload or None if invalid/expired/wrong type
     """
+    verified = _verified_in_request.get()
+    remembered = verified is not None and verified.open
+    if not remembered:
+        payload = _verify(token)
+    elif token in verified.payloads:
+        payload = verified.payloads[token]
+        # Expiry is checked on every call, as when each call verified it
+        # (PyJWT refuses a token once ``exp <= now``).
+        if payload is not None and "exp" in payload and int(payload["exp"]) <= _now():
+            payload = None
+    else:
+        payload = verified.payloads[token] = _verify(token)
+    # Validate token type if specified
+    if payload is None or (expected_type is not None and payload.get("type") != expected_type):
+        return None
+    # Each caller gets a payload of its own, nested claims included, as when
+    # every call decoded it.
+    return copy.deepcopy(payload) if remembered else payload
+
+
+def _verify(token: str) -> dict[str, Any] | None:
+    """The payload of a token with a valid signature, issuer, audience and
+    expiry; None for any other."""
     settings = get_settings()
 
     try:
-        payload = jwt.decode(
+        return jwt.decode(
             token,
             settings.secret_key,
             algorithms=[settings.algorithm],
@@ -182,12 +243,6 @@ def decode_token(token: str, expected_type: str | None = None) -> dict[str, Any]
             # never reject a token.
             options={"verify_iat": False},
         )
-
-        # Validate token type if specified
-        if expected_type is not None and payload.get("type") != expected_type:
-            return None
-
-        return payload
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:

@@ -1,6 +1,6 @@
 # Web SDK (v2) Surface (generated — do not edit)
 
-> Regenerate: `node api/scripts/skill-truth/dump-app-sdk-surface.mjs`. CI enforces freshness.
+> Regenerate: `./test.sh generate`. CI enforces freshness.
 
 - `BifrostContextValue` (type)
 - `BifrostHeader` (value)
@@ -14,6 +14,9 @@
 - `BrandingSettings` (type)
 - `BrandPalette` (type)
 - `BrandPaletteTheme` (type)
+- `ConnectionPromptRequest` (type)
+- `DocumentCountByResponse` (type)
+- `DocumentCountRequest` (type)
 - `DocumentFilter` (type)
 - `FileAccessDeniedError` (value)
 - `FileListMetadataItem` (type)
@@ -25,6 +28,7 @@
 - `FilePolicyError` (value)
 - `files` (value)
 - `FilterValue` (type)
+- `isConnectionRequiredError` (value)
 - `Organization` (type)
 - `RequireRole` (value)
 - `RequireRoleProps` (type)
@@ -36,6 +40,7 @@
 - `TableNotFoundError` (value)
 - `TableRow` (type)
 - `tables` (value)
+- `type ConnectionRequiredError` (value)
 - `useBifrostContext` (value)
 - `useBranding` (value)
 - `UseBrandingOptions` (type)

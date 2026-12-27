@@ -17,7 +17,7 @@ import { toast } from "sonner";
 
 import { CustomClaimEditor } from "@/components/tables/CustomClaimEditor";
 import { SolutionManagedBadge } from "@/components/solutions/SolutionManagedBadge";
-import { ClaimDeleteDialog } from "./tables/ClaimDeleteDialog";
+import { ConfirmActionDialog } from "@/components/common/ConfirmActionDialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -569,8 +569,12 @@ export function TablesClaimsTab() {
 			)}
 
 			{claimToDelete && (
-				<ClaimDeleteDialog
-					name={claimToDelete.name}
+				<ConfirmActionDialog
+					title="Delete custom claim"
+					description={`Delete “${claimToDelete.name}”? Any table policy referencing this claim will be rejected at save time until you remove the reference. This cannot be undone.`}
+					errorTitle="Claim could not be deleted"
+					action="Delete"
+					pendingAction="Deleting…"
 					onConfirm={handleDeleteConfirmed}
 					onOpenChange={(open) => !open && setClaimToDelete(null)}
 					returnFocusRef={addClaimRef}

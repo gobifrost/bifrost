@@ -54,6 +54,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	localStorage.clear();
 	sessionStorage.clear();
+	document.cookie = "csrf_token=; Max-Age=0; Path=/";
 });
 
 it("loads canonical identity after cookie recovery from a compressed human token", async () => {
@@ -346,6 +347,7 @@ it("reloads an existing normal tab when impersonation or logout changes shared a
 
 it.each(["end", "refresh"])("keeps the override when operator restoration fails at %s", async (failure) => {
 	const operator = "operator-token";
+	document.cookie = "csrf_token=exit-proof; Path=/";
 	localStorage.setItem(ACCESS_TOKEN_KEY, operator);
 	setImpersonationToken("impersonated-token");
 	const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
@@ -379,12 +381,14 @@ it.each(["end", "refresh"])("keeps the override when operator restoration fails 
 	expect(new Headers(init?.headers).get("Authorization")).toBe(
 		`Bearer ${operator}`,
 	);
+	expect(new Headers(init?.headers).get("X-CSRF-Token")).toBe("exit-proof");
 	expect(localStorage.getItem(IMPERSONATION_TOKEN_KEY)).toBe(
 		"impersonated-token",
 	);
 });
 
 it("keeps the browser-wide support session when logout cannot revoke it", async () => {
+	document.cookie = "csrf_token=logout-proof; Path=/";
 	localStorage.setItem(ACCESS_TOKEN_KEY, "operator-token");
 	setImpersonationToken("impersonated-token");
 	const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -415,7 +419,10 @@ it("keeps the browser-wide support session when logout cannot revoke it", async 
 		"/api/auth/logout",
 		expect.objectContaining({
 			method: "POST",
-			headers: { Authorization: "Bearer impersonated-token" },
+			headers: new Headers({
+				Authorization: "Bearer impersonated-token",
+				"X-CSRF-Token": "logout-proof",
+			}),
 		}),
 	);
 	expect(localStorage.getItem(IMPERSONATION_TOKEN_KEY)).toBe(

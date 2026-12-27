@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.orm import OAuthProvider, OAuthToken
+from src.models.orm import OAuthProvider, OAuthToken, User
 from src.models.orm.integrations import Integration, IntegrationMapping
 from src.models.orm.organizations import Organization
 
@@ -185,6 +185,36 @@ async def test_returns_none_when_nothing_connected(db_session: AsyncSession):
     await _make_provider(db_session, integration)
 
     # No mapping, no tokens
+
+    result = await get_token_for_org(db_session, integration.id, org.id)
+
+    assert result is None
+
+
+async def test_never_returns_a_private_user_token_as_a_service_fallback(db_session: AsyncSession):
+    """A deleted user's former grant cannot become an integration credential."""
+    from src.services.oauth_provider import get_token_for_org
+
+    integration = await _make_integration(db_session)
+    org = await _make_org(db_session)
+    provider = await _make_provider(db_session, integration)
+    user = User(email=f"private-{uuid4().hex}@example.test", organization_id=org.id)
+    db_session.add(user)
+    await db_session.flush()
+    private_token = OAuthToken(
+        id=uuid4(),
+        organization_id=org.id,
+        provider_id=provider.id,
+        user_id=user.id,
+        encrypted_access_token=b"private",
+        personal_destination="private-destination",
+        scopes=[],
+    )
+    db_session.add(private_token)
+    await db_session.flush()
+    await _make_mapping(
+        db_session, integration.id, org.id, oauth_token_id=private_token.id
+    )
 
     result = await get_token_for_org(db_session, integration.id, org.id)
 

@@ -91,6 +91,11 @@ describe("ImportDialog", () => {
 		await screen.findByText("alpha");
 		await user.click(screen.getByRole("checkbox", { name: /beta/i }));
 
+		const alpha = screen.getByRole("checkbox", { name: /alpha/i });
+		await user.click(alpha);
+		expect(screen.getByRole("button", { name: /^import$/i })).toBeDisabled();
+		await user.click(alpha);
+
 		mockImportEntities.mockResolvedValueOnce({
 			entity_type: "tables",
 			created: 1,

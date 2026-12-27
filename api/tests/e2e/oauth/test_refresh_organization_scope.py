@@ -166,3 +166,74 @@ async def test_new_acquisition_preserves_shared_defaults_without_mapping(
         assert auth.organization_id == c.org
         assert auth.entity_id == "shared-tenant"
         assert auth.access_token == "new-access"
+
+
+@pytest.mark.parametrize("flow", ["authorization_code", "client_credentials"])
+async def test_overlapping_sdk_refreshes_share_one_exchange(
+    db_session, async_session_factory, credentials, monkeypatch, flow
+):
+    from datetime import datetime, timedelta, timezone
+
+    from src.core.security import encrypt_secret
+    from src.repositories.oauth import OAuthTokenRepository
+
+    c = credentials
+    c.provider.oauth_flow_type = flow
+    if flow == "authorization_code":
+        c.global_token.encrypted_refresh_token = b"old-refresh"
+    else:
+        db_session.add(OAuthToken(
+            provider_id=c.provider_id, organization_id=c.org, encrypted_access_token=b"old",
+        ))
+    await db_session.commit()
+
+    first_exchange = asyncio.Event()
+    second_lock = asyncio.Event()
+    release_exchange = asyncio.Event()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    async def exchange(_context):
+        first_exchange.set()
+        await release_exchange.wait()
+        return {
+            "success": True,
+            "access_token": "new-access",
+            "encrypted_access_token": encrypt_secret("new-access").encode(),
+            "encrypted_refresh_token": b"rotated" if flow == "authorization_code" else None,
+            "expires_at": expires_at,
+        }
+
+    exchange_mock = AsyncMock(side_effect=exchange)
+    monkeypatch.setattr("src.services.oauth_provider.refresh_oauth_token_http", exchange_mock)
+    lookup = (
+        "get_org_level_for_provider"
+        if flow == "authorization_code" else "get_exact_org_level_for_provider"
+    )
+    original_lookup = getattr(OAuthTokenRepository, lookup)
+    async with async_session_factory() as first, async_session_factory() as second:
+        async def observe_lock(repo, provider_id, *, for_update=False):
+            if repo.session is second and for_update:
+                second_lock.set()
+            return await original_lookup(repo, provider_id, for_update=for_update)
+
+        monkeypatch.setattr(OAuthTokenRepository, lookup, observe_lock)
+
+        async def refresh(session):
+            return await refresh_sdk_oauth_token(
+                session, connection_name=c.provider.provider_name, scope=None, caller=c.caller,
+            )
+
+        async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+            leader = tasks.create_task(refresh(first))
+            await first_exchange.wait()
+            waiter = tasks.create_task(refresh(second))
+            await second_lock.wait()
+            release_exchange.set()
+
+        expected = {"access_token": "new-access", "expires_at": expires_at.isoformat()}
+        assert leader.result() == waiter.result() == expected
+        exchange_mock.assert_awaited_once()
+
+        # A later explicit refresh still exchanges even if the token is valid.
+        assert await refresh(second) == expected
+        assert exchange_mock.await_count == 2

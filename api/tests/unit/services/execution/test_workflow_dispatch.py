@@ -19,6 +19,7 @@ from src.services import work_dispatch
 from src.services.execution import async_executor, workflow_dispatch
 from src.services.execution.async_executor import _publish_pending
 from src.services.execution.workflow_dispatch import claim_workflow_dispatch
+from tests.helpers.statements import recorded_statements
 
 
 @pytest.fixture
@@ -319,6 +320,47 @@ async def test_pending_run_belongs_to_an_org_scoped_workflows_organization(harne
     assert (execution.organization_id, execution.workflow_name) == (org_id, workflow_name)
 
 
+@pytest.mark.parametrize("in_solution", [False, True])
+async def test_acceptance_reads_the_workflow_and_its_source_digest_once(harness, in_solution) -> None:
+    from src.models.orm.file_index import FileIndex, SolutionFileIndex
+    from src.models.orm.solutions import Solution
+    from src.models.orm.workflows import Workflow
+    from src.services.memory_requests import workflow_request_bytes
+
+    path = f"workflows/{uuid4().hex}.py"
+    learned = 300 * 2**20
+    async with harness.sessions() as session:
+        solution_id = None
+        if in_solution:
+            solution = Solution(id=uuid4(), slug=f"s-{uuid4().hex[:8]}", name="S")
+            session.add(solution)
+            await session.flush()
+            solution_id = solution.id
+            session.add(SolutionFileIndex(solution_id=solution_id, path=path, content_hash="current"))
+        else:
+            session.add(FileIndex(path=path, content_hash="current"))
+        workflow = Workflow(
+            name="wf", function_name="run", path=path, solution_id=solution_id,
+            learned_memory_bytes=learned, learned_memory_code_hash="current",
+        )
+        session.add(workflow)
+        await session.commit()
+        workflow_id = workflow.id
+
+    with recorded_statements() as statements:
+        execution_id = await _accept(workflow_id=str(workflow_id))
+    assert [statement.split()[0] for statement in statements if "pg_" not in statement] == [
+        "SELECT", "INSERT", "INSERT",
+    ]
+    assert (await harness.dispatch(execution_id)).memory_request_bytes == workflow_request_bytes(learned)
+
+    async with harness.sessions() as session:
+        await session.execute(delete(Workflow).where(Workflow.id == workflow_id))
+        await session.execute(delete(FileIndex).where(FileIndex.path == path))
+        await session.execute(delete(Solution).where(Solution.id == solution_id))
+        await session.commit()
+
+
 @pytest.mark.asyncio
 async def test_agent_origin_survives_durable_acceptance_and_claim(harness):
     agent_id = str(uuid4())
@@ -333,3 +375,20 @@ async def test_agent_origin_survives_durable_acceptance_and_claim(harness):
         await session.commit()
     assert pending is not None
     assert (pending["execution_origin"], pending["agent_id"], pending["is_agent"]) == ("agent", agent_id, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorized", [True, False])
+async def test_personal_tool_owner_is_stamped_only_by_authorized_launch(harness, authorized):
+    """In-flight tools must remain readable by either API version during upgrade."""
+    execution_id = await _accept(
+        execution_origin="agent", agent_id=str(uuid4()), is_agent=True, personal_tool=authorized,
+        parameters={"interactive_tool_user_id": str(uuid4())},
+    )
+    execution = await harness.execution(execution_id)
+    assert execution is not None
+    context = execution.execution_context or {}
+    if authorized:
+        assert context["interactive_tool_user_id"] == str(execution.executed_by)
+    else:
+        assert "interactive_tool_user_id" not in context

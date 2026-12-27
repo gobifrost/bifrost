@@ -186,6 +186,54 @@ describe("App editor file switching", () => {
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});
 
+	it("marks the draft saved after receiving a JSON response", async () => {
+		state.desktop = true;
+		const saved = new Response("{}", { status: 200 });
+		authFetch.mockResolvedValue(saved);
+		const user = userEvent.setup();
+		renderWithProviders(
+			<AppCodeEditorLayout appId="fixture" appName="Review app" />,
+		);
+
+		await user.click(
+			screen.getByRole("button", { name: "Open index.tsx" }),
+		);
+		await user.type(
+			screen.getByRole("textbox", { name: "Code buffer" }),
+			" edited",
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+
+		await vi.waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(saved.bodyUsed).toBe(true);
+	});
+
+	it.each(["<html>Unexpected response</html>", "null"])(
+		"keeps the draft dirty when a 200 save returns %s",
+		async (body) => {
+			state.desktop = true;
+			authFetch.mockResolvedValue(new Response(body, { status: 200 }));
+			const user = userEvent.setup();
+			renderWithProviders(
+				<AppCodeEditorLayout appId="fixture" appName="Review app" />,
+			);
+
+			await user.click(
+				screen.getByRole("button", { name: "Open index.tsx" }),
+			);
+			const buffer = screen.getByRole("textbox", { name: "Code buffer" });
+			await user.type(buffer, " edited");
+			await user.click(screen.getByRole("button", { name: "Save" }));
+
+			expect(await screen.findByText(/Could not save/)).toBeVisible();
+			expect(buffer).toHaveValue("original edited");
+			expect(
+				screen.getByRole("button", { name: "Retry save" }),
+			).toBeEnabled();
+			expect(toast.success).not.toHaveBeenCalled();
+		},
+	);
+
 	it("prompts before discarding a dirty buffer and preserves the buffer on cancel", async () => {
 		state.desktop = true;
 		const user = userEvent.setup();

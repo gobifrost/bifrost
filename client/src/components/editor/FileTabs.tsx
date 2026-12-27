@@ -1,7 +1,7 @@
 import { UnsavedTabsDialog } from "./UnsavedTabsDialog";
 import { X, Cloud, Loader2, CloudCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useEditorStore } from "@/stores/editorStore";
+import { useEditorStore, type EditorTab } from "@/stores/editorStore";
 import { useEditorSession } from "@/hooks/useEditorSession";
 import { fileService } from "@/services/fileService";
 import { toast } from "sonner";
@@ -211,14 +211,7 @@ export function FileTabs({ onEmpty }: { onEmpty?: () => void }) {
 }
 
 interface FileTabProps {
-	tab: {
-		file: { name: string; path: string };
-		unsavedChanges: boolean;
-		saveState?: "clean" | "dirty" | "saving" | "saved" | "conflict";
-		conflictReason?:
-			"content_changed" | "path_not_found" | "workflows_would_deactivate";
-		serverContentDiffers?: boolean;
-	};
+	tab: EditorTab;
 	index: number;
 	isActive: boolean;
 	onTabClick: () => void;

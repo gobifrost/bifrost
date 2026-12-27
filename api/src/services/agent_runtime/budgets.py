@@ -1,7 +1,11 @@
 """Run-budget and context-management policy for Bifrost agents."""
 
 from dataclasses import dataclass, replace
-from pydantic_ai.capabilities import AbstractCapability, AgentCapability
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    AgentCapability,
+    CompactionThreshold,
+)
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -15,6 +19,7 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_ai_harness.compaction import (
     ClampOversizedMessages,
     ClearToolResults,
+    DEFAULT_CONTEXT_WINDOW,
     SlidingWindowCompaction,
     TieredCompaction,
     WarnNearLimits,
@@ -179,14 +184,16 @@ class BudgetWindDown(AbstractCapability[object]):
         pending_calls: list[ToolCallPart],
     ) -> str:
         completed_names: list[str] = []
+        unsuccessful_names: list[str] = []
         for message in request_context.messages:
             if not isinstance(message, ModelRequest):
                 continue
             for part in message.parts:
                 if isinstance(part, ToolReturnPart):
                     name = cls._display_tool_name(part.tool_name)
-                    if name and name not in completed_names:
-                        completed_names.append(name)
+                    names = completed_names if part.outcome == "success" else unsuccessful_names
+                    if name and name not in names:
+                        names.append(name)
 
         pending_names: list[str] = []
         for call in pending_calls:
@@ -199,6 +206,8 @@ class BudgetWindDown(AbstractCapability[object]):
         ]
         if completed_names:
             lines.append(f"Completed before the limit: {'; '.join(completed_names)}.")
+        if unsuccessful_names:
+            lines.append(f"Unsuccessful attempts: {'; '.join(unsuccessful_names)}.")
         if pending_names:
             lines.append(f"Not completed: {'; '.join(pending_names)}.")
         lines.append(
@@ -269,28 +278,36 @@ def build_runtime_capabilities(
     normalizes any stale provider tool call into a final response.
     """
 
+    # Version 0.82 moved compaction triggers out of strategies. Keep the
+    # former TieredCompaction fallback for models whose window is unknown, so
+    # the threshold and its target resolve against the same window.
+    effective_context_window = context_window or DEFAULT_CONTEXT_WINDOW
+    compaction = TieredCompaction(
+        tiers=[
+            ClampOversizedMessages(
+                max_part_tokens=MAX_MESSAGE_PART_TOKENS,
+                keep_head_chars=2_000,
+                keep_tail_chars=2_000,
+            ),
+            ClearToolResults(
+                keep_pairs=3,
+                min_clear_tokens=1_000,
+            ),
+            SlidingWindowCompaction(
+                preserve_first_user_message=True,
+            ),
+        ],
+        target_fraction=COMPACTION_TARGET_FRACTION,
+        context_window=effective_context_window,
+    )
     return [
         WarnOnCacheBusts[object](min_prefix_tokens=1_024),
-        TieredCompaction(
-            tiers=[
-                ClampOversizedMessages(
-                    max_part_tokens=MAX_MESSAGE_PART_TOKENS,
-                    keep_head_chars=2_000,
-                    keep_tail_chars=2_000,
-                ),
-                ClearToolResults(
-                    max_tokens=1,
-                    keep_pairs=3,
-                    min_clear_tokens=1_000,
-                ),
-                SlidingWindowCompaction(
-                    max_tokens=1,
-                    preserve_first_user_message=True,
-                ),
-            ],
-            target_fraction=COMPACTION_TARGET_FRACTION,
-            context_window=context_window,
+        CompactionThreshold(
+            fraction=COMPACTION_TARGET_FRACTION,
+            context_window=effective_context_window,
+            capability=compaction,
         ),
+        compaction,
         WarnNearLimits[object](
             max_iterations=budget.max_requests,
             max_context_fraction=1.0,

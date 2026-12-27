@@ -440,7 +440,7 @@ def publish_same_tag(image: str, version: str) -> None:
     """Move ``image``'s tag to a new build (``BIFROST_VERSION=version``), as
     pushing a new ``:latest`` does."""
     build = subprocess.run(
-        ["docker", "build", "-q", "-"], check=True, capture_output=True,
+        ["docker", "build", "--builder", "default", "-q", "-"], check=True, capture_output=True,
         input=f"FROM {image}\nENV BIFROST_VERSION={version}\n".encode(),
     ).stdout.decode().strip()
     subprocess.run(["docker", "tag", build, image], check=True)
@@ -466,7 +466,9 @@ def rotation(old_id: str, version: str, started_at: str, long_run: str | None) -
             f"AND memory_budget_bytes IS NOT NULL AND version='{version}'"
         )[0][0])
         if state[0] != "ready":
-            assert state == ["draining", "rotated"], state
+            # An idle worker can finish draining between observations on rollback.
+            allowed = {"draining"} if long_run else {"draining", "retired"}
+            assert state[0] in allowed and state[1] == "rotated", state
             assert ready_current >= 1, "drained before its replacement could claim"
             break
         time.sleep(1)
@@ -474,6 +476,24 @@ def rotation(old_id: str, version: str, started_at: str, long_run: str | None) -
     quick = enqueue(1, 0.1)
     quick_seconds = wait_done(quick, 30)
     assert quick_seconds < 10, quick_seconds
+    if long_run:
+        # Force another owner transfer after rotation has closed admission.
+        # The original physical process and its durable claim must survive.
+        query = (
+            "SELECT c.id, w.kubernetes_pod_uid, w.remote_session_generation "
+            "FROM execution_worker_claims c JOIN execution_workers w ON w.id=c.worker_id "
+            f"WHERE c.subject_id='{long_run}' AND w.id='{old_id}' AND w.state='draining'"
+        )
+        [before] = sql(query)
+        restart_api()
+        deadline = time.monotonic() + 60
+        while True:
+            [after] = sql(query)
+            assert after[:2] == before[:2], (before, after)
+            if int(after[2]) > int(before[2]):
+                break
+            assert time.monotonic() < deadline, (before, after)
+            time.sleep(1)
     run_wait = wait_done([long_run], 900) if long_run else 0.0
     deadline = time.monotonic() + 600
     while sql(f"SELECT state FROM execution_workers WHERE id='{old_id}'")[0][0] != "retired":
@@ -716,7 +736,15 @@ def run(out: Path, only: list[str]) -> dict:
         for name, drill in DRILLS:
             if only and name not in only:
                 continue
-            report[name] = drill()
+            if name == "upgrade":
+                # Even a single-worker installation needs replacement capacity.
+                before_upgrade = set_policy(max_workers=1)
+                try:
+                    report[name] = drill()
+                finally:
+                    set_policy(**before_upgrade)
+            else:
+                report[name] = drill()
             (out / "report.json").write_text(json.dumps(report, indent=2))
     finally:
         scale_static(1)

@@ -4,7 +4,7 @@
  * Handles email/password login with MFA flow, OAuth, and passkey options.
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -19,12 +19,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-} from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
 	Loader2,
@@ -34,15 +28,13 @@ import {
 	ExternalLink,
 	Fingerprint,
 } from "lucide-react";
-import { motion, useReducedMotion } from "framer-motion";
 import type { OAuthProvider } from "@/services/auth";
-import { Logo } from "@/components/branding/Logo";
 import { AuthTransition } from "@/components/auth/AuthTransition";
 import {
 	GoogleBrandIcon,
 	MicrosoftBrandIcon,
 } from "@/components/auth/ProviderBrandIcons";
-import { useApplicationName } from "@/lib/applicationName";
+import { SignInCard } from "@/components/auth/SignInCard";
 
 type LoginStep = "credentials" | "mfa" | "mfa-setup";
 
@@ -53,10 +45,9 @@ interface MFAState {
 }
 
 export function Login() {
-	const reducedMotion = useReducedMotion();
 	const navigate = useNavigate();
 	const location = useLocation();
-	const applicationName = useApplicationName();
+	const redirectStartedFrom = useRef<string | null>(null);
 	const accountMessage = (location.state as { message?: string } | null)
 		?.message;
 	const {
@@ -102,9 +93,14 @@ export function Login() {
 
 	// Redirect path from URL query params (for MCP OAuth) or location state
 	const searchParams = new URLSearchParams(location.search);
-	const returnTo =
-		searchParams.get("returnTo") || searchParams.get("return_to");
-	const from = returnTo || (location.state as { from?: string })?.from || "/";
+	const returnTo = searchParams.get("returnTo");
+	// The API client carries the app fragment as the login page's own fragment.
+	const from =
+		(returnTo &&
+			(returnTo.includes("#") ? returnTo : returnTo + location.hash)) ||
+		searchParams.get("return_to") ||
+		(location.state as { from?: string })?.from ||
+		"/";
 
 	// `from` can be an absolute URL (MCP OAuth's return_to). react-router's
 	// navigate() treats those as relative paths and produces nonsense like
@@ -113,8 +109,12 @@ export function Login() {
 	// Cross-origin targets fall back to "/" — never
 	// honor a foreign origin, it's an open-redirect vector.
 	const redirectToFrom = useCallback(() => {
+		// Sign-in completion and the auth-state effect can both reach here before
+		// the destination loader finishes. A second navigation aborts that load.
+		if (redirectStartedFrom.current === location.key) return;
+		redirectStartedFrom.current = location.key;
 		navigate(toSameOriginPath(from), { replace: true });
-	}, [from, navigate]);
+	}, [from, location.key, navigate]);
 
 	// Passkey login handler (defined early for use in auto-trigger effect)
 	const handlePasskeyLogin = useCallback(async () => {
@@ -389,371 +389,233 @@ export function Login() {
 		);
 	}
 
-	return (
-		<div className="min-h-svh flex items-center justify-center bg-background px-4 py-8">
-			<motion.div
-				initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-				animate={{ opacity: 1, y: 0 }}
-				transition={{
-					duration: reducedMotion ? 0 : 0.36,
-					ease: "easeOut",
-				}}
-				className="w-full max-w-md"
+	// Policy decides whether each method shows in the main form or under
+	// "Excluded Account Sign-In", never both.
+	const renderPasskeyButton = (className: string) => (
+		<Button
+			type="button"
+			variant="outline"
+			className={className}
+			onClick={handlePasskeyLogin}
+			disabled={isLoading || isPasskeyLoading}
+		>
+			{isPasskeyLoading ? (
+				<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
+			) : (
+				<Fingerprint className="h-4 w-4 mr-2" />
+			)}
+			Sign in with passkey
+		</Button>
+	);
+
+	const renderPasswordForm = ({ autoFocus }: { autoFocus: boolean }) => (
+		<form onSubmit={handleCredentialsSubmit} className="space-y-4">
+			<div className="space-y-2">
+				<Label htmlFor="email">Email</Label>
+				<div className="relative">
+					<Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+					<Input
+						id="email"
+						type="email"
+						placeholder="you@example.com"
+						value={email}
+						onChange={(e) => setEmail(e.target.value)}
+						className="h-11 pl-10"
+						required
+						autoFocus={autoFocus}
+					/>
+				</div>
+			</div>
+			<div className="space-y-2">
+				<Label htmlFor="password">Password</Label>
+				<div className="relative">
+					<Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+					<Input
+						id="password"
+						type="password"
+						placeholder="Enter your password"
+						value={password}
+						onChange={(e) => setPassword(e.target.value)}
+						className="h-11 pl-10"
+						required
+					/>
+				</div>
+			</div>
+			<Button
+				type="submit"
+				className="min-h-11 w-full"
+				disabled={isLoading || !email || !password}
 			>
-				<Card className="rounded-[var(--bf-radius-feature)] border-border shadow-none">
-					<CardHeader className="text-center space-y-4 pb-2">
-						<motion.div
-							initial={reducedMotion ? false : { opacity: 0 }}
-							animate={{ opacity: 1 }}
-							transition={{ duration: reducedMotion ? 0 : 0.22 }}
-							className="flex justify-center"
-						>
-							<Logo
-								type="square"
-								className="h-16 w-16"
-								alt={applicationName}
-							/>
-						</motion.div>
-						<div className="space-y-1">
-							<h1 className="font-display text-2xl font-semibold tracking-tight">
-								{applicationName}
-							</h1>
-							<CardDescription className="text-base">
-								{step === "credentials" &&
-									"Sign in to your account"}
-								{step === "mfa" && "Two-Factor Authentication"}
-								{step === "mfa-setup" &&
-									"Set up Two-Factor Authentication"}
-							</CardDescription>
-						</div>
-					</CardHeader>
-					<CardContent>
-						{accountMessage && step === "credentials" && !error && (
-							<Alert role="status" className="mb-4">
-								<AlertDescription>
-									{accountMessage}
-								</AlertDescription>
-							</Alert>
-						)}
-						{error && (
-							<Alert variant="destructive" className="mb-4">
-								<AlertDescription>{error}</AlertDescription>
-							</Alert>
-						)}
+				{isLoading ? (
+					<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
+				) : null}
+				Sign In
+			</Button>
+		</form>
+	);
 
-						{step === "credentials" && (
-							<>
-								{/* Passkey login (if supported and allowed) */}
-								{passkeyAllowed && (
-									<>
-										<Button
-											type="button"
-											variant="outline"
-											className="min-h-11 w-full mb-4"
-											onClick={handlePasskeyLogin}
-											disabled={
-												isLoading || isPasskeyLoading
-											}
-										>
-											{isPasskeyLoading ? (
-												<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-											) : (
-												<Fingerprint className="h-4 w-4 mr-2" />
-											)}
-											Sign in with passkey
-										</Button>
+	const descriptions = {
+		credentials: "Sign in to your account",
+		mfa: "Two-Factor Authentication",
+		"mfa-setup": "Set up Two-Factor Authentication",
+	};
 
-										{!passwordHiddenByPolicy && (
-											<div className="relative mb-4">
-												<div className="absolute inset-0 flex items-center">
-													<span className="w-full border-t" />
-												</div>
-												<div className="relative flex justify-center text-xs uppercase">
-													<span className="bg-card px-2 text-muted-foreground">
-														Or use email
-													</span>
-												</div>
-											</div>
-										)}
-									</>
-								)}
+	return (
+		<SignInCard description={descriptions[step]}>
+			{accountMessage && step === "credentials" && !error && (
+				<Alert role="status" className="mb-4">
+					<AlertDescription>{accountMessage}</AlertDescription>
+				</Alert>
+			)}
+			{error && (
+				<Alert variant="destructive" className="mb-4">
+					<AlertDescription>{error}</AlertDescription>
+				</Alert>
+			)}
 
-								{!passwordHiddenByPolicy && (
-									<form
-										onSubmit={handleCredentialsSubmit}
-										className="space-y-4"
-									>
-										<div className="space-y-2">
-											<Label htmlFor="email">Email</Label>
-											<div className="relative">
-												<Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-												<Input
-													id="email"
-													type="email"
-													placeholder="you@example.com"
-													value={email}
-													onChange={(e) =>
-														setEmail(e.target.value)
-													}
-													className="h-11 pl-10"
-													required
-													autoFocus
-												/>
-											</div>
-										</div>
-										<div className="space-y-2">
-											<Label htmlFor="password">
-												Password
-											</Label>
-											<div className="relative">
-												<Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-												<Input
-													id="password"
-													type="password"
-													placeholder="Enter your password"
-													value={password}
-													onChange={(e) =>
-														setPassword(
-															e.target.value,
-														)
-													}
-													className="h-11 pl-10"
-													required
-												/>
-											</div>
-										</div>
-										<Button
-											type="submit"
-											className="min-h-11 w-full"
-											disabled={
-												isLoading || !email || !password
-											}
-										>
-											{isLoading ? (
-												<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-											) : null}
-											Sign In
-										</Button>
-									</form>
-								)}
+			{step === "credentials" && (
+				<>
+					{/* Passkey login (if supported and allowed) */}
+					{passkeyAllowed && (
+						<>
+							{renderPasskeyButton("min-h-11 w-full mb-4")}
 
-								{showAdminExpander && (
-									<details className="mt-6 rounded-md border border-dashed px-4 py-3">
-										<summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">
-											Excluded Account Sign-In
-										</summary>
-										<p className="pt-1 text-sm text-muted-foreground">
-											For accounts excluded from the login
-											policy. Other accounts continue with
-											SSO.
-										</p>
-										<div className="space-y-4 pt-4">
-											{passkeyHiddenByPolicy && (
-												<Button
-													type="button"
-													variant="outline"
-													className="min-h-11 w-full"
-													onClick={handlePasskeyLogin}
-													disabled={
-														isLoading ||
-														isPasskeyLoading
-													}
-												>
-													{isPasskeyLoading ? (
-														<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-													) : (
-														<Fingerprint className="h-4 w-4 mr-2" />
-													)}
-													Sign in with passkey
-												</Button>
-											)}
-											{passwordHiddenByPolicy && (
-												<form
-													onSubmit={
-														handleCredentialsSubmit
-													}
-													className="space-y-4"
-												>
-													<div className="space-y-2">
-														<Label htmlFor="email">
-															Email
-														</Label>
-														<div className="relative">
-															<Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-															<Input
-																id="email"
-																type="email"
-																placeholder="you@example.com"
-																value={email}
-																onChange={(e) =>
-																	setEmail(
-																		e.target
-																			.value,
-																	)
-																}
-																className="h-11 pl-10"
-																required
-															/>
-														</div>
-													</div>
-													<div className="space-y-2">
-														<Label htmlFor="password">
-															Password
-														</Label>
-														<div className="relative">
-															<Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-															<Input
-																id="password"
-																type="password"
-																placeholder="Enter your password"
-																value={password}
-																onChange={(e) =>
-																	setPassword(
-																		e.target
-																			.value,
-																	)
-																}
-																className="h-11 pl-10"
-																required
-															/>
-														</div>
-													</div>
-													<Button
-														type="submit"
-														className="min-h-11 w-full"
-														disabled={
-															isLoading ||
-															!email ||
-															!password
-														}
-													>
-														{isLoading ? (
-															<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-														) : null}
-														Sign In
-													</Button>
-												</form>
-											)}
-										</div>
-									</details>
-								)}
-								{oauthProviders.length > 0 && (
-									<>
-										<div className="relative my-6">
-											<div className="absolute inset-0 flex items-center">
-												<span className="w-full border-t" />
-											</div>
-											<div className="relative flex justify-center text-xs uppercase">
-												<span className="bg-card px-2 text-muted-foreground">
-													Or continue with
-												</span>
-											</div>
-										</div>
-
-										<div className="grid gap-2">
-											{oauthProviders.map((provider) => (
-												<Button
-													key={provider.name}
-													variant="outline"
-													onClick={() =>
-														handleOAuthLogin(
-															provider.name,
-														)
-													}
-													disabled={isLoading}
-													className="min-h-11 w-full"
-												>
-													{getProviderIcon(
-														provider.name,
-													)}
-													<span className="ml-2">
-														{provider.display_name}
-													</span>
-													<ExternalLink className="ml-auto h-4 w-4 text-muted-foreground" />
-												</Button>
-											))}
-										</div>
-									</>
-								)}
-							</>
-						)}
-
-						{step === "mfa" && (
-							<form
-								onSubmit={handleMfaSubmit}
-								className="space-y-4"
-							>
-								<div className="space-y-2">
-									<Label htmlFor="mfaCode">
-										Authentication Code
-									</Label>
-									<div className="relative">
-										<KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-										<Input
-											id="mfaCode"
-											type="text"
-											placeholder="Enter 6-digit code or recovery code"
-											value={mfaCode}
-											onChange={(e) =>
-												setMfaCode(e.target.value)
-											}
-											className="h-11 pl-10 font-mono text-center text-lg tracking-widest"
-											maxLength={9}
-											autoFocus
-										/>
+							{!passwordHiddenByPolicy && (
+								<div className="relative mb-4">
+									<div className="absolute inset-0 flex items-center">
+										<span className="w-full border-t" />
 									</div>
-									<p className="text-xs text-muted-foreground">
-										Enter the code from your authenticator
-										app, or use a recovery code.
-									</p>
+									<div className="relative flex justify-center text-xs uppercase">
+										<span className="bg-card px-2 text-muted-foreground">
+											Or use email
+										</span>
+									</div>
 								</div>
+							)}
+						</>
+					)}
 
-								<div className="flex items-center space-x-2">
-									<Checkbox
-										id="trustDevice"
-										checked={trustDevice}
-										onCheckedChange={(checked) =>
-											setTrustDevice(checked === true)
+					{!passwordHiddenByPolicy &&
+						renderPasswordForm({ autoFocus: true })}
+
+					{showAdminExpander && (
+						<details className="mt-6 rounded-md border border-dashed px-4 py-3">
+							<summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">
+								Excluded Account Sign-In
+							</summary>
+							<p className="pt-1 text-sm text-muted-foreground">
+								For accounts excluded from the login policy.
+								Other accounts continue with SSO.
+							</p>
+							<div className="space-y-4 pt-4">
+								{passkeyHiddenByPolicy &&
+									renderPasskeyButton("min-h-11 w-full")}
+								{passwordHiddenByPolicy &&
+									renderPasswordForm({ autoFocus: false })}
+							</div>
+						</details>
+					)}
+					{oauthProviders.length > 0 && (
+						<>
+							<div className="relative my-6">
+								<div className="absolute inset-0 flex items-center">
+									<span className="w-full border-t" />
+								</div>
+								<div className="relative flex justify-center text-xs uppercase">
+									<span className="bg-card px-2 text-muted-foreground">
+										Or continue with
+									</span>
+								</div>
+							</div>
+
+							<div className="grid gap-2">
+								{oauthProviders.map((provider) => (
+									<Button
+										key={provider.name}
+										variant="outline"
+										onClick={() =>
+											handleOAuthLogin(provider.name)
 										}
-									/>
-									<Label
-										htmlFor="trustDevice"
-										className="text-sm font-normal"
+										disabled={isLoading}
+										className="min-h-11 w-full"
 									>
-										Trust this device for 30 days
-									</Label>
-								</div>
+										{getProviderIcon(provider.name)}
+										<span className="ml-2">
+											{provider.display_name}
+										</span>
+										<ExternalLink className="ml-auto h-4 w-4 text-muted-foreground" />
+									</Button>
+								))}
+							</div>
+						</>
+					)}
+				</>
+			)}
 
-								<Button
-									type="submit"
-									className="min-h-11 w-full"
-									disabled={isLoading || mfaCode.length < 6}
-								>
-									{isLoading ? (
-										<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-									) : null}
-									Verify
-								</Button>
+			{step === "mfa" && (
+				<form onSubmit={handleMfaSubmit} className="space-y-4">
+					<div className="space-y-2">
+						<Label htmlFor="mfaCode">Authentication Code</Label>
+						<div className="relative">
+							<KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+							<Input
+								id="mfaCode"
+								type="text"
+								placeholder="Enter 6-digit code or recovery code"
+								value={mfaCode}
+								onChange={(e) => setMfaCode(e.target.value)}
+								className="h-11 pl-10 font-mono text-center text-lg tracking-widest"
+								maxLength={9}
+								autoFocus
+							/>
+						</div>
+						<p className="text-xs text-muted-foreground">
+							Enter the code from your authenticator app, or use a
+							recovery code.
+						</p>
+					</div>
 
-								<Button
-									type="button"
-									variant="ghost"
-									className="min-h-11 w-full"
-									onClick={() => {
-										setStep("credentials");
-										setMfaCode("");
-										setMfaState(null);
-									}}
-								>
-									Back to login
-								</Button>
-							</form>
-						)}
-					</CardContent>
-				</Card>
-			</motion.div>
-		</div>
+					<div className="flex items-center space-x-2">
+						<Checkbox
+							id="trustDevice"
+							checked={trustDevice}
+							onCheckedChange={(checked) =>
+								setTrustDevice(checked === true)
+							}
+						/>
+						<Label
+							htmlFor="trustDevice"
+							className="text-sm font-normal"
+						>
+							Trust this device for 30 days
+						</Label>
+					</div>
+
+					<Button
+						type="submit"
+						className="min-h-11 w-full"
+						disabled={isLoading || mfaCode.length < 6}
+					>
+						{isLoading ? (
+							<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
+						) : null}
+						Verify
+					</Button>
+
+					<Button
+						type="button"
+						variant="ghost"
+						className="min-h-11 w-full"
+						onClick={() => {
+							setStep("credentials");
+							setMfaCode("");
+							setMfaState(null);
+						}}
+					>
+						Back to login
+					</Button>
+				</form>
+			)}
+		</SignInCard>
 	);
 }
-
-export default Login;

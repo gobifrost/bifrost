@@ -1,12 +1,18 @@
 {
   "key": "pr:1605",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Routine npm security maintenance for the client and test fixture.",
+  "classification": "highlight",
+  "entry_ids": [
+    "2bd6e36d-9782-4bdf-b5c0-fc6eb99e19d1"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1605"
+      "https://github.com/gobifrost/bifrost/pull/1605",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1605"
   }
 }

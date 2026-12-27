@@ -10,7 +10,7 @@ case "${1:-}" in
     lint)
         python3 -m unittest \
             scripts.test_e2e_shard scripts.test_preflight scripts.test_dependency_advisories \
-            scripts.test_generate_types \
+            scripts.test_generate_types scripts.test_sync_codex_skills \
             scripts.test_codeql_changed_lines scripts.test_stack_lifecycle scripts.test_memory_sampler \
             scripts.test_stable_2_upgrade_rehearsal scripts.test_stable_2_upgrade_population
         bash scripts/lib/test_stack_lock_test.sh
@@ -22,7 +22,7 @@ case "${1:-}" in
         ./.venv/bin/pip install --require-hashes -r requirements-dev.lock
         ./.venv/bin/pip install --require-hashes -r requirements-pyright.lock
         (cd api && ../.venv/bin/ruff check . && ../.venv/bin/pyright)
-        node --test scripts/test_dependabot_product_updates.cjs scripts/test_dependabot_alert_lookup.cjs
+        node --test scripts/test_dependabot_product_updates.cjs scripts/test_dependabot_alert_lookup.cjs scripts/test_dependabot_maintenance.cjs
         (cd examples/rewst-migration/apps/rewst-migration && npm ci --ignore-scripts && npm test)
         (cd client && npm ci && npm run tsc && npm run lint)
         ;;

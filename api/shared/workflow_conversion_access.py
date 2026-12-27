@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.orm.audit import AuditLog, named_workflow_id
+from src.models.orm.audit import AuditLog, names_workflow
 
 
 async def recorded_permission_requirements(
@@ -26,7 +26,7 @@ async def recorded_permission_requirements(
     rows = await db.stream_scalars(
         select(AuditLog.details).where(
             AuditLog.action == "access.check",
-            named_workflow_id() == str(workflow_id),
+            names_workflow(str(workflow_id)),
             AuditLog.created_at >= datetime.now(timezone.utc) - timedelta(days=window_days),
             AuditLog.outcome == "success",
         ),

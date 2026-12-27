@@ -20,6 +20,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
 	Select,
 	SelectContent,
@@ -36,6 +37,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useWorkloadIdentityChanges } from "@/hooks/useWorkloadIdentityChanges";
 import { copyToClipboard } from "@/lib/clipboard";
+import { TokenEndpointAuth, type TokenMethod } from "./TokenEndpointAuth";
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 import { toast } from "sonner";
@@ -46,6 +48,7 @@ export type OAuthFlowType =
 	| "workload_identity";
 
 export interface OAuthProviderData {
+	token_endpoint_auth_method?: TokenMethod;
 	oauth_flow_type: OAuthFlowType;
 	client_id: string;
 	client_secret: string;
@@ -78,9 +81,20 @@ export interface OAuthProviderEditorProps {
 	disabled?: boolean;
 	/** Integration-only: host runtime supplies the provider identity. */
 	allowWorkloadIdentity?: boolean;
+	/** Allow the public Bifrost client identity for personal OAuth connections. */
+	personalOAuthEnabled?: boolean;
+	/** Required to discover the Bifrost client identity for this integration. */
+	integrationId?: string;
 	/** Lets a parent name the verification action while assertion auth is selected. */
 	onAssertionAuthenticationChange?: (selected: boolean) => void;
 }
+
+const EMPTY_CLIENT_SETTINGS = {
+	client_id: "",
+	client_secret: "",
+	authorization_url: "",
+	token_url: "",
+};
 
 const DEFAULT_VALUES: OAuthProviderData = {
 	oauth_flow_type: "authorization_code",
@@ -114,6 +128,8 @@ export function OAuthProviderEditor({
 	formId,
 	disabled = false,
 	allowWorkloadIdentity = false,
+	personalOAuthEnabled = false,
+	integrationId,
 	onAssertionAuthenticationChange,
 }: OAuthProviderEditorProps) {
 	const computedInitial = useMemo<OAuthProviderData>(
@@ -126,6 +142,30 @@ export function OAuthProviderEditor({
 	);
 
 	const [data, setData] = useState<OAuthProviderData>(computedInitial);
+	const bifrostClientId = integrationId
+		? `${window.location.origin}/api/integrations/${integrationId}/personal/oauth/client-metadata.json`
+		: null;
+	const personalRedirectUri = integrationId
+		? `${window.location.origin}/oauth/personal/${integrationId}`
+		: null;
+	const initialUsesBifrostClientIdentity =
+		personalOAuthEnabled &&
+		bifrostClientId !== null &&
+		computedInitial.oauth_flow_type === "authorization_code" &&
+		(computedInitial.client_id === bifrostClientId ||
+			(!computedInitial.client_id && !isEditMode));
+	const [usesBifrostClientIdentity, setUsesBifrostClientIdentity] = useState(
+		initialUsesBifrostClientIdentity,
+	);
+	const [bifrostIssuer, setBifrostIssuer] = useState("");
+	const [bifrostRedirectUri, setBifrostRedirectUri] = useState<string | null>(
+		null,
+	);
+	const [bifrostDiscoveryError, setBifrostDiscoveryError] = useState<
+		string | null
+	>(null);
+	const [isDiscoveringBifrostIdentity, setIsDiscoveringBifrostIdentity] =
+		useState(false);
 	const [clientAuthentication, setClientAuthentication] = useState<
 		"client_secret" | "workload_jwt"
 	>(
@@ -136,7 +176,7 @@ export function OAuthProviderEditor({
 	const [identitySourceError, setIdentitySourceError] = useState<string | null>(
 		null,
 	);
-	const [copiedRedirect, setCopiedRedirect] = useState(false);
+	const [copiedRedirect, setCopiedRedirect] = useState<string | null>(null);
 	const [copyError, setCopyError] = useState<string | null>(null);
 	const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -149,12 +189,16 @@ export function OAuthProviderEditor({
 				? "workload_jwt"
 				: "client_secret",
 		);
+		setUsesBifrostClientIdentity(initialUsesBifrostClientIdentity);
+		setBifrostIssuer("");
+		setBifrostRedirectUri(null);
+		setBifrostDiscoveryError(null);
 		setIdentitySourceError(null);
 	}
 	const [previousUri, setPreviousUri] = useState(redirectUri);
 	if (previousUri !== redirectUri) {
 		setPreviousUri(redirectUri);
-		setCopiedRedirect(false);
+		setCopiedRedirect(null);
 		setCopyError(null);
 	}
 	const copyGeneration = useRef(0);
@@ -209,34 +253,51 @@ export function OAuthProviderEditor({
 		onAssertionAuthenticationChange,
 	]);
 
-	const handleCopyRedirectUri = async () => {
-		if (!redirectUri) return;
+	const handleCopyRedirectUri = async (uri: string) => {
 		const generation = ++copyGeneration.current;
 		if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
-		setCopiedRedirect(false);
+		setCopiedRedirect(null);
 		setCopyError(null);
-		const copied = await copyToClipboard(redirectUri);
+		const copied = await copyToClipboard(uri);
 		if (generation !== copyGeneration.current) return;
 		if (!copied) {
-			setCopiedRedirect(false);
+			setCopiedRedirect(null);
 			setCopyError("Could not copy the redirect URI. Copy it manually.");
 			toast.error("Could not copy redirect URI");
 			return;
 		}
 
-		setCopiedRedirect(true);
+		setCopiedRedirect(uri);
 		toast.success("Redirect URI copied to clipboard");
 		if (copyResetTimerRef.current) {
 			clearTimeout(copyResetTimerRef.current);
 		}
 		copyResetTimerRef.current = setTimeout(() => {
-			setCopiedRedirect(false);
+			setCopiedRedirect(null);
 			copyResetTimerRef.current = null;
 		}, 2000);
 	};
 
+	const hasBifrostClientId = bifrostClientId !== null && data.client_id === bifrostClientId;
+	const showEndpoints = !usesBifrostClientIdentity || hasBifrostClientId;
+
+	const clearDiscoveredClient = () => {
+		if (!hasBifrostClientId) return;
+		setData((current) => ({ ...current, ...EMPTY_CLIENT_SETTINGS }));
+		setBifrostRedirectUri(null);
+	};
+
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
+		if (
+			usesBifrostClientIdentity &&
+			(!hasBifrostClientId || !data.authorization_url || !data.token_url)
+		) {
+			setBifrostDiscoveryError(
+				"Discover the Bifrost Client Identity before saving this connection.",
+			);
+			return;
+		}
 		if (isAssertionAuthentication && !data.assertion_source_id) {
 			setIdentitySourceError(
 				"Select an identity source before verifying this connection.",
@@ -245,6 +306,9 @@ export function OAuthProviderEditor({
 		}
 		onSubmit({
 			...data,
+			token_endpoint_auth_method: data.oauth_flow_type === "authorization_code" && !usesBifrostClientIdentity
+				? data.token_endpoint_auth_method ?? "client_secret_post"
+				: undefined,
 			authorization_url:
 				data.oauth_flow_type === "authorization_code"
 					? data.authorization_url
@@ -259,8 +323,64 @@ export function OAuthProviderEditor({
 		});
 	};
 
+	const handleDiscoverBifrostClientIdentity = async () => {
+		let issuer: URL;
+		try {
+			issuer = new URL(bifrostIssuer);
+		} catch {
+			setBifrostDiscoveryError("Enter a valid HTTPS issuer URL.");
+			return;
+		}
+		if (issuer.protocol !== "https:") {
+			setBifrostDiscoveryError("Enter a valid HTTPS issuer URL.");
+			return;
+		}
+
+		setBifrostDiscoveryError(null);
+		setIsDiscoveringBifrostIdentity(true);
+		try {
+			const { data: discovered, error } = await apiClient.POST(
+				"/api/integrations/{integration_id}/personal/oauth/discover",
+				{
+					params: { path: { integration_id: integrationId! } },
+					body: { issuer: bifrostIssuer.trim() },
+				},
+			);
+			if (error || !discovered) {
+				setBifrostDiscoveryError(
+					"Could not verify this issuer. Check the URL or turn off Bifrost Client Identity to use an app registration.",
+				);
+				return;
+			}
+
+			setData((current) => ({
+				...current,
+				client_id: discovered.client_id,
+				client_secret: "",
+				authorization_url: discovered.authorization_url,
+				token_url: discovered.token_url,
+			}));
+			setBifrostRedirectUri(discovered.redirect_uri);
+		} catch {
+			setBifrostDiscoveryError(
+				"Could not verify this issuer. Check the URL or turn off Bifrost Client Identity to use an app registration.",
+			);
+		} finally {
+			setIsDiscoveringBifrostIdentity(false);
+		}
+	};
+
 	const isAuthCode = data.oauth_flow_type === "authorization_code";
 	const isWorkloadIdentity = data.oauth_flow_type === "workload_identity";
+	const canUseBifrostClientIdentity =
+		isAuthCode &&
+		personalOAuthEnabled &&
+		Boolean(integrationId) &&
+		(!isEditMode || !computedInitial.client_id || initialUsesBifrostClientIdentity);
+	const redirectUris = usesBifrostClientIdentity
+		? [bifrostRedirectUri ?? personalRedirectUri]
+		: [redirectUri, personalOAuthEnabled ? personalRedirectUri : null];
+	const registeredUris = redirectUris.filter((uri): uri is string => Boolean(uri));
 	const workloadIdentityHelp =
 		"Authentication is handled by your workflow’s provider SDK using a configured runtime identity. Configure identity trust and permissions externally. Bifrost does not obtain or refresh tokens in this mode.";
 
@@ -271,45 +391,50 @@ export function OAuthProviderEditor({
 			className="space-y-5"
 			data-testid="oauth-provider-editor"
 		>
-			{redirectUri && isAuthCode && (
+			{registeredUris.length > 0 && isAuthCode && (
 				<Alert className="border-[var(--bf-info)]/20 bg-[var(--bf-info-soft)]/60 text-foreground">
 					<Info className="h-4 w-4 text-[var(--bf-info)]" />
 					<AlertDescription>
 						<div className="space-y-3">
-							<p className="text-sm font-semibold leading-6">
-								Your Redirect URI:
-							</p>
-							<div className="flex items-start gap-2">
-								<code className="min-w-0 flex-1 rounded-[var(--bf-radius-control)] border border-border/70 bg-background px-2.5 py-2 text-xs leading-5 [overflow-wrap:anywhere]">
-									{redirectUri}
-								</code>
-								<Button
-									type="button"
-									variant="outline"
-									size="icon-lg"
-									onClick={handleCopyRedirectUri}
-									className="shrink-0"
-									aria-label={
-										copiedRedirect
-											? "Redirect URI copied"
-											: "Copy redirect URI"
-									}
-								>
-									{copiedRedirect ? (
-										<Check className="h-4 w-4" />
-									) : (
-										<Copy className="h-4 w-4" />
-									)}
-								</Button>
-							</div>
+							{registeredUris.map((uri) => (
+								<div key={uri} className="space-y-1">
+		<p className="text-sm font-semibold leading-6">
+										{uri === personalRedirectUri ? "Personal Redirect URI" : registeredUris.length > 1 ? "Shared Redirect URI" : "Your Redirect URI"}
+									</p>
+									<div className="flex items-start gap-2">
+										<code className="min-w-0 flex-1 rounded-[var(--bf-radius-control)] border border-border/70 bg-background px-2.5 py-2 text-xs leading-5 [overflow-wrap:anywhere]">
+											{uri}
+										</code>
+										<Button
+											type="button"
+											variant="outline"
+											size="icon-lg"
+											onClick={() => handleCopyRedirectUri(uri)}
+											className="shrink-0"
+											aria-label={
+												copiedRedirect === uri
+													? "Redirect URI copied"
+													: uri === personalRedirectUri ? "Copy personal redirect URI" : "Copy redirect URI"
+											}
+										>
+											{copiedRedirect === uri ? (
+												<Check className="h-4 w-4" />
+											) : (
+												<Copy className="h-4 w-4" />
+											)}
+										</Button>
+									</div>
+								</div>
+							))}
 							{copyError ? (
 								<Alert variant="destructive" className="py-2">
 									<AlertDescription>{copyError}</AlertDescription>
 								</Alert>
 							) : null}
 							<p className="text-xs leading-5 text-muted-foreground">
-								Copy this and add it to your OAuth app's allowed
-								redirect URIs before continuing
+								{usesBifrostClientIdentity
+									? "Bifrost registers this redirect URI for personal connections."
+									: "Add the redirect URIs shown here to your OAuth app before continuing."}
 							</p>
 						</div>
 					</AlertDescription>
@@ -334,6 +459,11 @@ export function OAuthProviderEditor({
 							if (oauthFlowType !== "client_credentials") {
 								setClientAuthentication("client_secret");
 								setIdentitySourceError(null);
+							}
+							if (oauthFlowType !== "authorization_code") {
+								clearDiscoveredClient();
+								setUsesBifrostClientIdentity(false);
+								setBifrostDiscoveryError(null);
 							}
 						}}
 						disabled={disabled}
@@ -396,6 +526,66 @@ export function OAuthProviderEditor({
 						OAuth credentials. Workflows must use their provider SDK.
 					</AlertDescription>
 				</Alert>
+			)}
+
+			{canUseBifrostClientIdentity && (
+				<div className="space-y-3 rounded-lg border border-border/70 p-4">
+					<div className="flex items-center justify-between gap-4">
+						<div className="space-y-1">
+							<Label htmlFor="bifrost-client-identity">
+								Use Bifrost Client Identity
+							</Label>
+							<p className="text-xs leading-5 text-muted-foreground">
+								Bifrost can supply the client ID if the provider supports discovery. Turn this off to use an app registration.
+							</p>
+						</div>
+						<Switch
+							id="bifrost-client-identity"
+							checked={usesBifrostClientIdentity}
+							onCheckedChange={(enabled) => {
+								setUsesBifrostClientIdentity(enabled);
+								setBifrostDiscoveryError(null);
+								if (!enabled) clearDiscoveredClient();
+							}}
+							disabled={disabled || isDiscoveringBifrostIdentity}
+						/>
+					</div>
+					{usesBifrostClientIdentity && (
+						<div className="space-y-3">
+							<div className="space-y-2">
+								<Label htmlFor="bifrost-issuer">Issuer URL</Label>
+								<Input
+									id="bifrost-issuer"
+									value={bifrostIssuer}
+									onChange={(event) => {
+										setBifrostIssuer(event.target.value);
+										clearDiscoveredClient();
+									}}
+									placeholder="https://issuer.example.com"
+									inputMode="url"
+									disabled={disabled || isDiscoveringBifrostIdentity}
+									className="h-11"
+								/>
+							</div>
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() => void handleDiscoverBifrostClientIdentity()}
+								disabled={disabled || isDiscoveringBifrostIdentity}
+							>
+								{isDiscoveringBifrostIdentity ? "Discovering..." : "Discover Bifrost Client Identity"}
+							</Button>
+							{hasBifrostClientId && data.authorization_url && data.token_url && (
+								<p className="text-sm text-success">Bifrost Client Identity is ready.</p>
+							)}
+							{bifrostDiscoveryError && (
+								<p role="alert" className="text-sm text-destructive">
+									{bifrostDiscoveryError}
+								</p>
+							)}
+						</div>
+					)}
+				</div>
 			)}
 
 			{data.oauth_flow_type === "client_credentials" && (
@@ -529,7 +719,7 @@ export function OAuthProviderEditor({
 				</div>
 			)}
 
-			<div className="grid gap-4 md:grid-cols-2">
+			{!usesBifrostClientIdentity && <div className="grid gap-4 md:grid-cols-2">
 				<div className="space-y-2">
 					<Label htmlFor="client_id">
 						Client ID {isWorkloadIdentity ? "(optional)" : isAssertionAuthentication ? "" : "*"}
@@ -548,10 +738,23 @@ export function OAuthProviderEditor({
 					/>
 				</div>
 
-				{!isWorkloadIdentity && !isAssertionAuthentication && <div className="space-y-2">
+				{data.oauth_flow_type === "authorization_code" && (
+					<TokenEndpointAuth
+						method={data.token_endpoint_auth_method ?? "client_secret_post"}
+						disabled={disabled || (isEditMode && computedInitial.token_endpoint_auth_method === "none")}
+						allowPublic={!isEditMode || computedInitial.token_endpoint_auth_method === "none"}
+						onChange={(method) => setData({
+							...data,
+							token_endpoint_auth_method: method,
+							client_secret: method === "none" ? "" : data.client_secret,
+						})}
+					/>
+				)}
+				{!isWorkloadIdentity && !isAssertionAuthentication &&
+				(data.oauth_flow_type !== "authorization_code" || data.token_endpoint_auth_method !== "none") && <div className="space-y-2">
 					<Label htmlFor="client_secret">
 						Client Secret{" "}
-						{data.oauth_flow_type === "client_credentials" && "*"}
+						{!isEditMode && "*"}
 					</Label>
 					<Input
 						id="client_secret"
@@ -563,14 +766,9 @@ export function OAuthProviderEditor({
 						placeholder={
 							isEditMode
 								? "Leave empty to keep existing..."
-								: data.oauth_flow_type === "client_credentials"
-									? "Required for client credentials flow..."
-									: "Optional for PKCE flow..."
+								: "Enter the client secret"
 						}
-						required={
-							data.oauth_flow_type === "client_credentials" &&
-							!isEditMode
-						}
+						required={!isEditMode}
 						disabled={disabled}
 						className="h-11"
 					/>
@@ -579,10 +777,10 @@ export function OAuthProviderEditor({
 							? "Leave empty to keep the existing secret, or enter a new one to update"
 							: data.oauth_flow_type === "client_credentials"
 								? "Required: Client credentials flow requires a client secret"
-								: "Optional: Leave empty for PKCE (Proof Key for Code Exchange) flow"}
+								: "For an app without a secret, select Public Client (PKCE)."}
 					</p>
 				</div>}
-			</div>
+			</div>}
 
 			{isWorkloadIdentity && (
 				<div className="space-y-2">
@@ -598,7 +796,7 @@ export function OAuthProviderEditor({
 				</div>
 			)}
 
-			{isAuthCode && (
+			{isAuthCode && showEndpoints && (
 				<div className="space-y-2">
 					<Label htmlFor="authorization_url">Authorization URL *</Label>
 					<Input
@@ -621,28 +819,40 @@ export function OAuthProviderEditor({
 
 			{!isWorkloadIdentity && (
 				<>
-					<div className="space-y-2">
-						<Label htmlFor="token_url">
-							{isAssertionAuthentication ? "Token Endpoint" : "Token URL *"}
-						</Label>
-						<Input
-							id="token_url"
-							value={data.token_url}
-							onChange={(e) =>
-								setData({ ...data, token_url: e.target.value })
-							}
-							placeholder="https://provider.com/oauth/token"
-							pattern="https://.*"
-							required
-							className="h-11 font-mono text-xs"
-						readOnly={isAssertionAuthentication}
-							disabled={disabled}
-						/>
-					</div>
+					{showEndpoints && (
+						<div className="space-y-2">
+							<Label htmlFor="token_url">
+								{isAssertionAuthentication ? "Token Endpoint" : "Token URL *"}
+							</Label>
+							<Input
+								id="token_url"
+								value={data.token_url}
+								onChange={(e) =>
+									setData({ ...data, token_url: e.target.value })
+								}
+								placeholder="https://provider.com/oauth/token"
+								pattern="https://.*"
+								required
+								className="h-11 font-mono text-xs"
+								readOnly={isAssertionAuthentication}
+								disabled={disabled}
+							/>
+							{usesBifrostClientIdentity && (
+								<p className="text-xs leading-5 text-muted-foreground">
+									To use each organization’s mapping, replace the tenant in
+									both URLs with <code>{"{entity_id}"}</code>.
+								</p>
+							)}
+						</div>
+					)}
 
 					{!isAssertionAuthentication && (
 						<div className="space-y-2">
-							<Label htmlFor="audience">Audience</Label>
+							<Label htmlFor="audience">
+								{usesBifrostClientIdentity
+									? "OAuth Resource URL (Optional)"
+									: "Audience"}
+							</Label>
 							<Input
 								id="audience"
 								value={data.audience ?? ""}
@@ -654,8 +864,9 @@ export function OAuthProviderEditor({
 								disabled={disabled}
 							/>
 							<p className="text-xs leading-5 text-muted-foreground">
-								Target API identifier sent with token requests. Required by
-								some providers (e.g., Pax8, Auth0).
+								{usesBifrostClientIdentity
+									? "Optional target API resource URL sent with token requests."
+									: "Target API identifier sent with token requests. Required by some providers."}
 							</p>
 						</div>
 					)}
@@ -670,7 +881,7 @@ export function OAuthProviderEditor({
 							onChange={(e) =>
 								setData({ ...data, scopes: e.target.value })
 							}
-							placeholder="read,write or https://graph.microsoft.com/.default"
+							placeholder="read write"
 							rows={isAssertionAuthentication ? 1 : 2}
 							className="font-mono text-xs"
 						readOnly={isAssertionAuthentication}

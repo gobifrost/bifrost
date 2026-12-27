@@ -42,6 +42,59 @@ from src.services.execution.type_inference import extract_parameters_from_signat
 logger = logging.getLogger(__name__)
 
 
+def _warn_unknown_parameters(decorator_name: str, unknown: dict[str, Any]) -> None:
+    """Warn that parameters from older workflow source are ignored."""
+    if unknown:
+        logger.warning(
+            "Unknown @%s parameters ignored: %s. "
+            "Configuration should be set via UI/API.",
+            decorator_name,
+            ", ".join(sorted(unknown)),
+        )
+
+
+def _attach_metadata(
+    func: Callable,
+    metadata_class: type[WorkflowMetadata] | type[DataProviderMetadata],
+    executable_type: ExecutableType,
+    *,
+    name: str | None,
+    description: str | None,
+    category: str,
+    tags: list[str] | None,
+) -> Callable:
+    """
+    Store identity and signature parameters on the function and return it.
+
+    All executable types use the same attribute name for unified loading.
+    Execution and lifecycle config (timeout, schedule, cache TTL) comes from the DB.
+    """
+    if description is None and func.__doc__:
+        # Use first line of docstring
+        description = func.__doc__.strip().split('\n')[0].strip()
+
+    metadata = metadata_class(
+        name=name or func.__name__,
+        description=description or "",
+        category=category,
+        tags=tags if tags is not None else [],
+        type=executable_type,
+        source_file_path=func.__code__.co_filename if hasattr(func, '__code__') else None,
+        parameters=[
+            WorkflowParameter(**param)
+            for param in extract_parameters_from_signature(func)
+        ],
+        function=func,
+    )
+    func._executable_metadata = metadata  # type: ignore[attr-defined]
+
+    logger.debug(
+        f"Decorator applied: {metadata.name} "
+        f"({len(metadata.parameters)} params, type={executable_type})"
+    )
+    return func
+
+
 def workflow(
     _func: Callable | None = None,
     *,
@@ -82,77 +135,18 @@ def workflow(
     Returns:
         Decorated function with _executable_metadata attribute
     """
-    # Warn about deprecated parameters
-    if kwargs:
-        unknown_params = sorted(kwargs.keys())
-        logger.warning(
-            "Unknown @workflow parameters ignored: %s. "
-            "Configuration should be set via UI/API.",
-            ", ".join(unknown_params),
-        )
+    _warn_unknown_parameters("workflow", kwargs)
 
     def decorator(func: Callable) -> Callable:
-        # Derive name from function name if not provided
-        workflow_name = name or func.__name__
-
-        # Derive description from docstring if not provided
-        workflow_description = description
-        if workflow_description is None and func.__doc__:
-            # Use first line of docstring for general description
-            workflow_description = func.__doc__.strip().split('\n')[0].strip()
-        workflow_description = workflow_description or ""
-
-        # Get tags with default
-        workflow_tags = tags if tags is not None else []
-
-        # Extract parameters from function signature
-        param_dicts = extract_parameters_from_signature(func)
-        parameters = [
-            WorkflowParameter(
-                name=p["name"],
-                type=p["type"],
-                label=p.get("label"),
-                required=p["required"],
-                default_value=p.get("default_value"),
-                options=p.get("options"),
-                python_type=p.get("python_type"),
-                json_schema=p.get("json_schema"),
-            )
-            for p in param_dicts
-        ]
-
-        # Get source file path
-        source_file_path = None
-        if hasattr(func, '__code__'):
-            source_file_path = func.__code__.co_filename
-
-        # Determine type based on is_tool flag
-        workflow_type: ExecutableType = "tool" if is_tool else "workflow"
-
-        # Initialize metadata with identity fields only
-        # Execution config (timeout, schedule, endpoint, etc.) comes from DB
-        metadata = WorkflowMetadata(
-            name=workflow_name,
-            description=workflow_description,
+        return _attach_metadata(
+            func,
+            WorkflowMetadata,
+            "tool" if is_tool else "workflow",
+            name=name,
+            description=description,
             category=category,
-            tags=workflow_tags,
-            type=workflow_type,
-            source_file_path=source_file_path,
-            parameters=parameters,
-            function=func,
+            tags=tags,
         )
-
-        # Store metadata on function for dynamic discovery
-        # All executable types use the same attribute name for unified loading
-        func._executable_metadata = metadata  # type: ignore[attr-defined]
-
-        logger.debug(
-            f"Workflow decorator applied: {workflow_name} "
-            f"({len(parameters)} params, type={workflow_type})"
-        )
-
-        # Return function unchanged (for normal Python execution)
-        return func
 
     # Support both @workflow and @workflow(...) syntax
     if _func is not None:
@@ -254,74 +248,18 @@ def data_provider(
     Returns:
         Decorated function with _executable_metadata attribute
     """
-    # Warn about deprecated parameters
-    if kwargs:
-        unknown_params = sorted(kwargs.keys())
-        logger.warning(
-            "Unknown @data_provider parameters ignored: %s. "
-            "Configuration should be set via UI/API.",
-            ", ".join(unknown_params),
-        )
+    _warn_unknown_parameters("data_provider", kwargs)
 
     def decorator(func: Callable) -> Callable:
-        # Derive name from function name if not provided
-        provider_name = name or func.__name__
-
-        # Derive description from docstring if not provided
-        provider_description = description
-        if provider_description is None and func.__doc__:
-            # Use first line of docstring
-            provider_description = func.__doc__.strip().split('\n')[0].strip()
-        provider_description = provider_description or ""
-
-        # Extract parameters from function signature
-        param_dicts = extract_parameters_from_signature(func)
-        parameters = [
-            WorkflowParameter(
-                name=p["name"],
-                type=p["type"],
-                label=p.get("label"),
-                required=p["required"],
-                default_value=p.get("default_value"),
-                options=p.get("options"),
-                python_type=p.get("python_type"),
-                json_schema=p.get("json_schema"),
-            )
-            for p in param_dicts
-        ]
-
-        # Get source file path
-        source_file_path = None
-        if hasattr(func, '__code__'):
-            source_file_path = func.__code__.co_filename
-
-        # Get tags with default
-        provider_tags = tags if tags is not None else []
-
-        # Create metadata with identity fields only
-        # Execution config (timeout, cache_ttl) comes from DB
-        metadata = DataProviderMetadata(
-            name=provider_name,
-            description=provider_description,
+        return _attach_metadata(
+            func,
+            DataProviderMetadata,
+            "data_provider",
+            name=name,
+            description=description,
             category=category,
-            tags=provider_tags,
-            type="data_provider",
-            parameters=parameters,
-            function=func,
-            source_file_path=source_file_path,
+            tags=tags,
         )
-
-        # Store metadata on function for dynamic discovery
-        # All executable types use the same attribute name for unified loading
-        func._executable_metadata = metadata  # type: ignore[attr-defined]
-
-        logger.debug(
-            f"Data provider decorator applied: {provider_name} "
-            f"({len(parameters)} params)"
-        )
-
-        # Return function unchanged
-        return func
 
     # Support both @data_provider and @data_provider(...) syntax
     if _func is not None:
@@ -373,74 +311,18 @@ def service(
         Decorated function with _executable_metadata attribute
     """
     _bind_service_runtime()
-    # Warn about deprecated parameters
-    if kwargs:
-        unknown_params = sorted(kwargs.keys())
-        logger.warning(
-            "Unknown @service parameters ignored: %s. "
-            "Configuration should be set via UI/API.",
-            ", ".join(unknown_params),
-        )
+    _warn_unknown_parameters("service", kwargs)
 
     def decorator(func: Callable) -> Callable:
-        # Derive name from function name if not provided
-        service_name = name or func.__name__
-
-        # Derive description from docstring if not provided
-        service_description = description
-        if service_description is None and func.__doc__:
-            # Use first line of docstring
-            service_description = func.__doc__.strip().split('\n')[0].strip()
-        service_description = service_description or ""
-
-        # Extract parameters from function signature
-        param_dicts = extract_parameters_from_signature(func)
-        parameters = [
-            WorkflowParameter(
-                name=p["name"],
-                type=p["type"],
-                label=p.get("label"),
-                required=p["required"],
-                default_value=p.get("default_value"),
-                options=p.get("options"),
-                python_type=p.get("python_type"),
-                json_schema=p.get("json_schema"),
-            )
-            for p in param_dicts
-        ]
-
-        # Get source file path
-        source_file_path = None
-        if hasattr(func, '__code__'):
-            source_file_path = func.__code__.co_filename
-
-        # Get tags with default
-        service_tags = tags if tags is not None else []
-
-        # Create metadata with identity fields only
-        # Lifecycle config (startup/restart policy) comes from DB
-        metadata = WorkflowMetadata(
-            name=service_name,
-            description=service_description,
+        return _attach_metadata(
+            func,
+            WorkflowMetadata,
+            "service",
+            name=name,
+            description=description,
             category=category,
-            tags=service_tags,
-            type="service",
-            source_file_path=source_file_path,
-            parameters=parameters,
-            function=func,
+            tags=tags,
         )
-
-        # Store metadata on function for dynamic discovery
-        # All executable types use the same attribute name for unified loading
-        func._executable_metadata = metadata  # type: ignore[attr-defined]
-
-        logger.debug(
-            f"Service decorator applied: {service_name} "
-            f"({len(parameters)} params)"
-        )
-
-        # Return function unchanged
-        return func
 
     # Support both @service and @service(...) syntax
     if _func is not None:

@@ -196,7 +196,6 @@ function PolicyEditorSession({
 				</p>
 				{draft && (
 					<PolicySourceContext
-						selectedPath={path}
 						policyPath={draft.path}
 						exists={Boolean(draft.id)}
 						location={location}
@@ -333,13 +332,11 @@ function PolicyEditorSession({
 					{draft && (
 						<FilePolicyEditor
 							key={`${draft.id ?? "draft"}:${draft.location}:${draft.organizationId ?? "global"}:${draft.path}`}
-							path={path}
 							value={draft}
 							onSave={handleSave}
 							onDelete={handleDelete}
 							onBusyChange={handleBusyChange}
 							rulesRefreshKey={String(showRulesManager)}
-							compact
 						/>
 					)}
 				</div>
@@ -380,7 +377,6 @@ function PolicySourceContext({
 	location,
 	exists,
 }: {
-	selectedPath: string;
 	policyPath: string;
 	location: string;
 	exists: boolean;

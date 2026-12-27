@@ -150,7 +150,11 @@ class TestFacadeEngineRequestMutations:
         assert client.engine_request.await_count == 1
 
     @pytest.mark.asyncio
-    async def test_refresh_registers_secret_through_engine_request(self):
+    @pytest.mark.parametrize("personal, payload", [
+        (False, {"connection_name": "P"}),
+        (True, {"connection_name": "P", "personal": True}),
+    ])
+    async def test_refresh_registers_secret_through_engine_request(self, personal, payload):
         from bifrost._context import (
             clear_execution_context,
             set_execution_context,
@@ -177,6 +181,7 @@ class TestFacadeEngineRequestMutations:
                 )
             )
             creds = OAuthCredentials(
+                personal=personal,
                 connection_name="P", client_id="cid", client_secret=None,
                 authorization_url=None, token_url=None, scopes=[],
                 access_token="stale", refresh_token="ref",
@@ -191,7 +196,7 @@ class TestFacadeEngineRequestMutations:
             client.engine_request.assert_awaited_once_with(
                 "POST",
                 "/api/sdk/integrations/refresh_token",
-                json={"connection_name": "P"},
+                json=payload,
             )
         finally:
             clear_execution_context()

@@ -17,12 +17,8 @@ import type { components } from "@/lib/v1";
 // Re-export types for convenience
 export type ConsolidatedProposal =
 	components["schemas"]["ConsolidatedProposalResponse"];
-export type ConsolidatedDryRunRequest =
-	components["schemas"]["ConsolidatedDryRunRequest"];
 export type ConsolidatedDryRunResponse =
 	components["schemas"]["ConsolidatedDryRunResponse"];
-export type ApplyTuningRequest = components["schemas"]["ApplyTuningRequest"];
-export type ApplyTuningResponse = components["schemas"]["ApplyTuningResponse"];
 
 /**
  * Generate a consolidated tuning proposal for an agent from its flagged runs.

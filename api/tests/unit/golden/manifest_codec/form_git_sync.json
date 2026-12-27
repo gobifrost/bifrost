@@ -29,5 +29,6 @@
   "roles": [
     "<volatile>"
   ],
+  "show_execution_after_signed_embed": false,
   "workflow_id": "<volatile>"
 }

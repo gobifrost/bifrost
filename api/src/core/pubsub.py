@@ -21,6 +21,7 @@ from uuid import UUID
 if TYPE_CHECKING:
     from fastapi import WebSocket
 
+    from src.core.workflow_result import EncodedWorkflowResult
     from src.models.contracts.agents import ChatStreamChunk
     from src.models.orm.agent_runs import AgentRun
     from src.services.execution.queue_tracker import QueuePositionRefresher
@@ -169,13 +170,18 @@ class ConnectionManager:
             channel: Channel name
             message: Message payload
         """
+        await self.broadcast_to([channel], message)
+
+    async def broadcast_to(self, channels: list[str], message: dict[str, Any]) -> None:
+        """``broadcast`` one message on several channels, in one Redis round trip."""
         # Publish to Redis - the Redis listener will deliver to local connections
         # This avoids double-delivery (once here, once from Redis listener)
-        published = await self._publish_to_redis(channel, message)
+        published = await self._publish_to_redis(channels, message)
 
         # Only send locally if Redis is unavailable (fallback mode)
         if not published:
-            await self._send_local(channel, message)
+            for channel in channels:
+                await self._send_local(channel, message)
 
     async def _bridge_service_log(self, channel: str, data: Any) -> None:
         """Fan one attempt-scoped log line out to its service channel.
@@ -215,9 +221,9 @@ class ConnectionManager:
         for ws in dead_connections:
             self.disconnect(ws)
 
-    async def _publish_to_redis(self, channel: str, message: dict[str, Any]) -> bool:
+    async def _publish_to_redis(self, channels: list[str], message: dict[str, Any]) -> bool:
         """
-        Publish message to Redis pub/sub.
+        Publish message to Redis pub/sub on each channel.
 
         Returns:
             bool: True if successfully published, False otherwise
@@ -225,10 +231,11 @@ class ConnectionManager:
         try:
             async with get_redis() as r:
                 # Keep the existing wire contract until all readers can unwrap.
-                await r.publish(
-                    f"bifrost:{channel}",
-                    json.dumps(message),
-                )
+                payload = json.dumps(message)
+                pipeline = r.pipeline(transaction=False)
+                for channel in channels:
+                    pipeline.publish(f"bifrost:{channel}", payload)
+                await pipeline.execute()
             return True
         except Exception as e:
             logger.warning(f"Failed to publish to Redis: {e}")
@@ -254,9 +261,14 @@ class ConnectionManager:
                 await self._send_local(local_channel, payload)
                 await self._bridge_service_log(local_channel, payload)
 
+            from src.services.work_dispatch import POOL_WAKE_CHANNEL
+
             self._pubsub_listener = ResilientPubSubListener(
                 redis_url=settings.redis_url,
                 patterns=["bifrost:*"],
+                # Executor wake-ups are bare family names for the workers, not
+                # WebSocket frames; decoding them would only log a warning.
+                ignored_channels=frozenset({POOL_WAKE_CHANNEL}),
                 on_message=on_message,
             )
             await self._pubsub_listener.start()
@@ -286,22 +298,14 @@ manager = ConnectionManager()
 INLINE_EXECUTION_RESULT_MAX_BYTES = 64 * 1024
 
 
-def inline_execution_result(result: Any) -> dict[str, Any]:
-    """Return ``{"result": ...}`` when the stored form of ``result`` is small.
-
-    Uses the same JSON-safe conversion as the persisted execution row, so the
-    inline value matches what ``GET /api/executions/{id}`` returns. A ``None``
-    result is still included: the key's presence, not its value, tells the
-    subscriber the result is inline.
-    """
-    try:
-        # Browsers reject NaN/Infinity tokens; such results are read over HTTP.
-        encoded = json.dumps(result, default=str, allow_nan=False)
-    except ValueError:
+def inline_execution_result(result: EncodedWorkflowResult | None) -> dict[str, Any]:
+    """Include a small result in the terminal frame in its persisted form."""
+    if result is None:
+        return {"result": None}
+    # The encoder escapes non-ASCII characters, so length is the byte count.
+    if len(result.json_text) > INLINE_EXECUTION_RESULT_MAX_BYTES:
         return {}
-    if len(encoded.encode("utf-8")) > INLINE_EXECUTION_RESULT_MAX_BYTES:
-        return {}
-    return {"result": json.loads(encoded)}
+    return {"result": result.value}
 
 
 async def publish_execution_update(
@@ -324,31 +328,6 @@ async def publish_execution_update(
         **(data or {})
     }
     await manager.broadcast(f"execution:{execution_id}", message)
-
-
-async def publish_execution_log(
-    execution_id: str | UUID,
-    level: str,
-    message: str,
-    data: dict[str, Any] | None = None
-) -> None:
-    """
-    Publish execution log entry (async version).
-
-    Args:
-        execution_id: Execution ID
-        level: Log level (debug, info, warning, error)
-        message: Log message
-        data: Additional log data
-    """
-    log_entry = {
-        "type": "execution_log",
-        "executionId": str(execution_id),
-        "level": level,
-        "message": message,
-        "data": data
-    }
-    await manager.broadcast(f"execution:{execution_id}", log_entry)
 
 
 async def publish_history_update(
@@ -396,8 +375,7 @@ async def publish_history_update(
     }
 
     # Always publish to user's channel and global admin channel
-    await manager.broadcast(f"history:user:{executed_by}", message)
-    await manager.broadcast("history:GLOBAL", message)
+    await manager.broadcast_to([f"history:user:{executed_by}", "history:GLOBAL"], message)
 
 
 # =============================================================================
@@ -581,33 +559,6 @@ async def replay_chat_run_events(
     return events
 
 
-async def publish_user_notification(
-    user_id: str | UUID,
-    notification_type: str,
-    title: str,
-    message: str,
-    data: dict[str, Any] | None = None
-) -> None:
-    """
-    Publish user notification.
-
-    Args:
-        user_id: User ID
-        notification_type: Type (info, success, warning, error)
-        title: Notification title
-        message: Notification message
-        data: Additional data
-    """
-    notification = {
-        "type": "notification",
-        "notificationType": notification_type,
-        "title": title,
-        "message": message,
-        **(data or {})
-    }
-    await manager.broadcast(f"user:{user_id}", notification)
-
-
 # =============================================================================
 # App Builder Pub/Sub
 # =============================================================================
@@ -789,38 +740,6 @@ async def publish_worker_event(event: dict[str, Any]) -> None:
     await manager.broadcast("platform_workers", event)
 
 
-async def publish_pool_config_changed(
-    worker_id: str,
-    old_min: int,
-    old_max: int,
-    new_min: int,
-    new_max: int,
-) -> None:
-    """
-    Publish pool configuration change event to platform_workers channel.
-
-    Sent when min/max workers are updated via API or command.
-
-    Args:
-        worker_id: Worker/pool ID that was reconfigured
-        old_min: Previous minimum workers
-        old_max: Previous maximum workers
-        new_min: New minimum workers
-        new_max: New maximum workers
-    """
-
-    message = {
-        "type": "pool_config_changed",
-        "worker_id": worker_id,
-        "old_min": old_min,
-        "old_max": old_max,
-        "new_min": new_min,
-        "new_max": new_max,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-    await manager.broadcast("platform_workers", message)
-
-
 async def publish_pool_scaling(
     worker_id: str,
     action: str,
@@ -845,41 +764,6 @@ async def publish_pool_scaling(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     await manager.broadcast("platform_workers", message)
-
-
-async def publish_pool_progress(
-    worker_id: str,
-    action: str,
-    current: int,
-    total: int,
-    message: str,
-) -> None:
-    """
-    Publish real-time pool operation progress to platform_workers channel.
-
-    Provides granular progress updates during pool operations like:
-    - Scaling up: "Spawning process 3 of 4..."
-    - Scaling down: "Terminating process 2 of 3..."
-    - Recycling: "Recycling process 1 of 5..."
-
-    Args:
-        worker_id: Worker/pool ID performing the operation
-        action: Operation type ('scale_up', 'scale_down', 'recycle_all')
-        current: Current process number (1-indexed)
-        total: Total processes to be affected
-        message: Human-readable progress message
-    """
-
-    payload = {
-        "type": "pool_progress",
-        "worker_id": worker_id,
-        "action": action,
-        "current": current,
-        "total": total,
-        "message": message,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-    await manager.broadcast("platform_workers", payload)
 
 
 # =============================================================================

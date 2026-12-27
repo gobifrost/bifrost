@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import logging
+import signal
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -15,6 +18,7 @@ from src.jobs.platform.application_deploy import (
     APPLICATION_DEPLOY_DEFINITION,
     ApplicationDeployPayload,
 )
+from src.jobs.schedulers import platform_jobs as scheduler
 from src.services.platform_jobs import enqueue_platform_job
 
 
@@ -34,6 +38,44 @@ def patch_context(
         AsyncMock(),
     )
     monkeypatch.setattr(kubernetes_runner, "get_cgroup_memory", lambda: (128, 1024))
+
+
+@pytest.mark.asyncio
+async def test_supervisor_logs_job_id_when_shutdown_release_fails(monkeypatch, capsys):
+    claim = scheduler.ClaimedPlatformJob(uuid4(), uuid4(), 60, 0.95, 0)
+    monkeypatch.setenv("BIFROST_KUBERNETES_JOB_UID", "job-uid")
+    monkeypatch.setenv("BIFROST_KUBERNETES_POD_UID", "pod-uid")
+    monkeypatch.setattr(kubernetes_runner, "init_db", AsyncMock())
+    monkeypatch.setattr(kubernetes_runner, "close_db", AsyncMock())
+    monkeypatch.setattr(kubernetes_runner, "admit_kubernetes_platform_job", AsyncMock(return_value=claim))
+    monkeypatch.setattr(scheduler, "_handle_runner_loss", AsyncMock(side_effect=RuntimeError("test release failure")))
+
+    loop = asyncio.get_running_loop()
+    add_signal_handler = Mock()
+    monkeypatch.setattr(loop, "add_signal_handler", add_signal_handler)
+    monkeypatch.setattr(loop, "remove_signal_handler", Mock())
+
+    async def wait_for_runner():
+        signum, cancel = add_signal_handler.call_args.args
+        assert signum == signal.SIGTERM
+        cancel()
+        await asyncio.Future()
+
+    process = Mock(returncode=None, wait=wait_for_runner, terminate=AsyncMock())
+    monkeypatch.setattr(scheduler._LocalPlatformJobExecutionBackend, "spawn", AsyncMock(return_value=process))
+
+    root = logging.getLogger()
+    original_level = root.level
+    with monkeypatch.context() as logging_patch:
+        logging_patch.setattr(root, "handlers", [])
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await kubernetes_runner._main(str(claim.id), str(claim.lease_token))
+        finally:
+            root.setLevel(original_level)
+
+    stderr = capsys.readouterr().err
+    assert f"Failed to release platform job after worker shutdown job_id={claim.id}" in stderr
 
 
 @pytest.mark.asyncio
@@ -224,3 +266,50 @@ async def test_admit_kubernetes_platform_job_rejects_persisted_stop_intent(
     assert claim is None
     await db_session.refresh(job)
     assert job.kubernetes_pod_uid is None
+
+
+@pytest.mark.asyncio
+async def test_runner_shares_storage_and_closes_it_before_the_database_when_a_job_fails(
+    monkeypatch,
+) -> None:
+    events: list[str] = []
+    monkeypatch.setattr(kubernetes_runner, "configure_service_logging", Mock())
+    monkeypatch.setattr(kubernetes_runner, "init_db", AsyncMock())
+    monkeypatch.setattr(
+        kubernetes_runner, "share_storage_clients", Mock(side_effect=lambda: events.append("share"))
+    )
+    monkeypatch.setattr(
+        kubernetes_runner,
+        "run_kubernetes_platform_job",
+        AsyncMock(side_effect=RuntimeError("job failed")),
+    )
+    monkeypatch.setattr(
+        kubernetes_runner,
+        "close_shared_storage_clients",
+        AsyncMock(side_effect=lambda: events.append("storage")),
+    )
+    monkeypatch.setattr(
+        kubernetes_runner, "close_db", AsyncMock(side_effect=lambda: events.append("database"))
+    )
+
+    with pytest.raises(RuntimeError, match="job failed"):
+        await kubernetes_runner._main(str(uuid4()), str(uuid4()))
+
+    assert events == ["share", "storage", "database"]
+
+
+def test_entrypoint_protects_credentials_before_starting_job(monkeypatch):
+    import runpy
+    import sys
+
+    from shared import process_credentials
+
+    events = []
+    monkeypatch.setattr(sys, "argv", ["runner", str(uuid4()), str(uuid4())])
+    monkeypatch.delitem(sys.modules, "src.jobs.platform.kubernetes_runner", raising=False)
+    monkeypatch.setattr(process_credentials, "make_non_dumpable", lambda: events.append("protect"))
+    monkeypatch.setattr("asyncio.run", lambda coro: (coro.close(), events.append("run"), 0)[2])
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_module("src.jobs.platform.kubernetes_runner", run_name="__main__", alter_sys=True)
+    assert exit_info.value.code == 0
+    assert events == ["protect", "run"]

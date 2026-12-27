@@ -8,12 +8,14 @@ import json
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import desc, func, literal_column, or_, select
 from sqlalchemy.orm import selectinload
 
+from shared.models import UtcQueryDatetime
 from shared.run_lineage import principal_lineage
 from src.core.auth import CurrentActiveUser
 from src.core.database import get_session_factory
@@ -28,7 +30,6 @@ from src.models.contracts.agent_runs import (
     AgentRunListResponse,
     AgentRunRerunResponse,
     AgentRunResponse,
-    AgentRunUsageSummary,
     BackfillEligibleResponse,
     BackfillSummariesRequest,
     BackfillSummariesResponse,
@@ -43,6 +44,7 @@ from src.models.contracts.agent_runs import (
 )
 from shared.sdk_agent_runs import (
     SdkAgentRunError,
+    agent_run_response,
     resolve_agent_run_actor,
     resolve_executable_agent,
     resolve_rerun_actor,
@@ -54,7 +56,7 @@ from src.models.orm.agents import Agent
 from src.models.orm.ai_usage import AIUsage
 from src.models.orm.summary_backfill_job import SummaryBackfillJob
 from src.core.redis_client import get_redis_client
-from src.routers.agent_run_sdk import detail_router, enqueue_router
+from src.routers.agent_run_sdk import detail_router, enqueue_router, thread_router
 from src.services.agent_run_usage_summary import summarize_run_usage
 from src.services.agent_write_policy import caller_user_id
 from src.services.authorization.enforce import (
@@ -140,56 +142,6 @@ def _may_cancel_run(caller, run: AgentRun) -> bool:
     )
 
 
-def _run_to_response(
-    run: AgentRun,
-    usage_summary: AgentRunUsageSummary | None = None,
-) -> AgentRunResponse:
-    """Convert AgentRun ORM to AgentRunResponse."""
-    return AgentRunResponse(
-        id=run.id,
-        agent_id=run.agent_id,
-        agent_name=run.agent.name if run.agent else None,
-        trigger_type=run.trigger_type,
-        trigger_source=run.trigger_source,
-        conversation_id=run.conversation_id,
-        event_delivery_id=run.event_delivery_id,
-        input=run.input,
-        output=run.output,
-        status=run.status,
-        error=run.error,
-        org_id=run.org_id,
-        caller_user_id=run.caller_user_id,
-        caller_email=run.caller_email,
-        caller_name=run.caller_name,
-        run_as_user_id=run.run_as_user_id,
-        run_as_user_name=run.run_as_user.name if run.run_as_user else None,
-        run_as_user_email=run.run_as_user.email if run.run_as_user else None,
-        iterations_used=run.iterations_used,
-        tokens_used=run.tokens_used,
-        budget_max_iterations=run.budget_max_iterations,
-        budget_max_tokens=run.budget_max_tokens,
-        duration_ms=run.duration_ms,
-        llm_model=run.llm_model,
-        asked=run.asked,
-        did=run.did,
-        answered=run.answered,
-        metadata=run.run_metadata or {},
-        confidence=run.confidence,
-        confidence_reason=run.confidence_reason,
-        summary_status=run.summary_status,
-        summary_error=run.summary_error,
-        verdict=run.verdict,
-        verdict_note=run.verdict_note,
-        verdict_set_at=run.verdict_set_at,
-        verdict_set_by=run.verdict_set_by,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        completed_at=run.completed_at,
-        parent_run_id=run.parent_run_id,
-        usage_summary=usage_summary,
-    )
-
-
 @router.get("")
 async def list_agent_runs(
     db: DbSession,
@@ -198,8 +150,14 @@ async def list_agent_runs(
     status_filter: str | None = Query(None, alias="status"),
     trigger_type: str | None = None,
     org_id: UUID | None = None,
-    start_date: datetime | None = None,
-    end_date: datetime | None = None,
+    start_date: Annotated[
+        UtcQueryDatetime | None,
+        Query(description="Earliest run time (inclusive, UTC if no offset is supplied)"),
+    ] = None,
+    end_date: Annotated[
+        UtcQueryDatetime | None,
+        Query(description="Latest run time (inclusive, UTC if no offset is supplied)"),
+    ] = None,
     q: str | None = Query(
         None,
         description="Full-text search across asked/did/error/caller/metadata",
@@ -354,7 +312,10 @@ async def list_agent_runs(
 
     usage_summaries = await summarize_run_usage(db, [run.id for run in runs])
     return AgentRunListResponse(
-        items=[_run_to_response(run, usage_summaries.get(run.id)) for run in runs],
+        items=[
+            agent_run_response(AgentRunResponse, run, usage_summaries.get(run.id))
+            for run in runs
+        ],
         total=total,
         next_cursor=next_cursor,
     )
@@ -935,6 +896,7 @@ async def dry_run_agent_run(
 
 
 router.routes.extend(enqueue_router.routes)
+router.routes.extend(thread_router.routes)
 
 
 @router.post("/execute")

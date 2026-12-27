@@ -57,7 +57,12 @@ def test_rejects_failed_or_missing_gate_jobs() -> None:
 
 
 def test_rejects_missing_api_or_client_candidate() -> None:
-    for candidate in ("Build API Dev Candidate", "Build Client Dev Candidate"):
+    for candidate in (
+        "Build API Dev Candidate (arm64)",
+        "Publish API Dev Candidate",
+        "Build Client Dev Candidate (amd64)",
+        "Publish Client Dev Candidate",
+    ):
         conclusions = {name: "success" for name in REQUIRED_JOBS}
         del conclusions[candidate]
 

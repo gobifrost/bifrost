@@ -21,7 +21,8 @@ All methods are async and must be awaited.
 
 from __future__ import annotations
 
-from typing import Any
+import logging
+from typing import Any, overload
 from urllib.parse import urlencode
 
 from .client import BifrostAPIError, get_client, raise_for_status_with_detail
@@ -29,16 +30,33 @@ from .models import (
     TableInfo,
     DocumentData,
     DocumentList,
+    DocumentCountResult,
     BatchResult,
     BatchDeleteResult,
     BulkUpsertResult,
 )
 from ._context import resolve_scope, _execution_context, get_effective_solution
 
+logger = logging.getLogger(__name__)
+
+# Unresolved tables already reported, per execution, so a read repeated in a
+# loop warns once in each run's log. Pooled worker processes outlive many
+# runs, so only the most recent executions are remembered.
+_REPORTED_EXECUTIONS_LIMIT = 256
+_reported_unresolved_tables: dict[
+    str | None, set[tuple[str, str | None, str | None]]
+] = {}
+
 
 def _current_context():
     """Return the active ExecutionContext, or None if not in a workflow execution."""
     return _execution_context.get()
+
+
+def _current_user_id() -> str | None:
+    """Return the executing user's id, the default author of document writes."""
+    user_id = getattr(_current_context(), "user_id", None)
+    return str(user_id) if user_id is not None else None
 
 
 def _raise_unresolved_dev_table(response, client) -> None:
@@ -58,6 +76,62 @@ def _raise_unresolved_dev_table(response, client) -> None:
             request=response.request,
             response=response,
         )
+
+
+def _names_unresolved_table(response) -> bool:
+    """Whether a 404 says the table, rather than a document, was not found.
+
+    Table resolution answers ``Table '<ref>' not found`` for a table that does
+    not exist or is outside the caller's reach; a missing row answers
+    ``Document not found``.
+    """
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return False
+    return (
+        isinstance(detail, str)
+        and detail.startswith("Table '")
+        and detail.endswith("' not found")
+    )
+
+
+def _report_unresolved_table(
+    operation: str,
+    table: str,
+    scope: str | None,
+    solution: str | None,
+    result: str,
+) -> None:
+    """Warn, once per table per execution, that a read found no such table.
+
+    The read still returns its documented empty result; this only makes the
+    miss visible. Like the server, it does not say whether the table is
+    missing or inaccessible.
+    """
+    context = _current_context()
+    execution = context.execution_id if context is not None else None
+    reported = _reported_unresolved_tables.get(execution)
+    if reported is None:
+        if len(_reported_unresolved_tables) >= _REPORTED_EXECUTIONS_LIMIT:
+            del _reported_unresolved_tables[next(iter(_reported_unresolved_tables))]
+        reported = _reported_unresolved_tables[execution] = set()
+    key = (table, scope, solution)
+    if key in reported:
+        return
+    reported.add(key)
+    logger.warning(
+        "tables.%s: table %r was not found or is not accessible in %s%s; "
+        "returning %s",
+        operation,
+        table,
+        f"scope {scope!r}" if scope else "the default scope",
+        f" (solution {solution!r})" if solution else "",
+        result,
+        # Attribute the record to the line that called tables.<operation>:
+        # the engine keeps records from workflow code in the run's log.
+        stacklevel=3,
+    )
 
 
 def _scope_query(scope: str | None, solution: str | None = None) -> str:
@@ -342,9 +416,7 @@ class tables:
             >>> doc = await tables.insert("customers", id="acme-001", data={...})
         """
         if created_by is None:
-            ctx = _current_context()
-            if ctx is not None and getattr(ctx, "user_id", None) is not None:
-                created_by = str(ctx.user_id)
+            created_by = _current_user_id()
         effective_scope = resolve_scope(scope)
         body: dict[str, Any] = {"data": data, "id": id}
         if created_by is not None:
@@ -394,11 +466,10 @@ class tables:
             >>> doc = await tables.upsert("employees", id="john@example.com",
             ...                            data={"name": "John Doe"})
         """
-        ctx = _current_context()
-        if created_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            created_by = str(ctx.user_id)
-        if updated_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            updated_by = str(ctx.user_id)
+        if created_by is None:
+            created_by = _current_user_id()
+        if updated_by is None:
+            updated_by = _current_user_id()
         effective_scope = resolve_scope(scope)
         body: dict[str, Any] = {"id": id, "data": data}
         if created_by is not None:
@@ -445,7 +516,9 @@ class tables:
                 resolved scope. Unset → own install or _repo/. Per-call only.
 
         Returns:
-            DocumentData if found, None if not found.
+            DocumentData if found, None if not found. A table that does not
+            exist or is outside the caller's reach also returns None and
+            logs a warning, once per table per execution.
 
         Example:
             >>> doc = await tables.get("customers", "acme-001")
@@ -461,6 +534,8 @@ class tables:
             f"/api/tables/{table}/documents/{doc_id}{_scope_query(effective_scope, solution)}",
         )
         if response.status_code == 404:
+            if _names_unresolved_table(response):
+                _report_unresolved_table("get", table, effective_scope, solution, "None")
             return None
         raise_for_status_with_detail(response)
         data = response.json()
@@ -493,9 +568,7 @@ class tables:
             >>> doc = await tables.update("customers", "acme-001", {"status": "inactive"})
         """
         if updated_by is None:
-            ctx = _current_context()
-            if ctx is not None and getattr(ctx, "user_id", None) is not None:
-                updated_by = str(ctx.user_id)
+            updated_by = _current_user_id()
         effective_scope = resolve_scope(scope)
         body: dict[str, Any] = {"data": data}
         if updated_by is not None:
@@ -669,11 +742,10 @@ class tables:
             BulkUpsertResult: Count of rows inserted or updated.
         """
         _validate_batch_document_limit(documents)
-        ctx = _current_context()
-        if created_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            created_by = str(ctx.user_id)
-        if updated_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            updated_by = str(ctx.user_id)
+        if created_by is None:
+            created_by = _current_user_id()
+        if updated_by is None:
+            updated_by = _current_user_id()
         effective_scope = _resolve_batch_scope(scope)
 
         items: list[dict[str, Any]] = []
@@ -729,11 +801,10 @@ class tables:
         the workflow's calling user.
         """
         _validate_batch_document_limit(documents)
-        ctx = _current_context()
-        if created_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            created_by = str(ctx.user_id)
-        if upsert and updated_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            updated_by = str(ctx.user_id)
+        if created_by is None:
+            created_by = _current_user_id()
+        if upsert and updated_by is None:
+            updated_by = _current_user_id()
         effective_scope = _resolve_batch_scope(scope)
 
         items: list[dict[str, Any]] = []
@@ -871,7 +942,9 @@ class tables:
 
         Returns:
             DocumentList: Query results with documents, total count, and
-            pagination info. Returns an empty list if the table doesn't exist,
+            pagination info. Returns an empty list, and logs a warning once per
+            table per execution, if the table doesn't exist or is outside the
+            caller's reach,
             except in Solution development where an unresolved table raises.
 
         Example:
@@ -901,36 +974,68 @@ class tables:
             retry_transient=True,
         )
         if response.status_code == 404:
+            # This route answers 404 only when the table does not resolve.
             _raise_unresolved_dev_table(response, client)
+            _report_unresolved_table(
+                "query", table, effective_scope, solution, "no documents"
+            )
             return DocumentList(documents=[], total=0, limit=limit, offset=offset)
         raise_for_status_with_detail(response)
         return DocumentList.model_validate(response.json())
+
+    @staticmethod
+    @overload
+    async def count(
+        table: str,
+        where: dict[str, Any] | None = None,
+        scope: str | None = None,
+        *,
+        group_by: None = None,
+    ) -> int:
+        """Return the exact number of matching documents the caller can read."""
+
+    @staticmethod
+    @overload
+    async def count(
+        table: str,
+        where: dict[str, Any] | None = None,
+        scope: str | None = None,
+        *,
+        group_by: str,
+    ) -> DocumentCountResult:
+        """Return matching counts grouped by the requested field."""
 
     @staticmethod
     async def count(
         table: str,
         where: dict[str, Any] | None = None,
         scope: str | None = None,
-    ) -> int:
+        *,
+        group_by: str | None = None,
+    ) -> int | DocumentCountResult:
         """
-        Count documents in a table, optionally with filtering.
+        Count documents in a table, optionally with filtering or grouping.
 
         Args:
             table: Table name or UUID.
             where: Filter conditions (same operators as ``query``).
             scope: Organization scope.
+            group_by: Field name to group matching documents by. When given,
+                returns a ``DocumentCountResult`` instead of an integer.
 
         Returns:
             int: Number of matching documents. Returns 0 if the table
-            doesn't exist.
+                doesn't exist, unless ``group_by`` is set.
+            DocumentCountResult: Per-value counts when ``group_by`` is set.
 
         Example:
             >>> total = await tables.count("customers")
             >>> active = await tables.count("customers", where={"status": "active"})
+            >>> statuses = await tables.count("customers", group_by="status")
         """
         effective_scope = resolve_scope(scope)
-        if where is None:
-            # Unfiltered count: hit GET /count which avoids row scanning.
+        if where is None and group_by is None:
+            # Unfiltered count: GET /count returns only the total.
             # The shared BifrostClient carries this over the worker's
             # private Unix socket when the engine injected one, and over
             # the network otherwise. A local attempt never falls back to
@@ -946,11 +1051,21 @@ class tables:
             raise_for_status_with_detail(response)
             return response.json()["count"]
 
-        # Filtered count: REST /count doesn't accept where, so fall back to
-        # query with limit=1 (the response carries the matched total). The
-        # query itself rides the shared client transport, exactly like the
-        # HTTP path.
-        result = await tables.query(
-            table=table, where=where, limit=1, scope=scope,
+        body: dict[str, Any] = {}
+        if where is not None:
+            body["where"] = where
+        if group_by is not None:
+            body["group_by"] = group_by
+        client = get_client()
+        response = await client.engine_request(
+            "POST",
+            f"/api/tables/{table}/documents/count{_scope_query(effective_scope)}",
+            json=body,
         )
-        return result.total
+        if response.status_code == 404 and group_by is None:
+            _raise_unresolved_dev_table(response, client)
+            return 0
+        raise_for_status_with_detail(response)
+        if group_by is None:
+            return response.json()["count"]
+        return DocumentCountResult.model_validate(response.json())

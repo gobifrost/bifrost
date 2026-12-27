@@ -1,7 +1,7 @@
 """Test helper: back an engine token's execution_id with a real, live row.
 
 Engine-token liveness is read from the execution row's status in Postgres
-(``src/core/auth.py`` via ``shared.execution_liveness.is_execution_live``).
+(``src/services/authorization/authz.py`` and ``runtime.py``).
 Tests that mint an engine token directly (bypassing the process pool) must
 create a matching execution row in a Running status so they exercise a
 still-running child the way production does, instead of hitting a false 401.

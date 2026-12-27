@@ -1,0 +1,12 @@
+{
+  "key": "pr:1790",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal performance change; every request reaches the same handler as before.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1790"
+    ]
+  }
+}

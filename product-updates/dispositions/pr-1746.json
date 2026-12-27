@@ -1,0 +1,17 @@
+{
+  "key": "pr:1746",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Dependency security update for the Rewst migration example's Vite development toolchain.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1746",
+      "https://github.com/advisories/GHSA-p4f5-76q4-ffq7"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1746"
+  }
+}

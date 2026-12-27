@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from ._errors import UserError
 from .client import get_client, raise_for_status_with_detail
 from .models import IntegrationData, IntegrationMappingFindResult, IntegrationMappingResponse
 from ._context import resolve_scope, _execution_context
@@ -67,6 +68,7 @@ class integrations:
         *,
         instance: str | None = None,
         on_missing: Literal["fail", "default"] = "fail",
+        personal: bool = False,
     ) -> IntegrationData | None:
         """
         Get integration configuration for an organization.
@@ -93,6 +95,8 @@ class integrations:
                 triggers a fresh token fetch for client_credentials flows.
                 Useful for accessing different resources with the same credentials.
                 Example: "https://outlook.office365.com/.default" for Exchange API.
+            personal: Require the authorized user's personal OAuth
+                credential. This never falls back to a shared service account.
 
         Returns:
             IntegrationData | None: Integration data with attributes:
@@ -136,6 +140,8 @@ class integrations:
             request_data["on_missing"] = on_missing
         if oauth_scope:
             request_data["oauth_scope"] = oauth_scope
+        if personal:
+            request_data["personal"] = True
         # Carry the solution install id (F2 pattern, mirrors tables.py): when this
         # execution belongs to a solution that DECLARED this integration, the server
         # escalates a missing integration to a 424 instead of a silent None.
@@ -335,6 +341,26 @@ class integrations:
             return IntegrationMappingFindResult.model_validate(result)
         raise_for_status_with_detail(response)
         raise AssertionError("unreachable")
+
+    @staticmethod
+    async def require_mapping(
+        name: str, entity_id: str, *, instance: str | None = None,
+    ) -> IntegrationMappingResponse:
+        """Resolve a verified provider entity to one authorized organization.
+
+        Uses exact integration mapping lookup. Global, missing and ambiguous
+        mappings cannot route a tenant event. Never changes execution scope.
+        """
+        if not entity_id.strip():
+            raise UserError("An external entity ID is required.")
+        result = await integrations.find_mapping(name, entity_id, instance=instance)
+        if (
+            not result or result.status != "unique" or not result.mapping
+            or result.mapping.entity_id != entity_id
+            or not result.mapping.organization_id
+        ):
+            raise UserError("Expected one authorized organization mapping.")
+        return _validate_mapping_instance(result.mapping, instance)
 
     @staticmethod
     async def upsert_mapping(

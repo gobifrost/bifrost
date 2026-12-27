@@ -106,6 +106,29 @@ async def test_row_gets_the_claimed_lineage() -> None:
 
 
 @pytest.mark.asyncio
+async def test_thread_trigger_reaches_the_worker_context() -> None:
+    trigger = {
+        "address": {
+            "subject": "teams.chat",
+            "tenant_id": "tenant-1",
+            "external_conversation_id": "conversation-1",
+        },
+        "external_message_id": "message-1",
+        "organization_id": "org-1",
+    }
+    with (
+        patch(f"{MODULE}.create_execution", new=AsyncMock()),
+        patch(f"{MODULE}.publish_execution_update", new=AsyncMock()),
+        patch(f"{MODULE}.publish_history_update", new=AsyncMock()),
+        patch("src.services.execution.queue_tracker.request_queue_position_refresh", new=Mock()),
+    ):
+        consumer = _consumer()
+        await consumer.process_message(MESSAGE, _claimed(thread_trigger=trigger))  # type: ignore[arg-type]
+
+    assert consumer._pool.route_execution.await_args.kwargs["context"]["thread_trigger"] == trigger
+
+
+@pytest.mark.asyncio
 async def test_historic_unattended_pending_run_uses_its_durable_identity_not_pending_flags() -> None:
     lineage = {
         "run_user_id": RUN_USER_ID,
@@ -320,7 +343,9 @@ async def test_credentials_are_minted_for_the_route_chosen_first(
         ) as mint,
     ):
         consumer = _consumer(route)
-        await consumer.process_message(MESSAGE, _claimed())  # type: ignore[arg-type]
+        await consumer.process_message(  # type: ignore[arg-type]
+            MESSAGE, _claimed(execution_origin="agent", agent_id="00000000-0000-0000-0000-0000000000bb")
+        )
 
     assert create.await_args.kwargs["credential_version"] == credential_version
     assert mint.await_args.kwargs["protocol"] == route.protocol
@@ -343,20 +368,52 @@ def current_runtime_authority():
     async def database():
         yield AsyncMock()
 
-    from shared.execution_provenance import ExecutionProvenance
-
     authority = SimpleNamespace(
-        execution_origin="agent",
-        agent_id=UUID("00000000-0000-0000-0000-0000000000bb"),
         run_user=SimpleNamespace(user_id=RUN_USER_ID, is_platform_admin=False),
     )
     load = AsyncMock(return_value=authority)
     with (
         patch(f"{MODULE}.get_db_context", database),
         patch("src.services.authorization.runtime.load_runtime_authority", new=load),
-        patch("src.services.authorization.runtime.load_execution_provenance", new=AsyncMock(return_value=ExecutionProvenance("agent", authority.agent_id))),
     ):
         yield authority, load
+
+
+@pytest.mark.asyncio
+async def test_dispatch_span_keeps_a_registered_workflow_name_out(monkeypatch) -> None:
+    """The consumer hands the name to the run; the dispatch span gets none of it."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    name = "Contoso Pediatric Dental - Payroll Export"
+    workflow_id = "00000000-0000-0000-0000-000000000002"
+    metadata = {
+        "name": name, "function_name": "run", "path": "workflows/payroll.py",
+        "type": "workflow", "cache_ttl_seconds": 0, "timeout_seconds": 300,
+        "time_saved": 0, "value": 0, "organization_id": None, "solution_id": None,
+    }
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    sink = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(sink))
+    consumer = _consumer()
+
+    with (
+        patch(f"{MODULE}.create_execution", new=AsyncMock()),
+        patch(f"{MODULE}.publish_execution_update", new=AsyncMock()),
+        patch(f"{MODULE}.publish_history_update", new=AsyncMock()),
+        patch("src.services.execution.queue_tracker.request_queue_position_refresh", new=Mock()),
+        provider.get_tracer(__name__).start_as_current_span("run.workflow.execute"),
+    ):
+        await consumer.process_message(  # type: ignore[arg-type]
+            {"execution_id": EXECUTION_ID, "workflow_id": workflow_id, "dispatch_metadata": metadata},
+            _claimed(workflow_id=workflow_id, script_name=None),
+        )
+
+    assert consumer._pool.route_execution.await_args.kwargs["context"]["name"] == name
+    (dispatch,) = sink.get_finished_spans()
+    assert "Contoso" not in dispatch.to_json()
 
 
 @pytest.mark.asyncio
@@ -398,7 +455,7 @@ async def test_routed_context_carries_the_dispatch_trace_context_only_when_traci
         ("topic", {"event": {}}, "topic"),
         (None, {"event": {}}, "event"),
         (None, {"form_id": RUN_USER_ID}, "form"),
-        (None, {"agent_id": RUN_USER_ID}, "agent"),
+        (None, {"agent_id": RUN_USER_ID, "execution_origin": "agent"}, "agent"),
         (None, {"api_key_id": RUN_USER_ID}, "api_key"),
         (None, {}, "direct"),
     ],

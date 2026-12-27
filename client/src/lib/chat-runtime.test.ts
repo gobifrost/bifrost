@@ -360,6 +360,86 @@ describe("chat-runtime reducer", () => {
 		});
 	});
 
+	it("does not retain a synthetic duplicate when a replay completes a multi-segment answer", () => {
+		const snapshot = hydrateChatProjection(
+			makeEmptyChatProjection("conversation-1"),
+			{
+				conversation_id: "conversation-1",
+				messages: [
+					{
+						id: "user-1",
+						conversation_id: "conversation-1",
+						role: "user",
+						content: "Question",
+						sequence: 1,
+						created_at: "2026-09-02T00:00:01Z",
+					},
+					{
+						id: "assistant-boundary",
+						conversation_id: "conversation-1",
+						role: "assistant",
+						content: "I'll search.",
+						sequence: 2,
+						created_at: "2026-09-02T00:00:02Z",
+					},
+					{
+						id: "assistant-final",
+						conversation_id: "conversation-1",
+						role: "assistant",
+						content: "Full answer",
+						sequence: 5,
+						created_at: "2026-09-02T00:00:05Z",
+					},
+				],
+				last_sequence: 5,
+			},
+		);
+
+		const replayed = applyChatStreamEnvelopes(snapshot, [
+			makeEnvelope(1, "run-1", {
+				type: "message_start",
+				conversation_id: "conversation-1",
+				user_message_id: "user-1",
+				assistant_message_id: "assistant-final",
+			}),
+			makeEnvelope(2, "run-1", {
+				type: "delta",
+				content: "I'll search.",
+			}),
+			makeEnvelope(3, "run-1", {
+				type: "assistant_message_end",
+				message_id: "assistant-boundary",
+			}),
+			makeEnvelope(4, "run-1", {
+				type: "delta",
+				content: "Full answer",
+			}),
+			makeEnvelope(5, "run-1", {
+				type: "done",
+				message_id: "assistant-final",
+				content: "Full answer",
+				run_status: "completed",
+			}),
+		]);
+
+		const assistantMessages = replayed.messages.filter(
+			(message) => message.role === "assistant",
+		);
+		expect(assistantMessages.map((message) => message.id)).toEqual([
+			"assistant-boundary",
+			"assistant-final",
+		]);
+		expect(
+			assistantMessages.some((message) =>
+				message.id.startsWith("synthetic:"),
+			),
+		).toBe(false);
+		expect(
+			replayed.messages.find((message) => message.id === "assistant-final")
+				?.content,
+		).toBe("Full answer");
+	});
+
 	it("terminalizes a batched run after routing, tool, and artifact events", () => {
 		const staged = stageOptimisticUserTurn(
 			makeEmptyChatProjection("conversation-1"),
@@ -713,6 +793,56 @@ describe("chat-runtime reducer", () => {
 				kind: "video_generation",
 				job_id: "job-1",
 				status: "succeeded",
+			},
+		});
+	});
+
+	it("keeps a structured personal-connection request in the live Chat projection", () => {
+		let projection = makeEmptyChatProjection("conversation-1");
+
+		projection = applyChatStreamEnvelope(
+			projection,
+			makeEnvelope(1, "run-1", {
+				type: "tool_call",
+				message_id: "tool-message-1",
+				tool_call: {
+					id: "tool-1",
+					name: "calendar_lookup",
+					arguments: {},
+				},
+			}),
+		);
+
+		projection = applyChatStreamEnvelope(
+			projection,
+			makeEnvelope(2, "run-1", {
+				type: "tool_result",
+				tool_result: {
+					tool_call_id: "tool-1",
+					tool_name: "calendar_lookup",
+					result: null,
+					error: "Connect your calendar before continuing.",
+					error_type: "needs_reauth",
+					metadata: {
+						kind: "integration",
+						connection_id: "calendar-connection",
+						reauth_url:
+							"/me/connections/integration/calendar-connection/connect",
+						reason: "connect",
+					},
+				},
+			}),
+		);
+
+		expect(
+			projection.messages.find((message) => message.id === "tool-message-1")
+				?.tool_result,
+		).toMatchObject({
+			error_type: "needs_reauth",
+			metadata: {
+				kind: "integration",
+				connection_id: "calendar-connection",
+				reason: "connect",
 			},
 		});
 	});

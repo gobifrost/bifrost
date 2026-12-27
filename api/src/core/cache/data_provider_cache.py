@@ -8,16 +8,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.core.cache.keys import _get_scope
 from src.core.cache.redis_client import CacheError, get_redis
 
 logger = logging.getLogger(__name__)
 
 TTL_DATA_PROVIDER = 300
-_KEY_VERSION = "v2"
-
-
-def _get_scope(org_id: str | None) -> str:
-    return f"org:{org_id}" if org_id and org_id != "GLOBAL" else "global"
+DATA_PROVIDER_CACHE_VERSION = "v3"
+DATA_PROVIDER_CACHE_HEADER = "X-Bifrost-Data-Provider-Cache-Version"
 
 
 def data_provider_cache_key(
@@ -32,7 +30,7 @@ def data_provider_cache_key(
     must obtain the fingerprint from the server-side authority factory.
     """
     return (
-        f"bifrost:{_KEY_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
+        f"bifrost:{DATA_PROVIDER_CACHE_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
         f"{authority_fingerprint}:{param_hash}"
     )
 
@@ -95,28 +93,3 @@ async def cache_result(
     except CacheError as exc:
         logger.warning("Data-provider cache write failed for workflow %s: %s", workflow_id, exc)
     return expires_at
-
-
-async def invalidate_data_provider(
-    org_id: str | None,
-    workflow_id: str,
-    parameters: dict[str, Any] | None = None,
-) -> None:
-    """Invalidate every authority partition for a workflow's cached result.
-
-    Explicit invalidation deliberately scans only v2 keys. Legacy keys are
-    never read by this contract and expire under their existing TTL.
-    """
-    base = f"bifrost:{_KEY_VERSION}:{_get_scope(org_id)}:dp:{workflow_id}:"
-    pattern = f"{base}*" if parameters is None else f"{base}*:{compute_param_hash(parameters)}"
-    try:
-        async with get_redis() as redis:
-            cursor = 0
-            while True:
-                cursor, keys = await redis.scan(cursor, match=pattern, count=100)
-                if keys:
-                    await redis.delete(*keys)
-                if cursor == 0:
-                    break
-    except CacheError as exc:
-        logger.warning("Data-provider cache invalidation failed for workflow %s: %s", workflow_id, exc)

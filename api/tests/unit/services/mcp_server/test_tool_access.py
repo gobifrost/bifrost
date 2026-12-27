@@ -121,8 +121,8 @@ async def test_role_acl_uses_original_user_id_instead_of_actor_roles(has_role):
     role_id = uuid4()
     session = _session([agent])
     role_result = MagicMock()
-    # Role memberships: (role id, name, boundary kind, boundary org).
-    role_result.all.return_value = [(role_id, "Agent Users", None, None)]
+    # Role memberships: (role id, name, directly assigned).
+    role_result.all.return_value = [(role_id, "Agent Users", True)]
     acl_result = MagicMock()
     acl_result.scalar_one_or_none.return_value = agent.id if has_role else None
     session.execute.side_effect = [session.execute.return_value, role_result, acl_result]
@@ -130,9 +130,9 @@ async def test_role_acl_uses_original_user_id_instead_of_actor_roles(has_role):
     result = await MCPToolAccessService(session).get_tools_for_agent(agent.id, caller)
 
     assert (result is not None) is has_role
-    query = session.execute.await_args_list[1].args[0].compile()
-    assert caller.ctx.user_id in query.params.values()
-    assert caller.principal.user_id not in query.params.values()
+    _, parameters = session.execute.await_args_list[1].args
+    assert parameters == {"user_id": caller.ctx.user_id}
+    assert caller.ctx.user_id != caller.principal.user_id
 
 
 @pytest.mark.asyncio

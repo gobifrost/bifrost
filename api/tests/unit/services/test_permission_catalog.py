@@ -137,7 +137,9 @@ def test_the_checked_in_catalog_lists_widening_permissions() -> None:
 
 def test_privileged_lists_the_domains_privileged_permissions() -> None:
     catalog = _by_domain([])
-    assert catalog["users"].privileged == ["users.impersonate", "users.readwrite"]
+    assert catalog["users"].privileged == [
+        "users.impersonate", "users.issueloginlinks", "users.readwrite",
+    ]
     assert catalog["userlifecycle"].privileged == ["userlifecycle.readwrite"]
     assert catalog["platform"].privileged == ["platform.read", "platform.readwrite"]
     assert catalog["tables"].privileged == ["tables.readwrite"]

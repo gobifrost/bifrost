@@ -8,7 +8,13 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from shared.sdk_provider_cache import _runtime_scope, provider_cache_authority_fingerprint
+from shared.models import ProviderCacheWriteRequest
+from shared.sdk_provider_cache import (
+    ProviderCacheScope,
+    _runtime_scope,
+    provider_cache_authority_fingerprint,
+    write_provider_cache,
+)
 from src.models.contracts.workflow_permissions import WorkflowGrant, WorkflowPermissionMode
 from src.services.authorization.context import AuthorizationContext, Boundary, BoundaryKind, RoleGrant
 from src.services.authorization.explain import Powers, RunUser
@@ -76,3 +82,21 @@ async def test_provider_cache_refuses_non_provider_runtime():
     )
     with pytest.raises(HTTPException, match="Only data-provider workflows"):
         await _runtime_scope(db, workflow_user)
+
+
+@pytest.mark.parametrize("version", [None, "v2", "v3"])
+async def test_cache_only_accepts_current_worker_writes(monkeypatch, version):
+    scope = ProviderCacheScope(uuid4(), uuid4(), "authority", 300)
+    monkeypatch.setattr("shared.sdk_provider_cache._runtime_scope", AsyncMock(return_value=scope))
+    cache_result = AsyncMock(return_value=None)
+    monkeypatch.setattr("shared.sdk_provider_cache.cache_result", cache_result)
+    request = ProviderCacheWriteRequest(parameters={}, result=[{"label": "fixture"}])
+
+    await write_provider_cache(SimpleNamespace(), SimpleNamespace(), request, cache_version=version)
+
+    if version == "v3":
+        cache_result.assert_awaited_once_with(
+            str(scope.organization_id), str(scope.workflow_id), "authority", {}, request.result, 300,
+        )
+    else:
+        cache_result.assert_not_awaited()

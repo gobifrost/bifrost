@@ -4,9 +4,17 @@ import { renderWithProviders, screen } from "@/test-utils";
 import { AppRouter } from "./AppRouter";
 const state = vi.hoisted(() => ({
 	query: vi.fn(),
+	get: vi.fn().mockResolvedValue({}),
+	connectionQuery: vi.fn(),
 	embed: false,
 	shell: vi.fn(),
+	connectionGate: vi.fn(),
 	refetch: vi.fn(),
+}));
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/api-client")>()),
+	apiClient: { GET: state.get },
+	$api: { useQuery: (...args: unknown[]) => state.connectionQuery(...args) },
 }));
 vi.mock("@/hooks/useApplications", () => ({
 	useApplication: () => state.query(),
@@ -29,9 +37,21 @@ vi.mock("@/components/layout/AppLayout", () => ({
 		<section aria-label="App chrome">{children}</section>
 	),
 }));
+vi.mock("@/components/connections/PersonalConnections", () => ({
+	ConnectionGate: (props: { children: React.ReactNode }) => {
+		state.connectionGate(props);
+		return <>{props.children}</>;
+	},
+}));
 beforeEach(() => {
 	vi.clearAllMocks();
 	state.embed = false;
+	state.connectionQuery.mockReturnValue({
+		data: { organization_id: "org-1", requirements: [] },
+		isLoading: false,
+		error: null,
+		refetch: vi.fn(),
+	});
 	state.query.mockReturnValue({
 		data: {
 			id: "app-1",
@@ -116,6 +136,28 @@ it("leaves standalone apps full-page", () => {
 		screen.queryByRole("region", { name: "App chrome" }),
 	).not.toBeInTheDocument();
 });
+it("gates a published App on its launch connection requirements", () => {
+	state.connectionQuery.mockReturnValue({
+		data: {
+			organization_id: "org-1",
+			requirements: [
+				{ name: "GitHub", kind: "integration", needs_admin_setup: false },
+			],
+		},
+		isLoading: false,
+		error: null,
+		refetch: vi.fn(),
+	});
+	renderRoute();
+	expect(state.connectionGate).toHaveBeenCalledWith(
+		expect.objectContaining({
+			organizationId: "org-1",
+			requirements: [
+				{ name: "GitHub", kind: "integration", needs_admin_setup: false },
+			],
+		}),
+	);
+});
 it("does not offer host navigation to an embedded user in an unavailable app", () => {
 	state.embed = true;
 	state.query.mockReturnValue({
@@ -127,4 +169,22 @@ it("does not offer host navigation to an embedded user in an unavailable app", (
 		screen.getByRole("button", { name: "Try again" }),
 	).toBeInTheDocument();
 	expect(screen.getAllByRole("button")).toHaveLength(1);
+});
+
+it("records a published launch with the slug and a session key", () => {
+	renderRoute();
+	expect(state.get).toHaveBeenCalledWith(
+		"/api/applications/{application_ref}",
+		{
+			params: {
+				path: { application_ref: "sample" },
+				query: { launch: true },
+			},
+			headers: { "X-Bifrost-App-Session": expect.any(String) },
+		},
+	);
+});
+it("does not count previews of published apps", () => {
+	renderRoute(true);
+	expect(state.get).not.toHaveBeenCalled();
 });

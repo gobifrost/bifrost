@@ -1,0 +1,12 @@
+{
+  "key": "pr:1813",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: live updates reconnect after an outage. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1813"
+    ]
+  }
+}

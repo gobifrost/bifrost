@@ -1,0 +1,10 @@
+{
+  "key": "pr:1634",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected handling of malformed vendor inputs and responses.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1634"]
+  }
+}

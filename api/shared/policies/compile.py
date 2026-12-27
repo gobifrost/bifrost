@@ -12,32 +12,39 @@ from typing import Any
 from uuid import UUID
 
 import json
+import math
+import operator
 
+from sqlalchemy import Text
 from sqlalchemy import and_ as sa_and
 from sqlalchemy import cast as sa_cast
+from sqlalchemy import case
 from sqlalchemy import false as sa_false
+from sqlalchemy import func
 from sqlalchemy import literal
 from sqlalchemy import not_ as sa_not
+from sqlalchemy import null
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import true as sa_true
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.sql import ColumnElement
 
-from shared.policies.evaluate import resolve_policy_authority, resolve_user_field
+from shared.claims.registry import unresolved_claim_names
+from shared.policies.evaluate import (
+    _is_dynamic_row,
+    _is_json_value,
+    resolve_policy_authority,
+    resolve_user_field,
+    uses_dynamic_json_ordering,
+)
 from shared.policies.functions import FUNCTIONS
+from shared.policies.mapped import MAPPED_ROW_FIELDS, field_family, mapped_field, normalize_mapped
 from src.models.contracts.policies import Expr
 from src.models.orm.tables import Document
 
 # Column-mapped row references — read from the SQL column, not JSONB.
-_COLUMN_MAPPED_ROW_FIELDS: dict[str, Any] = {
-    "id": Document.id,
-    "organization_id": None,  # documents has no organization_id; comes from join — see note below
-    "created_by": Document.created_by,
-    "updated_by": Document.updated_by,
-    "created_at": Document.created_at,
-    "updated_at": Document.updated_at,
-    "table_id": Document.table_id,
-}
+_COLUMN_MAPPED_ROW_FIELDS = {field: getattr(Document, field) for field in MAPPED_ROW_FIELDS}
+_ORDERING_OPERATORS = {"lt": operator.lt, "lte": operator.le, "gt": operator.gt, "gte": operator.ge}
 
 # NOTE on `organization_id`: documents are scoped via their parent table.
 # When the compiler is invoked from a query handler, the handler already
@@ -49,12 +56,19 @@ _COLUMN_MAPPED_ROW_FIELDS: dict[str, Any] = {
 
 def compile_to_sql(expr: Expr, user: Any) -> ColumnElement:
     """Compile an Expr to a SQLAlchemy boolean expression."""
+    if unresolved_claim_names(expr, user):
+        return sa_false()
     return _compile_node(expr.root, user)
 
 
 def _compile_node(node: Any, user: Any) -> ColumnElement:
     if isinstance(node, dict):
         keys = set(node.keys())
+        if keys == {"exists"}:
+            # Only server-prepared predicates belonging to this exact AST are usable.
+            spec = node["exists"]
+            prepared = getattr(user, "_policy_lookups", {}).get(id(spec))
+            return prepared[1] if prepared is not None and prepared[0] is spec else sa_false()
         if keys == {"user"}:
             return _resolve_user_to_literal(user, node["user"])
         if keys == {"authority"}:
@@ -94,11 +108,9 @@ def _resolve_claims_to_literal(user: Any, name: str) -> _ClaimsLiteral:
 
 
 def _resolve_row_to_column(path: str) -> ColumnElement:
+    if path in _COLUMN_MAPPED_ROW_FIELDS:
+        return _COLUMN_MAPPED_ROW_FIELDS[path]
     parts = path.split(".")
-    if len(parts) == 1 and parts[0] in _COLUMN_MAPPED_ROW_FIELDS:
-        col = _COLUMN_MAPPED_ROW_FIELDS[parts[0]]
-        if col is not None:
-            return col
     # JSONB path
     if len(parts) == 1:
         return Document.data[parts[0]].astext
@@ -115,11 +127,9 @@ def _resolve_row_to_jsonb(path: str) -> ColumnElement | None:
     The JSONB compare form `data->'field' = 'true'::jsonb` is type-aware and
     silently returns false on type mismatch instead of raising.
     """
+    if path in _COLUMN_MAPPED_ROW_FIELDS:
+        return None  # column-mapped — caller uses the native column
     parts = path.split(".")
-    if len(parts) == 1 and parts[0] in _COLUMN_MAPPED_ROW_FIELDS:
-        col = _COLUMN_MAPPED_ROW_FIELDS[parts[0]]
-        if col is not None:
-            return None  # column-mapped — caller falls back to text path
     if len(parts) == 1:
         return Document.data[parts[0]]
     return Document.data[parts]
@@ -197,6 +207,28 @@ def _compile_comparison_operands(
     is type-aware: type mismatches in row data return false instead of
     raising. Spec: docs/superpowers/specs/2026-04-30-table-policies-design.md
     """
+    left_field, right_field = mapped_field(left_node), mapped_field(right_node)
+    if left_field or right_field:
+        field = left_field or right_field
+        assert field is not None
+        if left_field and right_field:
+            if field_family(left_field) != field_family(right_field):
+                return literal(None), literal(None)
+            return _compile_node(left_node, user), _compile_node(right_node, user)
+        other = right_node if left_field else left_node
+        if field_family(field) == "string" and _is_dynamic_row(other):
+            json_value, text_value = _json_ordering_operand(other, user)
+            operand = case((func.jsonb_typeof(json_value) == "string", text_value), else_=None).collate("C")
+            column = _compile_node(left_node if left_field else right_node, user).collate("C")
+            return (column, operand) if left_field else (operand, column)
+        scalar = _resolve_to_scalar(other, user)
+        if scalar is not _NOT_SCALAR:
+            typed = normalize_mapped(field, scalar)
+            operand = literal(typed)
+            column = _compile_node(left_node if left_field else right_node, user)
+            return (column, operand) if left_field else (operand, column)
+        return literal(None), literal(None)
+
     left_row = (
         left_node["row"]
         if isinstance(left_node, dict) and set(left_node.keys()) == {"row"}
@@ -214,15 +246,30 @@ def _compile_comparison_operands(
         if scalar is not _NOT_SCALAR and isinstance(scalar, (bool, int, float)) and not isinstance(scalar, str):
             jsonb_col = _resolve_row_to_jsonb(left_row)
             if jsonb_col is not None:
-                return jsonb_col, _jsonb_literal(scalar)
+                return func.nullif(jsonb_col, _jsonb_literal(None)), _jsonb_literal(scalar)
     if right_row is not None and left_row is None:
         scalar = _resolve_to_scalar(left_node, user)
         if scalar is not _NOT_SCALAR and isinstance(scalar, (bool, int, float)) and not isinstance(scalar, str):
             jsonb_col = _resolve_row_to_jsonb(right_row)
             if jsonb_col is not None:
-                return _jsonb_literal(scalar), jsonb_col
+                return _jsonb_literal(scalar), func.nullif(jsonb_col, _jsonb_literal(None))
 
     return _compile_node(left_node, user), _compile_node(right_node, user)
+
+
+def _json_ordering_operand(node: Any, user: Any) -> tuple[ColumnElement, ColumnElement]:
+    if isinstance(node, dict) and set(node) == {"row"}:
+        value = Document.data.expression
+        for key in node["row"].split("."):
+            # Text keys traverse objects, matching the evaluator's row lookup.
+            value = value.op("->", return_type=JSONB)(key)
+        return value, value.op("#>>", return_type=Text)(array([], type_=Text))
+
+    node = _resolve_to_scalar(node, user)
+    if isinstance(node, float) and not math.isfinite(node):
+        node = None
+    # The text expression is only used when the JSON value is a string.
+    return _jsonb_literal(node), literal(node if isinstance(node, str) else "", type_=Text)
 
 
 def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
@@ -233,24 +280,71 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
     if op == "not":
         # `.self_group()` prevents SQLAlchemy from collapsing
         # `not_(x == y)` into `x != y`; we want a literal NOT(...) so
-        # NULL-as-false semantics survive the negation.
+        # SQL unknown semantics survive the negation.
         return sa_not(_compile_node(value, user).self_group())
     if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
-        left, right = _compile_comparison_operands(value[0], value[1], user)
+        if op in _ORDERING_OPERATORS and uses_dynamic_json_ordering(*value):
+            left, left_text = _json_ordering_operand(value[0], user)
+            right, right_text = _json_ordering_operand(value[1], user)
+            compare = _ORDERING_OPERATORS[op]
+            left_type, right_type = func.jsonb_typeof(left), func.jsonb_typeof(right)
+
+            # C collation follows UTF-8 code point order, as Python strings do.
+            return case(
+                (
+                    sa_and(left_type == "string", right_type == "string"),
+                    compare(left_text.collate("C"), right_text.collate("C")),
+                ),
+                (
+                    sa_and(left_type == right_type, left_type.in_(["number", "boolean"])),
+                    compare(left, right),
+                ),
+                else_=None,
+            )
+        if op in ("eq", "neq") and uses_dynamic_json_ordering(*value):
+            left, _ = _json_ordering_operand(value[0], user)
+            right, _ = _json_ordering_operand(value[1], user)
+            left = func.nullif(left, _jsonb_literal(None))
+            right = func.nullif(right, _jsonb_literal(None))
+        else:
+            left, right = _compile_comparison_operands(value[0], value[1], user)
         if op == "eq":
             return left == right
         if op == "neq":
             return left != right
-        if op == "lt":
-            return left < right
-        if op == "lte":
-            return left <= right
-        if op == "gt":
-            return left > right
-        if op == "gte":
-            return left >= right
+        return _ORDERING_OPERATORS[op](left, right)
     if op == "in":
         left_node, right_node = value[0], value[1]
+        if _is_dynamic_row(left_node):
+            if isinstance(right_node, dict) and set(right_node) == {"claims"}:
+                marker = _resolve_claims_to_literal(user, right_node["claims"])
+                values = marker.values if isinstance(marker.values, list) else []
+            else:
+                values = right_node
+            if not values:
+                return sa_false()
+            left, _ = _json_ordering_operand(left_node, user)
+            left = func.nullif(left, _jsonb_literal(None))
+            operands = []
+            for item in values:
+                if item is None or (isinstance(item, float) and not math.isfinite(item)):
+                    operands.append(sa_cast(null(), JSONB))
+                elif _is_json_value(item):
+                    operands.append(_jsonb_literal(item))
+            if not operands:
+                return case((left.is_(None), None), else_=False)
+            return left.in_(operands)
+        field = mapped_field(left_node)
+        if field:
+            if isinstance(right_node, dict) and set(right_node) == {"claims"}:
+                marker = _resolve_claims_to_literal(user, right_node["claims"])
+                values = marker.values if isinstance(marker.values, list) else []
+            else:
+                values = right_node
+            if not values:
+                return sa_false()
+            operands = [normalize_mapped(field, item) for item in values]
+            return _compile_node(left_node, user).in_([literal(item) if item is not None else null() for item in operands])
         # Claims-RHS short-circuit: `{in: [{row: x}, {claims: name}]}` expands
         # to a SQL IN clause over the user's pre-resolved claim list.
         if isinstance(right_node, dict) and set(right_node.keys()) == {"claims"}:
@@ -263,5 +357,8 @@ def _compile_op(op: str, value: Any, user: Any) -> ColumnElement:
         left = _compile_node(left_node, user)
         return left.in_(right_node)
     if op == "is_null":
+        if _is_dynamic_row(value):
+            operand, _ = _json_ordering_operand(value, user)
+            return func.nullif(operand, _jsonb_literal(None)).is_(None)
         return _compile_node(value, user).is_(None)
     raise ValueError(f"unknown operator {op!r}")

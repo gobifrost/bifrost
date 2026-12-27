@@ -21,26 +21,13 @@ import {
 import { cn } from "@/lib/utils";
 import { PrettyInputDisplay } from "@/components/execution/PrettyInputDisplay";
 import type { components } from "@/lib/v1";
-import type {
-	ToolExecutionStatus,
-	ToolExecutionLog,
-} from "./ToolExecutionCard";
+import type { ToolExecutionStatus } from "./ToolExecutionCard";
 
 type ToolCall = components["schemas"]["ToolCall"];
-
-/** Streaming state for live updates during execution */
-export interface StreamingBadgeState {
-	status: ToolExecutionStatus;
-	logs: ToolExecutionLog[];
-	result?: unknown;
-	error?: string;
-	durationMs?: number;
-}
 
 interface ToolExecutionBadgeProps {
 	/** Tool call info for display */
 	toolCall: ToolCall;
-	/** Status from streaming state or saved execution */
 	status: ToolExecutionStatus;
 	/** Execution result (for inline details) */
 	result?: unknown;
@@ -48,8 +35,6 @@ interface ToolExecutionBadgeProps {
 	error?: string;
 	/** Execution duration in milliseconds */
 	durationMs?: number;
-	/** Logs for popover details */
-	logs?: ToolExecutionLog[];
 	className?: string;
 }
 
@@ -88,7 +73,6 @@ export function ToolExecutionBadge({
 	result,
 	error,
 	durationMs,
-	logs = [],
 	className,
 }: ToolExecutionBadgeProps) {
 	const [isOpen, setIsOpen] = useState(false);
@@ -197,35 +181,6 @@ export function ToolExecutionBadge({
 											: JSON.stringify(result, null, 2)}
 									</pre>
 								)}
-							</div>
-						)}
-
-						{/* Logs */}
-						{logs.length > 0 && (
-							<div>
-								<h4 className="mb-1 text-xs font-medium text-muted-foreground">
-									Logs
-								</h4>
-								<div className="max-h-24 space-y-0.5 overflow-y-auto">
-									{logs.map((log, index) => (
-										<p
-											key={`${log.timestamp || index}-${index}`}
-											className={cn(
-												"text-xs font-mono leading-5 [overflow-wrap:anywhere]",
-												log.level === "error" &&
-													"text-[var(--bf-danger)]",
-												log.level === "warning" &&
-													"text-[var(--bf-warning)]",
-												log.level === "info" &&
-													"text-muted-foreground",
-												log.level === "debug" &&
-													"text-muted-foreground/70",
-											)}
-										>
-											{log.message}
-										</p>
-									))}
-								</div>
 							</div>
 						)}
 					</div>

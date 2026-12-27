@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request, status
 from src.config import get_settings
 from src.core.cache import get_shared_redis
 from src.core.cache.keys import rate_limit_key, TTL_RATE_LIMIT
+from src.core.client_address import client_address
 
 logger = logging.getLogger(__name__)
 
@@ -94,51 +95,10 @@ class RateLimiter:
                 headers={"Retry-After": str(ttl)},
             )
 
-    async def get_remaining(self, endpoint: str, identifier: str) -> int:
-        """
-        Get remaining requests in current window.
-
-        Args:
-            endpoint: Endpoint name for rate limit key
-            identifier: IP address or user ID
-
-        Returns:
-            Number of remaining requests (0 if limit exceeded)
-        """
-        r = await get_shared_redis()
-        key = rate_limit_key(endpoint, identifier)
-        current = await r.get(key)
-
-        if current is None:
-            return self.max_requests
-
-        count = int(current)
-        return max(0, self.max_requests - count)
-
 
 def get_client_ip(request: Request) -> str:
-    """
-    Get client IP address from request.
-
-    Handles X-Forwarded-For header for requests behind proxy/load balancer.
-
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        Client IP address
-    """
-    # Check for forwarded header (behind proxy)
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        # Take first IP (original client)
-        return forwarded.split(",")[0].strip()
-
-    # Direct connection
-    if request.client:
-        return request.client.host
-
-    return "unknown"
+    """Client address for rate limiting; "unknown" when there is no peer."""
+    return client_address(request) or "unknown"
 
 
 def rate_limit(
@@ -178,4 +138,3 @@ def rate_limit(
 auth_limiter = RateLimiter(max_requests=10, window_seconds=60)  # 10 req/min
 device_token_limiter = RateLimiter(max_requests=20, window_seconds=60)  # 20 req/min
 mfa_limiter = RateLimiter(max_requests=5, window_seconds=60)    # 5 req/min
-password_reset_limiter = RateLimiter(max_requests=3, window_seconds=300)  # 3 req/5min

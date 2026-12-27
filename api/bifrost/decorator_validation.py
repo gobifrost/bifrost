@@ -33,7 +33,8 @@ def validate_python_decorators(source: str, *, path: str) -> None:
     alone.
     """
     try:
-        tree = ast.parse(source, filename=path)
+        tree = compile(source, path, "exec", ast.PyCF_ONLY_AST)
+        compile(tree, path, "exec")
     except SyntaxError as exc:
         raise DefinitionValidationError([
             DefinitionIssue(
@@ -76,6 +77,7 @@ class _DecoratorValidator:
 
             if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._validate_decorators(statement.decorator_list, scope)
+                self._visit_function(statement, scope)
                 self._visit_definition_body(statement, scope)
                 scope[statement.name] = None
                 continue
@@ -98,6 +100,11 @@ class _DecoratorValidator:
                 continue
 
             self._shadow_bound_names(statement, scope)
+
+    def _visit_function(
+        self, statement: ast.FunctionDef | ast.AsyncFunctionDef, scope: dict[str, str | None],
+    ) -> None:
+        pass
 
     def _visit_definition_body(
         self,
@@ -341,3 +348,25 @@ def has_executable_declaration(source: str, *, path: str) -> bool:
     finder = _ExecutableDeclarationFinder(path)
     finder.visit_body(tree.body, {})
     return finder.found
+
+
+class _WorkflowDeclarationFinder(_ExecutableDeclarationFinder):
+    def __init__(self, path: str):
+        super().__init__(path)
+        self.declarations: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, ast.expr]] = []
+
+    def _visit_function(
+        self, statement: ast.FunctionDef | ast.AsyncFunctionDef, scope: dict[str, str | None],
+    ) -> None:
+        for decorator in statement.decorator_list:
+            target = decorator.func if isinstance(decorator, ast.Call) else decorator
+            if self._decorator_name(target, scope) in {"workflow", "tool"}:
+                self.declarations.append((statement, decorator))
+                break
+
+
+def find_workflow_declarations(tree: ast.Module, *, path: str) -> list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, ast.expr]]:
+    """Find module-level workflow declarations using acceptance binding rules."""
+    finder = _WorkflowDeclarationFinder(path)
+    finder.visit_body(tree.body, {})
+    return finder.declarations

@@ -14,6 +14,8 @@ Usage in workflows:
         return {"greeting": f"Hello {name} from {user}"}
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -73,6 +75,29 @@ context: "ExecutionContext" = _ContextProxy()  # type: ignore[assignment]
 # new execution context starts with them, so they are redacted from its
 # output too. Cleared with the context.
 _pending_secrets: set[str] = set()
+_worker_secrets: set[str] | None = None
+
+
+@contextmanager
+def capture_worker_secrets() -> Iterator[None]:
+    """Collect registrations from all threads for one isolated worker run."""
+    global _worker_secrets
+    if _worker_secrets is not None:
+        yield
+        return
+
+    _worker_secrets = set()
+    try:
+        yield
+    finally:
+        _worker_secrets = None
+        _pending_secrets.clear()
+
+
+def collect_worker_secrets() -> set[str]:
+    """Return a snapshot of registered secrets in the isolated worker."""
+    worker_secrets = _worker_secrets
+    return worker_secrets.copy() if worker_secrets is not None else set()
 
 
 def set_execution_context(ctx: "ExecutionContext") -> None:
@@ -184,6 +209,10 @@ def register_secret(value: "str | None") -> None:
     execution context to be set (see ``set_execution_context``), so a secret
     obtained while the engine is still loading the workflow is redacted too.
     """
+    worker_secrets = _worker_secrets
+    if value and worker_secrets is not None:
+        worker_secrets.add(value)
+
     ctx = _execution_context.get()
     if ctx is None:
         if value:

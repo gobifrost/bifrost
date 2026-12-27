@@ -41,6 +41,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger_args={"minutes": 1}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
+        "personal_routines", "Personal Chat Routines", "Every minute",
+        callback="src.jobs.schedulers.chat_routines:dispatch_routines",
+        trigger="cron", trigger_args={"minute": "*/1"},
+    ),
+    ScheduledTaskDefinition(
         "schedule_processor", "Process Schedule Sources", "Every minute",
         callback="src.jobs.schedulers.cron_scheduler:process_schedule_sources",
         trigger="cron", trigger_args={"minute": "*/1"},
@@ -86,6 +91,16 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger="cron", trigger_args={"hour": 2, "minute": 0}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
+        "usage_storage_snapshot", "Refresh Logical Storage Metrics", "Daily at 02:10 UTC",
+        callback="src.jobs.schedulers.usage_storage_snapshot:refresh_usage_storage_daily",
+        trigger="cron", trigger_args={"hour": 2, "minute": 10}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
+        "usage_metering_flush", "Flush Resource Activity Counters", "Every 15 minutes",
+        callback="src.jobs.schedulers.usage_metering_flush:flush_usage_metering_activity",
+        trigger_args={"minutes": 15}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
         "file_index_reconciliation", "Reconcile Workspace File Index", "Daily at 01:00 UTC", "durable_job",
         callback=f"{_MAINTENANCE}:enqueue_automatic_file_index_reconciliation",
         trigger="cron", trigger_args={"hour": 1, "minute": 0}, run_at_startup=True,
@@ -101,6 +116,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         trigger_args={"hours": 6}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
+        "solution_auto_deploy", "Reconcile Automatic Solution Deployments", "Every 15 minutes",
+        callback="src.services.solutions.automation:reconcile_automatic_solution_deployments",
+        trigger_args={"minutes": 15}, run_at_startup=True,
+    ),
+    ScheduledTaskDefinition(
         "model_catalog_refresh", "Refresh Model Catalog", "Every 4 hours", "durable_job",
         callback=f"{_MAINTENANCE}:enqueue_automatic_model_catalog_refresh",
         trigger_args={"hours": 4}, run_at_startup=True,
@@ -109,6 +129,11 @@ SCHEDULED_TASKS: tuple[ScheduledTaskDefinition, ...] = (
         "solution_export_job_cleanup", "Clean Up Solution Export Artifacts", "Hourly",
         callback="src.jobs.schedulers.solution_export_jobs:cleanup_expired_solution_export_jobs",
         trigger_args={"hours": 1},
+    ),
+    ScheduledTaskDefinition(
+        "audit_access_rollups", "Summarize Access Checks", "Every 15 minutes", "durable_job",
+        callback="src.jobs.platform.audit_access_rollups:enqueue_automatic_audit_access_rollups",
+        trigger_args={"minutes": 15}, run_at_startup=True,
     ),
     ScheduledTaskDefinition(
         "audit_archive", "Archive Audit Events", "Daily at 02:30 UTC", "durable_job",

@@ -2,26 +2,38 @@ import { getErrorMessage } from "@/lib/api-error";
 import { GitHubTokenField } from "./GitHubTokenField";
 import type { GitAppSetup } from "@/services/githubGitApp";
 import { GitHubAppSetup } from "./GitHubAppSetup";
-import { SolutionGitSources } from "./SolutionGitSources";
+import { GitHubConnections, useGitHubConnections } from "./GitHubConnections";
+import { useAuth } from "@/contexts/AuthContext";
+import { prepareWorkspaceConnection } from "@/services/githubGitApp";
 import { GitHubResourceSelect } from "./GitHubResourceSelect";
 import { GitHubCreateRepositoryDialog } from "./GitHubCreateRepositoryDialog";
 import { GitHubDisconnectDialog } from "./GitHubDisconnectDialog";
 import { SettingsReadError } from "./SettingsReadError";
 import { GitHubConnectionSummary } from "./GitHubConnectionSummary";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNotificationStore } from "@/stores/notificationStore";
+import { useSearchParams } from "react-router-dom";
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
-	CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+
+import { GitHubHelp } from "./GitHubHelp";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "sonner";
-import { Loader2, Plus } from "lucide-react";
+import {
+	ClipboardCheck,
+	FolderGit2,
+	GitBranch,
+	GitPullRequest,
+	Loader2,
+	Plus,
+} from "lucide-react";
 import { Github } from "@/components/icons/GithubIcon";
 import {
 	useGitHubConfig,
@@ -39,8 +51,19 @@ import {
 	type GitHubConfigResponse,
 } from "@/hooks/useGitHub";
 
+const strategyChoice =
+	"flex min-h-11 cursor-pointer items-center gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3 transition-colors motion-reduce:transition-none hover:bg-muted/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5";
+
+const conflictChoice =
+	"flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--bf-radius-control)] border border-border/70 px-3 py-2 transition-colors motion-reduce:transition-none hover:bg-muted/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5";
+
 export function GitHub() {
-	const headingRef = useRef<HTMLDivElement>(null);
+	const [searchParams] = useSearchParams();
+	const requestedPurpose = searchParams.get("setup");
+	const [usePersonalToken, setUsePersonalToken] = useState<boolean | null>(
+		requestedPurpose === "token" ? true : null,
+	);
+	const headingRef = useRef<HTMLHeadingElement>(null);
 	const branchRequest = useRef(0);
 	const [branchError, setBranchError] = useState(false);
 	const [disconnected, setDisconnected] = useState(false);
@@ -57,18 +80,76 @@ export function GitHub() {
 		Record<string, "local" | "remote">
 	>({});
 	const [confirmDestructive, setConfirmDestructive] = useState(false);
-	const [connectionJobId, setConnectionJobId] = useState<string | null>(null);
+	const [connectionJob, setConnectionJob] = useState<Awaited<
+		ReturnType<typeof enqueueGitHubConnect>
+	> | null>(null);
+	const connectionStatus = useNotificationStore(
+		(state) =>
+			state.notifications.find(
+				({ id }) => id === connectionJob?.notification_id,
+			)?.status,
+	);
+	const [workspaceLoading, setWorkspaceLoading] = useState(false);
+	const [accountsLoading, setAccountsLoading] = useState(false);
 	const [appSetupId, setAppSetupId] = useState<string | null>(null);
-	const [appPurpose, setAppPurpose] = useState<"workspace" | "solution">(
-		"workspace",
+	const { user } = useAuth();
+	const [callbackPending, setCallbackPending] = useState(() =>
+		["code", "state", "installation_id", "error"].some((k) =>
+			searchParams.has(k),
+		),
+	);
+	// Connections owns the live query. Workspace observes that same response
+	// without launching another fetch before the OAuth callback has settled.
+	const connections = useGitHubConnections(
+		user?.organizationId ?? null,
+		false,
+	);
+	const checking =
+		callbackPending || connections.isFetching || connections.isPending;
+	const inventory =
+		checking || connections.isError ? undefined : connections.data;
+	const refreshConnections = connections.refetch;
+	const [connectionId, setConnectionId] = useState<string | null>(null);
+	const [appKey, setAppKey] = useState("");
+	const [preparing, setPreparing] = useState(false);
+	const writable = (inventory?.connections ?? []).flatMap((c) => {
+		const live = inventory?.access?.[c.id];
+		if (
+			!c.enabled ||
+			!c.can_write ||
+			c.workspace_bound ||
+			live?.status !== "verified" ||
+			live.contents !== "write"
+		)
+			return [];
+		return [
+			{
+				...c,
+				installation_account: live.account ?? c.installation_account,
+			},
+		];
+	});
+	const [addingConnection, setAddingConnection] = useState(
+		requestedPurpose === "solution" || requestedPurpose === "workspace",
 	);
 	const [resumedAppSetup, setResumedAppSetup] = useState<GitAppSetup>();
+	const apps = new Map(
+		writable.map((c) => [String(c.app_id ?? c.id), c.app_name]),
+	);
+	const accounts = writable.filter(
+		(c) => String(c.app_id ?? c.id) === appKey,
+	);
+	const chosen = accounts.find((c) => c.id === connectionId);
 	function resumeAppSetup(
 		purpose: "workspace" | "solution",
 		setup: GitAppSetup,
 	) {
 		setResumedAppSetup(setup);
-		setAppPurpose(purpose);
+		setCallbackPending(false);
+		setAddingConnection(
+			purpose === "solution" && setup.stage !== "connected",
+		);
+		if (setup.stage === "connected") toast.success("GitHub connected.");
 	}
 
 	// Form state
@@ -80,6 +161,21 @@ export function GitHub() {
 	const [selectedRepo, setSelectedRepo] = useState<string>("");
 	const [selectedBranch, setSelectedBranch] = useState<string>("main");
 
+	// An inventory refresh may remove the selected grant while a preview is open.
+	if (
+		connectionId &&
+		!checking &&
+		(!chosen ||
+			(selectedRepo &&
+				!chosen.repositories.some((r) => r.full_name === selectedRepo)))
+	) {
+		setConnectionId(null);
+		setAppKey("");
+		setAppSetupId(null);
+		setSelectedRepo("");
+		setBranches([]);
+		setConnectionPreview(null);
+	}
 	// Create repo state
 	const [showCreateRepo, setShowCreateRepo] = useState(false);
 	const [newRepoName, setNewRepoName] = useState("");
@@ -99,6 +195,26 @@ export function GitHub() {
 		refetch: refetchConfig,
 	} = useGitHubConfig();
 
+	useEffect(() => {
+		if (
+			!connectionStatus ||
+			connectionStatus === "pending" ||
+			connectionStatus === "running"
+		)
+			return;
+		let active = true;
+		void refetchConfig().then(() => {
+			if (active) {
+				setConnectionJob(null);
+				setConnectionPreview(null);
+				void refreshConnections();
+			}
+		});
+		return () => {
+			active = false;
+		};
+	}, [connectionStatus, refetchConfig, refreshConnections]);
+
 	// Load repositories when token is saved but not configured
 	const shouldLoadRepos = configData?.token_saved && !configData?.configured;
 	const {
@@ -111,8 +227,6 @@ export function GitHub() {
 	// Mutations
 	const createRepoMutation = useCreateGitHubRepository();
 	const disconnectMutation = useDisconnectGitHub();
-	// Track the saved token for use in configuration
-	const [savedToken, setSavedToken] = useState<string | null>(null);
 	const previewItems = connectionPreview?.items ?? [];
 	const conflicts = previewItems.filter(
 		(item) => item.classification === "conflict",
@@ -140,6 +254,7 @@ export function GitHub() {
 		setConfig(configData);
 		if (configData.token_saved && !configData.configured) {
 			setTokenValid(true);
+			if (usePersonalToken === null) setUsePersonalToken(true);
 		}
 	}
 
@@ -174,7 +289,6 @@ export function GitHub() {
 		try {
 			const response = await validateGitHubToken(token);
 			setRepositories(response.repositories);
-			setSavedToken(token); // Save token for later use in configure
 			setTokenValid(true);
 
 			// Auto-select detected repo if available
@@ -214,9 +328,12 @@ export function GitHub() {
 		setBranches([]);
 		setSelectedBranch(preferredBranch || "main");
 		setConnectionPreview(null);
-		setConnectionJobId(null);
+		setConnectionJob(null);
 
-		if (!repoFullName) return;
+		if (!repoFullName) {
+			setLoadingBranches(false);
+			return;
+		}
 
 		setLoadingBranches(true);
 		try {
@@ -231,7 +348,8 @@ export function GitHub() {
 			const defaultBranch =
 				branchList.find((b) => b.name === preferredBranch) ||
 				branchList.find((b) => b.name === "main") ||
-				branchList.find((b) => b.name === "master");
+				branchList.find((b) => b.name === "master") ||
+				branchList[0];
 			if (defaultBranch) {
 				setSelectedBranch(defaultBranch.name);
 			}
@@ -292,8 +410,7 @@ export function GitHub() {
 	// Compare before any first connection can modify the workspace.
 	const handleConfigure = async () => {
 		if (saving || testingToken || loadingBranches || branchError) return;
-		// Token must be saved to configure
-		if (!config?.token_saved && !savedToken && !appSetupId) {
+		if (!config?.token_saved && tokenValid !== true && !appSetupId) {
 			toast.error("Please validate your token first");
 			return;
 		}
@@ -304,7 +421,7 @@ export function GitHub() {
 		}
 
 		setSaving(true);
-		setConnectionJobId(null);
+		setConnectionJob(null);
 		try {
 			const preview = await previewGitHubConnect({
 				repository_url: selectedRepo,
@@ -315,10 +432,6 @@ export function GitHub() {
 			setConnectionStrategy("");
 			setConflictDecisions({});
 			setConfirmDestructive(false);
-			toast.success("Workspace connection reviewed", {
-				description:
-					"Choose how to reconcile the reviewed files before connecting.",
-			});
 		} catch (error) {
 			toast.error("Failed to review workspace connection", {
 				description:
@@ -369,7 +482,7 @@ export function GitHub() {
 					connectionStrategy === "start_from_remote" &&
 					confirmDestructive,
 			});
-			setConnectionJobId(operation.job_id);
+			setConnectionJob(operation);
 			toast.success("GitHub connection queued", {
 				description: operation.notification_id
 					? "Progress will appear in notifications."
@@ -393,8 +506,12 @@ export function GitHub() {
 		try {
 			await disconnectMutation.mutateAsync({});
 			setDisconnected(true);
+			setConnectionId(null);
+			setAppKey("");
+			void connections.refetch();
 			setShowDisconnectConfirm(false);
-			setSavedToken(null);
+			setAppSetupId(null);
+			setUsePersonalToken(false);
 
 			// Reset all state
 			setConfig({
@@ -411,9 +528,7 @@ export function GitHub() {
 			setSelectedRepo("");
 			setSelectedBranch("main");
 
-			toast.success("GitHub integration disconnected", {
-				description: "Your credentials have been removed",
-			});
+			toast.success("Workspace Sync disconnected");
 		} catch (error) {
 			toast.error("Failed to disconnect GitHub", {
 				description:
@@ -439,101 +554,172 @@ export function GitHub() {
 	const readError = configError ? (
 		<SettingsReadError
 			resource="GitHub configuration"
-			cached={!!configData}
+			cached={false}
 			pending={configFetching}
 			onRetry={() => {
 				void refetchConfig();
 			}}
 		/>
 	) : null;
-	if (!configData) return readError;
+	if (!configData && !configError) return readError;
 
-	return (
-		<div className="space-y-6">
+	const bound = inventory?.connections.find((c) => c.workspace_bound);
+	const liveBound = bound && inventory?.access?.[bound.id];
+	const boundRepo = bound?.repositories.find(
+		(r) =>
+			r.full_name.toLowerCase() ===
+			(
+				bound.workspace_repository ??
+				config?.repo_url?.replace(/^https:\/\/github\.com\//i, "")
+			)?.toLowerCase(),
+	);
+	const connectedWithApp = !!config?.configured && config.auth_kind === "app";
+	const usingToken = usePersonalToken === true && !appSetupId;
+	const showRepositoryFields =
+		!!appSetupId || (usingToken && (tokenValid || config?.token_saved));
+
+	const blockTokenRepos = usingToken && (reposFetching || reposError);
+	const showPicker = !usingToken && !appSetupId;
+	const branchOptions = branches.map((branch) => ({
+		value: branch.name,
+		detail: branch.protected ? "Protected" : undefined,
+	}));
+	if (
+		!branchOptions.length &&
+		selectedRepo &&
+		!branchError &&
+		!loadingBranches
+	) {
+		branchOptions.push({ value: selectedBranch, detail: "New Branch" });
+	}
+
+	const appSetup = (
+		<GitHubAppSetup
+			onLoadingChange={setWorkspaceLoading}
+			onPurposeDetected={resumeAppSetup}
+			onCallbackSettled={() => setCallbackPending(false)}
+			homeScope={user?.organizationId ?? null}
+			onConnectionSaved={() => {
+				setResumedAppSetup(undefined);
+				void refreshConnections();
+				toast.success("GitHub account connected.");
+			}}
+			hideRegistration
+			inventoryPending={!inventory && !callbackPending}
+			connections={inventory?.connections}
+			initialSetup={
+				resumedAppSetup?.purpose === "workspace"
+					? resumedAppSetup
+					: undefined
+			}
+			hidden={addingConnection}
+			onSetupRemoved={() => setResumedAppSetup(undefined)}
+		/>
+	);
+	const busy = !!(
+		checking ||
+		configFetching ||
+		reposFetching ||
+		workspaceLoading ||
+		accountsLoading
+	);
+	const content = (
+		<div className="space-y-5" hidden={busy}>
 			{readError}
-			<div className="flex gap-2" aria-label="GitHub Connection Purpose">
-				<Button
-					variant={appPurpose === "workspace" ? "default" : "outline"}
-					onClick={() => setAppPurpose("workspace")}
-				>
-					Workspace Sync
-				</Button>
-				<Button
-					variant={appPurpose === "solution" ? "default" : "outline"}
-					onClick={() => setAppPurpose("solution")}
-				>
-					Solution Repositories
-				</Button>
-			</div>
-			{appPurpose === "solution" && (
-				<SolutionGitSources
-					onPurposeDetected={resumeAppSetup}
-					callbackSetup={
-						resumedAppSetup?.purpose === "solution"
-							? resumedAppSetup
-							: undefined
-					}
-				/>
-			)}
-			<Card className={appPurpose === "solution" ? "hidden" : undefined}>
+			<header className="space-y-1">
+				<h2 className="flex items-center gap-2 text-xl font-semibold">
+					<Github className="size-5" aria-hidden="true" />
+					GitHub
+				</h2>
+				<p className="text-sm text-muted-foreground">
+					Manage connected accounts and repository access.
+				</p>
+			</header>
+			<GitHubConnections
+				key={resumedAppSetup?.setup_id ?? "initial"}
+				onLoadingChange={setAccountsLoading}
+				callbackPending={callbackPending}
+				connectedSourceId={
+					resumedAppSetup?.stage === "connected"
+						? resumedAppSetup.source_id
+						: undefined
+				}
+				callbackSetup={
+					resumedAppSetup?.purpose === "solution" &&
+					resumedAppSetup.stage !== "connected"
+						? resumedAppSetup
+						: undefined
+				}
+				requestedScope={searchParams.get("scope")}
+				initialAuth={
+					searchParams.get("setup") === "solution" &&
+					searchParams.get("auth") === "token"
+						? "token"
+						: "app"
+				}
+				open={addingConnection}
+				setOpen={setAddingConnection}
+				tokenRepo={
+					!configError &&
+					!configFetching &&
+					config?.configured &&
+					!connectedWithApp
+						? config.repo_url
+						: null
+				}
+				onClose={() => {
+					if (resumedAppSetup?.purpose === "solution")
+						setResumedAppSetup(undefined);
+				}}
+			>
+				{appSetup}
+			</GitHubConnections>
+			<Card
+				hidden={
+					addingConnection ||
+					checking ||
+					configFetching ||
+					configError
+				}
+			>
 				<CardHeader>
 					<div className="flex items-center gap-2">
-						<Github className="h-5 w-5" />
-						<CardTitle
+						<GitPullRequest
+							className="size-4 text-primary"
+							aria-hidden="true"
+						/>
+						<h3
 							ref={headingRef}
 							tabIndex={-1}
-							className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							className="text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						>
-							GitHub Integration
-						</CardTitle>
+							Workspace Sync
+						</h3>
+						<GitHubHelp label="About Workspace Sync">
+							Use Source Control in the Code Editor to commit,
+							push, and pull workspace files. You can review the
+							files on both sides before connecting.
+						</GitHubHelp>
 					</div>
 					<CardDescription>
-						Connect your workspace to a GitHub repository for
-						version control and collaboration
+						{config?.configured
+							? "This repository and branch are configured for the workspace."
+							: usingToken
+								? "Validating a personal access token saves it for this workspace."
+								: !writable.length
+									? "Sync is off. Workspace Sync requires a connection with write access in this organization."
+									: "Choose a repository and branch to review before syncing."}
 					</CardDescription>
 				</CardHeader>
-				<CardContent className="space-y-6">
-					{appPurpose === "workspace" && (
-						<GitHubAppSetup
-							onPurposeDetected={resumeAppSetup}
-							initialSetup={
-								resumedAppSetup?.purpose === "workspace"
-									? resumedAppSetup
-									: undefined
-							}
-							connectedWithApp={
-								config?.auth_kind === "app" &&
-								!!config.configured
-							}
-							onMigrated={() => {
-								setAppSetupId(null);
-								void refetchConfig();
-							}}
-							onReady={(setupId, repository) => {
-								setAppSetupId(setupId);
-								setRepositories([
-									{
-										name: repository.full_name.split(
-											"/",
-										)[1],
-										full_name: repository.full_name,
-										description: null,
-										url: `https://github.com/${repository.full_name}`,
-										private: repository.private,
-									},
-								]);
-								setTokenValid(true);
-								void handleRepoSelection(
-									repository.full_name,
-									repository.default_branch,
-									setupId,
-								);
-							}}
-						/>
-					)}
-					{/* Current Status */}
-					{config?.configured ? (
+				<CardContent className="space-y-5">
+					{config?.configured && (
 						<GitHubConnectionSummary
+							accessProblem={
+								connectedWithApp &&
+								(liveBound?.status !== "verified" ||
+									liveBound.contents !== "write" ||
+									!boundRepo)
+							}
 							config={config}
 							pending={saving}
 							onDisconnect={() => {
@@ -542,9 +728,169 @@ export function GitHub() {
 								setShowDisconnectConfirm(true);
 							}}
 						/>
-					) : (
+					)}
+					{!config?.configured && !connectionJob && (
+						<div className="space-y-2">
+							<Label htmlFor="workspace-connection">
+								<GitPullRequest
+									className="size-4 text-info"
+									aria-hidden="true"
+								/>
+								Connection
+							</Label>
+							<GitHubResourceSelect
+								id="workspace-connection"
+								placeholder="Select a Connection"
+								value={
+									usingToken
+										? "pat"
+										: apps.has(appKey)
+											? appKey
+											: ""
+								}
+								disabled={saving || preparing || testingToken}
+								options={[
+									...Array.from(apps, ([value, label]) => ({
+										value,
+										label,
+									})),
+									{
+										value: "pat",
+										label: "Personal Access Token",
+										detail: "Workspace Only",
+									},
+								]}
+								onChange={(v) => {
+									setAppKey(v === "pat" ? "" : v);
+									setUsePersonalToken(v === "pat");
+									setToken("");
+									setTokenError(null);
+									const matches = writable.filter(
+										(c) => String(c.app_id ?? c.id) === v,
+									);
+									setConnectionId(
+										matches.length === 1
+											? matches[0].id
+											: null,
+									);
+
+									setAppSetupId(null);
+									void handleRepoSelection("");
+								}}
+							/>
+							{accounts.length > 1 && (
+								<>
+									<Label htmlFor="workspace-account">
+										GitHub Account
+									</Label>
+									<GitHubResourceSelect
+										id="workspace-account"
+										placeholder="Select an Account"
+										value={chosen?.id ?? ""}
+										disabled={saving || preparing}
+										options={accounts.map((c) => ({
+											value: c.id,
+											label:
+												c.installation_account ??
+												c.name ??
+												c.app_name,
+										}))}
+										onChange={(id) => {
+											setConnectionId(id);
+											setAppSetupId(null);
+											void handleRepoSelection("");
+										}}
+									/>
+								</>
+							)}
+						</div>
+					)}
+					{!config?.configured &&
+						!connectionJob &&
+						(chosen || showPicker) && (
+							<div className="space-y-2">
+								<Label htmlFor="workspace-repo">
+									<FolderGit2
+										className="size-4 text-primary"
+										aria-hidden="true"
+									/>
+									Repository
+								</Label>
+								<GitHubResourceSelect
+									id="workspace-repo"
+									placeholder={
+										chosen && !chosen.repositories.length
+											? "No Repositories Available"
+											: "Select a Repository"
+									}
+									value={selectedRepo}
+									disabled={
+										saving ||
+										preparing ||
+										!chosen?.repositories.length
+									}
+									options={(chosen?.repositories ?? []).map(
+										(r) => ({
+											value: r.full_name,
+										}),
+									)}
+									onChange={async (value) => {
+										if (!chosen) return;
+										const repo = chosen.repositories.find(
+											(r) => r.full_name === value,
+										);
+										if (!repo) return;
+										setConnectionId(chosen.id);
+										setPreparing(true);
+										setAppSetupId(null);
+										void handleRepoSelection("");
+										try {
+											const setup =
+												await prepareWorkspaceConnection(
+													chosen.id,
+													value,
+												);
+											setAppSetupId(setup.setup_id);
+											await handleRepoSelection(
+												value,
+												repo.default_branch,
+												setup.setup_id,
+											);
+										} catch (error) {
+											toast.error(
+												getErrorMessage(
+													error,
+													"Could not verify workspace access.",
+												),
+											);
+										} finally {
+											setPreparing(false);
+										}
+									}}
+								/>
+							</div>
+						)}
+					{chosen &&
+						!chosen.repositories.length &&
+						!connectionJob && (
+							<p className="text-sm text-muted-foreground">
+								Manage repository access on GitHub for{" "}
+								{chosen.installation_account ?? chosen.name}.
+							</p>
+						)}
+
+					{connectionJob && !config?.configured && (
+						<p
+							role="status"
+							className="text-sm text-muted-foreground"
+						>
+							Connection queued. Follow its progress in
+							notifications.
+						</p>
+					)}
+					{!config?.configured && !connectionJob && (
 						<>
-							{!appSetupId && (
+							{usingToken && (
 								<GitHubTokenField
 									value={token}
 									saved={!!config?.token_saved}
@@ -563,11 +909,15 @@ export function GitHub() {
 								/>
 							)}
 
-							{/* Repository Selection - always show if token is valid or saved */}
-							{(tokenValid || config?.token_saved) && (
+							{/* GitHub App setup owns its repository field. */}
+							{showRepositoryFields && !appSetupId && !chosen && (
 								<div className="space-y-2">
 									<div className="flex items-center justify-between gap-3">
 										<Label htmlFor="repository">
+											<FolderGit2
+												className="size-4 text-primary"
+												aria-hidden="true"
+											/>
 											Repository
 										</Label>
 										{!appSetupId &&
@@ -589,39 +939,43 @@ export function GitHub() {
 									</div>
 									<GitHubResourceSelect
 										id="repository"
-										value={selectedRepo}
+										value={
+											blockTokenRepos ? "" : selectedRepo
+										}
 										onChange={(value) => {
 											void handleRepoSelection(value);
 										}}
 										placeholder={
-											reposFetching &&
-											repositories.length === 0
+											reposFetching
 												? "Loading repositories…"
-												: "Select a repository"
+												: reposError
+													? "Repositories Unavailable"
+													: "Select a repository"
 										}
-										disabled={
-											saving ||
-											(repositories.length === 0 &&
-												(reposFetching || reposError))
+										disabled={saving || blockTokenRepos}
+										options={
+											blockTokenRepos
+												? []
+												: repositories.map((repo) => ({
+														value: repo.full_name,
+														detail: repo.private
+															? "Private"
+															: undefined,
+													}))
 										}
-										options={repositories.map((repo) => ({
-											value: repo.full_name,
-											detail: repo.private
-												? "Private"
-												: undefined,
-										}))}
 									/>
-									{reposError && (
+									{usingToken && reposError && (
 										<SettingsReadError
 											resource="GitHub repositories"
-											cached={repositories.length > 0}
+											cached={false}
 											pending={reposFetching}
 											onRetry={() => {
 												void refetchRepos();
 											}}
 										/>
 									)}
-									{!reposError &&
+									{usingToken &&
+										!reposError &&
 										!reposFetching &&
 										repositories.length === 0 && (
 											<p className="text-sm text-muted-foreground">
@@ -633,70 +987,73 @@ export function GitHub() {
 								</div>
 							)}
 
-							{/* Branch Selection - always show if repo selected */}
-							{(tokenValid || config?.token_saved) && (
-								<div className="space-y-2">
-									<Label htmlFor="branch">Branch</Label>
-									<GitHubResourceSelect
-										id="branch"
-										value={selectedBranch}
-										onChange={(branch) => {
-											setSelectedBranch(branch);
-											setConnectionPreview(null);
-											setConnectionJobId(null);
-										}}
-										placeholder="Select a branch"
-										loading={loadingBranches}
-										disabled={
-											!selectedRepo ||
-											branchError ||
-											saving
-										}
-										options={branches.map((branch) => ({
-											value: branch.name,
-											detail: branch.protected
-												? "Protected"
-												: undefined,
-										}))}
-									/>
-									{branchError && (
-										<SettingsReadError
-											resource="repository branches"
-											cached={false}
-											pending={loadingBranches}
-											onRetry={() => {
-												void handleRepoSelection(
-													selectedRepo,
-													selectedBranch,
-												);
+							{!blockTokenRepos &&
+								(showRepositoryFields || showPicker) && (
+									<div className="space-y-2">
+										<Label htmlFor="branch">
+											<GitBranch
+												className="size-4 text-primary"
+												aria-hidden="true"
+											/>
+											Branch
+										</Label>
+										<GitHubResourceSelect
+											id="branch"
+											value={
+												selectedRepo
+													? selectedBranch
+													: ""
+											}
+											onChange={(branch) => {
+												setSelectedBranch(branch);
+												setConnectionPreview(null);
+												setConnectionJob(null);
 											}}
+											placeholder={
+												loadingBranches
+													? "Loading Branches…"
+													: "Select a Branch"
+											}
+											loading={loadingBranches}
+											disabled={
+												!selectedRepo ||
+												branchError ||
+												saving
+											}
+											options={branchOptions}
 										/>
-									)}
-									{!selectedRepo && (
-										<p className="text-xs text-muted-foreground">
-											Select a repository first
-										</p>
-									)}
-								</div>
-							)}
+										{branchError && (
+											<SettingsReadError
+												resource="repository branches"
+												cached={false}
+												pending={loadingBranches}
+												onRetry={() => {
+													void handleRepoSelection(
+														selectedRepo,
+														selectedBranch,
+													);
+												}}
+											/>
+										)}
+										{!selectedRepo && (
+											<p className="text-xs text-muted-foreground">
+												Select a repository first
+											</p>
+										)}
+									</div>
+								)}
 
-							{connectionJobId && (
-								<p
-									role="status"
-									className="text-sm text-muted-foreground"
-								>
-									Connection queued. Follow its progress in
-									notifications.
-								</p>
-							)}
-
-							{connectionPreview && (
+							{!blockTokenRepos && connectionPreview && (
 								<section
 									aria-label="Review workspace connection"
 									className="space-y-4 rounded-[var(--bf-radius-control)] border border-border/70 bg-muted/20 p-4"
 								>
 									<div className="space-y-1">
-										<h3 className="font-medium">
+										<h3 className="flex items-center gap-2 font-medium">
+											<ClipboardCheck
+												className="size-4 text-primary"
+												aria-hidden="true"
+											/>
 											Review workspace connection
 										</h3>
 										<p className="text-sm text-muted-foreground">
@@ -746,17 +1103,17 @@ export function GitHub() {
 											)
 										}
 										aria-label="Connection strategy"
-										className="space-y-2"
 									>
-										<div className="flex gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3">
+										<label
+											htmlFor="publish-local"
+											className={strategyChoice}
+										>
 											<RadioGroupItem
+												className="shrink-0"
 												value="publish_local"
 												id="publish-local"
 											/>
-											<Label
-												htmlFor="publish-local"
-												className="space-y-1"
-											>
+											<span className="space-y-1">
 												<span>
 													Publish local workspace
 												</span>
@@ -766,42 +1123,44 @@ export function GitHub() {
 													unavailable when the remote
 													branch already has content.
 												</span>
-											</Label>
-										</div>
-										<div className="flex gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3">
+											</span>
+										</label>
+										<label
+											htmlFor="start-from-remote"
+											className={strategyChoice}
+										>
 											<RadioGroupItem
+												className="shrink-0"
 												value="start_from_remote"
 												id="start-from-remote"
 											/>
-											<Label
-												htmlFor="start-from-remote"
-												className="space-y-1"
-											>
+											<span className="space-y-1">
 												<span>Start from remote</span>
 												<span className="block text-xs font-normal text-muted-foreground">
 													Replaces reviewed local-only
 													files with the remote
 													branch.
 												</span>
-											</Label>
-										</div>
-										<div className="flex gap-3 rounded-[var(--bf-radius-control)] border border-border/70 p-3">
+											</span>
+										</label>
+										<label
+											htmlFor="reconcile"
+											className={strategyChoice}
+										>
 											<RadioGroupItem
+												className="shrink-0"
 												value="reconcile"
 												id="reconcile"
 											/>
-											<Label
-												htmlFor="reconcile"
-												className="space-y-1"
-											>
+											<span className="space-y-1">
 												<span>Reconcile both</span>
 												<span className="block text-xs font-normal text-muted-foreground">
 													Keeps both sides where
 													possible and asks you to
 													choose every conflict.
 												</span>
-											</Label>
-										</div>
+											</span>
+										</label>
 									</RadioGroup>
 
 									{connectionStrategy ===
@@ -875,38 +1234,44 @@ export function GitHub() {
 																aria-label={`Decision for ${item.path}`}
 																className="grid grid-cols-1 gap-2 sm:grid-cols-2"
 															>
-																<div className="flex items-center gap-2">
+																<label
+																	htmlFor={`local-${item.path}`}
+																	className={
+																		conflictChoice
+																	}
+																>
 																	<RadioGroupItem
+																		className="shrink-0"
 																		value="local"
 																		id={`local-${item.path}`}
 																	/>
-																	<Label
-																		htmlFor={`local-${item.path}`}
-																		className="font-normal"
-																	>
+																	<span className="min-w-0 font-normal [overflow-wrap:anywhere]">
 																		Keep
 																		local:{" "}
 																		{
 																			item.path
 																		}
-																	</Label>
-																</div>
-																<div className="flex items-center gap-2">
+																	</span>
+																</label>
+																<label
+																	htmlFor={`remote-${item.path}`}
+																	className={
+																		conflictChoice
+																	}
+																>
 																	<RadioGroupItem
+																		className="shrink-0"
 																		value="remote"
 																		id={`remote-${item.path}`}
 																	/>
-																	<Label
-																		htmlFor={`remote-${item.path}`}
-																		className="font-normal"
-																	>
+																	<span className="min-w-0 font-normal [overflow-wrap:anywhere]">
 																		Keep
 																		remote:{" "}
 																		{
 																			item.path
 																		}
-																	</Label>
-																</div>
+																	</span>
+																</label>
 															</RadioGroup>
 														</div>
 													))}
@@ -958,67 +1323,40 @@ export function GitHub() {
 								</section>
 							)}
 
-							{/* Review Button */}
-							<div className="flex justify-end">
-								<Button
-									onClick={handleConfigure}
-									className="min-h-11 w-full sm:w-auto"
-									disabled={
-										saving ||
-										testingToken ||
-										loadingBranches ||
-										branchError ||
-										!selectedRepo ||
-										(!appSetupId &&
-											!config?.token_saved &&
-											!token.trim()) ||
-										(!appSetupId &&
-											!config?.token_saved &&
-											tokenValid !== true)
-									}
-								>
-									{saving ? (
-										<>
-											<Loader2 className="h-4 w-4 mr-2 animate-spin motion-reduce:animate-none" />
-											Reviewing...
-										</>
-									) : (
-										<>
-											<Github className="h-4 w-4 mr-2" />
-											Review connection
-										</>
-									)}
-								</Button>
-							</div>
+							{!blockTokenRepos &&
+								showRepositoryFields &&
+								!connectionPreview && (
+									<div className="flex justify-end">
+										<Button
+											onClick={handleConfigure}
+											className="min-h-11 w-full sm:w-auto"
+											disabled={
+												saving ||
+												testingToken ||
+												loadingBranches ||
+												branchError ||
+												!selectedRepo ||
+												(!appSetupId &&
+													!config?.token_saved &&
+													tokenValid !== true)
+											}
+										>
+											{saving ? (
+												<>
+													<Loader2 className="h-4 w-4 mr-2 animate-spin motion-reduce:animate-none" />
+													Reviewing...
+												</>
+											) : (
+												<>
+													<Github className="h-4 w-4 mr-2" />
+													Review connection
+												</>
+											)}
+										</Button>
+									</div>
+								)}
 						</>
 					)}
-				</CardContent>
-			</Card>
-
-			{/* Additional Information */}
-			<Card>
-				<CardHeader>
-					<CardTitle className="text-base">How it works</CardTitle>
-				</CardHeader>
-				<CardContent className="space-y-2 text-sm text-muted-foreground">
-					<p>
-						Once configured, your workspace will be synced with the
-						selected GitHub repository:
-					</p>
-					<ul className="list-disc list-inside space-y-1 ml-2">
-						<li>
-							Use the <strong>Source Control</strong> panel in the
-							Code Editor to view changes
-						</li>
-						<li>
-							Commit and push changes directly from the editor
-						</li>
-						<li>
-							Pull updates from GitHub to keep your workspace in
-							sync
-						</li>
-						<li>Resolve merge conflicts with inline tools</li>
-					</ul>
 				</CardContent>
 			</Card>
 
@@ -1050,5 +1388,19 @@ export function GitHub() {
 				}}
 			/>
 		</div>
+	);
+	return (
+		<>
+			{busy && (
+				<div
+					role="status"
+					className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground"
+				>
+					<Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+					Checking GitHub access…
+				</div>
+			)}
+			{content}
+		</>
 	);
 }

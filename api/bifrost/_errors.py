@@ -5,6 +5,8 @@ The SDK and the platform share these classes: ``src.sdk.errors`` re-exports
 them, so ``bifrost.UserError`` is the class the engine catches in both modes.
 """
 
+from typing import Any
+
 
 class UserError(Exception):
     """
@@ -36,6 +38,16 @@ class UserError(Exception):
         >>>     raise UserError(f"Failed to create ticket: {response.error}")
     """
     pass
+
+
+class NeedsReauthError(UserError):
+    """A user action is required before an integration-backed workflow can run."""
+
+    error_type = "needs_reauth"
+
+    def __init__(self, message: str, metadata: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.metadata = metadata
 
 
 class WorkflowError(Exception):

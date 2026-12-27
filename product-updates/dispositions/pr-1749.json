@@ -1,0 +1,17 @@
+{
+  "key": "pr:1749",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Starlette and python-multipart dependency security updates for API request and form handling.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1749",
+      "https://github.com/advisories/GHSA-82w8-qh3p-5jfq"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1749"
+  }
+}

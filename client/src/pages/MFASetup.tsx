@@ -30,6 +30,7 @@ import {
 	AlertCircle,
 } from "lucide-react";
 import { QRCode } from "@/components/ui/QRCode";
+import { downloadRecoveryCodes } from "@/components/auth/downloadRecoveryCodes";
 import { toast } from "sonner";
 
 type SetupStep = "setup" | "verify" | "recovery-codes";
@@ -241,24 +242,8 @@ export function MFASetup() {
 		}
 	};
 
-	const downloadRecoveryCodes = () => {
-		const text = `Bifrost Recovery Codes
-Generated: ${new Date().toISOString()}
-
-These codes can be used to access your account if you lose your authenticator device.
-Each code can only be used once.
-
-${recoveryCodes.join("\n")}
-
-Keep these codes in a secure location.
-`;
-		const blob = new Blob([text], { type: "text/plain" });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement("a");
-		a.href = url;
-		a.download = "bifrost-recovery-codes.txt";
-		a.click();
-		URL.revokeObjectURL(url);
+	const handleDownloadCodes = () => {
+		downloadRecoveryCodes(recoveryCodes);
 		setRecoveryFeedback("Recovery codes downloaded.");
 	};
 
@@ -486,7 +471,7 @@ Keep these codes in a secure location.
 								<Button
 									variant="outline"
 									className="min-h-11 flex-1"
-									onClick={downloadRecoveryCodes}
+									onClick={handleDownloadCodes}
 								>
 									<Download className="h-4 w-4 mr-2" />
 									Download
@@ -530,5 +515,3 @@ Keep these codes in a secure location.
 		</div>
 	);
 }
-
-export default MFASetup;

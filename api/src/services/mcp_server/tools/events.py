@@ -22,36 +22,13 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
-
-
-def _rest_error(action: str, status_code: int, body: Any) -> ToolResult:
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if isinstance(detail, dict):
-        message = detail.get("message") or detail.get("detail")
-    else:
-        message = detail
-    return error_result(
-        str(message) if message else f"{action} failed: HTTP {status_code}",
-        {"status_code": status_code, "body": body},
-    )
-
-
-async def _resolve_ref(context: Any, kind: str, value: str) -> str:
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        return await RefResolver(http).resolve(kind, value)  # type: ignore[arg-type]
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_ref,
+    rest_client,
+    rest_error,
+)
 
 
 def _build_schedule_config(
@@ -83,7 +60,7 @@ async def _build_webhook_config(
     if adapter_name is not None:
         webhook["adapter_name"] = adapter_name
     if integration_ref is not None:
-        webhook["integration_id"] = await _resolve_ref(context, "integration", integration_ref)
+        webhook["integration_id"] = await resolve_ref(context, "integration", integration_ref)
     if config is not None:
         webhook["config"] = config
     return webhook
@@ -125,7 +102,7 @@ async def bifrost_event_source_list(
         params["scope"] = scope
     status_code, body = await call_rest(context, "GET", "/api/events/sources", params=params)
     if status_code != 200:
-        return _rest_error("List Event Sources", status_code, body)
+        return rest_error("List Event Sources", status_code, body)
     items = body.get("items") if isinstance(body, dict) else None
     items = items if isinstance(items, list) else []
     return success_result(f"Found {len(items)} event source(s)", {"sources": items, "count": len(items)})
@@ -137,13 +114,13 @@ async def bifrost_event_source_get(context: Any, source_ref: str) -> ToolResult:
     if not source_ref:
         return error_result("source_ref is required")
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
     except Exception as exc:
-        return error_result(f"could not resolve event source {source_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve event source {source_ref!r}", ref_error_payload(exc))
 
     status_code, body = await call_rest(context, "GET", f"/api/events/sources/{source_id}")
     if status_code != 200:
-        return _rest_error("Get Event Source", status_code, body)
+        return rest_error("Get Event Source", status_code, body)
     payload = body if isinstance(body, dict) else {"body": body}
     return success_result(f"Event source: {payload.get('name', source_id)}", payload)
 
@@ -174,11 +151,11 @@ async def bifrost_event_source_create(
         if webhook is not None:
             body["webhook"] = webhook
     except Exception as exc:
-        return error_result(f"invalid Event Source input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid Event Source input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "POST", "/api/events/sources", json_body=body)
     if status_code not in (200, 201):
-        return _rest_error("Create Event Source", status_code, resp)
+        return rest_error("Create Event Source", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Created event source: {payload.get('name', name)}", payload)
 
@@ -208,7 +185,7 @@ async def bifrost_event_source_update(
     if not source_ref:
         return error_result("source_ref is required")
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
         fields = {"name": name, "is_active": is_active}
         body = await _assemble_event_source_body(context, fields, is_update=True, scope=scope)
         schedule = _build_schedule_config(cron_expression, timezone, schedule_enabled)
@@ -218,7 +195,7 @@ async def bifrost_event_source_update(
         if webhook is not None:
             body["webhook"] = webhook
     except Exception as exc:
-        return error_result(f"invalid Event Source input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid Event Source input: {exc}", ref_error_payload(exc))
     if not body:
         return error_result("No updates provided")
 
@@ -226,7 +203,7 @@ async def bifrost_event_source_update(
         context, "PATCH", f"/api/events/sources/{source_id}", json_body=body
     )
     if status_code != 200:
-        return _rest_error("Update Event Source", status_code, resp)
+        return rest_error("Update Event Source", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Updated event source: {payload.get('name', source_id)}", payload)
 
@@ -237,13 +214,13 @@ async def bifrost_event_source_delete(context: Any, source_ref: str) -> ToolResu
     if not source_ref:
         return error_result("source_ref is required")
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
     except Exception as exc:
-        return error_result(f"could not resolve event source {source_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve event source {source_ref!r}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "DELETE", f"/api/events/sources/{source_id}")
     if status_code not in (200, 204):
-        return _rest_error("Delete Event Source", status_code, resp)
+        return rest_error("Delete Event Source", status_code, resp)
     return success_result(f"Deleted event source {source_id}", {"deleted": source_id})
 
 
@@ -253,15 +230,15 @@ async def bifrost_event_subscription_list(context: Any, source_ref: str) -> Tool
     if not source_ref:
         return error_result("source_ref is required")
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
     except Exception as exc:
-        return error_result(f"could not resolve event source {source_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve event source {source_ref!r}", ref_error_payload(exc))
 
     status_code, body = await call_rest(
         context, "GET", f"/api/events/sources/{source_id}/subscriptions"
     )
     if status_code != 200:
-        return _rest_error("List Event Subscriptions", status_code, body)
+        return rest_error("List Event Subscriptions", status_code, body)
     items = body.get("items") if isinstance(body, dict) else None
     items = items if isinstance(items, list) else []
     return success_result(
@@ -279,15 +256,15 @@ async def bifrost_event_subscription_get(
     if not subscription_id:
         return error_result("subscription_id is required")
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
     except Exception as exc:
-        return error_result(f"could not resolve event source {source_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve event source {source_ref!r}", ref_error_payload(exc))
 
     status_code, body = await call_rest(
         context, "GET", f"/api/events/sources/{source_id}/subscriptions/{subscription_id}"
     )
     if status_code != 200:
-        return _rest_error("Get Event Subscription", status_code, body)
+        return rest_error("Get Event Subscription", status_code, body)
     payload = body if isinstance(body, dict) else {"body": body}
     return success_result(f"Event subscription {subscription_id}", payload)
 
@@ -312,7 +289,7 @@ async def bifrost_event_subscription_create(
     from src.models.contracts.events import EventSubscriptionCreate
 
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
         fields = {
             "target_type": target_type,
             "workflow_id": workflow_id,
@@ -325,13 +302,13 @@ async def bifrost_event_subscription_create(
             resolver = RefResolver(http)
             body = await assemble_body(EventSubscriptionCreate, fields, resolver=resolver)
     except Exception as exc:
-        return error_result(f"invalid Event Subscription input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid Event Subscription input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context, "POST", f"/api/events/sources/{source_id}/subscriptions", json_body=body
     )
     if status_code not in (200, 201):
-        return _rest_error("Create Event Subscription", status_code, resp)
+        return rest_error("Create Event Subscription", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Created event subscription {payload.get('id', '')}", payload)
 
@@ -357,7 +334,7 @@ async def bifrost_event_subscription_update(
     from src.models.contracts.events import EventSubscriptionUpdate
 
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
         fields = {
             "event_type": event_type,
             "filter_expression": filter_expression,
@@ -368,7 +345,7 @@ async def bifrost_event_subscription_update(
             resolver = RefResolver(http)
             body = await assemble_body(EventSubscriptionUpdate, fields, resolver=resolver)
     except Exception as exc:
-        return error_result(f"invalid Event Subscription input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid Event Subscription input: {exc}", ref_error_payload(exc))
     if not body:
         return error_result("No updates provided")
 
@@ -379,7 +356,7 @@ async def bifrost_event_subscription_update(
         json_body=body,
     )
     if status_code != 200:
-        return _rest_error("Update Event Subscription", status_code, resp)
+        return rest_error("Update Event Subscription", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Updated event subscription {subscription_id}", payload)
 
@@ -394,15 +371,15 @@ async def bifrost_event_subscription_delete(
     if not subscription_id:
         return error_result("subscription_id is required")
     try:
-        source_id = await _resolve_ref(context, "event_source", source_ref)
+        source_id = await resolve_ref(context, "event_source", source_ref)
     except Exception as exc:
-        return error_result(f"could not resolve event source {source_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve event source {source_ref!r}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context, "DELETE", f"/api/events/sources/{source_id}/subscriptions/{subscription_id}"
     )
     if status_code not in (200, 204):
-        return _rest_error("Delete Event Subscription", status_code, resp)
+        return rest_error("Delete Event Subscription", status_code, resp)
     return success_result(f"Deleted event subscription {subscription_id}", {"deleted": subscription_id})
 
 
@@ -411,7 +388,7 @@ async def bifrost_event_webhook_adapter_list(context: Any) -> ToolResult:
     ``GET /api/events/adapters`` (platform admin only)."""
     status_code, body = await call_rest(context, "GET", "/api/events/adapters")
     if status_code != 200:
-        return _rest_error("List Webhook Adapters", status_code, body)
+        return rest_error("List Webhook Adapters", status_code, body)
     adapters = body.get("adapters") if isinstance(body, dict) else None
     adapters = adapters if isinstance(adapters, list) else []
     return success_result(f"Found {len(adapters)} webhook adapter(s)", {"adapters": adapters})

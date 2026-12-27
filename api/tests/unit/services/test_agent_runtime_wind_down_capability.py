@@ -1,15 +1,19 @@
 """Provider-boundary coverage for the reserved final response."""
 
+from typing import Literal
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic_ai import Agent
 from pydantic_ai.messages import (
+    ModelMessage,
     ModelRequest,
     ModelResponse,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
 )
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RunUsage
 
 from src.services.agent_runtime.budgets import (
@@ -129,3 +133,57 @@ async def test_wind_down_uses_fallback_when_provider_returns_only_a_tool_call() 
     assert "configured run budget" in result.parts[0].content
     assert "Not completed: Update Ticket." in result.parts[0].content
     assert result.finish_reason == "stop"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "denied", "interrupted", "retried"])
+def test_handoff_separates_unsuccessful_returns_from_completed_tools(
+    outcome: Literal["failed", "denied", "interrupted", "retried"],
+) -> None:
+    """Framework feedback can exist even when the requested tool never ran."""
+    message = ModelRequest(parts=[
+        ToolReturnPart(
+            tool_name="read_record", tool_call_id="read", content={"id": 1},
+        ),
+        ToolReturnPart(
+            tool_name="submit_change", tool_call_id="write",
+            content="Private error detail", outcome=outcome,
+        ),
+    ])
+    text = BudgetWindDown._handoff_text(
+        request_context=MagicMock(messages=[message]),
+        pending_calls=[ToolCallPart(tool_name="run_code", args={})],
+    )
+
+    assert "Completed before the limit: Read Record." in text
+    assert "Unsuccessful attempts: Submit Change." in text
+    assert "Not completed: Run Code." in text
+    assert "Private error detail" not in text
+
+
+@pytest.mark.asyncio
+async def test_handoff_after_unregistered_call_and_successful_correction() -> None:
+    calls: list[str] = []
+
+    def read_record() -> str:
+        """Read a record."""
+        calls.append("read")
+        return "record"
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del info
+        turns = sum(isinstance(m, ModelResponse) for m in messages)
+        name = ("unknown_tool", "read_record", "submit_change")[turns]
+        return ModelResponse(parts=[ToolCallPart(name, {})])
+
+    budget = AgentRunBudget(max_requests=3)
+    agent = Agent(
+        FunctionModel(respond),
+        tools=[read_record],
+        capabilities=[BudgetWindDown(budget)],
+    )
+    result = await agent.run("Read a record.", usage_limits=budget.usage_limits())
+
+    assert calls == ["read"]
+    assert "Completed before the limit: Read Record." in result.output
+    assert "Unsuccessful attempts: Unknown Tool." in result.output
+    assert "Not completed: Submit Change." in result.output

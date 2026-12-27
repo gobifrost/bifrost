@@ -40,19 +40,6 @@ export async function listClaims(
 	return data;
 }
 
-export async function getClaim(
-	name: string,
-	options: RequestOptions = {},
-): Promise<CustomClaim> {
-	const { signal, scope } = options;
-	const { data, error } = await apiClient.GET("/api/claims/{name}", {
-		params: { path: { name }, ...(scope ? { query: { scope } } : {}) },
-		signal,
-	});
-	if (error) throw new Error(errorMessage(error, "Failed to get claim"));
-	return data;
-}
-
 export async function createClaim(
 	body: CustomClaimCreate,
 	options: RequestOptions = {},

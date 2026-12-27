@@ -208,8 +208,19 @@ async def test_read_prefers_solution_tier_over_org_and_global(monkeypatch) -> No
             ("doc.txt", "global"): b"global",
         },
     )
+    activity = AsyncMock()
+    monkeypatch.setattr("src.services.usage_metering.record_resource_activity", activity)
+    caller = _caller(org_id=None)
     result = await sdk_read_file(
-        _caller(), path="doc.txt", location="reports", scope=None
+        caller, path="doc.txt", location="reports", scope=None
+    )
+    activity.assert_awaited_once_with(
+        resource_type="file",
+        resource_id="reports",
+        organization_id=ORG_ID,
+        solution_id=SOLUTION_ID,
+        actor_id=caller.user.user_id,
+        kind="read",
     )
     assert result.content == b"own"
     assert result.binary is False
@@ -224,9 +235,13 @@ async def test_read_falls_through_tiers_in_order(monkeypatch) -> None:
     backend = _backend(
         monkeypatch, files={("doc.txt", "global"): b"shared"}
     )
+    activity = AsyncMock()
+    monkeypatch.setattr("src.services.usage_metering.record_resource_activity", activity)
     result = await sdk_read_file(
         _caller(), path="doc.txt", location="reports", scope=None
     )
+    assert activity.await_args.kwargs["organization_id"] is None
+    assert activity.await_args.kwargs["solution_id"] is None
     assert result.content == b"shared"
     assert [c.kwargs["scope"] for c in backend.read.await_args_list] == [
         str(SOLUTION_ID),
@@ -1261,8 +1276,69 @@ class TestSdkSignedUrl:
             path=resolve_s3_key("uploads", str(ORG_ID), "file.pdf"),
             content_type="application/pdf",
             expires_in=3600,
+            create_only=False,
         )
         storage.record_file_write_metadata.assert_not_awaited()
+        storage.generate_signed_download_request.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_signed_put_can_require_a_new_object(self, monkeypatch) -> None:
+        _allow_write_policy(monkeypatch)
+        storage = _storage(monkeypatch)
+
+        result = await sdk_signed_url(
+            _mutation_caller(),
+            path="file.pdf",
+            location="uploads",
+            scope=None,
+            method="PUT",
+            create_only=True,
+        )
+
+        assert result.headers == {"x-ms-blob-type": "BlockBlob"}
+        storage.generate_signed_upload_request.assert_awaited_once_with(
+            path=resolve_s3_key("uploads", str(ORG_ID), "file.pdf"),
+            content_type="application/octet-stream",
+            expires_in=600,
+            create_only=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_signed_put_unsupported_provider_is_a_bad_request(self, monkeypatch) -> None:
+        _allow_write_policy(monkeypatch)
+        storage = _storage(monkeypatch)
+        storage.generate_signed_upload_request.side_effect = ValueError(
+            "Azure signed uploads do not support create-only"
+        )
+
+        with pytest.raises(FileServiceError) as exc:
+            await sdk_signed_url(
+                _mutation_caller(),
+                path="file.pdf",
+                location="uploads",
+                scope=None,
+                method="PUT",
+                create_only=True,
+            )
+
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_signed_get_rejects_create_only_before_presigning(self, monkeypatch) -> None:
+        storage = _storage(monkeypatch)
+
+        with pytest.raises(FileServiceError) as exc:
+            await sdk_signed_url(
+                _mutation_caller(),
+                path="file.pdf",
+                location="uploads",
+                scope=None,
+                method="GET",
+                create_only=True,
+            )
+
+        assert exc.value.status_code == 400
+        storage.generate_signed_upload_request.assert_not_awaited()
         storage.generate_signed_download_request.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -1286,6 +1362,7 @@ class TestSdkSignedUrl:
             path=f"_repo/{path}",
             content_type="application/octet-stream",
             expires_in=600,
+            create_only=False,
         )
         storage.record_file_write_metadata.assert_not_awaited()
 

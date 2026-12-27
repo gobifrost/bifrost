@@ -21,10 +21,13 @@ test("an administrator configures workload identity without OAuth token controls
 		await expect(
 			page.getByRole("heading", { name: "Configure OAuth for Integration" }),
 		).toBeVisible();
-		await page.getByRole("combobox").click();
+		await page.getByRole("combobox", { name: /OAuth Flow Type/ }).click();
 		await page
 			.getByRole("option", { name: "Workload Identity" })
 			.click();
+		await expect(
+			page.getByRole("combobox", { name: "Token Endpoint Authentication" }),
+		).toHaveCount(0);
 		await page.getByLabel("Client ID (optional)").fill("runtime-client-id");
 		await page.getByLabel("Tenant ID").fill("runtime-tenant-id");
 		const helpButton = page.getByRole("button", {

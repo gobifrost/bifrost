@@ -83,11 +83,12 @@ class TestRefreshTokenClientCredentials:
 
         # Mock DB execute:
         #   1. provider lookup
-        #   2. persist-time token lookup (client_credentials branch)
+        #   2. token snapshot
+        #   3. locked token lookup
         provider_result = _make_result(mock_provider)
         token_result = _make_result(None)
 
-        mock_db.execute = AsyncMock(side_effect=[provider_result, token_result])
+        mock_db.execute = AsyncMock(side_effect=[provider_result, token_result, token_result])
         mock_db.add = MagicMock()
         mock_db.commit = AsyncMock()
 
@@ -157,12 +158,12 @@ class TestRefreshTokenClientCredentials:
         mock_provider.audience = None
 
         # Existing token
-        mock_existing_token = MagicMock(mcp_workload_owner_id=None)
+        mock_existing_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
 
         provider_result = _make_result(mock_provider)
         token_result = _make_result(mock_existing_token)
 
-        mock_db.execute = AsyncMock(side_effect=[provider_result, token_result])
+        mock_db.execute = AsyncMock(side_effect=[provider_result, token_result, token_result])
         mock_db.add = MagicMock()
         mock_db.commit = AsyncMock()
 
@@ -228,7 +229,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.audience = None
 
         # Mock stored token with refresh_token
-        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
         mock_stored_token.id = uuid4()
         mock_stored_token.encrypted_refresh_token = b"encrypted-refresh-token"
 
@@ -236,10 +237,10 @@ class TestRefreshTokenAuthorizationCode:
 
         token_for_refresh = _make_result(mock_stored_token)
 
-        # In the new adapter-shaped handler, the stored token loaded up front
-        # is the same row we persist into — no second lookup is issued.
+        # The token stays the same between the snapshot and the locked lookup.
         mock_db.execute = AsyncMock(side_effect=[
             provider_result,
+            token_for_refresh,
             token_for_refresh,
         ])
         mock_db.commit = AsyncMock()
@@ -266,7 +267,7 @@ class TestRefreshTokenAuthorizationCode:
             result = await sdk_integrations_refresh_token(request, mock_user, mock_db)
 
         assert result.access_token == "refreshed-ms-token"
-        token_query = str(mock_db.execute.call_args_list[1].args[0])
+        token_query = str(mock_db.execute.call_args_list[2].args[0])
         assert "FOR UPDATE" in token_query
         mock_instance.refresh_access_token.assert_called_once()
 
@@ -312,14 +313,14 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.status_message = "Waiting for user to complete authorization"
         mock_provider.last_token_refresh = None
 
-        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
         mock_stored_token.id = uuid4()
         mock_stored_token.encrypted_refresh_token = b"encrypted-refresh-token"
 
         provider_result = _make_result(mock_provider)
         token_result = _make_result(mock_stored_token)
 
-        mock_db.execute = AsyncMock(side_effect=[provider_result, token_result])
+        mock_db.execute = AsyncMock(side_effect=[provider_result, token_result, token_result])
         mock_db.commit = AsyncMock()
         mock_db.add = MagicMock()
 
@@ -383,7 +384,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.audience = None
 
         # Token with no refresh_token
-        mock_stored_token = MagicMock(mcp_workload_owner_id=None)
+        mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
         mock_stored_token.encrypted_refresh_token = None
 
         provider_result = _make_result(mock_provider)
@@ -392,6 +393,7 @@ class TestRefreshTokenAuthorizationCode:
 
         mock_db.execute = AsyncMock(side_effect=[
             provider_result,
+            token_result,
             token_result,
         ])
 

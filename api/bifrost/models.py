@@ -52,6 +52,7 @@ class UserPublic(BaseModel):
     mfa_enabled: bool
     created_at: datetime | None
     updated_at: datetime | None
+    identity_kind: str | None = None
     invite_status: str = "active"
     registration_url: str | None = None
 
@@ -62,6 +63,7 @@ class FormPublic(BaseModel):
     id: str
     name: str
     description: str | None = None
+    show_execution_after_signed_embed: bool = False
     confirmation_markdown: str
     workflow_id: str | None
     launch_workflow_id: str | None
@@ -125,10 +127,13 @@ class WorkflowExecution(BaseModel):
     executed_by: str | None
     executed_by_name: str | None
     status: str
+    payload_archived: bool = False
     input_data: dict | None = None
     result: Any = None
     result_type: str | None
     error_message: str | None
+    error_type: str | None = None
+    details: dict[str, Any] | None = None
     duration_ms: int | None
     started_at: datetime | None
     completed_at: datetime | None
@@ -145,7 +150,6 @@ class AgentConversationAddress(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     subject: str | None = Field(default=None, min_length=1, max_length=256)
-    connection_id: str = Field(min_length=1, max_length=256)
     tenant_id: str = Field(min_length=1, max_length=256)
     external_conversation_id: str = Field(min_length=1, max_length=512)
     root_message_id: str | None = Field(default=None, min_length=1, max_length=512)
@@ -157,25 +161,51 @@ class AgentConversationAddress(BaseModel):
         return self
 
 
-class AgentReceiveRequest(BaseModel):
+class ThreadTrigger(BaseModel):
+    """Trusted conversation turn that directly launched an agent workflow tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: AgentConversationAddress
+    external_message_id: str
+    organization_id: str | None = None
+
+
+class ThreadAppendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     address: AgentConversationAddress
     external_message_id: str = Field(min_length=1, max_length=512)
-    author_user_id: UUID
     content: str = Field(min_length=1, max_length=100_000)
-    agent_name: str | None = Field(default=None, min_length=1, max_length=255)
-    input_request_id: UUID | None = None
-    reply_workflow_id: UUID | None = None
+    author: str | None = Field(default=None, max_length=512)
+    sent: bool = False
     organization_id: UUID | None = None
-    respondent_user_id: UUID | None = None
+    input_request_id: UUID | None = None
 
 
-class AgentReceiveReceipt(BaseModel):
-    receipt_id: str
-    conversation_id: str
-    run_id: str | None
+class ThreadAppendResponse(BaseModel):
+    thread_id: str
+    message_id: str
     duplicate: bool = False
+
+
+class ThreadGrantPublic(BaseModel):
+    id: str
+    user_id: str | None = None
+    role_id: str | None = None
+    granted_by_user_id: str
+    created_at: datetime
+
+
+class ThreadPublic(BaseModel):
+    id: str
+    address: dict
+    owner_id: str
+    organization_id: str | None = None
+    status: Literal["open", "waiting", "done"]
+    assignee_user_id: str | None = None
+    grants: list[ThreadGrantPublic] = Field(default_factory=list)
+    read_only: bool
 
 
 class AgentAddressedResult(BaseModel):
@@ -193,6 +223,7 @@ class AgentRunHandle(BaseModel):
     run_id: str
     status: Literal["queued"] = "queued"
     run_as_user_id: str | None = None
+    receipt_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AgentRunPending(BaseModel):
@@ -267,6 +298,7 @@ class OAuthCredentials(BaseModel):
     access_token: str | None
     refresh_token: str | None
     expires_at: str | None
+    personal: bool = False
 
     async def refresh(self) -> "OAuthCredentials":
         """Fetch a fresh OAuth token from the provider.
@@ -294,10 +326,13 @@ class OAuthCredentials(BaseModel):
         from ._context import register_secret
 
         client = get_client()
+        payload: dict[str, Any] = {"connection_name": self.connection_name}
+        if self.personal:
+            payload["personal"] = True
         response = await client.engine_request(
             "POST",
             "/api/sdk/integrations/refresh_token",
-            json={"connection_name": self.connection_name},
+            json=payload,
         )
 
         if response.status_code != 200:
@@ -325,6 +360,27 @@ class IntegrationMappingResponse(BaseModel):
     config: dict
     created_at: datetime
     updated_at: datetime
+
+
+class ConnectionFieldSource(BaseModel):
+    """Where an administrative connection field was resolved from.
+
+    Effective values are intentionally absent: this is provenance only.
+    """
+
+    key: str
+    label: str
+    managed: bool
+    source: Literal["override", "mapping", "personal", "missing"]
+
+
+class ConnectionFieldInspection(BaseModel):
+    """Non-secret override values and provenance for one connection."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    connection_field_overrides: dict[str, str] = Field(default_factory=dict)
+    connection_field_sources: list[ConnectionFieldSource] = Field(default_factory=list)
 
 
 class IntegrationMappingFindReceipt(BaseModel):
@@ -456,6 +512,20 @@ class DocumentList(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class DocumentCountGroup(BaseModel):
+    """One value bucket from a grouped document count."""
+
+    value: str
+    count: int
+
+
+class DocumentCountResult(BaseModel):
+    """Grouped document-count result for a single table."""
+
+    table_id: UUID
+    groups: list[DocumentCountGroup]
 
 
 class BatchResult(BaseModel):

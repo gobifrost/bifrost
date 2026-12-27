@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Literal
 
 import pydantic_core
@@ -280,24 +281,29 @@ class ObservedModel(WrapperModel):
                 raise
             return self._local_token_estimate(messages, model_request_parameters)
 
+    def _call_event(
+        self,
+        messages: list[ModelMessage],
+        model_request_parameters: ModelRequestParameters,
+    ) -> partial[ModelCallEvent]:
+        """Bind the fields shared by every lifecycle event of one model call."""
+        return partial(
+            ModelCallEvent,
+            messages_count=len(messages),
+            tools_count=len(model_request_parameters.function_tools),
+            context_breakdown=self._context_breakdown(messages, model_request_parameters),
+            billing_provider=self._billing_provider,
+            request_model=self.wrapped.model_name,
+        )
+
     async def request(
         self,
         messages: list[ModelMessage],
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        tools_count = len(model_request_parameters.function_tools)
-        context_breakdown = self._context_breakdown(messages, model_request_parameters)
-        await self._observer(
-            ModelCallEvent(
-                type="request",
-                messages_count=len(messages),
-                tools_count=tools_count,
-                context_breakdown=context_breakdown,
-                billing_provider=self._billing_provider,
-                request_model=self.wrapped.model_name,
-            )
-        )
+        call_event = self._call_event(messages, model_request_parameters)
+        await self._observer(call_event(type="request"))
         started = time.monotonic()
         try:
             with ai_retry_context(
@@ -312,29 +318,19 @@ class ObservedModel(WrapperModel):
                 )
         except Exception as exc:
             await self._observer(
-                ModelCallEvent(
+                call_event(
                     type="error",
-                    messages_count=len(messages),
-                    tools_count=tools_count,
                     duration_ms=int((time.monotonic() - started) * 1_000),
                     error=str(exc),
-                    context_breakdown=context_breakdown,
-                    billing_provider=self._billing_provider,
-                    request_model=self.wrapped.model_name,
                 )
             )
             raise
 
         await self._observer(
-            ModelCallEvent(
+            call_event(
                 type="response",
-                messages_count=len(messages),
-                tools_count=tools_count,
                 duration_ms=int((time.monotonic() - started) * 1_000),
                 response=response,
-                context_breakdown=context_breakdown,
-                billing_provider=self._billing_provider,
-                request_model=self.wrapped.model_name,
             )
         )
         return response
@@ -349,18 +345,8 @@ class ObservedModel(WrapperModel):
     ) -> AsyncGenerator[StreamedResponse]:
         """Observe streamed requests after the provider stream is exhausted."""
 
-        tools_count = len(model_request_parameters.function_tools)
-        context_breakdown = self._context_breakdown(messages, model_request_parameters)
-        await self._observer(
-            ModelCallEvent(
-                type="request",
-                messages_count=len(messages),
-                tools_count=tools_count,
-                context_breakdown=context_breakdown,
-                billing_provider=self._billing_provider,
-                request_model=self.wrapped.model_name,
-            )
-        )
+        call_event = self._call_event(messages, model_request_parameters)
+        await self._observer(call_event(type="request"))
         started = time.monotonic()
         try:
             with ai_retry_context(
@@ -384,28 +370,18 @@ class ObservedModel(WrapperModel):
             response = response_stream.get()
         except Exception as exc:
             await self._observer(
-                ModelCallEvent(
+                call_event(
                     type="error",
-                    messages_count=len(messages),
-                    tools_count=tools_count,
                     duration_ms=int((time.monotonic() - started) * 1_000),
                     error=str(exc),
-                    context_breakdown=context_breakdown,
-                    billing_provider=self._billing_provider,
-                    request_model=self.wrapped.model_name,
                 )
             )
             raise
 
         await self._observer(
-            ModelCallEvent(
+            call_event(
                 type="response",
-                messages_count=len(messages),
-                tools_count=tools_count,
                 duration_ms=int((time.monotonic() - started) * 1_000),
                 response=response,
-                context_breakdown=context_breakdown,
-                billing_provider=self._billing_provider,
-                request_model=self.wrapped.model_name,
             )
         )

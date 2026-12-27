@@ -10,7 +10,9 @@ import {
 } from "@/components/ui/dialog";
 import { Loader2 } from "lucide-react";
 import { ConfigFieldInput } from "./ConfigFieldInput";
+import { ConnectionFieldOverrides } from "@/components/connections/ConnectionFieldOverrides";
 import type { ConfigSchemaItem } from "@/services/integrations";
+import type { components } from "@/lib/v1";
 import { IntegrationSetupNotesContext } from "./IntegrationSetupNotes";
 
 interface OrgConfigDialogProps {
@@ -21,7 +23,12 @@ interface OrgConfigDialogProps {
 	configSchema: ConfigSchemaItem[];
 	/** The org's current config overrides (only keys that have explicit overrides) */
 	currentConfig: Record<string, unknown>;
-	onSave: (config: Record<string, unknown>) => Promise<void>;
+	connectionFields?: components["schemas"]["ConnectionField"][];
+	currentConnectionFieldOverrides?: Record<string, string>;
+	onSave: (
+		config: Record<string, unknown>,
+		connectionFieldOverrides: Record<string, string>,
+	) => Promise<void>;
 	notes?: string | null;
 }
 
@@ -29,6 +36,8 @@ function OrgConfigDialogContent({
 	orgName,
 	configSchema,
 	currentConfig,
+	connectionFields = [],
+	currentConnectionFieldOverrides = {},
 	onSave,
 	onOpenChange,
 	notes,
@@ -50,6 +59,9 @@ function OrgConfigDialogContent({
 		() => ({ ...currentConfig }),
 	);
 	const [saveError, setSaveError] = useState<string | null>(null);
+	const [connectionFieldOverrides, setConnectionFieldOverrides] = useState<
+		Record<string, string>
+	>(() => ({ ...currentConnectionFieldOverrides }));
 
 	const handleFieldChange = (key: string, value: unknown) => {
 		setFormValues((prev) => ({ ...prev, [key]: value }));
@@ -105,7 +117,7 @@ function OrgConfigDialogContent({
 				// If not in currentConfig and no value, skip (nothing to do)
 			}
 
-			await onSave(configToSave);
+			await onSave(configToSave, connectionFieldOverrides);
 			onOpenChange(false);
 		} catch {
 			setSaveError(
@@ -153,6 +165,12 @@ function OrgConfigDialogContent({
 							No configuration fields defined
 						</p>
 					)}
+					<ConnectionFieldOverrides
+						fields={connectionFields}
+						values={connectionFieldOverrides}
+						onChange={setConnectionFieldOverrides}
+						disabled={isSaving}
+					/>
 				</fieldset>
 				</IntegrationSetupNotesContext>
 			</div>
@@ -196,6 +214,8 @@ export function OrgConfigDialog({
 	orgName,
 	configSchema,
 	currentConfig,
+	connectionFields,
+	currentConnectionFieldOverrides,
 	onSave,
 	notes,
 }: OrgConfigDialogProps) {
@@ -216,6 +236,8 @@ export function OrgConfigDialog({
 					orgName={orgName}
 					configSchema={configSchema}
 					currentConfig={currentConfig}
+					connectionFields={connectionFields}
+					currentConnectionFieldOverrides={currentConnectionFieldOverrides}
 					onSave={onSave}
 					onOpenChange={onOpenChange}
 					notes={notes}

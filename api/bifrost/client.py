@@ -15,7 +15,7 @@ import threading
 import time
 import webbrowser
 from contextvars import ContextVar
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
@@ -37,6 +37,7 @@ from .credentials import (
     save_refreshed_credentials,
     save_credentials,
 )
+from ._errors import NeedsReauthError
 
 logger = logging.getLogger(__name__)
 
@@ -225,13 +226,23 @@ def raise_for_status_with_detail(response: httpx.Response) -> None:
     if response.is_success:
         return
 
-    detail = ""
+    detail: object = ""
     try:
         body = response.json()
         detail = body.get("detail") or body.get("message") or body.get("error") or ""
     except (ValueError, AttributeError) as e:
         # Response wasn't JSON or didn't have dict-like .get — fall back to raise_for_status
         logger.debug(f"could not extract error detail from response body: {e}")
+
+    if (
+        response.status_code == 424
+        and isinstance(detail, dict)
+        and detail.get("error_type") == "needs_reauth"
+    ):
+        message = detail.get("message")
+        metadata = detail.get("metadata")
+        if isinstance(message, str) and isinstance(metadata, dict):
+            raise NeedsReauthError(message, metadata)
 
     error_type: type[BifrostAPIError]
     if response.status_code == 401:
@@ -344,17 +355,17 @@ def _register_refreshed(token: str | None) -> None:
 def _refresh_blocking(api_url: str, observed_access_token: str | None) -> str | None:
     """Hold the connection's refresh lock and refresh on this thread.
 
-    Everything done under the lock, the refresh request included, runs on
-    this thread (with its own short-lived event loop), so releasing the lock
-    never waits on another thread's event loop.
+    Async callers offload the entire critical section. Sync callers can be
+    inside an import finder holding Python's import lock, so they must never
+    join a helper that can itself need to import a module.
     """
     normalized_url = api_url.rstrip("/")
     coordinator = _refresh_coordinator(normalized_url)
     with coordinator.lock:
-        return asyncio.run(_refresh_locked(normalized_url, coordinator, observed_access_token))
+        return _refresh_locked(normalized_url, coordinator, observed_access_token)
 
 
-async def _refresh_locked(
+def _refresh_locked(
     normalized_url: str,
     coordinator: _ConnectionRefreshCoordinator,
     observed_access_token: str | None,
@@ -407,8 +418,8 @@ async def _refresh_locked(
             logger.info("Bifrost workload access token expired; acquire a new external assertion with bifrost login")
             return None
 
-        async with httpx.AsyncClient(base_url=normalized_url, timeout=30.0) as client:
-            response = await client.post(
+        with httpx.Client(base_url=normalized_url, timeout=30.0) as client:
+            response = client.post(
                 "/auth/refresh",
                 json={"refresh_token": refresh_token},
             )
@@ -516,59 +527,15 @@ async def refresh_tokens(
     return token is not None
 
 
-def _refresh_tokens_sync(
-    api_url: str | None = None,
-    observed_access_token: str | None = None,
-) -> bool:
-    creds = get_credentials(api_url)
-    if not creds:
-        return False
-    token = _refresh_connection_access_token_sync(
-        str(creds["api_url"]),
-        observed_access_token or str(creds["access_token"]),
-    )
-    return token is not None
-
-
 def _refresh_connection_access_token_sync(
     api_url: str,
     observed_access_token: str,
 ) -> str | None:
-    """Synchronous counterpart of :func:`refresh_connection_access_token`.
-
-    On a thread that runs an event loop, the refresh runs on a helper thread
-    while this one waits. A refresh already in flight on that loop holds the
-    lock only on its own worker thread, so the wait ends when that refresh
-    does, and this call adopts its token.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        token = asyncio.run(refresh_connection_access_token(api_url, observed_access_token))
+    """Refresh inline, including when a synchronous import runs on an event loop."""
+    with getattr(_thread_local, "sync_refresh_scope", nullcontext)():
+        token = _refresh_blocking(api_url, observed_access_token)
         _register_refreshed(token)
         return token
-
-    result: str | None = None
-    error: Exception | None = None
-
-    def _run() -> None:
-        nonlocal result, error
-        try:
-            result = asyncio.run(
-                refresh_connection_access_token(api_url, observed_access_token)
-            )
-        except Exception as exc:
-            error = exc
-
-    thread = threading.Thread(target=_run)
-    thread.start()
-    thread.join()
-
-    if error is not None:
-        raise error
-    # The helper thread has no execution context; register here.
-    _register_refreshed(result)
-    return result
 
 
 async def login_flow(api_url: str | None = None, auto_open: bool = True) -> bool:

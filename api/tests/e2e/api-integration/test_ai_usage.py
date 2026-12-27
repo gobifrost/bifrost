@@ -15,96 +15,7 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.repositories.ai_usage import AIPricingRepository
-
-
-class TestAIPricingRepositoryIntegration:
-    """Integration tests for AIPricingRepository with real database."""
-
-    @pytest.mark.asyncio
-    async def test_create_and_get_pricing(self, db_session: AsyncSession):
-        """Test creating and retrieving pricing record."""
-        repo = AIPricingRepository(db_session)
-
-        # Create unique model name to avoid conflicts
-        model_name = f"test-model-{uuid4()}"
-
-        pricing = await repo.create_pricing(
-            provider="test-provider",
-            model=model_name,
-            input_price_per_million=Decimal("5.00"),
-            output_price_per_million=Decimal("15.00"),
-        )
-
-        assert pricing.id is not None
-        assert pricing.provider == "test-provider"
-        assert pricing.model == model_name
-        assert pricing.input_price_per_million == Decimal("5.00")
-        assert pricing.output_price_per_million == Decimal("15.00")
-
-        # Retrieve pricing
-        retrieved = await repo.get_by_model("test-provider", model_name)
-
-        assert retrieved is not None
-        assert retrieved.id == pricing.id
-        assert retrieved.input_price_per_million == Decimal("5.00")
-
-        # Cleanup
-        await db_session.delete(pricing)
-        await db_session.commit()
-
-    @pytest.mark.asyncio
-    async def test_update_pricing(self, db_session: AsyncSession):
-        """Test updating pricing record."""
-        repo = AIPricingRepository(db_session)
-
-        model_name = f"test-model-{uuid4()}"
-
-        pricing = await repo.create_pricing(
-            provider="test-provider",
-            model=model_name,
-            input_price_per_million=Decimal("5.00"),
-            output_price_per_million=Decimal("15.00"),
-        )
-
-        # Update pricing
-        updated = await repo.update_pricing(
-            pricing_id=pricing.id,
-            input_price_per_million=Decimal("6.00"),
-        )
-
-        assert updated is not None
-        assert updated.input_price_per_million == Decimal("6.00")
-        assert updated.output_price_per_million == Decimal("15.00")  # Unchanged
-
-        # Cleanup
-        await db_session.delete(pricing)
-        await db_session.commit()
-
-    @pytest.mark.asyncio
-    async def test_list_all_pricing(self, db_session: AsyncSession):
-        """Test listing all pricing records."""
-        repo = AIPricingRepository(db_session)
-
-        # Create test pricing
-        model_name = f"test-model-{uuid4()}"
-        pricing = await repo.create_pricing(
-            provider="test-provider",
-            model=model_name,
-            input_price_per_million=Decimal("5.00"),
-            output_price_per_million=Decimal("15.00"),
-        )
-
-        # List all
-        all_pricing = await repo.list_all()
-
-        assert len(all_pricing) >= 1
-        model_names = [p.model for p in all_pricing]
-        assert model_name in model_names
-
-        # Cleanup
-        await db_session.delete(pricing)
-        await db_session.commit()
+from src.models.orm.ai_usage import AIModelPricing
 
 
 class TestAIUsageServiceIntegration:
@@ -122,13 +33,13 @@ class TestAIUsageServiceIntegration:
         await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_get_cached_price_from_redis(
+    async def test_get_cached_pricing_from_redis(
         self,
         db_session: AsyncSession,
         redis_client,
     ):
         """Test pricing cache lookup from Redis."""
-        from src.services.ai_usage_service import get_cached_price, PRICING_KEY_PREFIX
+        from src.services.ai_usage_service import get_cached_pricing, PRICING_KEY_PREFIX
 
         # Pre-populate cache
         await redis_client.setex(
@@ -137,7 +48,7 @@ class TestAIUsageServiceIntegration:
             '{"input_price": "5.00", "output_price": "15.00"}',
         )
 
-        input_price, output_price = await get_cached_price(
+        input_price, output_price, _, _ = await get_cached_pricing(
             redis_client, db_session, "openai", "gpt-4o"
         )
 
@@ -148,13 +59,13 @@ class TestAIUsageServiceIntegration:
         await redis_client.delete(f"{PRICING_KEY_PREFIX}openai:gpt-4o")
 
     @pytest.mark.asyncio
-    async def test_get_cached_price_from_db(
+    async def test_get_cached_pricing_from_db(
         self,
         db_session: AsyncSession,
         redis_client,
     ):
         """Test pricing lookup falls back to database."""
-        from src.services.ai_usage_service import get_cached_price, PRICING_KEY_PREFIX
+        from src.services.ai_usage_service import get_cached_pricing, PRICING_KEY_PREFIX
 
         # Ensure no cache exists
         model_name = f"test-model-{uuid4()}"
@@ -162,17 +73,17 @@ class TestAIUsageServiceIntegration:
         await redis_client.delete(cache_key)
 
         # Create pricing in DB
-        repo = AIPricingRepository(db_session)
-        pricing = await repo.create_pricing(
+        pricing = AIModelPricing(
             provider="test-provider",
             model=model_name,
             input_price_per_million=Decimal("7.00"),
             output_price_per_million=Decimal("21.00"),
         )
+        db_session.add(pricing)
         await db_session.commit()
 
         # Should find it from DB
-        input_price, output_price = await get_cached_price(
+        input_price, output_price, _, _ = await get_cached_pricing(
             redis_client, db_session, "test-provider", model_name
         )
 
@@ -187,32 +98,6 @@ class TestAIUsageServiceIntegration:
         await redis_client.delete(cache_key)
         await db_session.delete(pricing)
         await db_session.commit()
-
-    @pytest.mark.asyncio
-    async def test_invalidate_usage_cache(
-        self,
-        redis_client,
-    ):
-        """Test invalidating usage cache."""
-        from src.services.ai_usage_service import (
-            invalidate_usage_cache,
-            USAGE_TOTALS_KEY_PREFIX,
-        )
-
-        test_execution_id = uuid4()
-
-        # Set up cache
-        cache_key = f"{USAGE_TOTALS_KEY_PREFIX}{test_execution_id}"
-        await redis_client.set(cache_key, '{"input_tokens": 1000}')
-
-        # Verify it exists
-        assert await redis_client.exists(cache_key)
-
-        # Invalidate
-        await invalidate_usage_cache(redis_client, execution_id=test_execution_id)
-
-        # Verify it's gone
-        assert not await redis_client.exists(cache_key)
 
     @pytest.mark.asyncio
     async def test_invalidate_pricing_cache(

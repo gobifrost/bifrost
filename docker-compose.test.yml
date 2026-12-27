@@ -483,6 +483,8 @@ services:
       - ./.github:/app/.github:ro  # CI workflow and composite action contract tests
       - ./test.sh:/app/test.sh:ro
       - ./k8s:/k8s:ro  # Kubernetes deployment contract tests
+      - ./AGENTS.md:/AGENTS.md:ro
+      - ./CLAUDE.md:/CLAUDE.md:ro
       - ./deploy:/deploy:ro  # Optional Kubernetes deployment overlays
       - ./scripts/kubernetes:/scripts/kubernetes:ro
       - ./docker-compose.test.yml:/app/docker-compose.test.yml:ro  # Read-only —

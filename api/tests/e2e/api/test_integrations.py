@@ -521,7 +521,7 @@ class TestIntegrationMappingsCRUD:
         response = e2e_client.post(
             "/api/integrations",
             headers=platform_admin.headers,
-            json={"name": integration_name},
+            json={"name": integration_name, "connection_fields": [{"key": "region", "label": "Region"}]},
         )
         assert response.status_code == 201
         integration = response.json()
@@ -566,10 +566,12 @@ class TestIntegrationMappingsCRUD:
                 "organization_id": str(org1["id"]),
                 "entity_id": "tenant-create-test",
                 "entity_name": "Create Test Tenant",
+                "connection_field_overrides": {"region": "north"},
             },
         )
         assert response.status_code == 201, f"Create failed: {response.text}"
         mapping = response.json()
+        assert mapping["connection_field_overrides"] == {"region": "north"}
         assert mapping["entity_id"] == "tenant-create-test"
         assert mapping["entity_name"] == "Create Test Tenant"
         assert mapping["organization_id"] == str(org1["id"])

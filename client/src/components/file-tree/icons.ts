@@ -31,7 +31,7 @@ import type { FileNode, FileIconConfig, FileIconResolver } from "./types";
  * Platform entity type icons (workflow, form, app, agent)
  * Highest priority - these represent Bifrost platform entities
  */
-export const ENTITY_TYPE_ICONS: Record<string, FileIconConfig> = {
+const ENTITY_TYPE_ICONS: Record<string, FileIconConfig> = {
 	workflow: { icon: Workflow, className: "text-blue-500" },
 	form: { icon: FileText, className: "text-green-500" },
 	app: { icon: AppWindow, className: "text-purple-500" },
@@ -42,7 +42,7 @@ export const ENTITY_TYPE_ICONS: Record<string, FileIconConfig> = {
  * File extension icons
  * Used when no entity type is present
  */
-export const EXTENSION_ICONS: Record<string, FileIconConfig> = {
+const EXTENSION_ICONS: Record<string, FileIconConfig> = {
 	// Code files
 	py: { icon: FileCode, className: "text-yellow-500" },
 	js: { icon: Braces, className: "text-yellow-400" },
@@ -173,30 +173,3 @@ export const appCodeIconResolver: FileIconResolver = (file: FileNode): FileIconC
 	// Fall back to default resolver
 	return defaultIconResolver(file);
 };
-
-
-/**
- * Create a composite icon resolver that tries multiple resolvers in order
- *
- * @param resolvers - Array of resolvers to try (first match wins)
- * @returns Combined resolver function
- */
-export function createCompositeResolver(
-	...resolvers: FileIconResolver[]
-): FileIconResolver {
-	return (file: FileNode): FileIconConfig => {
-		// Try each resolver - if it returns something other than the default,
-		// use that. Otherwise, fall through to the next resolver.
-		const defaultIcon = { icon: File, className: "text-muted-foreground" };
-
-		for (const resolver of resolvers) {
-			const result = resolver(file);
-			// Check if this resolver returned a meaningful icon
-			if (result.icon !== File || result.className !== "text-muted-foreground") {
-				return result;
-			}
-		}
-
-		return defaultIcon;
-	};
-}

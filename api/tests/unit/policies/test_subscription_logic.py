@@ -73,3 +73,20 @@ def test_user_filter_narrows_visibility():
     # Status flipped from open to done → user filter says no longer visible
     decision = decide_visibility_change(row_old, row_new, pol, user, user_filter=user_filter)
     assert decision == ("delete", "r1")
+
+
+def test_unresolved_claim_denies_subscription_and_write():
+    from types import SimpleNamespace
+
+    from shared.policies.probe import evaluate_action
+    from shared.policies.subscription import decide_visibility_change
+    from src.models.contracts.policies import TablePolicies
+
+    policies = TablePolicies.model_validate({"policies": [{
+        "name": "scope", "actions": ["read", "update"],
+        "when": {"not": {"in": [{"row": "scope"}, {"claims": "scope"}]}},
+    }]})
+    user = SimpleNamespace(claims={})
+    row = {"id": "1", "scope": "a"}
+    assert not evaluate_action("update", policies, row, user)
+    assert decide_visibility_change(None, row, policies, user) is None

@@ -22,12 +22,14 @@ import inspect
 import logging
 import re
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin, get_type_hints
-
-if TYPE_CHECKING:
-    pass  # ExecutionContext type only needed for type hints, not runtime
+from types import UnionType
+from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 logger = logging.getLogger(__name__)
+
+# Optional[str] / Union[str, None] and str | None report different origins
+# before Python 3.14.
+_UNION_ORIGINS = (Union, UnionType)
 
 
 def _is_execution_context(param_type: Any) -> bool:
@@ -140,18 +142,9 @@ def get_ui_type(python_type: Any) -> str:
         return "json"
 
     # Handle Union types (str | None, Optional[str], Union[str, None])
-    if origin is Union:
+    if origin in _UNION_ORIGINS:
         args = get_args(python_type)
         # Filter out NoneType to get the actual type
-        non_none_types = [t for t in args if t is not type(None)]
-        if non_none_types:
-            return get_ui_type(non_none_types[0])
-        return "string"
-
-    # Handle Python 3.10+ union syntax (str | None) - UnionType
-    type_name = type(python_type).__name__
-    if type_name == "UnionType":
-        args = get_args(python_type)
         non_none_types = [t for t in args if t is not type(None)]
         if non_none_types:
             return get_ui_type(non_none_types[0])
@@ -176,20 +169,7 @@ def is_optional_type(python_type: Any) -> bool:
         is_optional_type(str | None) -> True
         is_optional_type(Optional[str]) -> True
     """
-    origin = get_origin(python_type)
-
-    # Handle Union types (Optional[str] is Union[str, None])
-    if origin is Union:
-        args = get_args(python_type)
-        return type(None) in args
-
-    # Handle Python 3.10+ union syntax (str | None)
-    type_name = type(python_type).__name__
-    if type_name == "UnionType":
-        args = get_args(python_type)
-        return type(None) in args
-
-    return False
+    return get_origin(python_type) in _UNION_ORIGINS and type(None) in get_args(python_type)
 
 
 def get_literal_options(python_type: Any) -> list[dict[str, str]] | None:
@@ -221,17 +201,7 @@ def get_literal_options(python_type: Any) -> list[dict[str, str]] | None:
         ]
 
     # Handle Union types that contain Literal (e.g., Literal["a", "b"] | None)
-    if origin is Union:
-        args = get_args(python_type)
-        for arg in args:
-            if arg is not type(None):
-                options = get_literal_options(arg)
-                if options:
-                    return options
-
-    # Handle Python 3.10+ union syntax
-    type_name = type(python_type).__name__
-    if type_name == "UnionType":
+    if origin in _UNION_ORIGINS:
         args = get_args(python_type)
         for arg in args:
             if arg is not type(None):
@@ -260,9 +230,7 @@ def get_python_type_name(python_type: Any) -> str:
 
     if origin is Literal:
         return "Literal[" + ", ".join(repr(arg) for arg in args) + "]"
-    if origin is Union:
-        return " | ".join(get_python_type_name(arg) for arg in args)
-    if type(python_type).__name__ == "UnionType":
+    if origin in _UNION_ORIGINS:
         return " | ".join(get_python_type_name(arg) for arg in args)
     if origin in {list, dict, tuple, set}:
         inner = ", ".join(get_python_type_name(arg) for arg in args)
@@ -326,15 +294,7 @@ def build_json_schema(python_type: Any) -> dict[str, Any]:
                 schema["additionalProperties"] = value_schema
         return schema
 
-    if origin is Union:
-        non_none_types = [t for t in args if t is not type(None)]
-        if len(non_none_types) == 1:
-            return build_json_schema(non_none_types[0])
-        if non_none_types:
-            return {"anyOf": [build_json_schema(t) for t in non_none_types]}
-        return {"type": "string"}
-
-    if type(python_type).__name__ == "UnionType":
+    if origin in _UNION_ORIGINS:
         non_none_types = [t for t in args if t is not type(None)]
         if len(non_none_types) == 1:
             return build_json_schema(non_none_types[0])

@@ -7,7 +7,7 @@ import { usePresentationStore } from "@/stores/presentationStore";
  * Supports full markdown rendering for AI responses.
  */
 
-import { Bot, Check, Copy } from "lucide-react";
+import { Bot, CalendarClock, Check, Copy } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -127,20 +127,36 @@ function MessageActions({ message }: { message: MessagePublic }) {
 		return () => { active.current = false; if (timer.current) clearTimeout(timer.current); };
 	}, []);
 	const createdAt = message.created_at ? new Date(message.created_at) : null;
-	const timestamp =
-		createdAt && !Number.isNaN(createdAt.valueOf())
-			? createdAt.toLocaleString([], {
-					dateStyle: "medium",
-					timeStyle: "short",
-				})
-			: null;
+	const validTime = createdAt && !Number.isNaN(createdAt.valueOf()) ? createdAt : null;
+	const timestamp = validTime?.toLocaleString([], {
+		dateStyle: "medium",
+		timeStyle: "short",
+	});
 	return (
-		<div className="flex min-h-11 flex-wrap items-center gap-2 text-sm leading-6 text-muted-foreground opacity-100 transition-opacity motion-reduce:transition-none sm:min-h-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-			{timestamp && <time dateTime={message.created_at ?? undefined}>{timestamp}</time>}
+		<div
+			className={cn(
+				"flex flex-wrap items-center gap-2 text-xs leading-5 text-muted-foreground transition-opacity motion-reduce:transition-none",
+				"sm:fine-hover:absolute sm:fine-hover:-bottom-2 sm:fine-hover:z-10 sm:fine-hover:rounded-md sm:fine-hover:bg-background sm:fine-hover:pointer-events-none sm:fine-hover:opacity-0",
+				"group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto",
+				message.role === "user" ? "sm:fine-hover:right-4" : "sm:fine-hover:left-4",
+			)}
+		>
+			{validTime && (
+				<time
+					dateTime={message.created_at ?? undefined}
+					aria-label={timestamp}
+					title={timestamp}
+				>
+					<span className="sm:fine-hover:hidden">
+						{validTime.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+					</span>
+					<span className="hidden sm:fine-hover:inline">{timestamp}</span>
+				</time>
+			)}
 			{message.content && (
 				<button
 					type="button"
-					className="flex size-11 items-center justify-center rounded-[var(--bf-radius-control)] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:size-6"
+					className="flex size-11 items-center justify-center rounded-[var(--bf-radius-control)] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:fine-hover:size-6"
 					onClick={async () => {
 						if (copyingRef.current) return;
 						copyingRef.current = true;
@@ -161,6 +177,9 @@ function MessageActions({ message }: { message: MessagePublic }) {
 					{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
 				</button>
 			)}
+			{message.role === "assistant" && message.duration_ms != null && message.duration_ms > 0 && (
+				<span>{message.duration_ms}ms</span>
+			)}
 			{copyError && <span role="alert" className="text-xs text-[var(--bf-danger)]">Couldn’t copy. Select the message text or try again.</span>}
 		</div>
 	);
@@ -176,20 +195,38 @@ function ChatMessageView({
 	isStreaming,
 }: ChatMessageProps) {
 	const isUser = message.role === "user";
+	const author = message.author;
 
 	// User message - right-aligned bubble with markdown rendering
 	if (isUser) {
 		return (
-			<div id={`chat-message-${message.id}`} tabIndex={-1} className="group flex flex-col items-end justify-end py-2 px-4">
+			<div id={`chat-message-${message.id}`} tabIndex={-1} className="group relative flex flex-col items-end justify-end py-2 px-4 sm:fine-hover:pb-4">
 				<div
 					data-pii-surface
-					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] bg-primary px-4 py-3 text-primary-foreground sm:max-w-[80%]"
+					className="max-w-full overflow-x-auto break-words rounded-[var(--bf-radius-feature)] border border-primary/15 bg-primary/5 px-4 py-3 text-foreground sm:max-w-[80%]"
 				>
+					{message.scheduled_at && (
+						<div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+							<CalendarClock className="size-3.5" aria-hidden="true" />
+							Scheduled Run
+							<span aria-hidden="true">·</span>
+							<time dateTime={message.scheduled_at}>
+								{new Date(message.scheduled_at).toLocaleString([], {
+									month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+								})}
+							</time>
+						</div>
+					)}
+					{author && (
+						<p className="mb-1 text-xs font-medium text-muted-foreground">
+							{author}
+						</p>
+					)}
 					<ChatAttachmentList
 						conversationId={message.conversation_id}
 						attachments={message.attachments ?? []}
 					/>
-					<div className="prose prose-invert prose-sm max-w-none prose-p:my-1 prose-p:leading-relaxed prose-p:text-primary-foreground prose-headings:text-primary-foreground prose-strong:text-primary-foreground prose-code:text-primary-foreground prose-pre:my-2 prose-pre:p-0 prose-pre:bg-transparent">
+					<div className="prose dark:prose-invert prose-sm max-w-none prose-p:my-1 prose-p:leading-relaxed prose-p:text-foreground prose-headings:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-pre:my-2 prose-pre:p-0 prose-pre:bg-transparent">
 						<ReactMarkdown
 							remarkPlugins={[remarkGfm]}
 							rehypePlugins={[rehypeRaw]}
@@ -218,9 +255,9 @@ function ChatMessageView({
 										);
 									}
 
-									// Inline code - darker bg within blue bubble
+									// Inline code in a user message
 									return (
-										<code className="bg-black/20 px-1.5 py-0.5 rounded text-sm font-mono">
+										<code className="bg-muted px-1.5 py-0.5 rounded text-sm font-mono">
 											{children}
 										</code>
 									);
@@ -234,7 +271,7 @@ function ChatMessageView({
 								a: ({ href, children }) => (
 									<SafeChatLink
 										href={href}
-										className="text-primary-foreground underline hover:opacity-80"
+										className="text-primary underline hover:opacity-80"
 									>
 										{children}
 									</SafeChatLink>
@@ -258,7 +295,7 @@ function ChatMessageView({
 						</ReactMarkdown>
 					</div>
 				</div>
-				<div className="mt-1 mr-1"><MessageActions message={message} /></div>
+				<MessageActions message={message} />
 			</div>
 		);
 	}
@@ -268,12 +305,17 @@ function ChatMessageView({
 		<div
 			id={`chat-message-${message.id}`}
 			tabIndex={-1}
-			className="group px-4 py-3"
+			className="group relative px-4 py-3 sm:fine-hover:pb-4"
 			role="article"
 			aria-label="Assistant message"
 			aria-busy={isStreaming || undefined}
 		>
 			<div className="max-w-4xl">
+				{author && (
+					<p data-pii-surface className="mb-1 text-xs font-medium text-muted-foreground">
+						{author}
+					</p>
+				)}
 				{/* Markdown Content */}
 				<div
 					data-pii-surface
@@ -339,7 +381,7 @@ function ChatMessageView({
 													)
 													.join("")
 											: "";
-								const isProgress = isProgressUpdate(text);
+								const isProgress = !author && isProgressUpdate(text);
 								return (
 									<p
 										className={cn(
@@ -406,14 +448,7 @@ function ChatMessageView({
 					</ReactMarkdown>
 				</div>
 
-				<div className="mt-2 flex items-center gap-3">
-					<MessageActions message={message} />
-					{message.duration_ms != null && message.duration_ms > 0 && (
-						<div className="flex flex-wrap gap-3 text-sm leading-6 text-muted-foreground opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
-							<span>{message.duration_ms}ms</span>
-						</div>
-					)}
-				</div>
+				<MessageActions message={message} />
 			</div>
 		</div>
 	);

@@ -66,10 +66,12 @@ def _pending_run(
     event: dict[str, Any] | None = None,
     dispatch_metadata: dict[str, Any] | None = None,
     trusted_app_context: bool = False,
+    personal_tool: bool = False,
     artifact_workspace_id: str | None = None,
     is_agent: bool = False,
     execution_origin: str = "unknown",
     agent_id: str | None = None,
+    thread_trigger: dict[str, Any] | None = None,
     *,
     lineage: dict[str, str] | None,
     impersonation_provenance: dict[str, str] | None = None,
@@ -93,6 +95,7 @@ def _pending_run(
         is_agent=is_agent,
         execution_origin=execution_origin,
         agent_id=agent_id,
+        thread_trigger=thread_trigger,
         event=event,
         artifact_workspace_id=artifact_workspace_id,
         lineage=lineage,
@@ -109,6 +112,9 @@ def _pending_run(
     }
     if dispatch_metadata is not None:
         message["dispatch_metadata"] = dispatch_metadata
+    if personal_tool:
+        # Server-only launch metadata, independent of workflow parameters.
+        message["personal_tool"] = True
     if trusted_app_context:
         # Set only by a server authorization path, never from request JSON.
         message["trusted_app_context"] = True
@@ -160,6 +166,7 @@ async def enqueue_workflow_execution(
     file_path: str | None = None,
     dispatch_metadata: dict[str, Any] | None = None,
     trusted_app_context: bool = False,
+    personal_tool: bool = False,
     *,
     lineage: RunLineage | None,
 ) -> str:
@@ -197,6 +204,12 @@ async def enqueue_workflow_execution(
         file_path=file_path,
         dispatch_metadata=dispatch_metadata,
         trusted_app_context=trusted_app_context,
+        personal_tool=personal_tool,
+        thread_trigger=(
+            context.thread_trigger.model_dump(mode="json")
+            if context.thread_trigger is not None
+            else None
+        ),
         lineage=lineage.bound(execution_id) if lineage else None,
         **_context_fields(context),
     )

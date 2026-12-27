@@ -24,12 +24,12 @@ Execution Model:
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.constants import SYSTEM_USER_ID
@@ -40,6 +40,11 @@ from src.core.pubsub import (
     publish_history_update,
 )
 from src.core.redis_client import ActiveExecution, PendingExecution, get_redis_client
+from src.core.workflow_result import (
+    RESULT_PYTHON_TYPE_KEY,
+    SerializationError,
+    encode_workflow_result,
+)
 from src.models.enums import ExecutionStatus
 from src.models.orm import Execution, User
 from src.repositories.executions import create_execution, update_execution
@@ -48,6 +53,10 @@ if TYPE_CHECKING:
     from src.services.execution.process_pool import ProcessPoolManager
 
 logger = logging.getLogger(__name__)
+
+_COMPLETION_TIMING = select(Execution.started_at, Execution.completed_at).where(
+    Execution.id == bindparam("execution")
+)
 
 # Sync callers are already awake when derived terminal work begins. A short
 # grace lets sibling authoritative result commits finish before shared daily
@@ -324,11 +333,7 @@ class WorkflowExecutionConsumer:
     ) -> tuple[datetime | None, datetime | None]:
         """Read timing written by the authoritative terminal-status update."""
         started_at, completed_at = (
-            await session.execute(
-                select(Execution.started_at, Execution.completed_at).where(
-                    Execution.id == UUID(execution_id)
-                )
-            )
+            await session.execute(_COMPLETION_TIMING, {"execution": UUID(execution_id)})
         ).one()
         return started_at, completed_at
 
@@ -346,7 +351,24 @@ class WorkflowExecutionConsumer:
         from src.core.database import get_session_factory
 
         completion_started = time.perf_counter()
-        workflow_result = result.get("result")
+        raw_result = result.get("result")
+        variables = result.get("variables")
+        execution_context = result.get("execution_context")
+        try:
+            workflow_result = encode_workflow_result(raw_result) if raw_result is not None else None
+            if variables is not None:
+                variables = encode_workflow_result(variables, subject="Captured workflow variables").value
+            if execution_context is not None:
+                execution_context = encode_workflow_result(execution_context, subject="Workflow execution context").value
+            python_type = result.get(RESULT_PYTHON_TYPE_KEY)
+            if workflow_result is not None and isinstance(python_type, str) and python_type != "str":
+                workflow_result = replace(workflow_result, python_type=python_type)
+        except SerializationError as exc:
+            await self._process_failure(
+                execution_id,
+                {**result, "error": str(exc), "error_type": "SerializationError"},
+            )
+            return
         duration_ms = result.get("duration_ms", 0)
 
         metadata, recovered_from_database = await self._load_completion_metadata(
@@ -392,14 +414,16 @@ class WorkflowExecutionConsumer:
                 result=workflow_result,
                 error_message=result.get("error"),
                 error_type=result.get("error_type"),
+                error_details=result.get("details"),
                 duration_ms=duration_ms,
-                variables=result.get("variables"),
-                execution_context=result.get("execution_context"),
+                variables=variables,
+                execution_context=execution_context,
                 metrics=result.get("metrics"),
                 time_saved=roi_time_saved,
                 value=roi_value,
                 session=session,
                 owner_worker_id=self.owner_worker_id,
+                raise_on_fence_loss=True,
             )
             if not written:
                 await session.rollback()
@@ -487,13 +511,11 @@ class WorkflowExecutionConsumer:
             await asyncio.sleep(_SYNC_DERIVED_WORK_GRACE_SECONDS)
 
         if log_receipt is not None:
-            from bifrost._logging import acknowledge_staged_logs, recover_terminal_execution_logs
+            from bifrost._logging import acknowledge_staged_logs, flush_logs_to_postgres
 
             await acknowledge_staged_logs(log_receipt)
-            try:
-                await recover_terminal_execution_logs([execution_id], limit=1)
-            except Exception as e:
-                logger.warning(f"Failed terminal log recovery for {execution_id[:8]}...: {e}")
+            # The terminal status is committed: store what was logged since.
+            await flush_logs_to_postgres(execution_id)
 
         # This is deliberately after the authoritative execution commit and
         # sync wakeup, before unrelated fan-out. Built-in event emission is
@@ -589,6 +611,7 @@ class WorkflowExecutionConsumer:
 
         error = result.get("error", "Unknown error")
         error_type = result.get("error_type", "ExecutionError")
+        error_details = result.get("details")
         duration_ms = result.get("duration_ms", 0)
 
         metadata, recovered_from_database = await self._load_completion_metadata(
@@ -631,10 +654,12 @@ class WorkflowExecutionConsumer:
                 status=status,
                 error_message=error,
                 error_type=error_type,
+                error_details=error_details,
                 duration_ms=duration_ms,
                 metrics=failure_metrics,
                 session=session,
                 owner_worker_id=self.owner_worker_id,
+                raise_on_fence_loss=True,
             )
             if not written:
                 await session.rollback()
@@ -676,17 +701,17 @@ class WorkflowExecutionConsumer:
                 status=status.value,
                 error=error,
                 error_type=error_type,
+                details=error_details,
                 duration_ms=duration_ms,
             )
 
         # Async callers await this terminal status notification. Publish it
         # after the durable commit (and sync handoff) before every deferred
         # log, event, aggregate, history, or cache follow-up.
-        await publish_execution_update(
-            execution_id,
-            status.value,
-            {"error": error, "errorType": error_type},
-        )
+        failure: dict[str, Any] = {"error": error, "errorType": error_type}
+        if error_details is not None:
+            failure["details"] = error_details
+        await publish_execution_update(execution_id, status.value, failure)
 
         if event_delivery is not None:
             try:
@@ -711,13 +736,11 @@ class WorkflowExecutionConsumer:
             await asyncio.sleep(_SYNC_DERIVED_WORK_GRACE_SECONDS)
 
         if log_receipt is not None:
-            from bifrost._logging import acknowledge_staged_logs, recover_terminal_execution_logs
+            from bifrost._logging import acknowledge_staged_logs, flush_logs_to_postgres
 
             await acknowledge_staged_logs(log_receipt)
-            try:
-                await recover_terminal_execution_logs([execution_id], limit=1)
-            except Exception as e:
-                logger.warning(f"Failed terminal log recovery for {execution_id[:8]}...: {e}")
+            # The terminal status is committed: store what was logged since.
+            await flush_logs_to_postgres(execution_id)
 
         failure_metrics = result.get("metrics") or {}
         await self._record_completion_metrics(
@@ -839,6 +862,7 @@ class WorkflowExecutionConsumer:
         impersonation_provenance = pending.get("impersonation_provenance")
         execution_origin = pending.get("execution_origin")
         agent_id = pending.get("agent_id")
+        thread_trigger = pending.get("thread_trigger")
 
         # Determine if this is a code or workflow execution
         is_script = bool(code_base64)
@@ -1044,11 +1068,8 @@ class WorkflowExecutionConsumer:
                 legacy_lifetime_seconds=legacy_engine_token_lifetime(timeout_seconds),
             )
 
-            from src.services.authorization.runtime import (
-                RuntimeIdentityError,
-                load_execution_provenance,
-                load_runtime_authority,
-            )
+            from shared.execution_provenance import execution_provenance
+            from src.services.authorization.runtime import RuntimeIdentityError, load_runtime_authority
 
             origin = "unknown"
             origin_agent_id = None
@@ -1058,10 +1079,11 @@ class WorkflowExecutionConsumer:
             # snapshot; reuse it. A legacy token is signed without reading it.
             authority = credentials.authority
             try:
-                async with get_db_context() as db:
-                    if authority is None:
+                if authority is None:
+                    async with get_db_context() as db:
                         authority = await load_runtime_authority(db, "workflow_execution", UUID(execution_id))
-                    provenance = await load_execution_provenance(db, authority)
+                # What create_execution just recorded on the run.
+                provenance = execution_provenance(execution_origin, agent_id)
                 origin = provenance.origin
                 origin_agent_id = None if provenance.agent_id is None else str(provenance.agent_id)
                 original_user_id = str(authority.run_user.user_id)
@@ -1109,6 +1131,7 @@ class WorkflowExecutionConsumer:
                 "is_agent": origin == "agent",
                 "execution_origin": origin,
                 "agent_id": origin_agent_id,
+                "thread_trigger": thread_trigger,
                 "original_user_is_platform_admin": original_user_is_platform_admin,
                 "original_user_id": original_user_id,
                 "startup": startup,  # Launch workflow results (available via context.startup)

@@ -1,10 +1,17 @@
 """
-Static analysis tests to enforce datetime standardization.
+Tests to enforce datetime standardization.
 
 These tests scan the codebase to ensure timezone-aware UTC datetime patterns
 are used consistently after the migration from naive UTC.
 """
+import ast
+from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from shared.models import UtcQueryDatetime
 
 
 API_SRC_DIR = Path(__file__).parent.parent.parent / "src"
@@ -16,8 +23,40 @@ def get_python_files(directory: Path) -> list[Path]:
     return list(directory.rglob("*.py"))
 
 
+@pytest.mark.parametrize("value", ["2026-09-01T00:00:00", "2026-09-01", "2026-08-31T19:30:00-04:30"])
+def test_query_datetime_normalizes_to_utc(value):
+    result = TypeAdapter(UtcQueryDatetime).validate_python(value)
+    assert result == datetime(2026, 9, 1, tzinfo=timezone.utc)
+    assert result.tzinfo is timezone.utc
+
+
+def test_query_datetime_rejects_timestamp_outside_utc_range():
+    with pytest.raises(ValidationError, match="out of range in UTC"):
+        TypeAdapter(UtcQueryDatetime).validate_python("0001-01-01T00:00:00+01:00")
+
+
 class TestDatetimeConsistency:
     """Ensure datetime patterns are consistent across the codebase."""
+
+    def test_routers_do_not_strip_timezones(self):
+        violations = []
+
+        for path in get_python_files(API_SRC_DIR / "routers"):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                    continue
+                if node.func.attr == "replace" and any(
+                    kw.arg == "tzinfo"
+                    and isinstance(kw.value, ast.Constant)
+                    and kw.value.value is None
+                    for kw in node.keywords
+                ):
+                    violations.append(f"{path.relative_to(API_SRC_DIR)}:{node.lineno}")
+
+        assert not violations, (
+            "Preserve timezone information in router datetime filters.\n"
+            + "\n".join(sorted(violations))
+        )
 
     def test_no_naive_datetime_columns_in_orm(self):
         """ORM models must use DateTime(timezone=True), not bare DateTime()."""

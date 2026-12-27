@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import uuid4
+from unittest.mock import AsyncMock, call
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
@@ -14,9 +16,199 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from shared import github_git_app as app
+from shared.models import GitAppExistingRequest, GitAppManifestRequest
 from src.services.github_config import GitHubConfig, _get_fernet
+
+
+def test_webhook_signature_uses_the_raw_body_and_all_matching_secrets():
+    raw_body = b'{"repository":{"id":91}}'
+    second_secret = "second-secret-that-is-long-enough"
+    signature = "sha256=" + hmac.new(
+        second_secret.encode(), raw_body, hashlib.sha256
+    ).hexdigest()
+
+    assert app.verify_github_webhook_signature(
+        raw_body,
+        signature,
+        ["first-secret-that-is-long-enough", second_secret],
+    )
+    assert not app.verify_github_webhook_signature(
+        raw_body + b" ",
+        signature,
+        [second_secret],
+    )
+    assert not app.verify_github_webhook_signature(
+        raw_body,
+        "sha1=" + signature.removeprefix("sha256="),
+        [second_secret],
+    )
+
+
+@pytest.mark.parametrize("request_type,kwargs", [
+    (GitAppManifestRequest, {"owner": "acme", "name": "App"}),
+    (GitAppExistingRequest, {"app_id": 1, "client_id": "client", "private_key": "key", "client_secret": "secret"}),
+])
+def test_connection_intent_requires_an_explicit_solution_scope(request_type, kwargs):
+    with pytest.raises(ValidationError):
+        request_type(**kwargs, connect_installations=True)
+
+    explicit_global = request_type(
+        **kwargs, purpose="solution", organization_id=None, connect_installations=True,
+    )
+    assert explicit_global.connect_installations
+
+
+@pytest.mark.asyncio
+async def test_connection_intent_rechecks_scope_before_saving_any_installation(monkeypatch):
+    payload = {
+        "connect_installations": True,
+        "purpose": "solution",
+        "source_scope": str(uuid4()),
+        "registered_here": True,
+        "installations": [{"id": 7, "account": "acme"}],
+        "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat(),
+    }
+    authorize = AsyncMock(side_effect=HTTPException(403, "access revoked"))
+    save = AsyncMock()
+    monkeypatch.setattr("shared.solution_git_sources.save_installation_source", save)
+
+    with pytest.raises(HTTPException, match="access revoked"):
+        await app._save_connection_intent_installations(
+            AsyncMock(), SimpleNamespace(), uuid4(), payload,
+            authorize_connection_scope=authorize,
+            updated_by="operator@example.com",
+        )
+
+    authorize.assert_awaited_once_with(UUID(payload["source_scope"]))
+    save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_new_app_connection_intent_saves_each_visible_installation_with_its_account_name(monkeypatch):
+    target_scope = uuid4()
+    first_id, second_id = uuid4(), uuid4()
+    payload = {
+        "connect_installations": True,
+        "purpose": "solution",
+        "source_scope": str(target_scope),
+        "registered_here": True,
+        "allow_workspace_write": False,
+        "app": {"id": 42},
+        "installations": [{"id": 7, "account": "acme"}, {"id": 8, "account": "beta"}],
+        "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat(),
+    }
+    save = AsyncMock(side_effect=[
+        SimpleNamespace(id=first_id, installation_id=7),
+        SimpleNamespace(id=second_id, installation_id=8),
+    ])
+    verify = AsyncMock(return_value=False)
+    persist = AsyncMock()
+    cleared = AsyncMock()
+    monkeypatch.setattr("shared.solution_git_sources.save_installation_source", save)
+    monkeypatch.setattr(app, "_verify_installation", verify)
+    monkeypatch.setattr(app, "_save", persist)
+    monkeypatch.setattr(app, "_clear_user_token", cleared)
+    setup_id = uuid4()
+
+    result = await app._save_connection_intent_installations(
+        AsyncMock(), SimpleNamespace(), setup_id, payload,
+        authorize_connection_scope=AsyncMock(),
+        updated_by="operator@example.com",
+    )
+
+    assert result.stage == "connected" and result.source_id == first_id
+    assert [item.args[1]["connection_name"] for item in save.await_args_list] == ["acme", "beta"]
+    assert [item.args[2] for item in save.await_args_list] == [target_scope, target_scope]
+    assert verify.await_args_list == [call(payload, 7, False), call(payload, 8, False)]
+    persist.assert_awaited_once()
+    cleared.assert_awaited_once_with(setup_id)
+
+
+@pytest.mark.asyncio
+async def test_imported_app_connection_intent_keeps_multiple_installations_for_explicit_choice():
+    target_scope = uuid4()
+    payload = {
+        "connect_installations": True,
+        "purpose": "solution",
+        "source_scope": str(target_scope),
+        "installations": [{"id": 7, "account": "acme"}, {"id": 8, "account": "beta"}],
+        "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat(),
+    }
+    authorize = AsyncMock()
+
+    result = await app._save_connection_intent_installations(
+        AsyncMock(), SimpleNamespace(), uuid4(), payload,
+        authorize_connection_scope=authorize,
+        updated_by="operator@example.com",
+    )
+
+    assert result is None
+    assert "connect_installations" not in payload
+    authorize.assert_awaited_once_with(target_scope)
+
+
+def test_webhook_candidates_are_bound_to_installation_before_signature_and_live_repository_check():
+    source_id = uuid4()
+    sources = [
+        (source_id, {
+            "enabled": True,
+            "installation_id": 7,
+            "repositories": [{"id": 91}],
+            "app": {"id": 42, "webhook_secret": "matching-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 7,
+            "repositories": [{"id": 91}],
+            "app": {"id": 43, "webhook_secret": "wrong-app-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 8,
+            "repositories": [{"id": 91}],
+            "app": {"id": 42, "webhook_secret": "wrong-installation-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 7,
+            "repositories": [{"id": 92}],
+            "app": {"id": 42, "webhook_secret": "wrong-repository-secret"},
+        }),
+        (uuid4(), {
+            "enabled": True,
+            "installation_id": 0,
+            "repositories": [{"id": 91}],
+            "auth_kind": "pat",
+        }),
+    ]
+
+    assert app.matching_github_webhook_sources(
+        sources, installation_id=7
+    ) == [(source_id, 42, "matching-secret"), (sources[1][0], 43, "wrong-app-secret"),
+          (sources[3][0], 42, "wrong-repository-secret")]
+
+
+def test_webhook_payload_derives_app_identity_from_the_verified_source_mapping():
+    payload, installation_id, repository_id = app._github_webhook_payload(
+        b'{"installation":{"id":7},"repository":{"id":91}}'
+    )
+
+    assert payload["installation"] == {"id": 7}
+    assert installation_id == 7
+    assert repository_id == 91
+
+
+def test_ping_payload_without_an_installation_is_a_valid_noop_shape():
+    payload, installation_id, repository_id = app._github_webhook_payload(
+        b'{"zen":"Keep it logically awesome."}'
+    )
+
+    assert payload["zen"] == "Keep it logically awesome."
+    assert installation_id is None
+    assert repository_id is None
 
 
 @pytest.mark.parametrize("mismatch", ["user", "scope", "step", "expired"])
@@ -397,3 +589,168 @@ async def test_expired_setup_credentials_require_admitted_execution_and_unchange
             await app.pending_config(db, setup_id, "actor", None, executing=executing)
         assert error.value.status_code == (409 if executing else 410)
         provider.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reused_registration_never_enumerates_unrelated_installs_before_consent(monkeypatch):
+    setup_id = uuid4()
+    payload = {"stage": "authorization", "purpose": "solution", "app": {"id": 42, "name": "App"},
+               "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat()}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, payload)))
+    pages = AsyncMock()
+    monkeypatch.setattr(app, "_pages", pages)
+    result = await app.refresh_installations(AsyncMock(), setup_id, "operator", None)
+    assert result.installations == [] and result.stage == "authorization"
+    pages.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["registration", "authorization", "ready", "connected"])
+async def test_only_authorized_unbound_drafts_can_be_saved(monkeypatch, stage):
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, {"stage": stage})))
+    body = app.GitAppConnectionRequest(setup_id=uuid4(), installation_id=7, organization_id=None)
+    with pytest.raises(HTTPException) as error:
+        await app.save_installation(AsyncMock(), body, "operator", None, "operator@example.com")
+    assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_consumed_installation_is_not_a_repository_selection(monkeypatch):
+    receipt = {"stage": "connected", "purpose": "solution", "saved_installation": True, "installation_id": 7}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, receipt)))
+    with pytest.raises(HTTPException) as error:
+        await app.select_repository(AsyncMock(), uuid4(), 7, 91, "actor", None, "operator")
+    assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize("stage", ["authorization", "installation", "repository", "ready"])
+def test_only_owned_registrations_survive_authorization_expiry(stage):
+    payload = {"stage": stage, "registered_here": True,
+               "app": {"id": 1, "client_id": "id", "private_key": "key", "client_secret": "secret"},
+               "expires_at": (datetime.now(timezone.utc) - timedelta(days=365)).isoformat()}
+    assert app.setup_response(uuid4(), payload).recovery == "reauthorize"
+    assert not app._registration_saved({**payload, "stage": "connected"})
+    assert not app._registration_saved({**payload, "connection_source_id": "copy"})
+    assert not app._registration_saved({**payload, "registered_here": False})
+    assert not app._registration_saved({**payload, "app": {"id": 1, "client_id": "id"}})
+
+
+@pytest.mark.asyncio
+async def test_reconnect_rechecks_original_scope_before_authorizing(monkeypatch):
+    now = datetime.now(timezone.utc)
+    target = uuid4()
+    payload = {"purpose": "solution", "source_scope": str(target), "stage": "repository",
+               "registered_here": True, "connect_installations": True,
+               "app": {"id": 1, "client_id": "id", "private_key": "key", "client_secret": "secret"},
+               "expires_at": (now - timedelta(minutes=5)).isoformat()}
+    monkeypatch.setattr(app, "_row", AsyncMock(return_value=(None, payload)))
+    check = AsyncMock(side_effect=HTTPException(403, "denied"))
+    with pytest.raises(HTTPException) as exc:
+        await app.authorize_setup(AsyncMock(), uuid4(), "actor", uuid4(), authorize_connection_scope=check)
+    assert exc.value.status_code == 403
+    check.assert_awaited_once_with(target)
+
+
+@pytest.mark.asyncio
+async def test_legacy_webhook_checks_live_repository_only_after_authentication(monkeypatch):
+    source = {"app": {"id": 42, "webhook_secret": "fixture"}, "enabled": True,
+              "installation_id": 7, "repositories": []}
+    row = SimpleNamespace(id=uuid4(), value_bytes=_get_fernet().encrypt(json.dumps(source).encode()))
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: [row]))))
+    body = b'{"installation":{"id":7},"repository":{"id":91,"full_name":"Acme/Repo"}}'
+    signature = "sha256=" + hmac.new(b"fixture", body, hashlib.sha256).hexdigest()
+    unavailable = AsyncMock(side_effect=[HTTPException(403, "unavailable"), None])
+    monkeypatch.setattr("shared.solution_git_sources.verify_installation_repository", unavailable)
+    with pytest.raises(HTTPException, match="signature"):
+        await app.verify_github_webhook(db, body, "sha256=" + "0" * 64, require_repository=True)
+    unavailable.assert_not_awaited()
+    with pytest.raises(HTTPException, match="unavailable"):
+        await app.verify_github_webhook(db, body, signature, require_repository=True)
+    unavailable.assert_awaited_once_with(source["app"], 7, 91, "Acme/Repo")
+    result = await app.verify_github_webhook(db, body, signature, require_repository=True)
+    assert result.allowed_source_ids == {row.id}
+
+
+@pytest.mark.asyncio
+async def test_reconnecting_is_limited_to_the_selected_installation(monkeypatch):
+    scope = uuid4()
+    payload = {"connect_installations": True, "reuse_installation_id": 8,
+               "purpose": "solution", "source_scope": str(scope), "allow_workspace_write": False,
+               "installations": [{"id": 7, "account": "other"}, {"id": 8, "account": "chosen"}],
+               "expires_at": (datetime.now(timezone.utc) + app.SETUP_TTL).isoformat()}
+    save = AsyncMock(return_value=SimpleNamespace(id=uuid4(), installation_id=8))
+    monkeypatch.setattr("shared.solution_git_sources.save_installation_source", save)
+    monkeypatch.setattr(app, "_verify_installation", AsyncMock())
+    monkeypatch.setattr(app, "_save", AsyncMock())
+    monkeypatch.setattr(app, "_clear_user_token", AsyncMock())
+    authorize = AsyncMock()
+    await app._save_connection_intent_installations(
+        AsyncMock(), SimpleNamespace(), uuid4(), payload, authorize_connection_scope=authorize, updated_by="operator",
+    )
+    authorize.assert_awaited_once_with(scope)
+    save.assert_awaited_once()
+    assert save.await_args.args[1]["installation_id"] == 8
+    assert save.await_args.args[2] == scope
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["missing", "shared", "foreign_url", "foreign_scope"])
+async def test_webhook_recovery_is_app_wide_and_destination_bound(monkeypatch, scenario):
+    scope = uuid4()
+    rows = []
+    for index in range(2):
+        identity = {"id": 42}
+        if scenario == "shared" and index == 0:
+            identity["webhook_secret"] = "existing"
+        rows.append(SimpleNamespace(
+            organization_id=uuid4() if scenario == "foreign_scope" and index else scope,
+            value_bytes=_get_fernet().encrypt(json.dumps({"app": identity}).encode()),
+        ))
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: rows))), flush=AsyncMock())
+    monkeypatch.setattr(app, "app_jwt", lambda _: "jwt")
+    monkeypatch.setattr(app, "github_webhook_url", lambda: "https://local.test/api/github/webhook")
+    request = AsyncMock(return_value={"url": "https://other.test" if scenario == "foreign_url" else app.github_webhook_url(),
+                                     "secret": "********"})
+    monkeypatch.setattr(app, "_request", request)
+    if scenario.startswith("foreign"):
+        with pytest.raises(HTTPException):
+            await app._repair_app_webhook(db, {"id": 42}, scope)
+        assert all(call.args[0] != "PATCH" for call in request.await_args_list)
+        return
+    await app._repair_app_webhook(db, {"id": 42}, scope)
+    secrets = {json.loads(_get_fernet().decrypt(row.value_bytes))["app"]["webhook_secret"] for row in rows}
+    assert len(secrets) == 1
+    if scenario == "shared":
+        assert secrets == {"existing"} and request.await_count == 1
+    else:
+        assert request.await_args.args == ("PATCH", "/app/hook/config", "jwt")
+        assert request.await_args.kwargs["data"] == {"secret": next(iter(secrets))}
+
+
+def test_webhook_repair_requires_an_explicit_operation():
+    from shared.models import GitAppWebhookSetupRequest
+
+    source_id = uuid4()
+    with pytest.raises(ValidationError):
+        GitAppWebhookSetupRequest(source_id=source_id)
+    with pytest.raises(ValidationError):
+        GitAppWebhookSetupRequest(source_id=source_id, repair=True, webhook_secret="fixture-signing-secret")
+    explicit = GitAppWebhookSetupRequest(source_id=source_id, repair=True)
+    assert explicit.webhook_secret is None
+
+
+@pytest.mark.asyncio
+async def test_installation_selection_uses_only_visible_github_ids(monkeypatch):
+    request = AsyncMock(return_value={"permissions": {"contents": "write"}})
+    monkeypatch.setattr(app, "_request", request)
+    monkeypatch.setattr(app, "app_jwt", lambda _: "test")
+    payload = {"app": {}, "installations": [{"id": 7}, {"id": 8}]}
+    with pytest.raises(HTTPException) as denied:
+        await app._verify_installation(payload, 9, False)
+    assert denied.value.status_code == 403
+    request.assert_not_awaited()
+    selected = await app._verify_installation(payload, 8, True)
+    assert selected == (8, True)
+    request.assert_awaited_once_with("GET", "/app/installations/8", "test")

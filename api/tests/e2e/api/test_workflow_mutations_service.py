@@ -48,7 +48,8 @@ from bifrost import workflow
     description="Workflow used by workflow-mutations-service E2E tests",
 )
 async def {func}(foo: str = "bar") -> dict:
-    return {{"ok": True, "foo": foo}}
+    captured = chr(0) if foo == "capture-invalid" else foo
+    return {{"ok": True, "foo": foo, "length": len(captured)}}
 '''
 
 
@@ -140,6 +141,48 @@ def test_normal_enqueue_returns_pending_and_commits_row(
     )
     assert got.status_code == 200, got.text
     assert got.json()["execution_id"] == str(exec_id)
+
+
+@pytest.mark.parametrize("options", [{}, {"delay_seconds": 300}], ids=["immediate", "scheduled"])
+async def test_unstorable_workflow_input_creates_no_run(
+    e2e_client, platform_admin, mutation_workflow, db_session, options,
+):
+    rows = select(Execution.id).where(Execution.workflow_id == UUID(mutation_workflow["id"]))
+    before = set((await db_session.scalars(rows)).all())
+
+    response = e2e_client.post(
+        "/api/workflows/execute",
+        headers=platform_admin.headers,
+        json={"workflow_id": mutation_workflow["id"], "input_data": {"foo": "\x00"}, **options},
+    )
+    assert response.status_code == 422, response.text
+    assert "NUL character" in response.json()["detail"]
+    assert set((await db_session.scalars(rows)).all()) == before
+
+
+def test_unstorable_captured_variable_finishes_as_failed(
+    e2e_client, platform_admin, mutation_workflow, cleanup_execution_rows,
+):
+    response = e2e_client.post(
+        "/api/workflows/execute",
+        headers=platform_admin.headers,
+        json={
+            "workflow_id": mutation_workflow["id"],
+            "input_data": {"foo": "capture-invalid"},
+            "sync": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    run = response.json()
+    cleanup_execution_rows.append(UUID(run["execution_id"]))
+    assert run["status"] == "Failed", run
+    assert run["error"] == "SerializationError: Captured workflow variables contains a NUL character."
+
+    persisted = e2e_client.get(
+        f"/api/executions/{run['execution_id']}", headers=platform_admin.headers,
+    )
+    assert persisted.status_code == 200, persisted.text
+    assert persisted.json()["status"] == "Failed"
 
 
 def test_scheduled_enqueue_and_cancel(

@@ -127,6 +127,28 @@ describe("IntegrationStatusChips — OAuth", () => {
 		expect(onOAuthRefresh).toHaveBeenCalledTimes(1);
 	});
 
+	it("does not offer shared service actions for Bifrost Client Identity", async () => {
+		const { user } = renderOverview({
+			integration: { ...connected, authentication_method: "oauth" },
+			oauthConfig: {
+				status: "pending",
+				client_id:
+					"https://app.example.com/api/integrations/integration-1/personal/oauth/client-metadata.json",
+				oauth_flow_type: "authorization_code",
+			},
+			isBifrostClientIdentity: true,
+		});
+
+		await user.click(screen.getByRole("button", { name: "OAuth: Personal Only" }));
+		expect(screen.getByText(/each person signs in under user settings/i)).toBeVisible();
+		expect(
+			screen.queryByRole("button", { name: /connect default/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /refresh default token/i }),
+		).not.toBeInTheDocument();
+	});
+
 	it("raises an alert with the fix when the default token expired", async () => {
 		const { user, onOAuthConnect } = renderOverview({
 			integration: connected,

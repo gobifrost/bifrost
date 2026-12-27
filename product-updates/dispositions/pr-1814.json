@@ -1,0 +1,12 @@
+{
+  "key": "pr:1814",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: workflow role changes are accepted in the browser again. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1814"
+    ]
+  }
+}

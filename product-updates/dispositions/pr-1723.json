@@ -1,0 +1,12 @@
+{
+  "key": "pr:1723",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Corrects how existing Chat titles, shared messages and recorded activity appear. The broader Chat workspace changes will be covered together at the milestone.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1723"
+    ]
+  }
+}

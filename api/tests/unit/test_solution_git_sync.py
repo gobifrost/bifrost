@@ -101,8 +101,10 @@ class TestDeployFromWorkspace:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("commit_fails", [False, True])
 async def test_git_sync_propagates_incomplete_storage_finalization(
     monkeypatch: pytest.MonkeyPatch,
+    commit_fails: bool,
 ) -> None:
     """A Git sync must remain failed until its committed bundle reaches storage."""
     from src.services.solutions import git_sync
@@ -115,8 +117,12 @@ async def test_git_sync_propagates_incomplete_storage_finalization(
         git_connected=True,
         git_repo_url="https://example.test/storage-finalize.git",
     )
+    async def notify_after_commit() -> None:
+        db.commit.assert_awaited_once()
+
     result = SimpleNamespace(
-        finalize_s3=AsyncMock(side_effect=SolutionFinalizeIncomplete(str(solution.id)))
+        notify_policy_changes=AsyncMock(side_effect=notify_after_commit),
+        finalize_s3=AsyncMock(side_effect=SolutionFinalizeIncomplete(str(solution.id))),
     )
     db = SimpleNamespace(commit=AsyncMock())
 
@@ -130,11 +136,17 @@ async def test_git_sync_propagates_incomplete_storage_finalization(
         git_sync, "deploy_from_workspace", AsyncMock(return_value=result)
     )
 
-    with pytest.raises(SolutionFinalizeIncomplete):
-        await git_sync._run_sync_once(db, solution)
-
-    db.commit.assert_awaited_once()
-    result.finalize_s3.assert_awaited_once()
+    if commit_fails:
+        db.commit.side_effect = RuntimeError("commit did not complete")
+        with pytest.raises(RuntimeError, match="commit did not complete"):
+            await git_sync._run_sync_once(db, solution)
+        result.notify_policy_changes.assert_not_awaited()
+        result.finalize_s3.assert_not_awaited()
+    else:
+        with pytest.raises(SolutionFinalizeIncomplete):
+            await git_sync._run_sync_once(db, solution)
+        result.notify_policy_changes.assert_awaited_once()
+        result.finalize_s3.assert_awaited_once()
 
 
 @pytest.mark.e2e

@@ -169,7 +169,7 @@ test.describe("MCP service catalog acceptance", () => {
 		}
 	});
 
-	test("activates, refreshes, reloads, disconnects, and deletes a service MCP catalog", async ({
+	test("activates a service catalog and requires approval before a discovered tool can be used", async ({
 		page,
 		api,
 	}) => {
@@ -229,8 +229,8 @@ test.describe("MCP service catalog acceptance", () => {
 			(await refreshResponse.json()) as RefreshToolsResponse;
 		expect(refreshResult).toMatchObject({
 			total: 1,
-			enabled: 1,
-			disabled: 0,
+			enabled: 0,
+			disabled: 1,
 		});
 
 		await expect(
@@ -238,7 +238,13 @@ test.describe("MCP service catalog acceptance", () => {
 		).toBeVisible({
 			timeout: 15_000,
 		});
-		await expect(page.getByLabel(FIXTURE_TOOL_NAME)).toBeChecked();
+		const discovered = page.getByRole("checkbox", {
+			name: FIXTURE_TOOL_NAME,
+		});
+		await expect(discovered).not.toBeChecked();
+		await expect(page.getByText("Review Required")).toBeVisible();
+		await discovered.click();
+		await page.getByRole("button", { name: "Save", exact: true }).click();
 		await expect(page.getByText("1 tools · 1 enabled")).toBeVisible();
 
 		const refreshedConnection = await readConnection(api, connection.id);

@@ -1,6 +1,7 @@
 """run_node_script never leaves a node child running after its caller is gone."""
 
 import asyncio
+import json
 import os
 import threading
 
@@ -24,6 +25,26 @@ async def test_returns_exit_code_and_output(tmp_path):
         "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{process.stdout.write(s.toUpperCase());process.exit(3)});"
     )
     assert await run_node_script(script, b"hi") == (3, b"HI", b"")
+
+
+@pytest.mark.asyncio
+async def test_node_helpers_receive_no_platform_credentials(tmp_path, monkeypatch):
+    """Helpers evaluate author modules (Tailwind configs); credentials stay out."""
+    monkeypatch.setenv("BIFROST_SECRET_KEY", "k" * 40)
+    monkeypatch.setenv("BIFROST_DATABASE_URL", "postgresql+asyncpg://u:pw@db/bifrost")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "llm")
+    monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
+    monkeypatch.setenv("NODE_EXTRA_CA_CERTS", str(tmp_path / "ca.pem"))
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    monkeypatch.setenv("PUBLIC_APP_SETTING", "not-forwarded")
+    script = tmp_path / "env.js"
+    script.write_text("process.stdout.write(JSON.stringify(Object.keys(process.env)))")
+    returncode, stdout, _ = await run_node_script(script, b"")
+    names = set(json.loads(stdout))
+    assert returncode == 0
+    assert not names & {"BIFROST_SECRET_KEY", "BIFROST_DATABASE_URL", "ANTHROPIC_API_KEY"}
+    assert {"PATH", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "HTTPS_PROXY"} <= names
+    assert "PUBLIC_APP_SETTING" not in names
 
 
 @pytest.mark.asyncio

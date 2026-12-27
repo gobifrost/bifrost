@@ -1,0 +1,10 @@
+{
+  "key": "pr:1628",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "The packaging metadata now reflects the CLI's existing interpreter requirement.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1628"]
+  }
+}

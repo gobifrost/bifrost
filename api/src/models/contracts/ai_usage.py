@@ -163,14 +163,6 @@ class AIUsageByModel(BaseModel):
         return str(d)
 
 
-class AIUsageSummaryResponse(BaseModel):
-    """Summary response for AI usage."""
-
-    totals: AIUsageTotals
-    by_model: list[AIUsageByModel] = Field(default_factory=list)
-    usage: list[AIUsagePublic] = Field(default_factory=list)
-
-
 # ==================== USAGE REPORTS MODELS ====================
 
 

@@ -12,7 +12,6 @@ interface ScopeState {
 	isGlobalScope: boolean;
 	_hasHydrated: boolean;
 	setScope: (scope: OrgScope) => void;
-	setHasHydrated: (hydrated: boolean) => void;
 }
 
 /**
@@ -33,9 +32,6 @@ export const useScopeStore = create<ScopeState>()(
 					scope,
 					isGlobalScope: scope.type === "global",
 				});
-			},
-			setHasHydrated: (hydrated) => {
-				set({ _hasHydrated: hydrated });
 			},
 		}),
 		{

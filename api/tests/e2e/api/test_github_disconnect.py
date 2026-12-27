@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -25,18 +26,22 @@ async def test_disconnect_releases_request_transaction_before_scrub(monkeypatch,
         )
     try:
         async with get_db_context() as request_db:
-            # Authentication/authorization normally checks out this connection.
-            pid = await request_db.scalar(text("SELECT pg_backend_pid()"))
+            # Tag the request transaction itself. PgBouncer can immediately
+            # reuse its backend PID for another transaction after commit.
+            lock_key = uuid4().int >> 65
+            await request_db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key}
+            )
             assert request_db.in_transaction()
 
             async def scrub():
                 assert not request_db.in_transaction()
                 async with get_db_context() as observer:
-                    state = await observer.scalar(
-                        text("SELECT state FROM pg_stat_activity WHERE pid = :pid"),
-                        {"pid": pid},
+                    lock_released = await observer.scalar(
+                        text("SELECT pg_try_advisory_xact_lock(:key)"),
+                        {"key": lock_key},
                     )
-                    assert state != "idle in transaction"
+                    assert lock_released is True
                     assert await get_github_config(observer, None) is not None
                 if scrub_fails:
                     raise RuntimeError("synthetic scrub failure")

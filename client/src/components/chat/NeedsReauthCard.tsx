@@ -1,39 +1,18 @@
-/**
- * NeedsReauthCard — inline reconnect prompt for chat (mockup §9).
- *
- * Rendered when a tool result has ``error_type === "needs_reauth"`` (Phase
- * 3 contract on ``ToolResult``). Carries a ``metadata.connection_id``
- * which we resolve into a friendly service name via React Query, plus a
- * ``metadata.reauth_url`` we use to build the OAuth popup target.
- *
- * Uses a bordered card with descriptive copy and one action. The OAuth popup flow
- * matches MCPConnectionEdit.tsx and UserMCPConnections.tsx: open the
- * `/api/me/mcp-connections/{id}/connect` URL in a sized popup, listen
- * for the ``mcp_oauth_success`` postMessage, and toast/refresh.
- */
-
-import { useEffect, useState } from "react";
-import { Plug } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-
-import { Button } from "@/components/ui/button";
-import { $api, apiClient } from "@/lib/api-client";
+import { ConnectionPrompt } from "@/components/connections/PersonalConnections";
 
 export interface NeedsReauthMetadata {
+	kind?: "integration" | "mcp_server";
 	reauth_url?: string;
 	connection_id?: string;
 	tool_name?: string;
+	connection_name?: string;
+	provider_display_name?: string;
+	reason?: "connect" | "reconnect";
+	requirement_ref?: string;
 }
 
 interface NeedsReauthCardProps {
 	metadata: NeedsReauthMetadata;
-	/**
-	 * Called after the user successfully completes the OAuth popup flow.
-	 * The chat surface is responsible for kicking off a retry of the
-	 * tool/turn — we don't have a generic "retry last tool" hook in this
-	 * codebase yet, so the consumer wires the right action.
-	 */
 	onConnected?: () => void;
 }
 
@@ -44,12 +23,39 @@ export function extractNeedsReauth(
 	if (!toolResult || typeof toolResult !== "object") return null;
 	const r = toolResult as Record<string, unknown>;
 	if (r.error_type !== "needs_reauth") return null;
-	const meta = (r.metadata ?? {}) as Record<string, unknown>;
+	// Workflow tools wrap their details in an execution receipt. MCP tools
+	// put the same connection fields directly on the tool metadata.
+	const receipt = (r.metadata ?? r) as Record<string, unknown>;
+	const meta = (receipt.details ?? receipt) as Record<string, unknown>;
 	return {
-		reauth_url: typeof meta.reauth_url === "string" ? meta.reauth_url : undefined,
+		kind:
+			meta.kind === "integration" || meta.kind === "mcp_server"
+				? meta.kind
+				: undefined,
+		reauth_url:
+			typeof meta.reauth_url === "string" ? meta.reauth_url : undefined,
 		connection_id:
-			typeof meta.connection_id === "string" ? meta.connection_id : undefined,
-		tool_name: typeof meta.tool_name === "string" ? meta.tool_name : undefined,
+			typeof meta.connection_id === "string"
+				? meta.connection_id
+				: undefined,
+		tool_name:
+			typeof meta.tool_name === "string" ? meta.tool_name : undefined,
+		connection_name:
+			typeof meta.connection_name === "string"
+				? meta.connection_name
+				: undefined,
+		provider_display_name:
+			typeof meta.provider_display_name === "string"
+				? meta.provider_display_name
+				: undefined,
+		reason:
+			meta.reason === "connect" || meta.reason === "reconnect"
+				? meta.reason
+				: undefined,
+		requirement_ref:
+			typeof meta.requirement_ref === "string"
+				? meta.requirement_ref
+				: undefined,
 	};
 }
 
@@ -57,123 +63,18 @@ export function NeedsReauthCard({
 	metadata,
 	onConnected,
 }: NeedsReauthCardProps) {
-	const queryClient = useQueryClient();
-	const [starting, setStarting] = useState(false);
-
-	const connectionId = metadata.connection_id ?? null;
-
-	// Look up the connection (and via it the server) to render a friendly
-	// service name. Falls back to "this service" if any of the lookups
-	// fail or the connection ID is missing.
-	const { data: connection } = $api.useQuery(
-		"get",
-		"/api/mcp-connections/{connection_id}",
-		{ params: { path: { connection_id: connectionId ?? "" } } },
-		{ enabled: !!connectionId },
-	);
-	const { data: server } = $api.useQuery(
-		"get",
-		"/api/mcp-servers/{server_id}",
-		{ params: { path: { server_id: connection?.server_id ?? "" } } },
-		{ enabled: !!connection?.server_id },
-	);
-
-	const serviceName = server?.name ?? "this service";
-
-	useEffect(() => {
-		// Listen for the popup callback's postMessage. When we see
-		// success for our connection, fire onConnected and drop a toast.
-		function handleMessage(ev: MessageEvent) {
-			if (ev.origin !== window.location.origin) return;
-			const data = ev.data as
-				| { type?: string; connection_id?: string; error?: string }
-				| null;
-			if (!data || typeof data !== "object") return;
-			if (
-				data.type === "mcp_oauth_success" &&
-				connectionId &&
-				data.connection_id === connectionId
-			) {
-				toast.success(`Connected — please retry your message`);
-				queryClient.invalidateQueries({
-					queryKey: ["get", "/api/mcp-connections"],
-				});
-				onConnected?.();
-			} else if (
-				data.type === "mcp_oauth_error" &&
-				connectionId &&
-				data.connection_id === connectionId
-			) {
-				toast.error(
-					`${serviceName} connection failed: ${data.error ?? "unknown"}`,
-				);
-			}
-		}
-		window.addEventListener("message", handleMessage);
-		return () => window.removeEventListener("message", handleMessage);
-	}, [queryClient, serviceName, connectionId, onConnected]);
-
-	async function handleConnect() {
-		if (!connectionId) {
-			toast.error("Missing connection — cannot start reauth");
-			return;
-		}
-		setStarting(true);
-		try {
-			const { data, error } = await apiClient.GET(
-				"/api/me/mcp-connections/{connection_id}/connect",
-				{ params: { path: { connection_id: connectionId } } },
-			);
-			if (error || !data?.authorization_url) {
-				toast.error(`Failed to start ${serviceName} OAuth flow`);
-				return;
-			}
-			const popup = window.open(
-				data.authorization_url,
-				"mcp_user_oauth",
-				"width=600,height=720",
-			);
-			if (!popup) {
-				toast.error(
-					"Popup blocked — please allow popups for this site and try again",
-				);
-			}
-		} catch (err) {
-			toast.error(
-				err instanceof Error
-					? err.message
-					: `Failed to start ${serviceName} OAuth flow`,
-			);
-		} finally {
-			setStarting(false);
-		}
-	}
-
+	if (!metadata.connection_id) return null;
 	return (
-		<div
-			className="my-2 rounded-[var(--bf-radius-surface)] border border-[var(--bf-warning)]/20 bg-[var(--bf-warning-soft)]/60 p-3 text-sm text-foreground shadow-sm"
-			data-testid="needs-reauth-card"
-		>
-			<div className="flex items-start gap-2 font-semibold text-[var(--bf-warning)]">
-				<Plug className="mt-0.5 h-4 w-4 shrink-0" />
-				Connect {serviceName} to continue
-			</div>
-			<p className="mt-1 text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
-				Connect your account to let this tool access the service.
+		<div data-testid="needs-reauth-card" className="mx-4 my-2 min-w-0 space-y-2">
+			<ConnectionPrompt
+				connectionId={metadata.connection_id}
+				kind={metadata.kind ?? "mcp_server"}
+				onConnected={onConnected}
+			/>
+			<p className="text-xs text-muted-foreground">
+				Signing in won’t repeat this action. Review the last step before
+				trying again.
 			</p>
-			<div className="mt-3 flex flex-wrap items-center gap-2">
-				<Button
-					size="lg"
-					className="min-h-11"
-					onClick={handleConnect}
-					disabled={starting}
-				>
-					{starting ? "Starting…" : `Connect ${serviceName}`}
-				</Button>
-				<span className="text-xs leading-5 text-muted-foreground">
-					After connecting, retry your message.
-				</span>
-			</div>
 		</div>
 	);
 }

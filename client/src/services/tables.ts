@@ -13,17 +13,8 @@ import type { components } from "@/lib/v1";
 
 // Re-export types from OpenAPI spec
 export type TablePublic = components["schemas"]["TablePublic"];
-export type TableCreate = components["schemas"]["TableCreate"];
-export type TableUpdate = components["schemas"]["TableUpdate"];
-export type TableListResponse = components["schemas"]["TableListResponse"];
 export type DocumentPublic = components["schemas"]["DocumentPublic"];
-export type DocumentCreate = components["schemas"]["DocumentCreate"];
-export type DocumentUpdate = components["schemas"]["DocumentUpdate"];
 export type DocumentQuery = components["schemas"]["DocumentQuery"];
-export type DocumentListResponse =
-	components["schemas"]["DocumentListResponse"];
-export type DocumentCountResponse =
-	components["schemas"]["DocumentCountResponse"];
 export type TablePolicies = components["schemas"]["TablePolicies"];
 export type PolicyValidationResponse =
 	components["schemas"]["PolicyValidationResponse"];
@@ -44,21 +35,6 @@ export type QueryOperator =
 	| "in"
 	| "is_null"
 	| "has_key";
-
-export interface QueryFilter {
-	eq?: unknown;
-	ne?: unknown;
-	contains?: string;
-	starts_with?: string;
-	ends_with?: string;
-	gt?: unknown;
-	gte?: unknown;
-	lt?: unknown;
-	lte?: unknown;
-	in?: unknown[];
-	is_null?: boolean;
-	has_key?: boolean;
-}
 
 // Default query values matching API defaults
 const DEFAULT_QUERY: DocumentQuery = {
@@ -186,22 +162,6 @@ export function useDocuments(
 }
 
 /**
- * Hook to count documents in a table
- */
-export function useDocumentCount(tableId: string) {
-	return $api.useQuery(
-		"get",
-		"/api/tables/{table_id}/documents/count",
-		{
-			params: {
-				path: { table_id: tableId },
-			},
-		},
-		{ enabled: !!tableId },
-	);
-}
-
-/**
  * Hook to insert a new document
  */
 export function useInsertDocument() {
@@ -277,177 +237,6 @@ export function useDeleteDocument() {
 // =============================================================================
 
 /**
- * List tables (imperative)
- */
-export async function listTables(scope?: string): Promise<TableListResponse> {
-	const { data, error } = await apiClient.GET("/api/tables", {
-		params: {
-			query: scope ? { scope } : undefined,
-		},
-	});
-	if (error) throw new Error("Failed to list tables");
-	return data;
-}
-
-/**
- * Get a table by UUID (imperative)
- */
-export async function getTable(tableId: string): Promise<TablePublic> {
-	const { data, error } = await apiClient.GET("/api/tables/{table_id}", {
-		params: {
-			path: { table_id: tableId },
-		},
-	});
-	if (error) throw new Error("Failed to get table");
-	return data;
-}
-
-/**
- * Create a table (imperative)
- */
-export async function createTable(
-	tableData: TableCreate,
-	scope?: string,
-): Promise<TablePublic> {
-	const { data, error } = await apiClient.POST("/api/tables", {
-		params: {
-			query: scope ? { scope } : undefined,
-		},
-		body: tableData,
-	});
-	if (error) throw new Error("Failed to create table");
-	return data;
-}
-
-/**
- * Update a table (imperative)
- */
-export async function updateTable(
-	tableId: string,
-	tableData: TableUpdate,
-): Promise<TablePublic> {
-	const { data, error } = await apiClient.PATCH("/api/tables/{table_id}", {
-		params: {
-			path: { table_id: tableId },
-		},
-		body: tableData,
-	});
-	if (error) throw new Error("Failed to update table");
-	return data;
-}
-
-/**
- * Delete a table (imperative)
- */
-export async function deleteTable(tableId: string): Promise<void> {
-	const { error } = await apiClient.DELETE("/api/tables/{table_id}", {
-		params: {
-			path: { table_id: tableId },
-		},
-	});
-	if (error) throw new Error("Failed to delete table");
-}
-
-/**
- * Query documents (imperative)
- */
-export async function queryDocuments(
-	tableId: string,
-	query: Partial<DocumentQuery> = {},
-): Promise<DocumentListResponse> {
-	const fullQuery: DocumentQuery = { ...DEFAULT_QUERY, ...query };
-	const { data, error } = await apiClient.POST(
-		"/api/tables/{table_id}/documents/query",
-		{
-			params: {
-				path: { table_id: tableId },
-			},
-			body: fullQuery,
-		},
-	);
-	if (error) throw new Error("Failed to query documents");
-	return data;
-}
-
-/**
- * Insert a document (imperative)
- */
-export async function insertDocument(
-	tableId: string,
-	documentData: DocumentCreate,
-): Promise<DocumentPublic> {
-	const { data, error } = await apiClient.POST(
-		"/api/tables/{table_id}/documents",
-		{
-			params: {
-				path: { table_id: tableId },
-			},
-			body: documentData,
-		},
-	);
-	if (error) throw new Error("Failed to insert document");
-	return data;
-}
-
-/**
- * Get a document by ID (imperative)
- */
-export async function getDocument(
-	tableId: string,
-	documentId: string,
-): Promise<DocumentPublic> {
-	const { data, error } = await apiClient.GET(
-		"/api/tables/{table_id}/documents/{doc_id}",
-		{
-			params: {
-				path: { table_id: tableId, doc_id: documentId },
-			},
-		},
-	);
-	if (error) throw new Error("Failed to get document");
-	return data;
-}
-
-/**
- * Update a document (imperative)
- */
-export async function updateDocument(
-	tableId: string,
-	documentId: string,
-	documentData: DocumentUpdate,
-): Promise<DocumentPublic> {
-	const { data, error } = await apiClient.PATCH(
-		"/api/tables/{table_id}/documents/{doc_id}",
-		{
-			params: {
-				path: { table_id: tableId, doc_id: documentId },
-			},
-			body: documentData,
-		},
-	);
-	if (error) throw new Error("Failed to update document");
-	return data;
-}
-
-/**
- * Delete a document (imperative)
- */
-export async function deleteDocument(
-	tableId: string,
-	documentId: string,
-): Promise<void> {
-	const { error } = await apiClient.DELETE(
-		"/api/tables/{table_id}/documents/{doc_id}",
-		{
-			params: {
-				path: { table_id: tableId, doc_id: documentId },
-			},
-		},
-	);
-	if (error) throw new Error("Failed to delete document");
-}
-
-/**
  * Validate a TablePolicies document without persisting it.
  *
  * The endpoint always returns 200 — validation outcome is in the body.
@@ -477,20 +266,4 @@ export async function validatePolicies(
 		);
 	}
 	return data;
-}
-
-/**
- * Count documents (imperative)
- */
-export async function countDocuments(tableId: string): Promise<number> {
-	const { data, error } = await apiClient.GET(
-		"/api/tables/{table_id}/documents/count",
-		{
-			params: {
-				path: { table_id: tableId },
-			},
-		},
-	);
-	if (error) throw new Error("Failed to count documents");
-	return data.count;
 }

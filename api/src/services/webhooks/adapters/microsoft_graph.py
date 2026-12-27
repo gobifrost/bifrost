@@ -14,6 +14,7 @@ from datetime import timedelta
 from typing import Any
 
 import httpx
+from cryptography.fernet import InvalidToken
 
 from src.core.security import decrypt_secret, encrypt_secret
 from src.services.webhooks.protocol import (
@@ -133,15 +134,7 @@ class MicrosoftGraphAdapter(WebhookAdapter):
             )
 
             if response.status_code != 200:
-                error_msg = response.text
-                try:
-                    error_data = response.json()
-                    if "error" in error_data:
-                        error_msg = error_data["error"].get("message", error_msg)
-                except (ValueError, KeyError) as e:
-                    # Response wasn't JSON or didn't have expected shape — fall back to raw text
-                    logger.debug(f"could not parse Graph error response as JSON: {e}")
-                raise ValueError(f"Failed to fetch users: {error_msg}")
+                raise ValueError(f"Failed to fetch users: {self._error_message(response)}")
 
             data = response.json()
             users = data.get("value", [])
@@ -419,14 +412,19 @@ class MicrosoftGraphAdapter(WebhookAdapter):
 
         # Validate client state on each notification
         encrypted_state = state.get(CLIENT_STATE_KEY)
-        if encrypted_state:
-            expected_state = decrypt_secret(encrypted_state)
-            for notification in notifications:
-                received = notification.get("clientState")
-                if not isinstance(received, str) or not hmac.compare_digest(
-                    received.encode(), expected_state.encode()
-                ):
-                    return Rejected(message="Invalid client state", status_code=401)
+        if not isinstance(encrypted_state, str) or not encrypted_state:
+            return Rejected(message="Invalid client state", status_code=401)
+        try:
+            expected_state = decrypt_secret(encrypted_state).encode()
+        except (InvalidToken, ValueError):
+            return Rejected(message="Invalid client state", status_code=401)
+        if not expected_state:
+            return Rejected(message="Invalid client state", status_code=401)
+
+        for notification in notifications:
+            received = notification.get("clientState")
+            if not isinstance(received, str) or not hmac.compare_digest(received.encode(), expected_state):
+                return Rejected(message="Invalid client state", status_code=401)
 
         # The shared secret must not reach event history or workflow input.
         notifications = [

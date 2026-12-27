@@ -10,6 +10,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from shared.connection_fields import ConnectionFieldSource, ConnectionFields, FieldValues
+
 if TYPE_CHECKING:
     pass
 
@@ -93,6 +95,8 @@ class IntegrationCreate(BaseModel):
     POST /api/integrations
     """
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
     workflow_links: list[IntegrationWorkflowLink] = Field(default_factory=list)
 
     name: str = Field(
@@ -149,6 +153,8 @@ class IntegrationUpdate(BaseModel):
     PUT /api/integrations/{integration_id}
     """
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
     workflow_links: list[IntegrationWorkflowLink] | None = None
 
     name: str | None = Field(
@@ -246,6 +252,7 @@ class IntegrationMappingCreate(BaseModel):
     programmatically via migrations or admin scripts, not through the API.
     """
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     organization_id: UUID = Field(
         ...,
         description="Organization ID to map to this integration",
@@ -280,6 +287,7 @@ class IntegrationMappingUpdate(BaseModel):
     PUT /api/integrations/{integration_id}/mappings/{mapping_id}
     """
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
     entity_id: str | None = Field(
         default=None,
         max_length=255,
@@ -377,6 +385,8 @@ class IntegrationResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
     id: UUID = Field(..., description="Integration ID")
     authentication_method: IntegrationAuthenticationMethod = Field(
         default="config", description="How the default connection authenticates"
@@ -464,6 +474,8 @@ class IntegrationMappingResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    connection_field_overrides: FieldValues = Field(default_factory=dict)
+    connection_field_sources: list[ConnectionFieldSource] = Field(default_factory=list)
     id: UUID = Field(..., description="Mapping ID")
     integration_id: UUID = Field(..., description="Associated integration ID")
     organization_id: UUID | None = Field(
@@ -572,6 +584,8 @@ class IntegrationDetailResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     # Core integration fields
+    connection_fields: ConnectionFields = Field(default_factory=list)
+    allow_personal_connections: bool = Field(default_factory=bool)
     id: UUID = Field(..., description="Integration ID")
     definition_id: UUID = Field(..., description="Shared integration definition ID")
     instance_key: str = Field(..., description="Stable connection instance key")

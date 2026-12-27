@@ -254,7 +254,7 @@ def test_operator_gains_user_support_and_secrets_reader_is_seeded(migration_targ
             "permissions": {
                 **after["permissions"],
                 "admin": {"*"},
-                "user": USER_PERMISSIONS_AT_HEAD,
+                "user": USER_PERMISSIONS_AT_HEAD | ({"chat.schedule"} if migration_target == "head" else set()),
                 "operator": OPERATOR_PERMISSIONS_AT_HEAD,
             },
             "operator_description": OPERATOR_DESCRIPTION_AT_HEAD,

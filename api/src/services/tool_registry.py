@@ -80,6 +80,18 @@ class RegisteredTool:
     function_name: str
 
 
+def _registered_tool(workflow: Workflow) -> RegisteredTool:
+    return RegisteredTool(
+        id=workflow.id,
+        name=workflow.name,
+        description=workflow.tool_description or workflow.description or "",
+        category=workflow.category,
+        parameters_schema=workflow.parameters_schema,
+        file_path=workflow.path,
+        function_name=workflow.function_name,
+    )
+
+
 class ToolRegistry:
     """
     Registry for AI agent tools.
@@ -105,18 +117,7 @@ class ToolRegistry:
         )
         workflows = result.scalars().all()
 
-        return [
-            RegisteredTool(
-                id=w.id,
-                name=w.name,
-                description=w.tool_description or w.description or "",
-                category=w.category,
-                parameters_schema=w.parameters_schema,
-                file_path=w.path,
-                function_name=w.function_name,
-            )
-            for w in workflows
-        ]
+        return [_registered_tool(w) for w in workflows]
 
     async def get_tools_by_ids(self, tool_ids: list[UUID]) -> Sequence[RegisteredTool]:
         """
@@ -162,38 +163,19 @@ class ToolRegistry:
         workflows = result.scalars().all()
         logger.info(f"Filtered to {len(workflows)} active tools from {len(tool_ids)} requested IDs")
 
-        return [
-            RegisteredTool(
-                id=w.id,
-                name=w.name,
-                description=w.tool_description or w.description or "",
-                category=w.category,
-                parameters_schema=w.parameters_schema,
-                file_path=w.path,
-                function_name=w.function_name,
-            )
-            for w in workflows
-        ]
+        return [_registered_tool(w) for w in workflows]
 
-    async def get_tool_definitions(
-        self, tool_ids: list[UUID] | None = None
-    ) -> list[ToolDefinition]:
+    async def get_tool_definitions(self, tool_ids: list[UUID]) -> list[ToolDefinition]:
         """
         Get tool definitions in LLM-friendly format.
 
         Args:
-            tool_ids: Optional list of tool IDs to filter by.
-                     If None, returns all tools.
+            tool_ids: Workflow IDs of the tools to return.
 
         Returns:
             List of ToolDefinition objects ready for LLM function calling
         """
-        if tool_ids is not None:
-            tools = await self.get_tools_by_ids(tool_ids)
-        else:
-            tools = await self.get_all_tools()
-
-        return [self._to_tool_definition(t) for t in tools]
+        return [self._to_tool_definition(t) for t in await self.get_tools_by_ids(tool_ids)]
 
     def _to_tool_definition(self, tool: RegisteredTool) -> ToolDefinition:
         """
@@ -225,127 +207,3 @@ class ToolRegistry:
             workflow_name=tool.name,  # Keep original for execution lookup
             category=tool.category,
         )
-
-    def _map_type_to_json_schema(self, param_type: str) -> str:
-        """Map workflow parameter type to JSON Schema type."""
-        type_map = {
-            "string": "string",
-            "str": "string",
-            "int": "integer",
-            "integer": "integer",
-            "float": "number",
-            "number": "number",
-            "bool": "boolean",
-            "boolean": "boolean",
-            "json": "object",
-            "dict": "object",
-            "object": "object",
-            "list": "array",
-            "array": "array",
-        }
-        return type_map.get(param_type.lower(), "string")
-
-    async def get_tool_by_name(self, name: str) -> RegisteredTool | None:
-        """
-        Get a specific tool by name.
-
-        Args:
-            name: Tool (workflow) name
-
-        Returns:
-            RegisteredTool or None if not found
-        """
-        result = await self.session.execute(
-            select(Workflow)
-            .where(Workflow.name == name)
-            .where(Workflow.is_active.is_(True))
-            .where(Workflow.type == "tool")
-        )
-        workflow = result.scalar_one_or_none()
-
-        if not workflow:
-            return None
-
-        return RegisteredTool(
-            id=workflow.id,
-            name=workflow.name,
-            description=workflow.tool_description or workflow.description or "",
-            category=workflow.category,
-            parameters_schema=workflow.parameters_schema,
-            file_path=workflow.path,
-            function_name=workflow.function_name,
-        )
-
-    async def get_tool_by_id(self, tool_id: UUID) -> RegisteredTool | None:
-        """
-        Get a specific tool by ID.
-
-        Args:
-            tool_id: Tool (workflow) UUID
-
-        Returns:
-            RegisteredTool or None if not found
-        """
-        result = await self.session.execute(
-            select(Workflow)
-            .where(Workflow.id == tool_id)
-            .where(Workflow.is_active.is_(True))
-            .where(Workflow.type == "tool")
-        )
-        workflow = result.scalar_one_or_none()
-
-        if not workflow:
-            return None
-
-        return RegisteredTool(
-            id=workflow.id,
-            name=workflow.name,
-            description=workflow.tool_description or workflow.description or "",
-            category=workflow.category,
-            parameters_schema=workflow.parameters_schema,
-            file_path=workflow.path,
-            function_name=workflow.function_name,
-        )
-
-
-def format_tools_for_openai(tools: list[ToolDefinition]) -> list[dict[str, Any]]:
-    """
-    Format tools for OpenAI function calling API.
-
-    Args:
-        tools: List of ToolDefinition objects
-
-    Returns:
-        List of OpenAI tool definitions
-    """
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": tool.parameters,
-            },
-        }
-        for tool in tools
-    ]
-
-
-def format_tools_for_anthropic(tools: list[ToolDefinition]) -> list[dict[str, Any]]:
-    """
-    Format tools for Anthropic Claude tool use API.
-
-    Args:
-        tools: List of ToolDefinition objects
-
-    Returns:
-        List of Anthropic tool definitions
-    """
-    return [
-        {
-            "name": tool.name,
-            "description": tool.description,
-            "input_schema": tool.parameters,
-        }
-        for tool in tools
-    ]

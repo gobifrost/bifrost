@@ -191,10 +191,16 @@ async def test_signed_put_metadata_is_recorded_only_after_upload_complete(
     org1_user,
     org1,
     db_session,
+    e2e_api_url,
+    monkeypatch,
 ):
+    import hashlib
+    from importlib import import_module
+
+    from bifrost import files
+    from bifrost.client import BifrostClient
     from shared.file_paths import resolve_s3_key
     from src.models.orm.file_metadata import FileMetadata
-    from src.services.file_storage import FileStorageService
     from sqlalchemy import select
 
     root = f"signed-complete/{uuid.uuid4().hex}/"
@@ -243,20 +249,18 @@ async def test_signed_put_metadata_is_recorded_only_after_upload_complete(
     )
     assert missing_complete.status_code == 404
 
-    await FileStorageService(db_session).write_raw_to_s3(s3_path, b"uploaded")
+    async def chunks():
+        yield b"up"
+        yield b"loaded"
 
-    complete = e2e_client.post(
-        "/api/files/complete-upload",
-        headers=org1_user.headers,
-        json={
-            "path": path,
-            "location": "uploads",
-            "scope": org1["id"],
-            "content_type": "text/plain",
-            "size_bytes": 8,
-        },
-    )
-    assert complete.status_code == 204, complete.text
+    client = BifrostClient(e2e_api_url, org1_user.headers["Authorization"].split()[1])
+    monkeypatch.setattr(import_module("bifrost.files"), "get_client", lambda: client)
+    try:
+        result = await files.upload(path, chunks(), location="uploads", scope=org1["id"], size=8)
+        assert await files.read_bytes(path, location="uploads", scope=org1["id"]) == b"uploaded"
+    finally:
+        await client.close()
+    assert result["sha256"] == hashlib.sha256(b"uploaded").hexdigest()
 
     after = await db_session.execute(
         select(FileMetadata).where(
@@ -268,3 +272,25 @@ async def test_signed_put_metadata_is_recorded_only_after_upload_complete(
     row = after.scalar_one()
     assert row.s3_key == s3_path
     assert row.size_bytes == 8
+    assert row.sha256 == result["sha256"]
+
+
+@pytest.mark.e2e
+async def test_batch_signing_enforces_server_ttl_by_action(e2e_client, platform_admin, org1, db_session):
+    from urllib.parse import parse_qs, urlsplit
+
+    scope = str(org1["id"])
+    prefix = f"short-{uuid.uuid4().hex}"
+    rule = _policy("short reads", scope=scope, prefix=prefix, actions=["read"],
+                   when={"user": "is_platform_admin"})
+    await _replace_file_policies(db_session, [{**rule, "max_signed_url_ttl": 60}])
+    requests = [
+        {**_item(f"{prefix}/file", method=method, scope=scope), "expires_in": ttl}
+        for method, ttl in [("GET", 600), ("GET", 10), ("PUT", 600)]
+    ]
+    response = e2e_client.post("/api/files/signed-urls", headers=platform_admin.headers,
+                               json={"requests": requests})
+    assert response.status_code == 200
+    for item, expected in zip(response.json()["results"], [60, 10, 600], strict=True):
+        assert item["expires_in"] == expected
+        assert parse_qs(urlsplit(item["url"]).query)["X-Amz-Expires"] == [str(expected)]

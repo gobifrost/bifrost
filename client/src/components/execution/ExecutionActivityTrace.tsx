@@ -10,8 +10,6 @@ interface ExecutionActivityTraceProps {
 	orgName?: string | null;
 	isConnected?: boolean;
 	isStreamingEnabled?: boolean;
-	showProgressLine?: boolean;
-	className?: string;
 }
 
 /** A compact, truthful run context strip. Only active work animates. */
@@ -23,8 +21,6 @@ export function ExecutionActivityTrace({
 	orgName,
 	isConnected,
 	isStreamingEnabled,
-	showProgressLine = true,
-	className,
 }: ExecutionActivityTraceProps) {
 	const active =
 		status === "Running" || status === "Pending" || status === "Cancelling";
@@ -54,10 +50,7 @@ export function ExecutionActivityTrace({
 	return (
 		<section
 			aria-label="Execution activity"
-			className={cn(
-				"relative flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-b pb-3 text-xs text-muted-foreground",
-				className,
-			)}
+			className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-b pb-3 text-xs text-muted-foreground"
 		>
 			<span className="flex min-w-0 items-center gap-2">
 				<UserRound className="size-3.5 shrink-0" />
@@ -90,17 +83,6 @@ export function ExecutionActivityTrace({
 					/>
 					{connection}
 				</span>
-			)}
-			{active && showProgressLine && (
-				<div
-					aria-hidden="true"
-					className="route-transition-progress-track absolute inset-x-0 bottom-0 h-0.5 overflow-hidden"
-				>
-					<div
-						data-state="loading"
-						className="route-transition-progress-fill h-full w-full shadow-none motion-reduce:animate-none"
-					/>
-				</div>
 			)}
 		</section>
 	);

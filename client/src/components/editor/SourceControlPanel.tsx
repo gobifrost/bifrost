@@ -251,22 +251,10 @@ export function SourceControlPanel() {
 	const [commitsAhead, setCommitsAhead] = useState(0);
 	const [commitsBehind, setCommitsBehind] = useState(0);
 	const [needsSync, setNeedsSync] = useState(false);
-	const [commits, setCommits] = useState<
-		Array<{
-			sha: string;
-			message: string;
-			author: string;
-			timestamp: string;
-			is_pushed: boolean;
-		}>
-	>([]);
-	const [totalCommits, setTotalCommits] = useState(0);
-	const [hasMoreCommits, setHasMoreCommits] = useState(false);
 	const [showCleanupPrompt, setShowCleanupPrompt] = useState(false);
 	const [orphanedCount, setOrphanedCount] = useState(0);
 	const [pendingDeletes, setPendingDeletes] = useState<EntityChange[]>([]);
 
-	const sidebarPanel = useEditorStore((state) => state.sidebarPanel);
 	const setDiffPreview = useEditorStore((state) => state.setDiffPreview);
 	const queryClient = useQueryClient();
 	const diffCacheRef = useRef<Map<string, DiffResult>>(new Map());
@@ -296,17 +284,6 @@ export function SourceControlPanel() {
 	const diffOp = useFileDiff();
 	const discardOp = useDiscard();
 	const cleanupOp = useCleanupOrphaned();
-
-	// Update commits state when data loads. Adjust during render with a
-	// previous-reference sentinel rather than via setState-in-effect.
-	const [prevCommitsDataRef, setPrevCommitsDataRef] =
-		useState<typeof commitsData>(undefined);
-	if (commitsData && prevCommitsDataRef !== commitsData) {
-		setPrevCommitsDataRef(commitsData);
-		setCommits(commitsData.commits || []);
-		setTotalCommits(commitsData.total_commits);
-		setHasMoreCommits(commitsData.has_more);
-	}
 
 	// Refresh helpers
 	const refreshStatus = useCallback(() => {
@@ -360,6 +337,20 @@ export function SourceControlPanel() {
 
 	// --- Operations ---
 
+	const finishCommit = useCallback(
+		async (result: CommitResult) => {
+			toast.success(`Committed ${result.files_committed} file(s)`);
+			setCommitMessage("");
+			setChangedFiles([]);
+			await loadChanges();
+			refreshStatus();
+			if (result.preflight?.issues?.length) {
+				logPreflightToTerminal(result.preflight, true);
+			}
+		},
+		[loadChanges, refreshStatus],
+	);
+
 	const handleFetch = useCallback(async () => {
 		setLoading("fetching");
 		try {
@@ -404,14 +395,7 @@ export function SourceControlPanel() {
 				"commit",
 			);
 			if (result.success) {
-				toast.success(`Committed ${result.files_committed} file(s)`);
-				setCommitMessage("");
-				setChangedFiles([]);
-				await loadChanges();
-				refreshStatus();
-				if (result.preflight?.issues?.length) {
-					logPreflightToTerminal(result.preflight, true);
-				}
+				await finishCommit(result);
 				if (result.entity_changes?.length) {
 					logEntityChangesToTerminal(result.entity_changes, "commit");
 				}
@@ -422,7 +406,7 @@ export function SourceControlPanel() {
 			const msg = error instanceof Error ? error.message : String(error);
 			toast.error(`Commit failed: ${msg}`);
 			if (error instanceof GitOpError && error.data) {
-				const commitData = error.data as unknown as CommitResult;
+				const commitData = error.data as CommitResult;
 				if (commitData.preflight?.issues?.length) {
 					logPreflightToTerminal(commitData.preflight, false);
 					// Check for auto-fixable issues and show cleanup prompt
@@ -438,7 +422,7 @@ export function SourceControlPanel() {
 		} finally {
 			setLoading(null);
 		}
-	}, [commitMessage, commitOp, loadChanges, refreshStatus]);
+	}, [commitMessage, commitOp, finishCommit]);
 
 	const handleCleanupAndRetry = useCallback(async () => {
 		setLoading("committing");
@@ -497,14 +481,7 @@ export function SourceControlPanel() {
 				"commit",
 			);
 			if (result.success) {
-				toast.success(`Committed ${result.files_committed} file(s)`);
-				setCommitMessage("");
-				setChangedFiles([]);
-				await loadChanges();
-				refreshStatus();
-				if (result.preflight?.issues?.length) {
-					logPreflightToTerminal(result.preflight, true);
-				}
+				await finishCommit(result);
 			} else {
 				toast.error(result.error || "Commit failed after cleanup");
 			}
@@ -512,7 +489,7 @@ export function SourceControlPanel() {
 			const msg = error instanceof Error ? error.message : String(error);
 			toast.error(`Commit failed after cleanup: ${msg}`);
 			if (error instanceof GitOpError && error.data) {
-				const commitData = error.data as unknown as CommitResult;
+				const commitData = error.data as CommitResult;
 				if (commitData.preflight?.issues?.length) {
 					logPreflightToTerminal(commitData.preflight, false);
 				}
@@ -520,7 +497,7 @@ export function SourceControlPanel() {
 		} finally {
 			setLoading(null);
 		}
-	}, [cleanupOp, commitOp, commitMessage, loadChanges, refreshStatus]);
+	}, [cleanupOp, commitOp, commitMessage, finishCommit]);
 
 	const [syncError, setSyncError] = useState<string | null>(null);
 	const [retryJobId, setRetryJobId] = useState<string | null>(null);
@@ -597,7 +574,7 @@ export function SourceControlPanel() {
 			} catch (error) {
 				// Check if this is a conflict or delete-confirmation result
 				if (error instanceof GitOpError && error.data) {
-					const syncData = error.data as unknown as SyncResult;
+					const syncData = error.data as SyncResult;
 					if (
 						syncData.needs_delete_confirmation &&
 						syncData.pending_deletes?.length
@@ -813,8 +790,6 @@ export function SourceControlPanel() {
 
 	// Auto-refresh on visibility change
 	useEffect(() => {
-		if (sidebarPanel !== "sourceControl") return;
-
 		const handleVisibility = () => {
 			if (!document.hidden) {
 				refreshStatus();
@@ -824,7 +799,7 @@ export function SourceControlPanel() {
 		document.addEventListener("visibilitychange", handleVisibility);
 		return () =>
 			document.removeEventListener("visibilitychange", handleVisibility);
-	}, [sidebarPanel, refreshStatus, loadChanges]);
+	}, [refreshStatus, loadChanges]);
 
 	// --- Render ---
 
@@ -967,9 +942,9 @@ export function SourceControlPanel() {
 
 				{/* Commits */}
 				<CommitHistorySection
-					commits={commits}
-					totalCommits={totalCommits}
-					hasMore={hasMoreCommits}
+					commits={commitsData?.commits ?? []}
+					totalCommits={commitsData?.total_commits ?? 0}
+					hasMore={commitsData?.has_more ?? false}
 					isLoading={isLoadingCommits}
 					hasError={commitsError}
 					onRetry={() => void refetchCommits()}
@@ -978,7 +953,3 @@ export function SourceControlPanel() {
 		</div>
 	);
 }
-
-// =============================================================================
-// Sub-components
-// =============================================================================

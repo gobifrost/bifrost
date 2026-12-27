@@ -43,7 +43,7 @@ async function renderPanel(
 	return renderWithProviders(<ExecutionResultPanel {...props} />);
 }
 
-describe("ExecutionResultPanel — empty/loading", () => {
+describe("ExecutionResultPanel — empty", () => {
 	it("shows 'No result returned' when result is null", async () => {
 		await renderPanel({ result: null });
 		expect(screen.getByText(/no result returned/i)).toBeInTheDocument();
@@ -52,21 +52,6 @@ describe("ExecutionResultPanel — empty/loading", () => {
 	it("shows 'No result returned' when result is undefined", async () => {
 		await renderPanel({ result: undefined });
 		expect(screen.getByText(/no result returned/i)).toBeInTheDocument();
-	});
-
-	it("renders skeleton placeholders while loading and hides empty-state", async () => {
-		const { container } = await renderPanel({
-			result: null,
-			isLoading: true,
-		});
-		// Skeleton component renders elements with animate-pulse; no semantic
-		// role is exposed for skeletons, so this is the pragmatic assertion.
-		expect(
-			container.querySelectorAll(".animate-pulse").length,
-		).toBeGreaterThan(0);
-		expect(
-			screen.queryByText(/no result returned/i),
-		).not.toBeInTheDocument();
 	});
 });
 

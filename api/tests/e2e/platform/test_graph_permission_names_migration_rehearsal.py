@@ -75,7 +75,7 @@ USER_AFTER = {
     "settings.readbasic",
     "workflows.execute",
 }
-USER_AT_HEAD = USER_AFTER | {"chat.execute"}
+USER_WITH_CHAT = USER_AFTER | {"chat.execute"}
 OPERATOR_BEFORE = {
     "agentruns.read",
     "agents.read",
@@ -273,7 +273,7 @@ def test_roles_and_grants_move_to_graph_names_and_back(migration_target: str) ->
         at_head = asyncio.run(_snapshot(database_url, ids))
         assert at_head == {
             **after,
-            "permissions": {**after["permissions"], "user": USER_AT_HEAD},
+            "permissions": {**after["permissions"], "user": USER_WITH_CHAT | ({"chat.schedule"} if migration_target == "head" else set())},
         }
 
         if migration_target == "head":

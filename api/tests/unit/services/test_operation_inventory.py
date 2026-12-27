@@ -22,11 +22,11 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
     # MCP thin-wrapper rewrite and tool-name migration, closing that parity
     # domain by domain.
     assert inventory["counts"] == {
-        "cli": 196,  # Includes role inclusion and workload identity administration.
+        "cli": 217,  # Includes git connections save-app.
         "manifest": 16,
-        "mcp": 108,  # Includes three role-inclusion tools.
-        "rest": 796,  # Includes the five organization-scoped memory routes.
-        "sdk": 21,
+        "mcp": 110,  # Includes connection field tools.
+        "rest": 849,  # Includes GitHub App saving and installation settings.
+        "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }
     for surface, rows in inventory["uncataloged"].items():
         assert rows, f"expected {surface} inventory coverage"
@@ -158,12 +158,13 @@ def test_generated_operation_files_are_fresh() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
+    stale = "is stale — run ./test.sh generate and commit the result."
     assert (
         module.INVENTORY_PATH.read_text(encoding="utf-8") == module.render_inventory()
-    )
+    ), f"{module.INVENTORY_PATH.name} {stale}"
     assert (
         module.OPERATIONS_PATH.read_text(encoding="utf-8") == module.render_operations()
-    )
+    ), f"{module.OPERATIONS_PATH.name} {stale}"
 
 
 def test_operation_reference_marks_scopes_that_only_widen() -> None:

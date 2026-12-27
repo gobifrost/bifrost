@@ -1,0 +1,12 @@
+{
+  "key": "pr:1683",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Layout cleanup of existing sharing and embed dialogs; no new capability or required action.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1683"
+    ]
+  }
+}

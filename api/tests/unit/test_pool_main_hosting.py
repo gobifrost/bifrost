@@ -327,6 +327,9 @@ async def test_the_process_pool_is_ready_before_any_work_is_claimed(monkeypatch)
         pool_main, "measure_budget",
         lambda threshold: MemoryBudget(limit_bytes=4 * GIB, baseline_bytes=0, threshold=0.5),
     )
+    # The live reading falls back to host memory in an unlimited container;
+    # a busy host would otherwise keep this worker from ever claiming.
+    monkeypatch.setattr(pool_main, "under_pressure", lambda threshold: False)
     monkeypatch.setattr(workflow_execution, "WorkflowExecutionConsumer", _Workflows)
     monkeypatch.setattr(agent_run, "AgentRunConsumer", object)
     monkeypatch.setattr(package_install, "PackageInstallConsumer", object)
@@ -680,3 +683,19 @@ async def test_drain_ack_waits_for_the_claim_inside_the_shared_gate(monkeypatch)
 
     await asyncio.wait_for(draining, timeout=1)
     acknowledge.assert_awaited_once_with(worker.incarnation_id)
+
+
+async def test_started_keys_are_forgotten_after_the_unstarted_window(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(pool_main.time, "monotonic", lambda: clock.now)
+    window = pool_main.UNSTARTED_CLAIM_WINDOW.total_seconds()
+    worker = _worker_with_pool()
+
+    worker._remember_started("first", "again")
+    clock.now += window / 2
+    worker._remember_started("again")
+    clock.now += window / 2 + 1
+    worker._remember_started("last")
+
+    # "again" started a second time, so its window starts over.
+    assert set(worker._started) == {"again", "last"}

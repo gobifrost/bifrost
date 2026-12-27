@@ -14,6 +14,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.jsonb_text import UnstorableJsonText
 from src.core.principal import UserPrincipal
 from src.models.contracts.events import EmitEventRequest, EmitEventResponse
 
@@ -22,9 +23,9 @@ class EventEmissionError(Exception):
 
     Raised by the shared service so the HTTP handler (``HTTPException``)
     and callers reached over the worker-local engine socket read the same status/detail. Status codes preserve the historical
-    handler responses exactly: 403 for authorization/service-confinement,
-    400 for topic/scope validation, 404 for unknown/sealed Solution
-    targets.
+    handler responses: 403 for authorization/service-confinement, 400 for
+    topic/scope validation, 404 for unknown/sealed Solutions, and 422 for
+    event payloads that cannot be stored.
     """
 
     def __init__(self, status_code: int, detail: str) -> None:
@@ -113,13 +114,16 @@ async def emit_topic_event(
 
     from src.services.events import emit_event as durable_emit_event
 
-    event_id, subscribers_notified = await durable_emit_event(
-        request.topic,
-        request.data,
-        organization_id=organization_id,
-        solution_id=solution_id,
-        triggered_by=str(caller.user.user_id),
-    )
+    try:
+        event_id, subscribers_notified = await durable_emit_event(
+            request.topic,
+            request.data,
+            organization_id=organization_id,
+            solution_id=solution_id,
+            triggered_by=str(caller.user.user_id),
+        )
+    except UnstorableJsonText as exc:
+        raise EventEmissionError(422, str(exc)) from exc
 
     return EmitEventResponse(
         event_id=str(event_id),

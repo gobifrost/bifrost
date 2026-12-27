@@ -1,5 +1,5 @@
 import { authFetch } from "@/lib/api-client";
-import type { components } from "@/lib/v1";
+import type { components, paths } from "@/lib/v1";
 
 export type GitAppSetup = components["schemas"]["GitAppSetupResponse"];
 export type GitAppRepository = components["schemas"]["GitAppRepository"];
@@ -7,7 +7,6 @@ export type SolutionGitSource = components["schemas"]["SolutionGitSource"];
 type SourceList = components["schemas"]["SolutionGitSources"];
 type ManifestRequest = components["schemas"]["GitAppManifestRequest"];
 type ManifestResponse = components["schemas"]["GitAppManifestResponse"];
-type ExistingRequest = components["schemas"]["GitAppExistingRequest"];
 type AuthorizeResponse = components["schemas"]["GitAppAuthorizeResponse"];
 
 async function request<T>(
@@ -39,7 +38,7 @@ async function request<T>(
 export const getGitAppSetup = (
 	purpose: "workspace" | "solution" = "workspace",
 ) =>
-	request<GitAppSetup | null>(
+	request<components["schemas"]["GitAppSetupHistory"] | null>(
 		"/api/github/app/setup" +
 			(purpose === "solution" ? "?purpose=solution" : ""),
 	);
@@ -88,36 +87,56 @@ export const removeSolutionGitSource = (
 	);
 export const createGitApp = (body: ManifestRequest) =>
 	request<ManifestResponse>("/api/github/app/manifest", body);
-export const configureExistingGitApp = (body: ExistingRequest) =>
-	request<GitAppSetup>("/api/github/app/existing", body);
-export const authorizeGitApp = (setup_id: string) =>
-	request<AuthorizeResponse>("/api/github/app/authorize", { setup_id });
+export const authorizeGitApp = (
+	setup_id: string,
+	replacement?: components["schemas"]["GitAppReplacementCredentials"],
+	connectInstallations = false,
+) =>
+	request<AuthorizeResponse>("/api/github/app/authorize", {
+		setup_id,
+		replacement,
+		...(connectInstallations ? { connect_installations: true } : {}),
+	});
 export const refreshGitAppInstallations = (setup_id: string) =>
 	request<GitAppSetup>("/api/github/app/installations", { setup_id });
-export const listGitAppRepositories = (
-	setup_id: string,
-	installation_id: number,
-) =>
-	request<GitAppSetup>("/api/github/app/repositories", {
-		setup_id,
-		installation_id,
-	});
-export const selectGitAppRepository = (
-	setup_id: string,
-	installation_id: number,
-	repository_id: number,
-) =>
-	request<GitAppSetup>("/api/github/app/select", {
-		setup_id,
-		installation_id,
-		repository_id,
-	});
+// GitHub returns an OAuth code directly for new Apps. Older Apps may
+// return to their setup URL first. Continue only the flow started in this tab.
+const pendingInstall = "github.pending-install";
 
-export function takeGitAppCallback(): { code: string; state: string } | null {
+export async function gitAppInstallationUrl(setup: GitAppSetup) {
+	if (
+		!setup.install_url ||
+		!/^https:\/\/github\.com\/apps\/[A-Za-z0-9_-]+\/installations\/new$/.test(
+			setup.install_url,
+		)
+	)
+		throw new Error(
+			"GitHub did not return an installation link for this App.",
+		);
+	const { authorization_url } = await authorizeGitApp(setup.setup_id);
+	const state = new URL(authorization_url).searchParams.get("state");
+	if (!state?.startsWith("oauth."))
+		throw new Error("GitHub authorization could not be started.");
+	const install = new URL(setup.install_url);
+	install.searchParams.set("state", state);
+	sessionStorage.setItem(
+		pendingInstall,
+		new URLSearchParams({ state, setup_id: setup.setup_id }).toString(),
+	);
+	return install.href;
+}
+
+export async function takeGitAppCallback() {
 	const url = new URL(window.location.href);
 	const code = url.searchParams.get("code");
 	const state = url.searchParams.get("state");
 	const error = url.searchParams.get("error");
+	const installation = url.searchParams.get("installation_id");
+	const pending = new URLSearchParams(
+		sessionStorage.getItem(pendingInstall) ?? "",
+	);
+	const installing = !!state && pending.get("state") === state;
+	if (installing) sessionStorage.removeItem(pendingInstall);
 	for (const key of [
 		"code",
 		"state",
@@ -136,17 +155,55 @@ export function takeGitAppCallback(): { code: string; state: string } | null {
 		throw new Error(
 			"GitHub authorization was cancelled. Your current connection is unchanged.",
 		);
-	return code && state ? { code, state } : null;
+	if (!installing) return code && state ? { code, state } : null;
+	const setupId = pending.get("setup_id");
+	if (!code && installation && setupId) {
+		await continueGitAppInstallation(setupId, state, installation);
+		return null;
+	}
+	if (!code) return null;
+	const selected = pending.get("installation") ?? installation;
+	return selected
+		? { code, state, installation: Number(selected) }
+		: { code, state };
+}
+
+async function continueGitAppInstallation(
+	setupId: string,
+	state: string,
+	installation: string,
+) {
+	const body: components["schemas"]["GitAppAuthorizeRequest"] = {
+		setup_id: setupId,
+		installation_state: state,
+		connect_installations: false,
+	};
+	const { authorization_url } = await request<AuthorizeResponse>(
+		"/api/github/app/authorize",
+		body,
+	);
+	const fresh = new URL(authorization_url).searchParams.get("state");
+	if (!fresh?.startsWith("oauth.") || fresh === state)
+		throw new Error("GitHub did not return a fresh authorization.");
+	sessionStorage.setItem(
+		pendingInstall,
+		new URLSearchParams({ state: fresh, installation }).toString(),
+	);
+	openGitAppAuthorization(authorization_url);
 }
 
 export function completeGitAppCallback(callback: {
 	code: string;
 	state: string;
+	installation?: number;
 }) {
 	const path = callback.state.startsWith("manifest.")
 		? "/api/github/app/manifest/complete"
 		: "/api/github/app/authorize/complete";
-	return request<GitAppSetup>(path, callback);
+	return request<GitAppSetup>(path, {
+		code: callback.code,
+		state: callback.state,
+	});
 }
 
 export function submitGitAppManifest(result: ManifestResponse) {
@@ -179,4 +236,84 @@ export function openGitAppAuthorization(url: string) {
 	)
 		throw new Error("Invalid GitHub authorization destination.");
 	window.location.assign(target.href);
+}
+
+export const getInstallationSettings = (id: string, scope: string | null) =>
+	request<components["schemas"]["GitHubInstallationSettings"]>(
+		"/api/github/connections/" +
+			encodeURIComponent(id) +
+			"/installation?organization_id=" +
+			encodeURIComponent(scope ?? "GLOBAL"),
+	);
+export const listGitHubConnections = () =>
+	request<components["schemas"]["GitHubConnections"]>(
+		"/api/github/connections?all_scopes=true",
+	);
+export const renameGitHubConnection = (
+	id: string,
+	scope: string | null,
+	name: string,
+) =>
+	request<void>(
+		"/api/github/connections/" +
+			encodeURIComponent(id) +
+			"?organization_id=" +
+			encodeURIComponent(scope ?? "GLOBAL"),
+		{ name },
+		"PATCH",
+	);
+export const prepareWorkspaceConnection = (id: string, repository: string) =>
+	request<GitAppSetup>(
+		"/api/github/connections/" + encodeURIComponent(id) + "/workspace",
+		{ repository },
+	);
+export function listGitHubRefs(
+	repoUrl: string,
+	organizationId?: string | null,
+	sourceId?: string | null,
+) {
+	const query = new URLSearchParams({ repository_url: repoUrl });
+	if (organizationId !== undefined)
+		query.set("organization_id", organizationId ?? "");
+	if (sourceId) query.set("source_id", sourceId);
+	return request<
+		paths["/api/solutions/git-references"]["get"]["responses"][200]["content"]["application/json"]
+	>("/api/solutions/git-references?" + query);
+}
+
+export function saveGitAppConnection(
+	body: components["schemas"]["GitAppConnectionRequest"],
+) {
+	return request<SolutionGitSource>("/api/github/connections/app", body);
+}
+
+export function saveSolutionToken(
+	scope: string | null,
+	name: string,
+	repository: string,
+	token: string,
+) {
+	return request<SolutionGitSource>("/api/github/connections/token", {
+		organization_id: scope,
+		name,
+		repository,
+		token,
+	} satisfies components["schemas"]["SolutionTokenRequest"]);
+}
+
+export function configureGitAppWebhook(
+	sourceId: string,
+	scope: string | null,
+	webhookSecret: string | null,
+) {
+	return request<components["schemas"]["GitAppWebhookSetupResponse"]>(
+		"/api/github/app/webhook",
+		{
+			source_id: sourceId,
+			organization_id: scope,
+			...(webhookSecret === null
+				? { repair: true }
+				: { repair: false, webhook_secret: webhookSecret }),
+		} satisfies components["schemas"]["GitAppWebhookSetupRequest"],
+	);
 }

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1755",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine database performance fix that computes workflow usage trends and table rows in one query while preserving the report contract.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1755"
+    ]
+  }
+}

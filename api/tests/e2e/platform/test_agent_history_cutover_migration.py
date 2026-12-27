@@ -28,15 +28,16 @@ pytestmark = pytest.mark.e2e
 CURRENT_MAIN = "20261206_mcp_workload_owner"
 PARTIAL_SPIKE = "20261208_chat_work_preferences"
 FULL_SPIKE = "20261210_invocation_history"
-LAB_TABLES = {
+CHAT_PREFERENCES_TABLE = "user_chat_work_preferences"
+LAB_ONLY_TABLES = {
     "conversation_work",
     "conversation_work_items",
     "ticket_work_lab_mappings",
     "ticket_work_lab_items",
     "ticket_work_lab_provider_intakes",
     "workspace_lab",
-    "user_chat_work_preferences",
 }
+ARCHIVED_LAB_TABLES = LAB_ONLY_TABLES | {CHAT_PREFERENCES_TABLE}
 
 
 async def _tables(database_url: str, schema: str = "public") -> set[str]:
@@ -321,6 +322,15 @@ async def _state(database_url: str, *, message_id: str | None = None) -> dict[st
                 )
             ).one()
             result["invocation"] = row
+        if CHAT_PREFERENCES_TABLE in tables:
+            result["active_preferences"] = await connection.scalar(
+                sa.text("SELECT count(*) FROM public.user_chat_work_preferences")
+            )
+        result["archived_preference"] = (
+            await connection.execute(
+                sa.text("SELECT revision, state FROM agent_history_spike.user_chat_work_preferences")
+            )
+        ).one()
         result["archived_work"] = await connection.scalar(
             sa.text("SELECT count(*) FROM agent_history_spike.conversation_work")
         )
@@ -396,8 +406,8 @@ def test_fresh_head_has_production_history_without_withdrawn_labs() -> None:
         asyncio.run(_create_database(database_name))
         _upgrade(database_url, "head")
         tables = cast(set[str], asyncio.run(_tables(database_url)))
-        assert not LAB_TABLES & tables
-        assert {"conversation_tool_invocations", "specialist_threads"} <= tables
+        assert not LAB_ONLY_TABLES & tables
+        assert {"conversation_tool_invocations", "specialist_threads", CHAT_PREFERENCES_TABLE} <= tables
     finally:
         asyncio.run(_drop_database(database_name))
 
@@ -406,8 +416,10 @@ def test_fresh_head_has_production_history_without_withdrawn_labs() -> None:
 def test_upgrade_archives_spike_labs_without_reactivating_them(start: str) -> None:
     state, _, _ = _rehearse(start, full=False)
 
-    assert not LAB_TABLES & cast(set[str], state["tables"])
-    assert LAB_TABLES <= cast(set[str], state["archived"])
+    assert not LAB_ONLY_TABLES & cast(set[str], state["tables"])
+    assert ARCHIVED_LAB_TABLES <= cast(set[str], state["archived"])
+    assert state["active_preferences"] == 0
+    assert state["archived_preference"] == (2, {"preference": "kept"})
     assert state["archived_work"] == 1
     assert state["archived_active_foreign_keys"] == 0
     assert state["active_threads"] == 0
@@ -416,8 +428,10 @@ def test_upgrade_archives_spike_labs_without_reactivating_them(start: str) -> No
 def test_full_spike_history_upgrade_retains_canonical_invocation_identity() -> None:
     state, message_id, _ = _rehearse(FULL_SPIKE, full=True)
 
-    assert not LAB_TABLES & cast(set[str], state["tables"])
-    assert LAB_TABLES <= cast(set[str], state["archived"])
+    assert not LAB_ONLY_TABLES & cast(set[str], state["tables"])
+    assert ARCHIVED_LAB_TABLES <= cast(set[str], state["archived"])
+    assert state["active_preferences"] == 0
+    assert state["archived_preference"] == (2, {"preference": "kept"})
     assert state["archived_work"] == 1
     assert state["archived_active_foreign_keys"] == 0
     status, caller_email, pending_run_id, has_question, has_finding, has_receipt, has_checkpoint, has_parent = cast(

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1654",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine error handling fix for text that PostgreSQL already rejects in webhook payloads and workflow runs.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1654"
+    ]
+  }
+}

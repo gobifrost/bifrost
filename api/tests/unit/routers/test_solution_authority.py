@@ -181,3 +181,74 @@ async def test_export_job_list_filters_private_jobs_before_limiting(db_session):
     caller = await load_caller(db_session, principal)
     result = await list_export_jobs(db_session, rows[0].id, caller=caller, limit=1)
     assert [job.id for job in result] == [own.id]
+
+
+async def test_solution_precheck_reports_resource_permission_before_install(db_session):
+    from src.services.solutions.deploy_authorization import solution_missing_permissions
+    from src.services.solutions.zip_install import PreviewResult
+
+    principal, rows = await _setup(db_session, "solutions.deploy", "repository.readwrite")
+    caller = await load_caller(db_session, principal)
+    preview = PreviewResult(events=[{"name": "Retry Alerts", "event_type": "workflow.retry_exhausted"}])
+    missing = await solution_missing_permissions(
+        db_session, caller, preview, organization_id=rows[0].organization_id, existing=None
+    )
+    assert [permission.name for permission in missing] == ["Read and Write Events"]
+    assert missing[0].scope == "Contoso"
+    assert missing[0].changes[0].description == "Apply Retry Alerts event source"
+
+
+async def test_solution_precheck_requires_permission_for_omitted_resources(db_session):
+    from src.models.enums import EventSourceType
+    from src.models.orm.events import EventSource
+    from src.services.solutions.deploy_authorization import solution_missing_permissions
+    from src.services.solutions.zip_install import PreviewResult
+
+    principal, rows = await _setup(db_session, "solutions.deploy", "repository.readwrite")
+    from sqlalchemy import insert
+
+    await db_session.execute(insert(EventSource).values(
+        name="Existing Source", source_type=EventSourceType.TOPIC, event_type="user.created",
+        organization_id=rows[0].organization_id, solution_id=rows[0].id, created_by="test",
+    ))
+    await db_session.flush()
+    caller = await load_caller(db_session, principal)
+    missing = await solution_missing_permissions(
+        db_session, caller, PreviewResult(),
+        organization_id=rows[0].organization_id, existing=rows[0],
+    )
+    assert [permission.name for permission in missing] == ["Read and Write Events"]
+    assert missing[0].changes[0].description == "Reconcile existing event source records"
+
+
+async def test_solution_zip_denial_does_not_enqueue_or_create_an_install(db_session, monkeypatch):
+    from io import BytesIO
+    from fastapi import UploadFile
+    from src.services.solutions.zip_install import find_install
+
+    principal, rows = await _setup(db_session, "solutions.deploy", "repository.readwrite")
+    org_id = rows[0].organization_id
+    assert org_id is not None
+    package = BytesIO()
+    source_id = uuid4()
+    with ZipFile(package, "w") as archive:
+        archive.writestr("bifrost.solution.yaml", "slug: missing-events\nname: Missing Events\n")
+        archive.writestr(
+            ".bifrost/events.yaml",
+            f"events:\n  {source_id}:\n    id: {source_id}\n    name: Retry Alerts\n"
+            "    source_type: topic\n    event_type: workflow.retry_exhausted\n",
+        )
+    package.seek(0)
+    enqueue = AsyncMock()
+    monkeypatch.setattr(solutions, "_enqueue_solution_deploy_job", enqueue)
+    with pytest.raises(HTTPException) as error:
+        await solutions.install_solution(
+            file=UploadFile(package, filename="solution.zip"),
+            ctx=SimpleNamespace(db=db_session), user=principal,
+            organization_id=str(org_id), config_values="{}", password=None,
+            replace_secrets=False, replace_data=False, force=False, reactivate=False,
+        )
+    assert error.value.status_code == 403
+    assert error.value.detail["missing_permissions"][0]["name"] == "Read and Write Events"
+    enqueue.assert_not_awaited()
+    assert await find_install(db_session, slug="missing-events", organization_id=org_id) is None

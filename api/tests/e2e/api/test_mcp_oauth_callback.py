@@ -23,7 +23,7 @@ class TestMCPOAuthCallbackErrors:
         assert "mcp_oauth_error" in resp.text
         assert "text/html" in resp.headers.get("content-type", "")
 
-    def test_vendor_error_short_circuits(self, e2e_client):
+    def test_unsigned_vendor_error_cannot_identify_a_popup_or_reflect_details(self, e2e_client):
         resp = e2e_client.get(
             "/api/mcp/oauth/callback",
             params={
@@ -34,8 +34,9 @@ class TestMCPOAuthCallbackErrors:
             },
         )
         assert resp.status_code == 400
-        assert "access_denied" in resp.text
-        assert "user clicked cancel" in resp.text
+        assert "mcp_oauth_error" in resp.text
+        assert "access_denied" not in resp.text
+        assert "user clicked cancel" not in resp.text
 
     def test_callback_renders_popup_html(self, e2e_client):
         """The callback always renders an HTML page (window.opener

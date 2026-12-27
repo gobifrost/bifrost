@@ -1,10 +1,10 @@
-"""Contracts for personal and organization-scoped Bifrost memory."""
+"""Contracts for private Bifrost memory."""
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field
 
 
 class MemoryPlatformSettings(BaseModel):
@@ -59,18 +59,3 @@ class MemorySearchResponse(BaseModel):
 
 class MemoryDeleteResponse(BaseModel):
     removed_id: UUID
-
-
-MemorySubject = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
-
-
-class SharedMemorySaveRequest(MemorySaveRequest):
-    subject: MemorySubject = Field(description="Exact identifier for the subject of the memory.")
-
-
-class SharedMemorySearchRequest(MemorySearchRequest):
-    subject: MemorySubject = Field(description="Exact identifier for the subject of the memory.")
-
-
-class SharedMemoryCorrectionRequest(BaseModel):
-    content: str = Field(min_length=1, max_length=10_000)

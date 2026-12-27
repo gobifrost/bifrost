@@ -506,18 +506,13 @@ class BifrostAuthProvider:
         try:
             async with get_db_context() as db:
                 config = await get_mcp_config_cached(db)
-            logger.info(
-                f"MCP access check: config loaded - enabled={config.enabled if config else 'N/A'}"
-            )
-        except Exception as e:
-            logger.warning(f"MCP access check: Failed to get config: {e}")
-            config = None
-
-        if config is not None and not config.enabled:
-            logger.info("MCP access check: External MCP access is disabled")
+        except Exception:
+            logger.warning("MCP access check could not load configuration")
             return False
 
-        return True
+        if not config.enabled:
+            logger.info("MCP access check: External MCP access is disabled")
+        return config.enabled
 
     async def verify_token(self, token: str) -> Any:
         """
@@ -605,11 +600,17 @@ class BifrostAuthProvider:
                 runtime_principal = result.principal
                 runtime_role_names = [role.name for role in claims.usr.roles]
 
-        logger.info(f"MCP auth: Token decoded for user {payload.get('email')}, checking access...")
+        logger.info(
+            "MCP auth: Token decoded, checking access",
+            extra={"user_id": runtime_principal.user_id},
+        )
 
         # Check MCP access permissions
         if not await self._check_mcp_access(payload):
-            logger.info(f"MCP auth: _check_mcp_access returned False for user {payload.get('email')}")
+            logger.info(
+                "MCP auth: _check_mcp_access returned False",
+                extra={"user_id": runtime_principal.user_id},
+            )
             return None
 
         principal = runtime_principal
@@ -624,7 +625,11 @@ class BifrostAuthProvider:
             runtime_role_names if runtime_role_names is not None else await self._get_user_roles(role_user_id)
         )
 
-        logger.info(f"MCP auth: Token valid for user {payload.get('email')}, roles={role_names}")
+        logger.info(
+            "MCP auth: Token valid, roles=%s",
+            role_names,
+            extra={"user_id": runtime_principal.user_id},
+        )
 
         return MCPAccessToken(
             token=token,

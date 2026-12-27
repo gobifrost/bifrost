@@ -5,6 +5,7 @@ export function routeRevealKey(
 	if (
 		/^\/chat\/[^/]+$/.test(pathname) &&
 		pathname !== "/chat/artifacts" &&
+		pathname !== "/chat/routines" &&
 		typeof navigationState === "object" &&
 		navigationState !== null &&
 		"preserveChatDraft" in navigationState &&

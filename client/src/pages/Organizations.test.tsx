@@ -21,6 +21,7 @@ const organizations = [
 		name: "Acme",
 		domain: "acme.example",
 		is_active: true,
+		personal_routines_enabled: true,
 		is_provider: false,
 		settings: {},
 		tags: ["MSP", "Licence"],
@@ -330,6 +331,20 @@ describe("Organizations", () => {
 		expect(
 			within(list).queryByText("Organization 1"),
 		).not.toBeInTheDocument();
+	});
+
+	it("can disable personal schedules without disabling the organization", async () => {
+		const user = userEvent.setup();
+		render(<Organizations />);
+		await user.click(screen.getByRole("row", { name: /Acme/ }));
+		await user.click(screen.getByRole("switch", { name: "Allow Personal Routines" }));
+		await user.click(screen.getByRole("button", { name: "Save Changes" }));
+		await waitFor(() =>
+			expect(mockUpdate).toHaveBeenCalledWith({
+				params: { path: { org_id: "org-1" } },
+				body: expect.objectContaining({ is_active: true, personal_routines_enabled: false }),
+			}),
+		);
 	});
 
 	it("saves organization status from the General tab", async () => {

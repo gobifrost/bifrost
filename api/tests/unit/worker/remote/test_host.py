@@ -373,7 +373,8 @@ async def test_remote_connect_starts_one_physical_executor() -> None:
         "sample": {"current": 1, "limit": 100}, "requirements": {},
     }))
     session = Mock(worker=Mock(), bridge=Mock(connected=True))
-    session.stop = AsyncMock()
+    session.physical_draining = False
+    session.detach = AsyncMock()
     with (
         patch("src.worker.remote.host.get_settings", return_value=Mock(secret_key="secret", memory_pressure_threshold=.85)),
         patch("src.worker.remote.host.admit_worker", new_callable=AsyncMock),
@@ -386,6 +387,7 @@ async def test_remote_connect_starts_one_physical_executor() -> None:
 
         assert executor.call_count == 1
         await host.stop()
+        session.detach.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -401,7 +403,10 @@ async def test_connected_session_releases_lease_only_after_worker_drain() -> Non
     worker.run = AsyncMock(side_effect=run)
     with patch("src.worker.remote.host.release_remote_owner", new_callable=AsyncMock) as release:
         session = RemoteSession(bridge, worker, LEASE, owned_until=0.0)
-        stopping = asyncio.create_task(session.stop())
+        host = RemoteControlHost()
+        host.sessions[LEASE.worker_id] = session
+        session.begin_physical_drain()
+        stopping = asyncio.create_task(host.stop())
         await asyncio.sleep(0)
         assert release.await_count == 0
         drained.set()
@@ -416,13 +421,13 @@ async def test_disconnected_session_detaches_without_waiting_for_remote_work() -
     bridge = Bridge(Mock(), {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE)
     bridge.disconnect()
     never = asyncio.Event()
-    worker = Mock(request_stop=Mock(), run=AsyncMock(side_effect=never.wait))
+    worker = Mock(request_stop=Mock(), run=AsyncMock(side_effect=never.wait), admission=None, detach_supervisors=AsyncMock())
 
     with patch("src.worker.remote.host.release_remote_owner", new_callable=AsyncMock) as release:
         session = RemoteSession(bridge, worker, LEASE, owned_until=0.0)
         await session.detach()
 
-    worker.request_stop.assert_called_once_with()
+    worker.request_stop.assert_not_called()
     release.assert_awaited_once_with(LEASE)
 
 
@@ -484,6 +489,8 @@ async def test_inventory_reconciliation_does_not_block_its_terminate_reply() -> 
         await bridge.request("terminate", {"route_id": "stale-route"})
 
     worker.run = AsyncMock(side_effect=run)
+    worker.admission = None
+    worker.detach_supervisors = AsyncMock()
     worker.reconcile_transport_inventory = AsyncMock(side_effect=reconcile_transport_inventory)
     session = RemoteSession(bridge, worker, LEASE, owned_until=0.0)
     task = session.reconcile_transport_inventory(socket)
@@ -650,6 +657,7 @@ async def test_control_defers_delivery_until_database_ownership_is_confirmed(eve
     session = object.__new__(RemoteSession)
     session.bridge, session.lease, session.owned_until = bridge, LEASE, 120
     session.last_sequence = 0
+    session.handoff = False
     session.reconcile_transport_inventory = Mock()
     session.lose_ownership = AsyncMock()
     host = Mock(stopping=False, connect=AsyncMock(return_value=(session, FragmentAssembler())))
@@ -934,3 +942,84 @@ async def test_an_adopted_agent_precondition_failure_releases_its_memory() -> No
 
     assert worker.admission.free_bytes() == 100
     assert worker._tasks[route.handler] == set()
+
+
+@pytest.mark.asyncio
+async def test_api_rollout_settles_admission_then_releases_before_reconnect() -> None:
+    socket = Mock(close=AsyncMock(), send_text=AsyncMock())
+    bridge = Bridge(socket, {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE)
+    worker = ApiExecutor(bridge, LEASE.worker_id)
+    worker.admission = Admission(
+        budget_bytes=100, under_pressure=lambda: False, running_workflow_ids=set,
+        workflow_growth=dict, claims_open=worker._claims_open,
+    )
+    host = RemoteControlHost()
+    never = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def release(lease):
+        assert lease == LEASE
+        assert not bridge.connected
+        assert not worker._terminating.is_set()
+        socket.close.assert_not_awaited()
+
+    with (
+        patch.object(worker, "run", new=AsyncMock(side_effect=never.wait)),
+        patch.object(worker.admission, "close_claims", side_effect=closed.set),
+        patch("src.worker.remote.host.release_remote_owner", side_effect=release) as release_owner,
+    ):
+        session = RemoteSession(bridge, worker, LEASE, owned_until=time.monotonic() + 20)
+        host.sessions[LEASE.worker_id] = session
+        async with worker.admission.claiming():
+            stopping = asyncio.create_task(host.stop())
+            await asyncio.wait_for(closed.wait(), 2)
+            assert session.handoff and not worker._claims_open()
+            release_owner.assert_not_awaited()
+        await asyncio.wait_for(stopping, 2)
+        release_owner.assert_awaited_once_with(LEASE)
+    socket.close.assert_awaited_once_with(code=1012, reason="API restarting")
+    socket.send_text.assert_not_awaited()
+    assert session.task.cancelled() and session.renewal.done()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote_static", [False, True])
+async def test_adopt_draining_launcher_without_reopening_or_replaying_packages(remote_static: bool) -> None:
+    bridge = Bridge(Mock(), {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE)
+    worker = ApiExecutor(bridge, LEASE.worker_id, remote_static=remote_static)
+    with patch("src.worker.remote.host.report_worker_handlers", new=AsyncMock(return_value="draining")):
+        assert await worker._initialize_runtime()
+    assert worker._stop.is_set() and not worker._terminating.is_set()
+    worker.admission = Mock()
+    snapshot = {"workflow_requests": {"still-running": 20}}
+    with (
+        patch.object(worker, "_reconcile_transport_inventory", new=AsyncMock(return_value=snapshot)),
+        patch.object(worker, "_apply_reconciled_snapshot", new=AsyncMock()) as adopt,
+        patch.object(worker, "_start_service_claim_loop", new=AsyncMock()),
+        patch.object(worker, "_apply_pending_package_changes", new=AsyncMock()) as replay,
+    ):
+        await worker._prepare_admission()
+    adopt.assert_awaited_once_with(snapshot)
+    replay.assert_not_awaited()
+    assert bridge.reconciliation_ready.is_set()
+    assert not worker._claims_open()
+
+
+@pytest.mark.asyncio
+async def test_handoff_cancels_only_the_platform_job_supervisor() -> None:
+    bridge = Bridge(Mock(), {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE)
+    worker = ApiExecutor(bridge, LEASE.worker_id)
+    claim = SimpleNamespace(id=LEASE.worker_id, lease_token=LEASE.owner_id)
+    await bridge.adopt_platform_job("route", claim)
+    with (
+        patch.object(bridge, "request", new=AsyncMock()) as command,
+        patch("src.jobs.schedulers.platform_jobs._handle_runner_loss", new=AsyncMock()) as loss,
+    ):
+        running = asyncio.create_task(worker._execute_platform_job(claim))
+        await asyncio.sleep(0)
+        assert running in worker._platform_supervisors
+        bridge.handoff = True
+        await worker.detach_supervisors()
+        assert running.cancelled()
+        command.assert_not_awaited()
+        loss.assert_not_awaited()

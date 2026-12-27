@@ -3,13 +3,9 @@
  *
  * Provides hooks for:
  * - Listing process pools and their status
- * - Getting pool details
- * - Recycling worker processes
+ * - Recycling every process in a pool
  * - Queue status
- * - Pool statistics
- *
- * Note: These API endpoints are not yet in the OpenAPI spec, so we use
- * manual types and the authFetch function instead of the generated $api.
+ * - Worker metrics
  */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -17,11 +13,11 @@ import { authFetch } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
 // =============================================================================
-// Manual Type Definitions (until types are generated)
+// Types
 // =============================================================================
 
 // Process states from ProcessPoolManager: idle, busy, killed
-export type ProcessState = "idle" | "busy" | "killed";
+type ProcessState = "idle" | "busy" | "killed";
 
 export interface ProcessInfo {
 	process_id: string;
@@ -67,13 +63,6 @@ export interface PoolsListResponse {
 	total: number;
 }
 
-export interface PoolStatsResponse {
-	total_pools: number;
-	total_processes: number;
-	total_idle: number;
-	total_busy: number;
-}
-
 export interface QueueItem {
 	execution_id: string;
 	position: number;
@@ -85,28 +74,7 @@ export interface QueueStatusResponse {
 	items: QueueItem[];
 }
 
-export interface RecycleRequest {
-	reason?: string;
-}
-
-export interface RecycleResponse {
-	success: boolean;
-	message: string;
-	worker_id: string;
-	process_id: string | null;
-	pid: number | null;
-}
-
-export interface RecycleAllRequest {
-	reason?: string;
-}
-
-export interface RecycleAllResponse {
-	success: boolean;
-	message: string;
-	worker_id: string;
-	processes_affected: number;
-}
+export type RecycleAllResponse = components["schemas"]["RecycleAllResponse"];
 
 // =============================================================================
 // Pool Hooks
@@ -126,71 +94,6 @@ export function usePools() {
 			return response.json();
 		},
 		// No polling - real-time updates come via WebSocket (useWorkerWebSocket)
-	});
-}
-
-/**
- * Hook to fetch a single pool's details
- */
-export function usePool(workerId: string) {
-	return useQuery<PoolDetail>({
-		queryKey: ["pools", workerId],
-		queryFn: async () => {
-			const response = await authFetch(`/api/platform/workers/${workerId}`);
-			if (!response.ok) {
-				throw new Error(`Failed to fetch pool: ${response.statusText}`);
-			}
-			return response.json();
-		},
-		enabled: !!workerId,
-	});
-}
-
-/**
- * Hook to fetch pool statistics
- */
-export function usePoolStats() {
-	return useQuery<PoolStatsResponse>({
-		queryKey: ["pools", "stats"],
-		queryFn: async () => {
-			const response = await authFetch("/api/platform/workers/stats");
-			if (!response.ok) {
-				throw new Error(`Failed to fetch pool stats: ${response.statusText}`);
-			}
-			return response.json();
-		},
-		// No polling - real-time updates come via WebSocket (useWorkerWebSocket)
-	});
-}
-
-/**
- * Hook to recycle a process in a pool
- */
-export function useRecycleProcess() {
-	const queryClient = useQueryClient();
-
-	return useMutation<
-		RecycleResponse,
-		Error,
-		{ params: { path: { worker_id: string; pid: number } }; body: RecycleRequest }
-	>({
-		mutationFn: async ({ params, body }) => {
-			const { worker_id, pid } = params.path;
-			const response = await authFetch(
-				`/api/platform/workers/${worker_id}/processes/${pid}/recycle`,
-				{
-					method: "POST",
-					body: JSON.stringify(body),
-				}
-			);
-			if (!response.ok) {
-				throw new Error(`Failed to recycle process: ${response.statusText}`);
-			}
-			return response.json();
-		},
-		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["pools"] });
-		},
 	});
 }
 
@@ -277,4 +180,3 @@ export function useWorkerMetrics(range: string = "1h") {
         refetchInterval: 60_000, // Refresh every 60s to get new data points
     });
 }
-

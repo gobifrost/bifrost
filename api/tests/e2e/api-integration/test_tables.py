@@ -10,7 +10,7 @@ import pytest_asyncio
 import unicodedata
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm.tables import Document
@@ -66,22 +66,6 @@ class TestTableRepositoryIntegration:
         retrieved = await repo.get_by_name(table_data.name)
         assert retrieved is not None
         assert retrieved.id == table.id
-
-    @pytest.mark.asyncio
-    async def test_list_tables(self, db_session: AsyncSession, test_org, test_user_email):
-        """Test listing tables."""
-        repo = TableRepository(db_session, test_org.id)
-
-        from src.models.contracts.tables import TableCreate
-        for i in range(3):
-            table_data = TableCreate(
-                name=f"test_table_{uuid4().hex[:8]}_{i}",
-                description=f"Test table {i}",
-            )
-            await repo.create_table(table_data, created_by=test_user_email)
-
-        tables = await repo.list_tables()
-        assert len(tables) >= 3
 
     @pytest.mark.asyncio
     async def test_update_table(self, db_session: AsyncSession, test_org, test_user_email):
@@ -660,22 +644,37 @@ class TestDocumentQueryOperators:
         assert all(d.data["status"] in ["active", "pending"] for d in documents)
 
     @pytest.mark.asyncio
-    async def test_is_null_operator(self, db_session: AsyncSession, test_table_with_data):
-        """Test is_null operator for checking null/missing fields."""
-        doc_repo = DocumentRepository(db_session, test_table_with_data)
-
+    @pytest.mark.parametrize("is_null", [True, False])
+    async def test_is_null_operator(self, db_session: AsyncSession, test_table_with_data, is_null):
+        """Queries, counts and subscription visibility agree on null values."""
+        from shared.policies.subscription import is_row_visible
+        from src.models.contracts.policies import Expr, TablePolicies
         from src.models.contracts.tables import DocumentQuery
 
-        # Find documents where amount is null/missing
-        query = DocumentQuery(where={"amount": {"is_null": True}})
-        documents, total = await doc_repo.query(query)
-        assert total == 1  # "Acme Beta" has no amount
-        assert documents[0].data["name"] == "Acme Beta"
+        doc_repo = DocumentRepository(db_session, test_table_with_data)
+        await doc_repo.insert({"name": "Explicit Null", "amount": None}, created_by=None)
+        await doc_repo.insert({"name": "Text Null", "amount": "null"}, created_by=None)
+        expected = {"Acme Beta", "Explicit Null"} if is_null else {
+            "Acme Corp", "Beta Inc", "Gamma LLC", "Delta Co", "Text Null",
+        }
+        where = {"amount": {"is_null": is_null}}
 
-        # Find documents where amount is NOT null
-        query = DocumentQuery(where={"amount": {"is_null": False}})
-        documents, total = await doc_repo.query(query)
-        assert total == 4  # All others have amount
+        documents, total = await doc_repo.query(DocumentQuery(where=where))
+        assert {d.data["name"] for d in documents} == expected
+        assert total == await doc_repo.count(where) == len(expected)
+        groups = await doc_repo.count_by("name", where, extra_where=true())
+        assert {group.value: group.count for group in groups} == dict.fromkeys(expected, 1)
+
+        policies = TablePolicies.model_validate({
+            "policies": [{"name": "allow_read", "actions": ["read"]}],
+        })
+        null_filter = {"is_null": {"row": "amount"}}
+        subscription_filter = Expr.model_validate(null_filter if is_null else {"not": null_filter})
+        all_documents, _ = await doc_repo.query(DocumentQuery())
+        assert {
+            d.data["name"] for d in all_documents
+            if is_row_visible(d.data, policies, None, subscription_filter)
+        } == expected
 
     @pytest.mark.asyncio
     async def test_combined_operators(self, db_session: AsyncSession, test_table_with_data):
@@ -994,3 +993,27 @@ async def test_string_timestamp_ranges(db_session, test_org, test_user_email):
     docs, _ = await repo.query(DocumentQuery(
         where={"date": {"gte": "2026-02-01", "lt": "2026-03-01"}}, order_by="date"))
     assert [d.data["date"] for d in docs] == ["2026-02-01"]
+
+
+@pytest.mark.asyncio
+async def test_string_equality_preserves_text_matches_after_repeated_counts(
+    db_session, test_org, test_user_email, monkeypatch,
+):
+    from shared import table_documents
+    from src.models.contracts.tables import DocumentQuery, TableCreate
+
+    monkeypatch.setattr(table_documents, "_SLOW_COUNT_SECONDS", 0)
+    table = await TableRepository(db_session, test_org.id).create_table(
+        TableCreate(name=f"equality_{uuid4().hex}"), created_by=test_user_email,
+    )
+    repo = DocumentRepository(db_session, table)
+    for value in [42, "42", True, "true", [1], "[1]", {"a": 1}, '{"a": 1}', None]:
+        await repo.insert({"value": value}, created_by=test_user_email)
+    await repo.insert({}, created_by=test_user_email)
+    for needle in ["42", "true", "[1]", '{"a": 1}']:
+        for predicate in [needle, {"eq": needle}]:
+            where = {"value": predicate}
+            assert await repo.count(where) == 2
+            rows, total = await repo.query(DocumentQuery(where=where))
+            assert total == len(rows) == 2
+            assert sum(isinstance(row.data["value"], str) for row in rows) == 1

@@ -1,14 +1,19 @@
 """Stable progressive-discovery tools exposed by the unscoped MCP endpoint."""
 
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
-from src.services.mcp_server.tool_result import ToolResult
+from mcp.shared.exceptions import UrlElicitationRequiredError
+from mcp.types import ElicitRequestURLParams
 from pydantic import Field
 
 from src.services.mcp_server.generators.fastmcp_generator import (
     register_tool_with_context,
 )
+from src.services.mcp_server.gateway import public_connection_reauth_url
+from src.services.mcp_server.request_context import get_request_context
 from src.services.mcp_server.tool_result import (
+    ToolResult,
     direct_result,
     error_result,
     success_result,
@@ -75,6 +80,64 @@ def _rest_error(action: str, status_code: int, body: Any) -> ToolResult:
     payload = detail if isinstance(detail, dict) else {"body": body}
     message = payload.get("message") or f"{action} failed: HTTP {status_code}"
     return error_result(message, payload)
+
+
+def _native_url_elicitation(body: Any) -> UrlElicitationRequiredError | None:
+    """Build URL-mode recovery only for clients that explicitly support it.
+
+    The gateway has already executed the selected capability once by the time a
+    personal credential failure reaches this boundary.  URL elicitation is an
+    error signal, not a continuation: callers must choose whether to retry
+    after the user reconnects.
+    """
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, dict) or detail.get("code") != "NEEDS_REAUTH":
+        return None
+
+    reauth_url = public_connection_reauth_url(detail.get("reauth_url"))
+    if reauth_url is None:
+        return None
+
+    request_context = get_request_context()
+    capabilities = None if request_context is None else request_context.client_capabilities
+    elicitation = None if capabilities is None else capabilities.elicitation
+    if elicitation is None or elicitation.url is None:
+        return None
+
+    connection_id = detail.get("connection_id")
+    requirement_ref = str(connection_id) if connection_id is not None else "personal-connection"
+    return UrlElicitationRequiredError(
+        [
+            ElicitRequestURLParams(
+                message=str(detail.get("message") or "A personal connection needs reconnecting."),
+                url=reauth_url,
+                elicitation_id=f"bifrost-reauth-{requirement_ref}-{uuid4().hex}",
+            )
+        ],
+        message=str(detail.get("message") or "A personal connection needs reconnecting."),
+    )
+
+
+def _sanitize_reauth_error(body: Any) -> Any:
+    """Keep fallback tool errors to the same verified reconnect URL contract."""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, dict) or detail.get("code") != "NEEDS_REAUTH":
+        return body
+
+    sanitized_detail = dict(detail)
+    if reauth_url := public_connection_reauth_url(sanitized_detail.get("reauth_url")):
+        sanitized_detail["reauth_url"] = reauth_url
+    else:
+        sanitized_detail.pop("reauth_url", None)
+    return {**body, "detail": sanitized_detail}
+
+
+def tool_execution_error(status_code: int, data: Any) -> ToolResult:
+    """Present the same repair instructions on scoped and unscoped MCP sessions."""
+    data = _sanitize_reauth_error(data)
+    if elicitation := _native_url_elicitation(data):
+        raise elicitation
+    return _rest_error("Tool execution", status_code, data)
 
 
 async def bifrost_search_capabilities(
@@ -203,7 +266,7 @@ async def bifrost_execute_tool(
         json_body={"arguments": arguments, "async": async_},
     )
     if status_code != 200 or not isinstance(data, dict):
-        return _rest_error("Tool execution", status_code, data)
+        return tool_execution_error(status_code, data)
     if data.get("async") is True:
         return success_result(
             f"Execution {data['execution_id']} will continue in the background. "

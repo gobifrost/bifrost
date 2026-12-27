@@ -1,0 +1,12 @@
+{
+  "key": "pr:1690",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: the audit retention Preview no longer times out on large backlogs; no new capability to announce.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1690"
+    ]
+  }
+}

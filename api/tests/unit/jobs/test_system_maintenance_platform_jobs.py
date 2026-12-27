@@ -45,6 +45,7 @@ async def test_automatic_maintenance_jobs_are_durable_prioritized_singletons(
     assert second.summary == "Reused active job"
     assert jobs[0].priority == 1000
     assert jobs[0].resource_lock_key == "oauth.refresh"
+    assert jobs[0].payload["refresh_threshold_minutes"] == 20
     assert system_maintenance.OAUTH_REFRESH_DEFINITION.policy.max_concurrency == 1
 
 

@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from bifrost.models import ExecutionLog
 from shared.models import (
@@ -18,6 +18,7 @@ from shared.models import (
 from shared.sdk_provider_cache import read_provider_cache, write_provider_cache
 from shared.runtime_io import read_runtime_logs, service_control, write_runtime_log
 from src.core.auth import CurrentActiveUser
+from src.core.cache.data_provider_cache import DATA_PROVIDER_CACHE_HEADER
 from src.core.db_deps import DbSession
 
 router = APIRouter(prefix="/api/sdk/runtime", tags=["SDK Internals"])
@@ -42,9 +43,9 @@ async def read_runtime_data_provider_cache(
 
 @router.post("/data-provider-cache/write", response_model=ProviderCacheWriteResponse)
 async def write_runtime_data_provider_cache(
-    body: ProviderCacheWriteRequest, user: CurrentActiveUser, db: DbSession,
+    body: ProviderCacheWriteRequest, user: CurrentActiveUser, db: DbSession, request: Request,
 ) -> ProviderCacheWriteResponse:
-    return await write_provider_cache(db, user, body)
+    return await write_provider_cache(db, user, body, cache_version=request.headers.get(DATA_PROVIDER_CACHE_HEADER))
 
 
 @router.get("/logs/{execution_id}", response_model=list[ExecutionLog])

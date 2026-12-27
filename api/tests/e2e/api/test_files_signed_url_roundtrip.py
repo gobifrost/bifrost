@@ -139,6 +139,63 @@ class TestSignedUrlRoundTrip:
         assert r.status_code == 200, f"download failed: {r.status_code} {r.text[:200]}"
         assert r.content == content
 
+    def test_create_only_upload_refuses_overwrite_and_get(self, e2e_client, platform_admin, org1):
+        """The API signs SeaweedFS PUTs with an enforced create-only guard."""
+        path = f"e2e-{uuid.uuid4().hex}/create-only.bin"
+        scope = org1["id"]
+        grant_file_policy(
+            e2e_client,
+            platform_admin.headers,
+            location="uploads",
+            scope=scope,
+            prefix=path.rsplit("/", 1)[0],
+        )
+        try:
+            signed = e2e_client.post(
+                "/api/files/signed-url",
+                headers=platform_admin.headers,
+                json={
+                    "path": path,
+                    "method": "PUT",
+                    "location": "uploads",
+                    "scope": scope,
+                    "create_only": True,
+                },
+            )
+            assert signed.status_code == 200
+            upload = signed.json()
+            assert upload["headers"]["If-None-Match"] == "*"
+
+            with httpx.Client(timeout=30.0) as s3:
+                missing = s3.put(upload["url"], content=b"missing", headers={
+                    k: v for k, v in upload["headers"].items() if k.lower() != "if-none-match"
+                })
+                assert missing.status_code == 403
+                first = s3.put(upload["url"], content=b"first", headers=upload["headers"])
+                assert first.status_code == 200, first.text
+                duplicate = s3.put(upload["url"], content=b"replacement", headers=upload["headers"])
+                assert duplicate.status_code == 412, duplicate.text
+
+            rejected_get = e2e_client.post(
+                "/api/files/signed-url",
+                headers=platform_admin.headers,
+                json={
+                    "path": path,
+                    "method": "GET",
+                    "location": "uploads",
+                    "scope": scope,
+                    "create_only": True,
+                },
+            )
+            assert rejected_get.status_code == 400
+        finally:
+            deleted = e2e_client.post(
+                "/api/files/delete",
+                headers=platform_admin.headers,
+                json={"path": path, "location": "uploads", "scope": scope},
+            )
+            assert deleted.status_code == 204, deleted.text
+
     def test_freeform_location_roundtrip(self, e2e_client, platform_admin, org1):
         path = f"e2e-{uuid.uuid4().hex}/q1.bin"
         content = secrets.token_bytes(64)

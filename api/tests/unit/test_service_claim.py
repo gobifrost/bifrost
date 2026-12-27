@@ -958,3 +958,17 @@ async def test_an_ended_attempt_wakes_its_loop(db_session):
     })
 
     assert wake.is_set()
+
+
+async def test_api_handoff_stops_local_service_supervision_without_stopping_the_child():
+    loop = _loop(StubPool())
+    loop._owned["attempt"] = OwnedAttempt(
+        attempt_id=uuid4(), service_id=uuid4(), lease_token="lease"
+    )
+    ticks = _record_ticks(loop)
+    with patch.object(loop, "_handover_owned", new=AsyncMock()) as handover:
+        await loop.start()
+        await _until(lambda: len(ticks) == 1)
+        await loop.detach()
+        assert loop._task is None
+        handover.assert_not_awaited()

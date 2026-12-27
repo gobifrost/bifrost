@@ -12,7 +12,15 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 import re
 from typing import Literal
 
@@ -24,9 +32,17 @@ ApplicationSdkStatus = Literal[
     "update_available",
     "update_required",
 ]
+ApplicationConnectionKind = Literal["integration", "mcp_server"]
 
 
 # ==================== APPLICATION MODELS ====================
+
+
+class ApplicationConnectionRequirement(BaseModel):
+    """An approved local Integration or MCP template an App may depend on."""
+
+    name: str = Field(min_length=1, max_length=255)
+    kind: ApplicationConnectionKind
 
 
 class ApplicationBase(BaseModel):
@@ -69,6 +85,10 @@ class ApplicationCreate(ApplicationBase):
     organization_id: UUID | None = Field(
         default=None,
         description="Organization ID. Null for global application.",
+    )
+    connection_requirements: list[ApplicationConnectionRequirement] = Field(
+        default_factory=list,
+        description="Approved Integration or MCP Server template references used by this standalone App.",
     )
 
     @field_validator("slug")
@@ -118,6 +138,10 @@ class ApplicationUpdate(BaseModel):
         default=None,
         description="Role IDs for role_based access (replaces existing roles)",
     )
+    connection_requirements: list[ApplicationConnectionRequirement] | None = Field(
+        default=None,
+        description="Replace approved Integration or MCP Server template references.",
+    )
     @field_validator("slug")
     @classmethod
     def validate_slug(cls, v: str | None) -> str | None:
@@ -165,6 +189,7 @@ class ApplicationPublic(ApplicationBase):
     app_model: str = Field(default="inline_v1", description="Render model: inline_v1 (legacy inline) | standalone_v2")
     is_solution_managed: bool = Field(default=False, description="True if managed by a deployed Solution (read-only on platform)")
     solution_id: UUID | None = Field(default=None, description="UUID of the owning Solution install (null if not solution-managed)")
+    connection_requirements: list[ApplicationConnectionRequirement] = Field(default_factory=list)
     role_ids: list[UUID] = Field(default_factory=list)
     repo_path: str | None = Field(
         default=None,
@@ -218,6 +243,17 @@ class ApplicationListResponse(BaseModel):
 
     applications: list[ApplicationPublic]
     total: int
+
+
+class ApplicationConnectionRequirementStatus(BaseModel):
+    name: str
+    kind: ApplicationConnectionKind
+    needs_admin_setup: bool
+
+
+class ApplicationConnectionRequirementsResponse(BaseModel):
+    organization_id: UUID | None
+    requirements: list[ApplicationConnectionRequirementStatus] = Field(default_factory=list)
 
 
 class ApplicationSdkUpdateBatchRequest(BaseModel):
@@ -297,49 +333,7 @@ class ApplicationRollbackRequest(BaseModel):
     )
 
 
-# ==================== VERSION HISTORY MODELS ====================
-
-
-class VersionHistoryEntry(BaseModel):
-    """A single entry in the version history."""
-
-    version: int
-    definition: dict[str, Any]
-    published_at: datetime
-    published_by: str | None
-    message: str | None
-
-    @field_serializer("published_at")
-    def serialize_dt(self, dt: datetime) -> str:
-        return dt.isoformat()
-
-
-class VersionHistoryResponse(BaseModel):
-    """Response for version history endpoint."""
-
-    history: list[VersionHistoryEntry]
-
-
 # ==================== APP FILE MODELS ====================
-
-
-class AppFileBase(BaseModel):
-    """Shared code file fields."""
-
-    path: str = Field(
-        min_length=1,
-        max_length=500,
-        description="File path within the app (e.g., 'pages/clients/[id]', 'components/Button')",
-    )
-
-
-class AppFileCreate(AppFileBase):
-    """Input for creating a code file."""
-
-    source: str = Field(
-        default="",
-        description="Original source code",
-    )
 
 
 class AppFileUpdate(BaseModel):
@@ -364,30 +358,6 @@ class AppFileMoveRequest(BaseModel):
 
     source_path: str = Field(min_length=1, max_length=500)
     destination_path: str = Field(min_length=1, max_length=500)
-
-
-class AppFileResponse(AppFileBase):
-    """Full code file response."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    app_version_id: UUID = Field(description="ID of the version this file belongs to")
-    source: str = Field(description="Original source code")
-    compiled: str | None = Field(default=None, description="Compiled output")
-    created_at: datetime
-    updated_at: datetime
-
-    @field_serializer("created_at", "updated_at")
-    def serialize_dt(self, dt: datetime) -> str:
-        return dt.isoformat()
-
-
-class AppFileListResponse(BaseModel):
-    """Response for listing code files."""
-
-    files: list[AppFileResponse]
-    total: int
 
 
 # ==================== SIMPLE FILE MODELS (S3-backed) ====================
@@ -433,15 +403,62 @@ class AppRenderResponse(BaseModel):
 # ==================== EMBED SECRET MODELS ====================
 
 
-class EmbedSecretCreate(BaseModel):
-    """Request to create an embed secret for an app."""
+_SIGNED_FIELD_BY_LEGACY_SCHEME: dict[str, str | None] = {
+    "shopify": None,
+    "halopsa": "agent_id",
+}
+
+_SIGNED_FIELD_DESCRIPTION = (
+    "Query field the signature covers. Null signs all fields: hex HMAC-SHA256 "
+    "over every query parameter except 'hmac'. A field name signs only that "
+    "field's raw value with base64 HMAC-SHA256; other query values are untrusted."
+)
+_LEGACY_SCHEME_DESCRIPTION = (
+    "Deprecated: use signed_field. 'shopify' signs all fields; 'halopsa' signs "
+    "only agent_id."
+)
+
+
+def _validate_signed_field(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if value != value.strip():
+        raise ValueError("signed_field must not have leading or trailing whitespace")
+    if value == "hmac":
+        raise ValueError("signed_field cannot be 'hmac'")
+    return value
+
+
+class _EmbedSigningInput(BaseModel):
+    """Signed-field input shared by create and update, with legacy scheme mapping."""
+
+    signed_field: str | None = Field(
+        default=None, min_length=1, max_length=255, description=_SIGNED_FIELD_DESCRIPTION
+    )
+    hmac_scheme: EmbedHmacScheme | None = Field(
+        default=None,
+        description=_LEGACY_SCHEME_DESCRIPTION,
+        json_schema_extra={"deprecated": True},
+    )
+
+    _check_signed_field = field_validator("signed_field")(_validate_signed_field)
+
+    @model_validator(mode="after")
+    def _apply_legacy_scheme(self):
+        if self.hmac_scheme is None:
+            return self
+        legacy_field = _SIGNED_FIELD_BY_LEGACY_SCHEME[self.hmac_scheme]
+        if "signed_field" in self.model_fields_set and self.signed_field != legacy_field:
+            raise ValueError("hmac_scheme conflicts with signed_field; send only signed_field")
+        self.signed_field = legacy_field
+        return self
+
+
+class EmbedSecretCreate(_EmbedSigningInput):
+    """Request to create an embed secret for an app or form."""
 
     name: str = Field(..., max_length=255, description="Label for this secret (e.g., 'Halo Production')")
     secret: str | None = Field(default=None, description="Shared secret. If omitted, one is auto-generated.")
-    hmac_scheme: EmbedHmacScheme = Field(
-        default="shopify",
-        description="HMAC signing scheme. 'shopify' signs all query params; 'halopsa' signs only agent_id.",
-    )
 
 
 class EmbedSecretResponse(BaseModel):
@@ -450,8 +467,15 @@ class EmbedSecretResponse(BaseModel):
     id: str
     name: str
     is_active: bool
-    hmac_scheme: EmbedHmacScheme
+    signed_field: str | None = Field(description=_SIGNED_FIELD_DESCRIPTION)
     created_at: datetime
+
+    @computed_field(
+        description=_LEGACY_SCHEME_DESCRIPTION, json_schema_extra={"deprecated": True}
+    )
+    @property
+    def hmac_scheme(self) -> EmbedHmacScheme:
+        return "shopify" if self.signed_field is None else "halopsa"
 
     @field_serializer("created_at")
     def serialize_dt(self, dt: datetime) -> str:
@@ -464,12 +488,15 @@ class EmbedSecretCreatedResponse(EmbedSecretResponse):
     raw_secret: str
 
 
-class EmbedSecretUpdate(BaseModel):
-    """Request to update an embed secret."""
+class EmbedSecretUpdate(_EmbedSigningInput):
+    """Request to update an embed secret.
+
+    ``signed_field`` changes the signing only when present; an explicit null
+    switches the secret to All Fields.
+    """
 
     is_active: bool | None = None
     name: str | None = Field(default=None, max_length=255)
-    hmac_scheme: EmbedHmacScheme | None = None
 
 
 # ==================== IMPORT MODELS ====================

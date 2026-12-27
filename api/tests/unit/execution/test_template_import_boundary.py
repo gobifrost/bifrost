@@ -59,13 +59,17 @@ def test_ready_template_keeps_engine_warm_without_database_or_http_server():
         [sys.executable, "-c", probe], capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr
+    # Nothing may look for workspace modules here: the template has no resolver.
+    assert "Virtual module resolution failed" not in result.stderr
     observed = json.loads(result.stdout)
     loaded = set(observed["loaded"])
     assert observed["installs"] == [], "Template must reuse the supervisor-installed packages"
     assert "src.services.execution.engine" in loaded
     assert "src.services.execution.worker" in loaded
     assert {"bifrost.client", "bifrost.models", "src.sdk.decorators"}.issubset(loaded)
-    forbidden = {"sqlalchemy", "src.models.orm", "src.core.database", "fastapi", "requests"}
+    # Generated SDK modules import it, so without it every run that uses one does too.
+    assert "requests" in loaded
+    forbidden = {"sqlalchemy", "src.models.orm", "src.core.database", "fastapi"}
     assert not loaded.intersection(forbidden)
     assert observed["redis_env_present"] is False
     assert observed["redis_alias_present"] is False

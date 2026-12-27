@@ -116,6 +116,10 @@ def _install(monkeypatch: pytest.MonkeyPatch, deleter: Deleter) -> None:
     async def fake_db_context() -> AsyncGenerator[object, None]:
         yield object()
 
+    async def fake_archive(context, settings, dry_run):
+        return {}
+
+    monkeypatch.setattr(run_retention, "_archive", fake_archive)
     monkeypatch.setattr(run_retention, "get_db_context", fake_db_context)
     monkeypatch.setattr(run_retention, "RunRetentionSettingsService", FakeSettingsService)
     monkeypatch.setattr(run_retention, "delete_workflow_run_batch", deleter.delete_workflow_run_batch)
@@ -151,6 +155,7 @@ def _checkpoint(**counts: int) -> dict[str, Any]:
     return {
         "dry_run": False,
         "cutoff": FROZEN_CUTOFF.isoformat(),
+        "archive_policy": RunRetentionSettings().model_dump(),
         "workflow_runs_deleted": counts.get("workflow", 0),
         "agent_runs_deleted": counts.get("agent", 0),
         "events_deleted": counts.get("events", 0),
@@ -227,7 +232,9 @@ async def test_resume_reuses_frozen_cutoff(monkeypatch: pytest.MonkeyPatch) -> N
     deleter = Deleter({"workflow": [3], "agent": [2], "events": [1]})
     _install(monkeypatch, deleter)
     monkeypatch.setattr(run_retention, "RunRetentionSettingsService", SettingsMustNotBeRead)
-    context = FakeContext(checkpoint=_checkpoint(workflow=10))
+    checkpoint = _checkpoint(workflow=10)
+    del checkpoint["archive_policy"]  # In-flight job from before payload archiving.
+    context = FakeContext(checkpoint=checkpoint)
 
     result = await run_run_retention(context, RunRetentionPayload())
 

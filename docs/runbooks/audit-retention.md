@@ -67,10 +67,11 @@ Phases:
 
 1. **Archiving.** The cutoff (`now - hot_days`) and the expiry
    (`now - archive_days`) are frozen in the job checkpoint when it first starts.
-   The job takes the oldest events before the cutoff in batches (up to 5,000
-   rows or 64 MB), groups them into one segment per organization and UTC day,
-   and for each segment: upload, read back, verify, then catalog and delete in
-   one transaction. The transaction first locks the job row with its current
+   The oldest eligible event determines the organization and UTC day for the
+   next segment. The job reads up to 5,000 events or 64 MiB from that group,
+   stopping at the cutoff. It uploads, reads back, and verifies the segment,
+   then catalogs it and deletes its rows in one transaction. The transaction
+   first locks the job row with its current
    lease; a runner that lost its lease deletes nothing.
 2. **Expiring archives.** Skipped if `archive_days` is unset. Deletes expired
    segment objects and their catalog rows 100 at a time, inside the

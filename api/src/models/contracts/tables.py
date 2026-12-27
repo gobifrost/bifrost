@@ -268,13 +268,6 @@ class DocumentBatchCreateResponse(BaseModel):
     )
 
 
-class DocumentBatchUpsertResponse(BaseModel):
-    """Response for a batch upsert."""
-
-    upserted: int
-    errors: list[dict[str, Any]] = Field(default_factory=list)
-
-
 class DocumentBatchDeleteRequest(BaseModel):
     """Input for deleting multiple documents by ID."""
 
@@ -365,6 +358,48 @@ class QueryFilter(BaseModel):
     has_key: bool | None = None
 
     model_config = ConfigDict(populate_by_name=True)
+
+
+class DocumentCountRequest(BaseModel):
+    """Filter like a document query and optionally group by a top-level scalar key."""
+
+    model_config = ConfigDict(extra="forbid")
+    group_by: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z0-9_-]+$", max_length=255,
+        description="Group by text value, excluding null, missing and compound values. At most 1000 groups.",
+    )
+    where: dict[str, Any] | None = None
+
+    @field_validator("where")
+    @classmethod
+    def validate_filters(cls, where: dict[str, Any] | None) -> dict[str, Any] | None:
+        # The shared query builder ignores unrecognized operators. Reject them
+        # here so an invalid filter cannot silently inflate a count.
+        for value in (where or {}).values():
+            if isinstance(value, list):
+                raise ValueError("Use the in operator for lists")
+            if not isinstance(value, dict):
+                continue
+            if not value or set(value) - set(QueryFilter.model_fields) - {"in"}:
+                raise ValueError("Unknown or empty filter")
+            QueryFilter.model_validate(value, strict=True)
+            for op, operand in value.items():
+                if op in ("in", "in_"):
+                    if not isinstance(operand, list) or any(isinstance(x, (list, dict)) for x in operand):
+                        raise ValueError("Expected a list of scalar values")
+                elif operand is None or isinstance(operand, (dict, list)):
+                    raise ValueError("Expected a scalar filter operand")
+        return where
+
+
+class DocumentGroupCount(BaseModel):
+    value: str
+    count: int
+
+
+class DocumentCountByResponse(BaseModel):
+    table_id: UUID
+    groups: list[DocumentGroupCount]
 
 
 class DocumentQuery(BaseModel):
@@ -483,34 +518,8 @@ class DocumentCountResponse(BaseModel):
     count: int
 
 
-# ==================== SDK REQUEST MODELS ====================
-
-
-class SDKTableCreateRequest(BaseModel):
-    """SDK request for creating a table."""
-
-    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    table_schema: dict[str, Any] | None = None
-    description: str | None = None
-    scope: str | None = Field(
-        default=None,
-        description="Scope: None=context org, 'global'=global, UUID=specific org",
-    )
-    app: str | None = Field(
-        default=None,
-        description="Application UUID to scope table to an app",
-    )
-
-
-class SDKTableListRequest(BaseModel):
-    """SDK request for listing tables."""
-
-    scope: str | None = None
-    app: str | None = Field(
-        default=None,
-        description="Filter by application UUID",
-    )
-
+class DocumentFilteredCountResponse(DocumentCountResponse):
+    table_id: UUID
 
 
 # Resolve forward reference (DocumentBatchCreateResponse → DocumentPublic).

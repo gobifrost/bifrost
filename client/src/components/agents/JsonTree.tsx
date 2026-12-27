@@ -17,7 +17,7 @@
  * `JSON.stringify` can produce, plus `undefined` (rendered as null).
  */
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -248,6 +248,3 @@ export function isEmptyJson(value: unknown): boolean {
 		return Object.keys(value as Record<string, unknown>).length === 0;
 	return false;
 }
-
-// ReactNode export so consumers can ergonomically use the children prop pattern.
-export type JsonTreeChildren = ReactNode;

@@ -1,0 +1,21 @@
+{
+  "key": "pr:1711",
+  "classification": "omit",
+  "entry_ids": [],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1711",
+      "https://github.com/gobifrost/bifrost/blob/b90c95f26725e9991a362bf652943f5c0c5f5163/docs/product-updates-authoring.md",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7rc6-jpf2-2wcw",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-h696-j8vf-685g",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-985j-fggj-xw7r",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7"
+    ]
+  },
+  "reason": "Updates Bifrost’s bundled Python dependencies, including upstream Pydantic AI security fixes. The upgrade does not require customer changes.",
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1711"
+  }
+}

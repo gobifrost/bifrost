@@ -136,6 +136,7 @@ async def bifrost_form_create(
     role_ids: list[str] | None = None,
     scope: str | None = None,
     layout: dict[str, Any] | None = None,
+    show_execution_after_signed_embed: bool = False,
 ) -> ToolResult:
     """Create a Form through ``POST /api/forms`` (platform admin only).
 
@@ -147,6 +148,7 @@ async def bifrost_form_create(
     body_fields = {
         "name": name,
         "description": description,
+        "show_execution_after_signed_embed": show_execution_after_signed_embed,
         "confirmation_markdown": confirmation_markdown,
         "workflow_id": workflow_id,
         "launch_workflow_id": launch_workflow_id,
@@ -185,6 +187,7 @@ async def bifrost_form_update(
     clear_roles: bool | None = cast(bool | None, _UNSET),
     scope: str | None = None,
     layout: dict[str, Any] | None = cast(dict[str, Any] | None, _UNSET),
+    show_execution_after_signed_embed: bool | None = cast(bool | None, _UNSET),
 ) -> ToolResult:
     """Update a Form through ``PATCH /api/forms/{uuid}`` (platform admin only).
 
@@ -207,6 +210,7 @@ async def bifrost_form_update(
     values: dict[str, Any] = {
         "name": name,
         "description": description,
+        "show_execution_after_signed_embed": show_execution_after_signed_embed,
         "confirmation_markdown": confirmation_markdown,
         "workflow_id": workflow_id,
         "launch_workflow_id": launch_workflow_id,

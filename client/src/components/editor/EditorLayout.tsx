@@ -87,7 +87,6 @@ export function EditorLayout() {
 		setLastContentKey(activeContentKey);
 		setMobilePane(hasCodeContent ? "code" : "files");
 	}
-	const sidebarRef = useRef<HTMLDivElement>(null);
 	const filesButtonRef = useRef<HTMLButtonElement>(null);
 	const sidebarButtonRef = useRef<HTMLButtonElement>(null);
 	const editorRef = useRef<HTMLDivElement>(null);
@@ -341,7 +340,6 @@ export function EditorLayout() {
 
 						{showDesktopSidebar && (
 							<div
-								ref={sidebarRef}
 								className="relative flex min-w-0 flex-1 flex-col overflow-hidden border-r lg:flex-none"
 								style={
 									isDesktop
@@ -375,11 +373,6 @@ export function EditorLayout() {
 								<div
 									className="absolute top-0 right-0 bottom-0 hidden lg:block w-1 cursor-col-resize hover:bg-primary/50 active:bg-primary transition-colors"
 									onMouseDown={handleMouseDown}
-									style={{
-										cursor: isResizing
-											? "col-resize"
-											: "col-resize",
-									}}
 								/>
 							</div>
 						)}

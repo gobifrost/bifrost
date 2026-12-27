@@ -4,13 +4,18 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Calendar as CalendarIcon } from "lucide-react";
 
-import { APP_CODE_COMPONENTS, Button, CalendarPicker } from "./components";
+import { $ } from "@/lib/app-code-runtime";
+import type { Button as HostButton } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
 import {
 	CommandDialog,
 	CommandInput,
 	CommandItem,
 	CommandList,
 } from "@/components/ui/command";
+
+// V1 apps receive their components from the `$` registry.
+const Button = $.Button as typeof HostButton;
 
 describe("V1 design-system compatibility", () => {
 	it("keeps Button ref forwarding and native button props intact", async () => {
@@ -65,8 +70,7 @@ describe("V1 design-system compatibility", () => {
 	});
 
 	it("keeps CalendarPicker distinct from the Lucide Calendar icon", () => {
-		expect(APP_CODE_COMPONENTS.CalendarPicker).toBe(CalendarPicker);
-		expect(APP_CODE_COMPONENTS.CalendarPicker).not.toBe(CalendarIcon);
-		expect(typeof CalendarPicker).toBe("function");
+		expect($.CalendarPicker).toBe(Calendar);
+		expect($.Calendar).toBe(CalendarIcon);
 	});
 });

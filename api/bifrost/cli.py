@@ -218,7 +218,8 @@ def _build_file_filter(local_root: pathlib.Path) -> "pathspec.PathSpec":
     return pathspec.PathSpec.from_lines("gitwildmatch", lines)
 
 
-# Watch session heartbeat must be < Redis TTL (WATCH_SESSION_TTL_SECONDS in files.py)
+# Watch session heartbeat must be < Redis TTL (WATCH_SESSION_TTL_SECONDS in
+# src/services/watch_sessions.py)
 WATCH_HEARTBEAT_SECONDS = 60
 
 
@@ -704,7 +705,9 @@ def main(args: list[str] | None = None) -> int:
     # An incompatible CLI must still be able to replace itself. Running the
     # compatibility gate before `update` would block the recovery command in
     # exactly the state where it is needed most.
-    if not help_requested and command != "update":
+    # Token export validates its arguments before resolving a connection.
+    token_command = command == "auth" and len(args) > 1 and args[1].lower() == "token"
+    if not help_requested and command != "update" and not token_command:
         _check_cli_version()
 
     try:
@@ -718,7 +721,7 @@ def main(args: list[str] | None = None) -> int:
             return handle_logout(args[1:])
 
         if command == "auth":
-            return handle_auth(args[1:])
+            return handle_auth(args[1:], check_token_compatibility=True)
 
         if command == "run":
             return handle_run(args[1:])
@@ -805,7 +808,7 @@ Commands:
 Flags:
   -V, --version   Print the installed CLI version
 
-Entity mutation commands (see 'bifrost <entity> --help'):
+Entity commands (see 'bifrost <entity> --help'):
   orgs         Manage organizations
   roles        Manage roles
   permissions  Inspect the permission catalog
@@ -815,6 +818,7 @@ Entity mutation commands (see 'bifrost <entity> --help'):
   apps         Manage applications and dependencies
   claims       Manage custom claims
   integrations Manage integrations, config schemas, and mappings
+  connections  Inspect and manage MCP connection field overrides
   configs      Manage config values
   tables       Manage tables
   files        Read/write _repo files, Solution runtime files, and file policies
@@ -824,8 +828,11 @@ Entity mutation commands (see 'bifrost <entity> --help'):
    services     Manage supervised services
    audit        Read the audit log and explain access decisions
    users        Ask what a user's access would be (users access check)
+   reports      Explore AI costs, storage, workflows, and resource activity
    retention    Show and change run, event, and audit retention
    admin        Platform administration (admin authz legacy-status)
+   maintenance  Drain and resume the instance for a planned stop
+   workers      Inspect and drain platform worker instances
 
 Workspace/file targets:
   _repo source files:
@@ -1325,7 +1332,7 @@ Examples:
     return 0
 
 
-def handle_auth(args: list[str]) -> int:
+def handle_auth(args: list[str], *, check_token_compatibility: bool = False) -> int:
     """Handle 'bifrost auth' subcommands."""
     if not args or args[0] in ("--help", "-h", "help"):
         print("""
@@ -1348,16 +1355,26 @@ Examples:
 
     sub = args[0].lower()
     if sub == "token":
+        usage = "Usage: bifrost auth token [--url URL]"
+        rest = args[1:]
+        if rest in (["-h"], ["--help"]):
+            print(usage)
+            return 0
+        if rest and (
+            len(rest) != 2 or rest[0] != "--url" or not rest[1].strip() or rest[1].startswith("-")
+        ):
+            print(usage, file=sys.stderr)
+            return 1
+        if check_token_compatibility:
+            _check_cli_version()
+
         # Emit the resolved url + access token as JSON so a scaffolded Solution
         # vite dev config can read the credential store — device-code login
         # stores the token in keyring/JSON, not a nearby .env, so env/.env alone
         # leave `npm run dev` tokenless (R7-P2-f). Only url + access token are
         # printed (never the refresh token); the vite config injects it for
         # `serve` only, so the production bundle stays tokenless (R6-P1-c).
-        url_override = None
-        rest = args[1:]
-        if rest and rest[0] == "--url" and len(rest) > 1:
-            url_override = rest[1]
+        url_override = rest[1] if rest else None
         creds = credentials.get_credentials(url_override)
         if not creds or not creds.get("access_token"):
             print("Not authenticated. Run `bifrost login` first.", file=sys.stderr)
@@ -1895,7 +1912,7 @@ Subcommands:
   commit -m "message"            Regenerate manifest, stage, preflight, commit
   sync [--confirm-deletes]       Fetch, reconcile, publish, and import workspace changes
   connect URL [options]          Preview and connect a workspace repository safely
-  connections <list|create|delete>  Manage Workspace Sync and Solution Git connections
+  connections                    Set up GitHub access and manage Git connections
   abort-merge                    Restore the working tree before the current merge
   push                           Deprecated alias for sync
   resolve path=strategy [...]    Resolve merge conflicts (keep_local or keep_remote)
@@ -3041,8 +3058,6 @@ async def _watch_loop(
                     retry_changes, retry_deletes = await _process_watch_batch(
                         client, changes, deletes, path, repo_prefix, state, watch_app=watch_app,
                     )
-                except KeyboardInterrupt:
-                    raise
                 except Exception as batch_err:
                     if watch_app:
                         watch_app.log_error(f"Push error: {batch_err}")

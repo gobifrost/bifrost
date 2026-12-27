@@ -1,0 +1,12 @@
+{
+  "key": "pr:1719",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected loading and URL handling when signing in from an existing app link.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1719"
+    ]
+  }
+}

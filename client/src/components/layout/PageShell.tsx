@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Outlet, useLocation } from "react-router-dom";
 import { Header } from "./Header";
@@ -11,11 +11,14 @@ import { useSidebar } from "@/hooks/useSidebar";
 import { RouteReadyReveal } from "./RouteReadyReveal";
 import { routeRevealKey as getRouteRevealKey } from "@/lib/route-reveal-key";
 import { ImpersonationBanner } from "./ImpersonationBanner";
+import { ChatInstallMetadata } from "@/components/chat/ChatInstallMetadata";
+import { WorkspaceNavigationContext } from "@/contexts/WorkspaceNavigationContext";
 
 export function PageShell({ padded = false }: { padded?: boolean }) {
 	const { isAuthenticated, isLoading, hasRole } = useAuth();
 	const isEmbed = hasRole("EmbedUser");
 	const location = useLocation();
+	const chatRoute = /^\/chat(?:\/|$)/.test(location.pathname);
 	const routeRevealKey = getRouteRevealKey(location.pathname, location.state);
 	const {
 		isMobileMenuOpen,
@@ -23,6 +26,11 @@ export function PageShell({ padded = false }: { padded?: boolean }) {
 		isSidebarCollapsed,
 		toggleSidebar,
 	} = useSidebar();
+	const [chatRailCollapsed, setChatRailCollapsed] = useState(true);
+	const workspaceNavigation = useMemo(
+		() => ({ openMobileNavigation: () => setIsMobileMenuOpen(true) }),
+		[setIsMobileMenuOpen],
+	);
 
 	// Show loading state while checking authentication
 	if (isLoading) {
@@ -65,48 +73,55 @@ export function PageShell({ padded = false }: { padded?: boolean }) {
 	}
 
 	return (
-		<div className="h-dvh flex flex-col overflow-hidden bg-background">
-			<ImpersonationBanner />
-			<div className="flex min-h-0 flex-1 overflow-hidden">
-				{/* Sidebar - full height with logo */}
-				<Sidebar
-					isMobileMenuOpen={isMobileMenuOpen}
-					setIsMobileMenuOpen={setIsMobileMenuOpen}
-					isCollapsed={isSidebarCollapsed}
-				/>
-
-				{/* Main content area with header */}
-				<div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-					<Header
-						onMobileMenuToggle={() => setIsMobileMenuOpen(true)}
-						onSidebarToggle={toggleSidebar}
-						isSidebarCollapsed={isSidebarCollapsed}
+		<WorkspaceNavigationContext.Provider value={workspaceNavigation}>
+			<div className={cn("h-dvh flex flex-col overflow-hidden bg-background", chatRoute && "pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]")}>
+				{chatRoute && <ChatInstallMetadata />}
+				<ImpersonationBanner />
+				<div className="flex min-h-0 flex-1 overflow-hidden">
+					{/* Sidebar - full height with logo */}
+					<Sidebar
+						isMobileMenuOpen={isMobileMenuOpen}
+						setIsMobileMenuOpen={setIsMobileMenuOpen}
+						isCollapsed={chatRoute ? chatRailCollapsed : isSidebarCollapsed}
+						onRailToggle={chatRoute ? () => setChatRailCollapsed(previous => !previous) : undefined}
 					/>
-					<main
-						className={cn(
-							"min-h-0 min-w-0 flex-1 overflow-auto",
-							padded && "p-4 sm:p-6 lg:p-8",
+
+					{/* Main content area with header */}
+					<div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+						{!chatRoute && (
+							<Header
+								onMobileMenuToggle={() => setIsMobileMenuOpen(true)}
+								onSidebarToggle={toggleSidebar}
+								isSidebarCollapsed={isSidebarCollapsed}
+							/>
 						)}
-					>
-						<RouteErrorBoundary>
-							{/* A page still loading keeps the sidebar, header and an open
+						<main
+							className={cn(
+								"min-h-0 min-w-0 flex-1",
+								chatRoute ? "overflow-hidden" : "overflow-auto",
+								padded && "p-4 sm:p-6 lg:p-8",
+							)}
+						>
+							<RouteErrorBoundary>
+								{/* A page still loading keeps the sidebar, header and an open
 							    mobile drawer; without this the app-level boundary replaces them. */}
-							<Suspense
-								fallback={
-									<PageLoader
-										message="Loading page…"
-										size="sm"
-									/>
-								}
-							>
-								<RouteReadyReveal key={routeRevealKey}>
-									<Outlet />
-								</RouteReadyReveal>
-							</Suspense>
-						</RouteErrorBoundary>
-					</main>
+								<Suspense
+									fallback={
+										<PageLoader
+											message="Loading page…"
+											size="sm"
+										/>
+									}
+								>
+									<RouteReadyReveal key={routeRevealKey}>
+										<Outlet />
+									</RouteReadyReveal>
+								</Suspense>
+							</RouteErrorBoundary>
+						</main>
+					</div>
 				</div>
 			</div>
-		</div>
+		</WorkspaceNavigationContext.Provider>
 	);
 }

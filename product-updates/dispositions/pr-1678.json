@@ -1,0 +1,10 @@
+{
+  "key": "pr:1678",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine policy maintenance. Advisory disclosure is tracked separately.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1678"]
+  }
+}

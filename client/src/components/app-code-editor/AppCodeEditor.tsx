@@ -6,7 +6,6 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
  * A Monaco-based code editor for editing code files in the App Builder.
  * Features:
  * - Syntax highlighting for JSX/TypeScript
- * - Auto-compilation with debouncing
  * - Error markers from compilation
  * - Save with Cmd/Ctrl+S
  */
@@ -66,7 +65,6 @@ export function AppCodeEditor({
 	}, [onSave]);
 	const monacoRef = useRef<typeof Monaco | null>(null);
 	const themeCleanupRef = useRef<(() => void) | null>(null);
-	const monacoInitializedRef = useRef<boolean>(false);
 
 	// Determine Monaco theme based on app theme
 	const monacoTheme = `bifrost-${theme}`;
@@ -93,10 +91,7 @@ export function AppCodeEditor({
 	// Configure Monaco BEFORE it mounts
 	const handleEditorWillMount: BeforeMount = async (monaco) => {
 		registerMonacoTheme(monaco, theme);
-		if (!monacoInitializedRef.current) {
-			monacoInitializedRef.current = true;
-			await initializeMonaco(monaco);
-		}
+		await initializeMonaco(monaco);
 	};
 
 	// Handle editor mount

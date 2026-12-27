@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { readFile } from "node:fs/promises";
 import { bifrostModuleStubs } from "./src/build-plugins/bifrost-module-stubs.ts";
 
 function embeddedFramePolicy(): Plugin {
@@ -17,6 +18,26 @@ function embeddedFramePolicy(): Plugin {
 				const hmacMatch = pathname.match(
 					/^\/embedded\/forms\/hmac\/([0-9a-fA-F-]{36})$/,
 				);
+				if (
+					pathname === "/auth/magic-link" &&
+					(request.method === "GET" || request.method === "HEAD")
+				) {
+					try {
+						const template = await readFile(
+							path.join(server.config.root, "index.html"),
+							"utf8",
+						);
+						const html = await server.transformIndexHtml(request.url || pathname, template);
+						response.setHeader("Content-Type", "text/html; charset=utf-8");
+						response.setHeader("Referrer-Policy", "no-referrer");
+						response.setHeader("Cache-Control", "no-store");
+						response.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+						response.end(html);
+					} catch (error) {
+						next(error);
+					}
+					return;
+				}
 				if (pathname === "/app-frame-signin") {
 					response.setHeader(
 						"Content-Security-Policy",
@@ -118,7 +139,6 @@ export default defineConfig({
 							"framer-motion",
 							"@atlaskit/pragmatic-drag-and-drop",
 							"@atlaskit/pragmatic-drag-and-drop-auto-scroll",
-							"@atlaskit/pragmatic-drag-and-drop-hitbox",
 						],
 
 						// Data fetching and state

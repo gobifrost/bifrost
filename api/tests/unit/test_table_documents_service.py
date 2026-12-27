@@ -1,7 +1,7 @@
 """Focused orchestration coverage for the shared table document read service."""
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from shared import table_documents
 from src.core.principal import UserPrincipal
-from src.models.contracts.tables import DocumentQuery
+from src.models.contracts.tables import DocumentCountRequest, DocumentFilteredCountResponse, DocumentQuery
 from src.models.orm.tables import Document, Table
 from src.models.contracts.policies import TablePolicies
 
@@ -162,6 +162,7 @@ async def test_count_returns_zero_without_touching_repo(monkeypatch):
 
     result = await table_documents.count_table_documents(db, table, user)
 
+    assert isinstance(result, DocumentFilteredCountResponse)
     assert result.count == 0
 
 
@@ -195,6 +196,7 @@ async def test_count_delegates_where_and_filter(monkeypatch):
 
     result = await table_documents.count_table_documents(db, table, user, where)
 
+    assert isinstance(result, DocumentFilteredCountResponse)
     assert result.count == 4
     assert seen["where"] == where
     assert seen["extra_where"] is sentinel_filter
@@ -304,3 +306,37 @@ async def test_check_allowed_skips_audit_and_commit(monkeypatch):
 
     emit.assert_not_awaited()
     db.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("body", [
+    {"group_by": ""},
+    {"group_by": "nested.key"},
+    {"where": {"status": {"typo": "open"}}},
+    {"where": {"status": {"in": "open"}}},
+    {"where": {"status": {"in": [{"unexpected": 1}]}}},
+    {"where": {"status": {"contains": None}}},
+    {"limit": 1},
+])
+def test_count_rejects_invalid_request(body):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        DocumentCountRequest.model_validate(body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows", [
+    [(str(i), 1) for i in range(1001)],
+    [(None, 1)],
+], ids=["too-many-groups", "oversized-key"])
+async def test_grouped_count_rejects_partial_results(rows):
+    from sqlalchemy import true
+
+    db = AsyncMock()
+    db.execute.return_value = Mock()
+    db.execute.return_value.all.return_value = rows
+    with pytest.raises(HTTPException) as error:
+        await table_documents.DocumentRepository(db, _table()).count_by(
+            "status", None, extra_where=true()
+        )
+    assert error.value.status_code == 422

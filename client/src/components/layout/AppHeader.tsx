@@ -21,9 +21,8 @@ import { NotificationCenter } from "@/components/layout/NotificationCenter";
 import { VersionUpdateBanner } from "@/components/layout/VersionUpdateBanner";
 import { useAuth } from "@/contexts/AuthContext";
 import { term, useTerminology } from "@/lib/terminology";
-import { useProfile } from "@/hooks/useProfile";
 import { useQuickAccessStore } from "@/stores/quickAccessStore";
-import { profileService } from "@/services/profile";
+import { useSignedInAccount } from "./useSignedInAccount";
 import { ChevronDown } from "lucide-react";
 
 interface AppHeaderProps {
@@ -36,39 +35,12 @@ interface AppHeaderProps {
 export function AppHeader({ appName, isPreview = false }: AppHeaderProps) {
 	const navigate = useNavigate();
 	const terminology = useTerminology();
-	const { user, logout } = useAuth();
+	const { logout } = useAuth();
 	const openQuickAccess = useQuickAccessStore(
 		(state) => state.openQuickAccess,
 	);
 
-	// Profile data via React Query (cached)
-	const { data: profile, dataUpdatedAt } = useProfile();
-	const userEmail = profile?.email || user?.email || "Loading...";
-	const userName = profile
-		? profile.name || profile.email.split("@")[0]
-		: user?.name || user?.email?.split("@")[0] || "User";
-
-	// Compute avatar URL with cache-busting timestamp
-	const avatarUrl =
-		profile?.has_avatar && dataUpdatedAt
-			? `${profileService.getAvatarUrl()}?t=${dataUpdatedAt}`
-			: null;
-
-	// Get initials for avatar fallback
-	const getInitials = () => {
-		if (profile?.name) {
-			return profile.name
-				.split(" ")
-				.map((n) => n[0])
-				.join("")
-				.toUpperCase()
-				.slice(0, 2);
-		}
-		if (profile?.email || userEmail) {
-			return (profile?.email || userEmail)[0].toUpperCase();
-		}
-		return "U";
-	};
+	const account = useSignedInAccount();
 
 	// Handle back navigation - always go to apps list
 	const handleBack = () => {
@@ -137,22 +109,22 @@ export function AppHeader({ appName, isPreview = false }: AppHeaderProps) {
 								aria-label="Account menu"
 							>
 								<Avatar data-pii data-pii-avatar className="h-6 w-6">
-									<AvatarImage src={avatarUrl || undefined} />
+									<AvatarImage src={account.avatarUrl || undefined} />
 									<AvatarFallback className="text-xs">
-										{getInitials()}
+										{account.initials}
 									</AvatarFallback>
 								</Avatar>
 								<span data-pii className="hidden max-w-40 truncate md:inline-block">
-									{userName}
+									{account.name}
 								</span>
 								<ChevronDown className="hidden h-4 w-4 md:block" />
 							</Button>
 						</DropdownMenuTrigger>
 						<AccountMenuContent
-							name={userName}
-							email={userEmail}
-							initials={getInitials()}
-							avatarUrl={avatarUrl}
+							name={account.name}
+							email={account.email}
+							initials={account.initials}
+							avatarUrl={account.avatarUrl}
 							onSettings={() => navigate("/user-settings")}
 							onLogout={logout}
 						/>

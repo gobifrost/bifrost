@@ -110,6 +110,14 @@ def workflow_run_source(
             func.coalesce(Execution.started_at, Execution.completed_at).label("last_started_at"),
             func.coalesce(ai_per_run.c.ai_cost, Decimal("0")).label("ai_cost"),
             func.coalesce(ai_per_run.c.ai_calls, 0).label("ai_calls"),
+            Execution.cpu_total_seconds.label("min_cpu_seconds"),
+            Execution.cpu_total_seconds.label("max_cpu_seconds"),
+            Execution.duration_ms.label("min_duration_ms"),
+            Execution.duration_ms.label("max_duration_ms"),
+            Execution.peak_memory_bytes.label("min_peak_memory_bytes"),
+            case((Execution.cpu_total_seconds.is_not(None), 1), else_=0).label("measured_cpu"),
+            case((Execution.peak_memory_bytes.is_not(None), 1), else_=0).label("measured_memory"),
+            case((Execution.duration_ms.is_not(None), 1), else_=0).label("measured_duration"),
             true().label("kept"),
         )
         .select_from(Execution)
@@ -132,6 +140,14 @@ def workflow_run_source(
         day_start.label("last_started_at"),
         WorkflowRunDaily.total_ai_cost,
         WorkflowRunDaily.total_ai_calls,
+        WorkflowRunDaily.min_cpu_seconds,
+        WorkflowRunDaily.max_cpu_seconds,
+        WorkflowRunDaily.min_duration_ms,
+        WorkflowRunDaily.max_duration_ms,
+        WorkflowRunDaily.min_peak_memory_bytes,
+        WorkflowRunDaily.measured_cpu,
+        WorkflowRunDaily.measured_memory,
+        WorkflowRunDaily.measured_duration,
         false().label("kept"),
     ).where(day_start >= start, day_start < end, *_filters(WorkflowRunDaily, *filters))
 

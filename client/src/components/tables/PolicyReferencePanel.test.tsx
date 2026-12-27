@@ -101,6 +101,14 @@ describe("PolicyReferencePanel — reference sections", () => {
 		expect(screen.getByText(/^Expression.*Full workflow executions/)).toBeInTheDocument();
 	});
 
+	it("explains how to restrict workflow writes to the owning Solution", () => {
+		renderAndOpen();
+		expect(screen.getByText(/Turn off Allow Inbound Access/)).toBeInTheDocument();
+		expect(
+			screen.getByRole("heading", { name: "workflow_writes" }),
+		).toBeInTheDocument();
+	});
+
 	it("does not render body content until the trigger is clicked", () => {
 		renderWithProviders(<PolicyReferencePanel />);
 		expect(

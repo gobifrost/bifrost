@@ -503,7 +503,7 @@ async def test_chat_history_replays_outer_code_result_and_keeps_ordinary_double_
 
     history = await executor._build_message_history(
         None,
-        SimpleNamespace(id=object()),
+        SimpleNamespace(id=object(), channel="chat"),
     )
 
     assistant = next(message for message in history if message.role == "assistant")
@@ -572,7 +572,7 @@ async def test_chat_history_excludes_nested_receipt_when_outer_code_call_was_int
 
     history = await executor._build_message_history(
         None,
-        SimpleNamespace(id=object()),
+        SimpleNamespace(id=object(), channel="chat"),
     )
 
     assert [message.role for message in history] == ["system", "assistant"]

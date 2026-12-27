@@ -16,30 +16,16 @@ import type {
 	PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { authFetch } from "@/lib/api-client";
+import type { components } from "@/lib/v1";
 
 // =============================================================================
 // Types
 // =============================================================================
 
-export interface PasskeyPublic {
-	id: string;
-	name: string;
-	device_type: string;
-	backed_up: boolean;
-	created_at: string;
-	last_used_at: string | null;
-}
-
-export interface PasskeyListResponse {
-	passkeys: PasskeyPublic[];
-	count: number;
-}
-
-export interface PasskeyRegistrationResult {
-	verified: boolean;
-	passkey_id: string;
-	name: string;
-}
+export type PasskeyPublic = components["schemas"]["PasskeyPublic"];
+export type PasskeyListResponse = components["schemas"]["PasskeyListResponse"];
+export type PasskeyRegistrationResult =
+	components["schemas"]["PasskeyRegistrationVerifyResponse"];
 
 export interface LoginTokens {
 	access_token: string;
@@ -251,6 +237,38 @@ export interface SetupPasskeyResult {
 }
 
 /**
+ * Ask the browser to create a passkey for a new account.
+ */
+async function createPasskey(options: PublicKeyCredentialCreationOptionsJSON) {
+	try {
+		return await startRegistration({ optionsJSON: options });
+	} catch (error) {
+		// Handle specific WebAuthn errors
+		if (error instanceof Error) {
+			if (error.name === "NotAllowedError") {
+				throw new Error(
+					"Passkey creation was cancelled or not allowed",
+					{ cause: error },
+				);
+			}
+			if (error.name === "InvalidStateError") {
+				throw new Error(
+					"This passkey is already registered on this device",
+					{ cause: error },
+				);
+			}
+			if (error.name === "NotSupportedError") {
+				throw new Error(
+					"Your browser or device does not support passkeys",
+					{ cause: error },
+				);
+			}
+		}
+		throw error;
+	}
+}
+
+/**
  * Register with a passkey during first-time platform setup.
  * This is for NEW users when no users exist in the system.
  *
@@ -285,35 +303,7 @@ export async function setupWithPasskey(
 	const { registration_token, options } = await optionsRes.json();
 
 	// Step 2: Trigger browser passkey creation
-	let credential;
-	try {
-		credential = await startRegistration({
-			optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
-		});
-	} catch (error) {
-		// Handle specific WebAuthn errors
-		if (error instanceof Error) {
-			if (error.name === "NotAllowedError") {
-				throw new Error(
-					"Passkey creation was cancelled or not allowed",
-					{ cause: error },
-				);
-			}
-			if (error.name === "InvalidStateError") {
-				throw new Error(
-					"This passkey is already registered on this device",
-					{ cause: error },
-				);
-			}
-			if (error.name === "NotSupportedError") {
-				throw new Error(
-					"Your browser or device does not support passkeys",
-					{ cause: error },
-				);
-			}
-		}
-		throw error;
-	}
+	const credential = await createPasskey(options);
 
 	// Step 3: Send credential to server for verification and user creation
 	const verifyRes = await fetch("/auth/setup/passkey/verify", {
@@ -355,34 +345,7 @@ export async function registerInviteWithPasskey(
 
 	const { options } = await optionsRes.json();
 
-	let credential;
-	try {
-		credential = await startRegistration({
-			optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
-		});
-	} catch (error) {
-		if (error instanceof Error) {
-			if (error.name === "NotAllowedError") {
-				throw new Error(
-					"Passkey creation was cancelled or not allowed",
-					{ cause: error },
-				);
-			}
-			if (error.name === "InvalidStateError") {
-				throw new Error(
-					"This passkey is already registered on this device",
-					{ cause: error },
-				);
-			}
-			if (error.name === "NotSupportedError") {
-				throw new Error(
-					"Your browser or device does not support passkeys",
-					{ cause: error },
-				);
-			}
-		}
-		throw error;
-	}
+	const credential = await createPasskey(options);
 
 	const verifyRes = await fetch("/auth/register-from-invite/passkey/verify", {
 		method: "POST",

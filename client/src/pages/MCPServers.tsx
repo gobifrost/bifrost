@@ -70,9 +70,18 @@ export function MCPServers() {
 	} = $api.useQuery("get", "/api/mcp-connections", { params: { query: {} } });
 
 	const connectionsByServer = useMemo(() => {
-		const map = new Map<string, number>();
+		const map = new Map<
+			string,
+			{ organizations: number; personal: boolean }
+		>();
 		for (const c of connections) {
-			map.set(c.server_id, (map.get(c.server_id) ?? 0) + 1);
+			const count = map.get(c.server_id) ?? {
+				organizations: 0,
+				personal: false,
+			};
+			if (c.organization_id === null) count.personal = true;
+			else count.organizations += 1;
+			map.set(c.server_id, count);
 		}
 		return map;
 	}, [connections]);
@@ -89,7 +98,8 @@ export function MCPServers() {
 					</h1>
 					<p className="mt-2 text-muted-foreground">
 						Templates for remote Model Context Protocol services.
-						Per-org credentials live on connections.
+						Connections hold organization credentials and personal
+						catalogs.
 					</p>
 				</div>
 				<div className="grid w-full grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2 xl:w-auto xl:flex xl:flex-wrap xl:justify-end [&>button]:min-h-11">
@@ -201,10 +211,13 @@ export function MCPServers() {
 								</DataTableHeader>
 								<DataTableBody>
 									{filtered.map((server) => {
-										const connCount =
+										const connectionCount =
 											connectionsByServer.get(
 												server.id,
-											) ?? 0;
+											) ?? {
+												organizations: 0,
+												personal: false,
+											};
 										return (
 											<DataTableRow
 												key={server.id}
@@ -245,11 +258,9 @@ export function MCPServers() {
 													{connectionsError ||
 													connectionsLoading
 														? "Unavailable"
-														: connCount === 0
-															? "0 orgs"
-															: connCount === 1
-																? "1 org"
-																: `${connCount} orgs`}
+														: formatConnectionCount(
+																connectionCount,
+															)}
 												</DataTableCell>
 												<DataTableCell className="w-0 whitespace-nowrap">
 													<DiscoveryBadge
@@ -397,7 +408,7 @@ function MCPServerCards({
 	countsUnavailable,
 }: {
 	servers: components["schemas"]["MCPServerSummary"][];
-	counts: Map<string, number>;
+	counts: Map<string, { organizations: number; personal: boolean }>;
 	countsUnavailable: boolean;
 }) {
 	return (
@@ -426,7 +437,12 @@ function MCPServerCards({
 						<dd>
 							{countsUnavailable
 								? "Unavailable"
-								: (counts.get(server.id) ?? 0)}
+								: formatConnectionCount(
+										counts.get(server.id) ?? {
+											organizations: 0,
+											personal: false,
+										},
+									)}
 						</dd>
 						<dt className="text-muted-foreground">Discovery</dt>
 						<dd>
@@ -450,4 +466,20 @@ function MCPServerCards({
 			))}
 		</ul>
 	);
+}
+
+function formatConnectionCount({
+	organizations,
+	personal,
+}: {
+	organizations: number;
+	personal: boolean;
+}) {
+	const organizationLabel =
+		organizations === 1 ? "1 org" : `${organizations} orgs`;
+	return personal
+		? organizations === 0
+			? "Personal Connections"
+			: `${organizationLabel} + Personal`
+		: organizationLabel;
 }

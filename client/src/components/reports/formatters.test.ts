@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-	formatBytes,
-	formatChartDateLabel,
-	formatChartDateTick,
-	formatCpuSeconds,
-	formatCurrency,
-	formatNumber,
-} from "./formatters";
+import { formatChartDateLabel, formatChartDateTick } from "./formatters";
 
 describe("report formatters", () => {
 	it("formats chart date labels from the primitive values used by Recharts", () => {
@@ -31,27 +24,5 @@ describe("report formatters", () => {
 		expect(() => formatChartDateLabel({})).toThrow(
 			"Chart date label must be a string or number",
 		);
-	});
-
-	it("formats currency and numeric values", () => {
-		expect(formatCurrency(0.00128)).toBe("$0.00128");
-		expect(formatCurrency("1234.5")).toBe("$1,234.50");
-		expect(formatCurrency(undefined)).toBe("$0.00");
-		expect(formatCurrency("not-a-number")).toBe("$0.00");
-		expect(formatNumber(1234)).toBe("1,234");
-		expect(formatNumber(undefined)).toBe("0");
-	});
-
-	it("formats byte values", () => {
-		expect(formatBytes(0)).toBe("0 B");
-		expect(formatBytes(1024)).toBe("1.00 KB");
-		expect(formatBytes(1024 * 1024)).toBe("1.00 MB");
-	});
-
-	it("formats CPU durations", () => {
-		expect(formatCpuSeconds(undefined)).toBe("0s");
-		expect(formatCpuSeconds(30)).toBe("30.0s");
-		expect(formatCpuSeconds(120)).toBe("2.0m");
-		expect(formatCpuSeconds(7200)).toBe("2.00h");
 	});
 });

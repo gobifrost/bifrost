@@ -118,7 +118,8 @@ const mockGetSolutionSdkStatus = vi.fn();
 const mockUpdateSolutionAppSdks = vi.fn();
 const mockCreateWorkflowKey = vi.fn();
 const mockRevokeWorkflowKey = vi.fn();
-vi.mock("@/services/solutions", () => ({
+vi.mock("@/services/solutions", async (importOriginal) => ({
+	SolutionPermissionError: (await importOriginal<typeof import("@/services/solutions")>()).SolutionPermissionError,
 	getSolutionEntities: (...a: unknown[]) => mockGetSolutionEntities(...a),
 	getSolutionSetup: (...a: unknown[]) => mockGetSolutionSetup(...a),
 	getSolutionReadme: (...a: unknown[]) => mockGetSolutionReadme(...a),
@@ -881,6 +882,30 @@ describe("SolutionDetail", () => {
 		expect(
 			screen.queryByTestId("update-available-badge"),
 		).not.toBeInTheDocument();
+	});
+
+	it("previews the stable release when a Solution follows releases", async () => {
+		const entities = makeEntities();
+		Object.assign(entities.solution, {
+			git_connected: true,
+			git_tracking: "latest_release",
+			git_auto_deploy: "hourly",
+			git_repo_url: "https://github.com/acme/sol",
+			git_ref: null,
+		});
+		mockGetSolutionEntities.mockResolvedValue(entities);
+		const { user } = await renderPage();
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Update from Latest Stable Release",
+			}),
+		);
+		await waitFor(() =>
+			expect(mockPreviewSolutionFromRepo).toHaveBeenCalledWith(
+				expect.objectContaining({ git_tracking: "latest_release" }),
+			),
+		);
+		expect(screen.getByText(/Auto-Deploy Hourly/)).toBeInTheDocument();
 	});
 
 	it("offers Update from the configured ref and Disconnect Git for a connected install", async () => {

@@ -498,3 +498,19 @@ def test_export_round_trips_integration_static_choices() -> None:
     assert result.connection_schemas[0]["template"]["config_schema"][0]["options"] == [
         "us", "eu", "apac",
     ]
+
+
+def test_sdk_definition_round_trips_without_the_install_access_switch():
+    bundle = _bundle()
+    bundle.module_name = "docs_api"
+    bundle.sdk_export_paths = {"records": "modules/api/records.py"}
+    bundle.python_files["modules/api/records.py"] = (
+        "from bifrost import export\n@export\nasync def upsert(rows): return len(rows)\n"
+    )
+    bundle.solution.allow_sdk_access = False
+    archive = build_workspace_zip(bundle)
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        assert b"allow_sdk_access" not in z.read("bifrost.solution.yaml")
+    preview = preview_zip(archive)
+    assert preview.module_name == "docs_api"
+    assert preview.sdk_export_paths == bundle.sdk_export_paths

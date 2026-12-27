@@ -230,27 +230,6 @@ class TestOAuthConnectionDetail:
         assert "access_token" not in detail_dict
         assert "refresh_token" not in detail_dict
 
-    def test_detail_serialization_to_json(self):
-        """Test that detail can be serialized to JSON mode"""
-
-        detail = OAuthConnectionDetail(
-            connection_name="test",
-            oauth_flow_type="client_credentials",
-            client_id="abc",
-            authorization_url="https://auth.com/authorize",
-            token_url="https://auth.com/token",
-            scopes="",
-            redirect_uri="/api/oauth/callback/test",
-            status="completed",
-            created_at=datetime.now(timezone.utc),
-            created_by="user",
-            updated_at=datetime.now(timezone.utc)
-        )
-
-        detail_dict = detail.model_dump(mode="json")
-        assert isinstance(detail_dict["created_at"], str)  # datetime -> ISO string
-        assert isinstance(detail_dict["updated_at"], str)
-
 
 class TestOAuthConnection:
     """Test internal OAuthConnection model - storage representation"""

@@ -41,6 +41,7 @@ def test_file_and_document_policy_candidates_do_not_invent_named_grants() -> Non
 @pytest.mark.parametrize("call,selectors,dynamic,expected", [
     ("bifrost.files.read", {"location": "workspace"}, [], ["repository.read"]),
     ("bifrost.files.write", {"location": "workspace"}, [], ["repository.readwrite"]),
+    ("bifrost.files.upload", {"location": "workspace"}, [], ["repository.readwrite"]),
     ("bifrost.files.read", {"location": "uploads"}, [], []),
     ("bifrost.files.read", {}, ["location"], ["repository.read"]),
     ("bifrost.files.get_signed_url", {"location": "workspace", "method": "GET"}, [], ["repository.read"]),
@@ -138,6 +139,29 @@ def test_service_guards_supply_unconditional_and_conditional_sdk_candidates() ->
     permissions, unknowns = permissions_for_recorded_operations(["POST /api/sdk/config/get"])
     assert permissions == ["configs.read", "secrets.read"]
     assert unknowns == []
+
+
+@pytest.mark.parametrize("helper", ["list_mappings", "find_mapping"])
+def test_integration_mapping_helpers_propose_read_and_secret_permissions(helper: str) -> None:
+    assert permissions_for_sdk_calls([f"bifrost.integrations.{helper}"]) == (
+        ["integrations.read", "secrets.read"], [],
+    )
+
+
+@pytest.mark.parametrize("helper", ["list_mappings", "find_mapping"])
+@pytest.mark.parametrize("prefix", ["integrations", "integrations/instances"])
+def test_mapping_routes_record_integration_read_as_an_unconditional_guard(
+    helper: str, prefix: str,
+) -> None:
+    assert permissions_for_recorded_operations([f"POST /api/sdk/{prefix}/{helper}"]) == (
+        ["integrations.read", "secrets.read"], [],
+    )
+
+
+def test_user_update_proposal_keeps_existing_candidates_and_review_status() -> None:
+    assert permissions_for_sdk_calls(["bifrost.users.update"]) == (
+        ["privilegedaccess.readwrite", "userlifecycle.readwrite", "users.readwrite"], [],
+    )
 
 
 def test_execution_visibility_guard_is_a_conditional_candidate() -> None:

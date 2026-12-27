@@ -120,6 +120,15 @@ class ServiceClaimLoop:
         self._running = True
         self._task = asyncio.create_task(self._run(), name="service-claim-loop")
 
+    async def detach(self) -> None:
+        """Stop this API's supervision while a successor adopts the same children."""
+        self._running = False
+        self._stop.set()
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
     async def stop(self) -> None:
         """Stop claiming and hand owned attempts over gracefully.
 

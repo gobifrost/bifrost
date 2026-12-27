@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from src.services.execution.template_process import _RecvQueue, _SendQueue
+from src.services.execution.template_process import _RecvQueue, _SendQueue, _send_child_result
 from src.worker.remote.launcher import (
     Child,
     Launcher,
@@ -73,6 +73,35 @@ async def test_timeout_owns_result_after_deadline_was_observed():
     assert event["payload"]["result"]["success"] is False
     await launcher.finish(child, {"success": True})
     socket.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_deadline_reports_stage_before_immediate_termination(caplog):
+    launcher = _launcher(Mock())
+    launcher.template = _live_template()
+    launcher.agent_template = _live_template()
+    work = Mock()
+    work.deadline_stage.return_value = "sync_token_refresh"
+    child = Child("route", "execution", 123, work, Mock(), time.monotonic() - 20, 10)
+    child.sampler = Mock(last_process_rss_bytes=1, peak_cpu_cores=0)
+    launcher.children[child.route_id] = child
+    terminated = asyncio.Event()
+    launcher.terminate = AsyncMock(side_effect=lambda *args, **kwargs: terminated.set())
+    launcher.send = AsyncMock()
+
+    with (
+        patch("src.worker.remote.launcher.effective_memory_sample", return_value=(1, 100)),
+        patch("src.worker.remote.launcher.memory_pressure_ratio", return_value=.1),
+    ):
+        task = asyncio.create_task(launcher.monitor())
+        try:
+            await asyncio.wait_for(terminated.wait(), timeout=1)
+            launcher.terminate.assert_awaited_once_with("route", "TimeoutError", "Execution timed out", grace=0)
+            assert child.terminal_reason == ("TimeoutError", "Execution timed out")
+            assert "last_stage=sync_token_refresh" in caplog.text
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -585,7 +614,7 @@ class _FakeTemplate:
         self.alive = False
         self.shutdowns += 1
 
-    def fork(self, worker_id="worker", persistent=False, *, sdk_socket_path=None):
+    def fork(self, worker_id="worker", *, sdk_socket_path=None):
         work_recv, work_send = multiprocessing.Pipe(duplex=False)
         result_recv, result_send = multiprocessing.Pipe(duplex=False)
         self.forks.append((worker_id, work_recv, result_send))
@@ -688,7 +717,7 @@ async def test_agent_task_forks_from_the_agent_template_and_reports_agent_exit(a
         "pid": os.getpid(), "memory_request_bytes": 32 * 1024 * 1024,
     }]
 
-    result_send.send({"ok": True})
+    assert _send_child_result(result_send, {"ok": True})
     await _until(lambda: launcher.pending_terminal)
 
     exit_event = _sent(socket)[-1]

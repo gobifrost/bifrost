@@ -53,7 +53,9 @@ operators.
 - **Rolling API handoff.** The physical launcher keeps children alive when its
   API WebSocket closes during an API rollout. A successor API replica
   authenticates and adopts its inventory; durable leases fence stale owners.
-  A connected launcher follows the normal drain path instead.
+  An API that still has an open connection closes admission, releases its
+  lease and asks the launcher to reconnect. Only a physical stop starts the
+  shutdown timer.
 
 ### Upgrading and rolling back
 
@@ -193,34 +195,38 @@ the controller keeps at least **Warm Workers** warm. Lowering Warm Workers lets
 running idle launchers drain too. A static launcher an install kept retains its
 configured replica count.
 
-After an upgrade, the controller replaces worker Jobs running a build that no
-live controller runs, once every controller of that build has stopped: it
-launches current Jobs for the warm minimum, and when they can accept work, the
-outdated Jobs drain (`end_reason = rotated`). They are never deleted. If a full
-pool cannot launch a replacement, outdated ready standard Jobs above Warm
-Workers can drain first to free a slot. Workers count toward the warm minimum
-only after reporting their memory budget. The controller waits when a current
-replacement is already starting, and never drains below Warm Workers or exceeds
-Max Workers. A full pool exactly at its warm minimum still waits for ordinary
-retirement. Draining Jobs continue to count toward Max Workers until their
-children finish.
+For a compatible rolling upgrade, keep at least one warm worker and allow
+the API Deployment to start an extra pod. The base template keeps two API
+replicas, allows one extra and waits for five seconds of continuous readiness
+before removing an old replica. Keep enough cluster capacity for that overlap
+and one additional standard worker Job. No operator command is required.
 
-A drain the platform asks for (idle, rotated, maximum lifetime) stops new
-workflow, agent-run, summary, service, and PlatformJob dispatch to that launcher and lets its
-physical children finish under their own timeout and lease rules. A run without
-a timeout keeps its drained Job (and its place under Max Workers) until it ends,
-and the API logs a warning once such a drain passes the maximum lifetime.
+Once the last controller of the previous build leaves, the API starts current
+workers. Each lane with a warm minimum keeps serving work until replacement
+capacity reports its memory budget and can accept work. When the pool is full,
+the controller can start **one extra Kubernetes Job above Max Workers** for a
+rolling replacement. Draining Jobs count toward this limit. Ordinary bursts
+and external providers cannot use the extra slot. A quota that blocks the new
+pod can delay rotation. With a zero warm minimum a lane may scale to zero.
 
-API rollout drain is distinct. The API stops accepting launchers and drains the
-canonical executors of still-connected launchers before closing its database
-and transport clients. A launcher whose WebSocket closes before that drain remains
-alive for a successor API replica to adopt; it is not treated as a request to
-kill its children. Keep any launcher pod grace period above the time its own
-running children require:
+A worker marked `draining` for rotation, idle time or maximum lifetime stops
+taking new work. Its workflow, agent, summary and local PlatformJob children
+keep their own timeouts and leases. Supervised services use their normal lease
+handover. A run without a timeout can keep its Job and capacity slot indefinitely.
+The API warns when a drain exceeds the configured worker lifetime.
 
-```yaml
-terminationGracePeriodSeconds: 360
-```
+An API replacement can adopt a draining launcher, including results it has yet
+to acknowledge. It leaves admission closed and retires the launcher once the
+last result has been delivered. Keep the worker protocol, handler versions,
+SDK calls and database schema compatible throughout the overlap. For incompatible
+changes, finish existing work before removing the last compatible API. Loss of
+a node or forced pod deletion still interrupts processes running on that node.
+
+A physical worker SIGTERM starts a separate five-minute shutdown timer.
+Set `BIFROST_WORKER_DRAIN_GRACE_SECONDS` on the API to a positive whole number
+of seconds to change that timer. New managed Jobs inherit it and receive at
+least 60 additional seconds for cleanup. Set the same value on any independently
+managed launchers and allow more time in their pod termination grace period.
 
 ## Security And RBAC
 
@@ -382,8 +388,8 @@ reconciliation.
 
 ## Remaining Gaps
 
-Physical worker Jobs are the production capacity for workflows, services, and
-PlatformJobs. API replicas separately carry agent capacity. Large work is
+Physical worker Jobs are the production capacity for workflows, agents,
+summaries, services and local PlatformJobs. Large work is
 covered: a workflow no standard worker can hold gets a sized worker Job, and
 build-class PlatformJobs can run in isolated pods sized the same way, both
 learning from OOM kills. What remains operator-owned or unbuilt:

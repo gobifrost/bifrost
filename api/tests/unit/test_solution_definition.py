@@ -212,9 +212,89 @@ def test_solution_reader_retains_declaration_defaults(tmp_path) -> None:
     }]
     assert definition.connection_entries() == [{
         "integration_name": "crm",
+        "kind": "integration",
         "template": {},
+        "app_ids": [],
         "position": 0,
     }]
+
+
+def test_solution_reader_retains_kind_and_app_dependencies_for_same_named_connections(
+    tmp_path,
+) -> None:
+    """Connection declarations distinguish templates that share a display name.
+
+    An Integration and an external MCP server are different portable connection
+    requirements even when their publisher-facing names match.  App IDs remain
+    portable declaration references; deployment remaps them to the install's
+    application IDs when resolving runtime requirements.
+    """
+    from bifrost.solution_definition import read_solution_definition
+
+    (tmp_path / ".bifrost").mkdir()
+    (tmp_path / ".bifrost" / "connections.yaml").write_text(
+        """connections:
+  calendar-integration:
+    integration_name: Calendar
+    kind: integration
+    app_ids: ["0f1b8d28-4d6a-4e80-a0d5-bd31a31b76fd"]
+    template:
+      name: Calendar
+      connection_fields:
+        - key: tenant_id
+          label: Tenant ID
+          managed: true
+          source_integration: Microsoft 365
+  calendar-mcp:
+    integration_name: Calendar
+    kind: mcp_server
+    app_ids: ["0f1b8d28-4d6a-4e80-a0d5-bd31a31b76fd"]
+    template:
+      name: Calendar
+      server_url: https://calendar.example/mcp
+      connection_fields:
+        - key: workspace_id
+          label: Workspace ID
+          managed: false
+          source_integration: null
+"""
+    )
+
+    entries = read_solution_definition(tmp_path).connection_entries()
+
+    assert entries == [
+        {
+            "integration_name": "Calendar",
+            "kind": "integration",
+            "app_ids": ["0f1b8d28-4d6a-4e80-a0d5-bd31a31b76fd"],
+            "template": {
+                "name": "Calendar",
+                "connection_fields": [{
+                    "key": "tenant_id",
+                    "label": "Tenant ID",
+                    "managed": True,
+                    "source_integration": "Microsoft 365",
+                }],
+            },
+            "position": 0,
+        },
+        {
+            "integration_name": "Calendar",
+            "kind": "mcp_server",
+            "app_ids": ["0f1b8d28-4d6a-4e80-a0d5-bd31a31b76fd"],
+            "template": {
+                "name": "Calendar",
+                "server_url": "https://calendar.example/mcp",
+                "connection_fields": [{
+                    "key": "workspace_id",
+                    "label": "Workspace ID",
+                    "managed": False,
+                    "source_integration": None,
+                }],
+            },
+            "position": 0,
+        },
+    ]
 
 
 def test_solution_reader_normalizes_documented_empty_map_key_defaults(tmp_path) -> None:

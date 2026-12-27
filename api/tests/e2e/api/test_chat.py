@@ -7,10 +7,12 @@ Requires LLM configuration to be set for message sending tests.
 
 import asyncio
 import logging
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import delete
 
 from shared.chat_context import store_chat_context_usage
 from src.models.contracts.agents import ChatContextUsage
@@ -175,6 +177,216 @@ class TestConversationsCRUD:
         assert response.status_code == 200
         conv_ids = [c["id"] for c in response.json()]
         assert test_conversation["id"] not in conv_ids
+
+
+class TestChatSpaces:
+    """A caller can organize only their own regular Chat conversations."""
+
+    def test_creates_renames_and_assigns_private_spaces(
+        self,
+        e2e_client,
+        platform_admin,
+        org1_user,
+        test_conversation,
+    ):
+        spaces_path = "/api/chat/spaces"
+        empty = e2e_client.get(spaces_path, headers=platform_admin.headers)
+        assert empty.status_code == 200, empty.text
+        assert empty.json() == []
+
+        created = e2e_client.post(
+            spaces_path,
+            headers=platform_admin.headers,
+            json={"name": "Focused work", "appearance": "development"},
+        )
+        assert created.status_code == 201, created.text
+        space = created.json()
+        assert space["name"] == "Focused work"
+        assert space["appearance"] == "development"
+
+        renamed = e2e_client.patch(
+            f"{spaces_path}/{space['id']}",
+            headers=platform_admin.headers,
+            json={"name": "Priority work"},
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["name"] == "Priority work"
+        assert renamed.json()["appearance"] == "development"
+
+        restyled = e2e_client.patch(
+            f"{spaces_path}/{space['id']}",
+            headers=platform_admin.headers,
+            json={"appearance": "service"},
+        )
+        assert restyled.status_code == 200, restyled.text
+        assert restyled.json()["name"] == "Priority work"
+        assert restyled.json()["appearance"] == "service"
+
+        assigned = e2e_client.put(
+            f"/api/chat/conversations/{test_conversation['id']}/space",
+            headers=platform_admin.headers,
+            json={"space_id": space["id"]},
+        )
+        assert assigned.status_code == 200, assigned.text
+        assert assigned.json()["space_id"] == space["id"]
+
+        visible = e2e_client.get(
+            "/api/chat/conversations",
+            params={"space_id": space["id"]},
+            headers=platform_admin.headers,
+        )
+        assert visible.status_code == 200, visible.text
+        assert [conversation["id"] for conversation in visible.json()] == [test_conversation["id"]]
+
+        created_in_space = e2e_client.post(
+            "/api/chat/conversations",
+            headers=platform_admin.headers,
+            json={"channel": "chat", "title": "Already filed", "space_id": space["id"]},
+        )
+        assert created_in_space.status_code == 201, created_in_space.text
+        assert created_in_space.json()["space_id"] == space["id"]
+
+        foreign_space = e2e_client.post(
+            spaces_path,
+            headers=org1_user.headers,
+            json={"name": "Private to someone else"},
+        )
+        assert foreign_space.status_code == 201, foreign_space.text
+        assert foreign_space.json()["appearance"] == "folder"
+        forbidden = e2e_client.put(
+            f"/api/chat/conversations/{test_conversation['id']}/space",
+            headers=platform_admin.headers,
+            json={"space_id": foreign_space.json()["id"]},
+        )
+        assert forbidden.status_code == 404
+
+        deleted = e2e_client.delete(
+            f"{spaces_path}/{space['id']}", headers=platform_admin.headers
+        )
+        assert deleted.status_code == 204, deleted.text
+        preserved = e2e_client.get(
+            f"/api/chat/conversations/{test_conversation['id']}",
+            headers=platform_admin.headers,
+        )
+        assert preserved.status_code == 200, preserved.text
+        assert preserved.json()["space_id"] is None
+
+
+class TestChatWorkPreferences:
+    """Personal Chat organization does not grant access to another user's chats."""
+
+    def test_persists_next_up_order_and_snooze_for_owned_chats(
+        self,
+        e2e_client,
+        platform_admin,
+        org1_user,
+        test_conversation,
+        test_chat_agent,
+    ):
+        path = "/api/chat/work-preferences"
+        empty = e2e_client.get(path, headers=platform_admin.headers)
+        assert empty.status_code == 200, empty.text
+        assert empty.json() == {"revision": 0, "state": {"marks": {}, "order": []}}
+
+        own = e2e_client.post(
+            "/api/chat/conversations",
+            headers=platform_admin.headers,
+            json={"agent_id": test_chat_agent["id"], "channel": "chat", "title": "Pinned"},
+        )
+        assert own.status_code == 201, own.text
+        own_id = own.json()["id"]
+        saved = e2e_client.put(
+            path,
+            headers=platform_admin.headers,
+            json={
+                "expected_revision": 0,
+                "state": {
+                    "marks": {
+                        own_id: {
+                            "next_up": True,
+                            "label": "SDK",
+                            "defer_until": "2030-01-02T03:04:05Z",
+                        },
+                        test_conversation["id"]: {"next_up": True},
+                    },
+                    "order": [test_conversation["id"], own_id],
+                },
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["revision"] == 1
+        assert saved.json()["state"]["order"] == [test_conversation["id"], own_id]
+        assert saved.json()["state"]["marks"][own_id]["defer_until"].startswith("2030-01-02T03:04:05")
+
+        stale = e2e_client.put(
+            path,
+            headers=platform_admin.headers,
+            json={"expected_revision": 0, "state": {"marks": {}, "order": []}},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"]["preference"] == saved.json()
+
+        foreign = e2e_client.put(
+            path,
+            headers=org1_user.headers,
+            json={
+                "expected_revision": 0,
+                "state": {"marks": {own_id: {"next_up": True}}, "order": [own_id]},
+            },
+        )
+        assert foreign.status_code == 404
+
+
+class TestConversationOrganizationListing:
+    @pytest.mark.asyncio
+    async def test_includes_marked_chats_beyond_the_recent_page_only_when_requested(
+        self,
+        e2e_client,
+        db_session,
+        platform_admin,
+    ):
+        owner_id = platform_admin.user_id
+        now = datetime.now(timezone.utc)
+        organized = Conversation(
+            id=uuid4(),
+            user_id=owner_id,
+            channel="chat",
+            title="Old but organized",
+            created_at=now - timedelta(days=1),
+            updated_at=now - timedelta(days=1),
+        )
+        recent = [
+            Conversation(
+                id=uuid4(),
+                user_id=owner_id,
+                channel="chat",
+                title=f"Recent {index}",
+                created_at=now + timedelta(seconds=index),
+                updated_at=now + timedelta(seconds=index),
+            )
+            for index in range(51)
+        ]
+        chats = [organized, *recent]
+        fixture_ids = [chat.id for chat in chats]
+        db_session.add_all(chats)
+        await db_session.commit()
+        try:
+            default_page = e2e_client.get(
+                "/api/chat/conversations", headers=platform_admin.headers
+            )
+            assert default_page.status_code == 200, default_page.text
+            assert str(organized.id) not in {chat["id"] for chat in default_page.json()}
+
+            organized_page = e2e_client.get(
+                "/api/chat/conversations",
+                params=[("include_ids", str(organized.id))],
+                headers=platform_admin.headers,
+            )
+            assert organized_page.status_code == 200, organized_page.text
+            assert str(organized.id) in {chat["id"] for chat in organized_page.json()}
+        finally:
+            await db_session.execute(delete(Conversation).where(Conversation.id.in_(fixture_ids)))
+            await db_session.commit()
 
 
 class TestChatAttachments:

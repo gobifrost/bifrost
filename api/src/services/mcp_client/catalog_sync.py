@@ -1,17 +1,10 @@
 """Tool catalog refresh — ``tools/list`` against the vendor.
 
-Catalog sync always uses the connection's shared service token (autonomous
-mode resolution), never a per-user token. Two reasons:
-
-1. Catalog sync is operator-initiated (admin clicks "Refresh tools" on the
-   connection edit page) or scheduler-initiated; there's no caller user.
-2. The catalog is per-connection, not per-user. Asking which tools the
-   user-of-the-moment has access to would mix authorization decisions into
-   a discovery operation.
-
-If a connection has no service token configured, sync raises
-``MisconfigError`` — there is no catalog to fetch. The frontend surfaces
-this as a "Connect the service account first" prompt.
+Service refresh uses the shared credential. An authorized administrator can
+explicitly supply their own identity to discover a personal-only catalog.
+Its tool descriptions are shared with agents granted the connection, but
+the caller's credential and permissions are never shared. Personal discovery
+cannot retire tools that another account may still see.
 
 Tools that disappear from the vendor's ``tools/list`` are NOT deleted.
 They are flagged ``enabled = False`` with a timestamped
@@ -25,6 +18,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,19 +28,33 @@ from src.models.orm.external_mcp import MCPConnection, MCPConnectionTool
 from src.models.orm.oauth import OAuthProvider
 from src.services.mcp_client import client as mcp_client_session
 from src.services.mcp_client.auth_resolution import (
+    ResolutionPath,
+    resolve_token,
     _decode_access_token,
     _is_token_fresh,
     _refresh_token_in_place,
     service_token_binding_error,
 )
+from src.services.mcp_client.destination import bound_destination
+from src.services.mcp_client.icons import discover_icon
 from src.services.mcp_client.errors import MisconfigError, ToolDispatchError
 
 logger = logging.getLogger(__name__)
 
+_MANUALLY_DISABLED = "Manually disabled by admin"
+_NEW_TOOL_REVIEW_REQUIRED = "Newly discovered tool requires admin approval"
+_INPUT_CONTRACT_REVIEW_REQUIRED = (
+    "Tool input contract changed; admin approval required"
+)
+_RESTORED_TOOL_REVIEW_REQUIRED = (
+    "Tool returned to server catalog; admin approval required"
+)
+_REMOVED_FROM_CATALOG_PREFIX = "Removed from server catalog"
+
 
 async def _resolve_service_token_for_sync(
     connection: MCPConnection, db: AsyncSession
-) -> str:
+) -> tuple[str, str]:
     """Service-token-only resolver for catalog sync.
 
     Mirrors ``auth_resolution._service_token_healthy`` but raises
@@ -85,12 +93,19 @@ async def _resolve_service_token_for_sync(
                 ),
             )
 
-    return _decode_access_token(token)
+    endpoint = connection.server_url_override or connection.server.server_url
+    if token.mcp_destination or connection.server.connection_fields:
+        try:
+            endpoint = (await bound_destination(db, connection, token, provider)).url
+        except ValueError as exc:
+            raise MisconfigError(connection_id=connection.id, reason=str(exc)) from exc
+    return _decode_access_token(token), endpoint
 
 
 async def sync_catalog(
     connection: MCPConnection,
     db: AsyncSession,
+    *, personal_user_id: UUID | None = None,
 ) -> list[MCPConnectionTool]:
     """Fetch ``tools/list`` from the vendor and upsert ``mcp_connection_tools``.
 
@@ -108,11 +123,39 @@ async def sync_catalog(
         MisconfigError: No service token, no provider, or refresh failed.
         ToolDispatchError: The vendor's ``tools/list`` call raised.
     """
-    access_token = await _resolve_service_token_for_sync(connection, db)
+    if personal_user_id is None:
+        access_token, endpoint = await _resolve_service_token_for_sync(connection, db)
+    else:
+        if (
+            connection.service_oauth_token_id
+            or not connection.use_personal_connections
+            or not connection.server.allow_personal_connections
+        ):
+            raise MisconfigError(connection.id, "Only personal-only catalogs can use your account.")
+        access_token, identity, endpoint = await resolve_token(connection, personal_user_id, db)
+        if identity != ResolutionPath.USER_TOKEN:
+            raise MisconfigError(connection.id, "A personal account is required.")
 
     try:
-        async with mcp_client_session.open_session(connection, access_token) as session:
-            tools_result = await session.list_tools()
+        async with mcp_client_session.open_session(connection, access_token, server_url=endpoint) as session:
+            from mcp.types import PaginatedRequestParams
+
+            # Read the complete snapshot before reconciling any removals. A
+            # failed or cyclic page must leave the last approved catalog intact.
+            page = await session.list_tools()
+            tools = list(page.tools)
+            cursors: set[str] = set()
+            while page.next_cursor is not None:
+                cursor = page.next_cursor
+                if cursor in cursors:
+                    raise ValueError("The MCP server repeated a tools/list cursor.")
+                cursors.add(cursor)
+                page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+                tools.extend(page.tools)
+            info = getattr(session, "server_info", None)
+            icons = getattr(info, "icons", None)
+            if isinstance(icons, list) and icons:
+                await discover_icon(connection.server, endpoint, [str(icon.src) for icon in icons])
     except Exception as exc:
         raise ToolDispatchError(
             f"tools/list failed for connection {connection.id}: {exc}",
@@ -133,7 +176,7 @@ async def sync_catalog(
         row.tool_name: row for row in existing_result.scalars().all()
     }
 
-    for tool in tools_result.tools:
+    for tool in tools:
         seen_names.add(tool.name)
         # Persist the external MCP descriptor in the same shape the resolver
         # reads. ``outputSchema`` describes a successful structured-content
@@ -149,25 +192,38 @@ async def sync_catalog(
 
         existing = existing_by_name.get(tool.name)
         if existing is not None:
+            input_contract_changed = (
+                existing.tool_schema.get("inputSchema") != schema["inputSchema"]
+            )
             existing.tool_schema = schema
             existing.last_seen_at = now
-            # Re-enabling a previously-removed tool: clear the auto-disable
-            # reason but ONLY if the previous reason was an auto-removal.
-            # An admin's manual disable should survive a vendor restoration.
-            if (
+            manually_disabled = (
+                not existing.enabled
+                and existing.disabled_reason == _MANUALLY_DISABLED
+            )
+            if input_contract_changed and not manually_disabled:
+                # Tool names are the vendor-supplied identity. A changed input
+                # contract under the same name can materially change what an
+                # agent sends, so require an explicit new approval.
+                existing.enabled = False
+                existing.disabled_reason = _INPUT_CONTRACT_REVIEW_REQUIRED
+            elif (
                 not existing.enabled
                 and existing.disabled_reason
-                and existing.disabled_reason.startswith("Removed from server catalog")
+                and existing.disabled_reason.startswith(_REMOVED_FROM_CATALOG_PREFIX)
             ):
-                existing.enabled = True
-                existing.disabled_reason = None
+                # A vendor restoration is another catalog change, not an
+                # approval. Keep it unavailable until an admin reviews it.
+                existing.disabled_reason = _RESTORED_TOOL_REVIEW_REQUIRED
         else:
             new_row = MCPConnectionTool(
                 connection_id=connection.id,
                 tool_name=tool.name,
                 tool_schema=schema,
-                enabled=True,
-                disabled_reason=None,
+                # Discovery establishes what the vendor advertises; it does
+                # not authorize agents to use a newly named tool.
+                enabled=False,
+                disabled_reason=_NEW_TOOL_REVIEW_REQUIRED,
                 last_seen_at=now,
             )
             db.add(new_row)
@@ -177,12 +233,12 @@ async def sync_catalog(
     # Preserve admin manual disables — only flip rows that are currently
     # enabled (admin-disabled rows are already disabled with their own reason).
     for name, row in existing_by_name.items():
-        if name in seen_names:
+        if personal_user_id is not None or name in seen_names:
             continue
         if not row.enabled:
             continue
         row.enabled = False
-        row.disabled_reason = f"Removed from server catalog at {now.isoformat()}"
+        row.disabled_reason = f"{_REMOVED_FROM_CATALOG_PREFIX} at {now.isoformat()}"
 
     await db.commit()
 

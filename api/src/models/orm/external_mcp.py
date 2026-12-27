@@ -6,8 +6,8 @@ counterpart to ``api/src/services/mcp_server`` which serves Bifrost's own
 workflows/tools to outside clients). Four tables:
 
 - ``mcp_servers`` — manifest-shareable server template (no secrets).
-- ``mcp_connections`` — per-org instance with secrets via FK; carries the
-  ``available_in_chat`` / ``available_to_autonomous`` visibility flags.
+- ``mcp_connections`` — template OAuth client or organization connection.
+  Only organization connections can supply a shared identity.
 - ``mcp_connection_tools`` — per-connection tool catalog populated from the
   vendor's ``tools/list``.
 - ``user_mcp_credentials`` — per-user delegated tokens, FK to
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, LargeBinary, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -51,6 +51,19 @@ class MCPServer(Base):
     """
 
     __tablename__ = "mcp_servers"
+    connection_fields: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    allow_personal_connections: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    logo_thumbnail_data: Mapped[bytes | None] = mapped_column(LargeBinary)
+    logo_thumbnail_content_type: Mapped[str | None] = mapped_column(String(50))
+    logo_thumbnail_version: Mapped[str | None] = mapped_column(String(64))
+    logo_uploaded: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+
+    @property
+    def logo_url(self) -> str | None:
+        if self.logo_thumbnail_version:
+            return f"/api/mcp-servers/{self.id}/logo?v={self.logo_thumbnail_version}"
+        return None
+
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
@@ -110,26 +123,24 @@ class MCPServer(Base):
 # Execution-resolution entity — access via MCPConnectionRepository (OrgScopedRepository).
 # See api/src/repositories/README.md.
 class MCPConnection(Base):
-    """Per-org instance of an MCP server template.
+    """OAuth client settings and tool approvals for an MCP server.
 
-    Carries the encrypted client secret, the visibility flags
-    (``available_in_chat`` / ``available_to_autonomous``), and the optional
-    shared service OAuth token used when chat falls back from a missing
-    per-user credential or when an autonomous run needs a service identity.
-    Per-org only — ``organization_id`` is NOT NULL. Future expansion to
-    multiple connections per (server, org) is gated by the unique constraint.
+    A null organization identifies the template’s private-only catalog.
+    It cannot carry service credentials or shared access. Each user's actual
+    grant lives in UserMCPCredential, independent of the catalog.
     """
 
     __tablename__ = "mcp_connections"
+    connection_field_overrides: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     server_id: Mapped[UUID] = mapped_column(
         ForeignKey("mcp_servers.id", ondelete="CASCADE", onupdate="CASCADE"),
         nullable=False,
     )
-    organization_id: Mapped[UUID] = mapped_column(
+    organization_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
     client_id: Mapped[str] = mapped_column(String(512), nullable=False)
     encrypted_client_secret: Mapped[str] = mapped_column(Text, nullable=False)
@@ -137,6 +148,10 @@ class MCPConnection(Base):
     assertion_resource_url: Mapped[str | None] = mapped_column(String(2048), default=None)
     server_url_override: Mapped[str | None] = mapped_column(
         String(2048), default=None, nullable=True
+    )
+    use_personal_connections: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    token_endpoint_auth_method: Mapped[str] = mapped_column(
+        String(32), default="client_secret_post", server_default="client_secret_post",
     )
     available_in_chat: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
@@ -166,7 +181,7 @@ class MCPConnection(Base):
         back_populates="connections",
         lazy="joined",
     )
-    organization: Mapped["Organization"] = relationship(lazy="joined")
+    organization: Mapped["Organization | None"] = relationship(lazy="joined")
     tools: Mapped[list["MCPConnectionTool"]] = relationship(
         back_populates="connection",
         cascade="all, delete-orphan",
@@ -183,6 +198,15 @@ class MCPConnection(Base):
     # directly when you need "which agents have this connection."
 
     __table_args__ = (
+        Index("uq_mcp_template_catalog", "server_id", unique=True,
+              postgresql_where=text("organization_id IS NULL")),
+        CheckConstraint(
+            "organization_id IS NOT NULL OR (use_personal_connections AND NOT available_in_chat "
+            "AND NOT available_to_autonomous AND service_oauth_token_id IS NULL "
+            "AND assertion_source_id IS NULL AND assertion_resource_url IS NULL "
+            "AND server_url_override IS NULL AND connection_field_overrides = '{}'::jsonb)",
+            name="ck_mcp_template_private_only",
+        ),
         Index("ix_mcp_connections_server_id", "server_id"),
         Index("ix_mcp_connections_organization_id", "organization_id"),
         Index(

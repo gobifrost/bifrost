@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from .keys import (
     CONFIG_GLOBAL_VERSION_KEY,
@@ -40,9 +40,6 @@ from .keys import (
 from src.core.log_safety import log_safe
 
 from .redis_client import get_shared_redis
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 
@@ -164,11 +161,6 @@ async def invalidate_form(org_id: str | None, form_id: str | None = None) -> Non
         logger.warning(f"Failed to invalidate form cache: {e}")
 
 
-async def invalidate_form_assignment(org_id: str | None, form_id: str) -> None:
-    """Invalidate form cache after role-form assignment change."""
-    await invalidate_form(org_id, form_id)
-
-
 # =============================================================================
 # Role Invalidation
 # =============================================================================
@@ -280,20 +272,6 @@ async def invalidate_org(org_id: str) -> None:
         logger.warning(f"Failed to invalidate org cache: {e}")
 
 
-async def invalidate_all_orgs() -> None:
-    """Invalidate all organization cache."""
-    try:
-        r = await get_shared_redis()
-        await r.delete(orgs_list_key())
-        # Scan for individual org keys
-        pattern = "bifrost:global:orgs:*"
-        async for key in r.scan_iter(pattern):
-            await r.delete(key)
-        logger.debug("Invalidated all org cache")
-    except Exception as e:
-        logger.warning(f"Failed to invalidate all org cache: {e}")
-
-
 # =============================================================================
 # Execution Cleanup
 # =============================================================================
@@ -315,13 +293,16 @@ async def cleanup_execution_cache(execution_id: str) -> None:
     """
     try:
         r = await get_shared_redis()
+        pipeline = r.pipeline(transaction=False)
         # A completed stream is preserved briefly for recovery or a concurrent
         # append, but it must never become permanent metadata.
-        try:
-            await r.expire(execution_logs_stream_key(execution_id), TTL_EXECUTION_LOGS)
-        except Exception as e:
-            logger.warning(f"Failed to bound execution log retention: {e}")
-        await r.delete(active_execution_key(execution_id))
+        pipeline.expire(execution_logs_stream_key(execution_id), TTL_EXECUTION_LOGS)
+        pipeline.delete(active_execution_key(execution_id))
+        expired, deleted = await pipeline.execute(raise_on_error=False)
+        if isinstance(expired, Exception):
+            logger.warning(f"Failed to bound execution log retention: {expired}")
+        if isinstance(deleted, Exception):
+            raise deleted
         logger.debug(f"Cleaned up execution cache: execution_id={execution_id}")
     except Exception as e:
         logger.warning(f"Failed to cleanup execution cache: {e}")

@@ -4,21 +4,20 @@ Unit tests for ToolRegistry and tool name normalization.
 Tests cover:
 - Tool name normalization with category prefixing
 - ToolDefinition dataclass
-- ToolRegistry._to_tool_definition and _map_type_to_json_schema
-- format_tools_for_openai / format_tools_for_anthropic
+- ToolRegistry._to_tool_definition and get_tool_definitions
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import pytest
 
+from src.models.orm import Workflow
 from src.services.tool_registry import (
     _normalize_tool_name,
     ToolDefinition,
     RegisteredTool,
     ToolRegistry,
-    format_tools_for_openai,
-    format_tools_for_anthropic,
 )
 
 
@@ -164,49 +163,6 @@ class TestToolDefinitionCategory:
             workflow_name="Test Tool",
         )
         assert td.category is None
-
-
-# ── ToolRegistry._map_type_to_json_schema ─────────────────────────────
-
-class TestMapTypeToJsonSchema:
-
-    def setup_method(self):
-        self.registry = _make_registry()
-
-    def test_string(self):
-        assert self.registry._map_type_to_json_schema("string") == "string"
-
-    def test_str(self):
-        assert self.registry._map_type_to_json_schema("str") == "string"
-
-    def test_int(self):
-        assert self.registry._map_type_to_json_schema("int") == "integer"
-
-    def test_integer(self):
-        assert self.registry._map_type_to_json_schema("integer") == "integer"
-
-    def test_float(self):
-        assert self.registry._map_type_to_json_schema("float") == "number"
-
-    def test_bool(self):
-        assert self.registry._map_type_to_json_schema("bool") == "boolean"
-
-    def test_json(self):
-        assert self.registry._map_type_to_json_schema("json") == "object"
-
-    def test_dict(self):
-        assert self.registry._map_type_to_json_schema("dict") == "object"
-
-    def test_list(self):
-        assert self.registry._map_type_to_json_schema("list") == "array"
-
-    def test_unknown_falls_back_to_string(self):
-        assert self.registry._map_type_to_json_schema("unknown_type") == "string"
-
-    def test_case_insensitive(self):
-        assert self.registry._map_type_to_json_schema("STRING") == "string"
-        assert self.registry._map_type_to_json_schema("Int") == "integer"
-        assert self.registry._map_type_to_json_schema("BOOL") == "boolean"
 
 
 # ── ToolRegistry._to_tool_definition ──────────────────────────────────
@@ -440,82 +396,41 @@ class TestToToolDefinition:
         assert result.parameters["properties"]["ticket_id"]["description"] == "ticket_id"
 
 
-# ── format_tools_for_openai ───────────────────────────────────────────
+# ── ToolRegistry.get_tool_definitions ─────────────────────────────────
 
-class TestFormatToolsForOpenai:
+@pytest.mark.parametrize(
+    ("tool_description", "description", "expected"),
+    [("For the model", "For people", "For the model"), (None, "For people", "For people"), (None, None, "")],
+)
+async def test_get_tool_definitions_describes_the_workflow(tool_description, description, expected):
+    workflow = Workflow(
+        id=uuid4(),
+        name="Get Ticket",
+        tool_description=tool_description,
+        description=description,
+        category="HaloPSA",
+        parameters_schema=[{"name": "ticket_id", "type": "int"}],
+        path="workflows/halo.py",
+        function_name="get_ticket",
+        type="tool",
+        is_active=True,
+    )
+    result = MagicMock()
+    result.fetchall.return_value = [workflow]
+    result.scalars.return_value.all.return_value = [workflow]
+    registry = ToolRegistry(session=MagicMock(execute=AsyncMock(return_value=result)))
 
-    def test_formats_single_tool(self):
-        tool = _make_tool_definition(
-            name="wf_add_comment",
-            description="Add a comment",
-            parameters={"type": "object", "properties": {"text": {"type": "string"}}},
-        )
+    [definition] = await registry.get_tool_definitions([workflow.id])
 
-        result = format_tools_for_openai([tool])
-
-        assert len(result) == 1
-        entry = result[0]
-        assert entry["type"] == "function"
-        assert entry["function"]["name"] == "wf_add_comment"
-        assert entry["function"]["description"] == "Add a comment"
-        assert entry["function"]["parameters"] == {
-            "type": "object",
-            "properties": {"text": {"type": "string"}},
-        }
-
-    def test_formats_multiple_tools(self):
-        tools = [_make_tool_definition(name=f"tool_{i}") for i in range(3)]
-        result = format_tools_for_openai(tools)
-        assert len(result) == 3
-        for i, entry in enumerate(result):
-            assert entry["type"] == "function"
-            assert entry["function"]["name"] == f"tool_{i}"
-
-    def test_empty_list_returns_empty(self):
-        assert format_tools_for_openai([]) == []
+    assert (definition.id, definition.name, definition.workflow_name) == (
+        workflow.id, "halopsa_get_ticket", "Get Ticket",
+    )
+    assert definition.description == expected
+    assert definition.parameters["properties"]["ticket_id"]["type"] == "integer"
 
 
-# ── format_tools_for_anthropic ────────────────────────────────────────
+async def test_get_tool_definitions_without_ids_reads_nothing():
+    session = MagicMock(execute=AsyncMock())
 
-class TestFormatToolsForAnthropic:
-
-    def test_formats_single_tool(self):
-        tool = _make_tool_definition(
-            name="halopsa_get_ticket",
-            description="Get a ticket",
-            parameters={"type": "object", "properties": {"id": {"type": "integer"}}},
-        )
-
-        result = format_tools_for_anthropic([tool])
-
-        assert len(result) == 1
-        entry = result[0]
-        assert entry["name"] == "halopsa_get_ticket"
-        assert entry["description"] == "Get a ticket"
-        assert entry["input_schema"] == {
-            "type": "object",
-            "properties": {"id": {"type": "integer"}},
-        }
-
-    def test_formats_multiple_tools(self):
-        tools = [_make_tool_definition(name=f"tool_{i}") for i in range(3)]
-        result = format_tools_for_anthropic(tools)
-        assert len(result) == 3
-        for i, entry in enumerate(result):
-            assert entry["name"] == f"tool_{i}"
-
-    def test_empty_list_returns_empty(self):
-        assert format_tools_for_anthropic([]) == []
-
-    def test_no_type_key_in_anthropic_format(self):
-        tool = _make_tool_definition()
-        result = format_tools_for_anthropic([tool])
-        assert "type" not in result[0]
-
-    def test_uses_input_schema_not_parameters(self):
-        params = {"type": "object", "properties": {"x": {"type": "string"}}}
-        tool = _make_tool_definition(parameters=params)
-        result = format_tools_for_anthropic([tool])
-        assert "input_schema" in result[0]
-        assert "parameters" not in result[0]
-        assert result[0]["input_schema"] is params
+    assert await ToolRegistry(session=session).get_tool_definitions([]) == []
+    session.execute.assert_not_awaited()

@@ -20,11 +20,29 @@ bifrost events create-source --name "User Invited" --source-type topic --event-t
 
 ## Subscribing workflows
 
-Subscriptions on a topic source fire for every event emitted to that topic, regardless of scope. All active subscriptions on the matching source are triggered.
+An emitted event is routed to the matching topic source. Bifrost evaluates its
+active subscriptions and triggers those whose filters match.
 
 ```bash
 bifrost events subscribe <source-id> --workflow send-invite-email
 ```
+
+### Built-in topics in Solutions
+
+A Solution can declare a topic source and its subscriptions in the manifest.
+An authorized install or redeploy enables delivery for future built-in events
+in the install's organization. A global install can receive globally scoped
+built-in events. The deploy checks the installer's permissions for the changes
+in the package. If the deploy is blocked, ask someone who already has the
+listed permissions to install or update the Solution.
+
+Redeploy an existing Solution to enable a previously declared built-in
+subscription. For a Git-connected Solution, deploy a new commit. If an
+equivalent workspace subscription already handles the
+same built-in event, Bifrost uses that subscription for delivery. Both
+subscriptions remain available to inspect. Review subscriptions that target
+the same workflow or agent with different filters or input mappings, since
+both can match the same event.
 
 ## Emitting events from workflows (SDK)
 

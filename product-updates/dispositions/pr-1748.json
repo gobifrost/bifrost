@@ -1,0 +1,17 @@
+{
+  "key": "pr:1748",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "GitPython dependency security update for workspace and Solution Git operations.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1748",
+      "https://github.com/advisories/GHSA-83vg-56qc-22m7"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1748"
+  }
+}

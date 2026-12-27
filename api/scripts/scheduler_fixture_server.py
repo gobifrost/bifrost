@@ -112,7 +112,23 @@ def prepare_solution_repository() -> None:
     (BARE_REPO / "git-daemon-export-ok").touch()
 
 
+NORTHBANK_SCHEDULING_QUESTION = "Is Northbank ready to schedule?"
+SPECIALIST_FOLLOWUP = "Who owns the follow-up?"
+SCHEDULING_FINDING = "The customer confirmed Thursday at 10 AM. Nina owns the ticket."
+THREAD_TRIGGER_TOOL_REQUEST = "Please confirm this Teams channel message is attached to the right ticket."
+
+
+ROUTINE_REQUEST = "Every Friday at 3 PM, ask me what went well this week and follow up on my goals."
+
+
 def _chat_content(request: dict[str, object]) -> str:
+    messages = request.get("messages")
+    if isinstance(messages, list) and messages:
+        instructions = str(messages[0].get("content"))
+        if "Choose Chat source metadata" in instructions:
+            return json.dumps({"label": "Discord DM", "icon": "discord", "color": "purple"})
+        if "Generate a very short" in instructions and "missing field type" in str(messages[-1]):
+            return "Document Relationship Fields"
     if request.get("model") == "fixture-knowledge-vision":
         messages = request.get("messages")
         if isinstance(messages, list):
@@ -126,11 +142,32 @@ def _chat_content(request: dict[str, object]) -> str:
     if request.get("model") == "fixture-addressed-chat":
         messages = request.get("messages")
         if isinstance(messages, list):
+            if messages and messages[-1].get("role") == "tool" and ROUTINE_REQUEST in str(messages):
+                return "I’ll check in with you on Fridays." if "routine_id" in str(messages[-1]) else "Scheduling failed."
+            if messages and "[fixture:verify-addressed-history]" in str(messages[-1].get("content")):
+                history = [str(message.get("content")) for message in messages]
+                expected = (
+                    "Reminder: please reply to ticket INC-42 before the customer callback.",
+                    "Unrelated question: where is the nearest coffee shop?",
+                    "Ticket INC-42: the customer confirmed Thursday at 10 AM.",
+                    "Thanks, I will follow up with the customer now.",
+                )
+                if all(any(entry in content for content in history) for entry in expected) and not any(
+                    "Private ticket INC-42 note: do not send this to the DM." in content
+                    for content in history
+                ):
+                    return "Fixture outbound history verified."
+                return "Fixture outbound history missing."
             parts = [str(message.get("content")) for message in messages if message.get("role") == "system"]
-            if "Fixture specialist instructions." in " ".join(parts) and any(
-                "[fixture:mention]" in str(message.get("content")) for message in messages
-            ):
-                return "The specialist handled the mention."
+            if "Fixture specialist instructions." in " ".join(parts):
+                if any(SPECIALIST_FOLLOWUP in str(message.get("content")) for message in messages):
+                    return "Nina owns the follow-up."
+                return SCHEDULING_FINDING
+            if messages and messages[-1].get("role") == "tool":
+                if SCHEDULING_FINDING in str(messages[-1].get("content")):
+                    return "Yes. Nina can schedule the appointment for Thursday at 10 AM."
+            if messages and NORTHBANK_SCHEDULING_QUESTION in str(messages[-1].get("content")):
+                return "I could not verify an appointment window."
     if request.get("model") == "fixture-summary":
         return json.dumps(
             {
@@ -165,6 +202,18 @@ def chat_completion_payload(request: dict[str, object]) -> dict[str, object]:
     }
     if request.get("model") == "fixture-missing-usage":
         del payload["usage"]
+    if request.get("model") == "fixture-addressed-chat":
+        tool_call = _chat_tool_call(request)
+        if tool_call is not None:
+            payload["choices"] = [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{key: value for key, value in tool_call.items() if key != "index"}],
+                },
+                "finish_reason": "tool_calls",
+            }]
     return payload
 
 
@@ -174,21 +223,49 @@ def _chat_tool_call(request: dict[str, object]) -> dict[str, object] | None:
     if not isinstance(messages, list) or not messages or not isinstance(tools, list):
         return None
     latest = messages[-1]
+    functions = {entry["function"]["name"]: entry["function"] for entry in tools}
     if latest.get("role") != "user":
         return None
     content = str(latest.get("content"))
-    functions = {entry["function"]["name"]: entry["function"] for entry in tools}
     if "[fixture:ask]" in content and "request_conversation_input" in functions:
         name = "request_conversation_input"
         arguments = {"question": "What is the synthetic confirmation code?"}
-    elif "[fixture:remember]" in content and "save_personal_memory" in functions:
-        name = "save_personal_memory"
-        arguments = {"content": "My briefing starts with open appointments."}
-    elif "[fixture:delegate]" in content and "delegate_to_specialist" in functions:
+    elif ROUTINE_REQUEST in content and "schedule_routine" in functions:
+        name = "schedule_routine"
+        arguments = {
+            "name": "Friday Reflection", "cadence": "friday", "local_time": "15:00",
+            "instructions": "Ask me what went well this week and follow up on my goals.",
+        }
+    elif "[fixture:routine]" in content:
+        matches = [name for name in functions if name.startswith("wf_routine_probe_")]
+        if len(matches) != 1:
+            return None
+        name = matches[0]
+        arguments = {}
+    elif THREAD_TRIGGER_TOOL_REQUEST in content:
+        # The parent receives ordinary sender text and delegates it. The child
+        # receives that same text in its task and invokes its one exact bound
+        # workflow tool. Neither turn needs synthetic prompt metadata.
+        delegated = [name for name in functions if name.startswith("delegate_to_")]
+        workflow = next(
+            (name for name in functions if name.startswith("wf_thread_trigger_tool_")),
+            None,
+        )
+        if workflow is not None:
+            name = workflow
+            arguments = {}
+        elif len(delegated) == 1:
+            name = delegated[0]
+            arguments = {"task": content}
+        else:
+            return None
+    elif NORTHBANK_SCHEDULING_QUESTION in content and "delegate_to_specialist" in functions:
         name = "delegate_to_specialist"
         description = functions[name]["description"]
-        specialist = next(line for line in description.splitlines() if ": Fixture Specialist " in line)
-        arguments = {"agent_id": specialist.split(":", 1)[0], "task": "Return the fixture result"}
+        specialist = next((line for line in description.splitlines() if ": Scheduling Specialist" in line), None)
+        if specialist is None:
+            return None
+        arguments = {"agent_id": specialist.split(":", 1)[0], "task": "Check the ticket for a confirmed appointment time and owner."}
     else:
         return None
     return {
@@ -318,9 +395,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 client_id != FIXTURE_OAUTH_CLIENT_ID
                 or response_type != "code"
                 or not state
-                or not redirect_uri.endswith("/api/mcp/oauth/callback")
-                or not code_challenge
-                or code_challenge_method != "S256"
+                or not (
+                    redirect_uri == "http://client:80/oauth/callback"
+                    or (redirect_uri.endswith("/api/mcp/oauth/callback")
+                        and code_challenge and code_challenge_method == "S256")
+                )
             ):
                 self._json(400, {"error": "invalid_request"})
                 return
@@ -501,8 +580,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
             code_verifier = form.get("code_verifier", [""])[0]
             if (
                 any(form.get(key) != [value] for key, value in expected.items())
-                or not redirect_uri.endswith("/api/mcp/oauth/callback")
-                or len(code_verifier) < 32
+                or not (
+                    redirect_uri == "http://client:80/oauth/callback"
+                    or (redirect_uri.endswith("/api/mcp/oauth/callback")
+                        and len(code_verifier) >= 32)
+                )
             ):
                 self._json(
                     400,

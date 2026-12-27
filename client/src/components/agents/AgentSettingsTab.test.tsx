@@ -409,18 +409,10 @@ describe("AgentSettingsTab — inherited max tokens", () => {
 		).toEqual({ value: 8000, source: "profile" });
 		// No generic harness default: empty means inherit (provider default).
 		expect(resolveInheritedMaxTokens(null)).toBeNull();
-		expect(
-			resolveInheritedMaxTokens(anthropicProfile as never, {
-				harnessDefault: null,
-			}),
-		).toEqual({ value: 16384, source: "Anthropic" });
-		expect(
-			resolveInheritedMaxTokens(null, { harnessDefault: null }),
-		).toBeNull();
-		// Explicit harnessDefault opt still honored for backward compat.
-		expect(
-			resolveInheritedMaxTokens(null, { harnessDefault: 8000 }),
-		).toEqual({ value: 8000, source: "default" });
+		expect(resolveInheritedMaxTokens(anthropicProfile as never)).toEqual({
+			value: 16384,
+			source: "Anthropic",
+		});
 	});
 });
 
@@ -877,5 +869,19 @@ describe("AgentSettingsTab — admin-only field gating", () => {
 		expect(screen.getByText("Assigned roles")).toBeInTheDocument();
 		expect(screen.getByText("Delegated agents")).toBeInTheDocument();
 		expect(screen.getByText("Knowledge sources")).toBeInTheDocument();
+	});
+
+	it("renders MCP grants for global agents", async () => {
+		mockAuth.mockReturnValue({
+			isPlatformAdmin: true,
+			user: { organizationId: "org-1" },
+		});
+		await renderTab({
+			mode: "edit",
+			agent: { ...existingAgent, organization_id: null },
+		});
+		expect(
+			screen.getByTestId("agent-mcp-connections-panel-empty"),
+		).toBeInTheDocument();
 	});
 });

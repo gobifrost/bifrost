@@ -1,0 +1,12 @@
+{
+  "key": "pr:1705",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine performance fix for SDK integration lookups. The returned mapping, configuration and credential rules are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1705"
+    ]
+  }
+}

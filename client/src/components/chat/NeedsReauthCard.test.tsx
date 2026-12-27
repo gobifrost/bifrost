@@ -41,6 +41,59 @@ describe("extractNeedsReauth", () => {
 		});
 	});
 
+	it("preserves the stable requirement and reconnect context", () => {
+		expect(
+			extractNeedsReauth({
+				error_type: "needs_reauth",
+				metadata: {
+					connection_id: "calendar-connection",
+					connection_name: "Calendar",
+					provider_display_name: "Microsoft 365",
+					requirement_ref: "integration:calendar:default",
+					reason: "reconnect",
+				},
+			}),
+		).toEqual(
+			expect.objectContaining({
+				connection_id: "calendar-connection",
+				connection_name: "Calendar",
+				provider_display_name: "Microsoft 365",
+				requirement_ref: "integration:calendar:default",
+				reason: "reconnect",
+			}),
+		);
+	});
+
+	it("reads the persisted workflow details after a reload", () => {
+		expect(
+			extractNeedsReauth({
+				error_type: "needs_reauth",
+				details: {
+					connection_id: "abc",
+					reauth_url: "/me/connections/integration/abc/connect",
+				},
+			})?.connection_id,
+		).toBe("abc");
+	});
+
+	it("reads an agent workflow receipt nested in the live tool result", () => {
+		const details = {
+			kind: "integration",
+			connection_id: "calendar",
+			reason: "connect",
+		};
+		expect(
+			extractNeedsReauth({
+				error_type: "needs_reauth",
+				metadata: {
+					execution_id: "execution",
+					status: "Failed",
+					details,
+				},
+			}),
+		).toMatchObject(details);
+	});
+
 	it("tolerates missing metadata fields", () => {
 		const out = extractNeedsReauth({ error_type: "needs_reauth" });
 		expect(out).toEqual({

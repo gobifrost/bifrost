@@ -24,20 +24,23 @@ Behavior:
 
 from __future__ import annotations
 
+import hmac
 import html
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 from starlette.responses import HTMLResponse
 
 from src.core.log_safety import log_safe
 
 from src.config import get_settings
+from src.services.oauth_client_metadata import client_document
 from src.core.db_deps import DbSession
 from src.core.security import decrypt_secret, encrypt_secret
 from src.models.orm.external_mcp import (
@@ -47,13 +50,14 @@ from src.models.orm.external_mcp import (
 from src.models.orm.oauth import OAuthProvider, OAuthToken
 from src.services.mcp_client.oauth_state import (
     StateDecodeError,
+    browser_proof,
     consume_nonce,
     decode_state,
 )
+from src.services.mcp_client.destination import Destination, client_metadata_url, destination
+from src.services.mcp_client.personal import personal_client_for_user
 from src.services.oauth_provider import (
     OAuthProviderClient,
-    get_url_resolution_defaults,
-    resolve_url_template,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,7 +70,10 @@ router = APIRouter(prefix="/api/mcp/oauth", tags=["MCP Connections"])
 # =============================================================================
 
 
-def _popup_response(*, success: bool, connection_id: str, error: str | None = None) -> HTMLResponse:
+def _popup_response(
+    *, success: bool, connection_id: str, error: str | None = None,
+    reason: str | None = None, support_code: str | None = None,
+) -> HTMLResponse:
     """Render the popup-closing page that posts back to the opener.
 
     Pattern matches the standard "popup OAuth flow" — the opener listens
@@ -84,6 +91,10 @@ def _popup_response(*, success: bool, connection_id: str, error: str | None = No
     else:
         detail = error or "Unknown error"
         payload = {"type": "mcp_oauth_error", "connection_id": connection_id, "error": detail}
+        if reason:
+            payload["reason"] = reason
+        if support_code:
+            payload["supportCode"] = support_code
         body_text = f"Connection failed: {detail}"
 
     # The error text comes from query parameters and vendor responses, so it
@@ -148,61 +159,29 @@ async def _resolve_oauth_provider(
 async def _exchange_code_for_token(
     *,
     connection: MCPConnection,
-    provider: OAuthProvider,
     code: str,
     pkce_verifier: str,
     redirect_uri: str,
-    db: DbSession,
+    target: Destination,
 ) -> dict[str, Any]:
-    """Run the authorization-code exchange.
-
-    Reuses ``OAuthProviderClient.exchange_code_for_token`` but adds the
-    PKCE verifier (the existing helper takes ``client_secret`` and
-    ``audience`` but does not currently pass ``code_verifier``). Since
-    every MCP OAuth flow we ship uses PKCE, the simplest path is to
-    POST directly with the existing low-level transport.
-    """
-    if not provider.token_url:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OAuth provider missing token_url",
-        )
-
-    # Use the connection's per-org client_secret, not the provider's.
-    # The provider here is shared across orgs (it's on the server template);
-    # only the per-org connection holds the client_secret the user paid the
-    # vendor for.
+    """Use the connection's per-organization client, never a template secret."""
+    if not target.token_url:
+        raise HTTPException(400, "OAuth provider missing token_url")
     encrypted = connection.encrypted_client_secret
-    client_secret = decrypt_secret(
-        encrypted.decode() if isinstance(encrypted, bytes) else encrypted
+    public = connection.client_id == client_metadata_url() or connection.token_endpoint_auth_method == "none"
+    if public == bool(encrypted):
+        raise HTTPException(400, "Invalid OAuth client authentication settings.")
+    secret = decrypt_secret(encrypted.decode() if isinstance(encrypted, bytes) else encrypted) if encrypted else None
+    client = OAuthProviderClient(client_secret_basic=connection.token_endpoint_auth_method == "client_secret_basic")
+    success, result = await client.exchange_code_for_token(
+        token_url=target.token_url, code=code, client_id=connection.client_id, client_secret=secret,
+        redirect_uri=redirect_uri, code_verifier=pkce_verifier, resource=target.url,
+        scopes=" ".join(target.scopes), audience=target.audience,
     )
-
-    defaults = await get_url_resolution_defaults(db, provider)
-    token_url = resolve_url_template(provider.token_url, defaults=defaults)
-
-    # Build payload directly so we can include code_verifier (the existing
-    # exchange_code_for_token helper doesn't accept PKCE). We still use
-    # OAuthProviderClient._make_token_request for retry/parse semantics.
-    payload: dict[str, str] = {
-        "grant_type": "authorization_code",
-        "code": code,
-        "client_id": connection.client_id,
-        "client_secret": client_secret,
-        "redirect_uri": redirect_uri,
-        "code_verifier": pkce_verifier,
-    }
-    if provider.scopes:
-        payload["scope"] = " ".join(provider.scopes)
-    if provider.audience:
-        payload["audience"] = provider.audience
-
-    client = OAuthProviderClient()
-    success, result = await client._make_token_request(token_url, payload)
     if not success:
-        error_desc = result.get("error_description") or result.get("error") or "exchange failed"
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Token exchange failed: {error_desc}",
+            detail="Token exchange failed. Check the provider settings and try again.",
         )
     return result
 
@@ -210,7 +189,7 @@ async def _exchange_code_for_token(
 async def _persist_token(
     *,
     provider_id: UUID,
-    organization_id: UUID,
+    organization_id: UUID | None,
     user_id: UUID | None,
     access_token: str,
     refresh_token: str | None,
@@ -233,6 +212,7 @@ async def _persist_token(
         organization_id=organization_id,
         provider_id=provider_id,
         user_id=user_id,
+        status="connected",
         encrypted_access_token=encrypt_secret(access_token).encode(),
         encrypted_refresh_token=(
             encrypt_secret(refresh_token).encode() if refresh_token else None
@@ -268,9 +248,13 @@ async def _upsert_user_credential(
     )
     existing = result.scalar_one_or_none()
     if existing is not None:
+        previous = existing.oauth_token
         existing.oauth_token_id = oauth_token_id
         existing.consent_granted_at = datetime.now(timezone.utc)
         existing.granted_scopes = granted_scopes
+        if previous and previous.user_id == user_id and previous.id != oauth_token_id:
+            await db.flush()
+            await db.delete(previous)
     else:
         credential = UserMCPCredential(
             user_id=user_id,
@@ -300,21 +284,13 @@ async def _upsert_user_credential(
 )
 async def mcp_oauth_callback(
     db: DbSession,
-    code: str = Query(...),
-    state: str = Query(...),
-    error: str | None = Query(default=None),
-    error_description: str | None = Query(default=None),
+    request: Request,
+    state: str,
+    code: str = "",
+    error: str | None = None,
+    error_description: str | None = None,
 ) -> HTMLResponse:
     """Handle the vendor's redirect after the user consents (or refuses)."""
-    # Vendor-side error: surface immediately without any state work.
-    if error:
-        logger.info("MCP OAuth callback received vendor error: %s", log_safe(error))
-        return _popup_response(
-            success=False,
-            connection_id="",
-            error=f"{error}: {error_description}" if error_description else error,
-        )
-
     # 1. Decode + verify state
     try:
         payload = decode_state(state)
@@ -330,6 +306,26 @@ async def mcp_oauth_callback(
     pkce_verifier = payload["pkce_verifier"]
     redirect_uri = payload.get("redirect_uri")
     user_id = UUID(payload["user_id"]) if "user_id" in payload else None
+
+    if flow_type == "user" and not hmac.compare_digest(
+        request.cookies.get(f"mcp_connect_{nonce}", "").encode(), browser_proof(pkce_verifier, nonce).encode()
+    ):
+        return _popup_response(success=False, connection_id=str(connection_id),
+                               error="Complete sign-in in the browser that started it.")
+    if error:
+        # Report a denial only to the matching popup. Never reflect arbitrary
+        # provider descriptions, which can contain account identifiers.
+        reason = error if error in {
+            "access_denied", "consent_required", "login_required", "interaction_required",
+            "invalid_scope", "invalid_resource", "invalid_client", "unauthorized_client", "invalid_request",
+        } else "provider"
+        reference = re.search(r"\bAADSTS[0-9]{4,10}\b", error_description or "")
+        return _popup_response(
+            success=False, connection_id=str(connection_id), error=reason, reason=reason,
+            support_code=reference.group() if reference else None,
+        )
+    if not code:
+        return _popup_response(success=False, connection_id=str(connection_id), error="Missing authorization code")
 
     # 2. Single-use nonce check
     if not await consume_nonce(nonce):
@@ -370,15 +366,35 @@ async def mcp_oauth_callback(
             error=exc.detail if isinstance(exc.detail, str) else "provider error",
         )
 
+    if connection.organization_id is None and flow_type != "user":
+        return _popup_response(success=False, connection_id=str(connection_id),
+                               error="A private template requires a personal sign-in.")
+    if flow_type == "user" and not (connection.server.allow_personal_connections and connection.use_personal_connections):
+        return _popup_response(success=False, connection_id=str(connection.id),
+                               error="Personal connections are disabled")
+    if flow_type == "user" and (
+        user_id is None or (await personal_client_for_user(db, connection, user_id)).id != connection.id
+    ):
+        return _popup_response(success=False, connection_id=str(connection.id),
+                               error="Connection settings changed. Please reconnect.")
+    field_values = payload.get("field_values") or {}
+    try:
+        target = await destination(db, connection, provider, field_values)
+    except ValueError as exc:
+        return _popup_response(success=False, connection_id=str(connection_id), error=str(exc))
+    if payload.get("destination") != target.fingerprint and (
+        "destination" in payload or connection.server.connection_fields
+    ):
+        return _popup_response(success=False, connection_id=str(connection_id), error="Connection settings changed. Please reconnect.")
+
     # 4. Exchange code for tokens
     try:
         token_result = await _exchange_code_for_token(
             connection=connection,
-            provider=provider,
             code=code,
             pkce_verifier=pkce_verifier,
             redirect_uri=redirect_uri,
-            db=db,
+            target=target,
         )
     except HTTPException as exc:
         return _popup_response(
@@ -397,6 +413,8 @@ async def mcp_oauth_callback(
 
     refresh_token = token_result.get("refresh_token")
     expires_at = token_result.get("expires_at")
+    if expires_at is None and token_result.get("expires_in") is not None:
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(token_result["expires_in"]))
     scope = token_result.get("scope") or ""
     granted_scopes = scope.split() if scope else list(provider.scopes or [])
 
@@ -411,6 +429,9 @@ async def mcp_oauth_callback(
         scopes=granted_scopes,
         db=db,
     )
+
+    token.mcp_destination = target.fingerprint
+    token.mcp_field_values = field_values
 
     # 6. Wire to the right entity
     if flow_type == "service":
@@ -436,3 +457,10 @@ async def mcp_oauth_callback(
     await db.commit()
 
     return _popup_response(success=True, connection_id=str(connection_id))
+
+
+@router.get("/client-metadata.json")
+async def mcp_client_metadata() -> dict[str, object]:
+    """Public OAuth client identity for authorization servers advertising CIMD."""
+    origin = get_settings().public_url.rstrip("/")
+    return client_document(client_metadata_url(), f"{origin}/api/mcp/oauth/callback")

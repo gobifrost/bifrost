@@ -9,6 +9,7 @@ import hmac
 import re
 from typing import Any
 
+from src.models.orm.events import MAX_EVENT_TYPE_LENGTH
 from src.services.webhooks.protocol import (
     Deliver,
     HandleResult,
@@ -270,6 +271,11 @@ class GenericWebhookAdapter(WebhookAdapter):
         # Default to "None" if no event type was extracted
         if not event_type:
             event_type = "None"
+
+        if isinstance(event_type, str) and len(event_type) > MAX_EVENT_TYPE_LENGTH:
+            return Rejected(
+                f"Webhook event type must be at most {MAX_EVENT_TYPE_LENGTH} characters", 422
+            )
 
         return Deliver(
             data=payload,

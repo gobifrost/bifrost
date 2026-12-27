@@ -22,14 +22,20 @@ from typing import Any, Callable, Iterator, Mapping, get_type_hints, get_origin,
 
 from pydantic import BaseModel
 
+from bifrost._errors import NeedsReauthError
 from bifrost._runtime_io import write_log
+from bifrost.models import ThreadTrigger
 
 from src.sdk.context import Caller, ExecutionContext, Organization
 from src.sdk.error_handling import WorkflowError
 from src.sdk.errors import UserError, WorkflowExecutionException
 from src.models.enums import ExecutionStatus
 from src.core.error_messages import format_exception_message
-from src.core.secret_string import redact_secrets
+from src.core.log_safety import ServiceLogFormatter, iter_log_ids
+from src.core.secret_string import redact_secrets, redact_stream_text
+from src.core.workflow_result import SerializationError
+from src.services.execution.virtual_import import is_workspace_source
+from src.services.execution.worker_stage import Stage, report
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +128,15 @@ def _sanitize_runtime_log_message(message: str, secret_values: set[str]) -> str:
     sanitized = _RUNTIME_HEADER_LINE_RE.sub(
         lambda match: f"{match.group(1)}[REDACTED]", sanitized
     )
-    return redact_secrets(sanitized, secret_values)
+    return redact_stream_text(sanitized, secret_values)
+
+
+def _redacted_traceback_lines(error: BaseException, secret_values: set[str]) -> list[str]:
+    """Scrub known values while the traceback is still a single string."""
+    import traceback
+
+    rendered = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    return redact_stream_text(rendered, secret_values).split("\n")
 
 
 class _RuntimeLogSanitizingFormatter(logging.Formatter):
@@ -138,7 +152,16 @@ class _RuntimeLogSanitizingFormatter(logging.Formatter):
         self._secret_values = secret_values
 
     def format(self, record: logging.LogRecord) -> str:
-        formatted = self._formatter.format(copy.copy(record))
+        record = copy.copy(record)
+        if isinstance(self._formatter, ServiceLogFormatter) and (ids := list(iter_log_ids(record))):
+            secret_values = self._secret_values()
+            # Inserting IDs on the first line can split a multiline secret.
+            record.msg = redact_secrets(record.getMessage(), secret_values)
+            record.args = ()
+            # Escaping or truncating an ID can prevent a match on the rendered text.
+            for key, value in ids:
+                record.__dict__[key] = redact_secrets(str(value), secret_values)
+        formatted = self._formatter.format(record)
         return _sanitize_runtime_log_message(formatted, self._secret_values())
 
 
@@ -304,6 +327,7 @@ class ExecutionRequest:
     is_agent: bool = False
     execution_origin: str = "unknown"
     agent_id: str | None = None
+    thread_trigger: ThreadTrigger | None = None
     original_user_is_platform_admin: bool = False
     original_user_id: str | None = None
 
@@ -356,10 +380,18 @@ class ExecutionResult:
     # Error details
     error_message: str | None = None
     error_type: str | None = None
+    details: dict[str, Any] | None = None
 
     # Data provider specific
     cached: bool = False
     cache_expires_at: str | None = None
+
+
+def _structured_error_fields(exc: BaseException) -> tuple[str, dict[str, Any] | None]:
+    """Extract the personal recovery contract without changing other errors."""
+    if isinstance(exc, NeedsReauthError):
+        return exc.error_type, exc.metadata
+    return type(exc).__name__, None
 
 
 def _coerce_params_to_type_hints(func: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -465,20 +497,9 @@ def _capture_execution_streams(
             yield
     finally:
         secrets = context._collect_secret_values()
-        # JSON and Python containers print escaped values, especially for
-        # multiline credentials. Match those spellings as well as raw text.
-        secrets |= {
-            escaped
-            for secret in secrets
-            for escaped in (
-                json.dumps(secret)[1:-1],
-                json.dumps(secret, ensure_ascii=False)[1:-1],
-                repr(secret)[1:-1],
-            )
-        }
         for level, stream in (("INFO", stdout), ("ERROR", stderr)):
             # Redact before splitting: a registered credential can span lines.
-            output = redact_secrets(stream.getvalue(), secrets)
+            output = redact_stream_text(stream.getvalue(), secrets)
             for line in _sanitize_runtime_log_message(output, set()).splitlines():
                 if not line:
                     continue
@@ -565,6 +586,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         is_agent=request.is_agent,
         execution_origin=request.execution_origin,
         agent_id=request.agent_id,
+        thread_trigger=request.thread_trigger,
         original_user_is_platform_admin=request.original_user_is_platform_admin,
         original_user_id=request.original_user_id,
         public_url=get_settings().public_url,
@@ -586,8 +608,11 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
     # Set bifrost SDK context if available
     if BIFROST_CONTEXT_AVAILABLE:
         set_execution_context(context)
-        logger.debug(
-            f"Set bifrost execution context for execution {request.execution_id}")
+        report(Stage.SDK_CONTEXT_READY)
+        logger.info(
+            "Execution startup: SDK context ready",
+            extra={"execution_id": request.execution_id},
+        )
 
     # NOTE: SDK cache warming is done in the consumer BEFORE dispatching to thread workers.
     # This avoids event loop issues - the consumer runs in a stable main event loop,
@@ -637,11 +662,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 broadcaster=request.broadcaster
             )
 
-            if is_data_provider and not request.no_cache:
-                expires_at = await _write_runtime_data_provider_cache(request.parameters, result)
-                if expires_at is not None:
-                    cache_expires_at_str = expires_at
-
         # Process captured logs (from scripts or workflows with platform admin)
         logger.info(
             f"Processing {len(captured_logs)} captured logs for execution {request.execution_id}")
@@ -673,10 +693,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 'source': 'script' if is_script else 'workflow'
             })
 
-        # Calculate duration
-        end_time = datetime.now(timezone.utc)
-        duration_ms = int((end_time - start_time).total_seconds() * 1000)
-
         # Determine execution status based on result
         # If result is a dict with success=false (explicitly false), mark as COMPLETED_WITH_ERRORS
         status = ExecutionStatus.SUCCESS
@@ -689,10 +705,19 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             "value": context.roi.value,
         }
 
-        scrubbed_result, scrubbed_vars, scrubbed_logs, _ = _scrub_outputs(
-            context, result, captured_variables, logger_output
-        )
+        try:
+            scrubbed_result, scrubbed_vars, scrubbed_logs, _ = _scrub_outputs(
+                context, result, captured_variables, logger_output
+            )
+        except RecursionError as exc:
+            raise SerializationError.from_json_error(exc) from None
 
+        if is_data_provider and not request.no_cache:
+            cache_expires_at_str = await _write_runtime_data_provider_cache(
+                request.parameters, scrubbed_result,
+            )
+
+        duration_ms = int((datetime.now(timezone.utc) - start_time).total_seconds() * 1000)
         return ExecutionResult(
             execution_id=request.execution_id,
             status=status,
@@ -743,7 +768,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
 
         # Determine error type from original exception
         original_exc = e.original_exception
-        error_type = type(original_exc).__name__
+        error_type, error_details = _structured_error_fields(original_exc)
         execution_context = "executing script" if request.code else "executing workflow"
         error_message = format_exception_message(
             original_exc,
@@ -751,7 +776,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         )
 
         # Add traceback to logs
-        import traceback
         if isinstance(original_exc, UserError):
             # UserError: Show message only (user-facing)
             logger_output.append({
@@ -768,8 +792,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 'message': f"Execution error: {request.name or 'workflow'}",
                 'source': 'workflow'
             })
-            tb_lines = traceback.format_exception(type(original_exc), original_exc, original_exc.__traceback__)
-            for line in ''.join(tb_lines).split('\n'):
+            for line in _redacted_traceback_lines(original_exc, context._collect_secret_values()):
                 if line.strip():
                     logger_output.append({
                         'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -797,7 +820,8 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             integration_calls=context._integration_calls,
             execution_context=context.to_public_dict(),
             error_message=scrubbed_err,
-            error_type=error_type
+            error_type=error_type,
+            details=error_details,
         )
 
     except WorkflowError as e:
@@ -806,15 +830,13 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
         duration_ms = int((end_time - start_time).total_seconds() * 1000)
 
         # Add traceback to logs
-        import traceback
         logger_output.append({
             'timestamp': datetime.now(timezone.utc).isoformat(),
             'level': 'error',
             'message': f"Workflow error: {request.name or 'workflow'}",
             'source': 'workflow'
         })
-        tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
-        for line in ''.join(tb_lines).split('\n'):
+        for line in _redacted_traceback_lines(e, context._collect_secret_values()):
             if line.strip():
                 logger_output.append({
                     'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -843,7 +865,8 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             integration_calls=context._integration_calls,
             execution_context=context.to_public_dict(),
             error_message=scrubbed_err,
-            error_type=type(e).__name__
+            error_type=_structured_error_fields(e)[0],
+            details=_structured_error_fields(e)[1],
         )
 
     except Exception as e:
@@ -868,7 +891,6 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             )
 
         # Add traceback to logs
-        import traceback
         if isinstance(e, UserError):
             # UserError: Show message only (user-facing)
             logger_output.append({
@@ -885,8 +907,7 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
                 'message': f"Execution error: {request.name or 'script'}",
                 'source': 'script' if request.code else 'workflow'
             })
-            tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
-            for line in ''.join(tb_lines).split('\n'):
+            for line in _redacted_traceback_lines(e, context._collect_secret_values()):
                 if line.strip():
                     logger_output.append({
                         'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -912,7 +933,8 @@ async def execute(request: ExecutionRequest) -> ExecutionResult:
             integration_calls=context._integration_calls,
             execution_context=context.to_public_dict(),
             error_message=scrubbed_err,
-            error_type=type(e).__name__
+            error_type=_structured_error_fields(e)[0],
+            details=_structured_error_fields(e)[1],
         )
 
     finally:
@@ -1178,7 +1200,9 @@ async def _execute_service_with_trace(
             workflow_basename = os.path.basename(workflow_module_file)
             record_basename = os.path.basename(record.pathname)
             is_workspace_log = (
-                "workspace" in record.pathname or "/repo/" in record.pathname
+                is_workspace_source(record.pathname)
+                or "workspace" in record.pathname
+                or "/repo/" in record.pathname
             )
             # System rows (starting/ready/stopping) are emitted by the
             # engine itself: same logger name as the service module but an
@@ -1475,12 +1499,20 @@ async def _execute_workflow_with_trace(
             is_script_log = record.name.startswith("script.")
             workflow_basename = os.path.basename(workflow_module_file)
             record_basename = os.path.basename(record.pathname)
-            is_workspace_log = "workspace" in record.pathname or "/repo/" in record.pathname
+            is_workspace_log = (
+                is_workspace_source(record.pathname)
+                or "workspace" in record.pathname
+                or "/repo/" in record.pathname
+            )
+            # The engine logs a failed run under the workflow's logger name but
+            # its own pathname. Those rows are part of the workflow's log.
+            is_engine_row = record.name == func.__module__
             # Keep transport/internal logs outside the handler lock, including
             # logs emitted on a credential-refresh thread while sending a row.
             return (
                 is_traceback or is_script_log
                 or record_basename == workflow_basename or is_workspace_log
+                or is_engine_row
             )
 
         def emit(self, record: logging.LogRecord) -> None:
@@ -1681,6 +1713,7 @@ async def _execute_workflow_with_trace(
         try:
             with _capture_locals_on_return(capture_code, capture_variables_from_locals):
                 # Run the workflow directly - isolation is provided by subprocess
+                report(Stage.RUNNING_WORKFLOW)
                 result = await _run_workflow_async()
         finally:
             # Clear context
@@ -1729,13 +1762,11 @@ async def _execute_workflow_with_trace(
             workflow_logger.error("An error occurred during execution")
 
             # Then log the full traceback with custom TRACEBACK level (only visible to admins)
-            import traceback
             # Add custom TRACEBACK level (between ERROR=40 and CRITICAL=50)
             TRACEBACK = 45
             logging.addLevelName(TRACEBACK, "TRACEBACK")
 
-            tb_lines = traceback.format_exception(type(e), e, e.__traceback__)
-            for line in ''.join(tb_lines).split('\n'):
+            for line in _redacted_traceback_lines(e, context._collect_secret_values()):
                 if line.strip():
                     workflow_logger.log(TRACEBACK, line)
 
@@ -1787,10 +1818,12 @@ async def _write_runtime_data_provider_cache(
 ) -> str | None:
     """Write this child workflow's result through its runtime credential."""
     from bifrost.client import get_client
+    from src.core.cache.data_provider_cache import DATA_PROVIDER_CACHE_HEADER, DATA_PROVIDER_CACHE_VERSION
 
     try:
         response = await get_client().engine_request(
             "POST", "/api/sdk/runtime/data-provider-cache/write",
+            headers={DATA_PROVIDER_CACHE_HEADER: DATA_PROVIDER_CACHE_VERSION},
             json={"parameters": parameters, "result": result},
         )
         if not response.is_success:

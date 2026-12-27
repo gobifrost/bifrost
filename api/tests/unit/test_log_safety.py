@@ -1,6 +1,150 @@
-"""Tests for src.core.log_safety.log_safe."""
+"""Tests for safe diagnostic logging."""
 
-from src.core.log_safety import log_safe
+import logging
+import subprocess
+import sys
+import textwrap
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from asyncpg.pgproto.pgproto import UUID as AsyncpgUUID
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+from src.core import telemetry
+from src.core.log_safety import HandledErrorEvent, ServiceLogFormatter, log_safe, report_handled_error
+
+
+def test_service_log_renders_only_allowlisted_extras():
+    script = (
+        "import logging; import src.scheduler.main; "
+        "logging.getLogger('observability').error('Platform job runner failed', "
+        "extra={'job_id': 'example-job', 'execution_id': 'run\\nforged', "
+        "'payload': 'private content', 'device_code': 'credential'})"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert "Platform job runner failed" in result.stderr
+    assert "job_id=example-job" in result.stderr
+    assert "execution_id=run\\nforged" in result.stderr
+    assert len(result.stderr.splitlines()) == 1
+    assert "payload" not in result.stderr
+    assert "private content" not in result.stderr
+    assert "credential" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("startup", "level"),
+    [
+        pytest.param("import src.main; print_root_level()", "INFO", id="api"),
+        pytest.param("import src.scheduler.main; print_root_level()", "INFO", id="scheduler"),
+        pytest.param("import src.worker.pool_main; print_root_level()", "INFO", id="pool"),
+        pytest.param(
+            """
+            from src.worker import main
+            with patch.object(main, 'SERVICE_ACCOUNT_TOKEN_PATH', Mock(is_file=lambda: False)):
+                with patch('src.worker.health.clear_ready'):
+                    with patch('src.worker.remote.launcher.run_launcher', side_effect=print_root_level):
+                        main.run()
+            """,
+            "WARNING",
+            id="worker",
+        ),
+        pytest.param(
+            """
+            def stop_after_logging():
+                print_root_level()
+                raise SystemExit(0)
+
+            sys.argv = ['runner', 'job-id', 'lease-token']
+            with patch('src.core.database.init_db', side_effect=stop_after_logging):
+                with patch('src.services.execution.oom_priority.volunteer_for_oom_kill'):
+                    runpy.run_module('src.jobs.platform.runner', run_name='__main__')
+            """,
+            "WARNING",
+            id="platform-job-runner",
+        ),
+    ],
+)
+def test_service_entrypoint_preserves_root_log_level(startup, level):
+    script = textwrap.dedent("""
+        import logging
+        import runpy
+        import sys
+        from unittest.mock import Mock, patch
+
+        def print_root_level(**kwargs):
+            print(logging.getLevelName(logging.getLogger().level))
+            return 0
+    """) + textwrap.dedent(startup)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+
+    assert result.stdout.splitlines()[-1] == level
+
+
+def test_service_log_renders_asyncpg_uuid_and_omits_boolean(caplog):
+    job_id = AsyncpgUUID(str(uuid4()))
+    logging.getLogger("tests.correlation").warning(
+        "Claim failed", extra={"job_id": job_id, "execution_id": True}
+    )
+
+    record, = caplog.records
+    assert ServiceLogFormatter().format(record) == f"Claim failed job_id={job_id}"
+
+
+def test_handled_error_logs_traceback_and_counts_only_event(monkeypatch, caplog):
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    monkeypatch.setattr(telemetry.metrics, "get_meter", provider.get_meter)
+    monkeypatch.setattr(telemetry, "_handled_errors", None)
+    event = HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED
+    job_id = uuid4()
+    try:
+        try:
+            raise RuntimeError("runner failed\nforged line")
+        except RuntimeError as exc:
+            report_handled_error(logging.getLogger("tests.handled"), event, exc, job_id=job_id, payload="private content")
+        data = reader.get_metrics_data()
+        assert data is not None
+    finally:
+        provider.shutdown()
+
+    record, = caplog.records
+    output = ServiceLogFormatter().format(record)
+    first_line, _, traceback = output.partition("\n")
+    assert first_line == f"Platform job runner failed job_id={job_id}"
+    assert "Traceback (most recent call last):" in traceback
+    assert "test_handled_error_logs_traceback_and_counts_only_event" in traceback
+    assert "RuntimeError: runner failed\\nforged line" in traceback
+    assert "\nforged line" not in traceback
+    assert "payload" not in record.__dict__
+
+    metric, = data.resource_metrics[0].scope_metrics[0].metrics
+    assert metric.name == "bifrost.handled_errors"
+    point, = metric.data.data_points
+    assert point.value == 1
+    assert point.attributes == {"event": "platform_job_runner_failed"}
+
+
+def test_handled_error_still_logs_when_metric_provider_fails(monkeypatch, caplog):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    monkeypatch.setattr(telemetry, "_handled_errors", None)
+    get_meter = Mock(side_effect=RuntimeError("metric provider failed"))
+    monkeypatch.setattr(telemetry.metrics, "get_meter", get_meter)
+
+    report_handled_error(
+        logging.getLogger("tests.handled"), HandledErrorEvent.PLATFORM_JOB_RUNNER_FAILED, ValueError("failure")
+    )
+
+    assert "ValueError: failure" in caplog.text
+    get_meter.assert_called_once()
 
 
 def test_plain_string_passes_through():

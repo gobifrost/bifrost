@@ -12,11 +12,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 import shared.table_document_writes as writes
+from shared import table_documents
 from shared.table_batch_writes import (
     BatchWriteResult,
     BatchPolicyDenied,
@@ -213,9 +215,10 @@ async def test_insert_legacy_upsert_merges_and_publishes_update(monkeypatch):
             assert doc_id == "doc-1"
             return existing
 
-        async def update(self, doc_id, data, *, updated_by=None):
+        async def update(self, doc_id, data, *, updated_by=None, write_time):
             seen["data"] = data
             seen["updated_by"] = updated_by
+            updated.updated_at = write_time
             return updated
 
         async def insert(self, *args, **kwargs):
@@ -248,6 +251,7 @@ async def test_insert_legacy_upsert_merges_and_publishes_update(monkeypatch):
     assert seen["old"]["over"] == "old"
     assert published["action"] == "update"
     assert published["old_row"]["over"] == "old"
+    assert published["new_row"]["updated_at"] == seen["new"]["updated_at"]
 
 
 def _capture(store: dict):
@@ -275,8 +279,9 @@ async def test_upsert_replaces_data_on_conflict(monkeypatch):
         async def get(self, doc_id):
             return existing
 
-        async def upsert(self, doc_id, data, *, created_by, updated_by):
+        async def upsert(self, doc_id, data, *, created_by, updated_by, write_time):
             seen["data"] = data
+            replaced.updated_at = write_time
             return replaced, False
 
     async def fake_require(table_arg, old_row, new_row, user_arg, *, db):
@@ -315,6 +320,7 @@ async def test_upsert_replaces_data_on_conflict(monkeypatch):
     assert checks == ["create"]
     assert published["action"] == "update"
     assert published["old_row"]["over"] == "old"
+    assert published["new_row"]["updated_at"] == seen["new"]["updated_at"]
 
 
 @pytest.mark.asyncio
@@ -331,11 +337,14 @@ async def test_upsert_insert_path_publishes_insert_with_null_old(monkeypatch):
         async def get(self, doc_id):
             return None
 
-        async def upsert(self, doc_id, data, *, created_by, updated_by):
+        async def upsert(self, doc_id, data, *, created_by, updated_by, write_time):
+            created.created_at = write_time
+            created.updated_at = write_time
             return created, True
 
     monkeypatch.setattr(writes, "DocumentRepository", FakeRepo)
-    monkeypatch.setattr(writes, "_check_action", AsyncMock())
+    check_action = AsyncMock()
+    monkeypatch.setattr(writes, "_check_action", check_action)
     published = {}
     monkeypatch.setattr(
         writes, "publish_document_change", AsyncMock(side_effect=_capture(published))
@@ -349,6 +358,10 @@ async def test_upsert_insert_path_publishes_insert_with_null_old(monkeypatch):
     assert doc is created
     assert published["action"] == "insert"
     assert published["old_row"] is None
+    check_action.assert_awaited_once()
+    candidate_row = check_action.await_args.args[2]
+    assert published["new_row"]["created_at"] == candidate_row["created_at"]
+    assert published["new_row"]["updated_at"] == candidate_row["updated_at"]
 
 
 @pytest.mark.asyncio
@@ -811,3 +824,27 @@ async def test_router_batch_maps_neutral_forbidden_to_http_403(monkeypatch):
         )
     assert exc_info.value.status_code == 403
     assert exc_info.value.detail == {"denied_row_indices": [0]}
+
+
+async def test_repository_insert_returns_the_stored_row(db_session):
+    """One INSERT answers with what PostgreSQL kept: JSONB's own key order
+    and the generated columns, on an object the session tracks."""
+    table = Table(name=f"insert_{uuid4().hex[:8]}", created_by="insert-test")
+    db_session.add(table)
+    repo = table_documents.DocumentRepository(db_session, table)
+    await db_session.flush()
+
+    generated = await repo.insert({"bb": 1, "a": {"n": None}}, created_by="author")
+
+    assert list(generated.data) == ["a", "bb"]
+    assert UUID(generated.id)
+    assert (generated.table_id, generated.created_by, generated.updated_by) == (table.id, "author", "author")
+    assert generated.created_at.tzinfo is not None and generated.updated_at.tzinfo is not None
+    assert generated in db_session
+
+    written = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    given = await repo.insert({}, created_by="author", doc_id="key", updated_by="editor", write_time=written)
+    assert (given.id, given.updated_by, given.created_at, given.updated_at) == ("key", "editor", written, written)
+
+    with pytest.raises(IntegrityError):
+        await repo.insert({}, created_by="author", doc_id="key")

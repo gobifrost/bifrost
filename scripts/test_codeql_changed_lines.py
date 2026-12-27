@@ -45,3 +45,24 @@ diff --git a/api/second.py b/api/second.py
         ranges = {"api/name with spaces.py": [[5, 8]]}
         self.assertEqual(list(findings(sarif, ranges, "")),
                          [("example", "api/name with spaces.py", 2)])
+
+    def test_changed_flow_step_into_existing_sink_reports_the_sink_once(self):
+        def location(path, line):
+            return {"physicalLocation": {"artifactLocation": {"uri": path}, "region": {"startLine": line}}}
+
+        sarif = {"runs": [{"results": [{
+            "ruleId": "sensitive-logging",
+            "locations": [location("logger.py", 30)],
+            "codeFlows": [{"threadFlows": [{"locations": [
+                {"location": location("callback.py", 10)},
+                {"location": location("callback.py", 20)},
+                {"location": location("logger.py", 30)},
+            ]}]}],
+        }]}]}
+        for ranges in ({"callback.py": [[10, 10]]}, {"callback.py": [[20, 20]]}, {"callback.py": [[10, 20]]}):
+            self.assertEqual(list(findings(sarif, ranges, "")), [("sensitive-logging", "logger.py", 30)])
+        self.assertEqual(list(findings(sarif, {"callback.py": [[11, 19]]}, "")), [])
+
+    def test_unfiltered_scan_retains_file_level_results(self):
+        result = {"ruleId": "file", "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app.py"}}}]}
+        self.assertEqual(list(findings({"runs": [{"results": [result]}]}, None, "")), [("file", "app.py", None)])

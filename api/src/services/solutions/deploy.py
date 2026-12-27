@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.contracts.workflow_permissions import RequestedWorkflowPermissions
@@ -52,7 +52,7 @@ from src.models.orm.custom_claims import CustomClaim
 from src.models.orm.forms import Form, FormRole
 from src.models.orm.solution_config_schema import SolutionConfigSchema
 from src.models.orm.solutions import Solution
-from src.models.orm.tables import Table
+from src.models.orm.tables import Document, Table
 from src.models.orm.workflow_roles import WorkflowRole
 from src.models.orm.workflows import Workflow
 from src.services.solution_deploy_preflight import preflight_workflows
@@ -177,6 +177,10 @@ def _remap_ref(value: Any, id_map: dict[UUID, UUID]) -> Any:
 
 class SolutionDeployConflict(Exception):
     """A bundle references an entity id owned by _repo/ or another install."""
+
+
+class SolutionTableDataConflict(SolutionDeployConflict):
+    """A Solution table definition change would discard live runtime data."""
 
 
 class SolutionDowngradeBlocked(Exception):
@@ -353,6 +357,9 @@ class DeployResult:
     # global, empty roles (grant nothing until assigned). Surfaced so the
     # operator sees them — and so a typo'd manifest role name is visible.
     roles_created: list[str] = field(default_factory=list)
+    notify_policy_changes: Callable[[], Awaitable[None]] = field(
+        default=_noop_finalize, compare=False, repr=False
+    )
     finalize_s3: Callable[[], Awaitable[None]] = field(
         default=_noop_finalize, compare=False, repr=False
     )
@@ -392,6 +399,10 @@ class SolutionBundle:
     # The bundle's declared version (bifrost.solution.yaml ``version:``).
     # Recorded on the install by deploy; gates downgrades (Task 20).
     version: str | None = None
+    # Descriptor-declared SDK namespace and module-to-source declarations.
+    # The deployer derives and persists the AST metadata from these fields.
+    module_name: str | None = None
+    sdk_export_paths: dict[str, str] = field(default_factory=dict)
     # Solution-level icon (bifrost.solution.yaml ``logo:``), carried base64.
     # Deploy-owned: present => stamped on the install, absent => cleared.
     logo_b64: str | None = None
@@ -420,6 +431,7 @@ class SolutionDeployer:
         # Accumulates role names auto-created during this deploy (see
         # _resolve_roles). Surfaced on DeployResult.roles_created.
         self._created_roles: set[str] = set()
+        self._policy_changed_tables: set[str] = set()
 
     async def deploy(
         self,
@@ -450,6 +462,27 @@ class SolutionDeployer:
         _validate_bundle_python_files(bundle.python_files)
         return await self._deploy_validated_bundle(bundle, force=force, file_mode=file_mode)
 
+    async def _assert_sdk_module_name_available(
+        self, solution: Solution, module_name: str
+    ) -> None:
+        """Reject SDK namespace collisions within the install's exact scope."""
+        predicate = Solution.organization_id.is_(None)
+        if solution.organization_id is not None:
+            predicate = Solution.organization_id == solution.organization_id
+        collision = (
+            await self.db.execute(
+                select(Solution.id).where(
+                    Solution.module_name == module_name,
+                    predicate,
+                    Solution.id != solution.id,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if collision is not None:
+            raise SolutionDeployConflict(
+                f"SDK module_name {module_name!r} is already installed in this scope"
+            )
+
     async def _deploy_validated_bundle(
         self,
         bundle: SolutionBundle,
@@ -468,6 +501,31 @@ class SolutionDeployer:
         from src.services.solutions.export import build_workspace_zip
 
         source_artifact = build_workspace_zip(bundle)
+
+        if bundle.sdk_export_paths:
+            if bundle.module_name is None:
+                raise SolutionDeployConflict("SDK exports require a module_name")
+            from bifrost.solution_sdk_metadata import build_sdk_metadata
+
+            try:
+                sdk_exports, sdk_source_hashes = build_sdk_metadata(
+                    module_name=bundle.module_name,
+                    exports=bundle.sdk_export_paths,
+                    python_files=bundle.python_files,
+                )
+            except ValueError as exc:
+                raise SolutionDeployConflict(str(exc)) from exc
+            await self._assert_sdk_module_name_available(solution, bundle.module_name)
+            solution.module_name = bundle.module_name
+            solution.sdk_exports = sdk_exports
+            solution.sdk_source_hashes = sdk_source_hashes
+        else:
+            # A descriptor may retain an optional namespace while declaring no
+            # public SDK modules. Do not reserve that namespace or retain stale
+            # source pins from a previous SDK-bearing deployment.
+            solution.module_name = None
+            solution.sdk_exports = {}
+            solution.sdk_source_hashes = {}
 
         # ── Module-closure backstop — before ANY writes ──────────────────────
         # Primary gate is in zip_install (returns a clean 422). This backstop
@@ -510,6 +568,18 @@ class SolutionDeployer:
         # redeploy is stable).
         rb = await self._remapped_bundle(bundle)
 
+        from src.services.solutions.deploy_authorization import (
+            deploy_job_caller,
+            require_solution_permissions,
+        )
+
+        caller = await deploy_job_caller(self.db)
+        if caller is not None:
+            await require_solution_permissions(
+                self.db, caller, rb,
+                organization_id=solution.organization_id, existing=solution,
+            )
+
         # ── Workflow-name preflight (before ANY writes) ─────────────────────
         # A bundle whose manifest entry name diverges from its decorated
         # @workflow(name=...) would deploy a Workflow.name the execution engine
@@ -518,6 +588,13 @@ class SolutionDeployer:
         if name_errors:
             raise SolutionWorkflowNameMismatch("\n".join(name_errors))
 
+        # ── Runtime table-data protection (before ANY writes) ───────────────
+        # Tables are deploy-owned declarations but their Documents are runtime
+        # state. A full-replace manifest must never turn a declaration change
+        # into an implicit cascade-delete or leave document keys orphaned by a
+        # removed column declaration.
+        await self._assert_non_destructive_table_changes(solution, rb.tables)
+
         # ── DB-only phase (validates + reconciles; rolls back cleanly) ───────
         await self._upsert_workflows(solution, rb.workflows, rb.python_files)
         await self._upsert_claims(solution, rb.claims)
@@ -525,7 +602,9 @@ class SolutionDeployer:
         builds = await self._upsert_apps(solution, rb.apps)
         await self._upsert_forms(solution, rb.forms)
         await self._upsert_agents(solution, rb.agents)
-        await self._upsert_events(solution, rb.events)
+        await self._upsert_events(
+            solution, rb.events, platform_topics_authorized=caller is not None
+        )
         await self._upsert_config_schemas(solution, rb.config_schemas)
         # Pre-create an empty integration shell for each declared connection that
         # doesn't yet exist globally (never clobbering a configured one). Uses the
@@ -642,6 +721,14 @@ class SolutionDeployer:
                     ),
                 )
 
+        changed_table_ids = sorted(self._policy_changed_tables)
+
+        async def _notify_policy_changes() -> None:
+            from src.core.pubsub import publish_policy_changed
+
+            for table_id in changed_table_ids:
+                await publish_policy_changed(table_id)
+
         return DeployResult(
             workflows_upserted=len(rb.workflows),
             workflows_deleted=wf_deleted,
@@ -659,6 +746,7 @@ class SolutionDeployer:
             claims_deleted=claim_deleted,
             integrations_shell_created=shells_created,
             roles_created=sorted(self._created_roles),
+            notify_policy_changes=_notify_policy_changes,
             finalize_s3=_finalize_s3,
         )
 
@@ -805,6 +893,8 @@ class SolutionDeployer:
             file_locations=list(bundle.file_locations),
             file_policies=file_policies,
             version=bundle.version,
+            module_name=bundle.module_name,
+            sdk_export_paths=dict(bundle.sdk_export_paths),
             readme=bundle.readme,
             connection_schemas=connections,
         )
@@ -1115,7 +1205,6 @@ class SolutionDeployer:
         from bifrost.manifest import ManifestTable
         from bifrost.manifest_codec import Destination
         from shared.policies.probe import make_seed_admin_bypass
-        from src.core.pubsub import publish_policy_changed
         from src.models.contracts.policies import TablePolicies
 
         sid = solution.id
@@ -1237,7 +1326,113 @@ class SolutionDeployer:
             # access policy actually changed (the REST PATCH path does this too;
             # without it subscribers keep the old authorization until reconnect).
             if existed and prev_access != access:
-                await publish_policy_changed(str(tbl_id))
+                self._policy_changed_tables.add(str(tbl_id))
+
+    @staticmethod
+    def _table_schema_column_names(schema: object) -> set[str]:
+        """Return declared column names from the supported schema-hint shape.
+
+        Table schema is intentionally permissive metadata. Only its conventional
+        ``columns`` list has a column-removal meaning, so unrelated schema hints
+        remain deployable without a data-preservation false positive.
+        """
+        if not isinstance(schema, Mapping):
+            return set()
+        columns = schema.get("columns")
+        if not isinstance(columns, list):
+            return set()
+        return {
+            name
+            for column in columns
+            for name in (
+                column.get("name") if isinstance(column, Mapping) else column,
+            )
+            if isinstance(name, str) and name
+        }
+
+    async def _assert_non_destructive_table_changes(
+        self, solution: Solution, tables: list[dict[str, Any]]
+    ) -> None:
+        """Reject definition changes that would discard populated table state.
+
+        A stale table is normally deleted by the full-replace reconciliation;
+        its FK then cascades to Documents. Likewise, a removed declared column
+        does not physically alter JSONB documents, but can silently hide live
+        data from a Solution's declared schema. Detect both conditions before
+        the deploy writes any entity so every caller (including Git sync) has
+        the same non-destructive behavior.
+        """
+        desired = {
+            UUID(str(table["id"])): table
+            for table in tables
+        }
+        current_tables = (
+            await self.db.execute(
+                select(Table.id, Table.name, Table.schema)
+                .where(Table.solution_id == solution.id)
+                # Keep this lock through reconciliation. An insert into a table
+                # needs a conflicting FK key-share lock, so no runtime row can
+                # arrive after the empty-table check and before a stale-table
+                # delete cascades it.
+                .with_for_update()
+            )
+        ).all()
+
+        for table_id, table_name, current_schema in current_tables:
+            incoming = desired.get(table_id)
+            if incoming is None:
+                has_document = (
+                    await self.db.execute(
+                        select(Document.id)
+                        .where(Document.table_id == table_id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if has_document is not None:
+                    raise SolutionTableDataConflict(
+                        f"cannot remove table {table_name!r}: it contains runtime documents"
+                    )
+                continue
+
+            removed_columns = self._table_schema_column_names(current_schema) - (
+                self._table_schema_column_names(incoming.get("schema"))
+            )
+            if not removed_columns:
+                continue
+
+            # Lock every current document before checking removed keys. This
+            # serializes a concurrent document update that could otherwise add
+            # one of those keys between the check and the schema update. New
+            # document inserts are already excluded by the parent Table lock.
+            locked_documents = (
+                select(1)
+                .select_from(Document)
+                .where(Document.table_id == table_id)
+                .with_for_update()
+                .subquery()
+            )
+            await self.db.scalar(select(func.count()).select_from(locked_documents))
+
+            # JSONB's ``?|`` operator lets PostgreSQL prove whether any runtime
+            # row actually uses a removed key without loading every document.
+            from sqlalchemy.dialects.postgresql import array
+
+            has_removed_column_data = (
+                await self.db.execute(
+                    select(Document.id)
+                    .where(
+                        Document.table_id == table_id,
+                        Document.data.op("?|")(array(sorted(removed_columns))),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if has_removed_column_data is not None:
+                columns = ", ".join(sorted(removed_columns))
+                raise SolutionTableDataConflict(
+                    f"cannot remove declared column(s) from table {table_name!r}: "
+                    f"{columns}; runtime documents still contain those columns"
+                )
 
     async def _upsert_claims(
         self, solution: Solution, claims: list[dict[str, Any]]
@@ -2123,7 +2318,8 @@ class SolutionDeployer:
         self, solution: Solution, connection_schemas: list[dict[str, Any]]
     ) -> None:
         """Persist the install's connection DECLARATIONS as SolutionConnectionSchema
-        rows (upsert by ``(solution_id, integration_name)``), reconciling removals.
+        rows (upsert by ``(solution_id, kind, integration_name)``), reconciling
+        removals.
 
         Mirrors the capture writer (capture.py::_connection_entries), but keyed to
         the INSTALL's id so a plain deploy / zip-install / CLI-deploy surfaces the
@@ -2139,55 +2335,66 @@ class SolutionDeployer:
         # later mutation can't land them in session.dirty and trip the always-on
         # read-only guard. Every write below is a Core statement (insert/update/
         # delete) that bypasses the ORM unit-of-work, matching the rest of deploy.
-        existing_names: set[str] = set(
-            (
-                await self.db.execute(
-                    select(SolutionConnectionSchema.integration_name).where(
-                        SolutionConnectionSchema.solution_id == solution.id
-                    )
-                )
+        existing_keys = {
+            (kind, name)
+            for kind, name in await self.db.execute(
+                select(
+                    SolutionConnectionSchema.kind,
+                    SolutionConnectionSchema.integration_name,
+                ).where(SolutionConnectionSchema.solution_id == solution.id)
             )
-            .scalars()
-            .all()
-        )
+        }
 
-        declared_names: set[str] = set()
+        declared_keys: set[tuple[str, str]] = set()
         for decl in connection_schemas:
             name = decl["integration_name"]
-            declared_names.add(name)
+            kind = str(decl.get("kind") or "integration")
+            key = (kind, name)
+            declared_keys.add(key)
             template = decl.get("template") or {}
+            app_ids = list(decl.get("app_ids") or [])
             position = int(decl.get("position", 0))
-            if name in existing_names:
+            if key in existing_keys:
                 await self.db.execute(
                     update(SolutionConnectionSchema)
                     .where(
                         SolutionConnectionSchema.solution_id == solution.id,
+                        SolutionConnectionSchema.kind == kind,
                         SolutionConnectionSchema.integration_name == name,
                     )
-                    .values(template=template, position=position)
+                    .values(template=template, app_ids=app_ids, position=position)
                 )
             else:
                 await self.db.execute(
                     insert(SolutionConnectionSchema).values(
                         solution_id=solution.id,
                         integration_name=name,
+                        kind=kind,
                         template=template,
+                        app_ids=app_ids,
                         position=position,
                     )
                 )
 
         # Reconcile removals: drop declarations no longer in the bundle.
-        stale_names = existing_names - declared_names
-        if stale_names:
+        stale_keys = existing_keys - declared_keys
+        if stale_keys:
             await self.db.execute(
                 delete(SolutionConnectionSchema).where(
                     SolutionConnectionSchema.solution_id == solution.id,
-                    SolutionConnectionSchema.integration_name.in_(stale_names),
+                    tuple_(
+                        SolutionConnectionSchema.kind,
+                        SolutionConnectionSchema.integration_name,
+                    ).in_(stale_keys),
                 )
             )
 
     async def _upsert_events(
-        self, solution: Solution, events: list[dict[str, Any]]
+        self,
+        solution: Solution,
+        events: list[dict[str, Any]],
+        *,
+        platform_topics_authorized: bool = False,
     ) -> None:
         """Deploy event/schedule triggers (full-replace per EventSource).
 
@@ -2211,6 +2418,7 @@ class SolutionDeployer:
 
         from bifrost.manifest import ManifestEventSource
         from bifrost.manifest_codec import Destination
+        from src.services.events.registry import RESERVED_TOPICS
 
         sid = solution.id
         for mevent in events:
@@ -2322,6 +2530,11 @@ class SolutionDeployer:
                         input_mapping=msub.get("input_mapping"),
                         is_active=msub.get("is_active", True),
                         solution_id=sid,
+                        platform_topic_authorized=(
+                            platform_topics_authorized
+                            and manifest_event.source_type == "topic"
+                            and manifest_event.event_type in RESERVED_TOPICS
+                        ),
                         created_by="solution-deploy",
                     )
                 )

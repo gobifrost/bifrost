@@ -92,7 +92,10 @@ PERMISSION_DOMAINS: dict[str, PermissionDomain] = {
             "needs Read and Write Privileged Access."
         ),
         who_should_hold="Platform admins. Others only through an admin-assigned role at a specific boundary; never the User base role. The Platform Operator role gets user support at Managed organizations, never Impersonate Users.",
-        verbs={"impersonate": "Impersonate Users"},
+        verbs={
+            "impersonate": "Impersonate Users",
+            "issueloginlinks": "Issue Login Links",
+        },
     ),
     "identityproviders": PermissionDomain(
         title="Identity Providers",
@@ -208,12 +211,6 @@ PERMISSION_DOMAINS: dict[str, PermissionDomain] = {
         area="Data & Content",
         description="Knowledge-base namespaces and documents (the RAG corpus).",
         who_should_hold="Write: platform admins, or an admin-assigned role at a specific boundary; never the User base role. Read: members, where the object is shared with them.",
-    ),
-    "memory": PermissionDomain(
-        title="Shared Memory",
-        area="Data & Content",
-        description="Organization-owned memory entries and their attribution.",
-        who_should_hold="Platform admins or an explicitly assigned role at the organization boundary.",
     ),
     "filepolicies": PermissionDomain(
         title="File Policies",
@@ -385,7 +382,7 @@ PERMISSION_DOMAINS: dict[str, PermissionDomain] = {
             "using the general AI SDK."
         ),
         who_should_hold="Members who may use their own Chat conversations. Others only through an admin-assigned role at a specific boundary.",
-        verbs={"execute": "Use Chat"},
+        verbs={"execute": "Use Chat", "schedule": "Schedule Personal Chats"},
     ),
     "secrets": PermissionDomain(
         title="Secret Values",
@@ -524,6 +521,7 @@ PRIVILEGED_PERMISSIONS: frozenset[str] = frozenset(
     {
         "users.readwrite",
         "users.impersonate",
+        "users.issueloginlinks",
         "userlifecycle.readwrite",
         "privilegedaccess.readwrite",
         "roles.readwrite",

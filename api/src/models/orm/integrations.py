@@ -29,6 +29,8 @@ class Integration(Base):
     """
 
     __tablename__ = "integrations"
+    connection_fields: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    allow_personal_connections: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -184,6 +186,7 @@ class IntegrationMapping(Base):
     """
 
     __tablename__ = "integration_mappings"
+    connection_field_overrides: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     integration_id: Mapped[UUID] = mapped_column(

@@ -1,0 +1,13 @@
+{
+  "key": "pr:1615",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores the inline specialist result interaction announced in PR #1610.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1610",
+      "https://github.com/gobifrost/bifrost/pull/1615"
+    ]
+  }
+}

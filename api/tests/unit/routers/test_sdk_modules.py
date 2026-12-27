@@ -19,14 +19,9 @@ SOLUTION_A = "12345678-1234-5678-1234-567812345678"
 SOLUTION_B = "87654321-4321-8765-4321-876543218765"
 
 
-@pytest.fixture(autouse=True)
-def resolver_generation():
-    with patch(f"{SERVICE}.get_module_resolution_generation", new_callable=AsyncMock, return_value="generation"):
-        yield
-
-
 def _runtime_user(
-    *, workflow_id: UUID | None, full: bool = True, permissions: frozenset[str] | None = None,
+    *, workflow_id: UUID | None, solution_id: UUID | None = None, full: bool = True,
+    permissions: frozenset[str] | None = None,
 ) -> UserPrincipal:
     """A concrete typed credential, without legacy claim or sentinel authority."""
     run_user_id = uuid4()
@@ -53,6 +48,7 @@ def _runtime_user(
         workflow_id=workflow_id,
         started_by_user_id=run_user_id,
         root_execution_id=uuid4(),
+        solution_id=solution_id,
     )
     return principal
 
@@ -74,13 +70,15 @@ def _agent_run_user() -> UserPrincipal:
     return principal
 
 
-class _ScopeDb:
-    def __init__(self, workflow: object, solution: object) -> None:
-        self.workflow = workflow
+class _SolutionDb:
+    """Answers only the install lookup; any other read is an error."""
+
+    def __init__(self, solution: object) -> None:
         self.solution = solution
 
-    async def get(self, model, _identity, **_kwargs):
-        return self.workflow if model.__name__ == "Workflow" else self.solution
+    async def get(self, model, identity, **_kwargs):
+        assert (model.__name__, identity) == ("Solution", UUID(SOLUTION_A))
+        return self.solution
 
 
 async def test_requirements_http_contract_is_retained():
@@ -107,18 +105,13 @@ async def test_requirements_http_contract_is_retained():
     assert exc.value.status_code == 404
 
 
-async def test_runtime_workflow_scope_uses_its_durable_workflow_not_query_scope():
+async def test_runtime_workflow_scope_uses_its_verified_install_not_query_scope():
     from shared.sdk_modules import module_scope_for_principal
 
-    workflow_id = uuid4()
-    db = _ScopeDb(
-        SimpleNamespace(id=workflow_id, solution_id=UUID(SOLUTION_A)),
-        SimpleNamespace(status="active", organization_id=None, allow_outbound_access=False),
-    )
+    db = _SolutionDb(SimpleNamespace(status="active", organization_id=None, allow_outbound_access=False))
+    user = _runtime_user(workflow_id=uuid4(), solution_id=UUID(SOLUTION_A))
 
-    scope = await module_scope_for_principal(
-        db, _runtime_user(workflow_id=workflow_id), solution_id=SOLUTION_B, global_repo_access=True,
-    )
+    scope = await module_scope_for_principal(db, user, solution_id=SOLUTION_B, global_repo_access=True)
 
     assert scope == ModuleSourceScope(solution_id=SOLUTION_A, global_repo_access=False)
 
@@ -203,11 +196,9 @@ async def test_direct_module_source_preserves_supported_python_paths(path):
 async def test_workflow_module_route_rejects_git_metadata_without_repo_permission():
     from src.routers.sdk_modules import fetch_module
 
-    workflow_id = uuid4()
-    db = _ScopeDb(SimpleNamespace(id=workflow_id, solution_id=None), None)
     with patch(f"{SERVICE}.get_module", new_callable=AsyncMock, return_value={"content": "private metadata"}) as lookup:
         with pytest.raises(HTTPException) as exc:
-            await fetch_module(".git/config", _runtime_user(workflow_id=workflow_id, full=False), db)
+            await fetch_module(".git/config", _runtime_user(workflow_id=uuid4(), full=False), MagicMock())
     assert exc.value.status_code == 400
     lookup.assert_not_awaited()
 
@@ -250,7 +241,7 @@ async def test_resolve_module_returns_solution_module_before_repo_fallback():
         return None
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=None),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", None)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock),
         patch(f"{SERVICE}.get_module", side_effect=fake_get_module) as mock_get,
     ):
@@ -275,7 +266,7 @@ async def test_resolve_module_does_not_fallback_to_repo_when_global_access_off()
     from shared.sdk_modules import resolve_module_name
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=None),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", None)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock),
         patch(f"{SERVICE}.get_module", new_callable=AsyncMock, return_value=None) as mock_get,
         patch(f"{SERVICE}._prefix_exists", new_callable=AsyncMock, return_value=False),
@@ -305,7 +296,7 @@ async def test_resolve_module_uses_workspace_without_solution_context():
         return workspace_module if path == "modules/helpers.py" else None
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=None),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", None)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock),
         patch(f"{SERVICE}.get_module", side_effect=fake_get_module) as mock_get,
     ):
@@ -333,7 +324,7 @@ async def test_resolve_module_falls_back_to_workspace_when_global_access_on():
         return None
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=None),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", None)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock),
         patch(f"{SERVICE}.get_module", side_effect=fake_get_module) as mock_get,
         patch(f"{SERVICE}._prefix_exists", new_callable=AsyncMock, return_value=False),
@@ -361,7 +352,7 @@ async def test_resolve_module_uses_bounded_prefix_check_for_namespace():
     from shared.sdk_modules import resolve_module_name
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=None),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", None)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock),
         patch(f"{SERVICE}.get_module", new_callable=AsyncMock, return_value=None),
         patch(f"{SERVICE}._prefix_exists", new_callable=AsyncMock, return_value=True) as mock_prefix,
@@ -377,14 +368,14 @@ async def test_resolve_module_uses_cached_not_found_before_storage():
 
     store: dict[str, dict] = {}
 
-    async def fake_get_cache(key: str):
-        return store.get(key)
+    async def fake_read(key: str):
+        return "generation", store.get(key)
 
     async def fake_set_cache(key: str, value: dict, *, generation: str):
         store[key] = value
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", side_effect=fake_get_cache),
+        patch(f"{SERVICE}.read_module_resolution", side_effect=fake_read),
         patch(f"{SERVICE}.set_module_resolution_cache", side_effect=fake_set_cache),
         patch(f"{SERVICE}.get_module", new_callable=AsyncMock, return_value=None) as mock_get,
         patch(f"{SERVICE}._prefix_exists", new_callable=AsyncMock, return_value=False) as mock_prefix,
@@ -403,8 +394,8 @@ async def test_concurrent_cold_misses_share_one_storage_probe():
 
     store: dict[str, dict] = {}
 
-    async def fake_get_cache(key: str):
-        return store.get(key)
+    async def fake_read(key: str):
+        return "generation", store.get(key)
 
     async def fake_set_cache(key: str, value: dict, *, generation: str):
         store[key] = value
@@ -414,7 +405,7 @@ async def test_concurrent_cold_misses_share_one_storage_probe():
         return None
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", side_effect=fake_get_cache),
+        patch(f"{SERVICE}.read_module_resolution", side_effect=fake_read),
         patch(f"{SERVICE}.set_module_resolution_cache", side_effect=fake_set_cache),
         patch(f"{SERVICE}.get_module", side_effect=fake_get_module) as mock_get,
         patch(f"{SERVICE}._prefix_exists", new_callable=AsyncMock, return_value=False) as mock_prefix,
@@ -444,7 +435,7 @@ async def test_solution_namespace_precedes_global_concrete_module():
         return prefix == f"_solutions/{SOLUTION_A}/modules/"
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=None),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", None)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock),
         patch(f"{SERVICE}.get_module", side_effect=fake_get_module) as mock_get,
         patch(f"{SERVICE}._prefix_exists", side_effect=fake_prefix_exists),
@@ -469,7 +460,7 @@ async def test_resolve_module_rehydrates_cached_module_metadata_from_module_cach
     }
 
     with (
-        patch(f"{SERVICE}.get_module_resolution_cache", new_callable=AsyncMock, return_value=cached_metadata),
+        patch(f"{SERVICE}.read_module_resolution", new_callable=AsyncMock, return_value=("generation", cached_metadata)),
         patch(f"{SERVICE}.set_module_resolution_cache", new_callable=AsyncMock) as mock_set,
         patch(
             f"{SERVICE}.get_module",

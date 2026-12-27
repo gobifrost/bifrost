@@ -573,6 +573,8 @@ async def test_integration_git_sync_parity(db_session):
     integ = Integration(
         id=integ_id,
         name="rt-integration-golden",
+        allow_personal_connections=True,
+        connection_fields=[{"key": "region", "label": "Region", "managed": True}],
         authentication_method="oauth",
         entity_id="tenant_id",
         entity_id_name="Tenant ID",
@@ -616,6 +618,7 @@ async def test_integration_git_sync_parity(db_session):
         organization_id=org_id,
         entity_id="tenant-abc-123",
         entity_name="Tenant ABC",
+        connection_field_overrides={"region": "west"},
         oauth_token_id=None,
     )
     db_session.add(mapping)
@@ -969,6 +972,7 @@ async def test_app_git_sync_parity(db_session):
     app = Application(
         id=app_id,
         name="RT App Golden",
+        connection_requirements=[{"name": "Tasks", "kind": "mcp_server"}],
         slug="rt-app-golden",
         repo_path="apps/rt-app-golden",
         description="parity test app",
@@ -1022,6 +1026,7 @@ async def test_app_install_parity(db_session):
     app = Application(
         id=app_id,
         name="RT App Install",
+        connection_requirements=[{"name": "Tasks", "kind": "mcp_server"}],
         slug=f"rt-app-install-{app_id.hex[:8]}",
         repo_path="apps/rt-app-install",
         description="install parity app",

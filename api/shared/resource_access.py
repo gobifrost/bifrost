@@ -166,7 +166,7 @@ class ResourceAccessResolver:
             return False
         if self._memberships is None:
             self._memberships = await load_role_memberships(self.session, user_id)
-        roles = self._memberships.at_target(resource.organization_id)
+        roles = self._memberships.identities
         if not roles:
             return False
         role_model, resource_column = {

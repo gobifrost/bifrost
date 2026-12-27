@@ -83,7 +83,10 @@ async def _make_provider(
 async def _make_server(
     db: AsyncSession, provider: OAuthProvider | None = None
 ) -> MCPServer:
+    if provider is None:
+        provider = await _make_provider(db, flow="authorization_code")
     server = MCPServer(
+        allow_personal_connections=provider.oauth_flow_type == "authorization_code",
         id=uuid4(),
         name=f"mcp-srv-{uuid4().hex[:8]}",
         server_url="https://vendor.example.com/mcp",
@@ -119,20 +122,21 @@ async def _make_oauth_token(
 async def _make_connection(
     db: AsyncSession,
     server: MCPServer,
-    org: Organization,
+    org: Organization | None,
     *,
     available_in_chat: bool = False,
     available_to_autonomous: bool = False,
     service_oauth_token: OAuthToken | None = None,
 ) -> MCPConnection:
     if service_oauth_token is not None:
+        assert org is not None
         assert server.oauth_provider_id == service_oauth_token.provider_id
         service_oauth_token.organization_id = org.id
 
     conn = MCPConnection(
         id=uuid4(),
         server_id=server.id,
-        organization_id=org.id,
+        organization_id=org.id if org else None,
         client_id="conn-cid",
         encrypted_client_secret="enc-csec",
         available_in_chat=available_in_chat,
@@ -218,7 +222,7 @@ async def _make_agent(
 @asynccontextmanager
 async def _catalog_session(tools: list[object]):
     yield SimpleNamespace(
-        list_tools=AsyncMock(return_value=SimpleNamespace(tools=tools))
+        list_tools=AsyncMock(return_value=SimpleNamespace(tools=tools, next_cursor=None))
     )
 
 
@@ -449,14 +453,24 @@ async def test_catalog_sync_descriptor_reaches_agent_tool_definition(
     with (
         patch(
             "src.services.mcp_client.catalog_sync._resolve_service_token_for_sync",
-            new=AsyncMock(return_value="service-token"),
+            new=AsyncMock(return_value=("service-token", "https://mcp.example.com")),
         ),
         patch(
             "src.services.mcp_client.catalog_sync.mcp_client_session.open_session",
             return_value=_catalog_session([discovered_tool]),
         ),
     ):
-        await sync_catalog(connection, db_session)
+        catalog_rows = await sync_catalog(connection, db_session)
+
+    # Discovery records the descriptor but requires an administrator to
+    # explicitly approve the tool before agents can receive it.
+    discovered_catalog_tool = next(
+        tool for tool in catalog_rows if tool.tool_name == discovered_tool.name
+    )
+    assert discovered_catalog_tool.enabled is False
+    discovered_catalog_tool.enabled = True
+    discovered_catalog_tool.disabled_reason = None
+    await db_session.flush()
 
     agent = await _make_agent(
         db_session, org, granted_connections=[connection]
@@ -794,6 +808,51 @@ async def test_platform_level_agent_gets_no_mcp_tools(
     )
 
     assert all(not t.name.startswith(MCP_TOOL_PREFIX) for t in tools)
+
+
+@pytest.mark.asyncio
+async def test_private_catalog_tools_are_available_only_to_human_callers(
+    db_session: AsyncSession, seed_user
+):
+    """A valid global private catalog can be granted to any Agent, but it
+    never becomes an autonomous service capability.
+
+    The catalog has no organization and therefore cannot use the ordinary
+    same-org MCP rule.  It is visible only when a concrete person is present
+    to supply their own OAuth credential.
+    """
+    provider = await _make_provider(db_session, flow="authorization_code")
+    server = await _make_server(db_session, provider)
+    catalog = await _make_connection(db_session, server, None)
+    await _make_tool(db_session, catalog, tool_name="private_records")
+
+    platform_agent = await _make_agent(
+        db_session, org=None, granted_connections=[catalog]
+    )
+
+    chat_tools, chat_map = await resolve_agent_tools(
+        platform_agent, db_session, caller_user_id=seed_user.id
+    )
+    qualified = f"{MCP_TOOL_PREFIX}{catalog.id}__private_records"
+    assert qualified in {tool.name for tool in chat_tools}
+    assert chat_map[qualified] == catalog.id
+
+    autonomous_tools, autonomous_map = await resolve_agent_tools(
+        platform_agent, db_session, caller_user_id=None
+    )
+    assert qualified not in {tool.name for tool in autonomous_tools}
+    assert qualified not in autonomous_map
+
+    # A null organization is never treated as ordinary global scope. Once the
+    # backing template is inactive, the grant remains stored but the catalog
+    # must disappear from every runtime path.
+    server.is_active = False
+    await db_session.flush()
+    inactive_tools, inactive_map = await resolve_agent_tools(
+        platform_agent, db_session, caller_user_id=seed_user.id
+    )
+    assert qualified not in {tool.name for tool in inactive_tools}
+    assert qualified not in inactive_map
 
 
 # ---------------------------------------------------------------------------

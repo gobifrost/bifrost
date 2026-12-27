@@ -13,10 +13,11 @@ Events are always processed asynchronously and return 202 immediately.
 """
 
 import base64
+import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -24,6 +25,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from shared.event_filters import EventFilterDecision, evaluate_event_filter
+from shared.jsonb_text import UnstorableJsonText, validate_jsonb_text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -42,7 +44,6 @@ from src.repositories.events import (
     EventRepository,
     EventSourceRepository,
     EventSubscriptionRepository,
-    WebhookSourceRepository,
 )
 from src.services.events.validation import validate_topic
 from src.services.webhooks.protocol import (
@@ -145,7 +146,6 @@ def _render_template(template: str, context: dict) -> Any:
 def _process_input_mapping(
     input_mapping: dict,
     event: Event,
-    subscription: EventSubscription,
 ) -> dict:
     """
     Process input_mapping templates to build workflow parameters.
@@ -163,7 +163,6 @@ def _process_input_mapping(
     Args:
         input_mapping: Dictionary mapping output keys to values or template expressions
         event: The Event being processed
-        subscription: The EventSubscription with context
 
     Returns:
         Dictionary of processed workflow parameters
@@ -197,6 +196,37 @@ def _process_input_mapping(
             result[key] = value
 
     return result
+
+
+def _build_run_parameters(
+    subscription: EventSubscription | None,
+    event: Event,
+) -> dict[str, Any]:
+    """Build a run's input: the mapped or flattened payload plus ``_event``.
+
+    Without an input_mapping, an object payload's fields become the parameters.
+    """
+    parameters: dict[str, Any] = {}
+    if subscription and subscription.input_mapping:
+        parameters = _process_input_mapping(subscription.input_mapping, event)
+    elif isinstance(event.data, dict):
+        parameters.update(event.data)
+
+    # Always include parsed payload and original accepted bytes under the reserved key.
+    parameters["_event"] = {
+        "id": str(event.id),
+        "type": event.event_type,
+        "body": event.data,  # Parsed payload (dict, list, string, whatever)
+        "raw_body_base64": (
+            base64.b64encode(event.raw_body).decode("ascii")
+            if event.raw_body is not None
+            else None
+        ),
+        "headers": event.headers,
+        "received_at": event.received_at.isoformat() if event.received_at else None,
+        "source_ip": event.source_ip,
+    }
+    return parameters
 
 
 @dataclass
@@ -235,7 +265,6 @@ class EventProcessor:
 
     def __init__(self, session: AsyncSession):
         self.session = session
-        self._webhook_repo = WebhookSourceRepository(session)
         self._source_repo = EventSourceRepository(session)
         self._subscription_repo = EventSubscriptionRepository(session)
         self._event_repo = EventRepository(session)
@@ -330,6 +359,50 @@ class EventProcessor:
             filter_decision.matches,
         )
 
+    async def _create_deliveries(
+        self,
+        event: Event,
+        subscriptions: Sequence[EventSubscription],
+    ) -> tuple[int, int]:
+        """Record a delivery per subscription that has a target; set the event's status.
+
+        Returns (deliveries created, deliveries left pending). The difference
+        is deliveries recorded as skipped.
+        """
+        deliveries_created = 0
+        matching_subscriptions = 0
+        for subscription in subscriptions:
+            target_type = getattr(subscription, "target_type", "workflow") or "workflow"
+            if target_type == "agent":
+                if not subscription.agent_id:
+                    logger.warning(
+                        f"Subscription {subscription.id} is agent type but has no agent_id, skipping"
+                    )
+                    continue
+            else:
+                if not subscription.workflow_id or not subscription.workflow:
+                    logger.warning(
+                        f"Subscription {subscription.id} has no workflow, skipping"
+                    )
+                    continue
+
+            delivery, filter_matches = self._build_subscription_delivery(
+                event,
+                subscription,
+            )
+            self.session.add(delivery)
+            deliveries_created += 1
+            if filter_matches:
+                matching_subscriptions += 1
+
+        event.status = (
+            EventStatus.PROCESSING
+            if matching_subscriptions
+            else EventStatus.COMPLETED
+        )
+        await self.session.flush()
+        return deliveries_created, matching_subscriptions
+
     async def retry_delivery(self, delivery: EventDelivery) -> tuple[str, QueuedDeliveries]:
         """Reset and queue one failed delivery as a new timed attempt.
 
@@ -419,7 +492,6 @@ class EventProcessor:
         if isinstance(result, Deliver):
             # Process the event
             return await self._process_delivery(
-                webhook_source=webhook_source,
                 event_source=event_source,
                 deliver=result,
                 request=request,
@@ -451,6 +523,7 @@ class EventProcessor:
         active subscriptions, and marks them PENDING for queue_event_deliveries.
         """
         validate_topic(topic)
+        validate_jsonb_text(data, subject="Topic event payload")
 
         source = await self._source_repo.get_by_topic(topic, solution_id=solution_id)
         if source is None:
@@ -462,6 +535,101 @@ class EventProcessor:
             )
             return uuid.uuid4(), 0
 
+        subscriptions = (
+            await self._subscription_repo.get_active_for_event(source_id=source.id, event_type=topic)
+            if dispatch_to_subscribers else ()
+        )
+
+        if target_workflow_id is not None:
+            subscriptions = [
+                subscription for subscription in subscriptions
+                if subscription.target_type == "workflow" and subscription.workflow_id == target_workflow_id
+            ]
+
+        return await self._record_topic_event(
+            source, topic, data, organization_id, triggered_by, subscriptions
+        )
+
+    async def emit_platform_topic(
+        self,
+        *,
+        topic: str,
+        data: dict,
+        organization_id: UUID | None,
+        triggered_by: str | None,
+    ) -> list[tuple[UUID, int]]:
+        """Deliver a platform broadcast through the workspace and eligible installs."""
+        validate_topic(topic)
+        validate_jsonb_text(data, subject="Topic event payload")
+        workspace = await self._source_repo.get_by_topic(topic)
+        workspace_subscriptions = (
+            await self._subscription_repo.get_active_for_event(workspace.id, topic)
+            if workspace is not None else ()
+        )
+        results: list[tuple[UUID, int]] = []
+        if workspace is not None:
+            results.append(await self._record_topic_event(
+                workspace, topic, data, organization_id, triggered_by, workspace_subscriptions
+            ))
+
+        equivalent_scope_subscriptions = (
+            workspace_subscriptions
+            if workspace is not None and (
+                organization_id is not None or workspace.organization_id is None
+            )
+            else ()
+        )
+        for source in await self._source_repo.get_solution_platform_topic_sources(
+            topic, organization_id=organization_id
+        ):
+            subscriptions = await self._subscription_repo.get_active_for_event(source.id, topic)
+            eligible = [
+                sub for sub in subscriptions
+                if sub.platform_topic_authorized
+                and sub.solution_id == source.solution_id
+                and self._platform_topic_target_matches_scope(sub, organization_id)
+                and not any(
+                    self._equivalent_topic_subscriptions(sub, manual)
+                    for manual in equivalent_scope_subscriptions
+                )
+            ]
+            if eligible:
+                results.append(await self._record_topic_event(
+                    source, topic, data, organization_id, triggered_by, eligible
+                ))
+        return results
+
+    @staticmethod
+    def _platform_topic_target_matches_scope(
+        subscription: EventSubscription, organization_id: UUID | None
+    ) -> bool:
+        target = subscription.agent if subscription.target_type == "agent" else subscription.workflow
+        return target is not None and target.organization_id == organization_id
+
+    @staticmethod
+    def _equivalent_topic_subscriptions(
+        managed: EventSubscription, manual: EventSubscription
+    ) -> bool:
+        # Both subscriptions have already passed scope and event-type selection.
+        return (
+            manual.solution_id is None
+            and managed.target_type == manual.target_type
+            and managed.workflow_id == manual.workflow_id
+            and managed.agent_id == manual.agent_id
+            and managed.filter_expression == manual.filter_expression
+            and json.dumps(managed.input_mapping or {}, sort_keys=True)
+            == json.dumps(manual.input_mapping or {}, sort_keys=True)
+        )
+
+    async def _record_topic_event(
+        self,
+        source: EventSource,
+        topic: str,
+        data: dict,
+        organization_id: UUID | None,
+        triggered_by: str | None,
+        subscriptions: Sequence[EventSubscription],
+    ) -> tuple[UUID, int]:
         stamped_org = organization_id if organization_id is not None else source.organization_id
 
         event = Event(
@@ -487,55 +655,15 @@ class EventProcessor:
             },
         )
 
-        subscriptions = (
-            await self._subscription_repo.get_active_for_event(source_id=source.id, event_type=topic)
-            if dispatch_to_subscribers else ()
-        )
-
-        if target_workflow_id is not None:
-            subscriptions = [
-                subscription for subscription in subscriptions
-                if subscription.target_type == "workflow" and subscription.workflow_id == target_workflow_id
-            ]
-
         if not subscriptions:
             event.status = EventStatus.COMPLETED
             await self.session.flush()
             logger.info(f"No subscriptions for topic '{log_safe(topic)}': {event.id}")
             return event.id, 0
 
-        deliveries_created = 0
-        matching_subscriptions = 0
-        for subscription in subscriptions:
-            target_type = getattr(subscription, "target_type", "workflow") or "workflow"
-            if target_type == "agent":
-                if not subscription.agent_id:
-                    logger.warning(
-                        f"Subscription {subscription.id} is agent type but has no agent_id, skipping"
-                    )
-                    continue
-            else:
-                if not subscription.workflow_id or not subscription.workflow:
-                    logger.warning(
-                        f"Subscription {subscription.id} has no workflow, skipping"
-                    )
-                    continue
-
-            delivery, filter_matches = self._build_subscription_delivery(
-                event,
-                subscription,
-            )
-            self.session.add(delivery)
-            deliveries_created += 1
-            if filter_matches:
-                matching_subscriptions += 1
-
-        event.status = (
-            EventStatus.PROCESSING
-            if matching_subscriptions
-            else EventStatus.COMPLETED
+        deliveries_created, matching_subscriptions = await self._create_deliveries(
+            event, subscriptions
         )
-        await self.session.flush()
         logger.info(
             f"Created deliveries for topic '{log_safe(topic)}': {event.id}",
             extra={
@@ -550,7 +678,6 @@ class EventProcessor:
 
     async def _process_delivery(
         self,
-        webhook_source: WebhookSource,
         event_source: EventSource,
         deliver: Deliver,
         request: WebhookRequest,
@@ -561,6 +688,11 @@ class EventProcessor:
         Creates event record, finds subscriptions, creates deliveries,
         and queues workflow executions.
         """
+        try:
+            validate_jsonb_text(deliver.data, subject="Webhook payload")
+        except UnstorableJsonText as exc:
+            return Rejected(message=str(exc), status_code=422)
+
         # Create event record
         if deliver.delivery_id is not None:
             from shared.webhook_delivery_identity import accept_identified_webhook
@@ -619,39 +751,9 @@ class EventProcessor:
                 event_id=event.id,
             )
 
-        deliveries_created = 0
-        matching_subscriptions = 0
-        for subscription in subscriptions:
-            target_type = getattr(subscription, "target_type", "workflow") or "workflow"
-
-            if target_type == "agent":
-                if not subscription.agent_id:
-                    logger.warning(
-                        f"Subscription {subscription.id} is agent type but has no agent_id, skipping"
-                    )
-                    continue
-            else:
-                if not subscription.workflow_id or not subscription.workflow:
-                    logger.warning(
-                        f"Subscription {subscription.id} has no workflow, skipping"
-                    )
-                    continue
-
-            delivery, filter_matches = self._build_subscription_delivery(
-                event,
-                subscription,
-            )
-            self.session.add(delivery)
-            deliveries_created += 1
-            if filter_matches:
-                matching_subscriptions += 1
-
-        event.status = (
-            EventStatus.PROCESSING
-            if matching_subscriptions
-            else EventStatus.COMPLETED
+        deliveries_created, matching_subscriptions = await self._create_deliveries(
+            event, subscriptions
         )
-        await self.session.flush()
 
         logger.info(
             f"Created {deliveries_created} deliveries for event: {event.id}",
@@ -862,46 +964,7 @@ class EventProcessor:
                 "Remove the subscription or convert the workflow."
             )
 
-        # Get subscription for input_mapping
-        subscription = delivery.subscription
-
-        # Build parameters for workflow
-        parameters: dict[str, Any] = {}
-
-        if subscription and subscription.input_mapping:
-            # Use input_mapping to build parameters via template substitution
-            parameters = _process_input_mapping(
-                input_mapping=subscription.input_mapping,
-                event=event,
-                subscription=subscription,
-            )
-            logger.debug(
-                "Built workflow parameters from input_mapping",
-                extra={
-                    "delivery_id": str(delivery.id),
-                    "input_mapping_keys": list(subscription.input_mapping.keys()),
-                    "result_keys": list(parameters.keys()),
-                },
-            )
-        else:
-            # Legacy behavior: extract parsed payload fields as flat parameters
-            if isinstance(event.data, dict):
-                parameters.update(event.data)
-
-        # Always include parsed payload and original accepted bytes under the reserved key.
-        parameters["_event"] = {
-            "id": str(event.id),
-            "type": event.event_type,
-            "body": event.data,  # Parsed payload (dict, list, string, whatever)
-            "raw_body_base64": (
-                base64.b64encode(event.raw_body).decode("ascii")
-                if event.raw_body is not None
-                else None
-            ),
-            "headers": event.headers,
-            "received_at": event.received_at.isoformat() if event.received_at else None,
-            "source_ip": event.source_ip,
-        }
+        parameters = _build_run_parameters(delivery.subscription, event)
 
         from src.sdk.context import EventContext
 
@@ -963,32 +1026,7 @@ class EventProcessor:
         if not agent:
             raise ValueError(f"Delivery {delivery.id} subscription has no agent")
 
-        # Build parameters from input mapping or parsed event data
-        parameters: dict[str, Any] = {}
-        if subscription.input_mapping:
-            parameters = _process_input_mapping(
-                input_mapping=subscription.input_mapping,
-                event=event,
-                subscription=subscription,
-            )
-        else:
-            if isinstance(event.data, dict):
-                parameters.update(event.data)
-
-        # Include event context
-        parameters["_event"] = {
-            "id": str(event.id),
-            "type": event.event_type,
-            "body": event.data,
-            "raw_body_base64": (
-                base64.b64encode(event.raw_body).decode("ascii")
-                if event.raw_body is not None
-                else None
-            ),
-            "headers": event.headers,
-            "received_at": event.received_at.isoformat() if event.received_at else None,
-            "source_ip": event.source_ip,
-        }
+        parameters = _build_run_parameters(subscription, event)
 
         org_id = str(agent.organization_id) if agent.organization_id else None
         lineage = await identity_lineage(self.session, agent.organization_id)

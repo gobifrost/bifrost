@@ -34,6 +34,8 @@ import {
 	listSolutionExportJobs,
 	listSolutions,
 	previewInstall,
+	pollDeployJobToSolution,
+	SolutionPermissionError,
 	previewSolutionFromRepo,
 	previewWorkspaceBundle,
 	previewWorkspaceBundleFromRepo,
@@ -55,6 +57,22 @@ beforeEach(() => {
 });
 
 describe("solutions service", () => {
+	it("preserves missing permissions from ZIP and Git installs and from the worker", async () => {
+		const missing = [{ id: "events:global", name: "Read and Write Events", scope: "Platform", changes: [] }];
+		const error = { detail: { code: "solution_permissions_missing", missing_permissions: missing } };
+		mockAuthFetch.mockResolvedValue(Response.json(error, { status: 403 }));
+		mockPost.mockResolvedValue({ error });
+		mockGet.mockResolvedValue({
+			data: { status: "failed", result: { missing_permissions: missing } },
+		});
+
+		const file = new File(["zip"], "bundle.zip");
+		await expect(installSolution({ file })).rejects.toMatchObject({ missing });
+		await expect(installSolutionFromRepo({ repo_url: "https://example.test/solution.git" }))
+			.rejects.toMatchObject({ missing });
+		await expect(pollDeployJobToSolution("job")).rejects.toBeInstanceOf(SolutionPermissionError);
+	});
+
 	it("previews a workspace bundle as multipart content", async () => {
 		mockAuthFetch.mockResolvedValue({
 			ok: true,
@@ -376,7 +394,7 @@ describe("solutions service", () => {
 
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/solutions/install/preview-repo",
-			{ body },
+			{ body: { ...body, allow_sdk_access: true }, signal: undefined },
 		);
 		expect(out.slug).toBe("demo");
 	});
@@ -412,7 +430,7 @@ describe("solutions service", () => {
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/solutions/install/from-repo",
 			{
-				body,
+				body: { ...body, allow_sdk_access: true },
 				signal: undefined,
 			},
 		);
@@ -443,7 +461,7 @@ describe("solutions service", () => {
 
 		expect(mockPost).toHaveBeenCalledWith(
 			"/api/solutions/install/preview-repo",
-			{ body: { repo_url: "https://x" }, signal: controller.signal },
+			{ body: { repo_url: "https://x", allow_sdk_access: true }, signal: controller.signal },
 		);
 	});
 
@@ -524,6 +542,19 @@ describe("solutions service", () => {
 			JSON.stringify({ api_key: "secret" }),
 		);
 		expect(out.id).toBe("sol-2");
+	});
+
+	it("sends the explicit SDK access installer choice as multipart content", async () => {
+		mockInstallPoll("job-sdk", "sol-sdk");
+		await installSolution({
+			file: new File(["zip-bytes"], "demo.zip", {
+				type: "application/zip",
+			}),
+			allowSdkAccess: false,
+		});
+
+		const body = mockAuthFetch.mock.calls[0][1].body as FormData;
+		expect(body.get("allow_sdk_access")).toBe("false");
 	});
 
 	it("installs with ?force=true when force is set", async () => {

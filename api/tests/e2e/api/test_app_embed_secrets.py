@@ -92,6 +92,36 @@ class TestAppEmbedSecrets:
         assert r.status_code == 200, r.text
         assert r.json()["is_active"] is False
 
+    def test_signed_field_round_trip_and_legacy_scheme_input(
+        self, e2e_client, platform_admin, test_app, secrets_reader_platform_admin
+    ):
+        """Legacy scheme input maps to a signed field; PATCH null restores All Fields."""
+        base = f"/api/applications/{test_app['id']}/embed-secrets"
+        created = e2e_client.post(
+            base,
+            headers=platform_admin.headers,
+            json={"name": "Legacy", "hmac_scheme": "halopsa"},
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["signed_field"] == "agent_id"
+        assert created.json()["hmac_scheme"] == "halopsa"
+
+        updated = e2e_client.patch(
+            f"{base}/{created.json()['id']}",
+            headers=platform_admin.headers,
+            json={"signed_field": None},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["signed_field"] is None
+        assert updated.json()["hmac_scheme"] == "shopify"
+
+        conflicting = e2e_client.post(
+            base,
+            headers=platform_admin.headers,
+            json={"name": "Conflict", "hmac_scheme": "shopify", "signed_field": "agent_id"},
+        )
+        assert conflicting.status_code == 422, conflicting.text
+
     def test_delete_embed_secret(
         self, e2e_client, platform_admin, test_app, secrets_reader_platform_admin
     ):

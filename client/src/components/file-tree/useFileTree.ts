@@ -36,8 +36,6 @@ interface UseFileTreeResult {
 	isFolderExpanded: (folderPath: string) => boolean;
 	/** Refresh all loaded paths */
 	refreshAll: () => Promise<void>;
-	/** Optimistically add files to tree (for uploads) */
-	addFilesOptimistically: (files: FileNode[], targetFolder: string) => void;
 	/** Optimistically remove a file/folder from tree */
 	removeFromTree: (path: string, isFolder: boolean) => void;
 }
@@ -232,98 +230,6 @@ export function useFileTree(operations: FileOperations): UseFileTreeResult {
 	}, [loadFiles, state.expandedFolders]);
 
 	/**
-	 * Optimistically add files to the tree without refetching
-	 */
-	const addFilesOptimistically = useCallback(
-		(newFiles: FileNode[], targetFolder: string) => {
-			setState((prev) => {
-				const newFileMap = new Map(prev.fileMap);
-				const newExpandedFolders = new Set(prev.expandedFolders);
-
-				// Track all items by parent path
-				const itemsByParent = new Map<string, FileNode[]>();
-				const foldersQueued = new Set<string>();
-
-				for (const file of newFiles) {
-					const parentPath = file.path.includes("/")
-						? file.path.substring(0, file.path.lastIndexOf("/"))
-						: "";
-
-					// Create intermediate folder entries
-					const pathParts = file.path.split("/");
-					for (let i = 0; i < pathParts.length - 1; i++) {
-						const folderPath = pathParts.slice(0, i + 1).join("/");
-						const folderParentPath =
-							i === 0 ? "" : pathParts.slice(0, i).join("/");
-
-						const existingInParent =
-							newFileMap.get(folderParentPath) || [];
-						const folderExistsInMap = existingInParent.some(
-							(f) => f.path === folderPath,
-						);
-						const folderAlreadyQueued =
-							foldersQueued.has(folderPath);
-
-						if (!folderExistsInMap && !folderAlreadyQueued) {
-							const folderEntry: FileNode = {
-								path: folderPath,
-								name: pathParts[i],
-								type: "folder",
-								size: null,
-								extension: null,
-								modified: new Date().toISOString(),
-							};
-
-							if (!itemsByParent.has(folderParentPath)) {
-								itemsByParent.set(folderParentPath, []);
-							}
-							itemsByParent
-								.get(folderParentPath)!
-								.push(folderEntry);
-							foldersQueued.add(folderPath);
-							newExpandedFolders.add(folderPath);
-						} else {
-							newExpandedFolders.add(folderPath);
-						}
-
-						if (!newFileMap.has(folderPath)) {
-							newFileMap.set(folderPath, []);
-						}
-					}
-
-					// Add the file itself
-					if (!itemsByParent.has(parentPath)) {
-						itemsByParent.set(parentPath, []);
-					}
-					itemsByParent.get(parentPath)!.push(file);
-				}
-
-				// Merge items into fileMap
-				for (const [parentPath, items] of itemsByParent) {
-					const existing = newFileMap.get(parentPath) || [];
-					const existingPaths = new Set(existing.map((f) => f.path));
-					const newItems = items.filter(
-						(item) => !existingPaths.has(item.path),
-					);
-					const combined = [...existing, ...newItems];
-					newFileMap.set(parentPath, sortFiles(combined));
-				}
-
-				if (targetFolder) {
-					newExpandedFolders.add(targetFolder);
-				}
-
-				return {
-					...prev,
-					fileMap: newFileMap,
-					expandedFolders: newExpandedFolders,
-				};
-			});
-		},
-		[],
-	);
-
-	/**
 	 * Optimistically remove a file or folder from the tree
 	 */
 	const removeFromTree = useCallback((path: string, isFolder: boolean) => {
@@ -403,7 +309,6 @@ export function useFileTree(operations: FileOperations): UseFileTreeResult {
 		toggleFolder,
 		isFolderExpanded,
 		refreshAll,
-		addFilesOptimistically,
 		removeFromTree,
 	};
 }

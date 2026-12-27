@@ -1,0 +1,12 @@
+{
+  "key": "pr:1648",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational performance fix: the request-context middleware runs as plain ASGI and a request verifies its token once, with the same results. No user-facing behavior change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1648"
+    ]
+  }
+}

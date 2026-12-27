@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,6 +16,7 @@ from src.models.orm.external_mcp import (
 )
 from src.services.llm.base import ToolDefinition, bifrost_adapter_return_schema
 from src.services.mcp_client.auth_resolution import service_token_binding_error
+from src.services.mcp_client.destination import is_private_catalog
 from src.services.tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -213,39 +214,56 @@ async def resolve_agent_tools(
                     )
                 )
 
-    # 4. External MCP tools — surfaced from this org's MCPConnections.
+    # 4. External MCP tools — surfaced from explicit Agent grants.
     #
-    # MCP connections are strictly per-org (organization_id NOT NULL on
-    # the connection row), so we filter by the agent's organization_id.
-    # An agent with no organization_id (platform-level) gets no MCP
-    # tools; per the spec, MCP tools never bind to platform-level
-    # agents. Token resolution happens at dispatch — we only filter
-    # autonomous runs here when there's no usable service token at all.
+    # Regular connections remain strictly same-org. The only cross-scope
+    # binding is a valid global private catalog; it has no service credential
+    # and may only resolve for a concrete human caller's own OAuth grant.
     #
     # Per-agent grant filter: only connections explicitly bound to this
     # agent via ``agent_mcp_connections`` are surfaced. Without a grant
     # the agent gets zero MCP tools, regardless of the connection's
-    # availability flags. The org filter is belt-and-suspenders — grants
-    # should already imply org match, but the join guards against a
-    # stale grant from a recreated connection.
-    if agent.organization_id is not None:
-        connection_rows = await session.execute(
-            select(MCPConnection)
-            .join(
-                AgentMCPConnection,
-                AgentMCPConnection.connection_id == MCPConnection.id,
-            )
-            .where(AgentMCPConnection.agent_id == agent.id)
-            .where(MCPConnection.organization_id == agent.organization_id)
-            .options(
-                selectinload(MCPConnection.tools),
-                selectinload(MCPConnection.service_oauth_token),
-                selectinload(MCPConnection.server).selectinload(
-                    MCPServer.oauth_provider
-                ),
-            )
+    # availability flags. The scope predicate is belt-and-suspenders — grants
+    # should already imply it, but it guards against stale association rows.
+    # A global agent has no organization service connection. Private
+    # catalogs require a human identity, so unattended runs have no candidates.
+    if agent.organization_id is None and caller_user_id is None:
+        return tool_definitions, tool_workflow_id_map
+
+    connection_scope = (
+        MCPConnection.organization_id.is_(None)
+        if agent.organization_id is None
+        else or_(
+            MCPConnection.organization_id == agent.organization_id,
+            MCPConnection.organization_id.is_(None),
         )
-        for connection in connection_rows.scalars():
+    )
+    connection_rows = await session.execute(
+        select(MCPConnection)
+        .join(
+            AgentMCPConnection,
+            AgentMCPConnection.connection_id == MCPConnection.id,
+        )
+        .where(AgentMCPConnection.agent_id == agent.id)
+        .where(connection_scope)
+        .options(
+            selectinload(MCPConnection.tools),
+            selectinload(MCPConnection.service_oauth_token),
+            selectinload(MCPConnection.server).selectinload(
+                MCPServer.oauth_provider
+            ),
+        )
+    )
+    for connection in connection_rows.scalars():
+        private_catalog = is_private_catalog(connection)
+        if connection.organization_id is None:
+            if not private_catalog:
+                continue
+            if caller_user_id is None:
+                continue
+        else:
+            if connection.organization_id != agent.organization_id:
+                continue
             # Determine if the connection's OAuth flow allows per-user
             # delegation. client_credentials has no per-user mode at all —
             # the only credential is the service token, gated by the two
@@ -257,7 +275,13 @@ async def resolve_agent_tools(
                 else None
             )
             flow_type = provider.oauth_flow_type if provider else None
-            user_delegation_possible = flow_type != "client_credentials"
+            if connection.server is None or not connection.server.is_active:
+                continue
+            user_delegation_possible = (
+                flow_type == "authorization_code"
+                and connection.server.allow_personal_connections
+                and connection.use_personal_connections
+            )
 
             # Autonomous-run gate: connections that can't possibly serve an
             # autonomous call. The MisconfigError path 5 in auth_resolution
@@ -280,59 +304,59 @@ async def resolve_agent_tools(
                         # No service token healthy → can't serve a call.
                         continue
 
-            for catalog_row in connection.tools:
-                if not catalog_row.enabled:
-                    continue
+        for catalog_row in connection.tools:
+            if not catalog_row.enabled:
+                continue
 
-                qualified_name = _mcp_tool_qualified_name(
-                    connection.id, catalog_row.tool_name
+            qualified_name = _mcp_tool_qualified_name(
+                connection.id, catalog_row.tool_name
+            )
+            if qualified_name in seen_names:
+                # Should never collide with system/workflow/delegation
+                # tools because of the ``mcp__<uuid>__`` prefix, but
+                # be defensive.
+                logger.warning(
+                    "MCP tool name collision on %s; skipping", qualified_name
                 )
-                if qualified_name in seen_names:
-                    # Should never collide with system/workflow/delegation
-                    # tools because of the ``mcp__<uuid>__`` prefix, but
-                    # be defensive.
-                    logger.warning(
-                        "MCP tool name collision on %s; skipping", qualified_name
-                    )
-                    continue
+                continue
 
-                schema = catalog_row.tool_schema or {}
-                description = schema.get("description") or (
-                    f"External MCP tool '{catalog_row.tool_name}' "
-                    f"on connection {connection.id}"
-                )
-                # MCP tools advertise their argument schema under
-                # ``inputSchema`` per the spec; some servers use
-                # ``input_schema``. Accept either.
-                parameters = (
-                    schema.get("inputSchema")
-                    or schema.get("input_schema")
-                    or {"type": "object", "properties": {}}
-                )
-                # ``outputSchema`` describes only a successful MCP
-                # ``structuredContent`` payload. Preserve an advertised JSON
-                # Schema as metadata without changing Bifrost's text result
-                # transport or inferring schemas from tool output.
-                output_schema = schema.get("outputSchema")
-                structured_output_schema = (
-                    deepcopy(output_schema)
-                    if isinstance(output_schema, dict)
-                    else None
-                )
+            schema = catalog_row.tool_schema or {}
+            description = schema.get("description") or (
+                f"External MCP tool '{catalog_row.tool_name}' "
+                f"on connection {connection.id}"
+            )
+            # MCP tools advertise their argument schema under
+            # ``inputSchema`` per the spec; some servers use
+            # ``input_schema``. Accept either.
+            parameters = (
+                schema.get("inputSchema")
+                or schema.get("input_schema")
+                or {"type": "object", "properties": {}}
+            )
+            # ``outputSchema`` describes only a successful MCP
+            # ``structuredContent`` payload. Preserve an advertised JSON
+            # Schema as metadata without changing Bifrost's text result
+            # transport or inferring schemas from tool output.
+            output_schema = schema.get("outputSchema")
+            structured_output_schema = (
+                deepcopy(output_schema)
+                if isinstance(output_schema, dict)
+                else None
+            )
 
-                seen_names[qualified_name] = (
-                    f"MCP tool '{catalog_row.tool_name}' on connection {connection.id}"
+            seen_names[qualified_name] = (
+                f"MCP tool '{catalog_row.tool_name}' on connection {connection.id}"
+            )
+            tool_workflow_id_map[qualified_name] = connection.id
+            tool_definitions.append(
+                ToolDefinition(
+                    name=qualified_name,
+                    description=description,
+                    parameters=parameters,
+                    return_schema=bifrost_adapter_return_schema(),
+                    structured_output_schema=structured_output_schema,
                 )
-                tool_workflow_id_map[qualified_name] = connection.id
-                tool_definitions.append(
-                    ToolDefinition(
-                        name=qualified_name,
-                        description=description,
-                        parameters=parameters,
-                        return_schema=bifrost_adapter_return_schema(),
-                        structured_output_schema=structured_output_schema,
-                    )
-                )
+            )
 
     return tool_definitions, tool_workflow_id_map
 

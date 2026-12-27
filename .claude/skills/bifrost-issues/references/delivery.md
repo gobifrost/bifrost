@@ -10,7 +10,8 @@ Use the repository's [work tracking guide](../../../../docs/work-tracking.md) fo
 
 ## Open and follow a PR
 
-- Link the issue with `Fixes #N` or `Closes #N` only when the PR completes it. Use `Part of #N` for partial work. Include focused test evidence and identify sensitive paths for review. Apply the [Product Updates selection policy](../../../../docs/product-updates-authoring.md) before drafting or requesting approval. Record routine fixes as `omit` with a reason.
+- Link the issue with `Fixes #N` or `Closes #N` only when the PR completes it. Use `Part of #N` for partial work. Include focused test evidence and identify sensitive paths for review.
+- Open new PRs as drafts to obtain their number. Before marking ready, commit `product-updates/dispositions/pr-<number>.json` on the PR branch. Follow the [Product Updates authoring guide](../../../../docs/product-updates-authoring.md) for classification and approval. Record routine fixes as `omit` with a reason.
 - Use T3 PR tools when available and link each PR or issue taken on to the thread. Otherwise use GitHub tooling.
 - With merge authorization, use the native merge queue for protected `main` (`gh pr merge <N> --repo gobifrost/bifrost` when using the CLI). The queue selects the strategy and reruns integration checks. If protections are absent, wait for the required checks and reviews before exercising merge authorization.
 - Follow review comments, check results, and merge state together. In T3, use `watch_pull_request` when authorized work is pending on checks or reviews. Investigate failed jobs, fix the cause on the same branch, and verify the updated candidate before requeueing. Check queue state after a push or a queue failure.

@@ -24,11 +24,11 @@ import { useOrganizationName } from "@/hooks/useOrganizationName";
 import { OrphanedWorkflowDialog } from "@/components/workflows/OrphanedWorkflowDialog";
 import { WorkflowEditDialog } from "@/components/workflows/WorkflowEditDialog";
 import { WorkflowSidebar } from "@/components/workflows/WorkflowSidebar";
+import { useOpenWorkflowSource } from "@/components/workflows/useOpenWorkflowSource";
 import { SearchBox } from "@/components/search/SearchBox";
 import { useSearch } from "@/hooks/useSearch";
 import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import { useEditorStore } from "@/stores/editorStore";
-import { fileService } from "@/services/fileService";
 import { useServicesList } from "@/components/services/useServiceQueries";
 import { serviceDetailHref } from "@/pages/ServiceDetail";
 import { ListPageHeader } from "@/components/layout/ListPageHeader";
@@ -38,17 +38,8 @@ import {
 	PageScrollArea,
 	PageWorkspace,
 } from "@/components/layout/PageWorkspace";
-import { toast } from "sonner";
-import type { components } from "@/lib/v1";
 import { GLOBAL_TARGET, orgTarget } from "@/lib/authorization";
 import { useAuthorization } from "@/services/authorization";
-
-// Extend WorkflowMetadata with fields that may not be in generated types yet
-type BaseWorkflow = components["schemas"]["WorkflowMetadata"];
-type Workflow = BaseWorkflow & {
-	is_orphaned?: boolean;
-	access_level?: "authenticated" | "everyone" | "role_based";
-};
 
 export function workflowConversionLocation(workflowIds: string[]) {
 	return {
@@ -91,18 +82,16 @@ export function Workflows() {
 
 	// Edit workflow dialog state
 	const [editDialogOpen, setEditDialogOpen] = useState(false);
-	const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(
-		null,
-	);
+	const [editingWorkflow, setEditingWorkflow] =
+		useState<WorkflowListItem | null>(null);
 	const [editDialogInitialTab, setEditDialogInitialTab] = useState<
 		string | undefined
 	>(undefined);
 
 	// Orphaned workflow dialog state
 	const [orphanedDialogOpen, setOrphanedDialogOpen] = useState(false);
-	const [orphanedWorkflow, setOrphanedWorkflow] = useState<Workflow | null>(
-		null,
-	);
+	const [orphanedWorkflow, setOrphanedWorkflow] =
+		useState<WorkflowListItem | null>(null);
 
 	// Entity filter state
 	const [selectedCategory, setSelectedCategory] = useState<string | null>(
@@ -141,13 +130,11 @@ export function Workflows() {
 	const [openingWorkflowId, setOpeningWorkflowId] = useState<string | null>(
 		null,
 	);
-	const openFileInTab = useEditorStore((state) => state.openFileInTab);
+	const openWorkflowSource = useOpenWorkflowSource();
 	const openEditor = useEditorStore((state) => state.openEditor);
-	const setSidebarPanel = useEditorStore((state) => state.setSidebarPanel);
 
 	// Fetch workflow metadata (for file paths)
-	const { data: metadataData } = useWorkflowsMetadata();
-	const metadata = metadataData as { workflows: BaseWorkflow[] } | undefined;
+	const { data: metadata } = useWorkflowsMetadata();
 
 	// Fetch organizations for org name lookup (platform admins only)
 	const { data: organizations } = useOrganizations({
@@ -166,8 +153,10 @@ export function Workflows() {
 			filterByAgent: selectedAgentId ?? undefined,
 		});
 
-	// Cast to Workflow type which includes is_orphaned (may not be in generated types yet)
-	const workflows = useMemo(() => (data || []) as Workflow[], [data]);
+	const workflows = useMemo(
+		() => (data ?? []) as WorkflowListItem[],
+		[data],
+	);
 
 	// Compute categories from workflows
 	const categories = useMemo<CategoryCount[]>(() => {
@@ -240,63 +229,24 @@ export function Workflows() {
 		conversionWorkflowIds,
 	);
 
-	const handleEditWorkflow = (workflow: Workflow, tab?: string) => {
+	const handleEditWorkflow = (workflow: WorkflowListItem, tab?: string) => {
 		setEditingWorkflow(workflow);
 		setEditDialogInitialTab(tab);
 		setEditDialogOpen(true);
 	};
 
-	const handleOpenOrphanedDialog = (workflow: Workflow) => {
+	const handleOpenOrphanedDialog = (workflow: WorkflowListItem) => {
 		setOrphanedWorkflow(workflow);
 		setOrphanedDialogOpen(true);
 	};
 
-	const handleOpenInEditor = async (workflow: Workflow) => {
-		const workflowMeta = metadata?.workflows?.find((w) =>
+	const handleOpenInEditor = async (workflow: WorkflowListItem) => {
+		const workflowMeta = metadata.workflows.find((w) =>
 			workflow.id ? w.id === workflow.id : w.name === workflow.name,
 		);
-		const relativeFilePath = workflowMeta?.relative_file_path;
-
-		if (!relativeFilePath) {
-			toast.error("Cannot open in editor: source file not found");
-			return;
-		}
-
 		setOpeningWorkflowId(workflow.id ?? workflow.name ?? null);
-		try {
-			const fileResponse = await fileService.readFile(relativeFilePath);
-			const fileName =
-				relativeFilePath.split("/").pop() || relativeFilePath;
-			const extension = fileName.includes(".")
-				? fileName.split(".").pop()!
-				: null;
-
-			const fileMetadata = {
-				name: fileName,
-				path: relativeFilePath,
-				type: "file" as const,
-				size: 0,
-				extension,
-				modified: new Date().toISOString(),
-				entity_type: null,
-				entity_id: null,
-			};
-
-			openEditor();
-			openFileInTab(
-				fileMetadata,
-				fileResponse.content,
-				fileResponse.encoding as "utf-8" | "base64",
-				fileResponse.etag,
-			);
-			setSidebarPanel("run");
-			toast.success("Opened in editor");
-		} catch (error) {
-			console.error("Failed to open in editor:", error);
-			toast.error("Failed to open file in editor");
-		} finally {
-			setOpeningWorkflowId(null);
-		}
+		await openWorkflowSource(workflowMeta?.relative_file_path);
+		setOpeningWorkflowId(null);
 	};
 
 	// Service rows deep-link to the Services detail route, resolved
@@ -336,7 +286,7 @@ export function Workflows() {
 			)}
 			{(!isError || data !== undefined) && (
 				<WorkflowListSurface
-					workflows={filteredWorkflows as WorkflowListItem[]}
+					workflows={filteredWorkflows}
 					viewMode={isDesktop ? viewMode : "grid"}
 					isLoading={isLoading}
 					isPlatformAdmin={authorization.canAnywhere(
@@ -515,87 +465,60 @@ export function Workflows() {
 			</ListToolbar>
 
 			{/* Main Content with Sidebar */}
-			{isDesktop ? (
-				<div className="flex min-h-0 flex-1 gap-6">
-					{sidebarOpen ? (
-						<WorkflowSidebar
-							categories={categories}
-							categoriesLoading={isLoading}
-							selectedCategory={selectedCategory}
-							onCategorySelect={setSelectedCategory}
-							selectedFormId={selectedFormId}
-							selectedAppId={selectedAppId}
-							selectedAgentId={selectedAgentId}
-							onFormSelect={setSelectedFormId}
-							onAppSelect={setSelectedAppId}
-							onAgentSelect={setSelectedAgentId}
-							endpointFilter={endpointFilter}
-							onEndpointFilterChange={setEndpointFilter}
-							orphanedFilter={orphanedFilter}
-							onOrphanedFilterChange={setOrphanedFilter}
-							scope={
-								authorization.canAnywhere("organizations.read")
-									? (filterOrgId ?? undefined)
-									: undefined
-							}
-							onClose={() => setSidebarOpen(false)}
-							className="w-64 shrink-0"
-						/>
-					) : (
-						<Button
-							variant="outline"
-							size="icon-lg"
-							onClick={() => setSidebarOpen(true)}
-							className="shrink-0"
-							title="Show filters"
-							aria-expanded={sidebarOpen}
-						>
-							<PanelLeft className="h-4 w-4" />
-						</Button>
-					)}
-					{workflowList}
-				</div>
-			) : (
-				<div className="flex flex-col gap-4 lg:min-h-0 lg:flex-1 lg:flex-row">
-					{sidebarOpen ? (
-						<WorkflowSidebar
-							categories={categories}
-							categoriesLoading={isLoading}
-							selectedCategory={selectedCategory}
-							onCategorySelect={setSelectedCategory}
-							selectedFormId={selectedFormId}
-							selectedAppId={selectedAppId}
-							selectedAgentId={selectedAgentId}
-							onFormSelect={setSelectedFormId}
-							onAppSelect={setSelectedAppId}
-							onAgentSelect={setSelectedAgentId}
-							endpointFilter={endpointFilter}
-							onEndpointFilterChange={setEndpointFilter}
-							orphanedFilter={orphanedFilter}
-							onOrphanedFilterChange={setOrphanedFilter}
-							scope={
-								authorization.canAnywhere("organizations.read")
-									? (filterOrgId ?? undefined)
-									: undefined
-							}
-							onClose={() => setSidebarOpen(false)}
-							className="w-full lg:max-h-full lg:w-64 lg:shrink-0 lg:overflow-auto"
-						/>
-					) : (
-						<Button
-							variant="outline"
-							onClick={() => setSidebarOpen(true)}
-							className="h-11 w-full justify-start gap-2 lg:w-auto lg:shrink-0"
-							title="Show filters"
-							aria-expanded={sidebarOpen}
-						>
-							<PanelLeft className="h-4 w-4" />
-							<span>Show filters</span>
-						</Button>
-					)}
-					{workflowList}
-				</div>
-			)}
+			<div
+				className={
+					isDesktop
+						? "flex min-h-0 flex-1 gap-6"
+						: "flex flex-col gap-4 lg:min-h-0 lg:flex-1 lg:flex-row"
+				}
+			>
+				{sidebarOpen ? (
+					<WorkflowSidebar
+						categories={categories}
+						categoriesLoading={isLoading}
+						selectedCategory={selectedCategory}
+						onCategorySelect={setSelectedCategory}
+						selectedFormId={selectedFormId}
+						selectedAppId={selectedAppId}
+						selectedAgentId={selectedAgentId}
+						onFormSelect={setSelectedFormId}
+						onAppSelect={setSelectedAppId}
+						onAgentSelect={setSelectedAgentId}
+						endpointFilter={endpointFilter}
+						onEndpointFilterChange={setEndpointFilter}
+						orphanedFilter={orphanedFilter}
+						onOrphanedFilterChange={setOrphanedFilter}
+						scope={
+							authorization.canAnywhere("organizations.read")
+								? (filterOrgId ?? undefined)
+								: undefined
+						}
+						onClose={() => setSidebarOpen(false)}
+						className={
+							isDesktop
+								? "w-64 shrink-0"
+								: "w-full lg:max-h-full lg:w-64 lg:shrink-0 lg:overflow-auto"
+						}
+					/>
+				) : (
+					<Button
+						variant="outline"
+						size={isDesktop ? "icon-lg" : "default"}
+						onClick={() => setSidebarOpen(true)}
+						className={
+							isDesktop
+								? "shrink-0"
+								: "h-11 w-full justify-start gap-2 lg:w-auto lg:shrink-0"
+						}
+						title="Show filters"
+						aria-expanded={sidebarOpen}
+					>
+						<PanelLeft className="h-4 w-4" />
+						{!isDesktop && <span>Show filters</span>}
+					</Button>
+				)}
+				{workflowList}
+			</div>
 
 			{/* Orphaned Workflow Dialog */}
 			{orphanedWorkflow && (

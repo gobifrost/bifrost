@@ -1,0 +1,13 @@
+{
+  "key": "pr:1797",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores the expected ability to resume a registered GitHub App after an authorization session expires and clarifies recovery of older setups.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1797",
+      "https://github.com/gobifrost/bifrost/pull/1795"
+    ]
+  }
+}

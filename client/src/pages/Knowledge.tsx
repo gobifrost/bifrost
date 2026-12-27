@@ -46,7 +46,7 @@ import type { RefObject } from "react";
 
 import { KnowledgeFilters } from "./knowledge/KnowledgeFilters";
 import { KnowledgeScopeDialog } from "./knowledge/KnowledgeScopeDialog";
-import { KnowledgeDeleteDialog } from "./knowledge/KnowledgeDeleteDialog";
+import { ConfirmActionDialog } from "@/components/common/ConfirmActionDialog";
 import { KnowledgeEditorPane } from "./knowledge/KnowledgeEditorPane";
 import {
 	KnowledgeDocumentList,
@@ -705,8 +705,13 @@ export function Knowledge() {
 			</div>
 
 			{isDeleteDialogOpen && deleteDoc && (
-				<KnowledgeDeleteDialog
-					name={deleteDoc.key || deleteDoc.id}
+				<ConfirmActionDialog
+					title="Delete Document?"
+					description={`Delete “${deleteDoc.key || deleteDoc.id}”? This permanently removes the document and its embeddings. This cannot be undone.`}
+					errorTitle="Document could not be deleted"
+					action="Delete"
+					pendingAction="Deleting…"
+					retryAction="Retry deletion"
 					onConfirm={handleDelete}
 					returnFocusRef={createRef}
 					onOpenChange={(open) => {

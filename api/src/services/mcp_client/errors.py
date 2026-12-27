@@ -14,20 +14,11 @@ from uuid import UUID
 class NeedsReauthError(Exception):
     """The caller's per-user credential is missing or unrecoverable.
 
-    Raised by ``auth_resolution.resolve_token`` when:
+    A missing grant, failed refresh, changed destination or HTTP 401 can
+    require another sign-in. A permission denial (403) does not trigger
+    sign-in. The caller decides whether to repeat the original tool call.
 
-    - The caller has no per-user credential row for this connection AND no
-      service-token fallback is available for the chat surface, or
-    - A previously-stored per-user token has expired and refresh failed,
-      AND no service-token fallback is available.
-
-    Also raised by ``dispatch.invoke`` when the vendor returns 401/403 on a
-    user token even after a forced refresh — at that point the token is
-    invalidated and the user must re-grant consent.
-
-    Carries a ``reauth_url`` (server-built; the chat surface opens it
-    verbatim) and a ``connection_id`` so the surface can render the inline
-    Connect button without needing to look up the connection.
+    The server builds the Bifrost connection URL from the connection ID.
     """
 
     def __init__(

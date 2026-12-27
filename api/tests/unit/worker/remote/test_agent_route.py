@@ -280,10 +280,10 @@ async def test_detaching_stops_waiting_without_terminating_the_child(announce) -
 
 
 async def test_a_detached_session_detaches_its_agent_waits() -> None:
-    bridge = Bridge(Mock(), {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE)
+    bridge = Bridge(Mock(close=AsyncMock()), {"current": 1, "limit": 100, "requirements": {}, "hostname": "runner"}, LEASE)
     bridge.agents = Mock()
     never = asyncio.Event()
-    worker = Mock(request_stop=Mock(), run=AsyncMock(side_effect=never.wait))
+    worker = Mock(request_stop=Mock(), run=AsyncMock(side_effect=never.wait), admission=None, detach_supervisors=AsyncMock())
 
     with patch("src.worker.remote.host.release_remote_owner", new_callable=AsyncMock):
         session = RemoteSession(bridge, worker, LEASE, owned_until=0.0)

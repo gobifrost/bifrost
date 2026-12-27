@@ -71,6 +71,26 @@ def _read_surfaces(e2e_client, headers, source_id: str) -> list[str]:
     return [get.text, listed.text]
 
 
+@pytest.mark.parametrize("location", ["header", "body"])
+def test_webhook_rejects_overlong_event_type(e2e_client, platform_admin, make_source, location):
+    source = make_source({"event_type_header": "X-Event-Type", "event_type_field": "type"})
+    path = urlparse(source["webhook"]["callback_url"]).path
+    event_type = "x" * 256
+    response = e2e_client.post(
+        path,
+        json={"type": event_type} if location == "body" else {},
+        headers={"X-Event-Type": event_type} if location == "header" else {},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.text == "Webhook event type must be at most 255 characters"
+    events = e2e_client.get(
+        f"/api/events/sources/{source['id']}/events", headers=platform_admin.headers
+    )
+    assert events.status_code == 200
+    assert events.json()["items"] == []
+
+
 def test_create_reveals_the_secret_once_and_reads_never_return_it(
     e2e_client, platform_admin, make_source
 ):

@@ -9,8 +9,6 @@
 import { $api } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
-// Re-export types for convenience
-export type AgentStats = components["schemas"]["AgentStatsResponse"];
 export type FleetStats = components["schemas"]["FleetStatsResponse"];
 
 /**

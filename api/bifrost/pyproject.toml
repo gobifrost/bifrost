@@ -7,7 +7,7 @@ name = "bifrost"
 version = "0.0.0+source"
 description = "Bifrost SDK - Workflow automation SDK"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.9.0",  # `bifrost solution start` local dev server (proxy + WS bridge)
     "click>=8.1.0",

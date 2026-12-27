@@ -8,6 +8,7 @@ and the platform raise and catch the same classes.
 from bifrost._errors import (
     ConfigurationError,
     IntegrationError,
+    NeedsReauthError,
     UserError,
     ValidationError,
     WorkflowError,
@@ -16,6 +17,7 @@ from bifrost._errors import (
 __all__ = [
     "ConfigurationError",
     "IntegrationError",
+    "NeedsReauthError",
     "UserError",
     "ValidationError",
     "WorkflowError",

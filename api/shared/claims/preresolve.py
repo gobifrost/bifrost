@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -16,14 +17,20 @@ from shared.policies.compile import compile_to_sql
 from shared.policies.probe import compile_read_filter
 from shared.policy_rules import PolicyRuleDomainMismatch, PolicyRuleNotFound, resolve_policy_refs
 from src.models.contracts.claims import CustomClaim
-from src.models.contracts.policies import Expr, TablePolicies
+from src.models.contracts.policies import Expr, TablePolicies, lookup_specs
 from src.models.orm.custom_claims import CustomClaim as CustomClaimORM
+from src.models.orm.organizations import Organization
 from src.models.orm.tables import Document, Table
 from src.repositories.policy_rule import PolicyRuleRepository
 
 logger = logging.getLogger(__name__)
 
 _DOCUMENT_COLUMNS = {"id", "table_id", "created_by", "updated_by"}
+_HOME_ORGANIZATION_FACTS = frozenset({
+    "organization_created_at",
+    "organization_is_active",
+})
+_HOME_ORGANIZATION_FACTS_LOADED = "_policy_home_organization_facts_loaded"
 
 
 async def preresolve_for_policies(
@@ -37,10 +44,17 @@ async def preresolve_for_policies(
     if policies is None or not policies.policies:
         return
 
+    await _load_home_organization_facts_if_referenced(user, policies, db)
+
     referenced: set[str] = set()
     for policy in policies.policies:
         if policy.when is not None:
             referenced |= referenced_claim_names(policy.when)
+            if isinstance(policy.when, Expr):
+                for spec in lookup_specs(policy.when.root):
+                    from shared.policies.parent import prepare_parent_filter
+
+                    await prepare_parent_filter(db, user, spec, org_id, solution_id)
 
     if not referenced:
         return
@@ -79,6 +93,80 @@ async def _load_claims(
     return claims
 
 
+def _referenced_user_fields(node: object | None) -> set[str]:
+    """Collect the user facts an expression needs without evaluating it."""
+    fields: set[str] = set()
+
+    def walk(value: object) -> None:
+        value = getattr(value, "root", value)
+        if isinstance(value, dict):
+            if set(value) == {"user"} and isinstance(value["user"], str):
+                fields.add(value["user"])
+                return
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(node)
+    return fields
+
+
+async def _load_home_organization_facts_if_referenced(
+    user: Any,
+    expression_source: Any,
+    db: AsyncSession,
+) -> None:
+    """Attach durable HOME-organization facts only when a policy needs them.
+
+    These facts are deliberately resolved from the caller's own organization,
+    never from the table or claim organization currently being evaluated.
+    Missing/deleted homes become nulls so normal policy null semantics deny
+    access rather than raising or trusting caller-supplied values.
+    """
+    if getattr(user, _HOME_ORGANIZATION_FACTS_LOADED, False):
+        return
+
+    policies = getattr(expression_source, "policies", None)
+    if isinstance(policies, list):
+        expressions = (
+            policy.when
+            for policy in policies
+            if getattr(policy, "when", None) is not None
+        )
+        referenced = set().union(
+            *(_referenced_user_fields(expression) for expression in expressions)
+        )
+    else:
+        referenced = _referenced_user_fields(expression_source)
+    if not referenced & _HOME_ORGANIZATION_FACTS:
+        return
+
+    created_at: str | None = None
+    is_active: bool | None = None
+    home_organization_id = getattr(user, "organization_id", None)
+    if home_organization_id is not None:
+        organization = (
+            await db.execute(
+                select(Organization).where(Organization.id == home_organization_id)
+            )
+        ).scalar_one_or_none()
+        if organization is not None:
+            raw_created_at = organization.created_at
+            if isinstance(raw_created_at, datetime):
+                if raw_created_at.tzinfo is None:
+                    raw_created_at = raw_created_at.replace(tzinfo=timezone.utc)
+                created_at = raw_created_at.astimezone(timezone.utc).isoformat()
+            raw_is_active = organization.is_active
+            if isinstance(raw_is_active, bool):
+                is_active = raw_is_active
+
+    setattr(user, "organization_created_at", created_at)
+    setattr(user, "organization_is_active", is_active)
+    setattr(user, _HOME_ORGANIZATION_FACTS_LOADED, True)
+
+
 async def _resolve_claim(
     claim: CustomClaim,
     claims: dict[str, CustomClaim],
@@ -90,17 +178,23 @@ async def _resolve_claim(
     if claim.name in cache:
         return cache[claim.name]
     if claim.name in resolving:
-        cache[claim.name] = [] if claim.type == "list" else None
-        return cache[claim.name]
+        return None
 
     resolving.add(claim.name)
     try:
+        await _load_home_organization_facts_if_referenced(
+            user, claim.query.where, db
+        )
         for dependency in referenced_claim_names(claim.query.where):
             dependency_claim = claims.get(dependency)
             if dependency_claim is not None:
                 await _resolve_claim(dependency_claim, claims, user, db, resolving)
+            if dependency not in cache:
+                return None
 
         rows = await _run_claim_query(claim, claims, user, db, resolving)
+        if rows is None:
+            return None
         values = [row.get(claim.query.select) for row in rows]
         result = values if claim.type == "list" else (values[0] if values else None)
         cache[claim.name] = result
@@ -123,34 +217,36 @@ async def _run_claim_query(
     user: Any,
     db: AsyncSession,
     resolving: set[str],
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
     table_name = claim.query.table
     org_id = claim.organization_id
 
     source = await _resolve_claim_source_table(db, claim, table_name, org_id)
     if source is None:
         logger.warning(
-            "claim %r references unknown table %r in org %s; returning []",
+            "claim %r references unknown table %r in org %s; unresolved",
             claim.name,
             table_name,
             org_id,
         )
-        return []
+        return None
 
     # Strict refinement of the caller's read access: claims must NEVER expose
     # rows the user couldn't read directly from the source table. We pre-resolve
-    # any claims the source table's read policy itself depends on (a cycle
-    # back to the in-progress claim resolves to [] via the existing `resolving`
-    # set, which compiles to `IN ()` → false → fail-closed).
+    # any claims the source table's read policy itself depends on. A cycle
+    # or unresolved dependency leaves this claim unresolved as well.
     source_policies = await _load_source_policies(source, db)
+    await _load_home_organization_facts_if_referenced(user, source_policies, db)
     for dep_name in _read_policy_claim_deps(source_policies):
         dep_claim = claims.get(dep_name)
         if dep_claim is not None:
             await _resolve_claim(dep_claim, claims, user, db, resolving)
+        if dep_name not in _get_or_init_cache(user):
+            return None
     read_filter = compile_read_filter(source_policies, user)
     if read_filter is None:
-        # No rule grants read on the source table → claim resolves to [].
-        return []
+        # No rule grants read on the source table → claim is unresolved.
+        return None
 
     stmt = select(Document).where(Document.table_id == source.id, read_filter)
     if claim.query.where is not None:
@@ -163,11 +259,11 @@ async def _run_claim_query(
             stmt = stmt.where(compile_to_sql(expr, user))
         except Exception as exc:  # noqa: BLE001 - fail closed on bad claim queries
             logger.warning(
-                "claim %r WHERE failed to compile (%s); returning []",
+                "claim %r WHERE failed to compile (%s); unresolved",
                 claim.name,
                 exc,
             )
-            return []
+            return None
 
     select_key = claim.query.select
     rows = (await db.execute(stmt)).scalars().all()
@@ -225,7 +321,7 @@ async def _load_source_policies(source: Table, db: AsyncSession) -> TablePolicie
     try:
         await resolve_policy_refs(policies, repo=repo, action_domain="table")
     except (PolicyRuleNotFound, PolicyRuleDomainMismatch):
-        return TablePolicies()  # source unreadable → claim resolves to [] (fail-closed)
+        return TablePolicies()  # source unreadable → claim remains unresolved
 
     return policies
 

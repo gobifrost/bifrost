@@ -1,0 +1,12 @@
+{
+  "key": "pr:1632",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix to refresh workflow config reads after bulk imports.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1632"
+    ]
+  }
+}

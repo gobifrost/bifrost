@@ -19,6 +19,12 @@ export const POLICY_TEMPLATES: Record<string, Policy> = {
 		actions: ["read", "create", "update", "delete"],
 		when: { authority: "platform_admin" },
 	},
+	workflow_writes: {
+		name: "workflow_writes",
+		description: "Allow registered workflows to create, update, and delete rows.",
+		actions: ["create", "update", "delete"],
+		when: { authority: "workflow" },
+	},
 	own_row: {
 		name: "own_row",
 		description: "Row owner can read/update/delete",

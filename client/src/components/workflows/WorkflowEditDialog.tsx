@@ -439,7 +439,6 @@ export function WorkflowEditDialog({
 		? `${window.location.protocol}//${window.location.host}`
 		: "";
 	const endpointUrl = workflow?.id ? `${baseUrl}/api/endpoints/${workflow.id}` : "";
-	const isPublicEndpoint = publicEndpoint;
 	const apiKeyValue = displayKey || "YOUR_API_KEY";
 
 	const exampleParams = workflow?.parameters?.reduce(
@@ -457,7 +456,7 @@ export function WorkflowEditDialog({
 		{} as Record<string, unknown>,
 	) ?? {};
 
-	const curlExample = isPublicEndpoint
+	const curlExample = publicEndpoint
 		? `curl -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
   -d '${JSON.stringify(exampleParams, null, 2)}'`
@@ -465,6 +464,12 @@ export function WorkflowEditDialog({
   -H "Content-Type: application/json" \\
   -H "X-Bifrost-Key: ${apiKeyValue}" \\
   -d '${JSON.stringify(exampleParams, null, 2)}'`;
+	const curlCopyLabel = {
+		idle: "Copy cURL example",
+		copying: "Copying cURL example",
+		copied: "Copied cURL example",
+		error: "Retry cURL example copy",
+	}[curlCopyState];
 
 	return (
 		<Dialog open={open} onOpenChange={handleClose}>
@@ -969,7 +974,7 @@ export function WorkflowEditDialog({
 									</div>
 
 									{/* API Key Management - Hidden for public endpoints */}
-									{!isPublicEndpoint && (
+									{!publicEndpoint && (
 										<div className="space-y-2">
 											<Label>Workflow API Key</Label>
 											{keyError && <div role="alert" ref={keyErrorRef} tabIndex={-1} className="space-y-2 rounded-[var(--bf-radius-surface)] border border-destructive/30 p-3 text-sm text-destructive outline-none"><p>{keyError}</p><Button variant="outline" className="min-h-11" disabled={keysFetching || keysLoading || keysError} onClick={() => void handleGenerateKey()}>Retry key generation</Button></div>}
@@ -1050,24 +1055,8 @@ export function WorkflowEditDialog({
 												variant="ghost"
 												size="sm"
 												className="absolute right-2 top-2 min-h-11 bg-muted"
-												aria-label={
-													curlCopyState === "copying"
-														? "Copying cURL example"
-														: curlCopyState === "copied"
-															? "Copied cURL example"
-															: curlCopyState === "error"
-																? "Retry cURL example copy"
-																: "Copy cURL example"
-												}
-												title={
-													curlCopyState === "copying"
-														? "Copying cURL example"
-														: curlCopyState === "copied"
-															? "Copied cURL example"
-															: curlCopyState === "error"
-																? "Retry cURL example copy"
-																: "Copy cURL example"
-												}
+												aria-label={curlCopyLabel}
+												title={curlCopyLabel}
 												disabled={curlCopyState === "copying"}
 												onClick={() => void copyCurlExample()}
 											>

@@ -17,6 +17,7 @@ import { GLOBAL_TARGET } from "@/lib/authorization";
 import { WorkflowKeys } from "@/pages/settings/WorkflowKeys";
 import { Branding } from "@/pages/settings/Branding";
 import { AppEmbeddingSettings } from "@/pages/settings/AppEmbeddingSettings";
+import { MagicLoginSettings } from "@/pages/settings/MagicLoginSettings";
 import { OAuth } from "@/pages/settings/OAuth";
 import { GitHub } from "@/pages/settings/GitHub";
 import { AIModelSettings } from "@/pages/settings/AIModelSettings";
@@ -131,6 +132,12 @@ const settingsSections: SettingsSection[] = [
 				label: "Authentication",
 				icon: Shield,
 				content: OAuth,
+			},
+			{
+				value: "magic-login-links",
+				label: "Magic Login Links",
+				icon: Key,
+				content: MagicLoginSettings,
 			},
 			{
 				value: "app-embedding",

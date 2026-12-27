@@ -181,31 +181,6 @@ class TestResolveTableIdById:
         assert await ws_mod._resolve_table_id(str(table.id), user) is None
 
 
-class TestLoadPoliciesForTableByName:
-    async def test_name_lookup_skips_solution_rows(self, patched_db) -> None:
-        """Same-name `_repo/` + solution rows: the name branch must load the
-        `_repo/` row's policies (empty here), not raise MultipleResultsFound
-        and not read the solution row's policy document.
-        """
-        db = patched_db
-        org = await _make_org(db)
-        solution_id = await _make_solution(db, org)
-        name = f"customers_{uuid.uuid4().hex[:8]}"
-
-        live = _table(name, org_id=org, access=None)
-        managed = _table(
-            name,
-            org_id=org,
-            solution_id=solution_id,
-            access={"policies": [{"name": "deny-all-marker", "actions": ["read"]}]},
-        )
-        db.add_all([live, managed])
-        await db.flush()
-
-        policies = await ws_mod._load_policies_for_table(name, await _org_user(db, org))
-        assert policies == TablePolicies()
-
-
 class TestFreshTablePolicyClaims:
     """Per-table evaluation must resolve custom claims afresh.
 
@@ -235,12 +210,12 @@ class TestFreshTablePolicyClaims:
         user.claims = {"allowed_campus_ids": ["north"]}  # type: ignore[attr-defined]
         seen: list = []
 
-        async def fake_current(principal: UserPrincipal, table_id: str) -> UserPrincipal:
+        async def fake_current(principal: UserPrincipal, table_id: str):
             policy_user = ws_mod._fresh_table_policy_user(principal)
             seen.append(policy_user)
-            return policy_user
+            return policy_user, object()
 
-        async def fake_load(table_id: str, policy_user) -> TablePolicies:
+        async def fake_load(table_id: str, policy_user, table) -> TablePolicies:
             return TablePolicies.model_validate({
                 "policies": [{"name": "open-read", "actions": ["read"]}],
             })

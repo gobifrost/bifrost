@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const authFetchMock = vi.fn();
 
@@ -12,6 +12,8 @@ vi.mock("@/lib/api-client", () => ({
 
 import { ApiError } from "@/lib/api-error";
 import {
+	createRunPayloadExport,
+	downloadRunPayloadExport,
 	getRunRetention,
 	previewRunRetention,
 	startRunRetention,
@@ -24,16 +26,34 @@ const json = (body: unknown, status = 200) =>
 
 describe("run retention service", () => {
 	beforeEach(() => authFetchMock.mockReset());
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
 
 	it("loads and updates the retention settings", async () => {
 		authFetchMock
-			.mockResolvedValueOnce(json({ settings: { days: 30 } }))
-			.mockResolvedValueOnce(json({ settings: { days: null } }));
+			.mockResolvedValueOnce(
+				json({
+					settings: {
+						days: 30,
+						archive_follow_retention: true,
+					},
+				}),
+			)
+			.mockResolvedValueOnce(
+				json({
+					settings: {
+						days: null,
+						archive_follow_retention: true,
+					},
+				}),
+			);
 
 		await expect(getRunRetention()).resolves.toEqual({
-			settings: { days: 30 },
+			settings: { days: 30, archive_follow_retention: true },
 		});
-		await updateRunRetention({ days: null });
+		await updateRunRetention({ days: null, archive_follow_retention: true });
 
 		expect(authFetchMock).toHaveBeenNthCalledWith(
 			1,
@@ -43,11 +63,14 @@ describe("run retention service", () => {
 		expect(authFetchMock).toHaveBeenNthCalledWith(
 			2,
 			"/api/maintenance/run-retention/settings",
-			expect.objectContaining({ method: "PUT", body: '{"days":null}' }),
+			expect.objectContaining({
+				method: "PUT",
+				body: '{"days":null,"archive_follow_retention":true}',
+			}),
 		);
 	});
 
-	it("previews a window, omitting it to keep runs forever", async () => {
+	it("previews the full policy, omitting null windows", async () => {
 		const preview = {
 			days: 30,
 			cutoff: "2026-09-05T03:00:00Z",
@@ -59,12 +82,22 @@ describe("run retention service", () => {
 			.mockResolvedValueOnce(json(preview))
 			.mockResolvedValueOnce(json({ ...preview, days: null }));
 
-		await expect(previewRunRetention(30)).resolves.toEqual(preview);
-		await previewRunRetention(null);
+		await expect(
+			previewRunRetention({
+				days: 30,
+				payload_days: 7,
+				archive_follow_retention: false,
+				archive_days: 60,
+			}),
+		).resolves.toEqual(preview);
+		await previewRunRetention({
+			days: null,
+			archive_follow_retention: true,
+		});
 
 		expect(authFetchMock).toHaveBeenNthCalledWith(
 			1,
-			"/api/maintenance/run-retention/preview?days=30",
+			"/api/maintenance/run-retention/preview?days=30&payload_days=7&archive_follow_retention=false&archive_days=60",
 			undefined,
 		);
 		expect(authFetchMock).toHaveBeenNthCalledWith(
@@ -106,12 +139,59 @@ describe("run retention service", () => {
 		);
 	});
 
+	it("queues and downloads an archived-payload export", async () => {
+		const job = {
+			id: "job-1",
+			status: "queued",
+		};
+		const click = vi.fn();
+		authFetchMock
+			.mockResolvedValueOnce(json(job, 202))
+			.mockResolvedValueOnce(
+				new Response(new Blob(["archive"]), { status: 200 }),
+			);
+		vi.stubGlobal("URL", {
+			createObjectURL: vi.fn(() => "blob:export"),
+			revokeObjectURL: vi.fn(),
+		});
+		vi.spyOn(document, "createElement").mockReturnValue({
+			href: "",
+			download: "",
+			click,
+		} as unknown as HTMLAnchorElement);
+
+		await expect(
+			createRunPayloadExport({
+				start_date: "2026-10-01",
+				end_date: "2026-10-31",
+			}),
+		).resolves.toEqual(job);
+		await downloadRunPayloadExport("job-1", "run-payloads.jsonl.gz");
+
+		expect(authFetchMock).toHaveBeenNthCalledWith(
+			1,
+			"/api/maintenance/run-retention/export",
+			expect.objectContaining({
+				method: "POST",
+				body: '{"start_date":"2026-10-01","end_date":"2026-10-31"}',
+			}),
+		);
+		expect(authFetchMock).toHaveBeenNthCalledWith(
+			2,
+			"/api/maintenance/run-retention/export/job-1",
+		);
+		expect(click).toHaveBeenCalledOnce();
+	});
+
 	it("rejects with the status and the server's reason", async () => {
 		authFetchMock.mockResolvedValueOnce(
 			json({ detail: "days must be at least 30" }, 422),
 		);
 
-		const error = await updateRunRetention({ days: 7 }).catch(
+		const error = await updateRunRetention({
+			days: 7,
+			archive_follow_retention: true,
+		}).catch(
 			(caught: unknown) => caught,
 		);
 

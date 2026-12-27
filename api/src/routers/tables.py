@@ -52,6 +52,9 @@ from src.models.contracts.tables import (
     DocumentBatchCreateResponse,
     DocumentBatchDeleteRequest,
     DocumentBatchDeleteResponse,
+    DocumentCountRequest,
+    DocumentFilteredCountResponse,
+    DocumentCountByResponse,
     DocumentCountResponse,
     DocumentCreate,
     DocumentListResponse,
@@ -755,7 +758,9 @@ async def count_documents(
     count endpoint.
     """
     table = await get_table_or_404(ctx, table_id, scope=scope)
-    return await count_table_documents(ctx.db, table, ctx.user)
+    result = await count_table_documents(ctx.db, table, ctx.user)
+    assert isinstance(result, DocumentFilteredCountResponse)
+    return DocumentCountResponse(count=result.count)
 
 
 @router.get(
@@ -836,6 +841,18 @@ async def delete_document(
         await delete_table_document(ctx.db, table, ctx.user, doc_id=doc_id)
     except TableWriteError as exc:
         raise _table_write_http_error(exc) from exc
+
+
+@router.post("/{table_id}/documents/count")
+async def count_filtered_documents(
+    table_id: str,
+    body: DocumentCountRequest,
+    ctx: Context,
+    scope: str | None = Query(None),
+) -> DocumentFilteredCountResponse | DocumentCountByResponse:
+    """Count readable documents, optionally grouped by one scalar field."""
+    table = await get_table_or_404(ctx, table_id, scope=scope)
+    return await count_table_documents(ctx.db, table, ctx.user, body.where, group_by=body.group_by)
 
 
 @router.post(

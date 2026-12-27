@@ -18,6 +18,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from bifrost._context import collect_worker_secrets
+from bifrost.models import ThreadTrigger
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -160,6 +163,9 @@ class ExecutionContext:
     # executions created before this field existed or without a proven origin.
     execution_origin: str = field(default="unknown")
     agent_id: str | None = field(default=None)
+    # Trusted conversation turn supplied only when an agent directly launches
+    # a workflow tool. It is intentionally not inherited by nested workflows.
+    thread_trigger: ThreadTrigger | None = field(default=None)
     # Current original-user authority, resolved by the runtime authorizer.
     # It is separate from the effective actor's is_platform_admin fact.
     original_user_is_platform_admin: bool = field(default=False)
@@ -207,7 +213,6 @@ class ExecutionContext:
     roi: ROIContext = field(default_factory=ROIContext)
 
     # ==================== WORKFLOW STATE (private) ====================
-    _integration_cache: dict = field(default_factory=dict)
     _integration_calls: list = field(default_factory=list)
     _dynamic_secrets: set[str] = field(default_factory=set, repr=False)
     _scope_override: str | None = field(default=None, repr=False)
@@ -358,7 +363,7 @@ class ExecutionContext:
         _register_dynamic_secret() (called by SDK modules like
         integrations.get() and config.get()).
         """
-        return set(self._dynamic_secrets)
+        return self._dynamic_secrets | collect_worker_secrets()
 
     def _register_dynamic_secret(self, value: str | None) -> None:
         """Register a dynamically obtained secret value for output scrubbing."""

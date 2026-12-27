@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.models.contracts.agents import AGENT_PROMPT_MAX_LENGTH
 from src.models.contracts.executions import AIUsagePublicSimple, AIUsageTotalsSimple
@@ -124,16 +124,30 @@ class AgentRunCreateRequest(BaseModel):
 
 
 class AgentRunEnqueueRequest(BaseModel):
-    agent_name: str
+    agent_name: str | None = Field(default=None, min_length=1, max_length=255)
     input: dict | None = None
     output_schema: dict | None = None
     run_as: UUID | None = Field(default=None, description=_RUN_AS_DESCRIPTION)
+    message_id: UUID | None = None
+    respondent_user_id: UUID | None = None
+    reply_workflow_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self) -> "AgentRunEnqueueRequest":
+        if self.agent_name is None and self.message_id is None:
+            raise ValueError("agent_name is required unless message_id is provided")
+        if self.message_id is None and (
+            self.respondent_user_id is not None or self.reply_workflow_id is not None
+        ):
+            raise ValueError("respondent_user_id and reply_workflow_id require message_id")
+        return self
 
 
 class AgentRunEnqueueResponse(BaseModel):
     run_id: UUID
     status: Literal["queued"] = "queued"
     run_as_user_id: UUID | None = None
+    receipt_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AgentRunRerunResponse(BaseModel):

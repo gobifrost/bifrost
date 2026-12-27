@@ -35,9 +35,6 @@ from src.services.solutions.storage import SolutionStorage
 logger = logging.getLogger(__name__)
 
 
-RECONCILE_COMMIT_EVERY = 200
-
-
 def _empty_stats() -> dict[str, int]:
     return {"added": 0, "updated": 0, "removed": 0, "unchanged": 0, "failed": 0}
 
@@ -52,13 +49,18 @@ async def _reconcile_scope(
     stats: dict[str, int],
     label: str,
 ) -> None:
-    """Heal one scope. Each object is handled on its own; batches commit as they go."""
+    """Heal one scope. Each object is read with no transaction open, then written in its own.
+
+    Reading a whole scope can take minutes. A transaction held open across those
+    reads is closed by a database idle-in-transaction timeout, and every later
+    write in the run then fails with it.
+    """
+    await db.commit()  # the caller's read of the index opened a transaction
     listing = {
         path: meta
         for path, meta in (await store.list_with_metadata("")).items()
         if is_tracked_path(path)
     }
-    pending = 0
     for path, meta in sorted(listing.items()):
         known = path in indexed
         observed = indexed.get(path)
@@ -75,15 +77,13 @@ async def _reconcile_scope(
                 stats["unchanged"] += 1
                 continue
             await write(path, body, content_hash, observed, known)
+            await db.commit()
         except Exception:
+            await db.rollback()
             stats["failed"] += 1
             logger.warning("Could not reconcile %s %s; leaving its row for the next run", label, path, exc_info=True)
             continue
         stats["updated" if known else "added"] += 1
-        pending += 1
-        if pending >= RECONCILE_COMMIT_EVERY:
-            await db.commit()
-            pending = 0
 
     for path in sorted(set(indexed) - set(listing)):
         await remove(path, indexed[path])
@@ -100,8 +100,8 @@ async def reconcile_file_index(
 
     Returns ``{"workspace": stats, "solutions": stats}`` where each stats dict
     counts ``added``, ``updated``, ``removed``, ``unchanged`` and ``failed``.
-    Objects are handled one at a time and committed in batches, so one bad
-    object or install never discards the rest of the run, and reconciled writes
+    Objects are handled and committed one at a time, so one bad object or
+    install never discards the rest of the run, and reconciled writes
     never overwrite a row a user changed after the reconciler read the object.
     """
     service = FileIndexService(db, repo_storage)

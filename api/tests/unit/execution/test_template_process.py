@@ -12,6 +12,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from base64 import b64encode
 from contextlib import suppress
 from pathlib import Path
 
@@ -378,6 +379,172 @@ class TestTemplateProcessFork:
             template.shutdown()
 
 
+def test_forked_child_logs_execution_id_with_worker_prefix_and_redaction(capfd):
+    template = TemplateProcess()
+    template.start()
+    worker_id = "child-log-test"
+    execution_id = "11111111-1111-4111-8111-111111111111"
+    secret = "synthetic-child-log-token"
+    code = b'import os\nraise TypeError(os.environ["BIFROST_ACCESS_TOKEN"])'
+    try:
+        _, work_queue, result_queue = template.fork(worker_id=worker_id)
+        try:
+            work_queue.put((execution_id, {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": secret,
+                "name": "failing-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+            assert work_queue.deadline_stage() == "returning_result"
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is False
+    assert result["error_type"] == "TypeError"
+    stderr = capfd.readouterr().err
+    error_line, = (line for line in stderr.splitlines() if "Execution error: failing-script" in line)
+    assert error_line.startswith(f"[{worker_id}] ERROR - ")
+    assert error_line.count(f"[{worker_id}]") == 1
+    assert "TypeError: [REDACTED]" in stderr
+    assert secret not in stderr
+    assert error_line.count(f"execution_id={execution_id}") == 1
+    stages = (
+        "work received",
+        "preparing workspace modules",
+        "SDK context ready",
+    )
+    assert [line for line in stderr.splitlines() if "Execution startup:" in line] == [
+        f"[{worker_id}] INFO - Execution startup: {stage} execution_id={execution_id}"
+        for stage in stages
+    ]
+    assert all("Execution startup:" not in log["message"] for log in result["logs"])
+
+
+def test_forked_child_logs_http_client_warnings_but_not_each_request(capfd):
+    template = TemplateProcess()
+    template.start()
+    # Scripts get a wrapped logging module, so log through httpx's own logger as
+    # the SDK's requests do.
+    code = (
+        b'import httpx\n'
+        b'httpx._client.logger.info("HTTP Request: synthetic-request-line")\n'
+        b'httpx._client.logger.warning("synthetic-httpx-warning")\n'
+        b'raise TypeError("done")'
+    )
+    try:
+        _, work_queue, result_queue = template.fork(worker_id="child-httpx-log-test")
+        try:
+            work_queue.put(("22222222-2222-4222-8222-222222222222", {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": "synthetic-httpx-log-token",
+                "name": "httpx-log-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is False
+    stderr = capfd.readouterr().err
+    assert "synthetic-httpx-warning" in stderr
+    assert "synthetic-request-line" not in stderr
+
+
+def test_forked_child_redacts_long_secret_in_correlation_field(capfd):
+    template = TemplateProcess()
+    template.start()
+    execution_id = "11111111-1111-4111-8111-111111111111"
+    secret = "qZ8v" + "synthetic-token-value" * 20
+    code = (
+        b'import logging, os\n'
+        b'from src.services.execution import engine\n'
+        b'engine.write_log = lambda **kwargs: None\n'
+        b'logging.getLogger(__name__).warning("Workflow correlation", '
+        b'extra={"user_id": os.environ["BIFROST_ACCESS_TOKEN"]})'
+    )
+    try:
+        _, work_queue, result_queue = template.fork(worker_id="correlation-test")
+        try:
+            work_queue.put((execution_id, {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": secret,
+                "name": "correlation-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is True
+    stderr = capfd.readouterr().err
+    assert secret[:4] not in stderr
+    assert "Workflow correlation user_id=[REDACTED]" in stderr
+
+
+def test_forked_child_redacts_multiline_secret_in_log_with_execution_id(capfd):
+    template = TemplateProcess()
+    template.start()
+    execution_id = "11111111-1111-4111-8111-111111111111"
+    secret = "qZ8vK7mN\n4sX9tJ6p"
+    code = (
+        'import logging, os\n'
+        'from src.services.execution import engine\n'
+        'engine.write_log = lambda **kwargs: None\n'
+        'logging.getLogger(__name__).warning("Workflow credential %s", '
+        'os.environ["BIFROST_ACCESS_TOKEN"], '
+        f'extra={{"execution_id": {execution_id!r}}})'
+    ).encode()
+    try:
+        _, work_queue, result_queue = template.fork(worker_id="multiline-log-test")
+        try:
+            work_queue.put((execution_id, {
+                "caller": {
+                    "user_id": "00000000-0000-0000-0000-000000000001",
+                    "email": "engine@bifrost.internal",
+                    "name": "Bifrost Engine",
+                },
+                "engine_token": secret,
+                "name": "multiline-log-script",
+                "code": b64encode(code).decode("ascii"),
+            }))
+            result = result_queue.get(timeout=5.0)
+        finally:
+            work_queue.close()
+            result_queue.close()
+    finally:
+        template.shutdown()
+
+    assert result["success"] is True
+    stderr = capfd.readouterr().err
+    assert secret not in stderr
+    for part in secret.splitlines():
+        for offset in range(len(part) - 3):
+            assert part[offset:offset + 4] not in stderr
+    assert f"Workflow credential [REDACTED] execution_id={execution_id}" in stderr
+
+
 class TestTemplateProcessCrashRecovery:
     """Tests for template crash detection."""
 
@@ -472,7 +639,7 @@ class TestForkPerformance:
             start = time.monotonic()
             for i in range(10):
                 child_pid, work_queue, result_queue = template.fork(
-                    worker_id=f"mem-{i}", persistent=True,
+                    worker_id=f"mem-{i}",
                 )
                 children.append((child_pid, work_queue, result_queue))
             fork_all_ms = (time.monotonic() - start) * 1000

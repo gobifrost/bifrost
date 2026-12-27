@@ -1,5 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderWithProviders, screen, waitFor } from "@/test-utils";
+import { render } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	act,
+	renderWithProviders,
+	screen,
+	userEvent,
+	waitFor,
+} from "@/test-utils";
 import { Login } from "./Login";
 import {
 	getAuthStatus,
@@ -11,13 +19,18 @@ import {
 const login = vi.fn();
 const loginWithMfa = vi.fn();
 const loginWithPasskey = vi.fn();
+const isAuthenticated = vi.fn(() => false);
+
+afterEach(() => {
+	isAuthenticated.mockReset();
+});
 
 vi.mock("@/contexts/AuthContext", () => ({
 	useAuth: () => ({
 		login,
 		loginWithMfa,
 		loginWithPasskey,
-		isAuthenticated: false,
+		isAuthenticated: isAuthenticated(),
 		isLoading: false,
 	}),
 }));
@@ -59,6 +72,57 @@ const preferredStatus = {
 	auto_redirect_to_sso: true,
 	default_sso_provider: "microsoft" as const,
 };
+
+it("opens the return destination once while its loader is pending", async () => {
+	vi.mocked(getAuthStatus).mockResolvedValue({
+		...preferredStatus,
+		auto_redirect_to_sso: false,
+		passkey_login_enabled: false,
+	});
+	login.mockImplementationOnce(async () => {
+		isAuthenticated.mockReturnValue(true);
+		return { success: true };
+	});
+	let finishLoad!: () => void;
+	const pending = new Promise<void>((resolve) => {
+		finishLoad = resolve;
+	});
+	const loadApp = vi.fn(() => pending);
+	const destination = "/apps/portal/approvals/42?view=pending";
+	const router = createMemoryRouter(
+		[
+			{ path: "/login", element: <Login /> },
+			{
+				path: "/apps/:slug/*",
+				loader: loadApp,
+				element: <h1>Approval 42</h1>,
+			},
+		],
+		{
+			initialEntries: [
+				`/login?returnTo=${encodeURIComponent(destination)}#decision`,
+			],
+		},
+	);
+
+	render(<RouterProvider router={router} />);
+	const user = userEvent.setup();
+	await user.type(await screen.findByLabelText("Email"), "admin@example.com");
+	await user.type(screen.getByLabelText("Password"), "password");
+	await user.click(screen.getByRole("button", { name: /^Sign In$/ }));
+	await screen.findByText("Signing you in…");
+	await act(async () => finishLoad());
+
+	expect(
+		await screen.findByRole("heading", { name: "Approval 42" }),
+	).toBeVisible();
+	expect(loadApp).toHaveBeenCalledOnce();
+	expect(router.state.location).toMatchObject({
+		pathname: "/apps/portal/approvals/42",
+		search: "?view=pending",
+		hash: "#decision",
+	});
+});
 
 describe("Login preferred SSO redirect", () => {
 	beforeEach(() => {

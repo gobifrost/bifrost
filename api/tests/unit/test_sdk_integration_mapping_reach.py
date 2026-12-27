@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import event
 
 from shared.builtin_roles import (
     PLATFORM_OPERATOR_PERMISSIONS,
@@ -14,6 +15,7 @@ from shared.builtin_roles import (
     USER_ROLE_ID,
 )
 from shared.sdk_integrations import (
+    get_sdk_integration_dict,
     get_sdk_integration_mapping_dict,
     list_sdk_integration_mappings,
 )
@@ -96,7 +98,43 @@ async def world(db_session):
             )
         )
     await db_session.flush()
-    return {"a": org_a.id, "b": org_b.id, "name": integration.name}
+    return {"a": org_a.id, "b": org_b.id, "name": integration.name, "id": integration.id}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("instance", [None, "branch"])
+async def test_sdk_point_read_loads_only_the_requested_mapping(db_session, world, instance):
+    if instance:
+        branch = Integration(
+            name=f"branch-{uuid4().hex}", parent_integration_id=world["id"],
+            instance_key=instance, instance_name="Branch",
+        )
+        db_session.add(branch)
+        await db_session.flush()
+        db_session.add_all([
+            IntegrationMapping(integration_id=branch.id, organization_id=world[key], entity_id=f"branch-{key}")
+            for key in ("a", "b")
+        ])
+        await db_session.flush()
+    db_session.expunge_all()
+    loaded: list[str] = []
+
+    def record_mapping(session, obj):
+        if isinstance(obj, IntegrationMapping):
+            loaded.append(obj.entity_id)
+
+    caller = _person(_ctx(home=world["a"], base=frozenset({"integrations.read"})))
+    event.listen(db_session.sync_session, "loaded_as_persistent", record_mapping)
+    try:
+        item = await get_sdk_integration_dict(
+            db_session, name=world["name"], org_id=world["a"], instance=instance, caller=caller,
+        )
+    finally:
+        event.remove(db_session.sync_session, "loaded_as_persistent", record_mapping)
+
+    expected = "branch-a" if instance else "ent-a"
+    assert item is not None and item["entity_id"] == expected
+    assert loaded == [expected]
 
 
 async def _entities(db_session, world, caller: Caller) -> set[str]:

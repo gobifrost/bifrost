@@ -407,10 +407,13 @@ class WorkspaceBundlePlanner:
                                     "unchanged" if existing_hash == sha256 else "conflict"),
                     match_key=relative, group_key=_file_group(relative),
                 ))
-        # Declared connections become never-clobber global integration shells:
-        # an existing integration means nothing changes, a missing one is
-        # created with empty credentials for the admin to fill in.
+        # Integration declarations become never-clobber global shells. MCP
+        # declarations are portable requirements too, but their templates are
+        # administered separately and must never be misrepresented as an
+        # Integration create in the workspace review.
         for decl in projection.connection_schemas:
+            if decl.get("kind", "integration") != "integration":
+                continue
             name = str(decl.get("integration_name") or "")
             if not name:
                 continue

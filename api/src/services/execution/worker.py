@@ -132,6 +132,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
 
     This is the core execution logic, isolated in the worker process.
     """
+    from src.services.execution.worker_stage import Stage, report
     from src.sdk.context import Caller, Organization
     from src.services.execution.engine import ExecutionRequest, execute
     from src.models.enums import ExecutionStatus
@@ -166,6 +167,9 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
         )
 
     try:
+        startup_log_ids = {"execution_id": execution_id}
+        report(Stage.PREPARING_MODULES)
+        logger.info("Execution startup: preparing workspace modules", extra=startup_log_ids)
         # The shared execution boundary owns cache freshness so direct callers
         # and alternate worker paths cannot inherit stale workspace imports.
         # This must run after Solution context activation because resolution is
@@ -212,10 +216,14 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
                 try:
                     from src.core.module_cache_sync import get_module_sync
 
+                    report(Stage.READING_SOURCE)
+                    logger.info("Execution startup: reading workflow source", extra=startup_log_ids)
                     cached = get_module_sync(file_path)
                     if cached:
                         loaded_code = cached["content"]
                         code_hash = _verify_entry_source(loaded_code, context_data)
+                        report(Stage.LOADING_MODULE)
+                        logger.info("Execution startup: loading workflow module", extra=startup_log_ids)
                         workflow_func, metadata, load_error = load_workflow_from_db(
                             code=loaded_code,
                             path=file_path,
@@ -270,6 +278,13 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
             from bifrost._execution_context import EventContext
             event_ctx = EventContext(**event_dict)
 
+        thread_trigger = None
+        thread_trigger_data = context_data.get("thread_trigger")
+        if thread_trigger_data is not None:
+            from bifrost.models import ThreadTrigger
+
+            thread_trigger = ThreadTrigger.model_validate(thread_trigger_data)
+
         # Build execution request
         request = ExecutionRequest(
             execution_id=execution_id,
@@ -296,6 +311,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
             is_agent=context_data.get("is_agent", False),
             execution_origin=context_data.get("execution_origin", "unknown"),
             agent_id=context_data.get("agent_id"),
+            thread_trigger=thread_trigger,
             original_user_is_platform_admin=context_data.get(
                 "original_user_is_platform_admin", False
             ),
@@ -328,6 +344,7 @@ async def run_execution(execution_id: str, context_data: dict[str, Any]) -> dict
             "roi": exec_result.roi,
             "error_message": exec_result.error_message,
             "error_type": exec_result.error_type,
+            "details": exec_result.details,
             "cached": exec_result.cached,
             "cache_expires_at": exec_result.cache_expires_at,
             "execution_context": exec_result.execution_context,

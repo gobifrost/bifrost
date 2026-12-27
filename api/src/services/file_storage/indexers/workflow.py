@@ -6,6 +6,7 @@ decorators without importing the module.
 """
 
 import ast
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -15,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.log_safety import log_safe
 from src.models import Workflow
+
+from ..ast_parser import ast_value_to_python, parse_decorator
 
 logger = logging.getLogger(__name__)
 
@@ -40,57 +43,6 @@ class WorkflowIndexer:
     def set_prefetch_cache(self, cache: dict[tuple[str, str], Workflow]) -> None:
         """Set a prefetch cache of {(path, function_name): Workflow} to avoid per-function DB lookups."""
         self._prefetch_cache = cache
-
-    async def extract_metadata(
-        self,
-        path: str,
-        content: bytes,
-    ) -> dict[str, Any] | None:
-        """
-        Extract workflow metadata from Python file content.
-
-        This is a quick scan to detect if the file contains SDK decorators,
-        used for entity type detection.
-
-        Args:
-            path: File path
-            content: File content bytes
-
-        Returns:
-            Metadata dict if workflows/providers found, None otherwise
-        """
-        try:
-            content_str = content.decode("utf-8", errors="replace")
-        except Exception:
-            return None
-
-        # Fast regex check - if no decorator-like patterns, skip AST parsing
-        if (
-            "@workflow" not in content_str
-            and "@data_provider" not in content_str
-            and "@tool" not in content_str
-            and "@service" not in content_str
-        ):
-            return None
-
-        # AST verification - confirm decorators are actually used
-        try:
-            tree = ast.parse(content_str)
-        except SyntaxError:
-            return None
-
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-
-            for decorator in node.decorator_list:
-                decorator_info = self._parse_decorator(decorator)
-                if decorator_info:
-                    decorator_name, _ = decorator_info
-                    if decorator_name in ("workflow", "data_provider", "tool", "service"):
-                        return {"has_decorators": True}
-
-        return None
 
     async def index_python_file(
         self,
@@ -133,7 +85,7 @@ class WorkflowIndexer:
                 continue
 
             for decorator in node.decorator_list:
-                decorator_info = self._parse_decorator(decorator)
+                decorator_info = parse_decorator(decorator)
                 if not decorator_info:
                     continue
 
@@ -395,44 +347,6 @@ class WorkflowIndexer:
 
     # ==================== AST PARSING HELPERS ====================
 
-    def _parse_decorator(self, decorator: ast.AST) -> tuple[str, dict[str, Any]] | None:
-        """
-        Parse a decorator AST node to extract name and keyword arguments.
-
-        Returns:
-            Tuple of (decorator_name, kwargs_dict) or None if not a workflow/provider decorator
-        """
-        # Handle @workflow (no parentheses)
-        if isinstance(decorator, ast.Name):
-            if decorator.id in ("workflow", "tool", "data_provider", "service"):
-                return decorator.id, {}
-            return None
-
-        # Handle @workflow(...) (with parentheses)
-        if isinstance(decorator, ast.Call):
-            if isinstance(decorator.func, ast.Name):
-                decorator_name = decorator.func.id
-            elif isinstance(decorator.func, ast.Attribute):
-                # Handle module.workflow (e.g., bifrost.workflow)
-                decorator_name = decorator.func.attr
-            else:
-                return None
-
-            if decorator_name not in ("workflow", "tool", "data_provider", "service"):
-                return None
-
-            # Extract keyword arguments
-            kwargs = {}
-            for keyword in decorator.keywords:
-                if keyword.arg:
-                    value = self._ast_value_to_python(keyword.value)
-                    if value is not None:
-                        kwargs[keyword.arg] = value
-
-            return decorator_name, kwargs
-
-        return None
-
     def extract_parameters_from_source(
         self,
         source: str | bytes,
@@ -475,27 +389,22 @@ class WorkflowIndexer:
                 )
         return None
 
-    def _ast_value_to_python(self, node: ast.AST) -> Any:
-        """Convert an AST node to a Python value."""
-        if isinstance(node, ast.Constant):
-            return node.value
-        elif isinstance(node, ast.List):
-            return [self._ast_value_to_python(elt) for elt in node.elts]
-        elif isinstance(node, ast.Dict):
-            return {
-                self._ast_value_to_python(k): self._ast_value_to_python(v)
-                for k, v in zip(node.keys, node.values)
-                if k is not None
-            }
-        elif isinstance(node, ast.Name):
-            # Handle True, False, None
-            if node.id == "True":
-                return True
-            elif node.id == "False":
-                return False
-            elif node.id == "None":
-                return None
-        return None
+    @staticmethod
+    def _static_parameter_default(node: ast.expr | None) -> Any:
+        """Return a literal default only when it can be stored in the parameter schema."""
+        if node is None:
+            return None
+        try:
+            value = ast.literal_eval(node)
+        except ValueError:
+            # Dynamic defaults are evaluated only by the workflow runtime.
+            return None
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError):
+            # The runtime can still use defaults the JSON schema cannot store.
+            return None
+        return value
 
     def _extract_parameters_from_ast(
         self,
@@ -511,12 +420,15 @@ class WorkflowIndexer:
         parameters: list[dict[str, Any]] = []
         args = func_node.args
 
-        # Get defaults - they align with the end of the args list
-        defaults = args.defaults
-        num_defaults = len(defaults)
-        num_args = len(args.args)
+        positional = [*args.posonlyargs, *args.args]
+        defaults: list[ast.expr | None] = [None] * (len(positional) - len(args.defaults))
+        defaults.extend(args.defaults)
+        # Match defaults across the full signature before omitting inputs that
+        # the execution engine cannot supply by keyword.
+        arguments = list(zip(positional, defaults, strict=True))[len(args.posonlyargs):]
+        arguments.extend(zip(args.kwonlyargs, args.kw_defaults, strict=True))
 
-        for i, arg in enumerate(args.args):
+        for arg, default_node in arguments:
             param_name = arg.arg
 
             # Skip 'self', 'cls', and context parameters
@@ -530,14 +442,10 @@ class WorkflowIndexer:
                     continue
 
             # Determine if parameter has a default
-            default_index = i - (num_args - num_defaults)
-            has_default = default_index >= 0
+            has_default = default_node is not None
 
             # Get default value
-            default_value = None
-            if has_default:
-                default_node = defaults[default_index]
-                default_value = self._ast_value_to_python(default_node)
+            default_value = self._static_parameter_default(default_node)
 
             # Determine type from annotation
             ui_type = "string"
@@ -650,7 +558,7 @@ class WorkflowIndexer:
             if not member_name or member_name.startswith("_") or value_node is None:
                 continue
 
-            value = self._ast_value_to_python(value_node)
+            value = ast_value_to_python(value_node)
             if value is not None:
                 values.append(value)
 
@@ -897,10 +805,10 @@ class WorkflowIndexer:
         if isinstance(slice_node, ast.Tuple):
             return [
                 value
-                for value in (self._ast_value_to_python(elt) for elt in slice_node.elts)
+                for value in (ast_value_to_python(elt) for elt in slice_node.elts)
                 if value is not None
             ]
-        value = self._ast_value_to_python(slice_node)
+        value = ast_value_to_python(slice_node)
         return [value] if value is not None else []
 
     def _infer_literal_type(self, slice_node: ast.AST) -> str:

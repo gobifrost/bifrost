@@ -75,6 +75,8 @@ vi.mock("@/services/dataProviders", () => ({
 import { FieldConfigDialog } from "./FieldConfigDialog";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 
+const previewContext = { workflow: {}, query: {}, field: {} };
+
 function renderDialog(overrides: Record<string, unknown> = {}) {
 	const onClose = vi.fn();
 	const onSave = vi.fn();
@@ -84,6 +86,8 @@ function renderDialog(overrides: Record<string, unknown> = {}) {
 				open={true}
 				onClose={onClose}
 				onSave={onSave}
+				allFieldNames={[]}
+				previewContext={previewContext}
 				{...overrides}
 			/>
 		</ThemeProvider>,
@@ -168,6 +172,32 @@ describe("FieldConfigDialog — save flow", () => {
 			type: "text",
 			required: false,
 		});
+	});
+
+	it("keeps settings the dialog does not show when a label is edited", async () => {
+		const field = {
+			name: "owner",
+			label: "Owner",
+			type: "select",
+			required: true,
+			validation: { pattern: "^[a-z]+$" },
+			data_provider_id: "provider-1",
+			auto_fill: { email: "contact.email" },
+		};
+		const { user, onSave } = renderDialog({ field });
+
+		const label = screen.getByLabelText(/^label \*/i);
+		await user.clear(label);
+		await user.type(label, "Account Owner");
+		await user.click(screen.getByRole("button", { name: /save|update/i }));
+
+		expect(onSave).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				label: "Account Owner",
+				validation: field.validation,
+				auto_fill: field.auto_fill,
+			}),
+		);
 	});
 
 	it("does not save when the visibility expression is invalid", async () => {
@@ -267,6 +297,8 @@ it("starts each palette opening with its chosen type and a fresh field draft", a
 				defaultType={defaultType}
 				onClose={() => {}}
 				onSave={onSave}
+				allFieldNames={[]}
+				previewContext={previewContext}
 			/>
 		</ThemeProvider>
 	);
@@ -317,5 +349,23 @@ describe("FieldConfigDialog — context sheet", () => {
 			screen.queryByRole("dialog", { name: "Context & Helpers" }),
 		).not.toBeInTheDocument();
 		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("offers the JSX template examples in the sheet only for HTML fields", async () => {
+		const { user } = renderDialog({ defaultType: "html" });
+		await user.click(screen.getByRole("button", { name: "Context" }));
+		expect(
+			within(
+				screen.getByRole("dialog", { name: "Context & Helpers" }),
+			).getByText("JSX Template Examples"),
+		).toBeInTheDocument();
+	});
+
+	it("leaves the JSX template examples out for other field types", async () => {
+		const { user } = renderDialog({ defaultType: "text" });
+		await user.click(screen.getByRole("button", { name: "Context" }));
+		expect(
+			screen.queryByText("JSX Template Examples"),
+		).not.toBeInTheDocument();
 	});
 });

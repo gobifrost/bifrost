@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
+from shared.models import UtcQueryDatetime
 from src.core.auth import Context, CurrentActiveUser
 from src.core.db_deps import DbSession
 from src.models.contracts.events import (
@@ -93,6 +94,92 @@ async def _require_event_source(
     return caller
 
 
+async def _load_event_source(
+    db: DbSession,
+    user: CurrentActiveUser,
+    source_id: UUID,
+    permission: str,
+    *,
+    with_details: bool = False,
+) -> tuple[EventSource, "Caller"]:
+    """Load an EventSource and authorize the caller on it, or raise 404/403."""
+    from src.repositories.events import EventSourceRepository
+
+    repo = EventSourceRepository(db)
+    source = (
+        await repo.get_by_id_with_details(source_id)
+        if with_details
+        else await repo.get_by_id(source_id)
+    )
+    if not source:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event source not found",
+        )
+    return source, await _require_event_source(db, user, source, permission)
+
+
+async def _load_event_subscription(
+    db: DbSession,
+    user: CurrentActiveUser,
+    source_id: UUID,
+    subscription_id: UUID,
+    permission: str,
+) -> EventSubscription:
+    """Authorize the caller on the source, then load its subscription or raise 404."""
+    await _load_event_source(db, user, source_id, permission)
+    result = await db.execute(
+        select(EventSubscription)
+        .options(joinedload(EventSubscription.workflow), joinedload(EventSubscription.agent))
+        .where(
+            EventSubscription.id == subscription_id,
+            EventSubscription.event_source_id == source_id,
+        )
+    )
+    subscription = result.unique().scalar_one_or_none()
+    if not subscription:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Subscription not found",
+        )
+    return subscription
+
+
+async def _load_event(
+    db: DbSession,
+    user: CurrentActiveUser,
+    event_id: UUID,
+    permission: str,
+) -> tuple[Event, EventSource]:
+    """Load an Event and authorize the caller on its source, or raise 404/403."""
+    result = await db.execute(
+        select(Event)
+        .options(joinedload(Event.event_source))
+        .where(Event.id == event_id)
+    )
+    event = result.unique().scalar_one_or_none()
+    if not event or event.event_source is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    await _require_event_source(db, user, event.event_source, permission)
+    return event, event.event_source
+
+
+async def _reload_event_source(db: DbSession, source_id: UUID) -> EventSource:
+    """Re-read a source after a write, with the relationships its response needs."""
+    result = await db.execute(
+        select(EventSource)
+        .options(
+            joinedload(EventSource.webhook_source).joinedload(
+                WebhookSource.integration
+            ),
+            joinedload(EventSource.schedule_source),
+            joinedload(EventSource.organization),
+        )
+        .where(EventSource.id == source_id)
+    )
+    return result.unique().scalar_one()
+
+
 async def _require_event_target(
     db: DbSession,
     user: CurrentActiveUser,
@@ -140,8 +227,6 @@ async def _build_event_source_response(
 ) -> EventSourceResponse:
     """Build EventSourceResponse from ORM model with computed fields."""
     from src.repositories.events import EventRepository, EventSubscriptionRepository
-    from src.services.webhooks.registry import get_adapter_registry
-    from src.services.webhooks.signing_secret import signing_secret_set
 
     # Get subscription count
     sub_repo = EventSubscriptionRepository(db)
@@ -153,6 +238,17 @@ async def _build_event_source_response(
         source.id,
         since=datetime.now(timezone.utc) - timedelta(hours=24),
     )
+
+    return await _format_event_source_response(
+        source, subscription_count=subscription_count, event_count_24h=event_count_24h
+    )
+
+
+async def _format_event_source_response(
+    source: EventSource, *, subscription_count: int, event_count_24h: int
+) -> EventSourceResponse:
+    from src.services.webhooks.registry import get_adapter_registry
+    from src.services.webhooks.signing_secret import signing_secret_set
 
     # Build webhook response if applicable
     webhook_response = None
@@ -279,6 +375,36 @@ async def _build_event_subscription_response(
         created_by=subscription.created_by,
         created_at=subscription.created_at,
         updated_at=subscription.updated_at,
+    )
+
+
+async def _build_event_response(
+    event: Event,
+    source: EventSource,
+    db: DbSession,
+) -> EventResponse:
+    """Build EventResponse from ORM model with its delivery counts."""
+    from src.repositories.events import EventDeliveryRepository
+
+    deliveries = await EventDeliveryRepository(db).get_by_event(event.id)
+    return EventResponse(
+        id=event.id,
+        event_source_id=event.event_source_id,
+        event_source_name=source.name,
+        event_type=event.event_type,
+        received_at=event.received_at,
+        headers=event.headers,
+        data=event.data,
+        source_ip=event.source_ip,
+        status=event.status,
+        delivery_count=len(deliveries),
+        success_count=sum(
+            1 for d in deliveries if d.status == EventDeliveryStatus.SUCCESS
+        ),
+        failed_count=sum(
+            1 for d in deliveries if d.status == EventDeliveryStatus.FAILED
+        ),
+        created_at=event.created_at,
     )
 
 
@@ -437,11 +563,10 @@ def _validate_schedule_config(cron_expression: str, timezone_name: str) -> None:
 async def _resolve_webhook_integration(
     db: DbSession,
     caller: "Caller",
-    source: EventSource,
-    adapter: Any,
+    organization_id: UUID | None,
     integration_id: UUID | None,
 ) -> Any | None:
-    """Resolve the auth object an adapter's subscribe/unsubscribe call needs."""
+    """Resolve the auth object an adapter call needs; ValueError if it cannot be."""
     from src.services.webhooks.auth import (
         build_webhook_integration_credentials,
         resolve_webhook_integration_auth,
@@ -450,7 +575,7 @@ async def _resolve_webhook_integration(
     if integration_id is None:
         return None
     credentials = await build_webhook_integration_credentials(
-        db, caller, integration_id, source.organization_id
+        db, caller, integration_id, organization_id
     )
     return await resolve_webhook_integration_auth(credentials)
 
@@ -478,7 +603,7 @@ async def _resubscribe_webhook_on_change(
     from src.services.webhooks.signing_secret import carry_signing_secret, uses_signing_secret
 
     new_integration = await _resolve_webhook_integration(
-        db, caller, source, adapter, new_integration_id
+        db, caller, source.organization_id, new_integration_id
     )
     try:
         subscribe_result = await adapter.subscribe(
@@ -496,7 +621,7 @@ async def _resubscribe_webhook_on_change(
     if old_adapter is not None and ws.external_id:
         try:
             old_integration = await _resolve_webhook_integration(
-                db, caller, source, old_adapter, ws.integration_id
+                db, caller, source.organization_id, ws.integration_id
             )
             await old_adapter.unsubscribe(
                 external_id=ws.external_id,
@@ -571,10 +696,6 @@ async def get_dynamic_values(
     Returns a list of option objects that the UI uses to populate dropdowns.
     """
     from src.core.log_safety import log_safe
-    from src.services.webhooks.auth import (
-        build_webhook_integration_credentials,
-        resolve_webhook_integration_auth,
-    )
     from src.services.webhooks.registry import get_adapter_registry
 
     caller = await _require_event_target(
@@ -591,21 +712,15 @@ async def get_dynamic_values(
         )
 
     # Resolve organization-scoped OAuth credentials if the adapter needs them.
-    integration = None
-    if request.integration_id:
-        try:
-            credentials = await build_webhook_integration_credentials(
-                db,
-                caller,
-                request.integration_id,
-                request.organization_id,
-            )
-            integration = await resolve_webhook_integration_auth(credentials)
-        except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(e),
-            ) from e
+    try:
+        integration = await _resolve_webhook_integration(
+            db, caller, request.organization_id, request.integration_id
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
 
     # Call adapter's get_dynamic_values
     try:
@@ -663,6 +778,7 @@ async def list_sources(
     - scope=global: show only global (no org) sources
     - organization_id=<uuid>: show that org's sources + global
     """
+    from src.repositories.events import EventRepository, EventSubscriptionRepository
     from src.services.authorization.enforce import (
         load_caller,
         permitted_organizations,
@@ -704,7 +820,23 @@ async def list_sources(
     ).unique().scalars().all()
     total = await db.scalar(select(func.count(EventSource.id)).where(*conditions)) or 0
 
-    items = [await _build_event_source_response(s, db) for s in sources]
+    # A single source needs the same two counts as a detail read, without grouping.
+    if len(sources) < 2:
+        items = [await _build_event_source_response(source, db) for source in sources]
+        return EventSourceListResponse(items=items, total=total)
+
+    source_ids = [source.id for source in sources]
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    subscriptions = await EventSubscriptionRepository(db).count_active_by_sources(source_ids)
+    recent_events = await EventRepository(db).count_recent_by_sources(source_ids, since=since)
+    items = [
+        await _format_event_source_response(
+            source,
+            subscription_count=subscriptions.get(source.id, 0),
+            event_count_24h=recent_events.get(source.id, 0),
+        )
+        for source in sources
+    ]
 
     return EventSourceListResponse(items=items, total=total)
 
@@ -741,10 +873,6 @@ async def create_source(
         user_reach,
     )
     from src.services.events.validation import validate_topic
-    from src.services.webhooks.auth import (
-        build_webhook_integration_credentials,
-        resolve_webhook_integration_auth,
-    )
     from src.services.webhooks.registry import get_adapter_registry
     from src.services.webhooks.signing_secret import with_signing_secret
 
@@ -847,13 +975,9 @@ async def create_source(
                     detail=f"Adapter '{adapter_name}' requires integration",
                 )
             try:
-                credentials = await build_webhook_integration_credentials(
-                    db,
-                    caller,
-                    request.webhook.integration_id,
-                    target_org_id,
+                integration = await _resolve_webhook_integration(
+                    db, caller, target_org_id, request.webhook.integration_id
                 )
-                integration = await resolve_webhook_integration_auth(credentials)
             except ValueError as e:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -928,19 +1052,7 @@ async def create_source(
         db.add(schedule_source)
         await db.flush()
 
-    # Reload with relationships
-    result = await db.execute(
-        select(EventSource)
-        .options(
-            joinedload(EventSource.webhook_source).joinedload(
-                WebhookSource.integration
-            ),
-            joinedload(EventSource.schedule_source),
-            joinedload(EventSource.organization),
-        )
-        .where(EventSource.id == source.id)
-    )
-    source = result.unique().scalar_one()
+    source = await _reload_event_source(db, source.id)
 
     logger.info(f"Created event source {source.id}: {source.name}")
 
@@ -976,18 +1088,9 @@ async def get_source(
     db: DbSession,
 ) -> EventSourceResponse:
     """Get event source by ID (Platform admin only)."""
-    from src.repositories.events import EventSourceRepository
-
-    repo = EventSourceRepository(db)
-    source = await repo.get_by_id_with_details(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.read")
-
+    source, _ = await _load_event_source(
+        db, user, source_id, "events.read", with_details=True
+    )
     return await _build_event_source_response(source, db)
 
 
@@ -1006,21 +1109,14 @@ async def update_source(
 ) -> EventSourceResponse:
     """Update an event source."""
     from src.core.log_safety import log_safe
-    from src.repositories.events import EventSourceRepository
     from src.services.audit import emit_audit
     from src.services.solutions.guard import assert_not_solution_managed
     from src.services.webhooks.registry import get_adapter_registry
     from src.services.webhooks.signing_secret import with_signing_secret
 
-    repo = EventSourceRepository(db)
-    source = await repo.get_by_id_with_details(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    caller = await _require_event_source(db, user, source, "events.readwrite")
+    source, caller = await _load_event_source(
+        db, user, source_id, "events.readwrite", with_details=True
+    )
 
     # Solution-managed triggers are deploy-owned and read-only on the platform
     # (the deploy path is the only writer). Refuse with a clean 409 before
@@ -1138,19 +1234,7 @@ async def update_source(
 
     await db.flush()
 
-    # Reload with relationships
-    result = await db.execute(
-        select(EventSource)
-        .options(
-            joinedload(EventSource.webhook_source).joinedload(
-                WebhookSource.integration
-            ),
-            joinedload(EventSource.schedule_source),
-            joinedload(EventSource.organization),
-        )
-        .where(EventSource.id == source_id)
-    )
-    source = result.unique().scalar_one()
+    source = await _reload_event_source(db, source_id)
 
     logger.info(f"Updated event source {log_safe(source_id)}")
 
@@ -1182,14 +1266,9 @@ async def resubscribe_source(
     from src.repositories.events import EventSourceRepository
     from src.services.webhooks.lifecycle import resubscribe_provider
 
-    repo = EventSourceRepository(db)
-    source = await repo.get_by_id_with_details(source_id)
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    caller = await _require_event_source(db, user, source, "events.readwrite")
+    source, caller = await _load_event_source(
+        db, user, source_id, "events.readwrite", with_details=True
+    )
 
     from src.services.solutions.guard import assert_not_solution_managed
 
@@ -1219,7 +1298,7 @@ async def resubscribe_source(
             detail=f"Failed to recreate provider subscription: {exc}",
         ) from exc
 
-    source = await repo.get_by_id_with_details(source_id)
+    source = await EventSourceRepository(db).get_by_id_with_details(source_id)
     if source is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1250,7 +1329,6 @@ async def rotate_source_secret(
     No Solution bundle carries the secret, and deploy keeps the stored one, so
     Solution-managed sources may rotate it too.
     """
-    from src.repositories.events import EventSourceRepository
     from src.services.audit import emit_audit
     from src.services.webhooks.registry import get_adapter_registry
     from src.services.webhooks.signing_secret import (
@@ -1259,14 +1337,9 @@ async def rotate_source_secret(
         with_signing_secret,
     )
 
-    repo = EventSourceRepository(db)
-    source = await repo.get_by_id_with_details(source_id)
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.readwrite")
+    source, _ = await _load_event_source(
+        db, user, source_id, "events.readwrite", with_details=True
+    )
     ws = source.webhook_source
     adapter = get_adapter_registry().get(ws.adapter_name) if ws else None
     if ws is None or adapter is None or not uses_signing_secret(adapter):
@@ -1319,20 +1392,13 @@ async def delete_source(
     """
     from src.core.error_messages import format_exception_message
     from src.core.log_safety import log_safe
-    from src.repositories.events import EventSourceRepository
     from src.services.audit import emit_audit
     from src.services.solutions.guard import assert_not_solution_managed
     from src.services.webhooks.lifecycle import unsubscribe_provider
 
-    repo = EventSourceRepository(db)
-    source = await repo.get_by_id_with_details(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    caller = await _require_event_source(db, user, source, "events.readwrite")
+    source, caller = await _load_event_source(
+        db, user, source_id, "events.readwrite", with_details=True
+    )
 
     # Solution-managed triggers are deploy-owned — uninstall removes them, not
     # this endpoint. Refuse with a clean 409 (the DELETE cascade would otherwise
@@ -1401,20 +1467,10 @@ async def list_subscriptions(
     offset: int = Query(0, ge=0, description="Skip results"),
 ) -> EventSubscriptionListResponse:
     """List subscriptions for an event source (Platform admin only)."""
-    from src.repositories.events import EventSourceRepository, EventSubscriptionRepository
+    from src.repositories.events import EventSubscriptionRepository
 
-    # Verify source exists
-    source_repo = EventSourceRepository(db)
-    source = await source_repo.get_by_id(source_id)
+    await _load_event_source(db, user, source_id, "events.read")
 
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.read")
-
-    # Get subscriptions
     sub_repo = EventSubscriptionRepository(db)
     subscriptions = await sub_repo.get_by_source(source_id, active_only=False)
 
@@ -1441,22 +1497,12 @@ async def create_subscription(
 ) -> EventSubscriptionResponse:
     """Create a subscription to an event source."""
     from src.core.log_safety import log_safe
-    from src.repositories.events import EventSourceRepository
     from src.services.audit import emit_audit
     from src.services.authorization.enforce import Caller, user_reach
 
     now = datetime.now(timezone.utc)
 
-    # Verify source exists
-    source_repo = EventSourceRepository(db)
-    source = await source_repo.get_by_id(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    caller = await _require_event_source(db, user, source, "events.readwrite")
+    source, caller = await _load_event_source(db, user, source_id, "events.readwrite")
 
     # Target existence, active/type, cross-org scope, and duplicate checks.
     _, target = await _validate_subscription_target(db, source, request)
@@ -1543,37 +1589,12 @@ async def update_subscription(
 ) -> EventSubscriptionResponse:
     """Update an event subscription."""
     from src.core.log_safety import log_safe
-    from src.repositories.events import EventSourceRepository
     from src.services.audit import emit_audit
     from src.services.solutions.guard import assert_not_solution_managed
 
-    # Verify source exists
-    source_repo = EventSourceRepository(db)
-    source = await source_repo.get_by_id(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.readwrite")
-
-    # Get subscription
-    result = await db.execute(
-        select(EventSubscription)
-        .options(joinedload(EventSubscription.workflow))
-        .where(
-            EventSubscription.id == subscription_id,
-            EventSubscription.event_source_id == source_id,
-        )
+    subscription = await _load_event_subscription(
+        db, user, source_id, subscription_id, "events.readwrite"
     )
-    subscription = result.unique().scalar_one_or_none()
-
-    if not subscription:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Subscription not found",
-        )
 
     # Solution-managed subscriptions are deploy-owned, read-only here.
     assert_not_solution_managed(subscription)
@@ -1620,35 +1641,12 @@ async def delete_subscription(
 ) -> None:
     """Permanently delete an event subscription."""
     from src.core.log_safety import log_safe
-    from src.repositories.events import EventSourceRepository
     from src.services.audit import emit_audit
     from src.services.solutions.guard import assert_not_solution_managed
 
-    # Verify source exists
-    source_repo = EventSourceRepository(db)
-    source = await source_repo.get_by_id(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.readwrite")
-
-    # Get subscription
-    result = await db.execute(
-        select(EventSubscription).where(
-            EventSubscription.id == subscription_id,
-            EventSubscription.event_source_id == source_id,
-        )
+    subscription = await _load_event_subscription(
+        db, user, source_id, subscription_id, "events.readwrite"
     )
-    subscription = result.scalar_one_or_none()
-
-    if not subscription:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Subscription not found",
-        )
 
     # Solution-managed subscriptions are deploy-owned, read-only here.
     assert_not_solution_managed(subscription)
@@ -1681,32 +1679,9 @@ async def get_subscription(
     db: DbSession,
 ) -> EventSubscriptionResponse:
     """Get a single Event Subscription by ID (platform admin only)."""
-    from src.repositories.events import EventSourceRepository
-
-    source_repo = EventSourceRepository(db)
-    source = await source_repo.get_by_id(source_id)
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.read")
-
-    result = await db.execute(
-        select(EventSubscription)
-        .options(joinedload(EventSubscription.workflow), joinedload(EventSubscription.agent))
-        .where(
-            EventSubscription.id == subscription_id,
-            EventSubscription.event_source_id == source_id,
-        )
+    subscription = await _load_event_subscription(
+        db, user, source_id, subscription_id, "events.read"
     )
-    subscription = result.unique().scalar_one_or_none()
-    if not subscription:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Subscription not found",
-        )
-
     return await _build_event_subscription_response(subscription, db)
 
 
@@ -1732,33 +1707,20 @@ async def list_events(
         description="Filter by status (received, processing, completed, failed)",
     ),
     event_type: str | None = Query(None, description="Filter by event type"),
-    since: datetime | None = Query(
-        None, description="Filter events received after this time"
+    since: UtcQueryDatetime | None = Query(
+        None, description="Earliest event time (inclusive, UTC if no offset is supplied)"
     ),
-    until: datetime | None = Query(
-        None, description="Filter events received before this time"
+    until: UtcQueryDatetime | None = Query(
+        None, description="Latest event time (inclusive, UTC if no offset is supplied)"
     ),
     limit: int = Query(100, ge=1, le=1000, description="Max results"),
     offset: int = Query(0, ge=0, description="Skip results"),
 ) -> EventListResponse:
     """List events for an event source with optional filters (Platform admin only)."""
     from src.models.enums import EventStatus
-    from src.repositories.events import (
-        EventDeliveryRepository,
-        EventRepository,
-        EventSourceRepository,
-    )
+    from src.repositories.events import EventRepository
 
-    # Verify source exists
-    source_repo = EventSourceRepository(db)
-    source = await source_repo.get_by_id(source_id)
-
-    if not source:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event source not found",
-        )
-    await _require_event_source(db, user, source, "events.read")
+    source, _ = await _load_event_source(db, user, source_id, "events.read")
 
     # Parse status filter
     status_enum = None
@@ -1771,18 +1733,14 @@ async def list_events(
                 detail=f"Invalid status: {event_status}. Valid values: received, processing, completed, failed",
             )
 
-    # Strip timezone info from since/until - DB column is TIMESTAMP WITHOUT TIME ZONE
-    since_naive = since.replace(tzinfo=None) if since and since.tzinfo else since
-    until_naive = until.replace(tzinfo=None) if until and until.tzinfo else until
-
     # Get events with filters
     event_repo = EventRepository(db)
     events = await event_repo.get_by_source(
         source_id,
         status=status_enum,
         event_type=event_type,
-        since=since_naive,
-        until=until_naive,
+        since=since,
+        until=until,
         limit=limit,
         offset=offset,
     )
@@ -1790,40 +1748,11 @@ async def list_events(
         source_id,
         status=status_enum,
         event_type=event_type,
-        since=since_naive,
-        until=until_naive,
+        since=since,
+        until=until,
     )
 
-    items = []
-    for event in events:
-        # Get delivery counts
-        delivery_repo = EventDeliveryRepository(db)
-        deliveries = await delivery_repo.get_by_event(event.id)
-        total_deliveries = len(deliveries)
-        success_count = sum(
-            1 for d in deliveries if d.status == EventDeliveryStatus.SUCCESS
-        )
-        failed_count = sum(
-            1 for d in deliveries if d.status == EventDeliveryStatus.FAILED
-        )
-
-        items.append(
-            EventResponse(
-                id=event.id,
-                event_source_id=event.event_source_id,
-                event_source_name=source.name,
-                event_type=event.event_type,
-                received_at=event.received_at,
-                headers=event.headers,
-                data=event.data,
-                source_ip=event.source_ip,
-                status=event.status,
-                delivery_count=total_deliveries,
-                success_count=success_count,
-                failed_count=failed_count,
-                created_at=event.created_at,
-            )
-        )
+    items = [await _build_event_response(event, source, db) for event in events]
 
     return EventListResponse(items=items, total=total)
 
@@ -1892,51 +1821,8 @@ async def get_event(
     db: DbSession,
 ) -> EventResponse:
     """Get event by ID (Platform admin only)."""
-    from src.repositories.events import EventDeliveryRepository
-
-    # Get event with source
-    result = await db.execute(
-        select(Event)
-        .options(joinedload(Event.event_source))
-        .where(Event.id == event_id)
-    )
-    event = result.unique().scalar_one_or_none()
-
-    if not event:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event not found",
-        )
-
-    source = event.event_source
-    if source is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
-    await _require_event_source(db, user, source, "events.read")
-
-    # Get delivery counts
-    delivery_repo = EventDeliveryRepository(db)
-    deliveries = await delivery_repo.get_by_event(event_id)
-    total_deliveries = len(deliveries)
-    success_count = sum(
-        1 for d in deliveries if d.status == EventDeliveryStatus.SUCCESS
-    )
-    failed_count = sum(1 for d in deliveries if d.status == EventDeliveryStatus.FAILED)
-
-    return EventResponse(
-        id=event.id,
-        event_source_id=event.event_source_id,
-        event_source_name=source.name if source else None,
-        event_type=event.event_type,
-        received_at=event.received_at,
-        headers=event.headers,
-        data=event.data,
-        source_ip=event.source_ip,
-        status=event.status,
-        delivery_count=total_deliveries,
-        success_count=success_count,
-        failed_count=failed_count,
-        created_at=event.created_at,
-    )
+    event, source = await _load_event(db, user, event_id, "events.read")
+    return await _build_event_response(event, source, db)
 
 
 # =============================================================================
@@ -1964,22 +1850,7 @@ async def list_deliveries(
     """
     from src.repositories.events import EventDeliveryRepository, EventSubscriptionRepository
 
-    # Get event with event source
-    result = await db.execute(
-        select(Event)
-        .options(joinedload(Event.event_source))
-        .where(Event.id == event_id)
-    )
-    event = result.unique().scalar_one_or_none()
-
-    if not event:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event not found",
-        )
-    if event.event_source is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
-    await _require_event_source(db, user, event.event_source, "events.read")
+    event, _ = await _load_event(db, user, event_id, "events.read")
 
     # Get existing deliveries
     delivery_repo = EventDeliveryRepository(db)
@@ -2081,22 +1952,7 @@ async def create_delivery(
     from src.core.log_safety import log_safe
     from src.services.events.processor import EventProcessor, QueuedDeliveries
 
-    # Get event
-    result = await db.execute(
-        select(Event)
-        .options(joinedload(Event.event_source))
-        .where(Event.id == event_id)
-    )
-    event = result.unique().scalar_one_or_none()
-
-    if not event:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Event not found",
-        )
-    if event.event_source is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
-    await _require_event_source(db, user, event.event_source, "events.readwrite")
+    event, _ = await _load_event(db, user, event_id, "events.readwrite")
 
     # Get subscription and verify it belongs to the same event source
     result = await db.execute(

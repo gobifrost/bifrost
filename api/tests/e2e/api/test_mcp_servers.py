@@ -11,9 +11,12 @@ the cross-process e2e runner cannot mock into the API container.
 
 from __future__ import annotations
 
-from uuid import uuid4
+import asyncio
+from uuid import UUID, uuid4
 
 import pytest
+
+from tests.e2e.fixtures.run_as import create_person, ok
 
 
 @pytest.mark.e2e
@@ -239,6 +242,76 @@ class TestMCPServersCRUD:
             json={"server_url": "https://hax.example.com/mcp"},
         )
         assert response.status_code == 403
+
+    def test_scope_move_requires_destination_access(
+        self, e2e_client, platform_admin, org1, org2, async_session_factory,
+    ):
+        admin = platform_admin.headers
+        tag = uuid4().hex[:8]
+        role = ok(
+            e2e_client.post("/api/roles", headers=admin, json={"name": f"MCP Editor {tag}"}),
+            201,
+        )
+
+        async def grant_template_write() -> None:
+            from src.core.database import close_db
+            from src.models.orm.users import RolePermission
+
+            try:
+                async with async_session_factory() as session:
+                    session.add(RolePermission(role_id=UUID(role["id"]), permission="mcp.readwrite"))
+                    await session.commit()
+            finally:
+                await close_db()
+
+        asyncio.run(grant_template_write())
+        editor = create_person(
+            e2e_client, admin, org1, tag, "mcp-editor",
+            additional=[{
+                "role_id": role["id"],
+                "boundaries": [{"kind": "organization", "organization_id": org1["id"]}],
+            }],
+        )
+        created = ok(
+            e2e_client.post(
+                "/api/mcp-servers",
+                headers=admin,
+                json={
+                    "name": f"Scoped Template {tag}",
+                    "server_url": "https://example.com/mcp",
+                    "organization_id": org1["id"],
+                },
+            ),
+            201,
+        )
+        path = f"/api/mcp-servers/{created['id']}"
+        try:
+            ok(e2e_client.patch(path, headers=editor.headers, json={"is_active": False}))
+            for target in (org2["id"], None):
+                response = e2e_client.patch(
+                    path, headers=editor.headers, json={"organization_id": target},
+                )
+                assert response.status_code == 403, response.text
+                persisted = ok(e2e_client.get(path, headers=admin))
+                assert persisted["organization_id"] == org1["id"]
+        finally:
+            e2e_client.delete(f"{path}?hard=true", headers=admin)
+
+    def test_authorized_scope_move_validates_and_updates_destination(
+        self, e2e_client, platform_admin, org1, server,
+    ):
+        path = f"/api/mcp-servers/{server['id']}"
+        headers = platform_admin.headers
+        response = e2e_client.patch(
+            path, headers=headers, json={"organization_id": str(uuid4())},
+        )
+        assert response.status_code == 422, response.text
+        assert ok(e2e_client.get(path, headers=headers))["organization_id"] is None
+
+        moved = ok(e2e_client.patch(path, headers=headers, json={"organization_id": org1["id"]}))
+        assert moved["organization_id"] == org1["id"]
+        restored = ok(e2e_client.patch(path, headers=headers, json={"organization_id": None}))
+        assert restored["organization_id"] is None
 
     def test_update_server_rejects_oauth_provider_id(
         self, e2e_client, platform_admin, server

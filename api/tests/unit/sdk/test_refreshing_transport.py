@@ -376,23 +376,23 @@ async def test_a_sync_call_on_the_loop_during_an_async_refresh_adopts_its_token(
         def __init__(self, *, base_url: str, timeout: float) -> None:
             assert base_url == API
 
-        async def __aenter__(self) -> "RefreshEndpoint":
+        def __enter__(self) -> "RefreshEndpoint":
             return self
 
-        async def __aexit__(self, *_args: object) -> None:
+        def __exit__(self, *_args: object) -> None:
             return None
 
-        async def post(self, path: str, *, json: dict[str, str]) -> httpx.Response:
+        def post(self, path: str, *, json: dict[str, str]) -> httpx.Response:
             refreshes.append(json)
             posted.set()
-            await asyncio.to_thread(release.wait, 10)
+            release.wait(10)
             return httpx.Response(
                 200,
                 json={"access_token": "fresh-1", "refresh_token": json["refresh_token"], "expires_in": 3600},
                 request=httpx.Request("POST", f"{API}{path}"),
             )
 
-    monkeypatch.setattr(client_mod.httpx, "AsyncClient", RefreshEndpoint)
+    monkeypatch.setattr(client_mod.httpx, "Client", RefreshEndpoint)
     server = _Server([])
     client = client_mod.BifrostClient(API, "stale")
     transport = httpx.MockTransport(server)

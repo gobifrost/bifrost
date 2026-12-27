@@ -8,15 +8,38 @@ per-row decisions and at websocket fanout for per-message filtering.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
+from shared.claims.registry import unresolved_claim_names
 from shared.path_matching import path_within_any
 from shared.policies.functions import FUNCTIONS
+from shared.policies.mapped import MAPPED_ROW_FIELDS, field_family, mapped_field, normalize_mapped
 from src.models.contracts.policies import Expr
 
 Resolver = Callable[[str], Any]
+
+
+
+def _is_dynamic_row(node: Any) -> bool:
+    return isinstance(node, dict) and set(node) == {"row"} and node["row"] not in MAPPED_ROW_FIELDS
+
+
+def uses_dynamic_json_ordering(left: Any, right: Any) -> bool:
+    def is_resolved_reference(node: Any) -> bool:
+        return isinstance(node, dict) and set(node) in ({"user"}, {"authority"})
+
+    left_is_dynamic = _is_dynamic_row(left)
+    right_is_dynamic = _is_dynamic_row(right)
+    if left_is_dynamic and right_is_dynamic:
+        return True
+    if left_is_dynamic:
+        return right is None or type(right) in (str, int, float, bool) or is_resolved_reference(right)
+    if right_is_dynamic:
+        return left is None or type(left) in (str, int, float, bool) or is_resolved_reference(left)
+    return False
 
 
 def evaluate(
@@ -31,6 +54,8 @@ def evaluate(
     with no payload). Missing keys resolve to None. UUID-typed values
     in user are stringified before comparison.
     """
+    if unresolved_claim_names(expr, user):
+        return False
     return bool(_eval_node(expr.root, row, user, resolvers or {}))
 
 
@@ -50,6 +75,13 @@ def _eval_node(
     # References
     if isinstance(node, dict):
         keys = set(node.keys())
+        if keys == {"exists"}:
+            resolver = resolvers.get("exists")
+            # Existence predicates require the opt-in permission-aware lookup
+            # resolver.  The pure evaluator has no database authority, so a
+            # missing resolver is deliberately a denial rather than an error
+            # or a raw, policy-bypassing lookup.
+            return False if resolver is None else resolver(node["exists"])
         if keys == {"row"}:
             return _resolve_row_path(row, node["row"])
         if keys == {"user"}:
@@ -118,6 +150,8 @@ def resolve_policy_authority(user: Any, authority: str) -> bool:
     role member, or materializes the configured power of a Full workflow; it
     is the same fact as the legacy ``is_platform_admin`` term.
     """
+    if authority == "workflow":
+        return "workflow" in getattr(user, "policy_authorities", ())
     return authority == "platform_admin" and bool(resolve_user_field(user, "is_platform_admin"))
 
 
@@ -152,34 +186,59 @@ def _eval_op(
     row: dict | None,
     user: Any,
     resolvers: Mapping[str, Resolver],
-) -> bool:
-    if op == "and":
+) -> bool | None:
+    if op in ("and", "or"):
+        unknown = False
         for item in value:
-            if not _eval_node(item, row, user, resolvers):
-                return False
-        return True
-    if op == "or":
-        for item in value:
-            if _eval_node(item, row, user, resolvers):
-                return True
-        return False
+            result = _eval_node(item, row, user, resolvers)
+            if result is None:
+                unknown = True
+            elif bool(result) == (op == "or"):
+                return op == "or"
+        return None if unknown else op == "and"
     if op == "not":
-        return not _eval_node(value, row, user, resolvers)
-    if op == "eq":
-        return _scalar_eq(
+        result = _eval_node(value, row, user, resolvers)
+        return None if result is None else not result
+    if op in ("eq", "neq", "lt", "lte", "gt", "gte"):
+        left_field, right_field = mapped_field(value[0]), mapped_field(value[1])
+        if left_field or right_field:
+            field = left_field or right_field
+            assert field is not None
+            other = value[1] if left_field else value[0]
+            if left_field and right_field and field_family(left_field) != field_family(right_field):
+                return None
+            left = _eval_node(value[0], row, user, resolvers)
+            right = _eval_node(value[1], row, user, resolvers)
+            if _is_dynamic_row(other):
+                other_value = right if left_field else left
+                if field_family(field) != "string" or not isinstance(other_value, str):
+                    return None
+            a = normalize_mapped(field, left)
+            b = normalize_mapped(field, right)
+            if a is None or b is None:
+                return None
+            return {"eq": lambda: a == b, "neq": lambda: a != b,
+                    "lt": lambda: a < b, "lte": lambda: a <= b,
+                    "gt": lambda: a > b, "gte": lambda: a >= b}[op]()
+    if op in ("eq", "neq"):
+        result = (_json_scalar_eq if uses_dynamic_json_ordering(*value) else _scalar_eq)(
             _eval_node(value[0], row, user, resolvers),
             _eval_node(value[1], row, user, resolvers),
         )
-    if op == "neq":
-        return not _scalar_eq(
-            _eval_node(value[0], row, user, resolvers),
-            _eval_node(value[1], row, user, resolvers),
-        )
+        return result if result is None or op == "eq" else not result
     if op in ("lt", "lte", "gt", "gte"):
         a = _eval_node(value[0], row, user, resolvers)
         b = _eval_node(value[1], row, user, resolvers)
         if a is None or b is None:
-            return False
+            return None
+        if uses_dynamic_json_ordering(*value):
+            if type(a) in (int, float) and type(b) in (int, float):
+                # PostgreSQL compares the decimal representations stored in JSONB.
+                a, b = Decimal(str(a)), Decimal(str(b))
+                if not a.is_finite() or not b.is_finite():
+                    return None
+            elif type(a) is not type(b) or type(a) not in (str, bool):
+                return None
         try:
             if op == "lt":
                 return a < b
@@ -190,15 +249,29 @@ def _eval_op(
             if op == "gte":
                 return a >= b
         except TypeError:
-            return False
+            return None
     if op == "in":
         a = _eval_node(value[0], row, user, resolvers)
-        if a is None:
-            return False
         b = _eval_node(value[1], row, user, resolvers)
-        if not isinstance(b, list):
+        if not isinstance(b, list) or not b:
             return False
-        return a in b
+        if a is None:
+            return None
+        field = mapped_field(value[0])
+        if field:
+            a = normalize_mapped(field, a)
+            b = [normalize_mapped(field, item) for item in b]
+            if a is None:
+                return None
+        compare = _json_scalar_eq if _is_dynamic_row(value[0]) else _scalar_eq
+        unknown = False
+        for item in b:
+            result = compare(a, item)
+            if result is True:
+                return True
+            if result is None:
+                unknown = True
+        return None if unknown else False
     if op == "path_within_any":
         path = _eval_node(value[0], row, user, resolvers)
         prefixes = _eval_node(value[1], row, user, resolvers)
@@ -208,14 +281,43 @@ def _eval_op(
     raise ValueError(f"unknown operator {op!r}")
 
 
-def _scalar_eq(a: Any, b: Any) -> bool:
-    """Equality with NULL-as-false semantics (matches SQL).
-
-    If either operand resolves to None at evaluate time (e.g. a {"row": ...}
-    reference to a missing field), returns False. Literal None is rejected at
-    validate time, so the only legitimate caller of this guard is a reference
-    resolving to None. Use `is_null` to test for null.
-    """
+def _scalar_eq(a: Any, b: Any) -> bool | None:
+    """Return SQL equality, including unknown for null operands."""
     if a is None or b is None:
+        return None
+    return a == b
+
+
+def _is_json_value(value: Any) -> bool:
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return Decimal(str(value)).is_finite()
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _is_json_value(item) for key, item in value.items())
+    return False
+
+
+def _json_scalar_eq(a: Any, b: Any) -> bool | None:
+    """JSON equality with SQL unknown for null and decimal number semantics."""
+    if a is None or b is None:
+        return None
+    if any(type(v) is float and not Decimal(str(v)).is_finite() for v in (a, b)):
+        return None
+    if not _is_json_value(a) or not _is_json_value(b):
         return False
+    return _json_nested_eq(a, b)
+
+
+def _json_nested_eq(a: Any, b: Any) -> bool:
+    if type(a) in (int, float) and type(b) in (int, float):
+        return Decimal(str(a)) == Decimal(str(b))
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_json_nested_eq(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_json_nested_eq(a[k], b[k]) for k in a)
     return a == b

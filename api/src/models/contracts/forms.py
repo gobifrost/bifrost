@@ -25,14 +25,6 @@ if TYPE_CHECKING:
 # ==================== FORM MODELS ====================
 
 
-class FormFieldValidation(BaseModel):
-    """Form field validation rules"""
-    pattern: str | None = None
-    min: float | None = None
-    max: float | None = None
-    message: str | None = None
-
-
 class DataProviderInputConfig(BaseModel):
     """Configuration for a single data provider input parameter (T006)"""
     mode: DataProviderInputMode = Field(
@@ -234,73 +226,6 @@ class FormSchema(BaseModel):
         return self
 
 
-class Form(BaseModel):
-    """Form entity (response model)"""
-    id: str
-    org_id: str = Field(..., description="Organization ID or 'GLOBAL'")
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str | None = None
-    confirmation_markdown: str = Field(
-        default=DEFAULT_FORM_CONFIRMATION_MARKDOWN,
-        max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH,
-    )
-    workflow_id: str | None = Field(default=None, description="Workflow ID (UUID) to execute when form is submitted")
-    form_schema: FormSchema
-    is_active: bool = Field(default=True)
-    is_global: bool = Field(default=False)
-    access_level: FormAccessLevel | None = Field(
-        default=None, description="Access control level. Defaults to 'role_based' if not set.")
-    created_by: str
-    created_at: datetime
-    updated_at: datetime
-
-    # Optional launch params
-    allowed_query_params: list[str] | None = Field(
-        default=None, description="List of allowed query parameter names to inject into form context")
-    default_launch_params: dict[str, Any] | None = Field(
-        default=None, description="Default parameter values for workflow execution")
-
-
-class CreateFormRequest(BaseModel):
-    """Request model for creating a form"""
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str | None = None
-    confirmation_markdown: str = Field(
-        default=DEFAULT_FORM_CONFIRMATION_MARKDOWN,
-        max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH,
-    )
-    workflow_id: str = Field(..., description="Workflow ID (UUID) to execute when form is submitted")
-    form_schema: FormSchema
-    is_global: bool = Field(default=False)
-    access_level: FormAccessLevel = Field(
-        default=FormAccessLevel.ROLE_BASED, description="Access control level")
-
-    # Optional launch params
-    allowed_query_params: list[str] | None = Field(
-        default=None, description="List of allowed query parameter names to inject into form context")
-    default_launch_params: dict[str, Any] | None = Field(
-        default=None, description="Default parameter values for workflow execution")
-
-
-class UpdateFormRequest(BaseModel):
-    """Request model for updating a form"""
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = None
-    confirmation_markdown: str | None = Field(
-        default=None, max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH
-    )
-    workflow_id: str | None = Field(default=None, description="Workflow ID (UUID) to execute when form is submitted")
-    form_schema: FormSchema | None = None
-    is_active: bool | None = None
-    access_level: FormAccessLevel | None = None
-
-    # Optional launch params
-    allowed_query_params: list[str] | None = Field(
-        default=None, description="List of allowed query parameter names to inject into form context")
-    default_launch_params: dict[str, Any] | None = Field(
-        default=None, description="Default parameter values for workflow execution")
-
-
 class FormSubmissionRequest(BaseModel):
     """Request model for submitting a form."""
 
@@ -383,6 +308,7 @@ class FormCreate(BaseModel):
     """Input for creating a form."""
     name: str
     description: str | None = None
+    show_execution_after_signed_embed: bool = False
     confirmation_markdown: str = Field(
         default=DEFAULT_FORM_CONFIRMATION_MARKDOWN,
         max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH,
@@ -405,6 +331,7 @@ class FormUpdate(BaseModel):
     """Input for updating a form."""
     name: str | None = None
     description: str | None = None
+    show_execution_after_signed_embed: bool | None = None
     confirmation_markdown: str | None = Field(
         default=None, max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH
     )
@@ -435,6 +362,7 @@ class FormPublic(BaseModel):
     logo: str | None = None
     logo_url: str | None = None
     logo_version: str | None = None
+    show_execution_after_signed_embed: bool = False
     confirmation_markdown: str = DEFAULT_FORM_CONFIRMATION_MARKDOWN
     workflow_id: Annotated[str | None, WorkflowRef()] = None
     launch_workflow_id: Annotated[str | None, WorkflowRef()] = None
@@ -497,6 +425,7 @@ class FormPublic(BaseModel):
                 "logo": getattr(data, "logo", None),
                 "logo_url": getattr(data, "logo_url", None),
                 "logo_version": getattr(data, "logo_version", None),
+                "show_execution_after_signed_embed": getattr(data, "show_execution_after_signed_embed", False),
                 "confirmation_markdown": getattr(
                     data,
                     "confirmation_markdown",
@@ -537,6 +466,7 @@ class FormPublic(BaseModel):
                 "logo": getattr(data, "logo", None),
                 "logo_url": getattr(data, "logo_url", None),
                 "logo_version": getattr(data, "logo_version", None),
+                "show_execution_after_signed_embed": getattr(data, "show_execution_after_signed_embed", False),
                 "confirmation_markdown": getattr(
                     data,
                     "confirmation_markdown",

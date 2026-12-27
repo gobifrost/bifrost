@@ -1,0 +1,12 @@
+{
+  "key": "pr:1727",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Personal Connections is part of the planned Chat workspace milestone. Group its announcement with Routines so people can see the complete workflow in one update.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1727"
+    ]
+  }
+}

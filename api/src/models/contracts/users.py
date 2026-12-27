@@ -18,58 +18,6 @@ if TYPE_CHECKING:
 # ==================== USER MODELS ====================
 
 
-class User(BaseModel):
-    """User entity"""
-    id: str = Field(..., description="User ID from Azure AD")
-    email: str
-    display_name: str
-    is_superuser: bool = Field(
-        default=False, description="Whether user is a platform admin (superuser)")
-    organization_id: str | None = Field(
-        default=None, description="Organization ID (null for system accounts)")
-    is_active: bool = Field(default=True)
-    last_login: datetime | None = None
-    created_at: datetime
-
-    # NEW: Entra ID fields for enhanced authentication (T007)
-    entra_user_id: str | None = Field(
-        None, description="Azure AD user object ID (oid claim) for duplicate prevention")
-    last_entra_id_sync: datetime | None = Field(
-        None, description="Last synchronization timestamp from Azure AD")
-
-
-class CreateUserRequest(BaseModel):
-    """Request model for creating a user"""
-    email: str = Field(..., description="User email address")
-    display_name: str = Field(..., min_length=1, max_length=200, description="User display name")
-    is_platform_admin: bool = Field(..., description="Whether user is a platform administrator")
-    org_id: str | None = Field(default=None, description="Organization ID (required if is_platform_admin=false)")
-
-    @model_validator(mode='after')
-    def validate_org_requirement(self):
-        """Validate that org_id is provided for non-platform-admin users"""
-        if not self.is_platform_admin and not self.org_id:
-            raise ValueError("org_id is required when is_platform_admin is false")
-        if self.is_platform_admin and self.org_id:
-            raise ValueError("org_id must be null when is_platform_admin is true")
-        return self
-
-
-class UpdateUserRequest(BaseModel):
-    """Request model for updating a user"""
-    display_name: str | None = Field(default=None, min_length=1, max_length=200, description="User display name")
-    is_active: bool | None = Field(default=None, description="Whether user is active")
-    is_platform_admin: bool | None = Field(default=None, description="Whether user is a platform administrator")
-    org_id: str | None = Field(default=None, description="Organization ID (required when changing to is_platform_admin=false)")
-
-    @model_validator(mode='after')
-    def validate_org_requirement(self):
-        """Validate that org_id is provided when demoting to non-platform-admin"""
-        if self.is_platform_admin is False and not self.org_id:
-            raise ValueError("org_id is required when setting is_platform_admin to false")
-        return self
-
-
 # CRUD Pattern Models for User
 class UserBase(BaseModel):
     """Shared user fields."""
@@ -152,16 +100,6 @@ class UserPublic(UserBase):
         return dt.isoformat() if dt else None
 
 
-class UserResponse(BaseModel):
-    """User response model."""
-    id: str
-    email: str
-    name: str
-    is_active: bool
-    is_superuser: bool
-    is_verified: bool
-
-
 # ==================== BULK USER OPERATIONS ====================
 
 
@@ -227,28 +165,6 @@ class UserMfaResetResponse(BaseModel):
 
 
 # ==================== ROLE MODELS ====================
-
-
-class Role(BaseModel):
-    """Role entity for organization users"""
-    id: str = Field(..., description="Role ID (GUID)")
-    name: str = Field(..., min_length=1, max_length=100)
-    description: str | None = None
-    created_by: str
-    created_at: datetime
-    updated_at: datetime
-
-
-class CreateRoleRequest(BaseModel):
-    """Request model for creating a role"""
-    name: str = Field(..., min_length=1, max_length=100)
-    description: str | None = None
-
-
-class UpdateRoleRequest(BaseModel):
-    """Request model for updating a role"""
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = None
 
 
 # CRUD Pattern Models for Role
@@ -321,22 +237,6 @@ class RolePublic(RoleBase):
     @field_serializer("created_at", "updated_at")
     def serialize_dt(self, dt: datetime | None) -> str | None:
         return dt.isoformat() if dt else None
-
-
-class UserRole(BaseModel):
-    """User-to-Role assignment entity"""
-    user_id: str
-    role_id: str
-    assigned_by: str
-    assigned_at: datetime
-
-
-class FormRole(BaseModel):
-    """Form-to-Role access control entity"""
-    form_id: str
-    role_id: str
-    assigned_by: str
-    assigned_at: datetime
 
 
 class AssignUsersToRoleRequest(BaseModel):
@@ -443,33 +343,6 @@ class RoleConsumerCounts(BaseModel):
 
 
 # ==================== PERMISSION MODELS ====================
-
-
-class UserPermission(BaseModel):
-    """User permission entity"""
-    user_id: str
-    org_id: str
-    can_execute_workflows: bool = Field(default=False)
-    can_manage_config: bool = Field(default=False)
-    can_manage_forms: bool = Field(default=False)
-    can_view_history: bool = Field(default=False)
-    granted_by: str
-    granted_at: datetime
-
-
-class PermissionsData(BaseModel):
-    """Permissions data for grant request"""
-    can_execute_workflows: bool
-    can_manage_config: bool
-    can_manage_forms: bool
-    can_view_history: bool
-
-
-class GrantPermissionsRequest(BaseModel):
-    """Request model for granting permissions"""
-    user_id: str
-    org_id: str
-    permissions: PermissionsData
 
 
 class UserRolesResponse(BaseModel):

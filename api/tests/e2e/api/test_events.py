@@ -14,9 +14,12 @@ import base64
 import hashlib
 import hmac
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import delete
 
+from src.models.orm.events import Event
 from src.models.orm.executions import Execution
 from tests.e2e.conftest import poll_until, write_and_register
 
@@ -233,7 +236,7 @@ class TestEventSourceCRUD:
             headers=platform_admin.headers,
         )
 
-    def test_list_event_sources(self, e2e_client, platform_admin, event_source):
+    def test_list_event_sources(self, e2e_client, platform_admin, event_source, subscription):
         """List event sources (platform admin sees all)."""
         response = e2e_client.get(
             "/api/events/sources",
@@ -245,9 +248,9 @@ class TestEventSourceCRUD:
         assert "items" in data
         assert "total" in data
 
-        # Should find our test source
-        source_ids = [s["id"] for s in data["items"]]
-        assert event_source["id"] in source_ids
+        source = next(s for s in data["items"] if s["id"] == event_source["id"])
+        assert source["subscription_count"] == 1
+        assert source["event_count_24h"] == 0
 
     def test_get_event_source(self, e2e_client, platform_admin, event_source):
         """Get event source by ID."""
@@ -516,6 +519,16 @@ class TestWebhookReceiver:
 
         assert response.status_code == 202, f"Expected 202, got {response.status_code}: {response.text}"
         assert response.text == "Accepted"
+
+    def test_webhook_rejects_unstorable_payload(self, e2e_client, platform_admin, event_source):
+        source_id = event_source["id"]
+        response = e2e_client.post(f"/api/hooks/{source_id}", json={"value": "\x00"})
+        assert response.status_code == 422, response.text
+        assert "NUL character" in response.text
+
+        events = e2e_client.get(f"/api/events/sources/{source_id}/events", headers=platform_admin.headers)
+        assert events.status_code == 200, events.text
+        assert events.json()["items"] == []
 
     def test_teams_bot_webhook_requires_microsoft_bearer_token(
         self, e2e_client, platform_admin
@@ -894,6 +907,40 @@ class TestEventDelivery:
             if d["event_subscription_id"] == filtered_sub["id"]
         ]
         assert len(filtered_deliveries) == 0
+
+    @pytest.mark.asyncio
+    async def test_list_events_time_range(self, e2e_client, platform_admin, event_source, db_session):
+        source_id = uuid.UUID(event_source["id"])
+        timestamp = datetime(2026, 9, 1, 12, tzinfo=timezone.utc)
+        events = [
+            Event(
+                event_source_id=source_id,
+                received_at=timestamp + timedelta(minutes=minutes),
+                data={},
+            )
+            for minutes in (-2, 0, 2)
+        ]
+        db_session.add_all(events)
+        await db_session.commit()
+
+        try:
+            for since, until in (
+                ("2026-09-01T11:59:00Z", "2026-09-01T12:01:00Z"),
+                ("2026-09-01T16:59:00+05:00", "2026-09-01T17:01:00+05:00"),
+                ("2026-09-01T11:59:00", "2026-09-01T12:01:00"),
+            ):
+                response = e2e_client.get(
+                    f"/api/events/sources/{source_id}/events",
+                    headers=platform_admin.headers,
+                    params={"since": since, "until": until},
+                )
+                assert response.status_code == 200, response.text
+                body = response.json()
+                assert [item["id"] for item in body["items"]] == [str(events[1].id)], since
+                assert body["total"] == 1
+        finally:
+            await db_session.execute(delete(Event).where(Event.id.in_([event.id for event in events])))
+            await db_session.commit()
 
     def test_list_events(self, e2e_client, platform_admin, event_source):
         """List events for an event source."""
@@ -1418,6 +1465,21 @@ class TestTopicEmitEndpoints:
         assert "event_id" in body
         assert isinstance(body["event_id"], str)
         assert body["subscribers_notified"] == 0
+
+    def test_emit_rejects_unstorable_payload(self, e2e_client, platform_admin, topic_source):
+        response = e2e_client.post(
+            "/api/events/emit",
+            headers=platform_admin.headers,
+            json={"topic": topic_source["event_type"], "data": {"value": "\x00"}},
+        )
+        assert response.status_code == 422, response.text
+        assert "NUL character" in response.json()["detail"]
+
+        events = e2e_client.get(
+            f"/api/events/sources/{topic_source['id']}/events", headers=platform_admin.headers,
+        )
+        assert events.status_code == 200, events.text
+        assert events.json()["items"] == []
 
     def test_emit_invalid_topic_returns_400(self, e2e_client, platform_admin):
         """POST /api/events/emit with invalid topic returns 400."""

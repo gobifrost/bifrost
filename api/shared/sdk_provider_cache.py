@@ -18,7 +18,7 @@ from shared.models import (
     ProviderCacheWriteRequest,
     ProviderCacheWriteResponse,
 )
-from src.core.cache.data_provider_cache import cache_result, get_cached_result
+from src.core.cache.data_provider_cache import DATA_PROVIDER_CACHE_VERSION, cache_result, get_cached_result
 from src.core.principal import UserPrincipal
 from src.models.orm.workflows import Workflow
 from src.services.authorization.explain import Powers, RunUser, load_powers, load_run_user
@@ -158,9 +158,12 @@ async def write_provider_cache(
     db: AsyncSession,
     user: UserPrincipal,
     request: ProviderCacheWriteRequest,
+    *,
+    cache_version: str | None,
 ) -> ProviderCacheWriteResponse:
     scope = await _runtime_scope(db, user)
-    if scope.ttl_seconds <= 0:
+    # Older workers may still send results before redaction during a rollout.
+    if scope.ttl_seconds <= 0 or cache_version != DATA_PROVIDER_CACHE_VERSION:
         return ProviderCacheWriteResponse()
     expires_at: datetime = await cache_result(
         None if scope.organization_id is None else str(scope.organization_id),

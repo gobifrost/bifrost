@@ -11,7 +11,6 @@ import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
-	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
@@ -30,7 +29,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { AlertCircle, CheckCircle2, ChevronDown, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown } from "lucide-react";
 import {
 	Collapsible,
 	CollapsibleContent,
@@ -38,7 +37,6 @@ import {
 } from "@/components/ui/collapsible";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
-import { OrganizationSelect } from "@/components/forms/OrganizationSelect";
 import {
 	useCreateEventSource,
 	useWebhookAdapters,
@@ -48,12 +46,12 @@ import {
 import { useIntegrations } from "@/services/integrations";
 import { DynamicConfigForm, type ConfigSchema } from "./DynamicConfigForm";
 import { EventTopicReferencePanel } from "./EventTopicReferencePanel";
-import { authFetch } from "@/lib/api-client";
-import { GLOBAL_TARGET, orgTarget } from "@/lib/authorization";
+import { COMMON_TIMEZONES, useCronValidation } from "./cron-schedule";
+import { EventFormFooter } from "./EventFormFooter";
+import { EventSourceOrganizationField } from "./EventSourceOrganizationField";
+import { RateLimitFields } from "./RateLimitFields";
+import { orgTarget } from "@/lib/authorization";
 import { useAuthorization } from "@/services/authorization";
-
-import type { components } from "@/lib/v1";
-type CronValidationResult = components["schemas"]["CronValidationResponse"];
 
 const TOPIC_REGEX = /^[a-z0-9_.]+$/;
 const TOPIC_MAX_LEN = 100;
@@ -83,22 +81,6 @@ const CRON_PRESETS = [
 	{ label: "Hourly", expression: "0 * * * *" },
 	{ label: "Daily 9 AM", expression: "0 9 * * *" },
 	{ label: "Weekly Mon", expression: "0 0 * * 1" },
-];
-
-const COMMON_TIMEZONES = [
-	"UTC",
-	"America/New_York",
-	"America/Chicago",
-	"America/Denver",
-	"America/Los_Angeles",
-	"America/Phoenix",
-	"Europe/London",
-	"Europe/Paris",
-	"Europe/Berlin",
-	"Asia/Tokyo",
-	"Asia/Shanghai",
-	"Australia/Sydney",
-	"Pacific/Auckland",
 ];
 
 function FormSection({
@@ -196,11 +178,6 @@ function CreateEventSourceDialogContent({
 	// Schedule state
 	const [cronExpression, setCronExpression] = useState("");
 	const [timezone, setTimezone] = useState("UTC");
-	const [cronValidation, setCronValidation] = useState<{
-		expression: string;
-		timezone: string;
-		result: CronValidationResult;
-	} | null>(null);
 
 	// Fetch available adapters
 	const {
@@ -249,48 +226,11 @@ function CreateEventSourceDialogContent({
 		setIntegrationId("");
 	};
 
-	// Ignore and cancel validation for a previous expression or timezone.
-	useEffect(() => {
-		const expression = cronExpression.trim();
-		if (sourceType !== "schedule" || !expression) return;
-		let active = true;
-		const controller = new AbortController();
-		const timer = setTimeout(async () => {
-			try {
-				const response = await authFetch("/api/schedules/validate", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ expression, timezone }),
-					signal: controller.signal,
-				});
-				if (!response.ok) throw new Error("Validation request failed");
-				const result: CronValidationResult = await response.json();
-				if (active) setCronValidation({ expression, timezone, result });
-			} catch {
-				if (active)
-					setCronValidation({
-						expression,
-						timezone,
-						result: {
-							valid: false,
-							human_readable: "Could not validate schedule",
-							error: "Unable to connect to the validation service",
-						},
-					});
-			}
-		}, 500);
-		return () => {
-			active = false;
-			clearTimeout(timer);
-			controller.abort();
-		};
-	}, [cronExpression, timezone, sourceType]);
-
-	const displayCronValidation =
-		cronValidation?.expression === cronExpression.trim() &&
-		cronValidation.timezone === timezone
-			? cronValidation.result
-			: null;
+	const displayCronValidation = useCronValidation(
+		cronExpression,
+		timezone,
+		sourceType === "schedule",
+	);
 
 	const isLoading = createMutation.isPending;
 
@@ -461,39 +401,13 @@ function CreateEventSourceDialogContent({
 						title="Scope"
 						description="Choose where this event source is available."
 					>
-							{canCreateAnySource && (
-							<div className="min-w-0 space-y-2">
-								<Label htmlFor={`${formId}-organization`}>
-									Organization
-								</Label>
-								<OrganizationSelect
-									id={`${formId}-organization`}
-									disabled={isLoading}
-									triggerClassName="min-h-11 lg:min-h-11"
-									value={organizationId}
-									onChange={(value) =>
-										setOrganizationId(value ?? null)
-									}
-									showGlobal={authorization.canAt(
-										"events.readwrite",
-										GLOBAL_TARGET,
-									)}
-									knownOrganizations={knownOrganizations}
-									loadOrganizations={authorization.canAnywhere(
-										"organizations.read",
-									)}
-									filterOrganizations={(organization) =>
-										authorization.canAt(
-											"events.readwrite",
-											orgTarget(organization.id),
-										)
-									}
-								/>
-								<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-									Leave as Global to make this source
-									available to all organizations.
-								</p>
-							</div>
+						{canCreateAnySource && (
+							<EventSourceOrganizationField
+								value={organizationId}
+								onChange={setOrganizationId}
+								disabled={isLoading}
+								knownOrganizations={knownOrganizations}
+							/>
 						)}
 
 						<div className="min-w-0 space-y-2">
@@ -804,56 +718,14 @@ function CreateEventSourceDialogContent({
 									</p>
 								</div>
 
-								<div className="min-w-0 space-y-2">
-									<Label
-										htmlFor={`${formId}-rate-limit-per-minute`}
-									>
-										Max events
-									</Label>
-									<Input
-										className="min-h-11"
-										id={`${formId}-rate-limit-per-minute`}
-										type="number"
-										min={1}
-										value={rateLimitPerMinute ?? ""}
-										onChange={(e) => {
-											const val = e.target.value;
-											setRateLimitPerMinute(
-												val === "" ? null : Number(val),
-											);
-										}}
-										placeholder="60 (leave empty to disable)"
-									/>
-									<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-										Maximum events accepted within the
-										window below. Leave empty to disable the
-										limit.
-									</p>
-								</div>
-
-								<div className="min-w-0 space-y-2">
-									<Label
-										htmlFor={`${formId}-rate-limit-window`}
-									>
-										Per (seconds)
-									</Label>
-									<Input
-										className="min-h-11"
-										id={`${formId}-rate-limit-window`}
-										type="number"
-										min={1}
-										value={rateLimitWindowSeconds}
-										onChange={(e) =>
-											setRateLimitWindowSeconds(
-												Number(e.target.value),
-											)
-										}
-									/>
-									<p className="text-sm leading-6 [overflow-wrap:anywhere] text-muted-foreground">
-										Window duration. Default 60 means the
-										limit above applies per minute.
-									</p>
-								</div>
+								<RateLimitFields
+									perMinute={rateLimitPerMinute}
+									onPerMinuteChange={setRateLimitPerMinute}
+									windowSeconds={rateLimitWindowSeconds}
+									onWindowSecondsChange={
+										setRateLimitWindowSeconds
+									}
+								/>
 
 								<div className="flex items-center justify-between gap-4">
 									<div className="space-y-0.5">
@@ -1030,23 +902,11 @@ function CreateEventSourceDialogContent({
 				</fieldset>
 			</div>
 
-			<DialogFooter className="shrink-0 border-t pt-4">
-				<Button
-					type="button"
-					variant="outline"
-					disabled={isLoading}
-					className="min-h-11"
-					onClick={() => onOpenChange(false)}
-				>
-					Cancel
-				</Button>
-				<Button type="submit" className="min-h-11" disabled={isLoading}>
-					{isLoading && (
-						<Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
-					)}
-					Create Event Source
-				</Button>
-			</DialogFooter>
+			<EventFormFooter
+				submitLabel="Create Event Source"
+				pending={isLoading}
+				onCancel={() => onOpenChange(false)}
+			/>
 		</form>
 	);
 }

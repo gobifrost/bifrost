@@ -250,7 +250,7 @@ def test_pip_installs_stay_hash_pinned():
         _repo_file("api/Dockerfile"),
         _repo_file("api/Dockerfile.dev"),
         _repo_file(".github/workflows/ci.yml"),
-        _repo_file(".github/workflows/dependabot-lockfile-regen.yml"),
+        _repo_file(".github/workflows/dependabot-maintenance-pr.yml"),
     ]
     unpinned: list[str] = []
     for path in files:

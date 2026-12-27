@@ -1,11 +1,6 @@
 import { VariablesTreeView } from "@/components/ui/variables-tree-view";
 import { useFormContext } from "@/contexts/FormContext";
-import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
-
-interface FormContextPanelProps {
-	className?: string;
-}
 
 /**
  * Developer panel showing form context variables
@@ -14,14 +9,14 @@ interface FormContextPanelProps {
  *
  * Designed to be embedded in a drawer - no Card wrapper
  */
-export function FormContextPanel({ className }: FormContextPanelProps) {
+export function FormContextPanel() {
 	const { context, isLoadingLaunchWorkflow } = useFormContext();
 	const hasWorkflow = Object.keys(context.workflow).length > 0;
 	const hasQuery = Object.keys(context.query).length > 0;
 	const hasField = Object.keys(context.field).length > 0;
 
 	return (
-		<div className={cn("flex min-w-0 flex-col h-full", className)}>
+		<div className="flex min-w-0 flex-col h-full">
 			{/* Header */}
 			<div className="flex items-center justify-between pb-3 shrink-0">
 				<h3 className="text-sm font-medium flex items-center gap-2">

@@ -268,25 +268,6 @@ def _same_provider_url(base: str, value: str) -> str:
     return resolved
 
 
-async def generate_video(
-    db: AsyncSession,
-    *,
-    filename: str,
-    prompt: str,
-    report: ProgressCallback,
-    client: httpx.AsyncClient | None = None,
-) -> GeneratedArtifact:
-    """Submit, observe, and download one OpenRouter video generation."""
-    config = await get_media_provider_config(db, "video")
-    return await generate_video_with_config(
-        config,
-        filename=filename,
-        prompt=prompt,
-        report=report,
-        client=client,
-    )
-
-
 async def generate_video_with_config(
     config: MediaProviderConfig,
     *,

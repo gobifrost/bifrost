@@ -20,11 +20,9 @@ function messageFor(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
 }
 
-export function useWorkflowConversionJob(jobId: string | null) {
+/** Hold the newest revision of one job, ignoring stale and other jobs' updates. */
+function useNewestJob(jobId: string | null) {
 	const [job, setJob] = useState<PlatformJob | null>(null);
-	const [report, setReport] = useState<WorkflowConversionReport | null>(null);
-	const [error, setError] = useState<JobError | null>(null);
-	const [loadingJobId, setLoadingJobId] = useState<string | null>(jobId);
 	const jobIdRef = useRef(jobId);
 	const revisionRef = useRef(-1);
 
@@ -39,6 +37,15 @@ export function useWorkflowConversionJob(jobId: string | null) {
 		revisionRef.current = next.revision;
 		setJob(next);
 	}, []);
+
+	return { job, acceptJob, jobIdRef };
+}
+
+export function useWorkflowConversionJob(jobId: string | null) {
+	const { job, acceptJob, jobIdRef } = useNewestJob(jobId);
+	const [report, setReport] = useState<WorkflowConversionReport | null>(null);
+	const [error, setError] = useState<JobError | null>(null);
+	const [loadingJobId, setLoadingJobId] = useState<string | null>(jobId);
 
 	const refresh = useCallback(async () => {
 		const requestedJobId = jobId;
@@ -67,7 +74,7 @@ export function useWorkflowConversionJob(jobId: string | null) {
 		} finally {
 			if (requestedJobId === jobIdRef.current) setLoadingJobId(null);
 		}
-	}, [acceptJob, jobId]);
+	}, [acceptJob, jobId, jobIdRef]);
 
 	useEffect(() => {
 		let active = true;
@@ -114,22 +121,8 @@ export function useWorkflowConversionJob(jobId: string | null) {
 
 /** Observe a follow-up apply/cutover job without trying to read an analysis report. */
 export function useWorkflowConversionOperation(jobId: string | null) {
-	const [job, setJob] = useState<PlatformJob | null>(null);
+	const { job, acceptJob, jobIdRef } = useNewestJob(jobId);
 	const [error, setError] = useState<JobError | null>(null);
-	const jobIdRef = useRef(jobId);
-	const revisionRef = useRef(-1);
-
-	useEffect(() => {
-		jobIdRef.current = jobId;
-		revisionRef.current = -1;
-	}, [jobId]);
-
-	const acceptJob = useCallback((next: PlatformJob) => {
-		if (next.id !== jobIdRef.current || next.revision < revisionRef.current)
-			return;
-		revisionRef.current = next.revision;
-		setJob(next);
-	}, []);
 
 	const refresh = useCallback(async () => {
 		const requestedJobId = jobId;
@@ -149,7 +142,7 @@ export function useWorkflowConversionOperation(jobId: string | null) {
 				),
 			});
 		}
-	}, [acceptJob, jobId]);
+	}, [acceptJob, jobId, jobIdRef]);
 	useEffect(() => {
 		let active = true;
 		queueMicrotask(() => {

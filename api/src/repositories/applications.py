@@ -316,6 +316,9 @@ class ApplicationRepository(OrgScopedRepository[Application]):
             access_level=data.access_level,
             app_model=data.app_model,
             repo_path=(f"apps/{data.slug}" if data.app_model == "inline_v1" else None),
+            connection_requirements=[
+                item.model_dump(mode="json") for item in data.connection_requirements
+            ],
         )
         self.session.add(application)
         await self.session.flush()
@@ -361,6 +364,10 @@ class ApplicationRepository(OrgScopedRepository[Application]):
             application.icon = data.icon
         if data.access_level is not None:
             application.access_level = data.access_level
+        if data.connection_requirements is not None:
+            application.connection_requirements = [
+                item.model_dump(mode="json") for item in data.connection_requirements
+            ]
 
         # Handle slug change with uniqueness check
         if data.slug is not None and data.slug != application.slug:

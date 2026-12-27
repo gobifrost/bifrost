@@ -31,6 +31,7 @@ def test_build_cli_artifact_stamps_and_filters_package(tmp_path: Path) -> None:
         pyproject_text = pyproject.read().decode()
         assert 'version = "1.2.3"' in pyproject_text
         metadata = tomllib.loads(pyproject_text)
+        assert metadata["project"]["requires-python"] == ">=3.11"
         assert any(
             requirement.startswith("packaging")
             for requirement in metadata["project"]["dependencies"]

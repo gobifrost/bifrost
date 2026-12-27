@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from src.models.contracts.policies import Expr, Policy, TablePolicies
+from src.models.contracts.policies import Expr, FileExpr, Policy, TablePolicies
 
 
 def _expr(d: dict) -> Expr:
@@ -63,6 +63,15 @@ def test_is_null_requires_one_operand():
 
 
 # --- References ---
+
+
+def test_workflow_authority_is_table_only():
+    condition = {"and": [{"authority": "workflow"}, {"call": "has_role", "args": ["Reviewer"]}]}
+    _expr(condition)
+    with pytest.raises(ValidationError, match="authority"):
+        FileExpr.model_validate(condition)
+    with pytest.raises(ValidationError, match="authority"):
+        _expr({"authority": "agent"})
 
 
 def test_user_reference_must_be_known_field():

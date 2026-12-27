@@ -1,0 +1,12 @@
+{
+  "key": "pr:1643",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Operational performance fix: role memberships are loaded with a shared, prebuilt statement and return the same result.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1643"
+    ]
+  }
+}

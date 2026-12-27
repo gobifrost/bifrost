@@ -1,0 +1,14 @@
+{
+  "key": "pr:1708",
+  "classification": "omit",
+  "entry_ids": [],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1708",
+      "https://github.com/gobifrost/bifrost/blob/b90c95f26725e9991a362bf652943f5c0c5f5163/docs/product-updates-authoring.md",
+      "https://docs.python.org/3/whatsnew/changelog.html#python-3-15-3-final"
+    ]
+  },
+  "reason": "Python 3.15.3 maintenance refresh for the Bifrost server containers and dependency lock compiler. No Bifrost upgrade steps."
+}

@@ -11,7 +11,7 @@ Endpoint Structure:
 import logging
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
@@ -35,6 +35,7 @@ from src.models import (
     WorkflowResourceSummary as WorkflowResourceSummaryModel,
     WorkflowResourceWorkflow,
 )
+from src.models.contracts.reporting import ReportName, ReportQuery, UsageBreakdown
 from src.models.enums import ExecutionStatus
 from src.models.orm import (
     AIUsage,
@@ -88,8 +89,7 @@ async def get_usage_report(
     - by_organization: Usage breakdown by organization
     """
     caller = await load_caller(db, user)
-    requested_scope = org_id
-    reach = report_scope(caller, "GET /api/reports/usage", requested_scope)
+    reach = report_scope(caller, "GET /api/reports/usage", org_id)
 
     # Build base filter conditions.
     base_conditions = [
@@ -199,13 +199,9 @@ async def get_usage_report(
             .outerjoin(Workflow, Workflow.id == wf)
             .where(
                 AIUsage.execution_id.isnot(None),
-                func.date(AIUsage.timestamp) >= start_date,
-                func.date(AIUsage.timestamp) <= end_date,
+                *base_conditions,
             )
         )
-
-        if usage_scope is not None:
-            workflow_query = workflow_query.where(usage_scope)
 
         workflow_query = workflow_query.group_by(wf, inline_name, Workflow.name).order_by(
             func.sum(AIUsage.cost).desc()
@@ -268,13 +264,9 @@ async def get_usage_report(
             .join(Conversation, AIUsage.conversation_id == Conversation.id)
             .where(
                 AIUsage.conversation_id.isnot(None),
-                func.date(AIUsage.timestamp) >= start_date,
-                func.date(AIUsage.timestamp) <= end_date,
+                *base_conditions,
             )
         )
-
-        if usage_scope is not None:
-            conv_query = conv_query.where(usage_scope)
 
         conv_query = conv_query.group_by(Conversation.id, Conversation.title).order_by(
             func.sum(AIUsage.cost).desc()
@@ -310,13 +302,9 @@ async def get_usage_report(
             .outerjoin(Agent, Agent.id == ag)
             .where(
                 AIUsage.agent_run_id.isnot(None),
-                func.date(AIUsage.timestamp) >= start_date,
-                func.date(AIUsage.timestamp) <= end_date,
+                *base_conditions,
             )
         )
-
-        if usage_scope is not None:
-            agent_query = agent_query.where(usage_scope)
 
         agent_query = agent_query.group_by(ag, Agent.name).order_by(
             func.sum(AIUsage.cost).desc()
@@ -352,20 +340,9 @@ async def get_usage_report(
         .join(Organization, AIUsage.organization_id == Organization.id)
         .where(
             AIUsage.organization_id.isnot(None),
-            func.date(AIUsage.timestamp) >= start_date,
-            func.date(AIUsage.timestamp) <= end_date,
+            *base_conditions,
         )
     )
-    if usage_scope is not None:
-        org_query = org_query.where(usage_scope)
-
-    # Apply source filter
-    if source == "executions":
-        org_query = org_query.where(AIUsage.execution_id.isnot(None))
-    elif source == "chat":
-        org_query = org_query.where(AIUsage.conversation_id.isnot(None))
-    elif source == "agents":
-        org_query = org_query.where(AIUsage.agent_run_id.isnot(None))
 
     org_query = org_query.group_by(Organization.id, Organization.name).order_by(
         func.sum(AIUsage.cost).desc()
@@ -756,3 +733,22 @@ async def _workflow_resource_workflows(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/explore/{report}", response_model=UsageBreakdown)
+async def explore_report(
+    report: ReportName,
+    user: CurrentActiveUser,
+    db: DbSession,
+    query: Annotated[ReportQuery, Query()],
+) -> UsageBreakdown:
+    """Rank usage and investigate individual contributors in the caller's authorized scope."""
+    from shared.reporting import explore
+
+    caller = await load_caller(db, user)
+    operation = "GET /api/reports/explore/{report}"
+    reach = report_scope(caller, operation, query.org_id)
+    if (report == "reconciliation" or query.kind == "database") and not reach.everything:
+        raise HTTPException(403, "Storage diagnostics require unrestricted reporting access.")
+    # Filtering down to one organization must not mask initiators for platform operators.
+    return await explore(db, report, query, reach, unrestricted=report_scope(caller, operation, None).everything)

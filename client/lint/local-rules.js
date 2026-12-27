@@ -161,7 +161,7 @@ export const local = {
 			},
 			create(context) {
 				const filename = context.filename ?? context.getFilename?.() ?? "";
-				if (filename.includes("src/components/ui/")) return {};
+				if (filename.replaceAll("\\", "/").includes("src/components/ui/")) return {};
 				return {
 					JSXOpeningElement(node) {
 						if (node.name.type !== "JSXIdentifier") return;

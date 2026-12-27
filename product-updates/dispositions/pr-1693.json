@@ -1,0 +1,12 @@
+{
+  "key": "pr:1693",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine fix: workflow and agent children stop logging every SDK request to the worker container log; no user-facing change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1693"
+    ]
+  }
+}

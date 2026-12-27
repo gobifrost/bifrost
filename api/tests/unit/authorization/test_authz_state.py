@@ -19,6 +19,7 @@ from src.models.orm.workflows import Workflow
 from src.services.authorization.authz import (
     CREDENTIAL_PROTOCOL,
     AuthorityStateMissing,
+    _authority_statement,
     read_authority_state,
     read_epoch,
     record_protocol_start,
@@ -134,6 +135,33 @@ async def test_service_attempt_liveness_needs_state_lease_and_service(db_session
     assert await is_live(live, None) is False
     assert await is_live(expired, expired.service_id) is False
     assert await is_live(stopped, stopped.service_id) is False
+
+
+async def test_a_service_attempt_read_without_its_service_is_not_live(db_session: AsyncSession) -> None:
+    attempt = await _attempt(db_session, state="running", lease=timedelta(minutes=5))
+
+    state = await read_authority_state(
+        db_session, "service_attempt", attempt.id, service_id=None, now=datetime.now(timezone.utc)
+    )
+
+    assert state.live is False
+
+
+def test_the_validation_query_is_built_once_and_carries_no_run() -> None:
+    """Every request executes it, so only the values may differ between runs."""
+    parameters = {
+        "workflow_execution": {"credential_id"},
+        "agent_run": {"credential_id"},
+        "service_attempt": {"credential_id", "service_id", "now"},
+    }
+    for kind, names in parameters.items():
+        statement = _authority_statement(kind)
+        assert _authority_statement(kind) is statement
+        unset = {name for name, value in statement.compile().params.items() if value is None}
+        assert unset == names
+
+    with pytest.raises(ValueError, match="Unknown runtime kind"):
+        _authority_statement("something_else")
 
 
 async def test_a_missing_run_is_not_live(db_session: AsyncSession) -> None:

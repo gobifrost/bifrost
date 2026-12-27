@@ -1,0 +1,12 @@
+{
+  "key": "pr:1847",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused form options are removed and repeated blocks are shared. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1847"
+    ]
+  }
+}

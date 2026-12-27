@@ -47,7 +47,10 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 
 import httpx
 
+from src.services.mcp_server.tool_result import ToolResult, error_result
+
 if TYPE_CHECKING:
+    from bifrost.refs import RefKind
     from src.services.authorization.tokens import HumanSubject, RuntimeSubject
     from src.services.mcp_server.server import MCPContext
 
@@ -238,4 +241,57 @@ async def call_rest(
         return response.status_code, response.text
 
 
-__all__ = ["call_rest", "rest_client"]
+def ref_error_payload(exc: Exception) -> dict[str, Any]:
+    """Format a ref-resolution error for the ToolResult structured body."""
+    from bifrost.refs import AmbiguousRefError, RefNotFoundError
+
+    if isinstance(exc, AmbiguousRefError):
+        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
+    if isinstance(exc, RefNotFoundError):
+        return {"kind": exc.kind, "value": exc.value}
+    return {"detail": str(exc)}
+
+
+def rest_error(action: str, status_code: int, body: Any) -> ToolResult:
+    """Turn a failed REST response into a tool error, preferring its ``detail``."""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        message = detail.get("message") or detail.get("detail")
+    else:
+        message = detail
+    return error_result(
+        str(message) if message else f"{action} failed: HTTP {status_code}",
+        {"status_code": status_code, "body": body},
+    )
+
+
+async def resolve_ref(context: "MCPContext", kind: "RefKind", value: str) -> str:
+    """Resolve a human ref to its UUID; every failure raises."""
+    from bifrost.refs import RefResolver
+
+    async with rest_client(context) as http:
+        return await RefResolver(http).resolve(kind, value)
+
+
+async def resolve_or_error(http: httpx.AsyncClient, kind: "RefKind", value: str) -> str | ToolResult:
+    """Resolve a human ref on an open bridge client, or build the tool's error.
+
+    The caller opens the client, so a failure to authenticate the bridge still
+    raises instead of being reported as an unresolvable ref.
+    """
+    from bifrost.refs import RefResolver
+
+    try:
+        return await RefResolver(http).resolve(kind, value)
+    except Exception as exc:
+        return error_result(f"could not resolve {kind} {value!r}", ref_error_payload(exc))
+
+
+__all__ = [
+    "call_rest",
+    "ref_error_payload",
+    "resolve_or_error",
+    "resolve_ref",
+    "rest_client",
+    "rest_error",
+]

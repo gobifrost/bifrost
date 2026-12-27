@@ -130,9 +130,11 @@ describe("hosted SDK binding", () => {
 	it("uses the configured remote provider SDK for imperative calls", async () => {
 		vi.resetModules();
 		const binding = await import("./hosted-binding");
-		const count = vi.fn(async () => 7);
+		const count = vi.fn(async (_table: string, options?: { group_by: string }) =>
+			options?.group_by ? { table_id: "table-1", groups: [{ value: "open", count: 7 }] } : 7,
+		);
 		const { sdk } = sdkFixture("https://remote.example");
-		sdk.tables.count = count;
+		sdk.tables.count = count as HostedSdk["tables"]["count"];
 		loader.load.mockResolvedValue({ createSdk: () => sdk });
 
 		const Reader = () => <output>{binding.useBifrostContext().baseUrl}</output>;
@@ -145,6 +147,9 @@ describe("hosted SDK binding", () => {
 		await expect(screen.findByText("https://remote.example")).resolves.toBeInTheDocument();
 		await expect(binding.tables.count("table-1")).resolves.toBe(7);
 		expect(count).toHaveBeenCalledWith("table-1");
+		const grouped = await binding.tables.count("table-1", { group_by: "status" }, "global");
+		expect(grouped.groups).toEqual([{ value: "open", count: 7 }]);
+		expect(count).toHaveBeenCalledWith("table-1", { group_by: "status" }, "global");
 		expect(loader.load).toHaveBeenCalledTimes(1);
 		expect(loader.load).toHaveBeenCalledWith("https://remote.example");
 	});

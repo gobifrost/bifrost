@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import JSON, func, select
+from src.models.enums import MessageRole
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.orm.agents import Conversation, Message
@@ -43,3 +44,20 @@ async def add_conversation_message(session: AsyncSession, message: Message) -> M
     session.add(message)
     conversation.updated_at = datetime.now(timezone.utc)
     return message
+
+
+async def thread_history(
+    session: AsyncSession, conversation_id, cutoff_sequence, *, limit: int = 20
+) -> list[Message]:
+    """Only correspondence crosses actors. Tool traces remain private to a run."""
+    query = select(Message).where(Message.conversation_id == conversation_id, correspondence_filter())
+    if cutoff_sequence is not None:
+        query = query.where(Message.sequence <= cutoff_sequence)
+    rows = await session.scalars(query.order_by(Message.sequence.desc()).limit(limit))
+    return list(reversed(rows.all()))
+
+def correspondence_filter():
+    """Keep assistant tool calls and private intermediate results out of shared history."""
+    return Message.role.in_((MessageRole.USER, MessageRole.ASSISTANT)) & (
+        Message.tool_calls.is_(None) | (Message.tool_calls == JSON.NULL) | (Message.tool_calls == [])
+    )

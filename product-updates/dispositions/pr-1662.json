@@ -1,0 +1,12 @@
+{
+  "key": "pr:1662",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine delivery verification hardening for existing Microsoft Graph subscriptions.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1662"
+    ]
+  }
+}

@@ -740,6 +740,8 @@ class TestCLIDownload:
         import subprocess
         import sys
 
+        from bifrost.commands import ENTITY_GROUPS as source_groups
+
         # Download the SDK
         response = e2e_client.get(
             CLI_DOWNLOAD_URL,
@@ -761,7 +763,7 @@ class TestCLIDownload:
         # The import below catches any regression of that class loud-fail.
         test_script = f"""
 import sys
-sys.path.insert(0, '{tmp_path}')
+sys.path.insert(0, {str(tmp_path)!r})
 
 # Test basic imports
 from bifrost import workflow, WorkflowMetadata
@@ -778,8 +780,9 @@ assert isinstance(WorkflowMetadata, type)
 # from ``bifrost.contracts``). If the tarball ever drops a file that
 # the commands depend on, this import explodes.
 from bifrost.commands import ENTITY_GROUPS
-assert len(ENTITY_GROUPS) == 20, f"expected 20 entity groups, got {{len(ENTITY_GROUPS)}}"
-assert "claims" in ENTITY_GROUPS
+expected = {sorted(source_groups)!r}
+actual = sorted(ENTITY_GROUPS)
+assert actual == expected, f"expected CLI groups {{expected}}, got {{actual}}"
 
 # And the mirrored DTO package must itself be importable.
 from bifrost import contracts as _contracts
@@ -788,7 +791,8 @@ assert hasattr(_contracts, 'OrganizationCreate')
 print('SUCCESS')
 """
         result = subprocess.run(
-            [sys.executable, "-c", test_script],
+            # Keep the checkout and PYTHONPATH from masking missing package files.
+            [sys.executable, "-I", "-c", test_script],
             capture_output=True,
             text=True,
             timeout=30,

@@ -17,12 +17,14 @@ vi.mock("@/components/oauth/OAuthProviderEditor", () => ({
 		redirectUri,
 		disabled,
 		initialValues,
+		personalOAuthEnabled,
 		onSubmit,
 	}: {
 		formId?: string;
 		redirectUri?: string;
 		disabled?: boolean;
 		initialValues?: unknown;
+		personalOAuthEnabled?: boolean;
 		onSubmit: (data: unknown) => void;
 	}) => (
 		<div
@@ -31,6 +33,7 @@ vi.mock("@/components/oauth/OAuthProviderEditor", () => ({
 			data-redirecturi={redirectUri}
 			data-disabled={String(Boolean(disabled))}
 			data-initial={JSON.stringify(initialValues ?? null)}
+			data-personal-oauth-enabled={String(Boolean(personalOAuthEnabled))}
 		>
 			<button
 				type="button"
@@ -144,6 +147,22 @@ describe("CreateOAuthConnectionDialog", () => {
 		expect(
 			screen.getByText(/for Microsoft 365 · Acme Production/i),
 		).toBeInTheDocument();
+	});
+
+	it("enables Bifrost Client Identity only for personal-enabled integrations", () => {
+		renderWithProviders(
+			<CreateOAuthConnectionDialog
+				open
+				onOpenChange={vi.fn()}
+				integrationId="integration-1"
+				personalOAuthEnabled
+			/>,
+		);
+
+		expect(screen.getByTestId("oauth-provider-editor")).toHaveAttribute(
+			"data-personal-oauth-enabled",
+			"true",
+		);
 	});
 
 	it("seeds edit mode from the existing connection and submits updates", async () => {

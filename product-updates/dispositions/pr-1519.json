@@ -1,8 +1,9 @@
 {
   "key": "pr:1519",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Routine client dependency maintenance. Monaco's stricter editor tooltip image policy needs no customer migration, and the bundled sanitizer update requires no customer action.",
+  "classification": "highlight",
+  "entry_ids": [
+    "2bd6e36d-9782-4bdf-b5c0-fc6eb99e19d1"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
@@ -12,7 +13,8 @@
       "https://github.com/cure53/DOMPurify/releases/tag/3.4.17",
       "https://github.com/cure53/DOMPurify/security/advisories/GHSA-cg2g-xh64-v4q7",
       "https://github.com/cure53/DOMPurify/security/advisories/GHSA-c6gr-qvv4-5v3f",
-      "https://github.com/cure53/DOMPurify/security/advisories/GHSA-6688-9rhm-gjv2"
+      "https://github.com/cure53/DOMPurify/security/advisories/GHSA-6688-9rhm-gjv2",
+      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users."
     ]
   },
   "security_review": {

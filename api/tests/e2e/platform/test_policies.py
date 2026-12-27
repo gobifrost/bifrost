@@ -66,6 +66,40 @@ def _add_own_row_policy(base_policies):
 @pytest.mark.e2e
 class TestPoliciesMatrix:
 
+    @pytest.mark.parametrize("upsert", [False, True])
+    def test_single_create_checks_the_persisted_document_metadata(
+        self, e2e_client, platform_admin, alice_user, upsert
+    ):
+        policies = {"policies": [{
+            "name": "new_document",
+            "actions": ["read", "create"],
+            "when": {"and": [
+                {"not": {"is_null": {"row": "id"}}},
+                {"not": {"is_null": {"row": "table_id"}}},
+                {"eq": [{"row": "created_at"}, {"row": "updated_at"}]},
+            ]},
+        }]}
+        table_id = _create_table(
+            e2e_client, platform_admin.headers, f"metadata_{uuid.uuid4().hex[:8]}",
+            policies=policies,
+        )
+        if upsert:
+            result = e2e_client.post(
+                f"/api/tables/{table_id}/documents/upsert",
+                headers=alice_user.headers,
+                json={"id": "new-document", "data": {"label": "new"}},
+            )
+            assert result.status_code == 200, result.text
+        else:
+            result = _insert(e2e_client, alice_user.headers, table_id, {"label": "new"})
+            assert result.status_code == 201, result.text
+
+        document = result.json()
+        assert document["created_at"] == document["updated_at"]
+        query = _query(e2e_client, alice_user.headers, table_id)
+        assert query.status_code == 200, query.text
+        assert [row["id"] for row in query.json()["documents"]] == [document["id"]]
+
     def test_default_seeded_admin_bypass_allows_admin(self, e2e_client, platform_admin):
         """Newly-created table seeds admin_bypass; admins can do everything."""
         table_id = _create_table(e2e_client, platform_admin.headers, f"seed_{uuid.uuid4().hex[:8]}")

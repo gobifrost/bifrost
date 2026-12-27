@@ -6,11 +6,12 @@ All configuration is centralized here for easy management.
 """
 
 from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AliasChoices, Field, SecretStr, computed_field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -339,6 +340,34 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     # ==========================================================================
+    # Client addresses
+    # ==========================================================================
+    trusted_proxy_cidrs: Annotated[tuple[IPv4Network | IPv6Network, ...], NoDecode] = Field(
+        default=(),
+        description=(
+            "Comma-separated CIDRs of public-address proxies (for example a CDN) "
+            "whose X-Forwarded-For hops are trusted in addition to private, "
+            "loopback, link-local and CGNAT ranges"
+        ),
+    )
+
+    @field_validator("trusted_proxy_cidrs", mode="before")
+    @classmethod
+    def parse_trusted_proxy_cidrs(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        networks: list[IPv4Network | IPv6Network] = []
+        for entry in value.split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            try:
+                networks.append(ip_network(entry, strict=False))
+            except ValueError as exc:
+                raise ValueError(f"Invalid trusted proxy CIDR {entry!r}") from exc
+        return tuple(networks)
+
+    # ==========================================================================
     # S3 Storage (for horizontal scaling)
     # ==========================================================================
     object_storage_provider: Literal["s3", "azure_blob"] = Field(
@@ -478,6 +507,11 @@ class Settings(BaseSettings):
         default=None,
         description="Default admin user password"
     )
+
+    # ==========================================================================
+    # Magic Login Links
+    # ==========================================================================
+    magic_login_default_seconds: int = Field(default=900, ge=300, le=86400)
 
     # ==========================================================================
     # MFA Settings

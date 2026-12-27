@@ -9,6 +9,8 @@ CLI sends and on the text it renders.
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -188,6 +190,48 @@ class TestShow:
 
 
 class TestSetRuns:
+    def test_archive_options_preserve_the_run_window(self, fake_client: _FakeClient) -> None:
+        current = _runs_status(days=60)
+        current["settings"].update(
+            payload_days=None,
+            archive_follow_retention=True,
+            archive_days=None,
+        )
+        updated = _runs_status(days=60)
+        updated["settings"].update(
+            payload_days=7,
+            archive_follow_retention=False,
+            archive_days=None,
+        )
+        fake_client.respond("GET", RUNS, current)
+        fake_client.respond("PUT", RUNS, updated)
+
+        result = _invoke(
+            [
+                "set",
+                "runs",
+                "--payload-days",
+                "7",
+                "--archive-days",
+                "forever",
+            ]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert fake_client.calls == [
+            ("GET", RUNS, None),
+            (
+                "PUT",
+                RUNS,
+                {
+                    "days": 60,
+                    "payload_days": 7,
+                    "archive_follow_retention": False,
+                    "archive_days": None,
+                },
+            ),
+        ]
+
     def test_days_sends_the_window(self, fake_client: _FakeClient) -> None:
         fake_client.respond("PUT", RUNS, _runs_status(days=60))
         result = _invoke(["set", "runs", "--days", "60"])
@@ -201,10 +245,23 @@ class TestSetRuns:
         assert fake_client.calls == [("PUT", RUNS, {"days": None})]
         assert result.output.startswith("Runs and events: kept forever")
 
-    @pytest.mark.parametrize("args", [[], ["--days", "60", "--forever"]])
-    def test_exactly_one_of_days_and_forever(self, fake_client: _FakeClient, args: list[str]) -> None:
+    def test_follow_clears_a_separate_archive_deadline(self, fake_client: _FakeClient) -> None:
+        before = _runs_status()
+        before["settings"].update(payload_days=7, archive_follow_retention=False, archive_days=90)
+        fake_client.respond("GET", RUNS, before)
+        fake_client.respond("PUT", RUNS, _runs_status())
+        _invoke(["set", "runs", "--archive-follow-retention"])
+        assert fake_client.calls[-1] == ("PUT", RUNS, {
+            "days": 30, "payload_days": 7, "archive_follow_retention": True, "archive_days": None,
+        })
+
+    @pytest.mark.parametrize("args, message", [
+        ([], "Give a run window or an archive setting."),
+        (["--days", "60", "--forever"], "Give at most one of --days and --forever."),
+    ])
+    def test_rejects_empty_or_conflicting_settings(self, fake_client: _FakeClient, args: list[str], message: str) -> None:
         result = CliRunner().invoke(retention_group, ["set", "runs", *args], standalone_mode=False)
-        assert "exactly one of --days and --forever" in str(result.exception)
+        assert message == str(result.exception)
         assert fake_client.calls == []
 
     def test_json_passes_the_response_through(self, fake_client: _FakeClient) -> None:
@@ -329,3 +386,25 @@ class TestPreviewAndRun:
         fake_client.respond("POST", run_path, _accepted(job_id), status=202)
         fake_client.respond("GET", f"/api/platform-jobs/{job_id}", _job(result=outcome))
         assert json.loads(_invoke(["preview", area, "--json"]).output) == outcome
+
+def test_export_is_private_and_does_not_replace_an_existing_file(
+    fake_client: _FakeClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    path = tmp_path / "runs.jsonl.gz"
+    job = _job(result={"rows": 1, "bytes": 6})
+    endpoint = "/api/maintenance/run-retention/export"
+    fake_client.respond("POST", endpoint, job)
+    fake_client.respond("GET", f"/api/platform-jobs/{job['id']}", job)
+
+    @asynccontextmanager
+    async def stream(method: str, url: str):
+        assert method == "GET" and url == f"{endpoint}/{job['id']}"
+        yield httpx.Response(200, request=httpx.Request("GET", "http://test/"), content=b"export")
+
+    monkeypatch.setattr(fake_client, "stream", stream, raising=False)
+    args = ["export", "--start-date", "2026-09-01", "--end-date", "2026-09-30", "--output", str(path), "--json"]
+    assert json.loads(_invoke(args).output)["rows"] == 1
+    assert path.read_bytes() == b"export" and path.stat().st_mode & 0o777 == 0o600
+    result = CliRunner().invoke(retention_group, args, standalone_mode=False)
+    assert "already exists" in str(result.exception)
+    assert len(fake_client.calls) == 2

@@ -108,30 +108,6 @@ class AdapterRegistry:
                 adapters.append(adapter)
         return adapters
 
-    def get_adapter_info(self, name: str | None) -> dict[str, Any] | None:
-        """
-        Get adapter metadata without instantiating.
-
-        Args:
-            name: Adapter name.
-
-        Returns:
-            Dict with adapter metadata, or None if not found.
-        """
-        adapter = self.get(name)
-        if not adapter:
-            return None
-
-        return {
-            "name": adapter.name,
-            "display_name": adapter.display_name,
-            "description": adapter.description,
-            "requires_integration": adapter.requires_integration,
-            "requires_organization": adapter.requires_organization,
-            "config_schema": adapter.config_schema,
-            "supports_renewal": adapter.renewal_interval is not None,
-        }
-
     def list_adapters(self) -> list[dict[str, Any]]:
         """
         List all available adapters with metadata.

@@ -640,3 +640,105 @@ class TestMCPConnectClientCredentials:
                 f"/api/mcp-servers/{server['id']}?hard=true",
                 headers=platform_admin.headers,
             )
+
+
+@pytest.fixture
+def private_template(e2e_client, platform_admin):
+    name = f"private-template-{uuid4().hex[:8]}"
+    created = e2e_client.post("/api/mcp-servers", headers=platform_admin.headers, json={
+        "name": name, "server_url": "https://example.com/mcp", "allow_personal_connections": True,
+        "oauth_provider": {
+            "oauth_flow_type": "authorization_code", "authorization_url": "https://example.com/authorize",
+            "token_url": "https://example.com/token", "scopes": ["read"],
+        },
+    })
+    assert created.status_code == 201, created.text
+    server_id = created.json()["id"]
+    try:
+        yield server_id
+    finally:
+        e2e_client.delete(f"/api/mcp-servers/{server_id}?hard=true", headers=platform_admin.headers)
+
+
+@pytest.mark.e2e
+def test_template_client_is_personal_only_and_available_without_org_setup(
+    e2e_client, private_client, platform_admin, org1_user, org2_user, private_template,
+):
+    server_id = private_template
+    client = {
+        "server_id": server_id, "organization_id": None, "client_id": "registered-public",
+        "token_endpoint_auth_method": "none",
+    }
+    endpoint = "/api/mcp-connections"
+    assert e2e_client.post(endpoint, headers=org1_user.headers, json=client).status_code == 403
+    result = e2e_client.post(endpoint, headers=platform_admin.headers, json=client)
+    assert result.status_code == 201, result.text
+    assert result.json()["organization_id"] is None
+    cid = result.json()["id"]
+    for person in (org1_user, org2_user):
+        items = e2e_client.get("/api/me/mcp-connections/available", headers=person.headers)
+        assert items.status_code == 200
+        [item] = [r for r in items.json() if r["connection_id"] == cid]
+        assert item["organization_name"] is None and item["organization_id"] is None
+        assert item["status"] == "not_connected"
+        assert item["connection_id"] == cid
+        response = private_client.post(f"/api/me/mcp-connections/{cid}/connect", headers=person.headers, json={})
+        assert response.status_code == 200
+        assert "client_id=registered-public" in response.json()["authorization_url"]
+    for changes in ({"available_in_chat": True}, {"available_to_autonomous": True}, {"use_personal_connections": False}):
+        assert e2e_client.patch(f"{endpoint}/{cid}", headers=platform_admin.headers, json=changes).status_code == 422
+    assert e2e_client.post(f"{endpoint}/{cid}/connect", headers=platform_admin.headers).status_code == 422
+    assert e2e_client.post(endpoint, headers=platform_admin.headers, json=client).status_code == 409
+    assert e2e_client.patch(f"/api/mcp-servers/{server_id}", headers=platform_admin.headers,
+                            json={"allow_personal_connections": False}).status_code == 200
+    assert e2e_client.post(f"/api/me/mcp-connections/{cid}/connect", headers=org1_user.headers, json={}).status_code in (403, 404)
+
+
+@pytest.mark.e2e
+def test_personal_sign_in_inherits_template_until_destination_changes_or_org_opts_out(
+    e2e_client, private_client, platform_admin, org1, org2, org1_user, org2_user, private_template,
+):
+    headers = platform_admin.headers
+    created = e2e_client.post("/api/mcp-connections", headers=headers, json={
+        "server_id": private_template, "organization_id": None, "client_id": "registered-public",
+        "token_endpoint_auth_method": "none",
+    })
+    assert created.status_code == 201, created.text
+    direct_id = created.json()["id"]
+    scoped_id = _create_connection(e2e_client, headers, private_template, str(org1["id"]))["id"]
+
+    def available(org):
+        response = e2e_client.get(
+            "/api/me/mcp-connections/available", headers=headers, params={"organization_id": str(org["id"])},
+        )
+        assert response.status_code == 200
+        return [row["connection_id"] for row in response.json() if row["connection_id"] in {direct_id, scoped_id}]
+
+    def choices(person):
+        response = e2e_client.get("/api/me/mcp-connections/available", headers=person.headers)
+        assert response.status_code == 200
+        return [row for row in response.json() if row["server_id"] == private_template]
+
+    assert available(org1) == available(org2) == [direct_id]
+    [item] = choices(org1_user)
+    assert item["connection_id"] == direct_id and item["inherited_connection_ids"] == [scoped_id]
+    [other] = choices(org2_user)
+    assert other["connection_id"] == direct_id and other["inherited_connection_ids"] == []
+    stale = private_client.post(
+        f"/api/me/mcp-connections/{scoped_id}/connect", headers=org1_user.headers, json={},
+    )
+    assert stale.status_code == 409
+    changed = e2e_client.patch(
+        f"/api/mcp-connections/{scoped_id}", headers=headers,
+        json={"server_url_override": "https://example.com/tenant-one/mcp"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert available(org1) == [scoped_id]
+    assert available(org2) == [direct_id]
+    assert [row["connection_id"] for row in choices(org1_user)] == [direct_id, scoped_id]
+    disabled = e2e_client.patch(
+        f"/api/mcp-connections/{scoped_id}", headers=headers, json={"use_personal_connections": False},
+    )
+    assert disabled.status_code == 200, disabled.text
+    assert available(org1) == []
+    assert available(org2) == [direct_id]

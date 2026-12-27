@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.builtin_roles import WILDCARD_PERMISSION
@@ -115,6 +115,16 @@ class AuthorizationContext:
         return frozenset(permission for permission, _ in self.effective_grants)
 
 
+_users = User.__table__.c
+_USER_FACTS = select(_users.organization_id, _users.base_role_id, _users.is_external).where(
+    _users.id == bindparam("user", type_=_users.id.type)
+)
+_boundaries = UserRoleBoundary.__table__.c
+_ROLE_BOUNDARIES = select(
+    _boundaries.role_id, _boundaries.kind, _boundaries.organization_id
+).where(_boundaries.user_id == bindparam("user", type_=_boundaries.user_id.type))
+
+
 async def build_authorization_context(
     db: AsyncSession, user_id: UUID
 ) -> AuthorizationContext:
@@ -122,11 +132,7 @@ async def build_authorization_context(
     role boundaries, and the permissions of the base role and bounded
     roles), no per-role lookups."""
     user_row = (
-        await db.execute(
-            select(User.organization_id, User.base_role_id, User.is_external).where(
-                User.id == user_id
-            )
-        )
+        await db.execute(_USER_FACTS, {"user": user_id})
     ).one()
     home_organization_id, base_role_id, is_external = user_row
     return await authorization_context_for_user_row(
@@ -150,10 +156,7 @@ async def authorization_context_for_user_row(
     queries (role boundaries, then the permissions of the base role and
     bounded roles)."""
     boundary_rows = (
-        await db.execute(
-            select(UserRoleBoundary.role_id, UserRoleBoundary.kind, UserRoleBoundary.organization_id)
-            .where(UserRoleBoundary.user_id == user_id)
-        )
+        await db.execute(_ROLE_BOUNDARIES, {"user": user_id})
     ).all()
     boundaries_by_role: dict[UUID, list[Boundary]] = {}
     for role_id, kind, organization_id in boundary_rows:

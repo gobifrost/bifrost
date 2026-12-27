@@ -239,7 +239,7 @@ def test_neither_template_profile_inherits_control_credentials(monkeypatch, prof
             TemplateProcess(profile=profile).start()
     environment = spawn.call_args.kwargs["env"]
     assert HEADERS_ENV not in environment
-    assert environment["BIFROST_SECRET_KEY"] == "synthetic-instance-secret"
+    assert "BIFROST_SECRET_KEY" not in environment
     assert HEADERS_ENV in os.environ
 
 

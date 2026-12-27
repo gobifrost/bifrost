@@ -1,0 +1,12 @@
+{
+  "key": "pr:1806",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal performance change: the workflow template loads requests once. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1806"
+    ]
+  }
+}

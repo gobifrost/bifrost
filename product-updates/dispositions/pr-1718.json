@@ -1,0 +1,12 @@
+{
+  "key": "pr:1718",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "API image build maintenance. The installed dependency versions and runtime workspace package handling are unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1718"
+    ]
+  }
+}

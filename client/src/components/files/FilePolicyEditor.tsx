@@ -15,12 +15,10 @@ import { FilePolicyReferencePanel } from "./FilePolicyReferencePanel";
 import { listPolicyRules, type PolicyRule } from "@/services/policyRules";
 
 interface FilePolicyEditorProps {
-	path: string;
 	value: FilePolicy;
 	onSave: (policy: FilePolicy) => void | Promise<void>;
 	onDelete: (policy: FilePolicy) => void | Promise<void>;
 	onBusyChange?: (busy: boolean) => void;
-	compact?: boolean;
 	rulesRefreshKey?: string | number;
 }
 
@@ -64,12 +62,10 @@ function extractSaveErrors(err: unknown): SaveError[] | null {
 }
 
 export function FilePolicyEditor({
-	path,
 	value,
 	onSave,
 	onDelete,
 	onBusyChange,
-	compact = false,
 	rulesRefreshKey,
 }: FilePolicyEditorProps) {
 	// The editor mutates only the inner policy document; the location/path/org
@@ -89,7 +85,7 @@ export function FilePolicyEditor({
 	);
 	const [rules, setRules] = useState<PolicyRule[]>([]);
 	const [rulesError, setRulesError] = useState<string | null>(null);
-	const [compactMode, setCompactMode] = useState<"rules" | "code">("rules");
+	const [mode, setMode] = useState<"rules" | "code">("rules");
 
 	useEffect(() => {
 		if (saveErrors || mutationError) {
@@ -204,7 +200,6 @@ export function FilePolicyEditor({
 
 	const mutationsDisabled = parseError !== null || saving || deleting;
 	const busy = saving || deleting;
-	const effectivePath = path || value.path;
 	const templateOptions = useMemo<ComboboxOption[]>(
 		() =>
 			Object.entries(FILE_POLICY_TEMPLATES).map(([key, template]) => ({
@@ -225,57 +220,28 @@ export function FilePolicyEditor({
 			})),
 		[rules],
 	);
-	const editorClassName = compact
-		? "flex min-h-0 flex-1 flex-col gap-3"
-		: "flex min-h-0 flex-1 flex-col gap-3";
-	const scrollClassName = compact
-		? "space-y-3"
-		: "min-h-0 flex-1 space-y-3 overflow-y-auto pr-1";
 
 	return (
-		<section className={editorClassName}>
-			<div className={scrollClassName}>
-				{!compact && (
-					<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-						<div className="space-y-1">
-							<p className="break-words text-xs font-medium text-foreground">
-								{value.location}
-							</p>
-							<p className="break-words text-xs text-muted-foreground">
-								{effectivePath
-									? `/${effectivePath}`
-									: "/(root)"}
-							</p>
-						</div>
+		<section className="flex min-h-0 flex-1 flex-col gap-3">
+			<div className="space-y-3">
+				<div className="flex min-h-11 items-center justify-between gap-3">
+					<div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+						<ListChecks className="size-4 text-primary" />
+						Access Rules
 					</div>
-				)}
-
-				{compact && (
-					<div className="flex min-h-11 items-center justify-between gap-3">
-						<div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-							<ListChecks className="size-4 text-primary" />
-							Access Rules
-						</div>
-						<label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-							Advanced
-							<Switch
-								aria-label="Advanced"
-								checked={compactMode === "code"}
-								disabled={mutationsDisabled}
-								onCheckedChange={(checked) =>
-									setCompactMode(checked ? "code" : "rules")
-								}
-							/>
-						</label>
-					</div>
-				)}
-				<div
-					className={
-						compact
-							? "grid grid-cols-2 gap-2"
-							: "flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
-					}
-				>
+					<label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+						Advanced
+						<Switch
+							aria-label="Advanced"
+							checked={mode === "code"}
+							disabled={mutationsDisabled}
+							onCheckedChange={(checked) =>
+								setMode(checked ? "code" : "rules")
+							}
+						/>
+					</label>
+				</div>
+				<div className="grid grid-cols-2 gap-2">
 					<Combobox
 						value={templateKey}
 						onValueChange={handleTemplate}
@@ -284,59 +250,40 @@ export function FilePolicyEditor({
 						searchPlaceholder="Search templates..."
 						emptyText="No templates found."
 						disabled={mutationsDisabled}
-						className={
-							compact
-								? "h-11 min-h-11 w-full min-w-0 px-2 text-xs sm:min-h-11"
-								: "h-11 min-h-11 w-full min-w-0 sm:w-[200px] sm:min-h-11"
-						}
+						className="h-11 min-h-11 w-full min-w-0 px-2 text-xs sm:min-h-11"
 						aria-label="Add Template"
 					/>
-					{(compact || rules.length > 0) && (
-						<div
-							className="min-w-0"
-							onFocusCapture={() => {
-								void loadRules();
-							}}
-							onPointerDownCapture={() => {
-								void loadRules();
-							}}
-						>
-							<Combobox
-								value={refKey}
-								onValueChange={handleRef}
-								options={ruleOptions}
-								placeholder="Add Shared Rule..."
-								searchPlaceholder="Search shared rules..."
-								emptyText="No matching shared rules. Create one in the Shared Rule Library."
-								disabled={mutationsDisabled}
-								className={
-									compact
-										? "h-11 min-h-11 w-full min-w-0 px-2 text-xs sm:min-h-11"
-										: "h-11 min-h-11 w-full min-w-0 sm:w-[200px] sm:min-h-11"
-								}
-								aria-label="Add Shared Rule"
-							/>
-						</div>
-					)}
-					{!compact && (
-						<div className="shrink-0 sm:ml-auto">
-							<FilePolicyReferencePanel />
-						</div>
-					)}
+					<div
+						className="min-w-0"
+						onFocusCapture={() => {
+							void loadRules();
+						}}
+						onPointerDownCapture={() => {
+							void loadRules();
+						}}
+					>
+						<Combobox
+							value={refKey}
+							onValueChange={handleRef}
+							options={ruleOptions}
+							placeholder="Add Shared Rule..."
+							searchPlaceholder="Search shared rules..."
+							emptyText="No matching shared rules. Create one in the Shared Rule Library."
+							disabled={mutationsDisabled}
+							className="h-11 min-h-11 w-full min-w-0 px-2 text-xs sm:min-h-11"
+							aria-label="Add Shared Rule"
+						/>
+					</div>
 				</div>
 
-				{!compact || compactMode === "code" ? (
-					<div className={compact ? "space-y-2" : undefined}>
-						{compact && (
-							<p className="text-xs text-muted-foreground">
-								Edit rule conditions in YAML or JSON.
-							</p>
-						)}
-						{compact && (
-							<div className="flex justify-end">
-								<FilePolicyReferencePanel />
-							</div>
-						)}
+				{mode === "code" ? (
+					<div className="space-y-2">
+						<p className="text-xs text-muted-foreground">
+							Edit rule conditions in YAML or JSON.
+						</p>
+						<div className="flex justify-end">
+							<FilePolicyReferencePanel />
+						</div>
 						<JsonYamlEditor<FilePolicies>
 							value={doc}
 							onChange={(next) => {

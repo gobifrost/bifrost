@@ -36,10 +36,11 @@ Classify the PR from the current worktree before drafting copy or asking for
 approval. Product Updates announce meaningful new user-facing features and
 breaking changes. When a PR restores expected behavior, fixes an operational
 defect, or handles routine hardening or maintenance, record `omit` with a
-concrete reason and continue delivery without an approval prompt. For example,
-repairing numeric table filters or correcting the memory request learned after
-a shared worker runs out of memory both use `omit`. Customer visibility or a
-production incident alone does not make a repair eligible.
+concrete reason and continue delivery without drafting announcement copy or
+requesting approval. Examples include repairing numeric table filters,
+correcting worker memory requests after an out-of-memory failure, and
+returning a clear validation error when an input already fails in production.
+These repairs are routine even when customers reported the defect.
 
 Use `highlight` or `other` only for an eligible feature or breaking change.
 Existing Fixed/Security categories remain supported for historical content;
@@ -140,9 +141,24 @@ whose key does not match its name, any other entry in `dispositions/`, or an
   repairs and maintenance belong here; being user-visible alone is insufficient.
   Security-impacting updates still retain any required security review.
 
-An entry may be drafted before its PR exists. Add its actual PR number and
-verified author/source metadata after the PR opens, then validate it before
-merge. Do not guess a future PR number or contributor identity.
+Open a **draft PR** to obtain its number and verified author. While it is a
+draft, the Product Updates check reports a missing disposition or `review.status`
+of `draft` as a pending notice. Invalid files, evidence, and entry references
+still fail. Before marking ready, commit the numbered disposition. For
+`omit`, record the reason and source evidence and continue delivery. For
+`highlight` or `other`, record Jack’s approval of the exact announcement text
+in the review evidence. A highlight also needs its referenced entries approved.
+
+Dependabot opens its own PRs. The check reports a pending notice while trusted
+maintenance prepares the numbered disposition for a same-repository Dependabot
+PR. The maintenance workflow waits for a valid disposition and passing checks
+on the prepared commit before submitting it to the queue.
+
+Ready PRs otherwise run strict Product Updates validation.
+The protected merge queue repeats strict validation for every PR in the candidate
+before building its images. Repositories allowing direct PR merges must require
+the **Product Updates** status check to enforce this at merge time. Draft checks
+use a separate name so a draft result cannot satisfy that requirement.
 
 Use one UUID for a feature spanning several PRs and list every required source
 in its eligibility data. Editorial fixes retain that UUID and increase its

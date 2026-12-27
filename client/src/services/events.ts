@@ -11,39 +11,14 @@ import type { components } from "@/lib/v1";
 
 // Re-export types from OpenAPI spec
 export type EventSource = components["schemas"]["EventSourceResponse"];
-export type EventSourceCreate = components["schemas"]["EventSourceCreate"];
-export type EventSourceUpdate = components["schemas"]["EventSourceUpdate"];
 export type EventSourceType = components["schemas"]["EventSourceType"];
 
 export type EventSubscription =
 	components["schemas"]["EventSubscriptionResponse"];
-export type EventSubscriptionCreate =
-	components["schemas"]["EventSubscriptionCreate"];
-export type EventSubscriptionUpdate =
-	components["schemas"]["EventSubscriptionUpdate"];
-
 export type Event = components["schemas"]["EventResponse"];
 export type EventStatus = components["schemas"]["EventStatus"];
 
 export type EventDelivery = components["schemas"]["EventDeliveryResponse"];
-// EventDeliveryStatus is now a string to support "not_delivered" for subscriptions without deliveries
-export type EventDeliveryStatus = EventDelivery["status"];
-
-export type WebhookAdapter = components["schemas"]["WebhookAdapterInfo"];
-export type WebhookSourceConfig = components["schemas"]["WebhookSourceConfig"];
-export type WebhookSourceResponse =
-	components["schemas"]["WebhookSourceResponse"];
-
-export type RetryDeliveryResponse =
-	components["schemas"]["RetryDeliveryResponse"];
-
-export type DynamicValuesRequest =
-	components["schemas"]["DynamicValuesRequest"];
-export type DynamicValuesResponse =
-	components["schemas"]["DynamicValuesResponse"];
-
-export type TopicsRegistryResponse =
-	components["schemas"]["TopicsRegistryResponse"];
 export type TopicRegistryEntry = components["schemas"]["TopicRegistryEntry"];
 
 // ============================================================================
@@ -168,19 +143,8 @@ export function useUpdateEventSource() {
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("patch", "/api/events/sources/{source_id}", {
-		onSuccess: (_, variables) => {
-			const sourceId = variables.params.path.source_id;
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/events/sources"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: [
-					"get",
-					"/api/events/sources/{source_id}",
-					{ params: { path: { source_id: sourceId } } },
-				],
-			});
-		},
+		onSuccess: (_, variables) =>
+			invalidateEventSource(queryClient, variables.params.path.source_id),
 	});
 }
 
@@ -279,6 +243,21 @@ export function useSubscriptions(
 	);
 }
 
+/** Refetch a source's subscriptions, and the source for its subscription count. */
+function invalidateSubscriptions(
+	queryClient: ReturnType<typeof useQueryClient>,
+	sourceId: string,
+) {
+	queryClient.invalidateQueries({
+		queryKey: [
+			"get",
+			"/api/events/sources/{source_id}/subscriptions",
+			{ params: { path: { source_id: sourceId } } },
+		],
+	});
+	invalidateEventSource(queryClient, sourceId);
+}
+
 /**
  * Hook to create a subscription
  */
@@ -289,27 +268,11 @@ export function useCreateSubscription() {
 		"post",
 		"/api/events/sources/{source_id}/subscriptions",
 		{
-			onSuccess: (_, variables) => {
-				const sourceId = variables.params.path.source_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/events/sources/{source_id}/subscriptions",
-						{ params: { path: { source_id: sourceId } } },
-					],
-				});
-				// Also refresh source to update subscription count
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/events/sources/{source_id}",
-						{ params: { path: { source_id: sourceId } } },
-					],
-				});
-				queryClient.invalidateQueries({
-					queryKey: ["get", "/api/events/sources"],
-				});
-			},
+			onSuccess: (_, variables) =>
+				invalidateSubscriptions(
+					queryClient,
+					variables.params.path.source_id,
+				),
 		},
 	);
 }
@@ -347,27 +310,11 @@ export function useDeleteSubscription() {
 		"delete",
 		"/api/events/sources/{source_id}/subscriptions/{subscription_id}",
 		{
-			onSuccess: (_, variables) => {
-				const sourceId = variables.params.path.source_id;
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/events/sources/{source_id}/subscriptions",
-						{ params: { path: { source_id: sourceId } } },
-					],
-				});
-				// Also refresh source to update subscription count
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/events/sources/{source_id}",
-						{ params: { path: { source_id: sourceId } } },
-					],
-				});
-				queryClient.invalidateQueries({
-					queryKey: ["get", "/api/events/sources"],
-				});
-			},
+			onSuccess: (_, variables) =>
+				invalidateSubscriptions(
+					queryClient,
+					variables.params.path.source_id,
+				),
 		},
 	);
 }
@@ -445,6 +392,22 @@ export function useDeliveries(eventId: string | undefined) {
 	);
 }
 
+/** Refetch every delivery query, and the events whose status depends on them. */
+function invalidateDeliveriesAndEvents(
+	queryClient: ReturnType<typeof useQueryClient>,
+) {
+	queryClient.invalidateQueries({
+		predicate: (query) =>
+			query.queryKey[0] === "get" &&
+			(query.queryKey[1] as string)?.includes("/deliveries"),
+	});
+	queryClient.invalidateQueries({
+		predicate: (query) =>
+			query.queryKey[0] === "get" &&
+			(query.queryKey[1] as string)?.includes("/events"),
+	});
+}
+
 /**
  * Hook to retry a failed delivery
  */
@@ -455,20 +418,7 @@ export function useRetryDelivery() {
 		"post",
 		"/api/events/deliveries/{delivery_id}/retry",
 		{
-			onSuccess: () => {
-				// Invalidate all delivery-related queries
-				queryClient.invalidateQueries({
-					predicate: (query) =>
-						query.queryKey[0] === "get" &&
-						(query.queryKey[1] as string)?.includes("/deliveries"),
-				});
-				// Also invalidate events to refresh status
-				queryClient.invalidateQueries({
-					predicate: (query) =>
-						query.queryKey[0] === "get" &&
-						(query.queryKey[1] as string)?.includes("/events"),
-				});
-			},
+			onSuccess: () => invalidateDeliveriesAndEvents(queryClient),
 		},
 	);
 }
@@ -481,19 +431,6 @@ export function useCreateDelivery() {
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("post", "/api/events/{event_id}/deliveries", {
-		onSuccess: () => {
-			// Invalidate all delivery-related queries
-			queryClient.invalidateQueries({
-				predicate: (query) =>
-					query.queryKey[0] === "get" &&
-					(query.queryKey[1] as string)?.includes("/deliveries"),
-			});
-			// Also invalidate events to refresh status
-			queryClient.invalidateQueries({
-				predicate: (query) =>
-					query.queryKey[0] === "get" &&
-					(query.queryKey[1] as string)?.includes("/events"),
-			});
-		},
+		onSuccess: () => invalidateDeliveriesAndEvents(queryClient),
 	});
 }

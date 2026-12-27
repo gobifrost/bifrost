@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, TimeoutError as SQLAlchemyTimeoutError
 from starlette.websockets import WebSocketState
 
@@ -36,7 +36,13 @@ from src.services.worker_pool.claims import (
 )
 from src.worker.pool_main import PoolWorker
 from src.worker.remote.agent_route import AgentRoute, RemoteAgentConsumer
-from src.worker.remote.fencing import LeaseRef, current_remote_lease_ref, fence_remote_owner, remote_owner_context
+from src.worker.remote.fencing import (
+    LeaseRef,
+    current_remote_lease_ref,
+    fence_owner_lease,
+    fence_remote_owner,
+    remote_owner_context,
+)
 from src.worker.remote.ownership import (
     DEFAULT_OWNER_LEASE_SECONDS,
     RemoteOwnerLease,
@@ -53,10 +59,11 @@ from src.worker.remote.protocol import (
     LEGACY_EXECUTION_HANDLERS,
     ProtocolError,
     SignedHello,
+    STATIC_INCARNATION_LOST_CLOSE,
     hello_credential_protocol,
     hello_execution_handlers,
     nonce_digest,
-    fragment,
+    frames,
     verify_hello,
 )
 
@@ -91,6 +98,10 @@ class RemoteProcess:
         return await asyncio.shield(self.exited)
 
     async def terminate(self) -> None:
+        if self.bridge.handoff:
+            # The supervisor's cancellation must not release the child's job
+            # lease or record runner_shutdown while a successor is adopting it.
+            raise asyncio.CancelledError
         if self.returncode is None:
             await self.bridge.request("terminate_job", {"route_id": self.route_id})
             await self.wait()
@@ -167,8 +178,8 @@ class Bridge:
                         payload={"id": request_id, "action": action, "payload": payload},
                     )
                     sent = 0
-                    for frame in fragment(message):
-                        await self.socket.send_text(frame.to_json())
+                    for frame in frames(message):
+                        await self.socket.send_text(frame)
                         sent += 1
                     self._sequence += sent
             except (WebSocketDisconnect, OSError, RuntimeError) as exc:
@@ -192,17 +203,14 @@ class Bridge:
                     raise ConnectionError("Remote session was replaced before ACK")
                 await stack.enter_async_context(asyncio.timeout(DEFAULT_OWNER_LEASE_SECONDS))
                 db = await stack.enter_async_context(get_db_context())
-                with remote_owner_context(LeaseRef(lease)):
-                    if not await fence_remote_owner(db):
-                        raise ConnectionError("Remote ownership was lost before ACK")
                 # Hold the ownership row lock through send, serializing ACK
                 # with cross-API takeover. Bound a slow transport by the DB's
                 # remaining lease, measured conservatively before the read.
                 reading_at = time.monotonic()
-                seconds = await db.scalar(select(func.extract(
-                    "epoch", ExecutionWorker.remote_owner_lease_expires_at - func.clock_timestamp()
-                )).where(ExecutionWorker.id == lease.worker_id))
-                remaining = float(seconds or 0) - (time.monotonic() - reading_at)
+                seconds = await fence_owner_lease(db, lease)
+                if seconds is None:
+                    raise ConnectionError("Remote ownership was lost before ACK")
+                remaining = seconds - (time.monotonic() - reading_at)
                 if remaining <= 0:
                     raise ConnectionError("Remote lease expired before ACK")
                 if self.lease != lease or self.socket is not socket:
@@ -298,6 +306,15 @@ class Bridge:
                     future.set_exception(error(event["error"]))
                 else:
                     future.set_result(event["result"])
+        elif event.get("event") == "solution_call":
+            # A Solution SDK call may perform DB work and wait for a child
+            # process.  Keep the control receiver free to deliver its eventual
+            # command reply and all ordinary launcher traffic.
+            generation = self.lease.session_generation
+            task = asyncio.create_task(self._handle_solution_call(event, generation))
+            self.results.add(task)
+            task.add_done_callback(self.results.discard)
+            task.add_done_callback(_observe_task)
         elif event.get("event") == "sample":
             self.current, self.limit = int(event["current"]), int(event["limit"])
             self.pressure_ratio = float(event["pressure_ratio"]) if "pressure_ratio" in event else (
@@ -351,6 +368,65 @@ class Bridge:
             self.results.add(task)
             task.add_done_callback(self.results.discard)
             task.add_done_callback(_observe_task)
+
+    async def _handle_solution_call(
+        self, event: dict[str, Any], generation: int
+    ) -> None:
+        """Authorize or finish one launcher-originated Solution SDK call.
+
+        The launcher supplies only an execution id; resolve it against this
+        bridge's live pool rather than trusting route identifiers from another
+        session.  Error replies intentionally contain no exception details or
+        caller-provided values because they can include exported arguments.
+        """
+        request_id = event.get("request_id")
+        result: dict[str, Any] = {"error": "Solution call unavailable"}
+        try:
+            execution_id = event.get("execution_id")
+            action = event.get("action")
+            if not (
+                isinstance(request_id, str)
+                and isinstance(execution_id, str)
+                and action in {"authorize", "finish"}
+                and self.connected
+                and self.reconciliation_ready.is_set()
+                and self.lease.session_generation == generation
+                and self.pool is not None
+            ):
+                return
+            info = next(
+                (
+                    process.current_execution
+                    for process in self.pool.processes.values()
+                    if getattr(process, "current_execution", None) is not None
+                    and str(process.current_execution.execution_id) == execution_id
+                    and not getattr(process, "result_reported", False)
+                ),
+                None,
+            )
+            if info is None:
+                return
+            from src.services.execution.solution_invocation import handle_call_event
+
+            result = await handle_call_event(info, event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - errors must never expose SDK payloads
+            logging.getLogger(__name__).warning("Solution control call failed (%s)", type(exc).__name__)
+        finally:
+            if isinstance(request_id, str):
+                try:
+                    await self.request(
+                        "solution_reply",
+                        {"request_id": request_id, "result": result},
+                        expected_generation=generation,
+                    )
+                except (ConnectionError, CredentialRouteChanged, TimeoutError):
+                    # A reconnect or disconnect fences this reply; never forward
+                    # a reply for one launcher session to another.
+                    pass
+                except Exception as exc:  # noqa: BLE001 - retain no event data in logs
+                    logging.getLogger(__name__).warning("Solution control reply failed (%s)", type(exc).__name__)
 
     async def reconciliation_complete(self) -> None:
         """Permit terminal replay only after canonical routes were restored."""
@@ -529,15 +605,22 @@ class ApiExecutor(PoolWorker):
         )
         self.incarnation_id = incarnation_id
         self.bridge = bridge
+        self._platform_supervisors: set[asyncio.Task[Any]] = set()
         self._reconcile_lock = asyncio.Lock()
         self._reconciled_generation = 0
         self._admission_prepared = False
         self._boot_packages_current = self.execution_lane != "normal"
 
     async def _initialize_runtime(self) -> bool:
-        return await report_worker_handlers(
+        state = await report_worker_handlers(
             self.incarnation_id, [handler for handler, _version in self._handlers],
         )
+
+        # A successor must adopt existing routes even on a draining launcher.
+        # Close admission before starting any consumer, including services.
+        if state == "draining":
+            self._stop_claiming()
+        return state is not None
 
     async def _start_executor(self) -> None:
         """Keep the canonical heartbeat alive while the launcher bootstraps."""
@@ -613,10 +696,29 @@ class ApiExecutor(PoolWorker):
         command, so work launched in between would be missing from it and
         reconciliation would fail its live child. Every claim (workflow and
         agent runs, services, platform jobs) passes ``Admission.claiming``."""
-        return self._boot_packages_current and self.bridge.reconciliation_ready.is_set()
+        return (
+            not self.bridge.handoff
+            and self.bridge.connected
+            and self._boot_packages_current
+            and self.bridge.reconciliation_ready.is_set()
+        )
 
     async def _execute_platform_job(self, claim: Any) -> bool:
-        return await run_claimed_platform_job(claim, backend=self.bridge)
+        task = asyncio.current_task()
+        assert task is not None
+        self._platform_supervisors.add(task)
+        try:
+            return await run_claimed_platform_job(claim, backend=self.bridge)
+        finally:
+            self._platform_supervisors.discard(task)
+
+    async def detach_supervisors(self) -> None:
+        if self._service_claim_loop is not None:
+            await self._service_claim_loop.detach()
+        tasks = tuple(self._platform_supervisors)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _claim_platform_job(self, fits_bytes: int) -> Any:
         return await claim_platform_job(backend="local", fits_bytes=fits_bytes,
@@ -641,7 +743,9 @@ class ApiExecutor(PoolWorker):
                 elif self.package_generation == await current_package_generation():
                     break
             if self._stop.is_set():
-                raise ConnectionError("Remote worker stopped during initial package replay")
+                # Inventory is attached. Continue into the ordinary drain so an
+                # idle launcher retires and a busy one can report its results.
+                return
             self._boot_packages_current = True
 
     async def reconcile_transport_inventory(self, *, expected_generation: int | None = None) -> None:
@@ -830,6 +934,7 @@ class RemoteSession:
         bridge.lease_ref = self.lease_ref
         self.last_sequence = 0
         self.handoff = False
+        self.physical_draining = False
         self._lease_released = False
         self._release_lock = asyncio.Lock()
         self.cleanup_task: asyncio.Task[None] | None = None
@@ -842,6 +947,7 @@ class RemoteSession:
         self.task.add_done_callback(_observe_task)
 
     def begin_physical_drain(self) -> None:
+        self.physical_draining = True
         self.worker.request_stop()
 
     def begin_handoff(self) -> None:
@@ -980,9 +1086,8 @@ class RemoteSession:
             await self.bridge.pool.ownership_lost(reason)
         self.worker.request_stop()
 
-    async def stop(self) -> None:
-        """Drain a still-connected remote executor before releasing its fence."""
-        self.worker.request_stop()
+    async def finish_physical_drain(self) -> None:
+        """Wait for the stop already requested by the physical launcher."""
         await asyncio.gather(self.task, return_exceptions=True)
         self.renewal.cancel()
         await asyncio.gather(self.renewal, return_exceptions=True)
@@ -992,19 +1097,31 @@ class RemoteSession:
         await self.release_lease()
 
     async def detach(self) -> None:
-        """Drop an API owner after transport closure without killing children."""
+        """Transfer control without starting the physical shutdown deadline."""
         self.begin_handoff()
+        if self.worker.admission is not None:
+            self.worker.admission.close_claims()
+            await self.worker.admission.wait_for_claims()
+        connected = self.bridge.connected
+        self.bridge.disconnect()
         if self.bridge.agents is not None:
             self.bridge.agents.detach()
-        await self.release_lease()
         self.renewal.cancel()
-        await asyncio.gather(self.renewal, return_exceptions=True)
         for task in tuple(self.reconciliation_tasks):
             task.cancel()
-        await asyncio.gather(*self.reconciliation_tasks, return_exceptions=True)
-        self.worker.request_stop()
         self.task.cancel()
-        await asyncio.gather(self.task, return_exceptions=True)
+        try:
+            await asyncio.gather(
+                self.task, self.renewal, *self.reconciliation_tasks, return_exceptions=True
+            )
+            await self.worker.detach_supervisors()
+            await self.release_lease()
+        finally:
+            # Uvicorn may have already closed the socket before lifespan
+            # shutdown. Otherwise prompt reconnect only after releasing ownership.
+            if connected:
+                with contextlib.suppress(WebSocketDisconnect, OSError, RuntimeError):
+                    await self.bridge.socket.close(code=1012, reason="API restarting")
 
 
 class RemoteControlHost:
@@ -1016,12 +1133,20 @@ class RemoteControlHost:
         self.stopping = False
 
     async def stop(self) -> None:
-        """Begin canonical drains before the lifespan closes control sockets."""
+        """Only a launcher that received a physical stop has a drain deadline."""
         self.stopping = True
-        await asyncio.gather(*(
-            session.stop() if session.bridge.connected else session.detach()
-            for session in self.sessions.values()
+        sessions = list(self.sessions.values())
+        outcomes = await asyncio.gather(*(
+            session.finish_physical_drain()
+            if session.physical_draining and session.bridge.connected
+            else session.detach()
+            for session in sessions
         ), return_exceptions=True)
+        for session, outcome in zip(sessions, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                logging.getLogger(__name__).error(
+                    "Worker handoff failed for %s", session.lease.worker_id, exc_info=outcome
+                )
 
     async def connect(self, socket: WebSocket) -> tuple[RemoteSession, FragmentAssembler]:
         await socket.accept()
@@ -1141,8 +1266,28 @@ class RemoteControlHost:
             ),
         )
         if lease is None:
+            if hello.form == "static":
+                async with get_liveness_db_context() as db:
+                    lost_incarnation = await db.scalar(
+                        select(ExecutionWorker.id).where(
+                            ExecutionWorker.id == hello.incarnation_id,
+                            ExecutionWorker.form == "static",
+                            ExecutionWorker.remote_launcher_id == hello.launcher_id,
+                            ExecutionWorker.remote_hello_sequence < hello.hello_sequence,
+                            ExecutionWorker.execution_lane == hello.execution_lane,
+                            ExecutionWorker.state == "lost",
+                            ExecutionWorker.end_reason == "heartbeat_lost",
+                        )
+                    )
+                if lost_incarnation is not None:
+                    await socket.close(code=STATIC_INCARNATION_LOST_CLOSE)
+                    raise AuthenticationError("static launcher incarnation was lost")
             await socket.close(code=1008)
             raise AuthenticationError("launcher ownership was refused")
+        if self.stopping:
+            await release_remote_owner(lease)
+            await socket.close(code=1012)
+            raise AuthenticationError("API shutting down")
         existing = self.sessions.get(lease.worker_id)
         if existing is not None:
             existing.lease = lease
@@ -1155,6 +1300,10 @@ class RemoteControlHost:
         bridge = Bridge(socket, bootstrap, lease)
         worker = ApiExecutor(bridge, lease.worker_id, remote_static=hello.form == "static")
         await socket.send_text(json.dumps({"event": "welcome", "session_generation": lease.session_generation}))
+        if self.stopping:
+            await release_remote_owner(lease)
+            await socket.close(code=1012)
+            raise AuthenticationError("API shutting down")
         session = RemoteSession(
             bridge, worker, lease, owned_until=acquiring_at + DEFAULT_OWNER_LEASE_SECONDS
         )
@@ -1227,6 +1376,8 @@ async def remote_control(socket: WebSocket) -> None:
                 or frame.session_generation != session.lease.session_generation
             ):
                 raise ProtocolError("superseded remote control socket")
+            if session.handoff:
+                return
             if not owns:
                 await session.lose_ownership("Remote API owner fence was replaced")
                 raise ProtocolError("remote API owner fence was replaced")

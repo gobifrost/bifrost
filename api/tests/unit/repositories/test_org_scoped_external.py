@@ -68,9 +68,9 @@ def _rows_result(values):
     return result
 
 
-def _membership_result(role_id, *, kind=None, organization_id=None):
+def _membership_result(role_id, *, direct=True):
     result = MagicMock()
-    result.all.return_value = [(role_id, "Sharing Role", kind, organization_id)]
+    result.all.return_value = [(role_id, "Sharing Role", direct)]
     return result
 
 
@@ -183,16 +183,19 @@ class TestAuthenticatedTierDenial:
         )
         assert await repo._can_access_entity(entity) is False
 
-    async def test_inherited_role_only_grants_at_its_assignment_scope(self, session):
-        area, other = uuid4(), uuid4()
-        inherited_role_id = uuid4()
+    async def test_inherited_role_grants_only_on_in_scope_lookup(self, session):
+        org_id, role_id = uuid4(), uuid4()
+        shared = _entity(org_id, access_level="role_based")
+        outside = _entity(uuid4(), access_level="role_based")
         session.execute.side_effect = [
-            _membership_result(inherited_role_id, kind="organization", organization_id=area),
-            _rows_result([inherited_role_id]),
+            _result_for(shared),
+            _membership_result(role_id, direct=False),
+            _rows_result([role_id]),
+            _result_for(outside),
         ]
-        repo = _FakeRbacRepo(session, org_id=area, user_id=uuid4())
-        assert await repo._can_access_entity(_entity(area, access_level="role_based"))
-        assert not await repo._can_access_entity(_entity(other, access_level="role_based"))
+        repo = _FakeRbacRepo(session, org_id=org_id, user_id=uuid4(), is_external=True)
+        assert await repo.get(id=shared.id) is shared
+        assert await repo.get(id=outside.id) is None
 
     async def test_external_superuser_granted_authenticated_entity(self, session):
         entity = _entity(org_id=uuid4(), access_level="authenticated")

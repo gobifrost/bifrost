@@ -23,6 +23,7 @@ from .apps import apps_group
 from .audit import audit_group
 from .claims import claims_group
 from .configs import configs_group
+from .connections import connections_group
 from .events import events_group
 from .files import files_group
 from .forms import forms_group
@@ -32,11 +33,14 @@ from .permissions import permissions_group
 from .policy_rules import policy_rule_group
 from .requirements import requirements_group
 from .retention import retention_group
+from .reports import reports_group
 from .roles import roles_group
 from .services import services_group
 from .tables import tables_group
 from .users import users_group
 from .workflows import workflows_group
+from .maintenance import maintenance_group
+from .workers import workers_group
 
 # Map first-arg subcommand name to Click group. Argparse-style ``main`` in
 # ``bifrost.cli`` consults this table and hands off ``args[1:]`` to the group.
@@ -51,6 +55,7 @@ ENTITY_GROUPS: dict[str, click.Group] = {
     "claims": claims_group,
     "integrations": integrations_group,
     "configs": configs_group,
+    "connections": connections_group,
     "tables": tables_group,
     "events": events_group,
     "files": files_group,
@@ -60,7 +65,10 @@ ENTITY_GROUPS: dict[str, click.Group] = {
     "audit": audit_group,
     "users": users_group,
     "retention": retention_group,
+    "reports": reports_group,
     "admin": admin_group,
+    "maintenance": maintenance_group,
+    "workers": workers_group,
 }
 
 

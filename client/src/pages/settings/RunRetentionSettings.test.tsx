@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { renderWithProviders } from "@/test-utils";
+import { makeQueryClient, renderWithProviders } from "@/test-utils";
 import type { PlatformJob } from "@/services/platformJobs";
 import type {
 	RunRetentionSettingsUpdate,
@@ -30,6 +30,7 @@ vi.mock("@/services/auditRetention", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { toast } from "sonner";
 import { ApiError } from "@/lib/api-error";
 import { formatRelativeTime } from "@/lib/utils";
 import {
@@ -78,7 +79,12 @@ function status(
 	}),
 ): RunRetentionStatus {
 	return {
-		settings: { days },
+		settings: {
+			days,
+			payload_days: null,
+			archive_follow_retention: true,
+			archive_days: null,
+		},
 		info: {
 			days,
 			oldest_finished_run: "2026-08-07T09:30:00Z",
@@ -109,7 +115,7 @@ describe("RunRetentionSettings", () => {
 		updateRetention
 			.mockReset()
 			.mockImplementation((body: RunRetentionSettingsUpdate) =>
-				Promise.resolve(status(body.days)),
+				Promise.resolve({ ...status(body.days), settings: body }),
 			);
 		previewRetention.mockReset().mockResolvedValue({
 			days: 30,
@@ -126,6 +132,7 @@ describe("RunRetentionSettings", () => {
 		});
 		watchJob.mockReset();
 		stopWatching.mockReset();
+		vi.mocked(toast.success).mockClear();
 	});
 
 	it("loads the window, what is kept, and the last run", async () => {
@@ -178,11 +185,49 @@ describe("RunRetentionSettings", () => {
 		await user.click(screen.getByRole("switch", { name: "Keep forever" }));
 
 		await waitFor(() =>
-			expect(updateRetention).toHaveBeenCalledWith({ days: null }),
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: null,
+				payload_days: null,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
 		);
 		expect(days).toBeDisabled();
 		expect(previewRetention).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+	});
+
+	it("archives completed payloads after the suggested seven-day window", async () => {
+		const { user } = renderWithProviders(<RunRetentionSettings />);
+		await screen.findByLabelText("Keep finished runs and events (days)");
+
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Archive completed payloads",
+			}),
+		);
+
+		await waitFor(() =>
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: 60,
+				payload_days: 7,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
+		);
+		expect(
+			screen.getByLabelText("Archive completed payloads after (days)"),
+		).toHaveValue(7);
+	});
+
+	it("previews expiry before returning a longer archive to the run window", async () => {
+		const saved = status(60);
+		saved.settings = { days: 60, payload_days: 7, archive_days: 180, archive_follow_retention: false };
+		getRetention.mockResolvedValue(saved);
+		const { user } = renderWithProviders(<RunRetentionSettings />);
+		await user.click(await screen.findByRole("switch", { name: "Expire archives with run history" }));
+		expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+		expect(updateRetention).not.toHaveBeenCalled();
 	});
 
 	it("confirms the exact deletion before shortening, then saves", async () => {
@@ -195,8 +240,15 @@ describe("RunRetentionSettings", () => {
 		fireEvent.change(days, { target: { value: "30" } });
 		fireEvent.blur(days);
 
-		const dialog = await screen.findByRole("alertdialog");
-		expect(previewRetention).toHaveBeenCalledWith(30);
+		const dialog = await screen.findByRole("alertdialog", {
+			name: "Shorten the run history window?",
+		});
+		expect(previewRetention).toHaveBeenCalledWith({
+			days: 30,
+			payload_days: null,
+			archive_follow_retention: true,
+			archive_days: null,
+		});
 		expect(dialog).toHaveTextContent(
 			"Deletes 12,345 workflow runs, 210 agent runs and 4,000 events at the next daily run.",
 		);
@@ -206,7 +258,12 @@ describe("RunRetentionSettings", () => {
 			screen.getByRole("button", { name: "Delete and save" }),
 		);
 		await waitFor(() =>
-			expect(updateRetention).toHaveBeenCalledWith({ days: 30 }),
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: 30,
+				payload_days: null,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
 		);
 		await waitFor(() => expect(days).toHaveFocus());
 	});
@@ -239,10 +296,16 @@ describe("RunRetentionSettings", () => {
 		await user.click(forever);
 
 		await screen.findByRole("alertdialog");
-		expect(previewRetention).toHaveBeenCalledWith(30);
+		expect(previewRetention).toHaveBeenCalledWith({
+			days: 30,
+			payload_days: null,
+			archive_follow_retention: true,
+			archive_days: null,
+		});
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(forever).toBeChecked());
 		expect(updateRetention).not.toHaveBeenCalled();
+		await waitFor(() => expect(forever).toHaveFocus());
 	});
 
 	it.each([
@@ -268,23 +331,103 @@ describe("RunRetentionSettings", () => {
 		expect(await screen.findByRole("alertdialog")).toHaveTextContent(text);
 	});
 
-	it("raises the window without confirmation", async () => {
-		const days = await renderLoaded();
+	it("raises the window without confirmation and refreshes what other pages show", async () => {
+		const queryClient = makeQueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		renderWithProviders(<RunRetentionSettings />, { queryClient });
+		const days = await screen.findByLabelText(
+			"Keep finished runs and events (days)",
+		);
+		await waitFor(() => expect(days).toBeEnabled());
 
 		fireEvent.change(days, { target: { value: "90" } });
 		fireEvent.blur(days);
 
 		await waitFor(() =>
-			expect(updateRetention).toHaveBeenCalledWith({ days: 90 }),
+			expect(updateRetention).toHaveBeenCalledWith({
+				days: 90,
+				payload_days: null,
+				archive_follow_retention: true,
+				archive_days: null,
+			}),
 		);
 		expect(previewRetention).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Run history settings saved",
+			),
+		);
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: ["run-retention"],
+		});
 	});
 
-	it("refuses a window under the minimum before asking the server", async () => {
+	it("blocks edits until a failed load is retried", async () => {
+		getRetention.mockRejectedValueOnce(new Error("Offline"));
+		const { user } = renderWithProviders(<RunRetentionSettings />);
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't load run history settings. Retry before making changes.",
+		);
+		const days = screen.getByLabelText(
+			"Keep finished runs and events (days)",
+		);
+		expect(days).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+
+		await waitFor(() => expect(days).toBeEnabled());
+		expect(days).toHaveValue(60);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		{
+			field: "Archive completed payloads after (days)",
+			value: "0",
+			message: "Archive completed payloads after 1–3,650 days.",
+		},
+		{
+			field: "Archive completed payloads after (days)",
+			value: "60",
+			message: "Archive payloads before the run expires.",
+		},
+		{
+			field: "Keep archived payloads (days)",
+			value: "29",
+			message: "Keep archived payloads for 30–3,650 days, or forever.",
+		},
+		{
+			field: "Keep archived payloads (days)",
+			value: "45",
+			message:
+				"Archived payloads must remain available for the life of the run.",
+		},
+	])("refuses $value in '$field'", async ({ field, value, message }) => {
+		getRetention.mockResolvedValue({
+			...status(60),
+			settings: {
+				days: 60,
+				payload_days: 7,
+				archive_follow_retention: false,
+				archive_days: 180,
+			},
+		});
+		await renderLoaded();
+
+		const input = screen.getByLabelText(field);
+		fireEvent.change(input, { target: { value } });
+		fireEvent.blur(input);
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(message);
+		expect(previewRetention).not.toHaveBeenCalled();
+		expect(updateRetention).not.toHaveBeenCalled();
+	});
+
+	it.each(["7", "3651", "", "45.5"])("refuses to keep runs for %j days", async (value) => {
 		const days = await renderLoaded();
 
-		fireEvent.change(days, { target: { value: "7" } });
+		fireEvent.change(days, { target: { value } });
 		fireEvent.blur(days);
 
 		expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -436,6 +579,10 @@ describe("RunRetentionSettings", () => {
 
 		expect(startRetention).toHaveBeenCalledWith(false);
 		await waitFor(() => expect(watchJob).toHaveBeenCalled());
+		expect(toast.success).toHaveBeenCalledWith(
+			"Run history cleanup queued",
+			{ description: "Progress is available in notifications." },
+		);
 		getRetention.mockResolvedValue(
 			status(
 				60,
@@ -460,6 +607,20 @@ describe("RunRetentionSettings", () => {
 				`Last run ${formatRelativeTime(LAST_RUN_AT)}: deleted 100,000 workflow runs, 2 agent runs, 100,000 events. Continues tomorrow.`,
 			),
 		).toBeInTheDocument();
+	});
+
+	it("says when the run could not start", async () => {
+		startRetention.mockRejectedValueOnce("offline");
+		const { user } = renderWithProviders(<RunRetentionSettings />);
+		const runNow = screen.getByRole("button", { name: "Run now" });
+		await waitFor(() => expect(runNow).toBeEnabled());
+
+		await user.click(runNow);
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Couldn't start the run.",
+		);
+		expect(runNow).toBeEnabled();
 	});
 
 	it("shows a skipped run and why a run failed", async () => {

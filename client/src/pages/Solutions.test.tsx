@@ -65,7 +65,8 @@ const mockPreviewSolutionFromRepo = vi.fn();
 const mockInstallSolutionFromRepo = vi.fn();
 const mockPreviewWorkspaceBundle = vi.fn();
 const mockGetSolutionGitSources = vi.fn();
-vi.mock("@/services/solutions", () => ({
+vi.mock("@/services/solutions", async (importOriginal) => ({
+	SolutionPermissionError: (await importOriginal<typeof import("@/services/solutions")>()).SolutionPermissionError,
 	getSolutionGitSources: (...a: unknown[]) => mockGetSolutionGitSources(...a),
 	listSolutions: (...a: unknown[]) => mockListSolutions(...a),
 	updateSelectedSolutionAppSdks: (...a: unknown[]) =>
@@ -1058,7 +1059,7 @@ describe("Solutions — install flow (CreateEditSolution)", () => {
 		expect(mockUpdateSolution).not.toHaveBeenCalled();
 	});
 
-	it("stamps the repo URL on the new install when one is set", async () => {
+	it("connects a ZIP install to the default branch with automatic deployments off", async () => {
 		mockPreviewInstall.mockResolvedValue({
 			slug: "new-sol",
 			name: "New Solution",
@@ -1097,6 +1098,8 @@ describe("Solutions — install flow (CreateEditSolution)", () => {
 				git_source_id: null,
 				repo_subpath: null,
 				git_ref: null,
+				git_tracking: "branch",
+				git_auto_deploy: "off",
 			}),
 		);
 	});

@@ -193,6 +193,12 @@ async def store_knowledge_document(
         doc_id = doc_ids[0]
 
         await session.commit()
+        from src.services.usage_metering import record_resource_activity
+
+        await record_resource_activity(
+            resource_type="knowledge_namespace", resource_id=namespace,
+            organization_id=org_id, kind="write", actor_id=created_by,
+        )
 
         logger.info(
             f"CLI knowledge store: namespace={log_safe(namespace)}, "
@@ -260,6 +266,12 @@ async def store_many_knowledge_documents(
             doc_ids.append(inserted_ids[0])
 
         await session.commit()
+        from src.services.usage_metering import record_resource_activity
+
+        await record_resource_activity(
+            resource_type="knowledge_namespace", resource_id=namespace,
+            organization_id=org_id, kind="write", actor_id=created_by,
+        )
 
         logger.info(
             f"CLI knowledge store-many: namespace={log_safe(namespace)}, "
@@ -324,6 +336,13 @@ async def search_knowledge_documents(
             metadata_filter=metadata_filter,
             fallback=fallback,
         )
+        from src.services.usage_metering import record_knowledge_search
+
+        for namespace_name in namespace:
+            await record_knowledge_search(
+                namespace_name, org_id, None,
+                matched=any(result.namespace == namespace_name for result in results),
+            )
 
         logger.info(
             f"CLI knowledge search: query={log_safe(query[:50])}..., "
@@ -367,6 +386,13 @@ async def delete_knowledge_document(
         deleted = await repo.delete_by_key(key=key, namespace=namespace)
 
         await session.commit()
+        if deleted:
+            from src.services.usage_metering import record_resource_activity
+
+            await record_resource_activity(
+                resource_type="knowledge_namespace", resource_id=namespace,
+                organization_id=org_id, kind="write",
+            )
 
         logger.info(
             f"CLI knowledge delete: namespace={log_safe(namespace)}, "
@@ -405,6 +431,13 @@ async def delete_knowledge_namespace(
         deleted_count = await repo.delete_namespace(namespace=namespace)
 
         await session.commit()
+        if deleted_count:
+            from src.services.usage_metering import record_resource_activity
+
+            await record_resource_activity(
+                resource_type="knowledge_namespace", resource_id=namespace,
+                organization_id=org_id, kind="write",
+            )
 
         logger.info(
             f"CLI knowledge delete namespace: namespace={log_safe(namespace)}, "
