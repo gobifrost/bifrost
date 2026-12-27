@@ -1,0 +1,12 @@
+{
+  "key": "pr:1840",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: the old usage report components are removed and the ROI page shares its cards. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1840"
+    ]
+  }
+}

@@ -19,6 +19,7 @@ import {
 	Sparkles,
 	ChevronUp,
 	ChevronDown,
+	type LucideIcon,
 } from "lucide-react";
 import {
 	Card,
@@ -72,6 +73,7 @@ import {
 	formatChartDateLabel,
 	formatChartDateTick,
 } from "@/components/reports/formatters";
+import { cn } from "@/lib/utils";
 
 // ============================================================================
 // Demo Data Generation
@@ -291,12 +293,318 @@ function generateDemoData(params: DemoDataParams): DemoDataResult {
 	return { summary, byWorkflow, byOrg, trends };
 }
 
-// ============================================================================
-// Component
-// ============================================================================
-
-// Sort state type
 type SortConfig = { by: string; dir: "asc" | "desc" };
+
+function useReportSort() {
+	const [sort, setSort] = useState<SortConfig>({ by: "value", dir: "desc" });
+	const toggleSort = (column: string) =>
+		setSort((prev) => ({
+			by: column,
+			dir: prev.by === column && prev.dir === "desc" ? "asc" : "desc",
+		}));
+	return [sort, toggleSort] as const;
+}
+
+const formatUSD = (value: number) =>
+	value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+const formatHours = (minutes: number) => (minutes / 60).toFixed(2);
+
+function SummaryCard({
+	title,
+	icon: Icon,
+	value,
+	caption,
+	isLoading,
+	isUnavailable,
+}: {
+	title: string;
+	icon: LucideIcon;
+	value: string;
+	caption: string;
+	isLoading: boolean;
+	isUnavailable: boolean;
+}) {
+	return (
+		<Card>
+			<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+				<CardTitle className="text-sm font-medium">{title}</CardTitle>
+				<Icon className="h-4 w-4 text-muted-foreground" />
+			</CardHeader>
+			<CardContent>
+				{isLoading ? (
+					<Skeleton className="h-8 w-24" />
+				) : (
+					<div className="font-mono text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">
+						{isUnavailable ? (
+							<span aria-label="Summary unavailable">—</span>
+						) : (
+							value
+						)}
+					</div>
+				)}
+				<p className="text-xs text-muted-foreground">{caption}</p>
+			</CardContent>
+		</Card>
+	);
+}
+
+function SortableHead({
+	column,
+	label,
+	sort,
+	onSort,
+	numeric = false,
+}: {
+	column: string;
+	label: string;
+	sort: SortConfig;
+	onSort: (column: string) => void;
+	numeric?: boolean;
+}) {
+	const direction = sort.by === column ? sort.dir : undefined;
+	return (
+		<DataTableHead
+			className={numeric ? "px-2 text-right" : "px-2"}
+			aria-sort={
+				direction
+					? direction === "asc"
+						? "ascending"
+						: "descending"
+					: "none"
+			}
+		>
+			<button
+				type="button"
+				onClick={() => onSort(column)}
+				className={cn(
+					"flex items-center gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10",
+					numeric && "justify-end",
+				)}
+			>
+				{label}
+				{direction === "desc" && <ChevronDown className="h-4 w-4" />}
+				{direction === "asc" && <ChevronUp className="h-4 w-4" />}
+			</button>
+		</DataTableHead>
+	);
+}
+
+interface BreakdownRow {
+	id: string;
+	name: string;
+	execution_count: number;
+	total_time_saved: number;
+	total_value: number;
+}
+
+function sortBreakdownRows(rows: BreakdownRow[], sort: SortConfig) {
+	const mult = sort.dir === "desc" ? -1 : 1;
+	return [...rows].sort((a, b) => {
+		switch (sort.by) {
+			case "name":
+				return mult * a.name.localeCompare(b.name);
+			case "executions":
+				return mult * (a.execution_count - b.execution_count);
+			case "time":
+				return mult * (a.total_time_saved - b.total_time_saved);
+			case "value":
+				return mult * (a.total_value - b.total_value);
+			default:
+				return 0;
+		}
+	});
+}
+
+function BreakdownCard({
+	entity,
+	description,
+	rows,
+	sort,
+	onSort,
+	csvNameHeading,
+	csvFilename,
+	isLoading,
+	hasReadError,
+	isRetrying,
+	onRetry,
+}: {
+	entity: "Workflow" | "Organization";
+	description: string;
+	rows: BreakdownRow[];
+	sort: SortConfig;
+	onSort: (column: string) => void;
+	csvNameHeading: string;
+	csvFilename: string;
+	isLoading: boolean;
+	hasReadError: boolean;
+	isRetrying: boolean;
+	onRetry: () => void;
+}) {
+	const sortedRows = useMemo(
+		() => sortBreakdownRows(rows, sort),
+		[rows, sort],
+	);
+	const hasData = rows.length > 0;
+	const resource = `${entity.toLowerCase()} ROI`;
+
+	const downloadCSV = () =>
+		downloadReportCSV(
+			csvFilename,
+			[
+				csvNameHeading,
+				"Executions",
+				"Total Time Saved (hrs)",
+				"Total Value",
+			],
+			rows.map((row) => [
+				row.name,
+				row.execution_count,
+				formatHours(row.total_time_saved),
+				row.total_value.toFixed(2),
+			]),
+		);
+
+	return (
+		<Card>
+			<CardHeader>
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<div>
+						<CardTitle>ROI by {entity}</CardTitle>
+						<CardDescription>{description}</CardDescription>
+					</div>
+					<Button
+						variant="outline"
+						size="sm"
+						className="min-h-11 sm:min-h-8"
+						onClick={downloadCSV}
+						disabled={!hasData}
+					>
+						<Download className="h-4 w-4 mr-2" />
+						Export CSV
+					</Button>
+				</div>
+			</CardHeader>
+			<CardContent>
+				{isLoading ? (
+					<div className="space-y-2">
+						<Skeleton className="h-10 w-full" />
+						<Skeleton className="h-10 w-full" />
+						<Skeleton className="h-10 w-full" />
+					</div>
+				) : (
+					<div className="space-y-3">
+						{hasReadError && (
+							<ListLoadError
+								resource={resource}
+								hasCachedData={hasData}
+								isRetrying={isRetrying}
+								onRetry={onRetry}
+							/>
+						)}
+						{hasData ? (
+							<>
+								<ReportRecordList
+									label={resource}
+									sort={sort}
+									onSort={onSort}
+									columns={[
+										{ key: "name", label: "Name" },
+										{
+											key: "executions",
+											label: "Executions",
+										},
+										{ key: "time", label: "Time saved" },
+										{ key: "value", label: "Value" },
+									]}
+									records={sortedRows.map((row) => ({
+										id: row.id,
+										title: row.name,
+										metrics: [
+											{
+												label: "Value (USD)",
+												value: formatUSD(
+													row.total_value,
+												),
+											},
+											{
+												label: "Time saved",
+												value: `${formatHours(row.total_time_saved)} hrs`,
+											},
+											{
+												label: "Executions",
+												value: row.execution_count.toLocaleString(),
+											},
+										],
+									}))}
+								/>
+								<DataTable className="hidden lg:flex">
+									<DataTableHeader>
+										<DataTableRow>
+											<SortableHead
+												column="name"
+												label={entity}
+												sort={sort}
+												onSort={onSort}
+											/>
+											<SortableHead
+												column="executions"
+												label="Executions"
+												sort={sort}
+												onSort={onSort}
+												numeric
+											/>
+											<SortableHead
+												column="time"
+												label="Time Saved (hrs)"
+												sort={sort}
+												onSort={onSort}
+												numeric
+											/>
+											<SortableHead
+												column="value"
+												label="Value"
+												sort={sort}
+												onSort={onSort}
+												numeric
+											/>
+										</DataTableRow>
+									</DataTableHeader>
+									<DataTableBody>
+										{sortedRows.map((row) => (
+											<DataTableRow key={row.id}>
+												<DataTableCell className="min-w-48 font-medium [overflow-wrap:anywhere]">
+													{row.name}
+												</DataTableCell>
+												<DataTableCell className="text-right font-mono tabular-nums">
+													{row.execution_count.toLocaleString()}
+												</DataTableCell>
+												<DataTableCell className="text-right font-mono tabular-nums">
+													{formatHours(
+														row.total_time_saved,
+													)}
+												</DataTableCell>
+												<DataTableCell className="text-right font-mono tabular-nums">
+													{formatUSD(row.total_value)}
+												</DataTableCell>
+											</DataTableRow>
+										))}
+									</DataTableBody>
+								</DataTable>
+							</>
+						) : (
+							<div className="flex items-center justify-center rounded-[var(--bf-radius-surface)] border border-dashed border-border/70 px-4 py-8 text-center text-muted-foreground">
+								{hasReadError
+									? `${entity} data could not be loaded. Retry failed sections above or use the section retry.`
+									: `No ${entity.toLowerCase()} data available for this period`}
+							</div>
+						)}
+					</div>
+				)}
+			</CardContent>
+		</Card>
+	);
+}
 
 export function ROIReports() {
 	const reducedMotion = useReducedMotion();
@@ -331,33 +639,19 @@ export function ROIReports() {
 	const [showDemoData, setShowDemoData] = useState(false);
 
 	// Default to last 30 days
-	const [dateRange, setDateRange] = useState<DateRange | undefined>({
+	const [dateRange, setDateRange] = useState<DateRange | undefined>(() => ({
 		from: subDays(new Date(), 30),
 		to: new Date(),
-	});
+	}));
 
-	// Sorting state for tables
-	const [workflowSort, setWorkflowSort] = useState<SortConfig>({
-		by: "value",
-		dir: "desc",
-	});
-	const [orgSort, setOrgSort] = useState<SortConfig>({
-		by: "value",
-		dir: "desc",
-	});
+	const [workflowSort, toggleWorkflowSort] = useReportSort();
+	const [orgSort, toggleOrgSort] = useReportSort();
 
 	// Format dates for API (YYYY-MM-DD)
 	const startDate = dateRange?.from
 		? format(dateRange.from, "yyyy-MM-dd")
 		: "";
 	const endDate = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : "";
-
-	// Memoize orgs array for stable reference
-	// The API returns an array directly, not { organizations: [...] }
-	const realOrgs = useMemo(() => {
-		if (!orgsData || !Array.isArray(orgsData)) return undefined;
-		return orgsData.map((o) => ({ id: o.id, name: o.name }));
-	}, [orgsData]);
 
 	// Single source of demo data - already filtered by org like API would be
 	// Use filterOrgId for filtering (undefined/null means show all orgs)
@@ -367,9 +661,9 @@ export function ROIReports() {
 			startDate,
 			endDate,
 			orgId: filterOrgId ?? null, // Apply org filter here, like API does
-			realOrgs,
+			realOrgs: orgsData,
 		});
-	}, [startDate, endDate, filterOrgId, realOrgs]);
+	}, [startDate, endDate, filterOrgId, orgsData]);
 
 	// Fetch real data (only used when not in demo mode)
 	const {
@@ -411,67 +705,24 @@ export function ROIReports() {
 	const byOrg = showDemoData ? demoData?.byOrg : realByOrg;
 	const trends = showDemoData ? demoData?.trends : realTrends;
 
-	// Sorted workflows
-	const sortedWorkflows = useMemo(() => {
-		const workflows = byWorkflow?.workflows;
-		if (!workflows) return [];
-		return [...workflows].sort((a, b) => {
-			const mult = workflowSort.dir === "desc" ? -1 : 1;
-			switch (workflowSort.by) {
-				case "name":
-					return (
-						mult * a.workflow_name.localeCompare(b.workflow_name)
-					);
-				case "executions":
-					return mult * (a.execution_count - b.execution_count);
-				case "time":
-					return mult * (a.total_time_saved - b.total_time_saved);
-				case "value":
-					return mult * (a.total_value - b.total_value);
-				default:
-					return 0;
-			}
-		});
-	}, [byWorkflow, workflowSort]);
-
-	// Sorted organizations
-	const sortedOrganizations = useMemo(() => {
-		const organizations = byOrg?.organizations;
-		if (!organizations) return [];
-		return [...organizations].sort((a, b) => {
-			const mult = orgSort.dir === "desc" ? -1 : 1;
-			switch (orgSort.by) {
-				case "name":
-					return (
-						mult *
-						a.organization_name.localeCompare(b.organization_name)
-					);
-				case "executions":
-					return mult * (a.execution_count - b.execution_count);
-				case "time":
-					return mult * (a.total_time_saved - b.total_time_saved);
-				case "value":
-					return mult * (a.total_value - b.total_value);
-				default:
-					return 0;
-			}
-		});
-	}, [byOrg, orgSort]);
-
-	// Sort toggle helpers
-	const toggleWorkflowSort = (column: string) => {
-		setWorkflowSort((prev) => ({
-			by: column,
-			dir: prev.by === column && prev.dir === "desc" ? "asc" : "desc",
-		}));
-	};
-
-	const toggleOrgSort = (column: string) => {
-		setOrgSort((prev) => ({
-			by: column,
-			dir: prev.by === column && prev.dir === "desc" ? "asc" : "desc",
-		}));
-	};
+	const workflowRows = useMemo(
+		() =>
+			(byWorkflow?.workflows ?? []).map((workflow) => ({
+				...workflow,
+				id: workflow.workflow_id,
+				name: workflow.workflow_name,
+			})),
+		[byWorkflow],
+	);
+	const orgRows = useMemo(
+		() =>
+			(byOrg?.organizations ?? []).map((org) => ({
+				...org,
+				id: org.organization_id,
+				name: org.organization_name,
+			})),
+		[byOrg],
+	);
 
 	const failedSections = showDemoData
 		? []
@@ -494,59 +745,10 @@ export function ROIReports() {
 		if (isGlobalScope && orgError) void refetchOrg();
 		if (trendsError) void refetchTrends();
 	};
-	const workflowHasData = Boolean(byWorkflow?.workflows?.length);
-	const workflowHasReadError = !showDemoData && Boolean(workflowError);
-	const orgHasData = Boolean(byOrg?.organizations?.length);
-	const orgHasReadError = !showDemoData && isGlobalScope && Boolean(orgError);
 	const trendHasData = Boolean(trends?.entries?.length);
 	const trendHasReadError = !showDemoData && Boolean(trendsError);
 
-	// CSV Export handlers
-	const downloadWorkflowCSV = () => {
-		if (!byWorkflow?.workflows) return;
-
-		const headers = [
-			"Workflow Name",
-			"Executions",
-			"Total Time Saved (hrs)",
-			"Total Value",
-		];
-		const rows = byWorkflow.workflows.map((w) => [
-			w.workflow_name,
-			w.execution_count,
-			(w.total_time_saved / 60).toFixed(2),
-			w.total_value.toFixed(2),
-		]);
-
-		downloadReportCSV(
-			`roi-by-workflow-${startDate}-${endDate}${showDemoData ? "-demo" : ""}.csv`,
-			headers,
-			rows,
-		);
-	};
-
-	const downloadOrganizationCSV = () => {
-		if (!byOrg?.organizations) return;
-
-		const headers = [
-			"Organization",
-			"Executions",
-			"Total Time Saved (hrs)",
-			"Total Value",
-		];
-		const rows = byOrg.organizations.map((o) => [
-			o.organization_name,
-			o.execution_count,
-			(o.total_time_saved / 60).toFixed(2),
-			o.total_value.toFixed(2),
-		]);
-
-		downloadReportCSV(
-			`roi-by-organization-${startDate}-${endDate}${showDemoData ? "-demo" : ""}.csv`,
-			headers,
-			rows,
-		);
-	};
+	const csvSuffix = `${startDate}-${endDate}${showDemoData ? "-demo" : ""}`;
 
 	return (
 		<PageWorkspace className="mx-auto w-full max-w-[1440px] min-w-0">
@@ -650,110 +852,33 @@ export function ROIReports() {
 					</Alert>
 				)}
 
-				{/* Summary Cards */}
 				<div className="grid gap-4 md:grid-cols-3">
-					{/* Total Executions */}
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Total Executions
-							</CardTitle>
-							<TrendingUp className="h-4 w-4 text-muted-foreground" />
-						</CardHeader>
-						<CardContent>
-							{!showDemoData && summaryLoading ? (
-								<Skeleton className="h-8 w-24" />
-							) : (
-								<div className="font-mono text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">
-									{summaryUnavailable ? (
-										<span aria-label="Summary unavailable">
-											—
-										</span>
-									) : (
-										<>
-											{(
-												summary?.total_executions ?? 0
-											).toLocaleString()}
-										</>
-									)}
-								</div>
-							)}
-							<p className="text-xs text-muted-foreground">
-								Workflow runs in period
-							</p>
-						</CardContent>
-					</Card>
-
-					{/* Total Time Saved */}
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Total Time Saved
-							</CardTitle>
-							<Clock className="h-4 w-4 text-muted-foreground" />
-						</CardHeader>
-						<CardContent>
-							{!showDemoData && summaryLoading ? (
-								<Skeleton className="h-8 w-24" />
-							) : (
-								<div className="font-mono text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">
-									{summaryUnavailable ? (
-										<span aria-label="Summary unavailable">
-											—
-										</span>
-									) : (
-										<>
-											{summary
-												? (
-														summary.total_time_saved /
-														60
-													).toFixed(1)
-												: "0.0"}{" "}
-											hrs
-										</>
-									)}
-								</div>
-							)}
-							<p className="text-xs text-muted-foreground">
-								Saved by automation
-							</p>
-						</CardContent>
-					</Card>
-
-					{/* Total Value */}
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Total Value
-							</CardTitle>
-							<DollarSign className="h-4 w-4 text-muted-foreground" />
-						</CardHeader>
-						<CardContent>
-							{!showDemoData && summaryLoading ? (
-								<Skeleton className="h-8 w-24" />
-							) : (
-								<div className="font-mono text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">
-									{summaryUnavailable ? (
-										<span aria-label="Summary unavailable">
-											—
-										</span>
-									) : (
-										<>
-											{(
-												summary?.total_value ?? 0
-											).toLocaleString("en-US", {
-												style: "currency",
-												currency: "USD",
-											})}
-										</>
-									)}
-								</div>
-							)}
-							<p className="text-xs text-muted-foreground">
-								{summary?.value_unit ?? "USD"} value delivered
-							</p>
-						</CardContent>
-					</Card>
+					<SummaryCard
+						title="Total Executions"
+						icon={TrendingUp}
+						value={(
+							summary?.total_executions ?? 0
+						).toLocaleString()}
+						caption="Workflow runs in period"
+						isLoading={!showDemoData && summaryLoading}
+						isUnavailable={summaryUnavailable}
+					/>
+					<SummaryCard
+						title="Total Time Saved"
+						icon={Clock}
+						value={`${((summary?.total_time_saved ?? 0) / 60).toFixed(1)} hrs`}
+						caption="Saved by automation"
+						isLoading={!showDemoData && summaryLoading}
+						isUnavailable={summaryUnavailable}
+					/>
+					<SummaryCard
+						title="Total Value"
+						icon={DollarSign}
+						value={formatUSD(summary?.total_value ?? 0)}
+						caption={`${summary?.value_unit ?? "USD"} value delivered`}
+						isLoading={!showDemoData && summaryLoading}
+						isUnavailable={summaryUnavailable}
+					/>
 				</div>
 
 				{/* Trends Chart */}
@@ -963,559 +1088,34 @@ export function ROIReports() {
 					</CardContent>
 				</Card>
 
-				{/* Per-Workflow Table */}
-				<Card>
-					<CardHeader>
-						<div className="flex flex-wrap items-center justify-between gap-3">
-							<div>
-								<CardTitle>ROI by Workflow</CardTitle>
-								<CardDescription>
-									Value delivered by each workflow
-								</CardDescription>
-							</div>
-							<Button
-								variant="outline"
-								size="sm"
-								className="min-h-11 sm:min-h-8"
-								onClick={downloadWorkflowCSV}
-								disabled={
-									!byWorkflow?.workflows ||
-									byWorkflow.workflows.length === 0
-								}
-							>
-								<Download className="h-4 w-4 mr-2" />
-								Export CSV
-							</Button>
-						</div>
-					</CardHeader>
-					<CardContent>
-						{!showDemoData && workflowLoading ? (
-							<div className="space-y-2">
-								<Skeleton className="h-10 w-full" />
-								<Skeleton className="h-10 w-full" />
-								<Skeleton className="h-10 w-full" />
-							</div>
-						) : (
-							<div className="space-y-3">
-								{workflowHasReadError && (
-									<ListLoadError
-										resource="workflow ROI"
-										hasCachedData={workflowHasData}
-										isRetrying={workflowFetching}
-										onRetry={() => void refetchWorkflow()}
-									/>
-								)}
-								{workflowHasData ? (
-									<>
-										<ReportRecordList
-											label="workflow ROI"
-											sort={workflowSort}
-											onSort={toggleWorkflowSort}
-											columns={[
-												{ key: "name", label: "Name" },
-												{
-													key: "executions",
-													label: "Executions",
-												},
-												{
-													key: "time",
-													label: "Time saved",
-												},
-												{
-													key: "value",
-													label: "Value",
-												},
-											]}
-											records={sortedWorkflows.map(
-												(workflow) => ({
-													id: workflow.workflow_id,
-													title: workflow.workflow_name,
-													metrics: [
-														{
-															label: "Value (USD)",
-															value: workflow.total_value.toLocaleString(
-																"en-US",
-																{
-																	style: "currency",
-																	currency:
-																		"USD",
-																},
-															),
-														},
-														{
-															label: "Time saved",
-															value: `${(workflow.total_time_saved / 60).toFixed(2)} hrs`,
-														},
-														{
-															label: "Executions",
-															value: workflow.execution_count.toLocaleString(),
-														},
-													],
-												}),
-											)}
-										/>
-										<DataTable className="hidden lg:flex">
-											<DataTableHeader>
-												<DataTableRow>
-													<DataTableHead
-														className="px-2"
-														aria-sort={
-															workflowSort.by ===
-															"name"
-																? workflowSort.dir ===
-																	"asc"
-																	? "ascending"
-																	: "descending"
-																: "none"
-														}
-													>
-														<button
-															type="button"
-															onClick={() =>
-																toggleWorkflowSort(
-																	"name",
-																)
-															}
-															className="flex items-center gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-														>
-															Workflow
-															{workflowSort.by ===
-																"name" &&
-																(workflowSort.dir ===
-																"desc" ? (
-																	<ChevronDown className="h-4 w-4" />
-																) : (
-																	<ChevronUp className="h-4 w-4" />
-																))}
-														</button>
-													</DataTableHead>
-													<DataTableHead
-														className="px-2 text-right"
-														aria-sort={
-															workflowSort.by ===
-															"executions"
-																? workflowSort.dir ===
-																	"asc"
-																	? "ascending"
-																	: "descending"
-																: "none"
-														}
-													>
-														<button
-															type="button"
-															onClick={() =>
-																toggleWorkflowSort(
-																	"executions",
-																)
-															}
-															className="flex items-center justify-end gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-														>
-															Executions
-															{workflowSort.by ===
-																"executions" &&
-																(workflowSort.dir ===
-																"desc" ? (
-																	<ChevronDown className="h-4 w-4" />
-																) : (
-																	<ChevronUp className="h-4 w-4" />
-																))}
-														</button>
-													</DataTableHead>
-													<DataTableHead
-														className="px-2 text-right"
-														aria-sort={
-															workflowSort.by ===
-															"time"
-																? workflowSort.dir ===
-																	"asc"
-																	? "ascending"
-																	: "descending"
-																: "none"
-														}
-													>
-														<button
-															type="button"
-															onClick={() =>
-																toggleWorkflowSort(
-																	"time",
-																)
-															}
-															className="flex items-center justify-end gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-														>
-															Time Saved (hrs)
-															{workflowSort.by ===
-																"time" &&
-																(workflowSort.dir ===
-																"desc" ? (
-																	<ChevronDown className="h-4 w-4" />
-																) : (
-																	<ChevronUp className="h-4 w-4" />
-																))}
-														</button>
-													</DataTableHead>
-													<DataTableHead
-														className="px-2 text-right"
-														aria-sort={
-															workflowSort.by ===
-															"value"
-																? workflowSort.dir ===
-																	"asc"
-																	? "ascending"
-																	: "descending"
-																: "none"
-														}
-													>
-														<button
-															type="button"
-															onClick={() =>
-																toggleWorkflowSort(
-																	"value",
-																)
-															}
-															className="flex items-center justify-end gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-														>
-															Value
-															{workflowSort.by ===
-																"value" &&
-																(workflowSort.dir ===
-																"desc" ? (
-																	<ChevronDown className="h-4 w-4" />
-																) : (
-																	<ChevronUp className="h-4 w-4" />
-																))}
-														</button>
-													</DataTableHead>
-												</DataTableRow>
-											</DataTableHeader>
-											<DataTableBody>
-												{sortedWorkflows.map(
-													(workflow) => (
-														<DataTableRow
-															key={
-																workflow.workflow_id
-															}
-														>
-															<DataTableCell className="min-w-48 font-medium [overflow-wrap:anywhere]">
-																{
-																	workflow.workflow_name
-																}
-															</DataTableCell>
-															<DataTableCell className="text-right font-mono tabular-nums">
-																{workflow.execution_count.toLocaleString()}
-															</DataTableCell>
-															<DataTableCell className="text-right font-mono tabular-nums">
-																{(
-																	workflow.total_time_saved /
-																	60
-																).toFixed(2)}
-															</DataTableCell>
-															<DataTableCell className="text-right font-mono tabular-nums">
-																{workflow.total_value.toLocaleString(
-																	"en-US",
-																	{
-																		style: "currency",
-																		currency:
-																			"USD",
-																	},
-																)}
-															</DataTableCell>
-														</DataTableRow>
-													),
-												)}
-											</DataTableBody>
-										</DataTable>
-									</>
-								) : (
-									<div className="flex items-center justify-center rounded-[var(--bf-radius-surface)] border border-dashed border-border/70 px-4 py-8 text-center text-muted-foreground">
-										{workflowHasReadError
-											? "Workflow data could not be loaded. Retry failed sections above or use the section retry."
-											: "No workflow data available for this period"}
-									</div>
-								)}
-							</div>
-						)}
-					</CardContent>
-				</Card>
+				<BreakdownCard
+					entity="Workflow"
+					description="Value delivered by each workflow"
+					rows={workflowRows}
+					sort={workflowSort}
+					onSort={toggleWorkflowSort}
+					csvNameHeading="Workflow Name"
+					csvFilename={`roi-by-workflow-${csvSuffix}.csv`}
+					isLoading={!showDemoData && workflowLoading}
+					hasReadError={!showDemoData && Boolean(workflowError)}
+					isRetrying={workflowFetching}
+					onRetry={() => void refetchWorkflow()}
+				/>
 
-				{/* Per-Organization Table - Only shown in global scope */}
 				{isGlobalScope && (
-					<Card>
-						<CardHeader>
-							<div className="flex flex-wrap items-center justify-between gap-3">
-								<div>
-									<CardTitle>ROI by Organization</CardTitle>
-									<CardDescription>
-										Value delivered to each organization
-									</CardDescription>
-								</div>
-								<Button
-									variant="outline"
-									size="sm"
-									className="min-h-11 sm:min-h-8"
-									onClick={downloadOrganizationCSV}
-									disabled={
-										!byOrg?.organizations ||
-										byOrg.organizations.length === 0
-									}
-								>
-									<Download className="h-4 w-4 mr-2" />
-									Export CSV
-								</Button>
-							</div>
-						</CardHeader>
-						<CardContent>
-							{!showDemoData && orgLoading ? (
-								<div className="space-y-2">
-									<Skeleton className="h-10 w-full" />
-									<Skeleton className="h-10 w-full" />
-									<Skeleton className="h-10 w-full" />
-								</div>
-							) : (
-								<div className="space-y-3">
-									{orgHasReadError && (
-										<ListLoadError
-											resource="organization ROI"
-											hasCachedData={orgHasData}
-											isRetrying={orgFetching}
-											onRetry={() => void refetchOrg()}
-										/>
-									)}
-									{orgHasData ? (
-										<>
-											<ReportRecordList
-												label="organization ROI"
-												sort={orgSort}
-												onSort={toggleOrgSort}
-												columns={[
-													{
-														key: "name",
-														label: "Name",
-													},
-													{
-														key: "executions",
-														label: "Executions",
-													},
-													{
-														key: "time",
-														label: "Time saved",
-													},
-													{
-														key: "value",
-														label: "Value",
-													},
-												]}
-												records={sortedOrganizations.map(
-													(org) => ({
-														id: org.organization_id,
-														title: org.organization_name,
-														metrics: [
-															{
-																label: "Value (USD)",
-																value: org.total_value.toLocaleString(
-																	"en-US",
-																	{
-																		style: "currency",
-																		currency:
-																			"USD",
-																	},
-																),
-															},
-															{
-																label: "Time saved",
-																value: `${(org.total_time_saved / 60).toFixed(2)} hrs`,
-															},
-															{
-																label: "Executions",
-																value: org.execution_count.toLocaleString(),
-															},
-														],
-													}),
-												)}
-											/>
-											<DataTable className="hidden lg:flex">
-												<DataTableHeader>
-													<DataTableRow>
-														<DataTableHead
-															className="px-2"
-															aria-sort={
-																orgSort.by ===
-																"name"
-																	? orgSort.dir ===
-																		"asc"
-																		? "ascending"
-																		: "descending"
-																	: "none"
-															}
-														>
-															<button
-																type="button"
-																onClick={() =>
-																	toggleOrgSort(
-																		"name",
-																	)
-																}
-																className="flex items-center gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-															>
-																Organization
-																{orgSort.by ===
-																	"name" &&
-																	(orgSort.dir ===
-																	"desc" ? (
-																		<ChevronDown className="h-4 w-4" />
-																	) : (
-																		<ChevronUp className="h-4 w-4" />
-																	))}
-															</button>
-														</DataTableHead>
-														<DataTableHead
-															className="px-2 text-right"
-															aria-sort={
-																orgSort.by ===
-																"executions"
-																	? orgSort.dir ===
-																		"asc"
-																		? "ascending"
-																		: "descending"
-																	: "none"
-															}
-														>
-															<button
-																type="button"
-																onClick={() =>
-																	toggleOrgSort(
-																		"executions",
-																	)
-																}
-																className="flex items-center justify-end gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-															>
-																Executions
-																{orgSort.by ===
-																	"executions" &&
-																	(orgSort.dir ===
-																	"desc" ? (
-																		<ChevronDown className="h-4 w-4" />
-																	) : (
-																		<ChevronUp className="h-4 w-4" />
-																	))}
-															</button>
-														</DataTableHead>
-														<DataTableHead
-															className="px-2 text-right"
-															aria-sort={
-																orgSort.by ===
-																"time"
-																	? orgSort.dir ===
-																		"asc"
-																		? "ascending"
-																		: "descending"
-																	: "none"
-															}
-														>
-															<button
-																type="button"
-																onClick={() =>
-																	toggleOrgSort(
-																		"time",
-																	)
-																}
-																className="flex items-center justify-end gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-															>
-																Time Saved (hrs)
-																{orgSort.by ===
-																	"time" &&
-																	(orgSort.dir ===
-																	"desc" ? (
-																		<ChevronDown className="h-4 w-4" />
-																	) : (
-																		<ChevronUp className="h-4 w-4" />
-																	))}
-															</button>
-														</DataTableHead>
-														<DataTableHead
-															className="px-2 text-right"
-															aria-sort={
-																orgSort.by ===
-																"value"
-																	? orgSort.dir ===
-																		"asc"
-																		? "ascending"
-																		: "descending"
-																	: "none"
-															}
-														>
-															<button
-																type="button"
-																onClick={() =>
-																	toggleOrgSort(
-																		"value",
-																	)
-																}
-																className="flex items-center justify-end gap-1 min-h-11 w-full rounded-[var(--bf-radius-control)] px-2 text-inherit hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:min-h-10"
-															>
-																Value
-																{orgSort.by ===
-																	"value" &&
-																	(orgSort.dir ===
-																	"desc" ? (
-																		<ChevronDown className="h-4 w-4" />
-																	) : (
-																		<ChevronUp className="h-4 w-4" />
-																	))}
-															</button>
-														</DataTableHead>
-													</DataTableRow>
-												</DataTableHeader>
-												<DataTableBody>
-													{sortedOrganizations.map(
-														(org) => (
-															<DataTableRow
-																key={
-																	org.organization_id
-																}
-															>
-																<DataTableCell className="min-w-48 font-medium [overflow-wrap:anywhere]">
-																	{
-																		org.organization_name
-																	}
-																</DataTableCell>
-																<DataTableCell className="text-right font-mono tabular-nums">
-																	{org.execution_count.toLocaleString()}
-																</DataTableCell>
-																<DataTableCell className="text-right font-mono tabular-nums">
-																	{(
-																		org.total_time_saved /
-																		60
-																	).toFixed(
-																		2,
-																	)}
-																</DataTableCell>
-																<DataTableCell className="text-right font-mono tabular-nums">
-																	{org.total_value.toLocaleString(
-																		"en-US",
-																		{
-																			style: "currency",
-																			currency:
-																				"USD",
-																		},
-																	)}
-																</DataTableCell>
-															</DataTableRow>
-														),
-													)}
-												</DataTableBody>
-											</DataTable>
-										</>
-									) : (
-										<div className="flex items-center justify-center rounded-[var(--bf-radius-surface)] border border-dashed border-border/70 px-4 py-8 text-center text-muted-foreground">
-											{orgHasReadError
-												? "Organization data could not be loaded. Retry failed sections above or use the section retry."
-												: "No organization data available for this period"}
-										</div>
-									)}
-								</div>
-							)}
-						</CardContent>
-					</Card>
+					<BreakdownCard
+						entity="Organization"
+						description="Value delivered to each organization"
+						rows={orgRows}
+						sort={orgSort}
+						onSort={toggleOrgSort}
+						csvNameHeading="Organization"
+						csvFilename={`roi-by-organization-${csvSuffix}.csv`}
+						isLoading={!showDemoData && orgLoading}
+						hasReadError={!showDemoData && Boolean(orgError)}
+						isRetrying={orgFetching}
+						onRetry={() => void refetchOrg()}
+					/>
 				)}
 			</PageScrollArea>
 		</PageWorkspace>
