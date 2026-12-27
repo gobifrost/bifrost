@@ -82,33 +82,6 @@ class TestNotificationAPI:
 
 
 @pytest.mark.e2e
-class TestUploadLockAPI:
-    """Test upload lock status API endpoints."""
-
-    def test_get_upload_lock_status_unlocked(self, e2e_client, platform_admin):
-        """Test checking upload lock when not locked."""
-        response = e2e_client.get(
-            "/api/notifications/locks/upload",
-            headers=platform_admin.headers,
-        )
-        assert response.status_code == 200, f"Get lock status failed: {response.text}"
-
-        data = response.json()
-        assert "locked" in data
-        # May or may not be locked depending on other tests
-        assert isinstance(data["locked"], bool)
-
-    def test_force_release_upload_lock_not_locked(self, e2e_client, platform_admin):
-        """Test force releasing upload lock when not locked."""
-        response = e2e_client.delete(
-            "/api/notifications/locks/upload",
-            headers=platform_admin.headers,
-        )
-        # Should succeed but indicate nothing was released
-        assert response.status_code in [200, 404]
-
-
-@pytest.mark.e2e
 class TestNotificationAuthorization:
     """Test notification authorization - users can only see their own."""
 
@@ -147,24 +120,6 @@ class TestNotificationAuthorization:
 
         data = response.json()
         assert "notifications" in data
-
-    def test_org_user_cannot_see_lock_status(self, e2e_client, org1_user):
-        """Test that org users cannot check upload lock status (admin only)."""
-        response = e2e_client.get(
-            "/api/notifications/locks/upload",
-            headers=org1_user.headers,
-        )
-        # Should be forbidden for non-platform users
-        assert response.status_code in [403, 404]
-
-    def test_org_user_cannot_force_release_lock(self, e2e_client, org1_user):
-        """Test that org users cannot force release locks."""
-        response = e2e_client.delete(
-            "/api/notifications/locks/upload",
-            headers=org1_user.headers,
-        )
-        # Should be forbidden for non-platform users
-        assert response.status_code in [403, 404]
 
     def test_only_admins_dismiss_admin_notifications(self, e2e_client, platform_admin, org1_user):
         """Dismissing an admin notification follows the same rule as reading it."""

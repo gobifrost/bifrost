@@ -122,12 +122,9 @@ if TYPE_CHECKING:
     from src.models.contracts.applications import (  # noqa: F401
         AppFileUpdate,
         ApplicationCreate,
-        ApplicationDefinition,
-        ApplicationDraftSave,
         ApplicationListResponse,
         ApplicationPublic,
         ApplicationPublishRequest,
-        ApplicationRollbackRequest,
         ApplicationUpdate,
     )
     from src.models.contracts.platform_jobs import (  # noqa: F401
@@ -227,19 +224,12 @@ if TYPE_CHECKING:
         DeleteWorkflowRequest,
     )
     from src.models.contracts.dashboard import (  # noqa: F401
-        DailyMetricsEntry,
-        DailyMetricsResponse,
         DashboardMetricsResponse,
         ExecutionTimeSeriesBucket,
         ExecutionTimeSeriesResponse,
         ROISnapshot,
         ExecutionStats,
-        OrganizationMetricsResponse,
-        OrganizationMetricsSummary,
-        PlatformMetricsResponse,
         RecentFailure,
-        ResourceMetricsEntry,
-        ResourceMetricsResponse,
         WorkflowMetricsResponse,
         WorkflowMetricsSummary,
     )
@@ -262,8 +252,6 @@ if TYPE_CHECKING:
         WorkflowIdConflict,
     )
     from src.models.contracts.files import (  # noqa: F401
-        FilePullRequest,
-        FilePullResponse,
         WatchSessionRequest,
     )
     from src.models.contracts.common import (  # noqa: F401
@@ -384,7 +372,6 @@ if TYPE_CHECKING:
         NotificationPublic,
         NotificationStatus,
         NotificationUpdate,
-        UploadLockInfo,
     )
     from src.models.contracts.external_mcp import (  # noqa: F401
         MCPServerCreate,
@@ -418,17 +405,9 @@ if TYPE_CHECKING:
         IntegrationTestRequest,
         IntegrationTestResponse,
     )
-    from src.models.contracts.decorators import (  # noqa: F401
-        DecoratorInfo,
-        DecoratorPropertiesResponse,
-        DecoratorType,
-        UpdatePropertiesRequest,
-        UpdatePropertiesResponse,
-    )
     from src.models.contracts.maintenance import (  # noqa: F401
         CleanupOrphanedResponse,
         DocsIndexResponse,
-        MaintenanceStatus,
         OrphanedEntity,
         PreflightIssueResponse,
         PreflightResponse,
@@ -485,17 +464,10 @@ if TYPE_CHECKING:
         DependencyAvailabilityResponse,
     )
     from src.models.contracts.platform import (  # noqa: F401
-        PoolDetail,
         PoolsListResponse,
-        PoolStatsResponse,
         PoolSummary,
-        ProcessInfo,
         QueueItem,
         QueueStatusResponse,
-        RecycleProcessRequest,
-        RecycleProcessResponse,
-        StuckHistoryResponse,
-        StuckWorkflowStats,
     )
 
 __all__ = list(CONTRACT_ALL)

@@ -21,7 +21,7 @@ from src.models.orm.platform_jobs import PlatformJob
 from src.models.orm.product_updates import ProductUpdateReceipt
 from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
 from src.models.orm.workflows import Workflow
-from src.routers import agent_runs, decorator_properties, dependencies, memory, product_updates, roi_reports
+from src.routers import agent_runs, dependencies, memory, product_updates, roi_reports
 from src.models.contracts.product_updates import ProductUpdatesReceiptRequest
 from src.services.authorization.enforce import load_caller
 from src.services.dependency_graph import compute_relationship_availability
@@ -32,7 +32,6 @@ async def _person(
     db,
     *permissions,
     global_grant=False,
-    actor_flag=False,
     boundary_organization_id=None,
 ):
     home, foreign = [Organization(name=name, created_by="test") for name in ("Contoso", "Fabrikam")]
@@ -42,7 +41,7 @@ async def _person(
         email=f"legacy-global-{uuid4().hex}@contoso.example",
         organization_id=home.id,
         base_role_id=USER_ROLE_ID,
-        is_superuser=actor_flag,
+        is_superuser=False,
     )
     role = Role(name=f"Contoso Legacy Global {uuid4().hex}", created_by="test")
     db.add_all([user, role])
@@ -62,7 +61,7 @@ async def _person(
         user_id=user.id,
         email=user.email,
         organization_id=home.id,
-        is_superuser=actor_flag,
+        is_superuser=False,
     )
     return await load_caller(db, principal), principal, user, role, home, foreign
 
@@ -71,12 +70,11 @@ async def _person(
 async def authority(db_session, async_session_factory):
     owned = []
 
-    async def make(*permissions, global_grant=False, actor_flag=False, boundary_organization_id=None):
+    async def make(*permissions, global_grant=False, boundary_organization_id=None):
         caller, principal, user, role, home, foreign = await _person(
             db_session,
             *permissions,
             global_grant=global_grant,
-            actor_flag=actor_flag,
             boundary_organization_id=boundary_organization_id,
         )
         owned.append((user.id, role.id, home.id, foreign.id))
@@ -128,20 +126,6 @@ async def test_named_global_grant_admits_dependency_graph_without_actor_admin_fl
     assert [node.id for node in graph.nodes] == [f"workflow:{workflow.id}"]
     assert graph.edges == []
     assert availability == {f"workflow:{workflow.id}": False}
-
-
-async def test_raw_actor_admin_flag_does_not_read_decorator_source_before_named_grant(db_session, authority, monkeypatch):
-    _caller, principal, _home, _foreign = await authority(actor_flag=True)
-    storage = Mock(side_effect=AssertionError("storage initialized before named authorization"))
-    monkeypatch.setattr(decorator_properties, "FileStorageService", storage)
-
-    with pytest.raises(HTTPException) as error:
-        await decorator_properties.get_decorator_properties(
-            SimpleNamespace(), principal, path="workflows/contoso.py", db=db_session
-        )
-
-    assert error.value.status_code == 403
-    storage.assert_not_called()
 
 
 async def test_summary_backfill_uses_named_readwrite_scope_before_aggregate_work(

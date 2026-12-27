@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.app_sdk_upgrade_settings import AppSdkUpgradeSettingsService
@@ -30,7 +30,6 @@ from src.jobs.platform.system_maintenance import (
 from src.models import (
     CleanupOrphanedResponse,
     DocsIndexResponse,
-    MaintenanceStatus,
     OrphanedEntity,
     PreflightIssueResponse,
     PreflightResponse,
@@ -469,46 +468,6 @@ async def download_run_payloads(
         headers={"Content-Disposition": f'attachment; filename="run-payloads-{job_id}.jsonl.gz"',
                  "Cache-Control": "private, no-store"},
     )
-
-
-@router.get(
-    "/status",
-    response_model=MaintenanceStatus,
-    summary="Get maintenance status",
-    description="Get current workspace maintenance status (Platform admin only)",
-)
-async def get_maintenance_status(
-    ctx: Context,
-    user: CurrentActiveUser,
-    db: AsyncSession = Depends(get_db, scope="function"),
-) -> MaintenanceStatus:
-    """
-    Get the current maintenance status of the workspace.
-
-    Returns:
-        - total_files: Total number of Python files in file_index
-        - last_reindex: Timestamp of last reindex (not tracked currently)
-    """
-    try:
-        result = await db.execute(
-            select(func.count()).select_from(FileIndex).where(
-                FileIndex.path.endswith(".py"),
-                ~FileIndex.path.endswith("/"),
-            )
-        )
-        total_files = result.scalar() or 0
-
-        return MaintenanceStatus(
-            total_files=total_files,
-            last_reindex=None,
-        )
-
-    except Exception as e:
-        logger.exception(f"Error getting maintenance status: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get maintenance status",
-        )
 
 
 @router.post(

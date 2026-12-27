@@ -103,7 +103,7 @@ def test_app_embed_is_denied_every_form_runtime_surface():
     )
     for method, path in denied:
         assert not embed_request_allowed(method, path, claims), (method, path)
-    assert embed_request_allowed("GET", "/api/applications/app-slug/render", claims)
+    assert embed_request_allowed("GET", "/api/applications/app-slug/dependencies", claims)
     assert embed_request_allowed("POST", "/api/workflows/execute", claims)
 
 

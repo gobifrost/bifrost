@@ -1,7 +1,7 @@
 """
 Notifications Router
 
-Provides REST endpoints for managing notifications and checking upload locks.
+Provides REST endpoints for managing notifications.
 Real-time updates are delivered via WebSocket (notification:{user_id} channel).
 """
 
@@ -10,17 +10,12 @@ import logging
 from fastapi import APIRouter, HTTPException, status
 
 from shared import access_checks
-from src.core.auth import Context, CurrentActiveUser, CurrentUser
-from src.core.locks import (
-    UPLOAD_LOCK_NAME,
-    get_lock_service,
-)
+from src.core.auth import Context, CurrentUser
 from src.models.contracts.notifications import (
     NotificationListResponse,
     NotificationPublic,
-    UploadLockInfo,
 )
-from src.services.authorization.enforce import load_caller, require_permission
+from src.services.authorization.enforce import load_caller
 from src.services.notification_access import (
     can_access_notification,
     can_read_admin_notifications,
@@ -173,64 +168,3 @@ async def dismiss_notification(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Notification not found or not owned by you",
         )
-
-
-# =============================================================================
-# Lock Endpoints
-# =============================================================================
-
-
-@router.get("/locks/upload", response_model=UploadLockInfo)
-async def get_upload_lock_status(
-    user: CurrentActiveUser,
-    ctx: Context,
-) -> UploadLockInfo:
-    """
-    Check the current upload lock status (admin only).
-
-    Used by admins to monitor file uploads and manage locks.
-
-    Returns:
-        Upload lock information
-    """
-    require_permission(await load_caller(ctx.db, user), "platform.read", None)
-    lock_service = get_lock_service()
-    lock_info = await lock_service.get_lock_info(UPLOAD_LOCK_NAME)
-
-    if lock_info is None:
-        return UploadLockInfo(locked=False)
-
-    return UploadLockInfo(
-        locked=True,
-        owner_user_id=lock_info.owner_user_id,
-        owner_email=lock_info.owner_email,
-        operation=lock_info.operation,
-        locked_at=lock_info.locked_at,
-        expires_at=lock_info.expires_at,
-    )
-
-
-@router.delete("/locks/upload", status_code=status.HTTP_204_NO_CONTENT)
-async def force_release_upload_lock(
-    user: CurrentActiveUser,
-    ctx: Context,
-) -> None:
-    """
-    Force release the upload lock (admin only).
-
-    Use this only for stuck locks that didn't release properly.
-
-    Raises:
-        404 if no lock exists
-    """
-    require_permission(await load_caller(ctx.db, user), "platform.readwrite", None)
-    lock_service = get_lock_service()
-    released = await lock_service.force_release_lock(UPLOAD_LOCK_NAME)
-
-    if not released:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No upload lock exists",
-        )
-
-    logger.warning("Upload lock force released by admin", extra={"user_id": user.user_id})

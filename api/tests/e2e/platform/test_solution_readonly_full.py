@@ -143,7 +143,6 @@ def test_app_secondary_mutations_are_locked(
     cases = [
         ("post", f"/api/applications/{app_id}/publish", {}),
         ("post", f"/api/applications/{app_id}/replace", {"repo_path": "apps/moved", "force": True}),
-        ("post", f"/api/applications/{app_id}/rollback", {"version_id": str(uuid.uuid4())}),
         # App source file write + delete (these bypass the ORM backstop — S3 writes).
         ("put", f"/api/applications/{app_id}/files/pages/index.tsx", {"source": "export default 1"}),
         ("delete", f"/api/applications/{app_id}/files/pages/index.tsx", None),

@@ -1680,7 +1680,6 @@
         },
         "side_effects": [
           "replace dependency metadata",
-          "invalidate the Application render cache",
           "write manifest change through RepoSyncWriter"
         ],
         "summary": "Replace an Application's npm dependencies",
@@ -10820,58 +10819,6 @@
           "status": "intentionally_unsupported"
         },
         "rest": {
-          "operation_id": "workspace.files.pull",
-          "status": "exact_parity"
-        },
-        "sdk": {
-          "binding": null,
-          "status": "missing_surface"
-        }
-      },
-      "operation": {
-        "action_scopes": [
-          "repository.read"
-        ],
-        "async_policy": "synchronous",
-        "audit_event": null,
-        "authorization_resolver": "repository.read at the explicit Platform boundary",
-        "cli": null,
-        "exclusions": {
-          "cli": "Workspace pull is an internal watch/sync transport and has no standalone CLI command.",
-          "manifest": "Source-workspace pull is transport output, not portable manifest reconciliation.",
-          "mcp": "Source-workspace pull is a CLI transport helper, not an MCP tool.",
-          "native_builder": "Source-workspace pull is not a coding target."
-        },
-        "manifest": null,
-        "mcp": null,
-        "native_builder": false,
-        "operation_id": "workspace.files.pull",
-        "rest": {
-          "method": "POST",
-          "path": "/api/files/pull",
-          "request_model": "FilePullRequest",
-          "response_model": "FilePullResponse"
-        },
-        "side_effects": [],
-        "summary": "Pull changed source workspace state and regenerated manifests",
-        "target_kind": "workspace"
-      }
-    },
-    {
-      "observed": {
-        "cli": {
-          "path": null,
-          "status": "intentionally_unsupported"
-        },
-        "manifest": {
-          "entity": null,
-          "status": "intentionally_unsupported"
-        },
-        "mcp": {
-          "name": null,
-          "status": "intentionally_unsupported"
-        },
-        "rest": {
           "operation_id": "workspace.files.manifest",
           "status": "exact_parity"
         },
@@ -12022,7 +11969,7 @@
     "cli": 217,
     "manifest": 16,
     "mcp": 111,
-    "rest": 849,
+    "rest": 820,
     "sdk": 22
   },
   "schema_version": 1,
@@ -13829,13 +13776,6 @@
         "status": "missing_surface"
       },
       {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/agents/{agent_id}/delegations",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
         "method": "DELETE",
         "operation_id": "",
         "path": "/api/agents/{agent_id}/logo",
@@ -13867,13 +13807,6 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/agents/{agent_id}/stats",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/agents/{agent_id}/tools",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -13957,20 +13890,6 @@
       {
         "method": "GET",
         "operation_id": "",
-        "path": "/api/applications/{app_id}/draft",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "PUT",
-        "operation_id": "",
-        "path": "/api/applications/{app_id}/draft",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
         "path": "/api/applications/{app_id}/embed-secrets",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -13993,13 +13912,6 @@
         "method": "PATCH",
         "operation_id": "",
         "path": "/api/applications/{app_id}/embed-secrets/{secret_id}",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/applications/{app_id}/export",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -14056,20 +13968,6 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/applications/{app_id}/logo",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/applications/{app_id}/render",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
-        "path": "/api/applications/{app_id}/rollback",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -14403,20 +14301,6 @@
         "status": "missing_surface"
       },
       {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/decorator-properties",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "PUT",
-        "operation_id": "",
-        "path": "/api/decorator-properties",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
         "method": "POST",
         "operation_id": "",
         "path": "/api/dependencies/availability",
@@ -14532,13 +14416,6 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/events/{event_id}/deliveries",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
-        "path": "/api/executions/cleanup/redis-orphans",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15238,13 +15115,6 @@
       {
         "method": "GET",
         "operation_id": "",
-        "path": "/api/integrations/by-name/{name}",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
         "path": "/api/integrations/personal-connections",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -15484,13 +15354,6 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/maintenance/scan-app-dependencies",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/maintenance/status",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15826,35 +15689,7 @@
       {
         "method": "GET",
         "operation_id": "",
-        "path": "/api/metrics/executions/daily",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
         "path": "/api/metrics/executions/timeseries",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/metrics/organizations",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/metrics/resources",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/metrics/snapshot",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15876,20 +15711,6 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/notifications",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "DELETE",
-        "operation_id": "",
-        "path": "/api/notifications/locks/upload",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/notifications/locks/upload",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -15959,13 +15780,6 @@
       {
         "method": "POST",
         "operation_id": "",
-        "path": "/api/oauth/connections/{connection_name}/cancel",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
         "path": "/api/oauth/connections/{connection_name}/refresh",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -15974,20 +15788,6 @@
         "method": "GET",
         "operation_id": "",
         "path": "/api/oauth/credentials/{connection_name}",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
-        "path": "/api/oauth/refresh_all",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/oauth/refresh_job_status",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -16085,13 +15885,6 @@
       {
         "method": "GET",
         "operation_id": "",
-        "path": "/api/platform/stuck-history",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
         "path": "/api/platform/workers",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -16111,30 +15904,9 @@
         "status": "missing_surface"
       },
       {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/platform/workers/stats",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/api/platform/workers/{worker_id}",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
         "method": "POST",
         "operation_id": "",
         "path": "/api/platform/workers/{worker_id}/drain",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
-        "path": "/api/platform/workers/{worker_id}/processes/{pid}/recycle",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },
@@ -17233,13 +17005,6 @@
       {
         "method": "GET",
         "operation_id": "",
-        "path": "/api/tools/system",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
         "path": "/api/users/{user_id}/access",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
@@ -17546,13 +17311,6 @@
         "status": "missing_surface"
       },
       {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/auth/mfa/recovery-codes/count",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
         "method": "POST",
         "operation_id": "",
         "path": "/auth/mfa/recovery-codes/regenerate",
@@ -17640,13 +17398,6 @@
         "method": "GET",
         "operation_id": "",
         "path": "/auth/oauth/init/{provider}",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "GET",
-        "operation_id": "",
-        "path": "/auth/oauth/providers",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

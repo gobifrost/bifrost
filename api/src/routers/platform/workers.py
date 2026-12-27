@@ -12,13 +12,13 @@ only ever report two states in their heartbeat:
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import case, desc, func, select
+from sqlalchemy import case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.models import WorkerInstance, WorkerInstanceListQuery, WorkerInstancePage
@@ -27,21 +27,13 @@ from src.core.auth import CurrentActiveUser
 from src.core.database import get_db
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
-from src.models import Execution, Workflow
 from src.models.contracts.platform import (
-    PoolDetail,
     PoolsListResponse,
-    PoolStatsResponse,
     PoolSummary,
-    ProcessInfo,
     QueueItem,
     QueueStatusResponse,
     RecycleAllRequest,
     RecycleAllResponse,
-    RecycleProcessRequest,
-    RecycleProcessResponse,
-    StuckHistoryResponse,
-    StuckWorkflowStats,
     WorkerMetricPoint,
     WorkerMetricsResponse,
 )
@@ -56,26 +48,18 @@ from src.services.worker_pool.inventory import (
 logger = logging.getLogger(__name__)
 
 WORKER_METRICS_OPERATION = "GET /api/platform/workers/metrics"
-WORKER_STATS_OPERATION = "GET /api/platform/workers/stats"
 WORKER_INSTANCES_OPERATION = "GET /api/platform/workers/instances"
 WORKER_DRAIN_OPERATION = "POST /api/platform/workers/{worker_id}/drain"
 WORKERS_LIST_OPERATION = "GET /api/platform/workers"
-WORKER_GET_OPERATION = "GET /api/platform/workers/{worker_id}"
-WORKER_PROCESS_RECYCLE_OPERATION = "POST /api/platform/workers/{worker_id}/processes/{pid}/recycle"
 WORKER_RECYCLE_ALL_OPERATION = "POST /api/platform/workers/{worker_id}/recycle-all"
 PLATFORM_QUEUE_OPERATION = "GET /api/platform/queue"
-PLATFORM_STUCK_HISTORY_OPERATION = "GET /api/platform/stuck-history"
 _PLATFORM_OPERATION_BY_ROUTE = {
     WORKER_METRICS_OPERATION: WORKER_METRICS_OPERATION,
-    WORKER_STATS_OPERATION: WORKER_STATS_OPERATION,
     WORKER_INSTANCES_OPERATION: WORKER_INSTANCES_OPERATION,
     WORKER_DRAIN_OPERATION: WORKER_DRAIN_OPERATION,
     WORKERS_LIST_OPERATION: WORKERS_LIST_OPERATION,
-    WORKER_GET_OPERATION: WORKER_GET_OPERATION,
-    WORKER_PROCESS_RECYCLE_OPERATION: WORKER_PROCESS_RECYCLE_OPERATION,
     WORKER_RECYCLE_ALL_OPERATION: WORKER_RECYCLE_ALL_OPERATION,
     PLATFORM_QUEUE_OPERATION: PLATFORM_QUEUE_OPERATION,
-    PLATFORM_STUCK_HISTORY_OPERATION: PLATFORM_STUCK_HISTORY_OPERATION,
 }
 
 
@@ -112,11 +96,6 @@ async def _get_redis() -> aioredis.Redis:
             socket_timeout=5.0,
         )
     return _redis
-
-
-# =============================================================================
-# Static routes MUST be defined before dynamic routes (/{worker_id})
-# =============================================================================
 
 
 @router.get("/instances", response_model=WorkerInstancePage)
@@ -228,74 +207,6 @@ async def get_worker_metrics(
 
 
 @router.get(
-    "/stats",
-    response_model=PoolStatsResponse,
-    summary="Get pool statistics",
-    description="Get aggregated statistics across all process pools",
-)
-async def get_pool_stats(
-    _user: CurrentActiveUser,
-) -> PoolStatsResponse:
-    """
-    Get aggregated pool statistics.
-
-    Returns counts of total pools, processes, idle, and busy across
-    all registered pools.
-    """
-    r = await _get_redis()
-
-    # Find all pool registration keys
-    cursor = 0
-    pool_keys: list[str] = []
-
-    while True:
-        cursor, keys = await r.scan(cursor, match="bifrost:pool:*", count=100)
-        # Exclude heartbeat keys - only count pool registration keys
-        for key in keys:
-            if ":heartbeat" not in key and ":commands" not in key:
-                pool_keys.append(key)
-        if cursor == 0:
-            break
-
-    total_pools = len(pool_keys)
-    total_processes = 0
-    total_idle = 0
-    total_busy = 0
-
-    for key in pool_keys:
-        parts = key.split(":")
-        if len(parts) != 3:
-            continue
-        worker_id = parts[2]
-
-        # Get heartbeat for process counts
-        heartbeat_key = f"bifrost:pool:{worker_id}:heartbeat"
-        heartbeat_data = await r.get(heartbeat_key)
-
-        if heartbeat_data:
-            try:
-                hb = json.loads(heartbeat_data)
-                total_processes += hb.get("pool_size", 0)
-                total_idle += hb.get("idle_count", 0)
-                total_busy += hb.get("busy_count", 0)
-            except json.JSONDecodeError as e:
-                # Corrupted heartbeat JSON for this worker — skip its contribution
-                logger.debug(f"invalid heartbeat JSON for worker {log_safe(worker_id)}: {log_safe(e)}")
-
-    return PoolStatsResponse(
-        total_pools=total_pools,
-        total_processes=total_processes,
-        total_idle=total_idle,
-        total_busy=total_busy,
-    )
-
-
-# =============================================================================
-# Dynamic routes with path parameters
-# =============================================================================
-
-
-@router.get(
     "",
     response_model=PoolsListResponse,
     summary="List all process pools",
@@ -363,138 +274,6 @@ async def list_pools(
         pools.append(pool_info)
 
     return PoolsListResponse(pools=pools, total=len(pools))
-
-
-@router.get(
-    "/{worker_id}",
-    response_model=PoolDetail,
-    summary="Get pool details",
-    description="Get detailed information about a specific process pool including all processes",
-)
-async def get_pool(
-    worker_id: str,
-    _user: CurrentActiveUser,
-) -> PoolDetail:
-    """
-    Get detailed pool information.
-
-    Returns the latest heartbeat data for the pool including
-    all processes and their current state.
-    """
-    r = await _get_redis()
-
-    # Check pool exists
-    pool_key = f"bifrost:pool:{worker_id}"
-    exists = await r.exists(pool_key)
-    if not exists:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Pool {worker_id} not found",
-        )
-
-    # Get registration data
-    data: dict[str, str] = await r.hgetall(pool_key)  # type: ignore[assignment]
-
-    # Get latest heartbeat
-    heartbeat_key = f"bifrost:pool:{worker_id}:heartbeat"
-    heartbeat_data = await r.get(heartbeat_key)
-
-    result = PoolDetail(
-        worker_id=worker_id,
-        hostname=data.get("hostname"),
-        status=data.get("status"),
-        started_at=data.get("started_at"),
-    )
-
-    if heartbeat_data:
-        try:
-            hb = json.loads(heartbeat_data)
-            result.last_heartbeat = hb.get("timestamp")
-
-            # Parse process info from heartbeat
-            for p in hb.get("processes", []):
-                # Get execution info if busy
-                execution_info = p.get("execution")
-                current_execution_id = None
-                if execution_info:
-                    current_execution_id = execution_info.get("execution_id")
-
-                result.processes.append(
-                    ProcessInfo(
-                        process_id=p.get("process_id", "unknown"),
-                        pid=p.get("pid", 0),
-                        state=p.get("state", "idle"),
-                        current_execution_id=current_execution_id,
-                        executions_completed=p.get("executions_completed", 0),
-                        uptime_seconds=p.get("uptime_seconds", 0),
-                        memory_mb=p.get("memory_mb", 0),
-                        is_alive=True,  # If in heartbeat, it's alive
-                    )
-                )
-        except json.JSONDecodeError:
-            logger.warning(f"Invalid heartbeat JSON for pool {log_safe(worker_id)}")
-
-    return result
-
-
-@router.post(
-    "/{worker_id}/processes/{pid}/recycle",
-    response_model=RecycleProcessResponse,
-    summary="Recycle a process",
-    description="Trigger manual recycle of a process in the pool via Redis pub/sub",
-)
-async def recycle_process(
-    worker_id: str,
-    pid: int,
-    user: CurrentActiveUser,
-    request: RecycleProcessRequest | None = None,
-) -> RecycleProcessResponse:
-    """
-    Trigger manual recycle of a process in a pool.
-
-    For idle processes, the process is terminated immediately and
-    a new one is spawned to replace it.
-
-    For busy processes, this request is rejected - you must wait for
-    the execution to complete or let it time out.
-
-    The recycle command is published via Redis pub/sub and processed
-    asynchronously by the pool manager.
-    """
-    r = await _get_redis()
-
-    # Check pool exists
-    pool_key = f"bifrost:pool:{worker_id}"
-    exists = await r.exists(pool_key)
-    if not exists:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Pool {worker_id} not found",
-        )
-
-    # Publish recycle command via Redis pub/sub
-    command_channel = f"bifrost:pool:{worker_id}:commands"
-    command = {
-        "action": "recycle_process",
-        "pid": pid,
-        "reason": request.reason if request else "manual_recycle",
-        "requested_by": str(user.user_id),
-        "requested_at": datetime.now(timezone.utc).isoformat(),
-    }
-
-    await r.publish(command_channel, json.dumps(command))
-
-    logger.info(
-        f"Published recycle command for pool {log_safe(worker_id)} process PID={log_safe(pid)} "
-        f"by user {user.user_id}"
-    )
-
-    return RecycleProcessResponse(
-        success=True,
-        message=f"Recycle request sent for process PID={pid}",
-        worker_id=worker_id,
-        pid=pid,
-    )
 
 
 @router.post(
@@ -612,80 +391,3 @@ async def get_queue(
     ]
 
     return QueueStatusResponse(total=total, items=items)
-
-
-# =============================================================================
-# Stuck History Endpoints
-# =============================================================================
-
-
-stuck_router = APIRouter(
-    prefix="/api/platform/stuck-history",
-    tags=["Platform Admin - Stuck History"],
-    dependencies=[Depends(_authorize_platform_operation)],
-)
-
-
-@stuck_router.get(
-    "",
-    response_model=StuckHistoryResponse,
-    summary="Get stuck execution history",
-    description="Get aggregated stuck workflow statistics",
-)
-async def get_stuck_history(
-    _user: CurrentActiveUser,
-    hours: int = Query(24, ge=1, le=720, description="Time window in hours"),
-    db: AsyncSession = Depends(get_db, scope="function"),
-) -> StuckHistoryResponse:
-    """
-    Get aggregated stuck workflow statistics.
-
-    Returns workflows that have had stuck executions in the time window,
-    grouped by workflow with count and last occurrence.
-
-    Note: Stuck executions are identified by error_message containing
-    'stuck' or 'timeout' patterns, as there's no dedicated error_type field.
-    """
-    # Use naive datetime since the database stores naive datetimes
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-
-    # Query executions with stuck-like errors
-    # Since there's no error_type field, we match on error_message patterns
-    query = (
-        select(
-            Execution.workflow_name,
-            func.count(Execution.id).label("stuck_count"),
-            func.max(Execution.created_at).label("last_stuck_at"),
-        )
-        .where(
-            Execution.created_at >= cutoff,
-            Execution.error_message.ilike("%stuck%")
-            | Execution.error_message.ilike("%timeout%")
-            | Execution.error_message.ilike("%timed out%"),
-        )
-        .group_by(Execution.workflow_name)
-        .order_by(desc("stuck_count"))
-    )
-
-    result = await db.execute(query)
-    rows = result.all()
-
-    # Look up workflow IDs from names
-    workflow_stats: list[StuckWorkflowStats] = []
-
-    for row in rows:
-        # Try to find the workflow by name
-        wf_query = select(Workflow.id).where(Workflow.name == row.workflow_name).limit(1)
-        wf_result = await db.execute(wf_query)
-        wf_row = wf_result.scalar_one_or_none()
-
-        workflow_stats.append(
-            StuckWorkflowStats(
-                workflow_id=str(wf_row) if wf_row else "unknown",
-                workflow_name=row.workflow_name,
-                stuck_count=row.stuck_count,
-                last_stuck_at=row.last_stuck_at,
-            )
-        )
-
-    return StuckHistoryResponse(hours=hours, workflows=workflow_stats)

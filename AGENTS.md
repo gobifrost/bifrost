@@ -170,7 +170,7 @@ The client at `localhost:3000` proxies `/api/*` to the API container. This means
 | All files | S3 `_repo/` via `RepoStorage` | S3 `_repo/` via `RepoStorage` | S3 is source of truth |
 | Text files | + `file_index` DB | `file_index` (search only) | Search index, never read content |
 | Python modules/workflows | + Redis via `set_module()` | Redis via `get_module()` → S3 fallback | Write-through (warm on write) |
-| Compiled app files | S3 `_apps/{id}/preview/` | Redis render cache → S3 fallback | Invalidate on write, lazy rebuild |
+| Compiled app files | S3 `_apps/{id}/preview/` | S3 `_apps/{id}/{preview,live}/` via the bundle routes | No Redis cache; bundle rebuilt on write |
 
 **`get_module()` must NOT be used for non-Python files.** App source reads (TSX, YAML, etc.) go to S3 directly via `RepoStorage.read()`.
 

@@ -136,17 +136,6 @@ class TestIntegrationsCRUD:
         assert data["id"] == integration["id"]
         assert data["name"] == integration["name"]
 
-    def test_get_integration_by_name(self, e2e_client, platform_admin, integration):
-        """Platform admin can get integration by name."""
-        response = e2e_client.get(
-            f"/api/integrations/by-name/{integration['name']}",
-            headers=platform_admin.headers,
-        )
-        assert response.status_code == 200, f"Get by name failed: {response.text}"
-        data = response.json()
-        assert data["id"] == integration["id"]
-        assert data["name"] == integration["name"]
-
     def test_update_integration(self, e2e_client, platform_admin, integration):
         """Platform admin can update an integration."""
         new_name = f"updated_{integration['name']}"

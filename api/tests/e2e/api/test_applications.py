@@ -385,45 +385,6 @@ class TestApplicationVersioning:
         # Cleanup
         _delete_app(e2e_client, platform_admin.headers, app["id"])
 
-    def test_get_empty_draft(self, e2e_client, platform_admin, test_app):
-        """Get draft definition for new app."""
-        response = e2e_client.get(
-            f"/api/applications/{test_app['id']}/draft",
-            headers=platform_admin.headers,
-        )
-        assert response.status_code == 200, f"Get draft failed: {response.text}"
-        data = response.json()
-
-        # version is a legacy deprecated field (always 0)
-        assert data["is_live"] is False
-        # Definition may be empty or null for new app
-
-    def test_save_draft(self, e2e_client, platform_admin, test_app):
-        """Save a draft definition."""
-        draft_definition = {
-            "pages": [
-                {
-                    "id": "home",
-                    "name": "Home",
-                    "path": "/",
-                    "layouts": [],
-                }
-            ],
-            "navigation": [],
-            "theme": {},
-        }
-
-        response = e2e_client.put(
-            f"/api/applications/{test_app['id']}/draft",
-            headers=platform_admin.headers,
-            json={"definition": draft_definition},
-        )
-        assert response.status_code == 200, f"Save draft failed: {response.text}"
-        data = response.json()
-
-        assert data["is_live"] is False
-        # Definition is returned as-is from input
-
     def test_get_saved_draft(self, e2e_client, platform_admin, test_app):
         """Saved draft is retrievable via files API."""
         response = e2e_client.get(

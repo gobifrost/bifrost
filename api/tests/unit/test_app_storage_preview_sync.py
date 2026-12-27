@@ -47,12 +47,11 @@ def _storage(client: _PreviewClient) -> AppStorageService:
     storage = object.__new__(AppStorageService)
     storage._settings = None
     storage._get_store = lambda: client
-    storage.invalidate_render_cache = AsyncMock()
     return storage
 
 
 @pytest.mark.asyncio
-async def test_compilation_failure_keeps_existing_preview_and_cache() -> None:
+async def test_compilation_failure_keeps_existing_preview() -> None:
     client = _PreviewClient(b"export default function Broken() { return <div>; }")
     storage = _storage(client)
 
@@ -67,11 +66,10 @@ async def test_compilation_failure_keeps_existing_preview_and_cache() -> None:
 
     client.write.assert_not_awaited()
     client.delete.assert_not_awaited()
-    storage.invalidate_render_cache.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_incomplete_compiler_response_preserves_existing_preview_and_cache() -> None:
+async def test_incomplete_compiler_response_preserves_existing_preview() -> None:
     client = _PreviewClient(b"export default function Page() { return null; }")
     storage = _storage(client)
 
@@ -84,4 +82,3 @@ async def test_incomplete_compiler_response_preserves_existing_preview_and_cache
 
     client.write.assert_not_awaited()
     client.delete.assert_not_awaited()
-    storage.invalidate_render_cache.assert_not_awaited()

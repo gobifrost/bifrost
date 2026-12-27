@@ -152,18 +152,6 @@ async def _save_microsoft_profile_photo(
 # Request/Response Models
 # =============================================================================
 
-class OAuthProviderInfo(BaseModel):
-    """OAuth provider information."""
-    name: str
-    display_name: str
-    icon: str | None = None
-
-
-class OAuthProvidersResponse(BaseModel):
-    """Available OAuth providers."""
-    providers: list[OAuthProviderInfo]
-
-
 class OAuthInitResponse(BaseModel):
     """OAuth initialization response."""
     authorization_url: str
@@ -198,42 +186,9 @@ class LinkedAccountsResponse(BaseModel):
     accounts: list[LinkedAccountResponse]
 
 
-# Provider display names and icons
-PROVIDER_INFO = {
-    "microsoft": {"display_name": "Microsoft", "icon": "microsoft"},
-    "google": {"display_name": "Google", "icon": "google"},
-    "oidc": {"display_name": "SSO", "icon": "key"},
-}
-
-
 # =============================================================================
 # Endpoints
 # =============================================================================
-
-@router.get("/providers", response_model=OAuthProvidersResponse)
-async def get_oauth_providers(db: DbSession) -> OAuthProvidersResponse:
-    """
-    Get available OAuth providers.
-
-    Returns list of configured OAuth providers that can be used for login.
-
-    Returns:
-        List of available OAuth providers with display info
-    """
-    oauth_service = OAuthService(db)
-    available = await oauth_service.get_available_providers()
-
-    providers = []
-    for name in available:
-        info = PROVIDER_INFO.get(name, {"display_name": name.title(), "icon": None})
-        providers.append(OAuthProviderInfo(
-            name=name,
-            display_name=info.get("display_name") or name.title(),
-            icon=info.get("icon"),
-        ))
-
-    return OAuthProvidersResponse(providers=providers)
-
 
 @router.get("/init/{provider}", response_model=OAuthInitResponse)
 async def init_oauth(

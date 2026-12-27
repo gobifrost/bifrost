@@ -903,61 +903,6 @@ async def get_agent_stats_endpoint(
     )
 
 
-@router.get("/{agent_id}/tools")
-async def get_agent_tools(
-    agent_id: UUID,
-    db: DbSession,
-    user: CurrentActiveUser,
-) -> list[dict]:
-    """Get tools assigned to an agent."""
-    agent = await _visible_agent(db, user, agent_id)
-
-    return [
-        {
-            "id": str(t.id),
-            "name": t.name,
-            "description": t.tool_description or t.description,
-            "category": t.category,
-        }
-        for t in agent.tools
-    ]
-
-
-# =============================================================================
-# Delegation Assignment Endpoints
-# =============================================================================
-
-
-@router.get("/{agent_id}/delegations")
-async def get_agent_delegations(
-    agent_id: UUID,
-    db: DbSession,
-    user: CurrentActiveUser,
-) -> list[AgentSummary]:
-    """Get agents this agent can delegate to."""
-    caller = await load_caller(db, user)
-    agent = await _visible_agent(db, user, agent_id)
-
-    # The parent agent being accessible doesn't make every delegate
-    # accessible — a delegate can be private, role_based, or another org's.
-    # Re-check each one individually rather than trusting the raw
-    # relationship (which carries no access filter of its own).
-    summaries = []
-    for a in agent.delegated_agents:
-        if not await can_read_agent(db, caller, a):
-            continue
-        s = AgentSummary.model_validate(a)
-        s.logo = None
-        s.logo_url = _agent_logo_url(a)
-        s.logo_version = (
-            a.logo_thumbnail_version
-            if is_logo_thumbnail_version(a.logo_thumbnail_version)
-            else None
-        )
-        summaries.append(s)
-    return summaries
-
-
 @router.post("/{agent_id}/logo")
 async def upload_agent_logo(
     agent_id: UUID,
