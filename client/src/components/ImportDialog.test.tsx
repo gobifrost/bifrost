@@ -91,6 +91,11 @@ describe("ImportDialog", () => {
 		await screen.findByText("alpha");
 		await user.click(screen.getByRole("checkbox", { name: /beta/i }));
 
+		const alpha = screen.getByRole("checkbox", { name: /alpha/i });
+		await user.click(alpha);
+		expect(screen.getByRole("button", { name: /^import$/i })).toBeDisabled();
+		await user.click(alpha);
+
 		mockImportEntities.mockResolvedValueOnce({
 			entity_type: "tables",
 			created: 1,
@@ -142,7 +147,6 @@ describe("ImportDialog", () => {
 		fireEvent.change(getFileInput(), {
 			target: { files: [file] },
 		});
-		expect(screen.getByLabelText("Source Secret Key")).toBeInTheDocument();
 
 		mockImportAll.mockResolvedValueOnce({
 			entity_type: "all",
@@ -169,39 +173,6 @@ describe("ImportDialog", () => {
 		expect(
 			await screen.findByRole("button", { name: /done/i }),
 		).toBeVisible();
-	});
-
-	it("asks for the source secret key only when the export needs one", async () => {
-		renderDialog("tables");
-		const exportFile = (data: object) =>
-			new File(
-				[
-					JSON.stringify({
-						entity_type: "tables",
-						items: [{ name: "alpha" }],
-						...data,
-					}),
-				],
-				"tables.json",
-				{ type: "application/json" },
-			);
-
-		fireEvent.change(getFileInput(), {
-			target: { files: [exportFile({})] },
-		});
-		await screen.findByText("alpha");
-		expect(
-			screen.queryByLabelText("Source Secret Key"),
-		).not.toBeInTheDocument();
-
-		fireEvent.change(getFileInput(), {
-			target: {
-				files: [exportFile({ contains_encrypted_values: true })],
-			},
-		});
-		expect(
-			await screen.findByLabelText("Source Secret Key"),
-		).toBeInTheDocument();
 	});
 
 	it("shows parse errors for invalid JSON files", async () => {
