@@ -53,7 +53,7 @@ async def test_solution_id_populated_on_workflow_and_agent(
     ])
     await db_session.commit()
 
-    # Workflow goes through _convert_workflow_orm_to_schema (list endpoint).
+    # Workflow goes through convert_workflow_orm_to_schema (list endpoint).
     wf_list = e2e_client.get("/api/workflows", headers=headers)
     assert wf_list.status_code == 200, wf_list.text
     wf = next((w for w in wf_list.json() if w["id"] == str(real_wf_id)), None)

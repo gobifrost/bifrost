@@ -188,6 +188,20 @@ def _fresh_table_policy_user(user: UserPrincipal) -> UserPrincipal:
     return policy_user
 
 
+async def _subscribe(websocket: WebSocket, channel: str, *, ack_channel: str | None = None) -> None:
+    """Register an already authorized socket on ``channel`` and acknowledge it.
+
+    ``ack_channel`` is the name to echo when the client subscribed under a
+    different one than the canonical channel.
+    """
+    manager.connections.setdefault(channel, set()).add(websocket)
+    await websocket.send_json({"type": "subscribed", "channel": ack_channel or channel})
+
+
+async def _deny_subscription(websocket: WebSocket, channel: str) -> None:
+    await websocket.send_json({"type": "error", "channel": channel, "message": "Access denied"})
+
+
 async def _revoke_live_subscription(
     websocket: WebSocket,
     channel: str,
@@ -300,24 +314,6 @@ async def _handle_table_message(
     return True
 
 
-async def _re_evaluate_subscription(
-    websocket: WebSocket,
-    user: UserPrincipal,
-    table_id: str,
-) -> None:
-    """Re-run subscribe-time authorization after a policy edit; revoke if no."""
-    current = await _current_table_policy_user(user, table_id)
-    allowed = False
-    if current is not None:
-        policy_user, table = current
-        policies = await _load_policies_for_table(table_id, policy_user, table)
-        allowed = is_subscribe_authorized(policies, policy_user)
-    if not allowed:
-        table_subs: dict[str, dict[str, Any]] = getattr(websocket.state, "table_subscriptions", {})
-        table_subs.pop(table_id, None)
-        await _revoke_live_subscription(websocket, f"table:{table_id}")
-
-
 async def _authorize_table_subscribe(
     websocket: WebSocket,
     user: UserPrincipal,
@@ -354,11 +350,7 @@ async def _authorize_table_subscribe(
             user=user,
             table_id=UUID(canonical_id),
         )
-        await websocket.send_json({
-            "type": "error",
-            "channel": spec.name,
-            "message": "Access denied",
-        })
+        await _deny_subscription(websocket, spec.name)
         return None
 
     canonical_channel = f"table:{canonical_id}"
@@ -484,11 +476,7 @@ async def _authorize_file_subscribe(
             path=prefix,
             scope=spec.scope,
         )
-        await websocket.send_json({
-            "type": "error",
-            "channel": spec.name,
-            "message": "Access denied",
-        })
+        await _deny_subscription(websocket, spec.name)
         return None
     organization_id, scope = scope_result
 
@@ -504,11 +492,7 @@ async def _authorize_file_subscribe(
             path=prefix,
             scope=scope,
         )
-        await websocket.send_json({
-            "type": "error",
-            "channel": spec.name,
-            "message": "Access denied",
-        })
+        await _deny_subscription(websocket, spec.name)
         return None
 
     canonical_channel = _file_channel(location, scope)
@@ -1217,55 +1201,25 @@ async def websocket_connect(
                         # Validate execution access before subscribing
                         execution_id = channel.split(":", 1)[1]
                         if not await can_access_execution(user, execution_id):
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                             continue
-                        if channel not in manager.connections:
-                            manager.connections[channel] = set()
-                        manager.connections[channel].add(websocket)
-                        await websocket.send_json({
-                            "type": "subscribed",
-                            "channel": channel
-                        })
+                        await _subscribe(websocket, channel)
                         manager.request_queue_position_refresh()
                     elif channel.startswith("service:"):
                         # Service log streaming - platform admins only
                         service_id = channel.split(":", 1)[1]
                         if not await can_access_service(user, service_id):
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                             continue
-                        if channel not in manager.connections:
-                            manager.connections[channel] = set()
-                        manager.connections[channel].add(websocket)
-                        await websocket.send_json({
-                            "type": "subscribed",
-                            "channel": channel
-                        })
+                        await _subscribe(websocket, channel)
                     elif channel.startswith("event-source:"):
                         # Event source channels - bypass-only, matching the
                         # REST events router.
                         if await can_access_event_source(user, channel.split(":", 1)[1]):
                             access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("history:"):
                         # History channels for real-time execution updates
                         # history:user:{user_id} - Allow only for the user's own channel
@@ -1273,139 +1227,67 @@ async def websocket_connect(
                         if channel == f"history:user:{user.user_id}" or (channel == "history:GLOBAL" and await can_access_global_platform(user)):
                             if channel == "history:GLOBAL":
                                 access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("app:draft:"):
                         # App Builder draft channels are an authoring surface - bypass-only.
                         if await can_access_app(user, channel.split(":", 2)[2], write=True):
                             access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("app:live:"):
                         # App Builder live channels - same access check as the REST app read.
                         app_id = channel.split(":", 2)[2]
                         if await can_access_app(user, app_id):
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel == "package:install":
                         # Package installation channel - shared, superusers only
                         if await can_access_global_platform(user):
                             access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("git:"):
                         # Git job channels have no owning-user record to check
                         # against; gate to platform admins until they carry
                         # real job ownership.
                         if await can_access_global_platform(user):
                             access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("agent-run:"):
                         # Agent run detail channels - only the run's own caller, or bypass
                         run_id = channel.split(":", 1)[1]
                         if await can_access_agent_run(user, run_id):
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel == "agent-runs":
                         async with get_db_context() as db:
                             allowed = await _current_ws_caller(db, user) is not None
                         if allowed:
-                            manager.connections.setdefault(channel, set()).add(websocket)
-                            await websocket.send_json({"type": "subscribed", "channel": channel})
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({"type": "error", "channel": channel, "message": "Access denied"})
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("notification:"):
                         allowed = channel == f"notification:{user.user_id}" or (
                             channel == "notification:admins" and await can_access_admin_notifications(user)
                         )
                         if allowed:
-                            manager.connections.setdefault(channel, set()).add(websocket)
-                            await websocket.send_json({"type": "subscribed", "channel": channel})
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({"type": "error", "channel": channel, "message": "Access denied"})
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("chat:"):
                         conversation_id = channel.split(":", 1)[1]
                         if await can_access_conversation_current(user, conversation_id):
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel,
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied",
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("summary-backfill:"):
                         # Summary backfill job progress — platform admins only.
                         # Mirrors the initial-connect whitelist above; without this
@@ -1414,36 +1296,16 @@ async def websocket_connect(
                         # (that's why cancel didn't dismiss and counters didn't tick).
                         if await can_access_global_platform(user):
                             access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel == "platform_workers":
                         # Platform workers channel - diagnostics, platform admins only
                         if await can_access_global_platform(user):
                             access_checks.note_power("platform.read", None, subject=f"channel:{channel}")
-                            if channel not in manager.connections:
-                                manager.connections[channel] = set()
-                            manager.connections[channel].add(websocket)
-                            await websocket.send_json({
-                                "type": "subscribed",
-                                "channel": channel
-                            })
+                            await _subscribe(websocket, channel)
                         else:
-                            await websocket.send_json({
-                                "type": "error",
-                                "channel": channel,
-                                "message": "Access denied"
-                            })
+                            await _deny_subscription(websocket, channel)
                     elif channel.startswith("table:"):
                         # Policy-driven subscribe: probe authorization, resolve
                         # the user-supplied name-or-id to the canonical UUID
@@ -1455,29 +1317,17 @@ async def websocket_connect(
                         )
                         if canonical_channel is None:
                             continue
-                        if canonical_channel not in manager.connections:
-                            manager.connections[canonical_channel] = set()
-                        manager.connections[canonical_channel].add(websocket)
                         # Echo the canonical channel back so client + server
                         # agree on a single name for subsequent unsubscribe
                         # / revocation messages.
-                        await websocket.send_json({
-                            "type": "subscribed",
-                            "channel": canonical_channel
-                        })
+                        await _subscribe(websocket, canonical_channel)
                     elif channel.startswith("files:"):
                         canonical_channel = await _authorize_file_subscribe(
                             websocket, user, spec
                         )
                         if canonical_channel is None:
                             continue
-                        if canonical_channel not in manager.connections:
-                            manager.connections[canonical_channel] = set()
-                        manager.connections[canonical_channel].add(websocket)
-                        await websocket.send_json({
-                            "type": "subscribed",
-                            "channel": spec.name
-                        })
+                        await _subscribe(websocket, canonical_channel, ack_channel=spec.name)
                 _judge_access_checks("/ws/connect")
 
             elif data.get("type") == "unsubscribe":
