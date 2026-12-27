@@ -12,6 +12,7 @@ const mockUseROISummary = vi.fn();
 const mockUseROIByWorkflow = vi.fn();
 const mockUseROIByOrganization = vi.fn();
 const mockUseROITrends = vi.fn();
+const mockDownloadReportCSV = vi.fn();
 
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => mockUseAuthorization(),
@@ -35,6 +36,10 @@ vi.mock("@/services/reports", () => ({
 	useROIByOrganization: (...args: unknown[]) =>
 		mockUseROIByOrganization(...args),
 	useROITrends: (...args: unknown[]) => mockUseROITrends(...args),
+}));
+
+vi.mock("@/components/reports/report-csv", () => ({
+	downloadReportCSV: (...args: unknown[]) => mockDownloadReportCSV(...args),
 }));
 
 vi.mock("@/components/layout/ListPageHeader", () => ({
@@ -171,6 +176,140 @@ beforeEach(() => {
 		error: null,
 		isFetching: false,
 		refetch: vi.fn(),
+	});
+});
+
+describe("ROIReports breakdowns", () => {
+	const names = (table: HTMLElement) =>
+		within(table)
+			.getAllByRole("row")
+			.slice(1)
+			.map((row) => within(row).getAllByRole("cell")[0].textContent);
+
+	beforeEach(() => {
+		mockDownloadReportCSV.mockReset();
+		const metrics = [
+			{
+				name: "Beta",
+				execution_count: 1200,
+				total_time_saved: 61,
+				total_value: 0.005,
+			},
+			{
+				name: "Alpha",
+				execution_count: 7,
+				total_time_saved: 210,
+				total_value: 1875.5,
+			},
+			{
+				name: "Gamma",
+				execution_count: 30,
+				total_time_saved: 90,
+				total_value: 40,
+			},
+		];
+		const base = {
+			success_count: 1,
+			time_saved_per_execution: 1,
+			value_per_execution: 1,
+		};
+		const loaded = {
+			isLoading: false,
+			error: null,
+			isFetching: false,
+			refetch: vi.fn(),
+		};
+		mockUseROIByWorkflow.mockReturnValue({
+			...loaded,
+			data: {
+				...makeWorkflow(),
+				workflows: metrics.map(({ name, ...rest }) => ({
+					...base,
+					...rest,
+					workflow_id: name,
+					workflow_name: name,
+				})),
+			},
+		});
+		mockUseROIByOrganization.mockReturnValue({
+			...loaded,
+			data: {
+				organizations: metrics.map(({ name, ...rest }) => ({
+					success_count: 1,
+					...rest,
+					organization_id: name,
+					organization_name: `${name} Org`,
+				})),
+				time_saved_unit: "minutes",
+				value_unit: "USD",
+			},
+		});
+	});
+
+	it("sorts each breakdown independently, highest value first", async () => {
+		const { user } = renderPage();
+		const [workflows, organizations] = screen.getAllByRole("table");
+		expect(names(workflows)).toEqual(["Alpha", "Gamma", "Beta"]);
+		expect(names(organizations)).toEqual([
+			"Alpha Org",
+			"Gamma Org",
+			"Beta Org",
+		]);
+
+		const executions = within(workflows).getByRole("button", {
+			name: "Executions",
+		});
+		await user.click(executions);
+		expect(names(workflows)).toEqual(["Beta", "Gamma", "Alpha"]);
+		await user.click(executions);
+		expect(names(workflows)).toEqual(["Alpha", "Gamma", "Beta"]);
+		expect(
+			within(workflows).getByRole("columnheader", { name: "Executions" }),
+		).toHaveAttribute("aria-sort", "ascending");
+
+		await user.click(
+			within(organizations).getByRole("button", { name: "Organization" }),
+		);
+		expect(names(organizations)).toEqual([
+			"Gamma Org",
+			"Beta Org",
+			"Alpha Org",
+		]);
+		expect(names(workflows)).toEqual(["Alpha", "Gamma", "Beta"]);
+	});
+
+	it("formats table values and exports unformatted rows in report order", async () => {
+		const { user } = renderPage();
+		expect(
+			within(screen.getAllByRole("table")[0])
+				.getAllByRole("cell")
+				.slice(0, 4)
+				.map((cell) => cell.textContent),
+		).toEqual(["Alpha", "7", "3.50", "$1,875.50"]);
+
+		for (const button of screen.getAllByRole("button", {
+			name: "Export CSV",
+		}))
+			await user.click(button);
+		const [
+			[workflowFile, workflowHeaders, workflowRows],
+			[orgFile, orgHeaders, orgRows],
+		] = mockDownloadReportCSV.mock.calls;
+		expect(workflowFile).toMatch(/^roi-by-workflow-[\d-]+\.csv$/);
+		expect(workflowHeaders).toEqual([
+			"Workflow Name",
+			"Executions",
+			"Total Time Saved (hrs)",
+			"Total Value",
+		]);
+		expect(workflowRows).toEqual([
+			["Beta", 1200, "1.02", "0.01"],
+			["Alpha", 7, "3.50", "1875.50"],
+			["Gamma", 30, "1.50", "40.00"],
+		]);
+		expect(orgFile).toMatch(/^roi-by-organization-[\d-]+\.csv$/);
+		expect(orgHeaders[0]).toBe("Organization");
+		expect(orgRows[0]).toEqual(["Beta Org", 1200, "1.02", "0.01"]);
 	});
 });
 
