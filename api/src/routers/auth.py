@@ -50,7 +50,11 @@ from src.models import (
     DeviceTokenErrorResponse,
     DeviceTokenRequest,
     DeviceTokenResponse,
+    LoginResponse,
+    MFAEnrollVerifyResponse,
     OAuthProviderInfo,
+    TokenRefresh,
+    User,
 )
 from src.models.contracts.passkeys import (
     InvitePasskeyOptionsRequest,
@@ -165,46 +169,14 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
-class MFARequiredResponse(BaseModel):
-    """Response when MFA verification is required."""
-    mfa_required: bool = True
-    mfa_token: str
-    available_methods: list[str]
-    expires_in: int = 300  # 5 minutes
-
-
-class MFASetupRequiredResponse(BaseModel):
-    """Response when MFA enrollment is required."""
-    mfa_setup_required: bool = True
-    mfa_token: str
-    expires_in: int = 300  # 5 minutes
-
-
+# MFAVerifyRequest and MFASetupResponse stay here: routers/mfa.py has models with
+# the same names, so OpenAPI component names include this module's path.
 class MFAVerifyRequest(BaseModel):
     """Request to verify MFA code during login."""
     mfa_token: str
     code: str
     trust_device: bool = False
     device_name: str | None = None
-
-
-class LoginResponse(BaseModel):
-    """Unified login response that can be Token or MFA response."""
-    # Token fields (when MFA not required or after MFA verification)
-    access_token: str | None = None
-    refresh_token: str | None = None
-    token_type: str = "bearer"
-    # MFA fields (when MFA required)
-    mfa_required: bool = False
-    mfa_setup_required: bool = False
-    mfa_token: str | None = None
-    available_methods: list[str] | None = None
-    expires_in: int | None = None
-
-
-class TokenRefresh(BaseModel):
-    """Token refresh request model."""
-    refresh_token: str
 
 
 class UserResponse(BaseModel):
@@ -259,6 +231,28 @@ async def _refuse_login(
 async def _password_allowed_for(db: AsyncSession, user=None) -> bool:
     """Whether password login/creation is allowed under the SSO-only policy."""
     return await OAuthConfigService(db).is_password_allowed_for(user)
+
+
+async def _load_password_mfa_user(db: AsyncSession, user_id: UUID) -> User:
+    """Load the user an MFA token names, refusing one who may not sign in by password."""
+    user = await UserRepository(db).get_by_id(user_id)
+
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found or inactive",
+        )
+    refuse_identity_sign_in(user)
+    if not await _password_allowed_for(db, user):
+        await _refuse_login(
+            db,
+            email=user.email,
+            reason="sso_only_password_disabled",
+            user=user,
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=PASSWORD_SSO_ONLY_DETAIL,
+        )
+    return user
 
 
 # =============================================================================
@@ -385,11 +379,6 @@ async def login(
     )
 
 
-class MFASetupTokenRequest(BaseModel):
-    """Request with MFA token for initial setup."""
-    mfa_token: str
-
-
 class MFASetupResponse(BaseModel):
     """MFA setup response with secret."""
     secret: str
@@ -400,24 +389,9 @@ class MFASetupResponse(BaseModel):
     is_existing: bool = False
 
 
-class MFAEnrollVerifyRequest(BaseModel):
-    """Request to verify MFA during initial enrollment."""
-    mfa_token: str
-    code: str
-
-
 class MFASetupRequest(BaseModel):
     """Optional request body for MFA setup."""
     force_new: bool = False
-
-
-class MFAEnrollVerifyResponse(BaseModel):
-    """Response after completing MFA enrollment."""
-    success: bool
-    recovery_codes: list[str]
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
 
 
 @router.post("/mfa/setup", response_model=MFASetupResponse)
@@ -549,26 +523,7 @@ async def mfa_initial_verify(
             detail="Invalid MFA code format",
         )
 
-    # Get user from database
-    user_repo = UserRepository(db)
-    user = await user_repo.get_by_id(user_id)
-
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
-        )
-    refuse_identity_sign_in(user)
-    if not await _password_allowed_for(db, user):
-        await _refuse_login(
-            db,
-            email=user.email,
-            reason="sso_only_password_disabled",
-            user=user,
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=PASSWORD_SSO_ONLY_DETAIL,
-        )
-
+    user = await _load_password_mfa_user(db, user_id)
     mfa_service = MFAService(db)
 
     try:
@@ -638,26 +593,7 @@ async def verify_mfa_login(
 
     user_id = UUID(payload["sub"])
 
-    # Get user from database
-    user_repo = UserRepository(db)
-    user = await user_repo.get_by_id(user_id)
-
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
-        )
-    refuse_identity_sign_in(user)
-    if not await _password_allowed_for(db, user):
-        await _refuse_login(
-            db,
-            email=user.email,
-            reason="sso_only_password_disabled",
-            user=user,
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=PASSWORD_SSO_ONLY_DETAIL,
-        )
-
+    user = await _load_password_mfa_user(db, user_id)
     mfa_service = MFAService(db)
 
     # Check if code is a recovery code (longer format)

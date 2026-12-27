@@ -3,13 +3,10 @@ OAuth connection contract models for Bifrost.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-if TYPE_CHECKING:
-    pass
 
 
 # ==================== OAUTH TYPE DEFINITIONS ====================
@@ -362,46 +359,6 @@ class OAuthConnection(BaseModel):
             return True
         threshold = datetime.now(timezone.utc) + timedelta(hours=hours)
         return self.expires_at <= threshold
-
-    def to_summary(self) -> OAuthConnectionSummary:
-        """Convert to summary response model"""
-        return OAuthConnectionSummary(
-            connection_name=self.connection_name,
-            name=None,
-            provider=self.connection_name,
-            description=self.description,
-            oauth_flow_type=self.oauth_flow_type,
-            status=self.status,
-            status_message=self.status_message,
-            integration_id=self.integration_id,
-            expires_at=self.expires_at,
-            last_refresh_at=self.last_refresh_at,
-            created_at=self.created_at,
-            updated_at=self.updated_at,
-        )
-
-    def to_detail(self) -> OAuthConnectionDetail:
-        """Convert to detail response model (masks secrets)"""
-        return OAuthConnectionDetail(
-            connection_name=self.connection_name,
-            name=None,
-            provider=self.connection_name,
-            description=self.description,
-            oauth_flow_type=self.oauth_flow_type,
-            client_id=self.client_id,
-            authorization_url=self.authorization_url,
-            token_url=self.token_url,
-            scopes=self.scopes,
-            status=self.status,
-            status_message=self.status_message,
-            integration_id=self.integration_id,
-            expires_at=self.expires_at,
-            last_refresh_at=self.last_refresh_at,
-            last_test_at=self.last_test_at,
-            created_at=self.created_at,
-            created_by=self.created_by,
-            updated_at=self.updated_at,
-        )
 
     model_config = ConfigDict(from_attributes=True)
 
