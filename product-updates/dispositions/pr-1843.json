@@ -1,0 +1,12 @@
+{
+  "key": "pr:1843",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: copied delete dialogs and account details share one definition. Text and behavior do not change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1843"
+    ]
+  }
+}
