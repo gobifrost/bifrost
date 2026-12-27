@@ -87,7 +87,6 @@ async def test_file_ops_sanitizes_deleted_path(monkeypatch, caplog):
         deactivation=MagicMock(),
         file_hash_fn=lambda content: "hash",
         content_type_fn=lambda path: "text/plain",
-        platform_entity_detector_fn=lambda path, content: None,
         extract_metadata_fn=AsyncMock(),
         remove_metadata_fn=AsyncMock(),
     )

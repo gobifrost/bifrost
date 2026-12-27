@@ -159,36 +159,3 @@ def normalize_workspace_list_prefix(path: str | None) -> str:
         preserve_trailing_slash=True,
         operation="list",
     )
-
-
-def is_allowed_path(path: str | Path) -> bool:
-    """
-    Check if a path is allowed for workspace operations.
-
-    Inverse of is_excluded_path() for convenience.
-
-    Args:
-        path: File path to check
-
-    Returns:
-        True if the path is allowed, False if it should be excluded
-    """
-    return not is_excluded_path(path)
-
-
-# Export constants for use in other modules (e.g., frontend type generation)
-def get_exclusion_rules() -> dict:
-    """
-    Get all exclusion rules as a dictionary.
-
-    Useful for serializing to JSON for frontend consumption.
-
-    Returns:
-        Dictionary with all exclusion rules
-    """
-    return {
-        'directories': sorted(EXCLUDED_DIRECTORIES),
-        'files': sorted(EXCLUDED_FILES),
-        'extensions': sorted(EXCLUDED_EXTENSIONS),
-        'prefixes': list(EXCLUDED_PREFIXES),
-    }

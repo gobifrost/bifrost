@@ -288,7 +288,7 @@ class TestReplaceWorkflowASTSemantics:
         wf = _make_workflow(is_orphaned=True, type="workflow")
         service, db = _make_service(workflow=wf, conflict_row=None)
 
-        with patch.object(service, "_read_file", return_value=_WORKFLOW_CODE):
+        with patch.object(service, "_get_code", return_value=_WORKFLOW_CODE):
             result = await service.replace_workflow(
                 workflow_id=wf.id,
                 source_path="workflows/new.py",
@@ -387,7 +387,7 @@ class TestRemapWorkflowReferences:
         wf = _make_workflow(is_orphaned=True)
         service, _ = _make_service(workflow=wf, conflict_row=None)
 
-        with patch.object(service, "_read_file", return_value=None):
+        with patch.object(service, "_get_code", return_value=None):
             with pytest.raises(ValueError, match="not found"):
                 await service.replace_workflow(
                     workflow_id=wf.id,
@@ -401,7 +401,7 @@ class TestRemapWorkflowReferences:
         wf = _make_workflow(is_orphaned=True)
         service, _ = _make_service(workflow=wf, conflict_row=None)
 
-        with patch.object(service, "_read_file", return_value=_NO_DECORATOR_CODE):
+        with patch.object(service, "_get_code", return_value=_NO_DECORATOR_CODE):
             with pytest.raises(ValueError, match="not found in"):
                 await service.replace_workflow(
                     workflow_id=wf.id,
@@ -416,7 +416,7 @@ class TestRemapWorkflowReferences:
         other_wf = _make_workflow(is_orphaned=False)  # already active at that location
         service, _ = _make_service(workflow=wf, conflict_row=other_wf)
 
-        with patch.object(service, "_read_file", return_value=_WORKFLOW_CODE):
+        with patch.object(service, "_get_code", return_value=_WORKFLOW_CODE):
             with pytest.raises(ValueError, match="already registered"):
                 await service.replace_workflow(
                     workflow_id=wf.id,
@@ -431,7 +431,7 @@ class TestRemapWorkflowReferences:
         service, _ = _make_service(workflow=wf, conflict_row=None)
 
         # new file has @data_provider, but wf.type == "workflow"
-        with patch.object(service, "_read_file", return_value=_DATA_PROVIDER_CODE):
+        with patch.object(service, "_get_code", return_value=_DATA_PROVIDER_CODE):
             with pytest.raises(ValueError, match="type change"):
                 await service.replace_workflow(
                     workflow_id=wf.id,
@@ -445,7 +445,7 @@ class TestRemapWorkflowReferences:
         wf = _make_workflow(is_orphaned=True, type="workflow")
         service, _ = _make_service(workflow=wf, conflict_row=None)
 
-        with patch.object(service, "_read_file", return_value=_DATA_PROVIDER_CODE):
+        with patch.object(service, "_get_code", return_value=_DATA_PROVIDER_CODE):
             result = await service.replace_workflow(
                 workflow_id=wf.id,
                 source_path="workflows/new.py",
@@ -462,7 +462,7 @@ class TestRemapWorkflowReferences:
         wf = _make_workflow(is_orphaned=True, type="tool")
         service, _ = _make_service(workflow=wf, conflict_row=None)
 
-        with patch.object(service, "_read_file", return_value=_TOOL_CODE):
+        with patch.object(service, "_get_code", return_value=_TOOL_CODE):
             result = await service.replace_workflow(
                 workflow_id=wf.id,
                 source_path="workflows/new.py",

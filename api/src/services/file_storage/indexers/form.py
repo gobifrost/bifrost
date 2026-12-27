@@ -277,39 +277,3 @@ class FormIndexer:
 
         logger.debug(f"Indexed form: {name} from {path}")
         return content_modified
-
-    async def delete_form_for_file(self, path: str) -> int:
-        """
-        Delete the form associated with a file.
-
-        Called when a file is deleted to clean up form records from the database.
-        For virtual forms, the ID is extracted from the path (forms/{uuid}.form.yaml).
-
-        Args:
-            path: File path that was deleted (e.g., "forms/{uuid}.form.yaml")
-
-        Returns:
-            Number of forms deleted
-        """
-        # Extract form ID from path: {uuid}.form.yaml -> uuid (any directory)
-        import re
-        match = re.search(r"([a-f0-9-]+)\.form\.yaml$", path, re.IGNORECASE)
-        if not match:
-            logger.warning(f"Cannot extract form ID from path: {path}")
-            return 0
-
-        try:
-            form_id = UUID(match.group(1))
-        except ValueError:
-            logger.warning(f"Invalid UUID in form path: {path}")
-            return 0
-
-        # Delete the form by ID (cascade will delete form_fields)
-        stmt = delete(Form).where(Form.id == form_id)
-        result = await self.db.execute(stmt)
-        count = result.rowcount if result.rowcount else 0
-
-        if count > 0:
-            logger.info(f"Deleted form {form_id} from database for deleted file: {path}")
-
-        return count

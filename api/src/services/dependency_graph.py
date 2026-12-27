@@ -35,54 +35,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _extract_workflows_from_props(obj: dict | list | str | int | None) -> set[UUID]:
-    """
-    Recursively find all workflowId and dataProviderId values in a nested dict/list.
-
-    Handles all nested patterns including:
-    - props.workflowId
-    - props.onClick.workflowId
-    - props.rowActions[].onClick.workflowId
-    - Any other nested structure
-
-    Args:
-        obj: Nested dict, list, or primitive
-
-    Returns:
-        Set of workflow UUIDs found
-    """
-    workflows: set[UUID] = set()
-
-    if isinstance(obj, dict):
-        # Check for workflowId key
-        if wf_id := obj.get("workflowId"):
-            if isinstance(wf_id, str):
-                try:
-                    workflows.add(UUID(wf_id))
-                except ValueError as e:
-                    # Non-UUID workflowId values (e.g. portable refs) — skip
-                    logger.debug(f"workflowId not a UUID, skipping: {e}")
-
-        # Check for dataProviderId key
-        if dp_id := obj.get("dataProviderId"):
-            if isinstance(dp_id, str):
-                try:
-                    workflows.add(UUID(dp_id))
-                except ValueError as e:
-                    # Non-UUID dataProviderId values — skip
-                    logger.debug(f"dataProviderId not a UUID, skipping: {e}")
-
-        # Recurse into all values
-        for value in obj.values():
-            workflows.update(_extract_workflows_from_props(value))
-
-    elif isinstance(obj, list):
-        for item in obj:
-            workflows.update(_extract_workflows_from_props(item))
-
-    return workflows
-
-
 EntityType = Literal["workflow", "form", "app", "agent"]
 
 
