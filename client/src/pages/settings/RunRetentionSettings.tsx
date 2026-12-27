@@ -1,18 +1,8 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, Download, Eye, Loader2, Trash2 } from "lucide-react";
+import { Archive, Download, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import {
 	Card,
 	CardContent,
@@ -25,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SettingsToggleRow } from "@/components/shared/SettingsToggleRow";
 import { SettingsLoadError } from "@/components/shared/SettingsLoadError";
-import { ApiError, getErrorMessage } from "@/lib/api-error";
+import { getErrorMessage } from "@/lib/api-error";
 import { formatBytes, formatRelativeTime } from "@/lib/utils";
 import {
 	formatAuditDay,
@@ -46,13 +36,19 @@ import {
 	type RunRetentionSettingsUpdate,
 	type RunRetentionStatus,
 } from "@/services/runRetention";
-
-const TERMINAL = new Set([
-	"succeeded",
-	"failed",
-	"cancelled",
-	"requires_action",
-]);
+import {
+	RetentionDaysField,
+	RetentionRunRow,
+	RetentionSaveError,
+	ShortenRetentionDialog,
+} from "./retention/RetentionParts";
+import {
+	TERMINAL,
+	parseDays,
+	useRetentionPolicy,
+	type FieldError,
+	type RetentionPolicy,
+} from "./retention/useRetentionPolicy";
 
 const MIN_DAYS = 30;
 const MAX_DAYS = 3650;
@@ -66,65 +62,22 @@ type Draft = {
 	archiveDays: string;
 	archiveForever: boolean;
 };
-type FailedSave = {
-	edit: Draft;
-	action: "save" | "preview";
-	message: string;
-	/** Network and server errors can be retried; a refused request cannot. */
-	retryable: boolean;
-};
 
 const DAYS_INPUT_ID = "run-retention-days";
 const FOREVER_SWITCH_ID = "run-retention-forever";
 const PAYLOAD_DAYS_INPUT_ID = "run-retention-payload-days";
 const ARCHIVE_DAYS_INPUT_ID = "run-retention-archive-days";
 
-function failure(
-	edit: Draft,
-	action: FailedSave["action"],
-	error: unknown,
-): FailedSave {
-	return {
-		edit,
-		action,
-		message: getErrorMessage(error, "Unknown error"),
-		retryable: !(
-			error instanceof ApiError &&
-			error.statusCode !== undefined &&
-			error.statusCode < 500
-		),
-	};
-}
-
-/** Focus the control a confirmation came from, once it is enabled again. */
-function restoreFocus(pending: MutableRefObject<string | null>) {
-	if (!pending.current) return;
-	const target = document.getElementById(pending.current);
-	if (!target || target.hasAttribute("disabled")) return;
-	target.focus();
-	pending.current = null;
-}
-
-type RunState =
-	| { kind: "idle" }
-	| { kind: "starting" | "previewing" | "running" }
-	| { kind: "planned"; plan: RunRetentionPlan }
-	| { kind: "kept-forever" }
-	| { kind: "failed"; message: string };
-
-function parseDays(value: string): number | null {
-	const days = Number(value);
-	return value.trim() && Number.isInteger(days) ? days : null;
-}
-
 /** The settings a draft would save, or why it cannot be saved. */
 function validate(
 	draft: Draft,
-): { settings: RunRetentionSettingsUpdate } | { error: string } {
+): { settings: RunRetentionSettingsUpdate } | { error: FieldError } {
 	const days = draft.forever ? null : parseDays(draft.days);
 	if (!draft.forever && (days === null || days < MIN_DAYS || days > MAX_DAYS)) {
 		return {
-			error: `Keep finished runs and events for ${MIN_DAYS}–${MAX_DAYS.toLocaleString()} days.`,
+			error: {
+				message: `Keep finished runs and events for ${MIN_DAYS}–${MAX_DAYS.toLocaleString()} days.`,
+			},
 		};
 	}
 	if (!draft.archivePayloads)
@@ -140,10 +93,14 @@ function validate(
 		};
 	const payloadDays = parseDays(draft.payloadDays);
 	if (payloadDays === null || payloadDays < 1 || payloadDays > MAX_DAYS) {
-		return { error: "Archive completed payloads after 1–3,650 days." };
+		return {
+			error: { message: "Archive completed payloads after 1–3,650 days." },
+		};
 	}
 	if (days !== null && payloadDays >= days) {
-		return { error: "Archive payloads before the run expires." };
+		return {
+			error: { message: "Archive payloads before the run expires." },
+		};
 	}
 	if (draft.followRetention)
 		return {
@@ -156,10 +113,14 @@ function validate(
 		};
 	const archiveDays = draft.archiveForever ? null : parseDays(draft.archiveDays);
 	if ((!draft.archiveForever && archiveDays === null) || (archiveDays !== null && (archiveDays < MIN_DAYS || archiveDays > MAX_DAYS))) {
-		return { error: "Keep archived payloads for 30–3,650 days, or forever." };
+		return {
+			error: { message: "Keep archived payloads for 30–3,650 days, or forever." },
+		};
 	}
 	if (archiveDays !== null && (days === null || archiveDays < days)) {
-		return { error: "Archived payloads must remain available for the life of the run." };
+		return {
+			error: { message: "Archived payloads must remain available for the life of the run." },
+		};
 	}
 	return {
 		settings: {
@@ -171,7 +132,7 @@ function validate(
 	};
 }
 
-/** The shorter window an edit would save, or null when it keeps runs longer. */
+/** Whether an edit keeps runs or archived payloads for less time. */
 function needsPreview(
 	saved: RunRetentionSettingsUpdate,
 	next: RunRetentionSettingsUpdate,
@@ -275,10 +236,12 @@ function shortenWarning(preview: RunRetentionPreview): string {
 	return `${summary.replace(/^Would /, "").replace(/\.$/, "")} at the next daily run. This can't be undone.`;
 }
 
-export function RunRetentionSettings() {
-	const queryClient = useQueryClient();
-	const [status, setStatus] = useState<RunRetentionStatus | null>(null);
-	const [draft, setDraft] = useState<Draft>({
+const POLICY: RetentionPolicy<
+	Draft,
+	RunRetentionSettingsUpdate,
+	RunRetentionStatus
+> = {
+	defaults: {
 		days: "30",
 		forever: false,
 		archivePayloads: false,
@@ -286,190 +249,64 @@ export function RunRetentionSettings() {
 		followRetention: true,
 		archiveDays: "30",
 		archiveForever: false,
-	});
-	const [loading, setLoading] = useState(true);
-	const [loadError, setLoadError] = useState(false);
-	const [loadAttempt, setLoadAttempt] = useState(0);
-	const [saving, setSaving] = useState(false);
-	const [validationError, setValidationError] = useState<string | null>(null);
-	const [failedSave, setFailedSave] = useState<FailedSave | null>(null);
-	const [confirm, setConfirm] = useState<{
-		settings: RunRetentionSettingsUpdate;
-		preview: RunRetentionPreview;
-	} | null>(null);
+	},
+	load: getRunRetention,
+	save: updateRunRetention,
+	toDraft: (settings, current) => ({
+		// Keep the last typed window while runs are kept forever, so
+		// turning "forever" off offers it again.
+		days: settings.days === null ? current.days : String(settings.days),
+		forever: settings.days === null,
+		archivePayloads: settings.payload_days !== null,
+		payloadDays:
+			settings.payload_days === null
+				? current.payloadDays
+				: String(settings.payload_days),
+		followRetention: settings.archive_follow_retention,
+		archiveDays:
+			settings.archive_days === null
+				? current.archiveDays
+				: String(settings.archive_days),
+		archiveForever:
+			!settings.archive_follow_retention &&
+			settings.archive_days === null,
+	}),
+	validate,
+	unchanged: (saved, next) =>
+		next.days === saved.days &&
+		next.payload_days === saved.payload_days &&
+		next.archive_follow_retention === saved.archive_follow_retention &&
+		next.archive_days === saved.archive_days,
+	shortens: needsPreview,
+	previewWarning: async (next) =>
+		shortenWarning(await previewRunRetention(next)),
+	confirmedFrom: (saved) =>
+		saved.days === null ? FOREVER_SWITCH_ID : DAYS_INPUT_ID,
+	savedToast: "Run history settings saved",
+	startRun: startRunRetention,
+	runQueuedToast: "Run history cleanup queued",
+	startErrorMessage: (error) =>
+		getErrorMessage(error, "Couldn't start the run."),
+};
+
+export function RunRetentionSettings() {
+	const queryClient = useQueryClient();
+	const retention = useRetentionPolicy(
+		POLICY,
+		() =>
+			void queryClient.invalidateQueries({
+				queryKey: RUN_RETENTION_DAYS_QUERY_KEY,
+			}),
+	);
+	const { status, draft, disabled, validationError } = retention;
 	const [exportDates, setExportDates] = useState({ start: "", end: "" });
 	const [exporting, setExporting] = useState(false);
 	const [exportError, setExportError] = useState<string | null>(null);
 	const [exportJob, setExportJob] = useState<string | null>(null);
 	const [exportReady, setExportReady] = useState<string | null>(null);
-	const [run, setRun] = useState<RunState>({ kind: "idle" });
-	const savePending = useRef(false);
-	const stopWatching = useRef<(() => void) | null>(null);
 	const stopExportWatching = useRef<(() => void) | null>(null);
-	// The control to focus after the shorten dialog closes and saving ends.
-	const returnFocusTo = useRef<string | null>(null);
-	const dialogOpen = confirm !== null;
 
-	const showSaved = (next: RunRetentionStatus) => {
-		setStatus(next);
-		setDraft((current) => ({
-			// Keep the last typed window while runs are kept forever, so
-			// turning "forever" off offers it again.
-			days:
-				next.settings.days === null
-					? current.days
-					: String(next.settings.days),
-			forever: next.settings.days === null,
-			archivePayloads: next.settings.payload_days !== null,
-			payloadDays:
-				next.settings.payload_days === null
-					? current.payloadDays
-					: String(next.settings.payload_days),
-			followRetention: next.settings.archive_follow_retention,
-			archiveDays:
-				next.settings.archive_days === null
-					? current.archiveDays
-					: String(next.settings.archive_days),
-			archiveForever:
-				!next.settings.archive_follow_retention &&
-				next.settings.archive_days === null,
-		}));
-	};
-
-	useEffect(() => {
-		let active = true;
-		getRunRetention()
-			.then((next) => {
-				if (active) showSaved(next);
-			})
-			.catch(() => {
-				if (active) setLoadError(true);
-			})
-			.finally(() => {
-				if (active) setLoading(false);
-			});
-		return () => {
-			active = false;
-		};
-	}, [loadAttempt]);
-
-	useEffect(
-		() => () => {
-			stopWatching.current?.();
-			stopExportWatching.current?.();
-		},
-		[],
-	);
-
-	const commit = async (
-		settings: RunRetentionSettingsUpdate,
-		edit: Draft,
-	) => {
-		savePending.current = true;
-		setSaving(true);
-		try {
-			showSaved(await updateRunRetention(settings));
-			void queryClient.invalidateQueries({
-				queryKey: RUN_RETENTION_DAYS_QUERY_KEY,
-			});
-			toast.success("Run history settings saved");
-		} catch (error) {
-			setFailedSave(failure(edit, "save", error));
-		} finally {
-			savePending.current = false;
-			setSaving(false);
-		}
-	};
-
-	const saveDraft = async (edit: Draft) => {
-		if (loading || loadError || !status || savePending.current) return;
-		const checked = validate(edit);
-		if ("error" in checked) {
-			setValidationError(checked.error);
-			return;
-		}
-		setValidationError(null);
-		setFailedSave(null);
-		const saved = status.settings;
-		const next = checked.settings;
-		if (
-			next.days === saved.days &&
-			next.payload_days === saved.payload_days &&
-			next.archive_follow_retention === saved.archive_follow_retention &&
-			next.archive_days === saved.archive_days
-		)
-			return;
-		if (!needsPreview(saved, next)) {
-			await commit(next, edit);
-			return;
-		}
-		savePending.current = true;
-		setSaving(true);
-		try {
-			const preview = await previewRunRetention(next);
-			returnFocusTo.current =
-				saved.days === null ? FOREVER_SWITCH_ID : DAYS_INPUT_ID;
-			setConfirm({ settings: next, preview });
-		} catch (error) {
-			setFailedSave(failure(edit, "preview", error));
-		} finally {
-			savePending.current = false;
-			setSaving(false);
-		}
-	};
-
-	const cancelShortening = () => {
-		setConfirm(null);
-		if (status) showSaved(status);
-	};
-
-	const startRun = async (dryRun: boolean) => {
-		setRun({ kind: "starting" });
-		let jobId: string;
-		try {
-			jobId = (await startRunRetention(dryRun)).job_id;
-		} catch (error) {
-			setRun({
-				kind: "failed",
-				message: getErrorMessage(error, "Couldn't start the run."),
-			});
-			return;
-		}
-		if (!dryRun) {
-			toast.success("Run history cleanup queued", {
-				description: "Progress is available in notifications.",
-			});
-		}
-		setRun({ kind: dryRun ? "previewing" : "running" });
-		stopWatching.current?.();
-		stopWatching.current = watchAuditJob(jobId, (job) => {
-			if (!TERMINAL.has(job.status)) return;
-			stopWatching.current?.();
-			stopWatching.current = null;
-			if (job.status === "succeeded" && dryRun) {
-				setRun(
-					job.result?.skipped
-						? { kind: "kept-forever" }
-						: {
-								kind: "planned",
-								plan: job.result as unknown as RunRetentionPlan,
-							},
-				);
-			} else if (job.status === "succeeded") {
-				setRun({ kind: "idle" });
-			} else {
-				setRun({
-					kind: "failed",
-					message:
-						job.error?.message ??
-						`The ${dryRun ? "preview" : "run"} ended ${job.status}.`,
-				});
-			}
-			// Refresh the stored counts and last run. If that read fails the
-			// card keeps showing the previous status; the next load corrects it.
-			void getRunRetention().then(setStatus, () => undefined);
-		});
-	};
+	useEffect(() => () => stopExportWatching.current?.(), []);
 
 	const startExport = async () => {
 		if (!exportDates.start || !exportDates.end) {
@@ -508,20 +345,6 @@ export function RunRetentionSettings() {
 		}
 	};
 
-	const disabled = loading || saving || loadError || dialogOpen;
-
-	useEffect(() => {
-		if (!disabled) restoreFocus(returnFocusTo);
-	}, [disabled]);
-	const busyRun =
-		run.kind === "starting" ||
-		run.kind === "previewing" ||
-		run.kind === "running";
-	const editDraft = (change: Partial<Draft>) => {
-		setDraft((current) => ({ ...current, ...change }));
-		setValidationError(null);
-	};
-
 	return (
 		<Card>
 			<CardHeader>
@@ -532,14 +355,10 @@ export function RunRetentionSettings() {
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-5">
-				{loadError && (
+				{retention.loadError && (
 					<SettingsLoadError
 						name="run history settings"
-						onRetry={() => {
-							setLoading(true);
-							setLoadError(false);
-							setLoadAttempt((value) => value + 1);
-						}}
+						onRetry={retention.retryLoad}
 					/>
 				)}
 				{status && (
@@ -548,36 +367,21 @@ export function RunRetentionSettings() {
 					</p>
 				)}
 
-				<div className="space-y-2">
-					<Label htmlFor={DAYS_INPUT_ID}>
-						Keep finished runs and events (days)
-					</Label>
-					<Input
-						id={DAYS_INPUT_ID}
-						type="number"
-						min={MIN_DAYS}
-						max={MAX_DAYS}
-						value={draft.days}
-						disabled={disabled || draft.forever}
-						onChange={(event) =>
-							editDraft({ days: event.target.value })
-						}
-						onBlur={() => void saveDraft(draft)}
-						aria-invalid={validationError !== null}
-						aria-describedby="run-retention-days-help"
-						className="min-h-11 w-full sm:w-32"
-					/>
-					<p
-						id="run-retention-days-help"
-						className="text-xs text-muted-foreground"
-					>
-						Counted from when the run finished or the event
-						happened. Changes save when you leave the field.
-					</p>
-				</div>
+				<RetentionDaysField
+					id={DAYS_INPUT_ID}
+					label="Keep finished runs and events (days)"
+					help="Counted from when the run finished or the event happened. Changes save when you leave the field."
+					min={MIN_DAYS}
+					max={MAX_DAYS}
+					value={draft.days}
+					invalid={validationError !== null}
+					disabled={disabled || draft.forever}
+					onChange={(days) => retention.editDraft({ days })}
+					onLeave={() => void retention.saveDraft(draft)}
+				/>
 				{validationError && (
 					<p role="alert" className="text-sm text-destructive">
-						{validationError}
+						{validationError.message}
 					</p>
 				)}
 
@@ -587,12 +391,8 @@ export function RunRetentionSettings() {
 					description="Finished runs and events are never deleted."
 					checked={draft.forever}
 					disabled={disabled}
-					busy={loading ? "loading" : saving ? "saving" : undefined}
-					onChange={(forever) => {
-						const edit = { ...draft, forever };
-						setDraft(edit);
-						void saveDraft(edit);
-					}}
+					busy={retention.busy}
+					onChange={(forever) => retention.switchDraft({ forever })}
 				/>
 
 				<div className="space-y-4 rounded-[var(--bf-radius-surface)] border bg-muted/20 p-4">
@@ -602,75 +402,59 @@ export function RunRetentionSettings() {
 						description="Move completed run inputs, results and context out of the database before the run expires."
 						checked={draft.archivePayloads}
 						disabled={disabled}
-						onChange={(archivePayloads) => {
-							const edit = { ...draft, archivePayloads };
-							setDraft(edit);
-							void saveDraft(edit);
-						}}
+						onChange={(archivePayloads) =>
+							retention.switchDraft({ archivePayloads })
+						}
 					/>
 					{draft.archivePayloads && (
 						<>
-							<div className="space-y-2">
-								<Label htmlFor={PAYLOAD_DAYS_INPUT_ID}>
-									Archive completed payloads after (days)
-								</Label>
-								<Input
-									id={PAYLOAD_DAYS_INPUT_ID}
-									type="number"
-									min={1}
-									max={MAX_DAYS}
-									value={draft.payloadDays}
-									disabled={disabled}
-									onChange={(event) =>
-										editDraft({ payloadDays: event.target.value })
-									}
-									onBlur={() => void saveDraft(draft)}
-									className="min-h-11 w-full sm:w-32"
-								/>
-							</div>
+							<RetentionDaysField
+								id={PAYLOAD_DAYS_INPUT_ID}
+								label="Archive completed payloads after (days)"
+								min={1}
+								max={MAX_DAYS}
+								value={draft.payloadDays}
+								disabled={disabled}
+								onChange={(payloadDays) =>
+									retention.editDraft({ payloadDays })
+								}
+								onLeave={() => void retention.saveDraft(draft)}
+							/>
 							<SettingsToggleRow
 								id="run-retention-archive-follow"
 								label="Expire archives with run history"
 								description="Archived payloads disappear when their run retention window ends."
 								checked={draft.followRetention}
 								disabled={disabled}
-								onChange={(followRetention) => {
-									const edit = { ...draft, followRetention };
-									setDraft(edit);
-									void saveDraft(edit);
-								}}
+								onChange={(followRetention) =>
+									retention.switchDraft({ followRetention })
+								}
 							/>
 							{!draft.followRetention && (
 								<div className="space-y-4 border-l pl-4">
-									<div className="space-y-2">
-										<Label htmlFor={ARCHIVE_DAYS_INPUT_ID}>
-											Keep archived payloads (days)
-										</Label>
-										<Input
-											id={ARCHIVE_DAYS_INPUT_ID}
-											type="number"
-											min={MIN_DAYS}
-											max={MAX_DAYS}
-											value={draft.archiveDays}
-											disabled={disabled || draft.archiveForever}
-											onChange={(event) =>
-												editDraft({ archiveDays: event.target.value })
-											}
-											onBlur={() => void saveDraft(draft)}
-											className="min-h-11 w-full sm:w-32"
-										/>
-									</div>
+									<RetentionDaysField
+										id={ARCHIVE_DAYS_INPUT_ID}
+										label="Keep archived payloads (days)"
+										min={MIN_DAYS}
+										max={MAX_DAYS}
+										value={draft.archiveDays}
+										disabled={disabled || draft.archiveForever}
+										onChange={(archiveDays) =>
+											retention.editDraft({ archiveDays })
+										}
+										onLeave={() =>
+											void retention.saveDraft(draft)
+										}
+									/>
 									<SettingsToggleRow
 										id="run-retention-archive-forever"
 										label="Keep archived payloads forever"
 										description="Archived payloads are never deleted automatically."
 										checked={draft.archiveForever}
 										disabled={disabled}
-										onChange={(archiveForever) => {
-											const edit = { ...draft, archiveForever };
-											setDraft(edit);
-											void saveDraft(edit);
-										}}
+										onChange={(archiveForever) =>
+											retention.switchDraft({ archiveForever })
+										}
 									/>
 								</div>
 							)}
@@ -678,27 +462,12 @@ export function RunRetentionSettings() {
 					)}
 				</div>
 
-				{failedSave && (
-					<div role="alert" className="space-y-3">
-						<p className="text-sm text-destructive [overflow-wrap:anywhere]">
-							{failedSave.action === "save"
-								? "Couldn't save run history settings"
-								: "Couldn't check what this change deletes"}
-							: {failedSave.message}
-							{failedSave.retryable &&
-								" Your edit is ready to retry."}
-						</p>
-						{failedSave.retryable && (
-							<Button
-								type="button"
-								variant="outline"
-								className="min-h-11"
-								onClick={() => void saveDraft(failedSave.edit)}
-							>
-								Retry save
-							</Button>
-						)}
-					</div>
+				{retention.failedSave && (
+					<RetentionSaveError
+						settingsName="run history settings"
+						failed={retention.failedSave}
+						onRetry={(edit) => void retention.saveDraft(edit)}
+					/>
 				)}
 
 				<div className="space-y-3 border-t pt-5">
@@ -786,108 +555,32 @@ export function RunRetentionSettings() {
 					</div>
 				</div>
 
-				<div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-					<div className="min-w-0 space-y-1 text-sm">
-						{status && (
-							<p className="text-muted-foreground">
-								{status.last_run
-									? lastRunSummary(status.last_run)
-									: "Not run yet."}
-							</p>
-						)}
-						{run.kind === "previewing" && (
-							<p role="status" className="text-muted-foreground">
-								Preparing preview…
-							</p>
-						)}
-						{run.kind === "planned" && (
-							<p role="status">{planSummary(run.plan)}</p>
-						)}
-						{run.kind === "kept-forever" && (
-							<p role="status">
-								Runs are kept forever; nothing would be deleted.
-							</p>
-						)}
-						{run.kind === "failed" && (
-							<p role="alert" className="text-destructive">
-								{run.message}
-							</p>
-						)}
-					</div>
-					<div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-						<Button
-							type="button"
-							variant="outline"
-							className="min-h-11"
-							disabled={disabled || busyRun}
-							onClick={() => void startRun(true)}
-						>
-							{run.kind === "previewing" ? (
-								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
-							) : (
-								<Eye className="mr-2 h-4 w-4" />
-							)}
-							Preview
-						</Button>
-						<Button
-							type="button"
-							variant="outline"
-							className="min-h-11"
-							disabled={disabled || busyRun}
-							onClick={() => void startRun(false)}
-						>
-							{run.kind === "running" ? (
-								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
-							) : (
-								<Trash2 className="mr-2 h-4 w-4" />
-							)}
-							Run now
-						</Button>
-					</div>
-				</div>
+				<RetentionRunRow
+					lastRun={
+						status &&
+						(status.last_run
+							? lastRunSummary(status.last_run)
+							: "Not run yet.")
+					}
+					run={retention.run}
+					planSummary={(result) =>
+						result?.skipped
+							? "Runs are kept forever; nothing would be deleted."
+							: planSummary(result as unknown as RunRetentionPlan)
+					}
+					runIcon={Trash2}
+					disabled={disabled}
+					onStart={(dryRun) => void retention.startRun(dryRun)}
+				/>
 			</CardContent>
 
-			<AlertDialog
-				open={dialogOpen}
-				onOpenChange={(open) => {
-					if (!open) cancelShortening();
-				}}
-			>
-				<AlertDialogContent
-					onCloseAutoFocus={(event) => {
-						event.preventDefault();
-						restoreFocus(returnFocusTo);
-					}}
-				>
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							Shorten the run history window?
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							{confirm && shortenWarning(confirm.preview)}
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel className="min-h-11">
-							Cancel
-						</AlertDialogCancel>
-						<AlertDialogAction
-							variant="destructive"
-							className="min-h-11"
-							onClick={(event) => {
-								// Close through state, not Radix, so the close is not a cancel.
-								event.preventDefault();
-								if (!confirm) return;
-								const { settings } = confirm;
-								setConfirm(null);
-								void commit(settings, draft);
-							}}
-						>
-							Delete and save
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+			<ShortenRetentionDialog
+				title="Shorten the run history window?"
+				warning={retention.confirm?.warning ?? null}
+				onCancel={retention.cancelShortening}
+				onConfirm={retention.confirmShortening}
+				onClosed={retention.restoreFocus}
+			/>
 		</Card>
 	);
 }

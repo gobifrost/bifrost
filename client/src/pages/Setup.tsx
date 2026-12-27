@@ -17,23 +17,17 @@ import { setupWithPasskey } from "@/services/passkeys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-} from "@/components/ui/card";
+import { CardDescription } from "@/components/ui/card";
 import { Loader2, Mail, User } from "lucide-react";
-import { motion, useReducedMotion } from "framer-motion";
 import { Logo } from "@/components/branding/Logo";
 import { useApplicationName } from "@/lib/applicationName";
 import { toast } from "sonner";
+import { AuthCard } from "@/components/auth/AuthCard";
 import { AuthSetupSteps } from "@/components/auth/AuthSetupSteps";
 
 type SetupMode = "choose" | "auth";
 
 export function Setup() {
-	const reducedMotion = useReducedMotion();
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const navigate = useNavigate();
 	const applicationName = useApplicationName();
@@ -156,81 +150,60 @@ export function Setup() {
 	);
 
 	return (
-		<div className="min-h-svh flex items-center justify-center bg-background px-4 py-8">
-			<motion.div
-				initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-				animate={{ opacity: 1, y: 0 }}
-				transition={{
-					duration: reducedMotion ? 0 : 0.36,
-					ease: "easeOut",
-				}}
-				className="w-full max-w-md"
-			>
-				<Card className="rounded-[var(--bf-radius-feature)] border-border shadow-none">
-					<CardHeader className="text-center space-y-4 pb-2">
-						<motion.div
-							initial={reducedMotion ? false : { opacity: 0 }}
-							animate={{ opacity: 1 }}
-							transition={{ duration: reducedMotion ? 0 : 0.22 }}
-							className="flex justify-center"
-						>
-							<Logo
-								type="square"
-								className="h-16 w-16"
-								alt={applicationName}
-							/>
-						</motion.div>
-						<div className="space-y-1">
-							<h1
-								ref={headingRef}
-								tabIndex={-1}
-								className="font-display text-2xl font-semibold tracking-tight outline-none"
-							>
-								Welcome to {applicationName}
-							</h1>
-							<CardDescription className="text-base">
-								{mode === "choose" &&
-									"Create your admin account to get started"}
-								{mode === "auth" &&
-									"Choose how to secure your account"}
-							</CardDescription>
-							{mode === "auth" && (
-								<p className="pt-2 text-sm font-medium [overflow-wrap:anywhere]">
-									{email}
-								</p>
-							)}
-						</div>
-					</CardHeader>
-					<CardContent>
-						{mode === "choose" && renderChooseMode()}
-						{mode === "auth" && (
-							<>
-								<AuthSetupSteps
-									email={email}
-									onPasskeyRegister={handlePasskeySetup}
-									onPasswordRegister={handlePasswordSetup}
-									isPending={isLoading}
-									error={error}
-								/>
-								<Button
-									type="button"
-									variant="ghost"
-									className="mt-3 min-h-11 w-full"
-									disabled={isLoading}
-									onClick={() => {
-										setMode("choose");
-										setError(null);
-									}}
-								>
-									Change account details
-								</Button>
-							</>
-						)}
-					</CardContent>
-				</Card>
-			</motion.div>
-		</div>
+		<AuthCard
+			logo={
+				<Logo
+					type="square"
+					className="h-16 w-16"
+					alt={applicationName}
+				/>
+			}
+			heading={
+				<>
+					<h1
+						ref={headingRef}
+						tabIndex={-1}
+						className="font-display text-2xl font-semibold tracking-tight outline-none"
+					>
+						Welcome to {applicationName}
+					</h1>
+					<CardDescription className="text-base">
+						{mode === "choose" &&
+							"Create your admin account to get started"}
+						{mode === "auth" && "Choose how to secure your account"}
+					</CardDescription>
+					{mode === "auth" && (
+						<p className="pt-2 text-sm font-medium [overflow-wrap:anywhere]">
+							{email}
+						</p>
+					)}
+				</>
+			}
+		>
+			{mode === "choose" && renderChooseMode()}
+			{mode === "auth" && (
+				<>
+					<AuthSetupSteps
+						email={email}
+						onPasskeyRegister={handlePasskeySetup}
+						onPasswordRegister={handlePasswordSetup}
+						isPending={isLoading}
+						error={error}
+					/>
+					<Button
+						type="button"
+						variant="ghost"
+						className="mt-3 min-h-11 w-full"
+						disabled={isLoading}
+						onClick={() => {
+							setMode("choose");
+							setError(null);
+						}}
+					>
+						Change account details
+					</Button>
+				</>
+			)}
+		</AuthCard>
 	);
 }
-
-export default Setup;

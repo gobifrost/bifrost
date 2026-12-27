@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	Card,
 	CardContent,
@@ -58,23 +59,22 @@ const TERMINOLOGY_ROWS: Array<{
 const DEFAULT_PREVIEW_PRIMARY_COLOR = createBrandPalette(null).light.primary;
 const primaryColorPlaceholder = DEFAULT_PREVIEW_PRIMARY_COLOR;
 
-function hydrateBrandingDrafts(
-	data: components["schemas"]["BrandingSettings"] | null,
-	setBranding: (
-		value: components["schemas"]["BrandingSettings"] | null,
-	) => void,
-	setPrimaryColor: (value: string) => void,
-	setHasCustomPrimaryColor: (value: boolean) => void,
-	setApplicationName: (value: string) => void,
-	setTerminology: (value: Terminology) => void,
+type Settings = components["schemas"]["BrandingSettings"];
+
+const QUERY_KEY = ["settings", "branding"] as const;
+
+/** A branding change. A failed one shows its reason, at once when offline. */
+function useBrandingChange<Output, Input = void>(
+	change: (input: Input) => Promise<Output>,
+	onSuccess: (output: Output) => void,
 ) {
-	setBranding(data);
-	setPrimaryColor(data?.primary_color || DEFAULT_PREVIEW_PRIMARY_COLOR);
-	setHasCustomPrimaryColor(Boolean(data?.primary_color));
-	setApplicationName(data?.application_name ?? "");
-	setTerminology(
-		mergeTerminology(data?.terminology as BrandingTerminologyInput),
-	);
+	return useMutation({
+		mutationFn: (input: Input) => change(input),
+		networkMode: "always",
+		onSuccess: (output) => onSuccess(output),
+		onError: (error) =>
+			toast.error("Error", { description: error.message }),
+	});
 }
 
 function brandingPrimaryColorUpdate(
@@ -86,21 +86,20 @@ function brandingPrimaryColorUpdate(
 
 export function Branding() {
 	const { refreshBranding } = useOrgScope();
-	const [branding, setBranding] = useState<
-		components["schemas"]["BrandingSettings"] | null
-	>(null);
-	const [readPending, setReadPending] = useState(true);
-	const [readError, setReadError] = useState(false);
-	const [hasLoadedBranding, setHasLoadedBranding] = useState(false);
-	const [saving, setSaving] = useState(false);
-	const [savingTerminology, setSavingTerminology] = useState(false);
-	const [savingApplicationName, setSavingApplicationName] = useState(false);
-	const [uploading, setUploading] = useState<"square" | "rectangle" | null>(
-		null,
-	);
-	const [resetting, setResetting] = useState<
-		"square" | "rectangle" | "color" | "application-name" | null
-	>(null);
+	const queryClient = useQueryClient();
+	// Read once per visit: the drafts below start from this read, and every
+	// control is locked while a read runs.
+	const query = useQuery({
+		queryKey: QUERY_KEY,
+		queryFn: getBranding,
+		gcTime: 0,
+		networkMode: "always",
+		refetchOnWindowFocus: false,
+	});
+	const branding = query.data;
+	const locked = query.isError || query.isFetching;
+
+	const [draftsLoaded, setDraftsLoaded] = useState(false);
 	const [primaryColor, setPrimaryColor] = useState(
 		DEFAULT_PREVIEW_PRIMARY_COLOR,
 	);
@@ -108,193 +107,101 @@ export function Branding() {
 	const [applicationName, setApplicationName] = useState("");
 	const [terminology, setTerminology] =
 		useState<Terminology>(DEFAULT_TERMINOLOGY);
-	const refreshBrandingRef = useRef(refreshBranding);
-	const readInFlightRef = useRef(false);
 
-	useEffect(() => {
-		refreshBrandingRef.current = refreshBranding;
-	}, [refreshBranding]);
+	const showColor = (data: Settings | null) => {
+		setPrimaryColor(data?.primary_color || DEFAULT_PREVIEW_PRIMARY_COLOR);
+		setHasCustomPrimaryColor(Boolean(data?.primary_color));
+	};
+	const showTerminology = (data: Settings | null) =>
+		setTerminology(
+			mergeTerminology(data?.terminology as BrandingTerminologyInput),
+		);
 
-	const loadBranding = useCallback(
-		async ({
-			background = false,
-			hydrateDrafts = true,
-		}: { background?: boolean; hydrateDrafts?: boolean } = {}) => {
-			if (readInFlightRef.current) {
-				return;
-			}
-			readInFlightRef.current = true;
-			setReadPending(true);
+	if (!draftsLoaded && branding !== undefined) {
+		setDraftsLoaded(true);
+		showColor(branding);
+		showTerminology(branding);
+		setApplicationName(branding?.application_name ?? "");
+	}
 
-			try {
-				const data = await getBranding();
-				setReadError(false);
-				setBranding(data);
-				if (hydrateDrafts) {
-					hydrateBrandingDrafts(
-						data,
-						setBranding,
-						setPrimaryColor,
-						setHasCustomPrimaryColor,
-						setApplicationName,
-						setTerminology,
-					);
-				}
-				if (background && data) {
-					applyBrandingTheme(data as BrandingSettings);
-					refreshBrandingRef.current();
-				}
-				setHasLoadedBranding(true);
-			} catch {
-				setReadError(true);
-			} finally {
-				readInFlightRef.current = false;
-				setReadPending(false);
-			}
-		},
-		[],
-	);
-
-	// Drag states
-	const [dragActiveSquare, setDragActiveSquare] = useState(false);
-	const [dragActiveRectangle, setDragActiveRectangle] = useState(false);
-
-	// Load current branding
-	useEffect(() => {
-		const timer = window.setTimeout(() => {
-			void loadBranding({ hydrateDrafts: true });
-		}, 0);
-		return () => window.clearTimeout(timer);
-	}, [loadBranding]);
-
-	// Update primary color
-	const handleColorUpdate = async () => {
-		if (readError || readPending) {
-			return;
-		}
-		setSaving(true);
-		try {
-			const updated = await updateBranding({
-				...brandingPrimaryColorUpdate(
-					primaryColor,
-					hasCustomPrimaryColor,
-				),
-				terminology: serializeTerminology(terminology),
-			});
-			setBranding(updated);
-			setHasCustomPrimaryColor(Boolean(updated.primary_color));
-			applyBrandingTheme(updated as BrandingSettings);
+	const refresh = async () => {
+		const { data, isError } = await query.refetch();
+		if (data && !isError) {
+			applyBrandingTheme(data as BrandingSettings);
 			refreshBranding();
-
-			toast.success("Branding updated", {
-				description: "Primary color has been updated successfully",
-			});
-		} catch (err) {
-			toast.error("Error", {
-				description:
-					err instanceof Error
-						? err.message
-						: "Failed to update branding",
-			});
-		} finally {
-			setSaving(false);
 		}
 	};
 
-	const handleTerminologyUpdate = async () => {
-		if (readError || readPending) {
-			return;
-		}
-		setSavingTerminology(true);
-		try {
-			const updated = await updateBranding({
-				...brandingPrimaryColorUpdate(
-					primaryColor,
-					hasCustomPrimaryColor,
-				),
-				terminology: serializeTerminology(terminology),
-			});
-			setBranding(updated);
-			setTerminology(
-				mergeTerminology(
-					updated.terminology as BrandingTerminologyInput,
-				),
-			);
-			applyBrandingTheme(updated as BrandingSettings);
-			refreshBranding();
-
-			toast.success("Terminology updated", {
-				description: "Product labels have been updated successfully",
-			});
-		} catch (err) {
-			toast.error("Error", {
-				description:
-					err instanceof Error
-						? err.message
-						: "Failed to update terminology",
-			});
-		} finally {
-			setSavingTerminology(false);
-		}
+	const showUpdated = (updated: Settings) => {
+		// Leave the cache empty if the page closed while the change was saving.
+		queryClient.setQueryData<Settings | null>(QUERY_KEY, (current) =>
+			current === undefined ? undefined : updated,
+		);
+		refreshBranding();
 	};
 
-	const handleApplicationNameUpdate = async () => {
-		if (readError || readPending) {
-			return;
-		}
-		const trimmed = applicationName.trim();
-		setSavingApplicationName(true);
-		try {
+	const saveTheme = () =>
+		updateBranding({
+			...brandingPrimaryColorUpdate(primaryColor, hasCustomPrimaryColor),
+			terminology: serializeTerminology(terminology),
+		});
+
+	const colorUpdate = useBrandingChange(saveTheme, (updated) => {
+		setHasCustomPrimaryColor(Boolean(updated.primary_color));
+		applyBrandingTheme(updated as BrandingSettings);
+		showUpdated(updated);
+		toast.success("Branding updated", {
+			description: "Primary color has been updated successfully",
+		});
+	});
+
+	const colorReset = useBrandingChange(resetColor, (updated) => {
+		showColor(updated);
+		applyBrandingTheme(updated as BrandingSettings);
+		showUpdated(updated);
+		toast.success("Color reset", {
+			description: "Primary color has been reset to default",
+		});
+	});
+
+	const terminologyUpdate = useBrandingChange(saveTheme, (updated) => {
+		showTerminology(updated);
+		applyBrandingTheme(updated as BrandingSettings);
+		showUpdated(updated);
+		toast.success("Terminology updated", {
+			description: "Product labels have been updated successfully",
+		});
+	});
+
+	const nameUpdate = useBrandingChange(
+		async (name: string) => ({
+			name,
 			// Empty input clears the custom name back to the default.
-			const updated = trimmed
-				? await updateBranding({ application_name: trimmed })
-				: await resetApplicationName();
-			setBranding(updated);
+			updated: name
+				? await updateBranding({ application_name: name })
+				: await resetApplicationName(),
+		}),
+		({ name, updated }) => {
 			setApplicationName(updated.application_name ?? "");
-			refreshBranding();
-
+			showUpdated(updated);
 			toast.success("Application name updated", {
-				description: trimmed
-					? `Now showing "${trimmed}"`
+				description: name
+					? `Now showing "${name}"`
 					: "Reverted to the default name",
 			});
-		} catch (err) {
-			toast.error("Error", {
-				description:
-					err instanceof Error
-						? err.message
-						: "Failed to update application name",
-			});
-		} finally {
-			setSavingApplicationName(false);
-		}
-	};
+		},
+	);
 
-	const handleResetApplicationName = async () => {
-		if (readError || readPending) {
-			return;
-		}
-		setResetting("application-name");
-		try {
-			const updated = await resetApplicationName();
-			setBranding(updated);
-			setApplicationName(updated.application_name ?? "");
-			refreshBranding();
+	const nameReset = useBrandingChange(resetApplicationName, (updated) => {
+		setApplicationName(updated.application_name ?? "");
+		showUpdated(updated);
+		toast.success("Application name reset", {
+			description: "Reverted to the default name",
+		});
+	});
 
-			toast.success("Application name reset", {
-				description: "Reverted to the default name",
-			});
-		} catch (err) {
-			toast.error("Error", {
-				description:
-					err instanceof Error
-						? err.message
-						: "Failed to reset application name",
-			});
-		} finally {
-			setResetting(null);
-		}
-	};
+	const colorBusy = colorUpdate.isPending || colorReset.isPending;
+	const nameBusy = nameUpdate.isPending || nameReset.isPending;
 
 	const updateTerm = (
 		key: ProductTermKey,
@@ -324,162 +231,7 @@ export function Branding() {
 		);
 	};
 
-	// Handle file upload
-	const handleLogoUpload = useCallback(
-		async (type: "square" | "rectangle", file: File) => {
-			if (readError || readPending) {
-				return;
-			}
-			// Validate file type
-			if (!file.type.startsWith("image/")) {
-				toast.error("Invalid file type", {
-					description:
-						"Please upload an image file (PNG, JPG, or SVG)",
-				});
-				return;
-			}
-
-			// Validate file size (5MB)
-			if (file.size > 5 * 1024 * 1024) {
-				toast.error("File too large", {
-					description: "Please upload an image smaller than 5MB",
-				});
-				return;
-			}
-
-			setUploading(type);
-			try {
-				await uploadLogo(type, file);
-				await loadBranding({
-					background: true,
-					hydrateDrafts: false,
-				});
-
-				toast.success("Logo uploaded", {
-					description: `${
-						type === "square" ? "Square" : "Rectangle"
-					} logo has been updated successfully`,
-				});
-			} catch (err) {
-				toast.error("Error", {
-					description:
-						err instanceof Error
-							? err.message
-							: "Failed to upload logo",
-				});
-			} finally {
-				setUploading(null);
-			}
-		},
-		[loadBranding, readError, readPending],
-	);
-
-	// Drag and drop handlers
-	const handleDrag = useCallback(
-		(e: React.DragEvent, type: "square" | "rectangle") => {
-			e.preventDefault();
-			e.stopPropagation();
-			if (e.type === "dragenter" || e.type === "dragover") {
-				if (type === "square") setDragActiveSquare(true);
-				else setDragActiveRectangle(true);
-			} else if (e.type === "dragleave") {
-				if (type === "square") setDragActiveSquare(false);
-				else setDragActiveRectangle(false);
-			}
-		},
-		[],
-	);
-
-	const handleDrop = useCallback(
-		(e: React.DragEvent, type: "square" | "rectangle") => {
-			e.preventDefault();
-			e.stopPropagation();
-			if (type === "square") setDragActiveSquare(false);
-			else setDragActiveRectangle(false);
-
-			if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-				handleLogoUpload(type, e.dataTransfer.files[0]);
-			}
-		},
-		[handleLogoUpload],
-	);
-
-	const handleFileInput = useCallback(
-		(
-			e: React.ChangeEvent<HTMLInputElement>,
-			type: "square" | "rectangle",
-		) => {
-			const file = e.target.files?.[0];
-			if (file) {
-				handleLogoUpload(type, file);
-			}
-		},
-		[handleLogoUpload],
-	);
-
-	// Reset handlers
-	const handleResetLogo = useCallback(
-		async (type: "square" | "rectangle") => {
-			if (readError || readPending) {
-				return;
-			}
-			setResetting(type);
-			try {
-				const updated = await resetLogo(type);
-				setBranding(updated);
-				applyBrandingTheme(updated as BrandingSettings);
-				refreshBranding();
-
-				toast.success("Logo reset", {
-					description: `${
-						type === "square" ? "Square" : "Rectangle"
-					} logo has been reset to default`,
-				});
-			} catch (err) {
-				toast.error("Error", {
-					description:
-						err instanceof Error
-							? err.message
-							: "Failed to reset logo",
-				});
-			} finally {
-				setResetting(null);
-			}
-		},
-		[readError, readPending, refreshBranding],
-	);
-
-	const handleResetColor = useCallback(async () => {
-		if (readError || readPending) {
-			return;
-		}
-		setResetting("color");
-		try {
-			const updated = await resetColor();
-			setBranding(updated);
-			setPrimaryColor(
-				updated.primary_color || DEFAULT_PREVIEW_PRIMARY_COLOR,
-			);
-			setHasCustomPrimaryColor(Boolean(updated.primary_color));
-			applyBrandingTheme(updated as BrandingSettings);
-			refreshBranding();
-
-			toast.success("Color reset", {
-				description: "Primary color has been reset to default",
-			});
-		} catch (err) {
-			toast.error("Error", {
-				description:
-					err instanceof Error
-						? err.message
-						: "Failed to reset color",
-			});
-		} finally {
-			setResetting(null);
-		}
-	}, [readError, readPending, refreshBranding]);
-
-	if (readPending && !hasLoadedBranding) {
+	if (query.isPending) {
 		return (
 			<div className="flex items-center justify-center h-64">
 				<Loader2 className="h-8 w-8 animate-spin motion-reduce:animate-none" />
@@ -487,13 +239,13 @@ export function Branding() {
 		);
 	}
 
-	if (readError && !hasLoadedBranding) {
+	if (branding === undefined) {
 		return (
 			<SettingsReadError
 				resource="branding settings"
 				cached={false}
-				pending={readPending}
-				onRetry={() => void loadBranding()}
+				pending={query.isFetching}
+				onRetry={() => void query.refetch()}
 			/>
 		);
 	}
@@ -503,17 +255,12 @@ export function Branding() {
 	);
 	return (
 		<div className="space-y-6">
-			{readError && hasLoadedBranding ? (
+			{query.isError ? (
 				<SettingsReadError
 					resource="branding settings"
 					cached
-					pending={readPending}
-					onRetry={() =>
-						void loadBranding({
-							background: true,
-							hydrateDrafts: false,
-						})
-					}
+					pending={query.isFetching}
+					onRetry={() => void refresh()}
 				/>
 			) : null}
 			{/* Application Name */}
@@ -543,35 +290,27 @@ export function Branding() {
 					</div>
 					<div className="flex flex-wrap gap-2">
 						<Button
-							onClick={handleApplicationNameUpdate}
-							disabled={
-								savingApplicationName ||
-								resetting === "application-name" ||
-								readError ||
-								readPending
+							onClick={() =>
+								nameUpdate.mutate(applicationName.trim())
 							}
+							disabled={nameBusy || locked}
 							variant="default"
 						>
-							{savingApplicationName ? (
+							{nameUpdate.isPending ? (
 								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
 							) : null}
 							Update Name
 						</Button>
 						<Button
-							onClick={handleResetApplicationName}
-							disabled={
-								savingApplicationName ||
-								resetting === "application-name" ||
-								readError ||
-								readPending
-							}
+							onClick={() => nameReset.mutate()}
+							disabled={nameBusy || locked}
 							variant="outline"
 							size="icon"
 							title="Reset to default name"
 							aria-label="Reset to default name"
 							className="size-11 sm:size-9"
 						>
-							{resetting === "application-name" ? (
+							{nameReset.isPending ? (
 								<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
 							) : (
 								<RotateCcw className="h-4 w-4" />
@@ -672,35 +411,25 @@ export function Branding() {
 					</p>
 					<div className="flex flex-wrap gap-2">
 						<Button
-							onClick={handleColorUpdate}
-							disabled={
-								saving ||
-								resetting === "color" ||
-								readError ||
-								readPending
-							}
+							onClick={() => colorUpdate.mutate()}
+							disabled={colorBusy || locked}
 							variant="default"
 						>
-							{saving ? (
+							{colorUpdate.isPending ? (
 								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
 							) : null}
 							Update Color
 						</Button>
 						<Button
-							onClick={handleResetColor}
-							disabled={
-								saving ||
-								resetting === "color" ||
-								readError ||
-								readPending
-							}
+							onClick={() => colorReset.mutate()}
+							disabled={colorBusy || locked}
 							variant="outline"
 							size="icon"
 							title="Reset to default color"
 							aria-label="Reset to default color"
 							className="size-11 sm:size-9"
 						>
-							{resetting === "color" ? (
+							{colorReset.isPending ? (
 								<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
 							) : (
 								<RotateCcw className="h-4 w-4" />
@@ -767,12 +496,10 @@ export function Branding() {
 					</div>
 					<div className="flex flex-wrap gap-2">
 						<Button
-							onClick={handleTerminologyUpdate}
-							disabled={
-								savingTerminology || readError || readPending
-							}
+							onClick={() => terminologyUpdate.mutate()}
+							disabled={terminologyUpdate.isPending || locked}
 						>
-							{savingTerminology ? (
+							{terminologyUpdate.isPending ? (
 								<Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />
 							) : null}
 							Update Terminology
@@ -795,262 +522,192 @@ export function Branding() {
 				</CardHeader>
 				<CardContent>
 					<div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-						{/* Square Logo */}
-						<div className="space-y-3">
-							<div className="flex items-center justify-between">
-								<Label>Square Logo (1:1 ratio)</Label>
-								{branding?.square_logo_url && (
-									<Button
-										size="sm"
-										variant="ghost"
-										onClick={(e) => {
-											e.stopPropagation();
-											handleResetLogo("square");
-										}}
-										aria-label="Reset square logo"
-										disabled={
-											uploading === "square" ||
-											resetting === "square" ||
-											readError ||
-											readPending
-										}
-									>
-										{resetting === "square" ? (
-											<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-										) : (
-											<RotateCcw className="h-4 w-4" />
-										)}
-									</Button>
-								)}
-							</div>
-							<p className="text-xs text-muted-foreground">
-								Recommended: 512×512 px
-							</p>
-							<div
-								className={`relative border-2 border-dashed rounded-[var(--bf-radius-surface)] p-6 transition-colors duration-[var(--bf-motion-feedback)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring h-48 flex items-center justify-center ${
-									dragActiveSquare
-										? "border-primary bg-primary/5"
-										: "border-border"
-								} ${
-									uploading === "square" ||
-									resetting === "square"
-										? "opacity-50 pointer-events-none"
-										: readError || readPending
-											? "opacity-50 pointer-events-none"
-											: "cursor-pointer hover:border-primary/50"
-								}`}
-								role="button"
-								aria-label="Upload square logo"
-								aria-disabled={
-									uploading === "square" ||
-									resetting === "square" ||
-									readError ||
-									readPending
-								}
-								tabIndex={
-									uploading === "square" ||
-									resetting === "square" ||
-									readError ||
-									readPending
-										? -1
-										: 0
-								}
-								onKeyDown={(event) => {
-									if (
-										(event.key === "Enter" ||
-											event.key === " ") &&
-										uploading !== "square" &&
-										resetting !== "square" &&
-										!readError &&
-										!readPending
-									) {
-										event.preventDefault();
-										document
-											.getElementById("squareLogoInput")
-											?.click();
-									}
-								}}
-								onDragEnter={(e) => handleDrag(e, "square")}
-								onDragLeave={(e) => handleDrag(e, "square")}
-								onDragOver={(e) => handleDrag(e, "square")}
-								onDrop={(e) => handleDrop(e, "square")}
-								onClick={() =>
-									!readError &&
-									!readPending &&
-									document
-										.getElementById("squareLogoInput")
-										?.click()
-								}
-							>
-								<input
-									id="squareLogoInput"
-									type="file"
-									accept="image/png,image/jpeg,image/svg+xml"
-									onChange={(e) =>
-										handleFileInput(e, "square")
-									}
-									className="hidden"
-								/>
-								{branding?.square_logo_url ? (
-									<div className="flex flex-col items-center gap-3 w-full">
-										<img
-											src={branding.square_logo_url}
-											alt="Square logo"
-											className="max-h-24 max-w-24 object-contain"
-										/>
-										<p className="text-xs text-muted-foreground">
-											Click or drag to replace
-										</p>
-									</div>
-								) : (
-									<div className="flex flex-col items-center gap-2 text-center">
-										<Upload className="h-10 w-10 text-muted-foreground" />
-										<p className="text-sm font-medium">
-											Drop square logo here
-										</p>
-										<p className="text-xs text-muted-foreground">
-											or click to browse
-										</p>
-									</div>
-								)}
-								{uploading === "square" && (
-									<div className="absolute inset-0 flex items-center justify-center bg-background/50 rounded-lg">
-										<Loader2 className="h-8 w-8 animate-spin motion-reduce:animate-none" />
-									</div>
-								)}
-							</div>
-						</div>
-
-						{/* Horizontal Logo */}
-						<div className="space-y-3">
-							<div className="flex items-center justify-between">
-								<Label>Horizontal Logo (~4:1 ratio)</Label>
-								{branding?.rectangle_logo_url && (
-									<Button
-										size="sm"
-										variant="ghost"
-										onClick={(e) => {
-											e.stopPropagation();
-											handleResetLogo("rectangle");
-										}}
-										aria-label="Reset rectangle logo"
-										disabled={
-											uploading === "rectangle" ||
-											resetting === "rectangle" ||
-											readError ||
-											readPending
-										}
-									>
-										{resetting === "rectangle" ? (
-											<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-										) : (
-											<RotateCcw className="h-4 w-4" />
-										)}
-									</Button>
-								)}
-							</div>
-							<p className="text-xs text-muted-foreground">
-								Recommended: 800×200 px
-							</p>
-							<div
-								className={`relative border-2 border-dashed rounded-[var(--bf-radius-surface)] p-6 transition-colors duration-[var(--bf-motion-feedback)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring h-48 flex items-center justify-center ${
-									dragActiveRectangle
-										? "border-primary bg-primary/5"
-										: "border-border"
-								} ${
-									uploading === "rectangle" ||
-									resetting === "rectangle"
-										? "opacity-50 pointer-events-none"
-										: readError || readPending
-											? "opacity-50 pointer-events-none"
-											: "cursor-pointer hover:border-primary/50"
-								}`}
-								role="button"
-								aria-label="Upload rectangle logo"
-								aria-disabled={
-									uploading === "rectangle" ||
-									resetting === "rectangle" ||
-									readError ||
-									readPending
-								}
-								tabIndex={
-									uploading === "rectangle" ||
-									resetting === "rectangle" ||
-									readError ||
-									readPending
-										? -1
-										: 0
-								}
-								onKeyDown={(event) => {
-									if (
-										(event.key === "Enter" ||
-											event.key === " ") &&
-										uploading !== "rectangle" &&
-										resetting !== "rectangle" &&
-										!readError &&
-										!readPending
-									) {
-										event.preventDefault();
-										document
-											.getElementById(
-												"rectangleLogoInput",
-											)
-											?.click();
-									}
-								}}
-								onDragEnter={(e) => handleDrag(e, "rectangle")}
-								onDragLeave={(e) => handleDrag(e, "rectangle")}
-								onDragOver={(e) => handleDrag(e, "rectangle")}
-								onDrop={(e) => handleDrop(e, "rectangle")}
-								onClick={() =>
-									!readError &&
-									!readPending &&
-									document
-										.getElementById("rectangleLogoInput")
-										?.click()
-								}
-							>
-								<input
-									id="rectangleLogoInput"
-									type="file"
-									accept="image/png,image/jpeg,image/svg+xml"
-									onChange={(e) =>
-										handleFileInput(e, "rectangle")
-									}
-									className="hidden"
-								/>
-								{branding?.rectangle_logo_url ? (
-									<div className="flex flex-col items-center gap-3 w-full">
-										<img
-											src={branding.rectangle_logo_url}
-											alt="Rectangle logo"
-											className="max-h-12 max-w-48 object-contain"
-										/>
-										<p className="text-xs text-muted-foreground">
-											Click or drag to replace
-										</p>
-									</div>
-								) : (
-									<div className="flex flex-col items-center gap-2 text-center">
-										<Upload className="h-10 w-10 text-muted-foreground" />
-										<p className="text-sm font-medium">
-											Drop rectangle logo here
-										</p>
-										<p className="text-xs text-muted-foreground">
-											or click to browse
-										</p>
-									</div>
-								)}
-								{uploading === "rectangle" && (
-									<div className="absolute inset-0 flex items-center justify-center bg-background/50 rounded-lg">
-										<Loader2 className="h-8 w-8 animate-spin motion-reduce:animate-none" />
-									</div>
-								)}
-							</div>
-						</div>
+						<LogoPanel
+							type="square"
+							label="Square Logo (1:1 ratio)"
+							recommended="512×512 px"
+							imageClassName="max-h-24 max-w-24 object-contain"
+							url={branding?.square_logo_url}
+							locked={locked}
+							onUploaded={refresh}
+							onReset={showUpdated}
+						/>
+						<LogoPanel
+							type="rectangle"
+							label="Horizontal Logo (~4:1 ratio)"
+							recommended="800×200 px"
+							imageClassName="max-h-12 max-w-48 object-contain"
+							url={branding?.rectangle_logo_url}
+							locked={locked}
+							onUploaded={refresh}
+							onReset={showUpdated}
+						/>
 					</div>
 				</CardContent>
 			</Card>
+		</div>
+	);
+}
+
+/** One logo: drop, browse for or reset the image. */
+function LogoPanel({
+	type,
+	label,
+	recommended,
+	imageClassName,
+	url,
+	locked,
+	onUploaded,
+	onReset,
+}: {
+	type: "square" | "rectangle";
+	label: string;
+	recommended: string;
+	imageClassName: string;
+	url: string | null | undefined;
+	locked: boolean;
+	onUploaded: () => Promise<void>;
+	onReset: (updated: Settings) => void;
+}) {
+	const [dragActive, setDragActive] = useState(false);
+	const name = type === "square" ? "Square" : "Rectangle";
+	const inputId = `${type}LogoInput`;
+
+	const logoUpload = useBrandingChange(
+		async (file: File) => {
+			await uploadLogo(type, file);
+			await onUploaded();
+		},
+		() =>
+			toast.success("Logo uploaded", {
+				description: `${name} logo has been updated successfully`,
+			}),
+	);
+	const logoReset = useBrandingChange(
+		() => resetLogo(type),
+		(updated) => {
+			applyBrandingTheme(updated as BrandingSettings);
+			onReset(updated);
+			toast.success("Logo reset", {
+				description: `${name} logo has been reset to default`,
+			});
+		},
+	);
+	const inactive = logoUpload.isPending || logoReset.isPending || locked;
+
+	const upload = (file: File | undefined) => {
+		if (!file || locked) return;
+		if (!file.type.startsWith("image/")) {
+			toast.error("Invalid file type", {
+				description: "Please upload an image file (PNG, JPG, or SVG)",
+			});
+			return;
+		}
+		if (file.size > 5 * 1024 * 1024) {
+			toast.error("File too large", {
+				description: "Please upload an image smaller than 5MB",
+			});
+			return;
+		}
+		logoUpload.mutate(file);
+	};
+	const handleDrag = (event: React.DragEvent, active: boolean) => {
+		event.preventDefault();
+		event.stopPropagation();
+		setDragActive(active);
+	};
+	const browse = () => document.getElementById(inputId)?.click();
+
+	return (
+		<div className="space-y-3">
+			<div className="flex items-center justify-between">
+				<Label>{label}</Label>
+				{url && (
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() => logoReset.mutate()}
+						aria-label={`Reset ${type} logo`}
+						disabled={inactive}
+					>
+						{logoReset.isPending ? (
+							<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+						) : (
+							<RotateCcw className="h-4 w-4" />
+						)}
+					</Button>
+				)}
+			</div>
+			<p className="text-xs text-muted-foreground">
+				Recommended: {recommended}
+			</p>
+			<div
+				className={`relative border-2 border-dashed rounded-[var(--bf-radius-surface)] p-6 transition-colors duration-[var(--bf-motion-feedback)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring h-48 flex items-center justify-center ${
+					dragActive ? "border-primary bg-primary/5" : "border-border"
+				} ${
+					inactive
+						? "opacity-50 pointer-events-none"
+						: "cursor-pointer hover:border-primary/50"
+				}`}
+				role="button"
+				aria-label={`Upload ${type} logo`}
+				aria-disabled={inactive}
+				tabIndex={inactive ? -1 : 0}
+				onKeyDown={(event) => {
+					if (
+						(event.key === "Enter" || event.key === " ") &&
+						!inactive
+					) {
+						event.preventDefault();
+						browse();
+					}
+				}}
+				onDragEnter={(e) => handleDrag(e, true)}
+				onDragLeave={(e) => handleDrag(e, false)}
+				onDragOver={(e) => handleDrag(e, true)}
+				onDrop={(e) => {
+					handleDrag(e, false);
+					upload(e.dataTransfer.files?.[0]);
+				}}
+				onClick={() => {
+					if (!locked) browse();
+				}}
+			>
+				<input
+					id={inputId}
+					type="file"
+					accept="image/png,image/jpeg,image/svg+xml"
+					onChange={(e) => upload(e.target.files?.[0])}
+					className="hidden"
+				/>
+				{url ? (
+					<div className="flex flex-col items-center gap-3 w-full">
+						<img
+							src={url}
+							alt={`${name} logo`}
+							className={imageClassName}
+						/>
+						<p className="text-xs text-muted-foreground">
+							Click or drag to replace
+						</p>
+					</div>
+				) : (
+					<div className="flex flex-col items-center gap-2 text-center">
+						<Upload className="h-10 w-10 text-muted-foreground" />
+						<p className="text-sm font-medium">
+							Drop {type} logo here
+						</p>
+						<p className="text-xs text-muted-foreground">
+							or click to browse
+						</p>
+					</div>
+				)}
+				{logoUpload.isPending && (
+					<div className="absolute inset-0 flex items-center justify-center bg-background/50 rounded-lg">
+						<Loader2 className="h-8 w-8 animate-spin motion-reduce:animate-none" />
+					</div>
+				)}
+			</div>
 		</div>
 	);
 }

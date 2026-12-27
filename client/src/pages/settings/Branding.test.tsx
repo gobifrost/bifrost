@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fireEvent, renderWithProviders, screen } from "@/test-utils";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils";
 
 const brandingApi = vi.hoisted(() => ({
 	getBranding: vi.fn(),
+	resetApplicationName: vi.fn(),
 	resetColor: vi.fn(),
+	resetLogo: vi.fn(),
 	updateBranding: vi.fn(),
 	uploadLogo: vi.fn(),
 }));
@@ -13,9 +15,9 @@ vi.mock("@/hooks/useBranding", () => ({
 	getBranding: brandingApi.getBranding,
 	updateBranding: brandingApi.updateBranding,
 	uploadLogo: brandingApi.uploadLogo,
-	resetLogo: vi.fn(),
+	resetLogo: brandingApi.resetLogo,
 	resetColor: brandingApi.resetColor,
-	resetApplicationName: vi.fn(),
+	resetApplicationName: brandingApi.resetApplicationName,
 }));
 
 vi.mock("@/contexts/OrgScopeContext", () => ({
@@ -30,6 +32,7 @@ vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn() },
 }));
 
+import { toast } from "sonner";
 import { createBrandPalette } from "@/lib/brand-palette";
 import { Branding } from "./Branding";
 
@@ -281,5 +284,148 @@ describe("Branding", () => {
 		expect(
 			screen.getByRole("button", { name: "Update Terminology" }),
 		).toBeDisabled();
+	});
+
+	it("locks only the name controls while a name saves, then says why it failed", async () => {
+		let refuse: (reason: Error) => void = () => undefined;
+		brandingApi.updateBranding.mockReturnValueOnce(
+			new Promise((_, reject) => {
+				refuse = reject;
+			}),
+		);
+		const { user } = renderWithProviders(<Branding />);
+		const name = await screen.findByLabelText("Name");
+		const update = screen.getByRole("button", { name: "Update Name" });
+
+		await user.type(name, "  Northwind ");
+		await user.click(update);
+
+		await waitFor(() => expect(update).toBeDisabled());
+		expect(
+			screen.getByRole("button", { name: "Reset to default name" }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("button", { name: "Update Color" }),
+		).toBeEnabled();
+		expect(brandingApi.updateBranding).toHaveBeenCalledWith({
+			application_name: "Northwind",
+		});
+
+		refuse(new Error("Name is not allowed"));
+		await waitFor(() => expect(update).toBeEnabled());
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith("Error", {
+			description: "Name is not allowed",
+		});
+		expect(name).toHaveValue("  Northwind ");
+	});
+
+	it("clears the custom name when it is saved blank", async () => {
+		brandingApi.getBranding.mockResolvedValueOnce({
+			application_name: "Northwind",
+		});
+		brandingApi.resetApplicationName.mockResolvedValueOnce({
+			application_name: null,
+		});
+		const { user } = renderWithProviders(<Branding />);
+
+		await user.clear(await screen.findByLabelText("Name"));
+		await user.click(screen.getByRole("button", { name: "Update Name" }));
+
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Application name updated",
+				{ description: "Reverted to the default name" },
+			),
+		);
+		expect(brandingApi.updateBranding).not.toHaveBeenCalled();
+	});
+
+	it("keeps an unsaved name when another setting saves", async () => {
+		brandingApi.updateBranding.mockResolvedValueOnce({
+			application_name: null,
+			primary_color: "#3366ff",
+		});
+		const { user } = renderWithProviders(<Branding />);
+
+		await user.type(await screen.findByLabelText("Name"), "Draft Name");
+		fireEvent.change(screen.getByLabelText("Color (Hex)"), {
+			target: { value: "#3366ff" },
+		});
+		await user.click(screen.getByRole("button", { name: "Update Color" }));
+
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith("Branding updated", {
+				description: "Primary color has been updated successfully",
+			}),
+		);
+		expect(screen.getByLabelText("Name")).toHaveValue("Draft Name");
+	});
+
+	it.each([
+		["square", "Square"],
+		["rectangle", "Rectangle"],
+	])("replaces and resets the %s logo", async (type, name) => {
+		brandingApi.getBranding
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({ [`${type}_logo_url`]: "/logo.png" });
+		brandingApi.uploadLogo.mockResolvedValueOnce(undefined);
+		brandingApi.resetLogo.mockResolvedValueOnce({});
+		const { user } = renderWithProviders(<Branding />);
+		const file = new File(["synthetic"], "logo.png", { type: "image/png" });
+
+		fireEvent.drop(
+			await screen.findByRole("button", { name: `Upload ${type} logo` }),
+			{ dataTransfer: { files: [file] } },
+		);
+
+		expect(
+			await screen.findByRole("img", { name: `${name} logo` }),
+		).toHaveAttribute("src", "/logo.png");
+		expect(brandingApi.uploadLogo).toHaveBeenCalledExactlyOnceWith(
+			type,
+			file,
+		);
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith("Logo uploaded", {
+				description: `${name} logo has been updated successfully`,
+			}),
+		);
+
+		await user.click(
+			screen.getByRole("button", { name: `Reset ${type} logo` }),
+		);
+
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith("Logo reset", {
+				description: `${name} logo has been reset to default`,
+			}),
+		);
+		expect(brandingApi.resetLogo).toHaveBeenCalledExactlyOnceWith(type);
+		expect(
+			screen.queryByRole("img", { name: `${name} logo` }),
+		).not.toBeInTheDocument();
+	});
+
+	it.each([
+		{
+			file: new File(["text"], "notes.txt", { type: "text/plain" }),
+			title: "Invalid file type",
+		},
+		{
+			file: new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.png", {
+				type: "image/png",
+			}),
+			title: "File too large",
+		},
+	])("refuses an upload: $title", async ({ file, title }) => {
+		renderWithProviders(<Branding />);
+
+		fireEvent.drop(
+			await screen.findByRole("button", { name: "Upload square logo" }),
+			{ dataTransfer: { files: [file] } },
+		);
+
+		expect(toast.error).toHaveBeenCalledWith(title, expect.anything());
+		expect(brandingApi.uploadLogo).not.toHaveBeenCalled();
 	});
 });

@@ -389,6 +389,71 @@ export function Login() {
 		);
 	}
 
+	// Policy decides whether each method shows in the main form or under
+	// "Excluded Account Sign-In", never both.
+	const renderPasskeyButton = (className: string) => (
+		<Button
+			type="button"
+			variant="outline"
+			className={className}
+			onClick={handlePasskeyLogin}
+			disabled={isLoading || isPasskeyLoading}
+		>
+			{isPasskeyLoading ? (
+				<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
+			) : (
+				<Fingerprint className="h-4 w-4 mr-2" />
+			)}
+			Sign in with passkey
+		</Button>
+	);
+
+	const renderPasswordForm = ({ autoFocus }: { autoFocus: boolean }) => (
+		<form onSubmit={handleCredentialsSubmit} className="space-y-4">
+			<div className="space-y-2">
+				<Label htmlFor="email">Email</Label>
+				<div className="relative">
+					<Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+					<Input
+						id="email"
+						type="email"
+						placeholder="you@example.com"
+						value={email}
+						onChange={(e) => setEmail(e.target.value)}
+						className="h-11 pl-10"
+						required
+						autoFocus={autoFocus}
+					/>
+				</div>
+			</div>
+			<div className="space-y-2">
+				<Label htmlFor="password">Password</Label>
+				<div className="relative">
+					<Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+					<Input
+						id="password"
+						type="password"
+						placeholder="Enter your password"
+						value={password}
+						onChange={(e) => setPassword(e.target.value)}
+						className="h-11 pl-10"
+						required
+					/>
+				</div>
+			</div>
+			<Button
+				type="submit"
+				className="min-h-11 w-full"
+				disabled={isLoading || !email || !password}
+			>
+				{isLoading ? (
+					<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
+				) : null}
+				Sign In
+			</Button>
+		</form>
+	);
+
 	const descriptions = {
 		credentials: "Sign in to your account",
 		mfa: "Two-Factor Authentication",
@@ -413,20 +478,7 @@ export function Login() {
 					{/* Passkey login (if supported and allowed) */}
 					{passkeyAllowed && (
 						<>
-							<Button
-								type="button"
-								variant="outline"
-								className="min-h-11 w-full mb-4"
-								onClick={handlePasskeyLogin}
-								disabled={isLoading || isPasskeyLoading}
-							>
-								{isPasskeyLoading ? (
-									<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-								) : (
-									<Fingerprint className="h-4 w-4 mr-2" />
-								)}
-								Sign in with passkey
-							</Button>
+							{renderPasskeyButton("min-h-11 w-full mb-4")}
 
 							{!passwordHiddenByPolicy && (
 								<div className="relative mb-4">
@@ -443,58 +495,8 @@ export function Login() {
 						</>
 					)}
 
-					{!passwordHiddenByPolicy && (
-						<form
-							onSubmit={handleCredentialsSubmit}
-							className="space-y-4"
-						>
-							<div className="space-y-2">
-								<Label htmlFor="email">Email</Label>
-								<div className="relative">
-									<Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-									<Input
-										id="email"
-										type="email"
-										placeholder="you@example.com"
-										value={email}
-										onChange={(e) =>
-											setEmail(e.target.value)
-										}
-										className="h-11 pl-10"
-										required
-										autoFocus
-									/>
-								</div>
-							</div>
-							<div className="space-y-2">
-								<Label htmlFor="password">Password</Label>
-								<div className="relative">
-									<Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-									<Input
-										id="password"
-										type="password"
-										placeholder="Enter your password"
-										value={password}
-										onChange={(e) =>
-											setPassword(e.target.value)
-										}
-										className="h-11 pl-10"
-										required
-									/>
-								</div>
-							</div>
-							<Button
-								type="submit"
-								className="min-h-11 w-full"
-								disabled={isLoading || !email || !password}
-							>
-								{isLoading ? (
-									<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-								) : null}
-								Sign In
-							</Button>
-						</form>
-					)}
+					{!passwordHiddenByPolicy &&
+						renderPasswordForm({ autoFocus: true })}
 
 					{showAdminExpander && (
 						<details className="mt-6 rounded-md border border-dashed px-4 py-3">
@@ -506,79 +508,10 @@ export function Login() {
 								Other accounts continue with SSO.
 							</p>
 							<div className="space-y-4 pt-4">
-								{passkeyHiddenByPolicy && (
-									<Button
-										type="button"
-										variant="outline"
-										className="min-h-11 w-full"
-										onClick={handlePasskeyLogin}
-										disabled={isLoading || isPasskeyLoading}
-									>
-										{isPasskeyLoading ? (
-											<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-										) : (
-											<Fingerprint className="h-4 w-4 mr-2" />
-										)}
-										Sign in with passkey
-									</Button>
-								)}
-								{passwordHiddenByPolicy && (
-									<form
-										onSubmit={handleCredentialsSubmit}
-										className="space-y-4"
-									>
-										<div className="space-y-2">
-											<Label htmlFor="email">Email</Label>
-											<div className="relative">
-												<Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-												<Input
-													id="email"
-													type="email"
-													placeholder="you@example.com"
-													value={email}
-													onChange={(e) =>
-														setEmail(e.target.value)
-													}
-													className="h-11 pl-10"
-													required
-												/>
-											</div>
-										</div>
-										<div className="space-y-2">
-											<Label htmlFor="password">
-												Password
-											</Label>
-											<div className="relative">
-												<Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-												<Input
-													id="password"
-													type="password"
-													placeholder="Enter your password"
-													value={password}
-													onChange={(e) =>
-														setPassword(
-															e.target.value,
-														)
-													}
-													className="h-11 pl-10"
-													required
-												/>
-											</div>
-										</div>
-										<Button
-											type="submit"
-											className="min-h-11 w-full"
-											disabled={
-												isLoading || !email || !password
-											}
-										>
-											{isLoading ? (
-												<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none mr-2" />
-											) : null}
-											Sign In
-										</Button>
-									</form>
-								)}
+								{passkeyHiddenByPolicy &&
+									renderPasskeyButton("min-h-11 w-full")}
+								{passwordHiddenByPolicy &&
+									renderPasswordForm({ autoFocus: false })}
 							</div>
 						</details>
 					)}
@@ -686,5 +619,3 @@ export function Login() {
 		</SignInCard>
 	);
 }
-
-export default Login;

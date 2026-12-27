@@ -1,0 +1,12 @@
+{
+  "key": "pr:1846",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: settings, sign-in and retention pages share their repeated code. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1846"
+    ]
+  }
+}

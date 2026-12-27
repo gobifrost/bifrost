@@ -171,6 +171,48 @@ describe("Maintenance", () => {
 		expect(screen.getByText("missing_workflow")).toBeVisible();
 	});
 
+	it.each([
+		{
+			action: /Index Documents/,
+			title: "Documentation indexing failed",
+			body: { detail: "Embeddings are not configured" },
+			description: "Embeddings are not configured",
+		},
+		{
+			action: /Rebuild App Dependencies/,
+			title: "App dependency scan failed",
+			body: {},
+			description: "Unknown error",
+		},
+		{
+			action: /Reimport from Repository/,
+			title: "Reimport failed",
+			body: { detail: "Repository is unreachable" },
+			description: "Repository is unreachable",
+		},
+	])(
+		"says why the server refused: $title",
+		async ({ action, title, body, description }) => {
+			mockAuthFetch.mockResolvedValueOnce(jsonResponse(body, false));
+			const { user } = renderWithProviders(<Maintenance />);
+
+			await user.click(screen.getByLabelText(action));
+			await user.click(
+				screen.getByRole("button", { name: "Run Selected (1)" }),
+			);
+
+			expect(
+				await screen.findByText(
+					"Failed. Run the selected action again to retry.",
+				),
+			).toBeVisible();
+			expect(mockToast.error).toHaveBeenCalledExactlyOnceWith(title, {
+				description,
+			});
+			expect(mockAuthFetch).toHaveBeenCalledOnce();
+		},
+	);
+
 	it("keeps reimport completion errors visible and leaves the action retryable", async () => {
 		mockAuthFetch
 			.mockResolvedValueOnce(jsonResponse({ job_id: "job-1" }))

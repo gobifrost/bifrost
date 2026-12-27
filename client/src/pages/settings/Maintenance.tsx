@@ -30,12 +30,29 @@ import { toast } from "sonner";
 import { authFetch } from "@/lib/api-client";
 import { exportAll } from "@/services/exportImport";
 import { ImportDialog } from "@/components/ImportDialog";
+import type { components } from "@/lib/v1";
 import { ArtifactRetentionSettings } from "@/pages/settings/ArtifactRetentionSettings";
 import { AppSdkUpgradeSettings } from "@/pages/settings/AppSdkUpgradeSettings";
 import { AuditRetentionSettings } from "@/pages/settings/AuditRetentionSettings";
 import { RunRetentionSettings } from "@/pages/settings/RunRetentionSettings";
 
 type ScanResultType = "none" | "docs" | "app-deps";
+
+/** Start a maintenance action, or throw the server's reason for refusing. */
+async function postAction<T>(
+	path: string,
+	signal?: AbortSignal,
+): Promise<T> {
+	const response = await authFetch(path, {
+		method: "POST",
+		...(signal && { signal }),
+	});
+	if (!response.ok) {
+		const errorData = await response.json().catch(() => ({}));
+		throw new Error(errorData.detail || "Unknown error");
+	}
+	return response.json();
+}
 
 export function Maintenance() {
 	const reimportController = useRef<AbortController | null>(null);
@@ -68,19 +85,9 @@ export function Maintenance() {
 		let outcome: MaintenanceOutcome = "failed";
 
 		try {
-			const response = await authFetch("/api/maintenance/index-docs", {
-				method: "POST",
-			});
-
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				toast.error("Documentation indexing failed", {
-					description: errorData.detail || "Unknown error",
-				});
-				return;
-			}
-
-			const data: DocsIndexResponse = await response.json();
+			const data = await postAction<DocsIndexResponse>(
+				"/api/maintenance/index-docs",
+			);
 			outcome = data.status === "complete" ? "complete" : data.status === "skipped" ? "skipped" : "failed";
 			setDocsIndexResult(data);
 			setLastScanType("docs");
@@ -115,19 +122,9 @@ export function Maintenance() {
 		let outcome: MaintenanceOutcome = "failed";
 
 		try {
-			const response = await authFetch("/api/maintenance/scan-app-dependencies", {
-				method: "POST",
-			});
-
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				toast.error("App dependency scan failed", {
-					description: errorData.detail || "Unknown error",
-				});
-				return;
-			}
-
-			const data: AppDependencyScanResponse = await response.json();
+			const data = await postAction<AppDependencyScanResponse>(
+				"/api/maintenance/scan-app-dependencies",
+			);
 			outcome = "complete";
 			setAppDepScanResult(data);
 			setLastScanType("app-deps");
@@ -161,21 +158,9 @@ export function Maintenance() {
 		let outcome: MaintenanceOutcome = "failed";
 
 		try {
-			const response = await authFetch("/api/maintenance/reimport", {
-				method: "POST",
-				signal,
-			});
-
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				if (signal.aborted) return;
-				toast.error("Reimport failed", {
-					description: errorData.detail || "Unknown error",
-				});
-				return;
-			}
-
-			const { job_id } = await response.json();
+			const { job_id } = await postAction<
+				components["schemas"]["ReimportJobResponse"]
+			>("/api/maintenance/reimport", signal);
 			if (signal.aborted) return;
 			toast.info("Reimport started", {
 				description: "Re-importing entities from repository...",
