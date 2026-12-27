@@ -63,7 +63,6 @@ if TYPE_CHECKING:
         SyncResult,
         WorkingTreeStatus,
     )
-    from src.services.sync_ops import SyncOp
 
 from bifrost.definition_validation import DefinitionIssue, DefinitionValidationError
 from bifrost.decorator_validation import validate_python_decorators
@@ -75,6 +74,7 @@ from bifrost.manifest import (
 )
 from src.services.manifest_import import (
     ManifestResolver,
+    _validate_manifest_paths_or_raise,
 )
 
 
@@ -241,21 +241,6 @@ def _has_stored_manifest(root: Path) -> bool:
         and entry.is_file()
         for filename in (*MANIFEST_FILES.values(), MANIFEST_LEGACY_FILE)
     )
-
-
-def _validate_manifest_paths_or_raise(manifest: Manifest) -> None:
-    """Reject unsafe declared entity paths before workspace filesystem access."""
-    errors = validate_manifest_paths(manifest)
-    if errors:
-        raise DefinitionValidationError([
-            DefinitionIssue(
-                path=".bifrost/",
-                location=(),
-                code="unsafe_manifest_path",
-                message=error,
-            )
-            for error in errors
-        ])
 
 
 def _workspace_path_candidate(root: Path, raw_path: str) -> Path:
@@ -1797,27 +1782,6 @@ class GitHubSyncService:
 
         return repo
 
-    async def _execute_ops(self, ops: "list[SyncOp]") -> int:
-        """Execute a list of SyncOps against the DB in order.
-
-        Returns the number of ops executed.
-        """
-        from src.services.sync_ops import SyncOp  # noqa: F401
-        for op in ops:
-            await op.execute(self.db)
-        return len(ops)
-
-    @staticmethod
-    def _ops_to_issues(ops: "list[SyncOp]") -> list[str]:
-        """Convert a list of SyncOps to human-readable validation issues.
-
-        Currently returns an empty list — resolution methods detect missing
-        refs by logging warnings and skipping. Future work can add issue
-        markers to ops for richer dry-run output.
-        """
-        return []
-
-
     async def _notify_imported_table_policies(self) -> None:
         from src.core.pubsub import publish_policy_changed
 
@@ -1876,7 +1840,6 @@ class GitHubSyncService:
             manifest,
             work_dir,
             progress_fn=progress_fn,
-            dry_run=False,
             changed_ids=changed_ids,
             sync_app_previews=False,
         )

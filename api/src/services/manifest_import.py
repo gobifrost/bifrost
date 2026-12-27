@@ -19,7 +19,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
-    from src.services.repo_storage import RepoStorage
     from src.services.sync_ops import SyncOp
 
 from bifrost.manifest import (
@@ -345,7 +344,7 @@ def _diff_list_entities(
     entity_type: str,
     org_lookup: dict[str, str],
     changes: list[dict[str, str]],
-    changed_ids: set[str] | None = None,
+    changed_ids: set[str],
 ) -> None:
     """Diff list-based manifest entities (organizations, roles)."""
     incoming_by_id = {e.id: e for e in incoming_list}
@@ -368,8 +367,7 @@ def _diff_list_entities(
             action = "update"
             entity = inc
 
-        if changed_ids is not None:
-            changed_ids.add(eid)
+        changed_ids.add(eid)
 
         oid = getattr(entity, "organization_id", None)
         org = (org_lookup.get(oid, oid) or "Global") if oid else "Global"
@@ -381,18 +379,6 @@ def _diff_list_entities(
             "name": getattr(entity, "name", "") or str(eid),
             "organization": org,
         })
-
-
-def _diff_manifests(incoming: "Manifest", current: "Manifest") -> list[dict[str, str]]:
-    """Compare two Manifest objects and return entity-level changes."""
-    changes, _ = _diff_and_collect(incoming, current)
-    return changes
-
-
-def _collect_changed_ids(incoming: "Manifest", current: "Manifest") -> set[str]:
-    """Return the set of entity IDs that differ between two manifests."""
-    _, ids = _diff_and_collect(incoming, current)
-    return ids
 
 
 # =============================================================================
@@ -581,15 +567,6 @@ class ManifestResolver:
         self.config_scopes_touched: set[str | None] = set()
         self.table_policy_changes: set[str] = set()
         self._skip_role_sync = False
-        # Target scope for workspace-partial lookups (None = global). Set only
-        # for the duration of plan_partial_import.
-        self._workspace_organization_id: UUID | None = None
-
-    def _workspace_scope_clause(self, column):
-        """Match the workspace-partial target scope (exact org, or IS NULL)."""
-        if self._workspace_organization_id is None:
-            return column.is_(None)
-        return column == self._workspace_organization_id
 
     async def _prefetch_existing_entities(self) -> dict:
         """Prefetch all existing entity IDs/natural-keys in bulk queries.
@@ -647,15 +624,13 @@ class ManifestResolver:
             cache["role_ids"].add(row[0])
             cache["role_by_name"][row[1]] = row[0]
 
-        # Workflows: {(path, function_name): id} + {id} set
+        # Workflows: {(path, function_name): id}
         wf_result = await self.db.execute(
             select(Workflow.id, Workflow.path, Workflow.function_name)
             .where(Workflow.solution_id.is_(None))
         )
-        cache["wf_ids"] = set()
         cache["wf_by_natural"] = {}
         for row in wf_result.all():
-            cache["wf_ids"].add(row[0])
             if row[1] and row[2]:
                 cache["wf_by_natural"][(row[1], row[2])] = row[0]
         # Identities workflows run unattended as: {workflow id: identity}
@@ -763,16 +738,14 @@ class ManifestResolver:
                     str(row[3]) if row[3] is not None else None
                 )
 
-        # Policy rules: {(name, domain, org_id): id} + {id} set
+        # Policy rules: {(name, domain, org_id): id}
         from src.models.orm.policy_rule import PolicyRule as PolicyRuleOrm
         pr_result = await self.db.execute(
             select(PolicyRuleOrm.id, PolicyRuleOrm.name, PolicyRuleOrm.domain, PolicyRuleOrm.organization_id)
             .where(PolicyRuleOrm.solution_id.is_(None))
         )
-        cache["policy_rule_ids"] = set()
         cache["policy_rule_by_natural"] = {}
         for row in pr_result.all():
-            cache["policy_rule_ids"].add(row[0])
             cache["policy_rule_by_natural"][(row[1], row[2], row[3])] = row[0]
 
         # Custom Claims: {(name, org_id): id} + {id} set
@@ -792,36 +765,17 @@ class ManifestResolver:
         self,
         ops: "list[SyncOp]",
         all_ops: "list[SyncOp]",
-        *,
-        dry_run: bool,
-        existing_ids: "set[str] | frozenset[str]",
     ) -> None:
-        """Execute (or, in dry-run, stamp) a batch of resolved ops.
-
-        In dry-run mode each ``Upsert`` is marked ``"updated"`` when its id is
-        already present in ``existing_ids`` (the prefetched id-set for that
-        entity type) and ``"inserted"`` otherwise — entities with no cache pass
-        an empty ``existing_ids`` so everything reads as ``"inserted"``. Outside
-        dry-run the ops execute against the session. All ops are appended to
-        ``all_ops`` for the caller's change-tracking either way.
-        """
-        from src.services.sync_ops import Upsert
-
+        """Execute a batch of resolved ops and append them to ``all_ops``."""
         for op in ops:
-            if dry_run:
-                if isinstance(op, Upsert):
-                    op.action_taken = "updated" if op.id in existing_ids else "inserted"
-            else:
-                await op.execute(self.db)
+            await op.execute(self.db)
         all_ops.extend(ops)
 
     async def plan_import(
         self,
         manifest: "Manifest",
-        work_dir: Path | None = None,
+        work_dir: Path,
         progress_fn=None,
-        repo: "RepoStorage | None" = None,
-        dry_run: bool = False,
         changed_ids: set[str] | None = None,
         sidecar_content: Any = None,
         install_id: "UUID | None" = None,
@@ -831,13 +785,12 @@ class ManifestResolver:
 
         Resolves and immediately executes ops in dependency order.
         Uses prefetch cache to minimize per-entity DB lookups.
-        Deletions are handled separately by _delete_removed_entities / _resolve_deletions.
+        Deletions are handled separately by _resolve_deletions.
         Indexer side-effects (WorkflowIndexer, FormIndexer, AgentIndexer) remain
         in _import_all_entities.
 
-        File reads use either ``repo`` (direct S3 via RepoStorage) or
-        ``work_dir`` (local filesystem).  At least one must be provided for
-        entities that reference source files (workflows, forms, agents).
+        Entities that reference source files (workflows, forms, agents) are
+        read from ``work_dir``.
 
         ``sidecar_content`` (optional): a decoded ``SolutionContent`` instance
         carrying the encrypted file bytes.  When provided alongside
@@ -859,58 +812,21 @@ class ManifestResolver:
         8.  Agents (refs workflow + org UUIDs) — metadata only
         N.  Solution files (bytes from sidecar, AFTER entities, BEFORE finalize)
 
-        Returns the collected ops for callers that want to inspect them
-        (e.g. for entity change tracking or dry-run analysis).
+        Returns the collected ops for callers that want to inspect them.
         """
-        from src.services.sync_ops import SyncOp  # noqa: F401
-
-        if not work_dir and not repo:
-            raise ValueError("plan_import requires either work_dir or repo")
-
         _validate_manifest_paths_or_raise(manifest)
 
         # Source must be accepted before this importer creates a DB operation.
         # This reads bytes only; it never imports submitted Python.
         for workflow in manifest.workflows.values():
-            if work_dir:
-                source = _read_confined_worktree_source(work_dir, workflow.path)
-                if source is not None:
-                    validate_python_decorators(source, path=workflow.path)
-            elif repo:
-                source = await repo.read(workflow.path)
-                if source is not None:
-                    try:
-                        decoded = source.decode("utf-8")
-                    except UnicodeDecodeError as exc:
-                        raise DefinitionValidationError([
-                            DefinitionIssue(
-                                path=workflow.path,
-                                location=(),
-                                code="invalid_python",
-                                message="Python source must be valid UTF-8.",
-                            )
-                        ]) from exc
-                    validate_python_decorators(decoded, path=workflow.path)
+            source = _read_confined_worktree_source(work_dir, workflow.path)
+            if source is not None:
+                validate_python_decorators(source, path=workflow.path)
 
         all_ops: list[SyncOp] = []
 
-        # Helpers: abstract file reads over repo (S3) or work_dir (filesystem)
-        async def _file_exists(path: str) -> bool:
-            if repo:
-                return await repo.exists(path)
-            elif work_dir:
-                return _confined_worktree_entry(work_dir, path) is not None
-            return False
-
         async def _file_read(path: str) -> bytes | None:
-            if repo:
-                try:
-                    return await repo.read(path)
-                except Exception:
-                    return None
-            elif work_dir:
-                return _read_confined_worktree_bytes(work_dir, path)
-            return None
+            return _read_confined_worktree_bytes(work_dir, path)
 
         # Count total entities for progress tracking
         if changed_ids is not None:
@@ -952,9 +868,8 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing organization: {morg.name}")
             org_ops.extend(self._resolve_organization(morg, cache))
-        await self._apply_ops(org_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("org_ids", set()))
-        if not dry_run:
-            await self._ensure_default_identities(org_ops)
+        await self._apply_ops(org_ops, all_ops)
+        await self._ensure_default_identities(org_ops)
 
         # 0b. Resolve roles (no deps) — execute immediately
         role_ops: list[SyncOp] = []
@@ -963,16 +878,16 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing role: {mrole.name}")
             role_ops.extend(self._resolve_role(mrole, cache))
-        await self._apply_ops(role_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("role_ids", set()))
+        await self._apply_ops(role_ops, all_ops)
 
         # 1. Resolve workflows — execute immediately
-        # Track which workflow IDs were actually imported (file exists in repo/disk)
+        # Track which workflow IDs were actually imported (file exists in work_dir)
         imported_wf_ids: set[str] = set()
         for key, mwf in manifest.workflows.items():
             if changed_ids is not None and mwf.id not in changed_ids:
                 imported_wf_ids.add(mwf.id)  # Still track as present for event source refs
                 continue
-            if await _file_exists(mwf.path):
+            if _confined_worktree_entry(work_dir, mwf.path) is not None:
                 # Execution resolves a workflow by ``function_name`` (service.py /
                 # module_loader.py both match the Python def name, not the display
                 # name), so the DB ``name`` is identity/display only. Write it the
@@ -983,7 +898,7 @@ class ManifestResolver:
                 resolved_name = mwf.name or key
                 await _prog(f"Importing workflow: {resolved_name}")
                 wf_ops = self._resolve_workflow(resolved_name, mwf, cache)
-                await self._apply_ops(wf_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("wf_ids", set()))
+                await self._apply_ops(wf_ops, all_ops)
                 imported_wf_ids.add(mwf.id)
 
         # 2. Resolve integrations (with config_schema, oauth_provider, mappings).
@@ -1013,29 +928,27 @@ class ManifestResolver:
                 )
             await _prog(f"Importing integration: {minteg.name or key}")
             integ_ops = await self._resolve_integration(minteg.name or key, minteg, cache)
-            await self._apply_ops(integ_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("integ_ids", set()))
+            await self._apply_ops(integ_ops, all_ops)
 
         # 3. Resolve configs
-        _config_id_set = {v[0] for v in cache.get("config_by_natural", {}).values()}
         for _config_key, mcfg in manifest.configs.items():
             if changed_ids is not None and mcfg.id not in changed_ids:
                 continue
             cfg_ops = self._resolve_config(mcfg, cache)
-            await self._apply_ops(cfg_ops, all_ops, dry_run=dry_run, existing_ids=_config_id_set)
+            await self._apply_ops(cfg_ops, all_ops)
 
         # 4. Resolve apps (before tables — tables ref application_id)
-        _app_id_set = set(cache.get("app_by_slug", {}).values())
         for _app_name, mapp in manifest.apps.items():
             if changed_ids is not None and mapp.id not in changed_ids:
                 continue
             await _prog(f"Importing app: {mapp.name}")
             app_ops = self._resolve_app(mapp, cache)
-            await self._apply_ops(app_ops, all_ops, dry_run=dry_run, existing_ids=_app_id_set)
+            await self._apply_ops(app_ops, all_ops)
 
             # Compile source files from _repo/ into _apps/{id}/preview/.
             # Workspace Git sync defers this until its Git and _repo
             # publication has succeeded.
-            if not dry_run and sync_app_previews:
+            if sync_app_previews:
                 try:
                     from src.services.app_storage import AppStorageService
 
@@ -1053,7 +966,7 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing policy rule: {mrule.domain}/{mrule.name}")
             rule_ops = self._resolve_policy_rule(mrule, cache)
-            await self._apply_ops(rule_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("policy_rule_ids", set()))
+            await self._apply_ops(rule_ops, all_ops)
 
         # 6. Resolve tables (refs org + app UUIDs)
         for key, mtable in manifest.tables.items():
@@ -1061,7 +974,7 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing table: {mtable.name or key}")
             table_ops = await self._resolve_table(mtable.name or key, mtable, cache)
-            await self._apply_ops(table_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("table_ids", set()))
+            await self._apply_ops(table_ops, all_ops)
 
         # 8. Resolve file policies (refs org)
         for key, mfp in manifest.file_policies.items():
@@ -1069,12 +982,7 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing file policy: {mfp.location}/{mfp.path or key}")
             fp_ops = await self._resolve_file_policy(mfp, cache)
-            await self._apply_ops(
-                fp_ops,
-                all_ops,
-                dry_run=dry_run,
-                existing_ids=cache.get("file_policy_ids", set()),
-            )
+            await self._apply_ops(fp_ops, all_ops)
 
         # 9. Resolve custom claims (refs org + source table by name)
         for key, mclaim in manifest.claims.items():
@@ -1082,7 +990,7 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing custom claim: {mclaim.name or key}")
             claim_ops = await self._resolve_custom_claim(mclaim.name or key, mclaim, cache)
-            await self._apply_ops(claim_ops, all_ops, dry_run=dry_run, existing_ids=cache.get("claim_ids", set()))
+            await self._apply_ops(claim_ops, all_ops)
 
         # 8. Resolve event sources + subscriptions
         for key, mes in manifest.events.items():
@@ -1090,8 +998,7 @@ class ManifestResolver:
                 continue
             await _prog(f"Importing event source: {mes.name or key}")
             es_ops = await self._resolve_event_source(mes.name or key, mes, imported_wf_ids)
-            # No event-source cache; everything reads as "inserted".
-            await self._apply_ops(es_ops, all_ops, dry_run=dry_run, existing_ids=frozenset())
+            await self._apply_ops(es_ops, all_ops)
 
         # 9. Resolve forms (metadata ops only — indexer called in _import_all_entities)
         for _form_name, mform in manifest.forms.items():
@@ -1101,8 +1008,7 @@ class ManifestResolver:
             if content is not None:
                 await _prog(f"Importing form: {mform.name}")
                 form_ops = self._resolve_form(mform, content)
-                # No form cache; everything reads as "inserted".
-                await self._apply_ops(form_ops, all_ops, dry_run=dry_run, existing_ids=frozenset())
+                await self._apply_ops(form_ops, all_ops)
 
         # 9. Resolve agents (metadata ops only — indexer called in _import_all_entities)
         for _agent_name, magent in manifest.agents.items():
@@ -1112,8 +1018,7 @@ class ManifestResolver:
             if content is not None:
                 await _prog(f"Importing agent: {magent.name}")
                 agent_ops = self._resolve_agent(magent, content)
-                # No agent cache; everything reads as "inserted".
-                await self._apply_ops(agent_ops, all_ops, dry_run=dry_run, existing_ids=frozenset())
+                await self._apply_ops(agent_ops, all_ops)
 
         # 10. Resolve MCP servers (with nested connections + tools)
         imported_server_ids: set[str] = set()
@@ -1122,19 +1027,15 @@ class ManifestResolver:
                 imported_server_ids.add(mserver.id)
                 continue
             await _prog(f"Importing MCP server: {mserver.name or server_key}")
-            if not dry_run:
-                await self._resolve_mcp_server(
-                    mserver.name or server_key, mserver
-                )
+            await self._resolve_mcp_server(mserver.name or server_key, mserver)
             imported_server_ids.add(mserver.id)
 
             for conn_id, mconn in mserver.connections.items():
                 if changed_ids is not None and conn_id not in changed_ids:
                     continue
-                if not dry_run:
-                    await self._resolve_mcp_connection(
-                        conn_id, mconn, imported_server_ids, server_id=mserver.id
-                    )
+                await self._resolve_mcp_connection(
+                    conn_id, mconn, imported_server_ids, server_id=mserver.id
+                )
 
         # N. Resolve solution file declarations and sidecars — AFTER entities,
         # BEFORE finalize.
@@ -1142,7 +1043,7 @@ class ManifestResolver:
         # restore when sidecar_content is present (full-backup import path).
         # Git-sync callers pass no install_id here, so this is a no-op for
         # normal workspace imports.
-        if install_id is not None and not dry_run:
+        if install_id is not None:
             await self._resolve_file_locations(manifest, install_id=install_id)
             await self._resolve_solution_files(
                 manifest, install_id=install_id, sidecar_content=sidecar_content
@@ -1185,7 +1086,6 @@ class ManifestResolver:
             for entity in collection.values()
         }
         self._skip_role_sync = True
-        self._workspace_organization_id = organization_id
         try:
             ops = await self.plan_import(
                 rewritten, work_dir=work_dir, progress_fn=progress_fn,
@@ -1193,7 +1093,6 @@ class ManifestResolver:
             )
         finally:
             self._skip_role_sync = False
-            self._workspace_organization_id = None
 
         async def read_workspace(path: str) -> bytes | None:
             return _read_confined_worktree_bytes(work_dir, path)
@@ -1209,23 +1108,19 @@ class ManifestResolver:
         manifest: "Manifest",
         read_fn: "Callable[[str], Awaitable[bytes | None]]",
         changed_ids: "set[str] | None" = None,
-    ) -> dict[str, str]:
+    ) -> None:
         """Run FormIndexer for each form in the manifest.
 
         Args:
             manifest: Parsed manifest with form entries
             read_fn: Async callable that reads a file path, returning bytes or None
             changed_ids: If set, only process forms whose ID is in this set
-
-        Returns:
-            Dict of {path: modified_content} for forms whose data changed during ref resolution.
         """
         from sqlalchemy import update as sa_update
         from src.models.orm.forms import Form
         from src.services.file_storage.indexers.form import FormIndexer
 
         form_indexer = FormIndexer(self.db)
-        modified: dict[str, str] = {}
 
         for _form_name, mform in manifest.forms.items():
             if changed_ids is not None and mform.id not in changed_ids:
@@ -1233,22 +1128,14 @@ class ManifestResolver:
             content_bytes = await _resolve_form_content(mform, read_fn)
             if content_bytes is None:
                 continue
-            original_data = yaml.safe_load(content_bytes.decode("utf-8"))
-            if not original_data:
+            data = yaml.safe_load(content_bytes.decode("utf-8"))
+            if not data:
                 continue
-            data = dict(original_data)
             data["id"] = mform.id
             await self._resolve_ref_field(data, "workflow_id")
             await self._resolve_ref_field(data, "launch_workflow_id")
             updated_content = (yaml.dump(data, default_flow_style=False, sort_keys=True).rstrip() + "\n").encode("utf-8")
             await form_indexer.index_form(f"forms/{mform.id}.form.yaml", updated_content)
-
-            # Only echo back to ``modified`` when the source was a companion
-            # file that needed ref-resolution rewrites (back-compat path).
-            # Inline content is regenerated from the DB on the next manifest
-            # write, so there is nothing to echo back to disk.
-            if mform.path and data != original_data and not _form_has_inline_content(mform):
-                modified[mform.path] = updated_content.decode("utf-8")
 
             # Post-indexer: update org_id and access_level
             org_id_uuid = UUID(mform.organization_id) if mform.organization_id else None
@@ -1263,8 +1150,6 @@ class ManifestResolver:
                 await self.db.execute(
                     sa_update(Form).where(Form.id == form_id_uuid).values(**post_values)
                 )
-
-        return modified
 
     async def _index_workflows_from_manifest(
         self,
@@ -1303,23 +1188,19 @@ class ManifestResolver:
         manifest: "Manifest",
         read_fn: "Callable[[str], Awaitable[bytes | None]]",
         changed_ids: "set[str] | None" = None,
-    ) -> dict[str, str]:
+    ) -> None:
         """Run AgentIndexer for each agent in the manifest.
 
         Args:
             manifest: Parsed manifest with agent entries
             read_fn: Async callable that reads a file path, returning bytes or None
             changed_ids: If set, only process agents whose ID is in this set
-
-        Returns:
-            Dict of {path: modified_content} for agents whose data changed during ref resolution.
         """
         from sqlalchemy import update as sa_update
         from src.models.orm.agents import Agent
         from src.services.file_storage.indexers.agent import AgentIndexer
 
         agent_indexer = AgentIndexer(self.db)
-        modified: dict[str, str] = {}
 
         for _agent_name, magent in manifest.agents.items():
             if changed_ids is not None and magent.id not in changed_ids:
@@ -1327,21 +1208,15 @@ class ManifestResolver:
             content_bytes = await _resolve_agent_content(magent, read_fn)
             if content_bytes is None:
                 continue
-            original_data = yaml.safe_load(content_bytes.decode("utf-8"))
-            if not original_data:
+            data = yaml.safe_load(content_bytes.decode("utf-8"))
+            if not data:
                 continue
-            data = dict(original_data)
             data["id"] = magent.id
             await self._resolve_ref_field(data, "tool_ids")
             if "tools" in data and "tool_ids" not in data:
                 await self._resolve_ref_field(data, "tools")
             updated_content = (yaml.dump(data, default_flow_style=False, sort_keys=True).rstrip() + "\n").encode("utf-8")
             await agent_indexer.index_agent(f"agents/{magent.id}.agent.yaml", updated_content)
-
-            # Only echo back to ``modified`` when the source was a companion
-            # file that needed ref-resolution rewrites (back-compat path).
-            if magent.path and data != original_data and not _agent_has_inline_content(magent):
-                modified[magent.path] = updated_content.decode("utf-8")
 
             # Post-indexer: update org_id and access_level
             org_id_uuid = UUID(magent.organization_id) if magent.organization_id else None
@@ -1387,8 +1262,6 @@ class ManifestResolver:
                     parsed_ids,
                     granted_by=None,
                 )
-
-        return modified
 
     async def _ensure_default_identities(self, org_ops: "list[SyncOp]") -> None:
         """Every imported organization has its default identity, like one created through the API."""
@@ -1485,48 +1358,6 @@ class ManifestResolver:
             values={"name": fields["name"], "created_by": "git-sync"},
             match_on="id",
         )]
-
-    async def _sync_role_assignments(self, entity_id, manifest_roles: list[str], junction_model, entity_fk_name: str) -> None:
-        """Sync role assignments for an entity: add first, then remove (no permission gap).
-
-        Args:
-            entity_id: The entity's UUID
-            manifest_roles: List of role UUID strings from manifest
-            junction_model: The ORM model for the junction table (e.g. WorkflowRole)
-            entity_fk_name: The FK column name on the junction table (e.g. 'workflow_id')
-        """
-        from uuid import UUID
-
-        from sqlalchemy import delete as sa_delete
-        from sqlalchemy.dialects.postgresql import insert
-
-        desired_role_ids = {UUID(r) for r in manifest_roles}
-
-        # Get current assignments
-        entity_fk_col = getattr(junction_model, entity_fk_name)
-        role_id_col = getattr(junction_model, "role_id")
-        result = await self.db.execute(
-            select(role_id_col).where(entity_fk_col == entity_id)
-        )
-        current_role_ids = {row[0] for row in result.all()}
-
-        # ADD new assignments first (no permission gap)
-        for role_id in desired_role_ids - current_role_ids:
-            stmt = insert(junction_model).values(**{
-                entity_fk_name: entity_id,
-                "role_id": role_id,
-                "assigned_by": "git-sync",
-            }).on_conflict_do_nothing()
-            await self.db.execute(stmt)
-
-        # THEN remove stale assignments
-        for role_id in current_role_ids - desired_role_ids:
-            await self.db.execute(
-                sa_delete(junction_model).where(
-                    entity_fk_col == entity_id,
-                    role_id_col == role_id,
-                )
-            )
 
     def _resolve_workflow(self, manifest_name: str, mwf, cache: dict) -> "list[SyncOp]":
         """Resolve a workflow from manifest into SyncOps.
@@ -1702,7 +1533,6 @@ class ManifestResolver:
         self,
         work_dir: Path | None = None,
         manifest: "Manifest | None" = None,
-        repo: "RepoStorage | None" = None,
         dry_run: bool = False,
         approved_deletes: set[tuple[str, str]] | None = None,
         lock_rows: bool = False,
@@ -1711,7 +1541,7 @@ class ManifestResolver:
 
         Optimized: pushes filtering to SQL with NOT IN clauses, returning only
         stale entity IDs. Executes bulk deletes inline instead of generating
-        individual Delete/Deactivate ops.
+        one op per row.
 
         Deletion strategy per entity type:
         - Workflows, Forms, Agents, Apps: hard-delete (existing behavior)
@@ -1736,7 +1566,6 @@ class ManifestResolver:
             MCPConnection,
             MCPConnectionTool,
             MCPServer,
-            UserMCPCredential,
         )
         from src.models.orm.forms import Form
         from src.models.orm.integrations import Integration
@@ -1754,17 +1583,8 @@ class ManifestResolver:
 
         _validate_manifest_paths_or_raise(manifest)
 
-        # Build existence-check helpers based on repo or work_dir
-        if repo:
-            all_s3_paths = set(await repo.list(""))
-
-            def _path_exists(p: str) -> bool:
-                return p in all_s3_paths
-
-            def _dir_exists(p: str) -> bool:
-                prefix = p.rstrip("/") + "/"
-                return any(sp.startswith(prefix) for sp in all_s3_paths)
-        elif work_dir:
+        # Without a work_dir, trust the manifest: every declared path exists.
+        if work_dir:
             def _path_exists(p: str) -> bool:
                 return _confined_worktree_entry(work_dir, p) is not None
 
@@ -2142,9 +1962,7 @@ class ManifestResolver:
         # ``user_mcp_credentials`` rows are user-owned, not manifest-owned —
         # they're created via the per-user OAuth connect flow. CASCADE on
         # connection_id handles cleanup when a connection is removed above;
-        # we never bulk-delete by manifest absence. Reference the model so
-        # the import isn't flagged as unused.
-        _ = UserMCPCredential
+        # we never bulk-delete by manifest absence.
 
         # Soft-delete organizations not in manifest (only when manifest has
         # orgs). The provider organization is never deactivated, here or
