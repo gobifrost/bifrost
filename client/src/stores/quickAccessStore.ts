@@ -9,12 +9,10 @@ interface QuickAccessState {
 	isOpen: boolean;
 	openQuickAccess: () => void;
 	closeQuickAccess: () => void;
-	toggleQuickAccess: () => void;
 }
 
 export const useQuickAccessStore = create<QuickAccessState>((set) => ({
 	isOpen: false,
 	openQuickAccess: () => set({ isOpen: true }),
 	closeQuickAccess: () => set({ isOpen: false }),
-	toggleQuickAccess: () => set((state) => ({ isOpen: !state.isOpen })),
 }));

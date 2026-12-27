@@ -20,21 +20,16 @@ interface WorkflowsState {
 	// All workflows
 	workflows: WorkflowMetadata[];
 
-	// Loading state
-	isLoading: boolean;
 	lastUpdated: Date | null;
 
 	// Actions
 	setWorkflows: (workflows: WorkflowMetadata[]) => void;
-	isWorkflowFile: (filePath: string) => boolean;
-	getWorkflowByPath: (filePath: string) => WorkflowMetadata | undefined;
 	getRegisteredFunctions: (filePath: string) => Set<string>;
 }
 
 export const useWorkflowsStore = create<WorkflowsState>((set, get) => ({
 	workflowsByPath: new Map(),
 	workflows: [],
-	isLoading: false,
 	lastUpdated: null,
 
 	setWorkflows: (workflows) => {
@@ -49,19 +44,8 @@ export const useWorkflowsStore = create<WorkflowsState>((set, get) => ({
 		set({
 			workflows,
 			workflowsByPath,
-			isLoading: false,
 			lastUpdated: new Date(),
 		});
-	},
-
-	isWorkflowFile: (filePath) => {
-		const { workflowsByPath } = get();
-		return workflowsByPath.has(filePath);
-	},
-
-	getWorkflowByPath: (filePath) => {
-		const { workflowsByPath } = get();
-		return workflowsByPath.get(filePath);
 	},
 
 	getRegisteredFunctions: (filePath) => {

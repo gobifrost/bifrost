@@ -3,40 +3,16 @@
  *
  * Subscribes to the platform_workers channel and handles:
  * - worker_heartbeat: Full pool state updates
- * - worker_online: New pool registration
  * - worker_offline: Pool disconnection
- * - process_state_changed: Process state transitions
- * - pool_config_changed: Pool configuration updates
- * - pool_scaling: Scaling events
- * - pool_progress: Real-time progress during scaling operations
  */
 
 import { useEffect, useState, useCallback } from "react";
 import { webSocketService, type PoolMessage } from "@/services/websocket";
-import type { PoolDetail, QueueItem, ProcessInfo } from "@/services/workers";
-
-export interface ScalingState {
-	worker_id: string;
-	action: "scale_up" | "scale_down" | "recycle_all";
-	processes_affected: number;
-	timestamp: number;
-}
-
-export interface ProgressState {
-	worker_id: string;
-	action: "scale_up" | "scale_down" | "recycle_all";
-	current: number;
-	total: number;
-	message: string;
-	timestamp: number;
-}
+import type { PoolDetail, ProcessInfo } from "@/services/workers";
 
 interface UseWorkerWebSocketReturn {
 	pools: PoolDetail[];
-	queue: QueueItem[];
 	isConnected: boolean;
-	scalingStates: Map<string, ScalingState>;
-	progressStates: Map<string, ProgressState>;
 }
 
 /**
@@ -44,14 +20,7 @@ interface UseWorkerWebSocketReturn {
  */
 export function useWorkerWebSocket(): UseWorkerWebSocketReturn {
 	const [pools, setPools] = useState<PoolDetail[]>([]);
-	const [queue] = useState<QueueItem[]>([]);
 	const [isConnected, setIsConnected] = useState(false);
-	const [scalingStates, setScalingStates] = useState<
-		Map<string, ScalingState>
-	>(new Map());
-	const [progressStates, setProgressStates] = useState<
-		Map<string, ProgressState>
-	>(new Map());
 
 	const handleMessage = useCallback((message: PoolMessage) => {
 		switch (message.type) {
@@ -103,121 +72,11 @@ export function useWorkerWebSocket(): UseWorkerWebSocketReturn {
 				break;
 			}
 
-			case "worker_online": {
-				// Add new pool
-				setPools((prev) => {
-					// Check if already exists
-					if (prev.some((p) => p.worker_id === message.worker_id)) {
-						return prev;
-					}
-					return [
-						...prev,
-						{
-							worker_id: message.worker_id,
-							hostname: message.hostname || null,
-							status: "online",
-							started_at: message.started_at || null,
-							last_heartbeat: null,
-							processes: [],
-							requirements_installed: null,
-							requirements_total: null,
-						},
-					];
-				});
-				break;
-			}
-
 			case "worker_offline": {
 				// Remove pool
 				setPools((prev) =>
 					prev.filter((p) => p.worker_id !== message.worker_id),
 				);
-				break;
-			}
-
-			case "process_state_changed": {
-				// Update process state within pool
-				setPools((prev) => {
-					const idx = prev.findIndex(
-						(p) => p.worker_id === message.worker_id,
-					);
-					if (idx < 0) return prev;
-
-					const updated = [...prev];
-					const pool = { ...updated[idx] };
-					pool.processes = pool.processes.map((proc) =>
-						proc.process_id === message.process_id
-							? { ...proc, state: message.new_state }
-							: proc,
-					);
-					updated[idx] = pool;
-					return updated;
-				});
-				break;
-			}
-
-			case "pool_config_changed": {
-				// No-op: pool config is no longer runtime-configurable
-				break;
-			}
-
-			case "pool_scaling": {
-				// Track scaling state for UI indicators
-				setScalingStates((prev) => {
-					const next = new Map(prev);
-					next.set(message.worker_id, {
-						worker_id: message.worker_id,
-						action: message.action,
-						processes_affected: message.processes_affected,
-						timestamp: Date.now(),
-					});
-					return next;
-				});
-
-				// Clear scaling state after 5 seconds
-				setTimeout(() => {
-					setScalingStates((prev) => {
-						const next = new Map(prev);
-						next.delete(message.worker_id);
-						return next;
-					});
-				}, 5000);
-				break;
-			}
-
-			case "pool_progress": {
-				// Track real-time progress for UI display
-				setProgressStates((prev) => {
-					const next = new Map(prev);
-					next.set(message.worker_id, {
-						worker_id: message.worker_id,
-						action: message.action,
-						current: message.current,
-						total: message.total,
-						message: message.message,
-						timestamp: Date.now(),
-					});
-					return next;
-				});
-
-				// Clear progress state after 3 seconds of no updates
-				// (the final progress will be cleared when operation completes)
-				setTimeout(() => {
-					setProgressStates((prev) => {
-						const current = prev.get(message.worker_id);
-						// Only clear if this is still the same progress message
-						if (
-							current &&
-							current.current === message.current &&
-							current.total === message.total
-						) {
-							const next = new Map(prev);
-							next.delete(message.worker_id);
-							return next;
-						}
-						return prev;
-					});
-				}, 3000);
 				break;
 			}
 		}
@@ -266,11 +125,5 @@ export function useWorkerWebSocket(): UseWorkerWebSocketReturn {
 		};
 	}, [handleMessage]);
 
-	return {
-		pools,
-		queue,
-		isConnected,
-		scalingStates,
-		progressStates,
-	};
+	return { pools, isConnected };
 }

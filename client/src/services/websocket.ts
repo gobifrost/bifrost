@@ -1,9 +1,6 @@
 /**
  * WebSocket Service for real-time execution updates
  *
- * Uses native WebSocket connection to FastAPI backend.
- * Replaces Azure Web PubSub with simpler native implementation.
- *
  * Provides connection management and event subscriptions for:
  * - Execution status updates (for execution details screen)
  * - Execution log messages
@@ -28,18 +25,6 @@ export interface FileActivityEvent {
 	prefix: string;
 	file_count: number;
 	is_watch: boolean;
-	timestamp: string;
-}
-
-// App Builder live update types
-export interface AppDraftUpdate {
-	type: "app_draft_update";
-	appId: string;
-	entityType: "page" | "component" | "app";
-	entityId: string;
-	pageId?: string;
-	userId: string;
-	userName: string;
 	timestamp: string;
 }
 
@@ -89,14 +74,10 @@ export interface AppPublishedUpdate {
 export type PlatformJobUpdate = components["schemas"]["PlatformJobPublic"];
 
 // Frontend-specific WebSocket event types (wrappers around backend messages)
-export interface ExecutionUpdate {
+interface ExecutionUpdate {
 	executionId: string;
 	status: string;
 	isComplete: boolean;
-	timestamp: string;
-	result?: unknown;
-	error?: string;
-	duration_ms?: number;
 	// Queue visibility fields
 	queuePosition?: number;
 	waitReason?: WaitReason;
@@ -105,14 +86,11 @@ export interface ExecutionUpdate {
 }
 
 /** Queue metadata that does not change the execution's authoritative status. */
-export interface ExecutionQueueUpdate {
+interface ExecutionQueueUpdate {
 	executionId: string;
 	queuePosition: number;
 	waitReason: WaitReason;
 }
-
-// ExecutionLog from backend (auto-generated from OpenAPI)
-export type ExecutionLogMessage = components["schemas"]["ExecutionLogPublic"];
 
 // Frontend wrapper with execution context
 // Note: id and sequence are optional for WebSocket logs (not yet persisted)
@@ -136,7 +114,7 @@ export interface ServiceLog {
 	message: string;
 }
 
-export interface NewExecution {
+interface NewExecution {
 	execution_id: string;
 	workflow_name: string;
 	executed_by: string;
@@ -179,7 +157,7 @@ export interface PackageProgress {
 }
 
 // Event source update types for real-time event streaming
-export interface EventSourceEvent {
+interface EventSourceEvent {
 	id: string;
 	event_source_id: string;
 	event_type: string | null;
@@ -219,7 +197,7 @@ export interface AgentRunUpdate {
 	timestamp: string;
 }
 
-export interface SummaryBackfillUpdate {
+interface SummaryBackfillUpdate {
 	type: "summary_backfill_update";
 	job_id: string;
 	total: number;
@@ -248,7 +226,6 @@ export interface AgentRunStepUpdate {
 
 // Chat event payloads are generated from the backend contract. The socket only
 // transports the versioned ChatStreamEnvelope below; it never executes a turn.
-export type ChatAgentSwitch = components["schemas"]["AgentSwitch"];
 export type ChatToolProgress = components["schemas"]["ToolProgress"];
 export type ChatStreamChunk = components["schemas"]["ChatStreamChunk"];
 
@@ -260,7 +237,7 @@ export interface TodoItem {
 }
 
 // Pool/worker message types for real-time diagnostics
-export interface PoolHeartbeatMessage {
+interface PoolHeartbeatMessage {
 	type: "worker_heartbeat";
 	worker_id: string;
 	hostname?: string;
@@ -290,76 +267,21 @@ export interface PoolHeartbeatMessage {
 	}>;
 }
 
-export interface PoolOnlineMessage {
-	type: "worker_online";
-	worker_id: string;
-	hostname?: string;
-	started_at?: string;
-}
-
-export interface PoolOfflineMessage {
+interface PoolOfflineMessage {
 	type: "worker_offline";
 	worker_id: string;
 }
 
-export interface ProcessStateChangedMessage {
-	type: "process_state_changed";
-	worker_id: string;
-	process_id: string;
-	pid: number;
-	old_state: "idle" | "busy" | "killed";
-	new_state: "idle" | "busy" | "killed";
-}
-
-export interface PoolConfigChangedMessage {
-	type: "pool_config_changed";
-	worker_id: string;
-	old_min: number;
-	old_max: number;
-	new_min: number;
-	new_max: number;
-}
-
-export interface PoolScalingMessage {
-	type: "pool_scaling";
-	worker_id: string;
-	action: "scale_up" | "scale_down" | "recycle_all";
-	processes_affected: number;
-}
-
-export interface PoolProgressMessage {
-	type: "pool_progress";
-	worker_id: string;
-	action: "scale_up" | "scale_down" | "recycle_all";
-	current: number;
-	total: number;
-	message: string;
-	timestamp: string;
-}
-
-export type PoolMessage =
-	| PoolHeartbeatMessage
-	| PoolOnlineMessage
-	| PoolOfflineMessage
-	| ProcessStateChangedMessage
-	| PoolConfigChangedMessage
-	| PoolScalingMessage
-	| PoolProgressMessage;
+export type PoolMessage = PoolHeartbeatMessage | PoolOfflineMessage;
 
 // Message types from backend
 type WebSocketMessage =
 	| { type: "connected"; channels: string[]; userId: string }
-	| { type: "connected"; executionId: string }
 	| { type: "subscribed"; channel: string }
 	| { type: "unsubscribed"; channel: string }
 	| { type: "pong" }
 	| { type: "execution_update"; executionId: string; [key: string]: unknown }
-	| {
-			type: "execution_queue_update";
-			executionId: string;
-			queuePosition: number;
-			waitReason: WaitReason;
-	  }
+	| ({ type: "execution_queue_update" } & ExecutionQueueUpdate)
 	| { type: "execution_log"; executionId: string; [key: string]: unknown }
 	| { type: "service_log"; service_id: string; [key: string]: unknown }
 	| { type: "history_update"; [key: string]: unknown }
@@ -367,28 +289,9 @@ type WebSocketMessage =
 	| { type: "notification_updated"; notification: NotificationPayload }
 	| { type: "notification_dismissed"; notification_id: string }
 	| { type: "platform_job_updated"; job: PlatformJobUpdate }
-	| {
-			type: "progress";
-			action: "install" | "uninstall";
-			line: string;
-			total: number;
-			installing: number;
-			installed: number;
-			recycling: number;
-			recycled: number;
-			failed: number;
-			failures: {
-				worker: string;
-				package: string | null;
-				error: string | null;
-			}[];
-	  }
-	| {
-			type: "event_created" | "event_updated";
-			event: EventSourceEvent;
-	  }
+	| ({ type: "progress" } & PackageProgress)
+	| EventSourceUpdate
 	| ({ type: "chat_run_event" } & ChatStreamEnvelope)
-	| AppDraftUpdate
 	| AppCodeFileUpdate
 	| AppPublishedUpdate
 	| PoolMessage
@@ -397,21 +300,7 @@ type WebSocketMessage =
 	| AgentRunStepUpdate
 	| SummaryBackfillUpdate;
 
-// Notification payload from backend (snake_case)
-interface NotificationPayload {
-	id: string;
-	category: string;
-	title: string;
-	description: string | null;
-	status: string;
-	percent: number | null;
-	error: string | null;
-	result: Record<string, unknown> | null;
-	metadata: Record<string, unknown> | null;
-	created_at: string;
-	updated_at: string;
-	user_id: string;
-}
+type NotificationPayload = components["schemas"]["NotificationPublic"];
 
 type ExecutionUpdateCallback = (update: ExecutionUpdate) => void;
 type ExecutionQueueUpdateCallback = (update: ExecutionQueueUpdate) => void;
@@ -422,7 +311,6 @@ type HistoryUpdateCallback = (update: HistoryUpdate) => void;
 type PackageProgressCallback = (p: PackageProgress) => void;
 type EventSourceUpdateCallback = (update: EventSourceUpdate) => void;
 type ChatStreamCallback = (event: ChatStreamEnvelope) => void;
-type AppDraftUpdateCallback = (update: AppDraftUpdate) => void;
 type AppCodeFileUpdateCallback = (update: AppCodeFileUpdate) => void;
 type AppPublishedUpdateCallback = (update: AppPublishedUpdate) => void;
 type PlatformJobUpdateCallback = (update: PlatformJobUpdate) => void;
@@ -461,6 +349,21 @@ function socketSessionKey(token: string | null): string | null {
 	}
 }
 
+/** Register a callback under a key. The returned function removes it again. */
+function addKeyedCallback<T>(
+	registry: Map<string, Set<T>>,
+	key: string,
+	callback: T,
+): () => void {
+	const callbacks = registry.get(key) ?? new Set<T>();
+	callbacks.add(callback);
+	registry.set(key, callbacks);
+	return () => {
+		registry.get(key)?.delete(callback);
+		if (registry.get(key)?.size === 0) registry.delete(key);
+	};
+}
+
 class WebSocketService {
 	private ws: WebSocket | null = null;
 	private connectionSessionKey: string | null = null;
@@ -470,7 +373,6 @@ class WebSocketService {
 	private retryCount = 0;
 	private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	private pingInterval: ReturnType<typeof setInterval> | null = null;
-	private userId: string | null = null;
 
 	// Subscribers for different event types
 	private executionUpdateCallbacks = new Map<
@@ -494,10 +396,6 @@ class WebSocketService {
 		Set<EventSourceUpdateCallback>
 	>();
 	private chatStreamCallbacks = new Map<string, ChatStreamCallback>();
-	private appDraftUpdateCallbacks = new Map<
-		string,
-		Set<AppDraftUpdateCallback>
-	>();
 	private appCodeFileUpdateCallbacks = new Map<
 		string,
 		Set<AppCodeFileUpdateCallback>
@@ -705,40 +603,22 @@ class WebSocketService {
 	}
 
 	/**
-	 * Connect to a specific execution
-	 */
-	async connectToExecution(executionId: string): Promise<void> {
-		const channel = `execution:${executionId}`;
-		await this.connect([channel]);
-	}
-
-	/**
 	 * Handle incoming WebSocket messages
 	 */
 	private handleMessage(message: WebSocketMessage) {
 		switch (message.type) {
 			case "connected":
-				if ("channels" in message) {
-					// General connection confirmation
-					message.channels.forEach((channel) => {
-						const wasPending = this.pendingSubscriptions.has(channel);
-						this.subscribedChannels.add(channel);
-						this.pendingSubscriptions.delete(channel);
-						// The server may include implicit channels (such as user:<id>)
-						// that the client did not request. Leave those intact.
-						if (wasPending || this.desiredChannels.has(channel)) {
-							this.reconcileChannel(channel);
-						}
-					});
-					this.reconcileChannels(this.desiredChannels);
-					this.userId = message.userId;
-				} else if ("executionId" in message) {
-					// Execution-specific connection
-					const channel = `execution:${message.executionId}`;
+				message.channels.forEach((channel) => {
+					const wasPending = this.pendingSubscriptions.has(channel);
 					this.subscribedChannels.add(channel);
 					this.pendingSubscriptions.delete(channel);
-					this.reconcileChannel(channel);
-				}
+					// The server may include implicit channels (such as user:<id>)
+					// that the client did not request. Leave those intact.
+					if (wasPending || this.desiredChannels.has(channel)) {
+						this.reconcileChannel(channel);
+					}
+				});
+				this.reconcileChannels(this.desiredChannels);
 				break;
 
 			case "subscribed":
@@ -800,148 +680,69 @@ class WebSocketService {
 
 			case "progress":
 				// Aggregated package-install progress (one rolling line across workers)
-				this.packageProgressCallbacks.forEach((cb) =>
-					cb({
-						action: message.action,
-						line: message.line,
-						total: message.total,
-						installing: message.installing,
-						installed: message.installed,
-						recycling: message.recycling,
-						recycled: message.recycled,
-						failed: message.failed,
-						failures: message.failures,
-					}),
-				);
+				this.packageProgressCallbacks.forEach((cb) => cb(message));
 				break;
 
 			case "event_created":
 			case "event_updated":
-				// Event source updates (real-time events)
-				this.dispatchEventSourceUpdate(message);
+				this.eventSourceUpdateCallbacks
+					.get(message.event.event_source_id)
+					?.forEach((cb) => cb(message));
 				break;
 
-			// Chat streaming message types
 			case "chat_run_event":
-				this.dispatchChatStreamEnvelope(
-					message as { type: "chat_run_event" } & ChatStreamEnvelope,
-				);
-				break;
-			// App Builder live update message types
-			case "app_draft_update":
-				this.dispatchAppDraftUpdate(message as AppDraftUpdate);
+				// Compare against registered ids: CodeQL rejects calling a
+				// function looked up by a key from the message.
+				for (const [conversationId, callback] of this
+					.chatStreamCallbacks) {
+					if (conversationId === message.conversation_id) {
+						callback(message);
+						break;
+					}
+				}
 				break;
 
 			case "app_code_file_update":
-				this.dispatchAppCodeFileUpdate(message as AppCodeFileUpdate);
+				this.appCodeFileUpdateCallbacks
+					.get(message.appId)
+					?.forEach((cb) => cb(message));
 				break;
 
 			case "app_published":
-				this.dispatchAppPublished(message as AppPublishedUpdate);
+				this.appPublishedUpdateCallbacks
+					.get(message.appId)
+					?.forEach((cb) => cb(message));
 				break;
 
 			// File activity events from CLI push/watch
 			case "file_push":
 			case "watch_start":
 			case "watch_stop":
-				this.fileActivityCallbacks.forEach((cb) =>
-					cb(message as FileActivityEvent),
-				);
+				this.fileActivityCallbacks.forEach((cb) => cb(message));
 				break;
 
-			// Agent run update types
-			case "agent_run_update": {
-				const agentRunUpdate = message as unknown as AgentRunUpdate;
-				this.agentRunUpdateCallbacks.forEach((cb) =>
-					cb(agentRunUpdate),
-				);
+			case "agent_run_update":
+				this.agentRunUpdateCallbacks.forEach((cb) => cb(message));
 				break;
-			}
-			case "agent_run_step": {
-				const agentRunStepUpdate =
-					message as unknown as AgentRunStepUpdate;
-				const runCallbacks = this.agentRunStepCallbacks.get(
-					agentRunStepUpdate.run_id,
-				);
-				if (runCallbacks) {
-					runCallbacks.forEach((cb) => cb(agentRunStepUpdate));
-				}
+
+			case "agent_run_step":
+				this.agentRunStepCallbacks
+					.get(message.run_id)
+					?.forEach((cb) => cb(message));
 				break;
-			}
-			case "summary_backfill_update": {
-				const bfUpdate = message as unknown as SummaryBackfillUpdate;
-				const jobCallbacks = this.summaryBackfillCallbacks.get(
-					bfUpdate.job_id,
-				);
-				if (jobCallbacks) {
-					jobCallbacks.forEach((cb) => cb(bfUpdate));
-				}
+
+			case "summary_backfill_update":
+				this.summaryBackfillCallbacks
+					.get(message.job_id)
+					?.forEach((cb) => cb(message));
 				break;
-			}
 
 			// Pool/worker message types for diagnostics
 			case "worker_heartbeat":
-			case "worker_online":
 			case "worker_offline":
-			case "process_state_changed":
-			case "pool_config_changed":
-			case "pool_scaling":
-			case "pool_progress":
-				this.dispatchPoolMessage(message as PoolMessage);
+				this.poolMessageCallbacks.forEach((cb) => cb(message));
 				break;
 		}
-	}
-
-	private dispatchPoolMessage(message: PoolMessage) {
-		this.poolMessageCallbacks.forEach((cb) => cb(message));
-	}
-
-	private dispatchEventSourceUpdate(message: {
-		type: "event_created" | "event_updated";
-		event: EventSourceEvent;
-	}) {
-		const sourceId = message.event.event_source_id;
-		const update: EventSourceUpdate = {
-			type: message.type,
-			event: message.event,
-		};
-
-		// Dispatch to source-specific callbacks
-		const callbacks = this.eventSourceUpdateCallbacks.get(sourceId);
-		callbacks?.forEach((cb) => cb(update));
-	}
-
-	private dispatchChatStreamEnvelope(
-		envelope: { type: "chat_run_event" } & ChatStreamEnvelope,
-	) {
-		const conversationId = envelope.conversation_id;
-		if (!conversationId) return;
-
-		for (const [registeredConversationId, callback] of this
-			.chatStreamCallbacks) {
-			if (registeredConversationId === conversationId) {
-				callback(envelope);
-				return;
-			}
-		}
-	}
-
-	private dispatchAppDraftUpdate(update: AppDraftUpdate) {
-		const appId = update.appId;
-		const callbacks = this.appDraftUpdateCallbacks.get(appId);
-		callbacks?.forEach((cb) => cb(update));
-	}
-
-	private dispatchAppCodeFileUpdate(update: AppCodeFileUpdate) {
-		const appId = update.appId;
-		const callbacks = this.appCodeFileUpdateCallbacks.get(appId);
-		callbacks?.forEach((cb) => cb(update));
-	}
-
-	private dispatchAppPublished(update: AppPublishedUpdate) {
-		const appId = update.appId;
-		const callbacks = this.appPublishedUpdateCallbacks.get(appId);
-		callbacks?.forEach((cb) => cb(update));
 	}
 
 	private dispatchExecutionUpdate(
@@ -953,8 +754,6 @@ class WebSocketService {
 		const status = message["status"] as string;
 		const timestamp =
 			(message["timestamp"] as string) || new Date().toISOString();
-		const result = message["result"];
-		const error = message["error"] as string | undefined;
 		const durationMs = message["duration_ms"] as number | undefined;
 
 		// Queue visibility fields
@@ -974,10 +773,6 @@ class WebSocketService {
 				status === "CompletedWithErrors" ||
 				status === "Timeout" ||
 				status === "Cancelled",
-			timestamp,
-			result,
-			...(error !== undefined ? { error } : {}),
-			...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
 			...(queuePosition !== undefined ? { queuePosition } : {}),
 			...(waitReason !== undefined ? { waitReason } : {}),
 			...(availableMemoryMb !== undefined ? { availableMemoryMb } : {}),
@@ -999,7 +794,7 @@ class WebSocketService {
 			executed_by: (message["executed_by"] as string) || "",
 			executed_by_name: (message["executed_by_name"] as string) || "",
 			started_at: (message["started_at"] as string) || "",
-			timestamp: update.timestamp,
+			timestamp,
 			...(completedAt !== undefined ? { completed_at: completedAt } : {}),
 			...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
 		};
@@ -1088,14 +883,14 @@ class WebSocketService {
 		// Convert snake_case to camelCase for frontend
 		const notification: Notification = {
 			id: payload.id,
-			category: payload.category as Notification["category"],
+			category: payload.category,
 			title: payload.title,
-			description: payload.description,
-			status: payload.status as Notification["status"],
-			percent: payload.percent,
-			error: payload.error,
-			result: payload.result,
-			metadata: payload.metadata,
+			description: payload.description ?? null,
+			status: payload.status,
+			percent: payload.percent ?? null,
+			error: payload.error ?? null,
+			result: payload.result ?? null,
+			metadata: payload.metadata ?? null,
 			createdAt: payload.created_at,
 			updatedAt: payload.updated_at,
 			userId: payload.user_id,
@@ -1174,18 +969,11 @@ class WebSocketService {
 		executionId: string,
 		callback: ExecutionUpdateCallback,
 	): () => void {
-		if (!this.executionUpdateCallbacks.has(executionId)) {
-			this.executionUpdateCallbacks.set(executionId, new Set());
-		}
-		this.executionUpdateCallbacks.get(executionId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.executionUpdateCallbacks.get(executionId)?.delete(callback);
-			if (this.executionUpdateCallbacks.get(executionId)?.size === 0) {
-				this.executionUpdateCallbacks.delete(executionId);
-			}
-		};
+		return addKeyedCallback(
+			this.executionUpdateCallbacks,
+			executionId,
+			callback,
+		);
 	}
 
 	/**
@@ -1195,19 +983,11 @@ class WebSocketService {
 		executionId: string,
 		callback: ExecutionQueueUpdateCallback,
 	): () => void {
-		if (!this.executionQueueUpdateCallbacks.has(executionId)) {
-			this.executionQueueUpdateCallbacks.set(executionId, new Set());
-		}
-		this.executionQueueUpdateCallbacks.get(executionId)!.add(callback);
-
-		return () => {
-			this.executionQueueUpdateCallbacks.get(executionId)?.delete(callback);
-			if (
-				this.executionQueueUpdateCallbacks.get(executionId)?.size === 0
-			) {
-				this.executionQueueUpdateCallbacks.delete(executionId);
-			}
-		};
+		return addKeyedCallback(
+			this.executionQueueUpdateCallbacks,
+			executionId,
+			callback,
+		);
 	}
 
 	/**
@@ -1217,18 +997,11 @@ class WebSocketService {
 		executionId: string,
 		callback: ExecutionLogCallback,
 	): () => void {
-		if (!this.executionLogCallbacks.has(executionId)) {
-			this.executionLogCallbacks.set(executionId, new Set());
-		}
-		this.executionLogCallbacks.get(executionId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.executionLogCallbacks.get(executionId)?.delete(callback);
-			if (this.executionLogCallbacks.get(executionId)?.size === 0) {
-				this.executionLogCallbacks.delete(executionId);
-			}
-		};
+		return addKeyedCallback(
+			this.executionLogCallbacks,
+			executionId,
+			callback,
+		);
 	}
 
 	/**
@@ -1246,18 +1019,7 @@ class WebSocketService {
 		serviceId: string,
 		callback: ServiceLogCallback,
 	): () => void {
-		if (!this.serviceLogCallbacks.has(serviceId)) {
-			this.serviceLogCallbacks.set(serviceId, new Set());
-		}
-		this.serviceLogCallbacks.get(serviceId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.serviceLogCallbacks.get(serviceId)?.delete(callback);
-			if (this.serviceLogCallbacks.get(serviceId)?.size === 0) {
-				this.serviceLogCallbacks.delete(serviceId);
-			}
-		};
+		return addKeyedCallback(this.serviceLogCallbacks, serviceId, callback);
 	}
 
 	/**
@@ -1297,18 +1059,11 @@ class WebSocketService {
 		sourceId: string,
 		callback: EventSourceUpdateCallback,
 	): () => void {
-		if (!this.eventSourceUpdateCallbacks.has(sourceId)) {
-			this.eventSourceUpdateCallbacks.set(sourceId, new Set());
-		}
-		this.eventSourceUpdateCallbacks.get(sourceId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.eventSourceUpdateCallbacks.get(sourceId)?.delete(callback);
-			if (this.eventSourceUpdateCallbacks.get(sourceId)?.size === 0) {
-				this.eventSourceUpdateCallbacks.delete(sourceId);
-			}
-		};
+		return addKeyedCallback(
+			this.eventSourceUpdateCallbacks,
+			sourceId,
+			callback,
+		);
 	}
 
 	/**
@@ -1356,27 +1111,6 @@ class WebSocketService {
 	}
 
 	/**
-	 * Subscribe to draft updates for an app (components engine)
-	 */
-	onAppDraftUpdate(
-		appId: string,
-		callback: AppDraftUpdateCallback,
-	): () => void {
-		if (!this.appDraftUpdateCallbacks.has(appId)) {
-			this.appDraftUpdateCallbacks.set(appId, new Set());
-		}
-		this.appDraftUpdateCallbacks.get(appId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.appDraftUpdateCallbacks.get(appId)?.delete(callback);
-			if (this.appDraftUpdateCallbacks.get(appId)?.size === 0) {
-				this.appDraftUpdateCallbacks.delete(appId);
-			}
-		};
-	}
-
-	/**
 	 * Subscribe to code file updates for an app (code engine)
 	 * Includes full source/compiled content for real-time preview
 	 */
@@ -1384,18 +1118,11 @@ class WebSocketService {
 		appId: string,
 		callback: AppCodeFileUpdateCallback,
 	): () => void {
-		if (!this.appCodeFileUpdateCallbacks.has(appId)) {
-			this.appCodeFileUpdateCallbacks.set(appId, new Set());
-		}
-		this.appCodeFileUpdateCallbacks.get(appId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.appCodeFileUpdateCallbacks.get(appId)?.delete(callback);
-			if (this.appCodeFileUpdateCallbacks.get(appId)?.size === 0) {
-				this.appCodeFileUpdateCallbacks.delete(appId);
-			}
-		};
+		return addKeyedCallback(
+			this.appCodeFileUpdateCallbacks,
+			appId,
+			callback,
+		);
 	}
 
 	/**
@@ -1405,18 +1132,11 @@ class WebSocketService {
 		appId: string,
 		callback: AppPublishedUpdateCallback,
 	): () => void {
-		if (!this.appPublishedUpdateCallbacks.has(appId)) {
-			this.appPublishedUpdateCallbacks.set(appId, new Set());
-		}
-		this.appPublishedUpdateCallbacks.get(appId)!.add(callback);
-
-		// Return unsubscribe function
-		return () => {
-			this.appPublishedUpdateCallbacks.get(appId)?.delete(callback);
-			if (this.appPublishedUpdateCallbacks.get(appId)?.size === 0) {
-				this.appPublishedUpdateCallbacks.delete(appId);
-			}
-		};
+		return addKeyedCallback(
+			this.appPublishedUpdateCallbacks,
+			appId,
+			callback,
+		);
 	}
 
 	/**
@@ -1427,16 +1147,11 @@ class WebSocketService {
 		jobId: string,
 		callback: PlatformJobUpdateCallback,
 	): () => void {
-		if (!this.platformJobUpdateCallbacks.has(jobId)) {
-			this.platformJobUpdateCallbacks.set(jobId, new Set());
-		}
-		this.platformJobUpdateCallbacks.get(jobId)!.add(callback);
-		return () => {
-			this.platformJobUpdateCallbacks.get(jobId)?.delete(callback);
-			if (this.platformJobUpdateCallbacks.get(jobId)?.size === 0) {
-				this.platformJobUpdateCallbacks.delete(jobId);
-			}
-		};
+		return addKeyedCallback(
+			this.platformJobUpdateCallbacks,
+			jobId,
+			callback,
+		);
 	}
 
 	/** Observe every visible platform-job update on subscribed channels. */
@@ -1481,16 +1196,7 @@ class WebSocketService {
 	 * Subscribe to agent run step updates (detail page)
 	 */
 	onAgentRunStep(runId: string, callback: AgentRunStepCallback): () => void {
-		if (!this.agentRunStepCallbacks.has(runId)) {
-			this.agentRunStepCallbacks.set(runId, new Set());
-		}
-		this.agentRunStepCallbacks.get(runId)!.add(callback);
-		return () => {
-			this.agentRunStepCallbacks.get(runId)?.delete(callback);
-			if (this.agentRunStepCallbacks.get(runId)?.size === 0) {
-				this.agentRunStepCallbacks.delete(runId);
-			}
-		};
+		return addKeyedCallback(this.agentRunStepCallbacks, runId, callback);
 	}
 
 	/**
@@ -1500,16 +1206,7 @@ class WebSocketService {
 		jobId: string,
 		callback: SummaryBackfillUpdateCallback,
 	): () => void {
-		if (!this.summaryBackfillCallbacks.has(jobId)) {
-			this.summaryBackfillCallbacks.set(jobId, new Set());
-		}
-		this.summaryBackfillCallbacks.get(jobId)!.add(callback);
-		return () => {
-			this.summaryBackfillCallbacks.get(jobId)?.delete(callback);
-			if (this.summaryBackfillCallbacks.get(jobId)?.size === 0) {
-				this.summaryBackfillCallbacks.delete(jobId);
-			}
-		};
+		return addKeyedCallback(this.summaryBackfillCallbacks, jobId, callback);
 	}
 
 	/**
@@ -1555,7 +1252,6 @@ class WebSocketService {
 		this.connectionSessionKey = null;
 		this.connectionPromise = null;
 		this.isConnecting = false;
-		this.userId = null;
 		socket?.close(1000, "Normal closure");
 	}
 
@@ -1577,17 +1273,7 @@ class WebSocketService {
 			this.connectionStatusCallbacks.delete(callback);
 		};
 	}
-
-	/**
-	 * Get the current user ID
-	 */
-	getUserId(): string | null {
-		return this.userId;
-	}
 }
 
 // Export singleton instance
 export const webSocketService = new WebSocketService();
-
-// Also export as webPubSubService for backwards compatibility
-export const webPubSubService = webSocketService;
