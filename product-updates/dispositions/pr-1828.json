@@ -1,0 +1,12 @@
+{
+  "key": "pr:1828",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused cache, pub/sub and metrics helpers are removed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1828"
+    ]
+  }
+}

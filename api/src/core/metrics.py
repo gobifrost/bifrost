@@ -15,7 +15,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.database import get_session_factory
 from src.models import ExecutionMetricsDaily, WorkflowROIDaily, Workflow
 from src.models.enums import ExecutionStatus
 
@@ -141,7 +140,8 @@ async def update_daily_metrics(
     time_saved: int = 0,
     value: float = 0.0,
     workflow_id: str | None = None,
-    db: AsyncSession | None = None,
+    *,
+    db: AsyncSession,
 ) -> None:
     """
     Update daily execution metrics.
@@ -158,60 +158,17 @@ async def update_daily_metrics(
         time_saved: Minutes saved (only counted for SUCCESS)
         value: Value generated (only counted for SUCCESS)
         workflow_id: Workflow ID for per-workflow tracking
+        db: Database session; the caller commits
     """
     today = date.today()
     org_uuid = _parse_org_uuid(org_id)
 
     try:
-        # Use provided session if given; otherwise open a new one
-        if db is None:
-            session_factory = get_session_factory()
-            async with session_factory() as session:
-                if org_uuid is not None:
-                    await _upsert_daily_metrics(
-                        session,
-                        today,
-                        org_uuid,
-                        status,
-                        duration_ms,
-                        peak_memory_bytes,
-                        cpu_total_seconds,
-                        time_saved,
-                        value,
-                    )
-
-                await _upsert_daily_metrics(
-                    session,
-                    today,
-                    None,
-                    status,
-                    duration_ms,
-                    peak_memory_bytes,
-                    cpu_total_seconds,
-                    time_saved,
-                    value,
-                )
-
-                await session.commit()
-        else:
-            # Use provided session - caller manages commit
-            if org_uuid is not None:
-                await _upsert_daily_metrics(
-                    db,
-                    today,
-                    org_uuid,
-                    status,
-                    duration_ms,
-                    peak_memory_bytes,
-                    cpu_total_seconds,
-                    time_saved,
-                    value,
-                )
-
+        if org_uuid is not None:
             await _upsert_daily_metrics(
                 db,
                 today,
-                None,
+                org_uuid,
                 status,
                 duration_ms,
                 peak_memory_bytes,
@@ -219,6 +176,18 @@ async def update_daily_metrics(
                 time_saved,
                 value,
             )
+
+        await _upsert_daily_metrics(
+            db,
+            today,
+            None,
+            status,
+            duration_ms,
+            peak_memory_bytes,
+            cpu_total_seconds,
+            time_saved,
+            value,
+        )
 
     except Exception as e:
         logger.exception(f"Error updating daily metrics: {e}", exc_info=True)
@@ -283,7 +252,8 @@ async def update_workflow_roi_daily(
     status: str,
     time_saved: int = 0,
     value: float = 0.0,
-    db: AsyncSession | None = None,
+    *,
+    db: AsyncSession,
 ) -> None:
     """
     Update daily workflow ROI metrics.
@@ -297,9 +267,9 @@ async def update_workflow_roi_daily(
         status: Final execution status
         time_saved: Minutes saved (only counted for SUCCESS)
         value: Value generated (only counted for SUCCESS)
-        db: Optional database session
+        db: Database session; the caller commits
     """
-    logger.debug(f"ROI update called: workflow_id={workflow_id}, org_id={org_id}, status={status}, db_provided={db is not None}")
+    logger.debug(f"ROI update called: workflow_id={workflow_id}, org_id={org_id}, status={status}")
     today = date.today()
     workflow_uuid = UUID(workflow_id)
     org_uuid = _parse_org_uuid(org_id)
@@ -323,33 +293,14 @@ async def update_workflow_roi_daily(
             and ("workflows" in message or "workflow_id" in message)
         )
 
-    # Check if workflow still exists (may have been deleted by test cleanup or user)
-    async def _workflow_exists(session: AsyncSession) -> bool:
-        result = await session.execute(_WORKFLOW_EXISTS, {"workflow": workflow_uuid})
-        exists_result = result.scalar() or False
-        logger.debug(f"ROI workflow exists check: workflow_id={workflow_id}, exists={exists_result}")
-        return exists_result
-
     try:
-        # Verify workflow exists before attempting ROI upsert
-        if db is None:
-            session_factory = get_session_factory()
-            async with session_factory() as session:
-                workflow_exists = await _workflow_exists(session)
-                logger.debug(f"ROI existence check (new session): workflow_id={workflow_id}, exists={workflow_exists}")
-                if not workflow_exists:
-                    logger.debug(
-                        f"Skipping ROI update - workflow {workflow_id} no longer exists"
-                    )
-                    return
-        else:
-            workflow_exists = await _workflow_exists(db)
-            logger.debug(f"ROI existence check (provided session): workflow_id={workflow_id}, exists={workflow_exists}")
-            if not workflow_exists:
-                logger.debug(
-                    f"Skipping ROI update - workflow {workflow_id} no longer exists"
-                )
-                return
+        # The workflow may have been deleted since the execution started
+        workflow_exists = await db.scalar(_WORKFLOW_EXISTS, {"workflow": workflow_uuid})
+        if not workflow_exists:
+            logger.debug(
+                f"Skipping ROI update - workflow {workflow_id} no longer exists"
+            )
+            return
     except Exception as e:
         logger.warning(f"Skipping ROI update - failed to check workflow existence: {e}")
         return
@@ -362,31 +313,15 @@ async def update_workflow_roi_daily(
     add_value = value if is_success else 0.0
 
     try:
-        # Use provided session if given; otherwise open a new one
-        if db is None:
-            session_factory = get_session_factory()
-            async with session_factory() as session:
-                await _upsert_workflow_roi(
-                    session,
-                    today,
-                    workflow_uuid,
-                    org_uuid,
-                    is_success,
-                    add_time_saved,
-                    add_value,
-                )
-                await session.commit()
-        else:
-            # Use provided session - caller manages commit
-            await _upsert_workflow_roi(
-                db,
-                today,
-                workflow_uuid,
-                org_uuid,
-                is_success,
-                add_time_saved,
-                add_value,
-            )
+        await _upsert_workflow_roi(
+            db,
+            today,
+            workflow_uuid,
+            org_uuid,
+            is_success,
+            add_time_saved,
+            add_value,
+        )
 
     except IntegrityError as e:
         orig = getattr(e, "orig", None)
@@ -397,22 +332,19 @@ async def update_workflow_roi_daily(
             logger.warning(
                 f"Skipping ROI update - workflow {workflow_id} not found (likely deleted during execution cleanup)"
             )
-            if db is not None:
-                await db.rollback()
+            await db.rollback()
             return
         logger.exception(
             f"Integrity error updating workflow ROI (not FK violation): {e}",
             exc_info=True,
         )
-        if db is not None:
-            await db.rollback()
+        await db.rollback()
     except Exception as e:
         logger.exception(
             f"Error updating workflow ROI: {e}",
             exc_info=True,
         )
-        if db is not None:
-            await db.rollback()
+        await db.rollback()
         # Don't raise - metrics update failure shouldn't fail the execution
 
 

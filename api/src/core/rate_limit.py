@@ -95,27 +95,6 @@ class RateLimiter:
                 headers={"Retry-After": str(ttl)},
             )
 
-    async def get_remaining(self, endpoint: str, identifier: str) -> int:
-        """
-        Get remaining requests in current window.
-
-        Args:
-            endpoint: Endpoint name for rate limit key
-            identifier: IP address or user ID
-
-        Returns:
-            Number of remaining requests (0 if limit exceeded)
-        """
-        r = await get_shared_redis()
-        key = rate_limit_key(endpoint, identifier)
-        current = await r.get(key)
-
-        if current is None:
-            return self.max_requests
-
-        count = int(current)
-        return max(0, self.max_requests - count)
-
 
 def get_client_ip(request: Request) -> str:
     """Client address for rate limiting; "unknown" when there is no peer."""
@@ -159,4 +138,3 @@ def rate_limit(
 auth_limiter = RateLimiter(max_requests=10, window_seconds=60)  # 10 req/min
 device_token_limiter = RateLimiter(max_requests=20, window_seconds=60)  # 20 req/min
 mfa_limiter = RateLimiter(max_requests=5, window_seconds=60)    # 5 req/min
-password_reset_limiter = RateLimiter(max_requests=3, window_seconds=300)  # 3 req/5min

@@ -222,49 +222,9 @@ def browser_impersonation_session_key(session_id: str) -> str:
 # =============================================================================
 
 
-def execution_pending_key(execution_id: str) -> str:
-    """
-    Key for pending execution data (written by API, read by worker).
-
-    Structure: JSON serialized execution context including:
-    - workflow_name, parameters, org_id, user_id, user_name, user_email
-    - form_id, created_at, cancelled (bool)
-
-    TTL: 1 hour (safety for orphaned entries)
-    """
-    return f"bifrost:exec:{execution_id}:pending"
-
-
-def execution_context_key(execution_id: str) -> str:
-    """
-    Key for execution context (read by worker process).
-
-    Structure: JSON serialized context data
-    """
-    return f"bifrost:exec:{execution_id}:context"
-
-
 def active_execution_key(execution_id: str) -> str:
     """Compact parent-owned lease for an actively running execution."""
     return f"bifrost:exec:{execution_id}:active"
-
-
-def execution_result_key(execution_id: str) -> str:
-    """
-    Key for execution result (written by worker process).
-
-    Structure: JSON serialized result data
-    """
-    return f"bifrost:exec:{execution_id}:result"
-
-
-def execution_cancel_key(execution_id: str) -> str:
-    """
-    Key for cancellation flag.
-
-    Structure: "1" if cancelled
-    """
-    return f"bifrost:exec:{execution_id}:cancel"
 
 
 def execution_logs_stream_key(execution_id: str) -> str:
@@ -415,10 +375,7 @@ def file_digest_key(object_key: str, version: str, size: int) -> str:
 
 # TTLs in seconds
 TTL_CONFIG = 300  # 5 minutes
-TTL_FORMS = 600  # 10 minutes
-TTL_ROLES = 600  # 10 minutes
 TTL_ORGS = 3600  # 1 hour
-TTL_PENDING_EXECUTION = 3600  # 1 hour (safety for orphaned pending executions)
 TTL_ACTIVE_EXECUTION = 3600  # 1 hour (recreated while the child is active)
 TTL_EXECUTION_LOGS = 604800  # 7 days (durable DB copy is authoritative after flush)
 
