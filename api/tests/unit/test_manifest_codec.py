@@ -1446,6 +1446,8 @@ def test_agent_from_row_coerces_uuid_junction_ids():
         channels = []
         access_level = None
         knowledge_sources = []
+        knowledge_write_destinations = []
+        allow_knowledge_namespace_creation = False
         system_tools = []
         llm_profile_id = None
         llm_profile = None
@@ -1482,6 +1484,8 @@ def test_agent_from_row_does_not_read_an_unloaded_profile_without_a_foreign_key(
         system_prompt = "x"
         channels = []
         knowledge_sources = []
+        knowledge_write_destinations = []
+        allow_knowledge_namespace_creation = False
         system_tools = []
         llm_profile_id = None
         llm_max_tokens = None
@@ -1512,6 +1516,8 @@ def test_agent_from_row_still_requires_a_loaded_nonnull_profile():
         system_prompt = "x"
         channels = []
         knowledge_sources = []
+        knowledge_write_destinations = []
+        allow_knowledge_namespace_creation = False
         system_tools = []
         llm_profile_id = uuid4()
         llm_max_tokens = None

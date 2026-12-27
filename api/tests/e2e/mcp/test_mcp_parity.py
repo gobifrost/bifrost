@@ -1443,6 +1443,8 @@ class TestMcpParityAgents:
             name=name,
             system_prompt="You are a test assistant.",
             access_level="authenticated",
+            knowledge_write_destinations=["ticketing-standards"],
+            allow_knowledge_namespace_creation=True,
         )
         created = create_result.structured_content or {}
         assert "error" not in created, created
@@ -1453,6 +1455,8 @@ class TestMcpParityAgents:
         fetched = get_result.structured_content or {}
         assert "error" not in fetched, fetched
         assert fetched.get("id") == agent_id
+        assert fetched["knowledge_write_destinations"] == ["ticketing-standards"]
+        assert fetched["allow_knowledge_namespace_creation"] is True
 
         # get by name
         get_by_name_result = await bifrost_agent_get(admin_context, agent_ref=name)
@@ -1463,7 +1467,9 @@ class TestMcpParityAgents:
         # update
         renamed = f"mcp-parity-agent-renamed-{uuid4().hex[:8]}"
         update_result = await bifrost_agent_update(
-            admin_context, agent_ref=agent_id, name=renamed
+            admin_context, agent_ref=agent_id, name=renamed,
+            knowledge_write_destinations=[],
+            allow_knowledge_namespace_creation=False,
         )
         updated = update_result.structured_content or {}
         assert "error" not in updated, updated
@@ -1475,6 +1481,8 @@ class TestMcpParityAgents:
         )
         assert get_resp.status_code == 200
         assert get_resp.json()["name"] == renamed
+        assert get_resp.json()["knowledge_write_destinations"] == []
+        assert get_resp.json()["allow_knowledge_namespace_creation"] is False
 
         # delete
         delete_result = await bifrost_agent_delete(admin_context, agent_ref=agent_id)
